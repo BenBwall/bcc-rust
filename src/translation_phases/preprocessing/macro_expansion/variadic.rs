@@ -519,7 +519,27 @@ impl<'x> Expander<'_, '_, '_, 'x> {
                 ", ## __VA_ARGS__",
                 token.source_vectors,
             );
-            if !argument.omitted {
+            let pasted_comma = output
+                .iter()
+                .rev()
+                .find(|t| t.kind != T::Whitespace)
+                .is_some_and(|t| t.kind == T::HashHash);
+            if argument.omitted {
+                // GCC deletes the comma alone. Where a `##` stands before it
+                // (`x ## , ## __VA_ARGS__`), a placemarker takes its place,
+                // so that `##` pastes its left operand with nothing (C99
+                // §6.10.3.3p2-3); anywhere else nothing does, which keeps
+                // the spacing of what follows the expansion.
+                if !pasted_comma {
+                    return Some(next + 1);
+                }
+                output.push(PreprocessorToken {
+                    spacing:        TokenSpacing::NONE,
+                    kind:           T::Placeholder,
+                    contents:       self.context.string_cache.intern(""),
+                    source_vectors: token.source_vectors,
+                });
+            } else {
                 output.push(token);
                 let mut parameter = tokens[next];
                 parameter.spacing = parameter.spacing.right_operand();

@@ -349,6 +349,7 @@ impl Renderer {
                 }
             }
         }
+        Self::retain_printable_marks(&mut marks, context);
         let max_line = marks.iter().map(|mark| mark.line + 1).max().unwrap_or(0);
         let gutter_width = if max_line == 0 {
             1
@@ -581,6 +582,7 @@ impl Renderer {
             Self::push_edit_marks(edits, context, &mut marks);
         }
         Self::retain_caret_block(&mut marks, scratch);
+        Self::retain_printable_marks(&mut marks, context);
         let mut files = ArenaVec::new_in(scratch);
         for mark in &marks {
             if !files.contains(&mark.file) {
@@ -787,27 +789,23 @@ impl Renderer {
             | Some(lead) => lead,
             | None => crate::diagnostics::format_in!(scratch, "{} {bar} ", gutter.pad),
         };
+        let line_text = |line: usize| source_line(text, starts, line);
         // Sort once and walk the marks line by line: rescanning every mark
-        // for each line made a label spanning many lines quadratic.
+        // for each line made a label spanning many lines quadratic. The
+        // caller left no mark on a line too long to print
+        // (`retain_printable_marks`).
         let mut file_marks = ArenaVec::new_in(scratch);
         file_marks.extend(marks.iter().filter(|mark| mark.file == file));
         // Equal marks keep the order they were made in. An unstable sort with
         // that tiebreak needs no buffer, where a stable sort of many marks
         // would allocate one.
         file_marks.sort_unstable_by_key(|mark| (mark.line, mark.start, !mark.primary, mark.order));
-        let line_text = |line: usize| -> &str {
-            let start = starts.get(line - 1).copied().unwrap_or(text.len());
-            let end = starts
-                .get(line)
-                .map_or(text.len(), |&next| next - 1)
-                .max(start);
-            text[start..end].trim_end_matches('\r')
-        };
         let mut previous: Option<usize> = None;
         for on_line in file_marks.chunk_by(|left, right| left.line == right.line) {
             let line = on_line[0].line;
             if let Some(previous) = previous {
-                if line == previous + 2 {
+                if line == previous + 2 && line_text(previous + 1).len() <= MAX_LINE_LENGTH_TO_PRINT
+                {
                     self.write_source_line(
                         out,
                         previous + 1,
@@ -815,7 +813,7 @@ impl Renderer {
                         gutter,
                         scratch,
                     );
-                } else if line > previous + 2 {
+                } else if line >= previous + 2 {
                     let _ = writeln!(out, "{}", self.paint("...", Self::gutter_style()));
                 }
             }
@@ -1184,6 +1182,19 @@ impl Renderer {
     /// by lines that hold marks: Clang widens its snippet over the ranges
     /// next to the caret (`TextDiagnostic::emitSnippetAndCaret`), and GCC's
     /// format draws only the primary range.
+    /// Drops the marks on lines too long to quote. Clang quotes no line
+    /// longer than 4096 bytes (`MaxLineLengthToPrint` in
+    /// `TextDiagnostic.cpp`), and no snippet when that leaves nothing to
+    /// quote: each diagnostic on such a line would otherwise print all of
+    /// it again. A diagnostic left without marks says only where it is.
+    fn retain_printable_marks(marks: &mut ArenaVec<'_, Mark<'_>>, context: &Context<'_>) {
+        marks.retain(|mark| {
+            let text = context.source_text(mark.file).unwrap_or_default();
+            let starts = context.source_line_starts(mark.file).unwrap_or(&[0]);
+            source_line(text, starts, mark.line).len() <= MAX_LINE_LENGTH_TO_PRINT
+        });
+    }
+
     fn retain_caret_block(marks: &mut ArenaVec<'_, Mark<'_>>, scratch: &Bump) {
         let mut shown = ArenaVec::new_in(scratch);
         shown.extend(
@@ -1327,6 +1338,17 @@ pub(super) struct Painted<'a> {
 /// Expands tabs and shows other control characters as their one-column
 /// Unicode control pictures, so a snippet never emits raw control bytes
 /// and carets stay aligned.
+/// The text of 1-based `line` of `text`, whose lines start at `starts`,
+/// without its line ending.
+fn source_line<'a>(text: &'a str, starts: &[usize], line: usize) -> &'a str {
+    let start = starts.get(line - 1).copied().unwrap_or(text.len());
+    let end = starts
+        .get(line)
+        .map_or(text.len(), |&next| next - 1)
+        .max(start);
+    text[start..end].trim_end_matches('\r')
+}
+
 fn visible_source<'scratch>(
     text: &str,
     tabs: Tabs,
@@ -1418,6 +1440,9 @@ impl Tabs {
         }
     }
 }
+
+/// The longest source line a snippet quotes, in bytes (Clang's).
+const MAX_LINE_LENGTH_TO_PRINT: usize = 4096;
 
 /// Width bcc's own format gives a tab when a source line is echoed.
 const BCC_TAB_WIDTH: usize = 4;

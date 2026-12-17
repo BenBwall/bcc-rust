@@ -50,11 +50,11 @@ impl<'a, 'tu, 'arena, 's> Lexer<'a, 'tu, 'arena, 's> {
             virtual_newline: lacks_final_newline,
             reached_eof: false,
             terminal_splice: false,
-            system_header: false,
             splice_armed: true,
             read_end: false,
             read_final_newline: false,
             fallthrough_level,
+            system_header: false,
             scratch,
             pending: ArenaVec::new_in(scratch),
             file: LexingFile {
@@ -90,6 +90,7 @@ impl<'a, 'tu, 'arena, 's> Lexer<'a, 'tu, 'arena, 's> {
         self
     }
 
+    /// Marks the file as a system header ([`Lexer::system_header`]).
     pub(super) fn in_system_header(mut self, system_header: bool) -> Self {
         self.system_header = system_header;
         self

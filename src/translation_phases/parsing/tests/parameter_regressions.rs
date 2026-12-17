@@ -304,6 +304,41 @@ fn typedef_lookups_in_deep_block_nesting_use_a_bounded_number_of_probes() {
     });
 }
 
+/// An attribute specifier after a name in an identifier list is one
+/// mistake, reported once at its first `[`: recovery
+/// skipped one bracket and reported the same mistake again at the second
+/// `[`. What follows the specifier is read as if it followed the name.
+#[test]
+fn attribute_in_an_identifier_list_is_one_error() {
+    for (source, expected) in [
+        ("int f(a [[x]] b); int ok;", ["a", "b"]),
+        ("int f(a [[x]], b); int ok;", ["a", "b"]),
+        ("int f(a [[x]] [[y(1, 2)]] b); int ok;", ["a", "b"]),
+    ] {
+        with_parse(source, |parsed| {
+            let errors = errors(parsed);
+            assert_eq!(errors.len(), 1, "{source}: {errors:#?}");
+            assert_eq!(parsed.items.len(), 2, "{source}");
+            let DirectDeclarator::KAndRStyleFunction { parameters } = declared_suffix(parsed, 0)
+            else {
+                panic!("{source}: expected an identifier list");
+            };
+            let names = parameters
+                .iter()
+                .map(|identifier| {
+                    parsed
+                        .parser
+                        .context
+                        .string_cache
+                        .at(identifier.name)
+                        .to_owned()
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(names, expected, "{source}");
+        });
+    }
+}
+
 #[test]
 fn declarator_in_an_identifier_list_is_one_error() {
     // Round-2 review: `T *r` in an identifier list reported the `*` and then
@@ -312,4 +347,36 @@ fn declarator_in_an_identifier_list_is_one_error() {
         assert_eq!(parser_errors(parsed).count(), 1, "{:#?}", parsed.errors);
         assert_eq!(parsed.items.len(), 2, "{:#?}", parsed.items);
     });
+}
+
+/// `_Static_assert` starts a declaration but no parameter (C11 §6.7.10;
+/// a parameter-declaration is specifiers and a declarator, C99 §6.7.5p1).
+/// The omitted-comma recovery started another parameter at it without
+/// reading anything, forever, each pass keeping an empty parameter: a
+/// two-line input from the malformed-input sweep ran out of memory. The
+/// list now ends with a few errors, and the next declaration parses.
+#[test]
+fn a_static_assertion_in_a_parameter_list_ends() {
+    for source in [
+        "int f(_Static_assert); int ok;",
+        "int f(int a, _Static_assert(1, \"m\")); int ok;",
+        "int f(int a _Static_assert(1, \"m\") int b); int ok;",
+        "int f(_Static_assert",
+        // Recovery in an identifier list stopped at the `[[` it was called
+        // for, and the list reported it again forever.
+        "int f(a [[x]] b); int ok;",
+        "int f(a, b [[ ]]); int ok;",
+        "f(f()[[",
+    ] {
+        with_parse(source, |parsed| {
+            let errors = errors(parsed);
+            assert!(
+                !errors.is_empty() && errors.len() <= 8,
+                "{source}: {errors:#?}"
+            );
+            if source.ends_with("int ok;") {
+                assert!(parsed.items.len() >= 2, "{source}");
+            }
+        });
+    }
 }

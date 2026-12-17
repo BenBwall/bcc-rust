@@ -915,3 +915,69 @@ fn indirect_functions_are_refused_by_name() {
         "{error}"
     );
 }
+
+/// Object sizes are `size_t`, 32 bits here: every form of the answer (a
+/// constant, a variable length array's, an allocation's, a remainder, a
+/// subobject hint, a hidden `pass_object_size` argument and a cleanup's)
+/// takes the target's width, where lowering once returned 64 bits.
+/// GNU extension: GCC manual, "Object Size Checking".
+#[test]
+fn object_sizes_take_the_width_of_size_t() {
+    const SOURCE: &str = r#"
+typedef __SIZE_TYPE__ size_t;
+void *malloc(size_t) __attribute__((alloc_size(1)));
+struct S { int a; char b[10]; } s;
+static inline __attribute__((always_inline)) size_t osh(char *p) { return __builtin_object_size(p, 1); }
+size_t f(char *p) { return __builtin_object_size(p, 0) + __builtin_dynamic_object_size(p, 2); }
+size_t g(int n, int i) {
+    char v[n];
+    char *q = malloc(n);
+    return __builtin_dynamic_object_size(v + i, 0) + __builtin_dynamic_object_size(q, 0)
+        + __builtin_object_size(s.b + 2, 1) + osh(s.b) + __builtin_object_size("abc" + i, 0);
+}
+size_t h(char *const p __attribute__((pass_object_size(0)))) { return __builtin_object_size(p, 0); }
+size_t k(void) { char a[5]; return h(a); }
+int main(void) { return (int)(g(4, 1) + k() + f(0)); }
+"#;
+    for optimize in [false, true] {
+        let bytes = compile(SOURCE, Target::Wasm32Wasi, optimize)
+            .unwrap_or_else(|error| panic!("optimize {optimize}: {error}"));
+        if !node_available() {
+            eprintln!("note: node is not on the path; skipping the run");
+            continue;
+        }
+        let run = run("object-sizes", &bytes);
+        // g and k give 29, as the x86-64 interpreter computes, and f(0)
+        // adds the unknown answers -1 and 0.
+        assert_eq!(run.status, 28, "optimize {optimize}: {}", run.stderr);
+    }
+}
+
+/// A function whose stack slots are all empty (GNU's `char a[] = {}`) has a
+/// frame of zero bytes, which kept no frame pointer, though the slot's
+/// address reads it: the module named a local it did not declare, which
+/// Node refused and the text writer indexed out of bounds.
+#[test]
+fn empty_stack_objects_keep_a_frame_pointer() {
+    const SOURCE: &str = "void use(char *p) { (void)p; }
+int main(void) { char a[] = {}; use(a); return 0; }";
+    for optimize in [false, true] {
+        let text = compile_with(SOURCE, Target::Wasm32Wasi, optimize, |compiled| {
+            let mut text = String::new();
+            compiled.write_text(&mut text).map(|()| text)
+        })
+        .unwrap_or_else(|error| panic!("optimize {optimize}: {error}"))
+        .unwrap();
+        assert!(
+            text.contains("(local $fp i32)"),
+            "optimize {optimize}:\n{text}"
+        );
+        let bytes = compile(SOURCE, Target::Wasm32Wasi, optimize).unwrap();
+        if !node_available() {
+            eprintln!("note: node is not on the path; skipping the run");
+            continue;
+        }
+        validate("empty-slot", &bytes).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(run("empty-slot", &bytes).status, 0, "optimize {optimize}");
+    }
+}

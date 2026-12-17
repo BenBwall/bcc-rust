@@ -281,7 +281,7 @@ impl Builder<'_, '_, '_> {
                 let SegmentBase::After { ty, .. } = segment.base else {
                     return None;
                 };
-                let member = self.indices[ty.index]?;
+                let member = self.member_size(ty)?;
                 size = self.intern(SizeFormula::Max(size, member));
             }
             return Some(self.align_up(size, record.align));
@@ -300,7 +300,7 @@ impl Builder<'_, '_, '_> {
                     self.align_up(sum, align)
                 },
                 | SegmentBase::After { previous, ty } => {
-                    let size = self.indices[ty.index]?;
+                    let size = self.member_size(ty)?;
                     self.sum(*bases.get(previous as usize)?, size)
                 },
             };
@@ -328,6 +328,20 @@ impl Builder<'_, '_, '_> {
                 self.intern(SizeFormula::Constant(sum)),
             | _ => self.intern(SizeFormula::Sum(left, right)),
         }
+    }
+
+    /// The bytes a member of type `ty` occupies in a record of variable
+    /// size: a flexible array member, whose element type may be variably
+    /// modified (GNU `int p[][n]`), occupies none, as in a record of
+    /// constant size (C99 §6.7.2.1p16, p. 103; PDF p. 115).
+    fn member_size(&mut self, ty: TypeId) -> Option<SizeFormulaId> {
+        if matches!(
+            self.types.nodes[ty.index],
+            TypeKind::Array(_, ArrayBound::Incomplete)
+        ) {
+            return Some(self.intern(SizeFormula::Constant(0)));
+        }
+        self.indices[ty.index]
     }
 
     /// `formula` rounded up to `align`, folded for a constant or 1.

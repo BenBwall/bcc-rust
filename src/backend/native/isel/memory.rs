@@ -211,7 +211,7 @@ impl Selector<'_, '_, '_> {
 
     /// `dst ← base + disp` for a constant address.
     pub(super) fn address_into(&mut self, dst: Reg, base: AddrBase, disp: i64) {
-        let folded = if disp.abs() < MAX_DISP {
+        let folded = if disp.unsigned_abs() < MAX_DISP.unsigned_abs() {
             i32::try_from(disp).expect("the displacement was bounded")
         } else {
             0
@@ -256,13 +256,14 @@ impl Selector<'_, '_, '_> {
     /// The memory operand addressing `value`.
     pub(super) fn address(&mut self, value: Value) -> Mem {
         match self.kind(value) {
-            | ValueKind::Addr(AddrBase::Slot(slot), disp) if disp.abs() < MAX_DISP =>
+            | ValueKind::Addr(AddrBase::Slot(slot), disp)
+                if disp.unsigned_abs() < MAX_DISP.unsigned_abs() =>
                 return Mem::new(
                     Base::Frame(FrameObject::Slot(slot)),
                     i32::try_from(disp).expect("the displacement was bounded"),
                 ),
             | ValueKind::Addr(AddrBase::Symbol(symbol), disp)
-                if disp.abs() < MAX_DISP && self.direct(symbol) =>
+                if disp.unsigned_abs() < MAX_DISP.unsigned_abs() && self.direct(symbol) =>
                 return Mem::new(
                     Base::Symbol(SymbolRef::Ir(symbol)),
                     i32::try_from(disp).expect("the displacement was bounded"),
@@ -328,7 +329,7 @@ impl Selector<'_, '_, '_> {
             ),
             | _ => return None,
         };
-        if disp.abs() >= MAX_DISP {
+        if disp.unsigned_abs() >= MAX_DISP.unsigned_abs() {
             return None;
         }
         Some(Mem {

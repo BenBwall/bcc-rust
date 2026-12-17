@@ -575,3 +575,61 @@ fn switches_preserve_enclosing_vlas_and_bound_stack_growth() {
         }
     }
 }
+
+/// A bound of a `_BitInt` wider than 128 bits, which lowering keeps in
+/// memory, converts to the size by its low limb, as GCC computes it, in a
+/// parameter's structure (GNU) as in a local array; lowering once read it as
+/// a register value and stopped with an internal error.
+#[test]
+fn wide_bit_int_bounds_take_their_low_limb() {
+    let source = "int f(_BitInt(236) n, struct { char a[n]; } o) { return sizeof o; }
+int g(unsigned _BitInt(200) n) { char a[n]; a[n - 1] = 3; return sizeof a + a[n - 1]; }
+int h(_BitInt(129) n) { int a[n][n]; return sizeof a; }
+int main(void) { return g(5) != 8 || h(3) != 36; }";
+    // Win64 passes no structure with a variable member (a refusal).
+    let target = Target::LinuxGnu;
+    for (optimize, profile) in STAGES {
+        with_configured_module(
+            source,
+            target,
+            optimize,
+            profile,
+            CompilerConfiguration::default()
+                .with_target(target)
+                .with_gnu_extensions(true)
+                .with_compiler_identity(CompilerIdentity::Gcc),
+            |module, target| assert_eq!(interpret(module, target).0, 0, "{target:?}"),
+        );
+    }
+}
+
+/// GNU: a flexible array member whose element type is variably modified
+/// (`int p[][n]`, as GCC's `ubsan/flex-array-counted-by-bounds-2.c` writes)
+/// occupies no bytes, so the record's size is its constant part, as GCC
+/// computes it; analysis once retained no size for it, and lowering stopped
+/// with an internal error. The member's stride still follows `n`.
+#[test]
+fn flexible_members_of_variable_element_type_have_no_size() {
+    let source = "void *malloc(unsigned long);
+unsigned long f(int n, int m) {
+    struct foo { int k; int p[][n]; } *s = malloc(sizeof(struct foo) + m * sizeof(int[n]));
+    s->p[m - 1][n - 1] = 7;
+    return sizeof(struct foo) * 100 + (unsigned long)((char *)&s->p[m - 1][n - 1] - (char *)s);
+}
+struct u { char c; double d[][2]; };
+int main(void) { return f(3, 2) != 4 * 100 + 4 + 5 * 4 || sizeof(struct u) != 8; }";
+    let target = Target::LinuxGnu;
+    for (optimize, profile) in STAGES {
+        with_configured_module(
+            source,
+            target,
+            optimize,
+            profile,
+            CompilerConfiguration::default()
+                .with_target(target)
+                .with_gnu_extensions(true)
+                .with_compiler_identity(CompilerIdentity::Gcc),
+            |module, target| assert_eq!(interpret(module, target).0, 0, "{target:?}"),
+        );
+    }
+}

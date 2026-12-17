@@ -500,6 +500,110 @@ fn recursive_include_reports_limit_once_and_preserves_surviving_input() {
     );
 }
 
+/// An `#include` whose extra tokens run to the end of its file, with no
+/// newline, still reads the header: as an ordinary include (the preprocessor
+/// once popped the includer first and panicked on the empty stack), and as a
+/// file that includes itself, whose nesting the limit still stops (a first
+/// repair that let the includer go first never deepened the stack, and the
+/// self-inclusion ran forever).
+#[test]
+fn include_tails_ending_the_file_keep_the_includer() {
+    let headers = TempDir::new("directive");
+    headers.write("plain.h", "from_header\n");
+    headers.write("loop.h", "header_before\n#include \"loop.h\" x");
+    with_directive_tokens_at_path(
+        "caller_before\n#include \"plain.h\" x",
+        &headers.join("main.c"),
+        |tokens, context| {
+            let spellings: Vec<_> = tokens
+                .iter()
+                .map(|token| context.string_cache.at(token.contents))
+                .collect();
+            assert_eq!(spellings, ["caller_before", "from_header"]);
+            let errors = context.take_pending_errors();
+            assert_eq!(errors.len(), 1, "{errors:#?}");
+        },
+    );
+    with_directive_tokens_at_path(
+        "#include \"loop.h\" x",
+        &headers.join("main.c"),
+        |tokens, context| {
+            assert_eq!(tokens.len(), 200, "one token from each included file");
+            let errors = context.take_pending_errors();
+            assert_eq!(
+                errors
+                    .iter()
+                    .filter(|error| error.to_string().contains("include nesting"))
+                    .count(),
+                1,
+                "{errors:#?}"
+            );
+        },
+    );
+}
+
+/// An `#embed` line that ends its file without a new-line read past the
+/// file's end, which popped the file's frame before the embedded tokens'
+/// was pushed above it, and the preprocessor panicked on the empty stack
+/// (`#embed __FILE__` at the end of a file, from the malformed-input sweep).
+/// The resource's bytes still follow.
+#[test]
+fn an_embed_line_ending_the_file_keeps_its_bytes() {
+    let headers = TempDir::new("directive");
+    headers.write("data.bin", "AB");
+    let configuration = CompilerConfiguration::new(CStandard::C23, ExtensionPolicy::Allow);
+    with_configured_directive_tokens(
+        "first\n#embed \"data.bin\"",
+        &headers.join("main.c"),
+        configuration,
+        |tokens, context| {
+            let spellings: Vec<_> = tokens
+                .iter()
+                .map(|token| {
+                    context
+                        .string_cache
+                        .at(token.contents)
+                        .trim_end_matches('\0')
+                })
+                .collect();
+            assert_eq!(spellings, ["first", "65", ",", "66"]);
+            assert!(context.take_pending_errors().is_empty());
+        },
+    );
+}
+
+/// GNU's `, ## __VA_ARGS__` deletes the comma alone when the variable
+/// arguments are left out, so a `##` before the comma pastes its left
+/// operand with nothing: `x ## , ## __VA_ARGS__` of `A(1)` is `1`, as GCC's
+/// `cpp/pr30805.c` expects and Clang agrees. bcc dropped the comma and the
+/// parameter both and pasted `x` with the next token of the file.
+#[test]
+fn an_elided_gnu_comma_leaves_a_placemarker() {
+    let headers = TempDir::new("directive");
+    let configuration = CompilerConfiguration::new(CStandard::C17, ExtensionPolicy::Allow)
+        .with_gnu_extensions(true);
+    with_configured_directive_tokens(
+        "#define A(x,...) x##,##__VA_ARGS__\nA(1) | A(2, 3)\n",
+        &headers.join("main.c"),
+        configuration,
+        |tokens, context| {
+            let spellings: Vec<_> = tokens
+                .iter()
+                .map(|token| {
+                    context
+                        .string_cache
+                        .at(token.contents)
+                        .trim_end_matches('\0')
+                })
+                .collect();
+            assert_eq!(spellings[..2], ["1", "|"]);
+            let errors = context.take_pending_errors();
+            // `2 ## ,` is no token, as GCC and Clang report too.
+            assert_eq!(errors.len(), 1, "{errors:#?}");
+        },
+    );
+}
+
 #[test]
 fn include_nesting_supports_at_least_fifteen_header_levels() {
     let headers = TempDir::new("directive");

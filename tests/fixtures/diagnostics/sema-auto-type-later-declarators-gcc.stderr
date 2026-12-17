@@ -1,0 +1,29 @@
+error: expected `)` to close the declarator, found `,`
+  --> sema-auto-type-later-declarators-gcc.c:11:14
+   |
+11 | __auto_type(x, y
+   |              ^ expected `)`
+
+error: expected `,`, `=`, or `;` after the declarator, found end of file
+  --> sema-auto-type-later-declarators-gcc.c:12:1
+   |
+12 | 
+   | ^ expected one of `,`, `=`, or `;`
+
+error: an inferred type may only be used with a single declarator: `b`
+ --> sema-auto-type-later-declarators-gcc.c:7:22
+  |
+7 |   __auto_type a = 1, b = 2, c;
+  |                      ^ second declarator
+  |
+  = note: C23 §6.7.1p12: an underspecified declaration of more than one identifier is implementation-defined; GCC rejects it
+
+error: a declaration with an inferred type requires an initializer: `p`
+ --> sema-auto-type-later-declarators-gcc.c:8:15
+  |
+8 |   __auto_type (p), q = 3;
+  |               ^^^ no initializer
+  |
+  = note: C23 §6.7.10p2: an inferred object definition has the form `direct-declarator = assignment-expression`
+
+4 errors generated.

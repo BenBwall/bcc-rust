@@ -506,13 +506,21 @@ impl<'x> Expander<'_, '_, '_, 'x> {
         lhs: PreprocessorToken,
         rhs: PreprocessorToken,
     ) -> PreprocessorToken {
-        // Number spellings carry a trailing NUL that is not source text.
+        // Number spellings carry a trailing NUL that is not source text. A
+        // spelling with a control character (a new-line operand) is escaped,
+        // so the message stays on one line.
         let spell = |token: PreprocessorToken| {
             let contents = self.context.string_cache.at(token.contents);
-            self.context.diagnostic_text(match token.kind {
+            let contents = match token.kind {
                 | PreprocessorTokenType::Number => contents.strip_suffix('\0').unwrap_or(contents),
                 | _ => contents,
-            })
+            };
+            if contents.chars().any(char::is_control) {
+                self.context
+                    .diagnostic_format(format_args!("{}", contents.escape_debug()))
+            } else {
+                self.context.diagnostic_text(contents)
+            }
         };
         let lhs_contents = spell(lhs);
         let rhs_contents = spell(rhs);

@@ -1675,22 +1675,25 @@ Phase 1 trigraph replacement and phase 2 splicing use the same mode gate in the
 main lexer, included files, terminal-splice diagnostics, and written header-name
 reconstruction. Strict C89-C17 translate trigraphs; GNU modes and C23/C2y
 preserve them. Strict C89 does not combine digraphs; C95 adds them. Strict
-C89/C95 lex `//` as two `/` tokens, except in a file that is a system header
-from its start (found through a system directory, or included from a system
-header): there `//` is a silent comment in every mode, always under GCC's
-rules, as GCC 14 reads system headers before checking the mode (`//*` and
-`//` in a directive included), and unless `*` follows under Clang's, as Clang
-23 does. Gaps: after `#pragma GCC system_header`, or a line marker with flag
-3, the rest of the file was lexed before the pragma took effect, so it keeps
-the mode's rule; GCC's strict C89 takes `//` in user code for a comment too
-(not before `*`, in a directive or a skipped group), with the error `C++ style
-comments are not allowed in ISO C90` once per file and none in a system
-header, where bcc's GCC personality lexes two `/`; GCC's `gnu89 -pedantic`
-warns once per file in those words, where bcc warns at each comment in
-Clang's; Clang reports its `//` once per file as `// comments are not allowed
-in this language [-Wcomment]`; and Clang's `-E` in C89 keeps `//` as tokens,
-where bcc removes the comment. GNU89 accepts both features and reports
-their origins under pedantic policy. Diagnostics are deferred with the batch
+C89/C95 lex `//` as two `/` tokens, except in a system header (one found
+through a system directory, beside a system header or included from one),
+where `//` starts a comment in every mode, as GCC and Clang read their own
+headers; before `*` it stays a division under Clang's rules and is a comment
+under GCC's (`12 //**/ +3` is 4 for Clang and 12 for GCC there). A header made a system
+header later, by `#pragma GCC system_header` or a line marker with flag 3,
+keeps the mode's rule after it, where GCC and Clang take `//` for a comment:
+its file was lexed whole when it was opened. Matching them would take
+re-lexing the rest of the file where the pragma or marker takes effect and
+moving the reading cursor onto the new entries; the limitation is pinned by
+`preprocessing::tests::language_modes::line_comments_in_system_headers_survive_c89`. Other gaps: GCC's strict C89 takes `//` in user code
+for a comment too (not before `*`, in a directive or a skipped group), with
+the error `C++ style comments are not allowed in ISO C90` once per file, where
+bcc's GCC personality lexes two `/`; GCC's `gnu89 -pedantic` warns once per
+file in those words, where bcc warns at each comment in Clang's; Clang reports
+its `//` once per file as `// comments are not allowed in this language
+[-Wcomment]`; and Clang's `-E` in C89 keeps `//` as tokens, where bcc removes
+the comment. GNU89 accepts
+both features and reports their origins under pedantic policy. Diagnostics are deferred with the batch
 token entries, so skipped conditional groups do not report extension spellings.
 
 Phase 3 recognizes `u`, `U`, and `u8` string prefixes and `u`/`U` character
@@ -3443,7 +3446,13 @@ bit-fields, occupied-bit sizing of packed unions and lowering/static packing
 of fields spanning more than their declared slot. Microsoft bit-field units
 follow bundled Clang, including its MinGW/MSVC alignment difference.
 GNU `aligned` uses semantic integer constant evaluation; `vector_size` retains
-its token reducer. C11 §6.7.5p4,p6 combines multiple `_Alignas` requests before
+its token reducer. In a member's declaration, among its specifiers or after its
+declarator, alone or beside `vector_size` in either order and spelling,
+`aligned` sets the member's storage alignment, which it can only raise, also
+for a vector member (`V v __attribute__((aligned(8)))` with a 32-byte `V`,
+and `int v __attribute__((vector_size(32), aligned(8)))`, stay at a 32-byte
+offset, as in GCC and Clang); on a typedef or an object it sets the vector
+type's alignment, which it may lower. C11 §6.7.5p4,p6 combines multiple `_Alignas` requests before
 checking natural alignment, including runtime-sized arrays and VLA typedefs.
 In a declaration that declares no object (`_Alignas (0) struct s;`), the
 operand is checked as each compiler checks it (an incomplete structure, union

@@ -37,6 +37,11 @@ use crate::{
                 declaration_specifiers::SpecifierMode,
                 declarators::DeclaratorMode,
                 expression_operators::is_operator,
+                modern::{
+                    ModernKind,
+                    ModernValue,
+                },
+                unexpected_return,
             },
             recovery::{
                 SynchronizationKind,
@@ -218,6 +223,8 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                 list.source_vectors.push(token.source_vectors);
                 self.consume_token();
             }
+            // Whether the token the loop stands at was reported already.
+            let mut reported = false;
             loop {
                 self.set_pedantic_suppression(list.suppression_entry);
                 let token = self.cursor.current();
@@ -233,12 +240,15 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                     self.consume_token();
                     return Some(());
                 }
-                self.report(
-                    ParserErrorType::ExpectedCommaOrClosingParenthesisInKAndRFunctionDeclaratorParameterList(
-                        token.map(|token| token.kind),
-                    ),
-                    token,
-                );
+                if !reported {
+                    self.report(
+                        ParserErrorType::ExpectedCommaOrClosingParenthesisInKAndRFunctionDeclaratorParameterList(
+                            token.map(|token| token.kind),
+                        ),
+                        token,
+                    );
+                }
+                reported = false;
                 if token.is_none()
                     || is_operator(token, OperatorTokenType::Semicolon)
                     || is_operator(token, OperatorTokenType::ClosingCurlyBrace)
@@ -252,6 +262,21 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                         && !self.scopes.is_typedef(token.contents)
                 }) {
                     continue 'items;
+                }
+                // An attribute specifier, as in `a [[x]] b`, is read whole
+                // (C23 §6.7.13.2p1) and dropped, and what follows it is
+                // taken as if it followed the name, without another report:
+                // skipping one bracket at a time reported the one mistake
+                // again at the second `[`.
+                if self.attribute_starter(token) {
+                    let value =
+                        self.parse_modern(ModernKind::Attributes, None, self.hard_error_count)?;
+                    let ModernValue::Attributes(attributes) = value else {
+                        unexpected_return!("identifier-list attributes protocol: {value:?}")
+                    };
+                    list.source_vectors.push(attributes.source_vectors);
+                    reported = true;
+                    continue;
                 }
                 // A declarator punctuator, as in `T *r`, means a parameter
                 // declaration was written in the identifier list: skip the
@@ -287,6 +312,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
     /// §6.7.5.3 paragraph 9, p. 119; PDF p. 131).
     fn parse_parameter_type_list(&mut self, list: &mut ParameterListParts<'tu, 'p>) -> Option<()> {
         'parameters: loop {
+            let start = self.cursor.consumed;
             self.parse_parameter_declaration(list)?;
             loop {
                 self.set_pedantic_suppression(list.suppression_entry);
@@ -352,8 +378,13 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                     return Some(());
                 }
                 // Preserve a plausible next parameter after an omitted comma
-                // instead of consuming it during recovery.
-                if token.is_some_and(|token| self.declaration_starter(token)) {
+                // instead of consuming it during recovery, when the parameter
+                // before it read something: a token that starts declarations
+                // but no parameter (`_Static_assert`) left the parameter
+                // empty, and starting another there would loop forever.
+                if self.cursor.consumed > start
+                    && token.is_some_and(|token| self.declaration_starter(token))
+                {
                     continue 'parameters;
                 }
                 self.recover_parameter(list, SynchronizationKind::Parameter);
@@ -483,16 +514,32 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         }
     }
 
+    /// Skips a malformed stretch of a parameter list. The callers report the
+    /// token they stand at and loop until a `,` or `)`, so recovery that
+    /// stops at that very token (a declaration or attribute starter, as
+    /// `[[` in `f(a [[x]])`) consumes it: otherwise the loop reports it
+    /// again forever.
     fn recover_parameter(
         &mut self,
         list: &mut ParameterListParts<'tu, 'p>,
         kind: SynchronizationKind,
     ) {
+        let before = self.cursor.consumed;
         if let Some(recovered) = self.recover(SynchronizationSet {
             kind,
             target: ProductionKind::ParameterList,
         }) {
             list.source_vectors.push(recovered);
+        }
+        if self.cursor.consumed == before
+            && let Some(token) = self.cursor.current()
+            && !is_operator(Some(token), OperatorTokenType::Comma)
+            && !is_operator(Some(token), OperatorTokenType::ClosingParenthesis)
+            && !is_operator(Some(token), OperatorTokenType::Semicolon)
+            && !is_operator(Some(token), OperatorTokenType::ClosingCurlyBrace)
+        {
+            list.source_vectors.push(token.source_vectors);
+            self.consume_token();
         }
     }
 }

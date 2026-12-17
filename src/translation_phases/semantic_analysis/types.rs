@@ -1084,6 +1084,11 @@ pub(crate) struct Tag<'tu> {
     /// Specific unsupported type responsible for taint, when known.
     pub(crate) unmodeled:            Cell<Option<UnmodeledType>>,
     pub(crate) contains_flexible:    Cell<bool>,
+    /// Whether a member, at any depth through nested records, unions and
+    /// arrays, has an atomic type; set when the record is completed.
+    /// Calling conventions read it (Clang's System V classification puts
+    /// such a record in memory).
+    pub(crate) contains_atomic:      Cell<bool>,
     /// The implementation-defined compatible integer type fixed at enum
     /// completion.
     /// C99: §6.7.2.2 paragraph 4, p. 105; PDF p. 117.

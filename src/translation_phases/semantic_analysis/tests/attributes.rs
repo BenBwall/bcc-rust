@@ -810,6 +810,58 @@ _Static_assert(_Alignof(struct Q)==1 && sizeof(struct Q)==5 && __builtin_offseto
     }
 }
 
+/// `aligned` after a vector member's declarator aligns the member's storage,
+/// which it can only raise, as GCC and Clang place it: a 32-byte vector
+/// stays at its 32-byte boundary under `aligned(8)`. A typedef and an
+/// object take the request as the vector's alignment, which it may lower.
+/// The same holds whatever the order and spelling of the attributes and
+/// whether `aligned` is written among the member's specifiers or beside
+/// `vector_size`.
+/// GNU extension: GCC manual, "Common Variable Attributes" (`aligned`).
+#[test]
+fn aligned_vector_members_keep_the_vector_alignment() {
+    let source = r#"
+typedef double V __attribute__((vector_size(32)));
+typedef int W __attribute__((vector_size(16)));
+typedef V L8 __attribute__((aligned(8)));
+struct Q { char c; V v __attribute__((aligned(8))); };
+struct R { char c; W v __attribute__((aligned(4))); };
+struct Z { char c; V v __attribute__((aligned(64))); };
+struct T { char c; L8 v; };
+struct S { char c; int v __attribute__((vector_size(32), aligned(8))); };
+struct P { char c; __attribute__((aligned(8))) V v; };
+struct O { char c; int v __attribute__((aligned(8))) __attribute__((vector_size(32))); };
+struct G { char c; int v [[gnu::vector_size(32), gnu::aligned(8)]]; };
+typedef int M8 __attribute__((aligned(8), vector_size(32)));
+struct M { char c; M8 v; };
+V object __attribute__((aligned(8)));
+_Static_assert(_Alignof(struct Q)==32 && sizeof(struct Q)==64 && __builtin_offsetof(struct Q,v)==32, "lowered member");
+_Static_assert(_Alignof(struct R)==16 && sizeof(struct R)==32 && __builtin_offsetof(struct R,v)==16, "lowered member");
+_Static_assert(_Alignof(struct Z)==64 && __builtin_offsetof(struct Z,v)==64, "raised member");
+_Static_assert(_Alignof(struct T)==8 && sizeof(struct T)==40 && __builtin_offsetof(struct T,v)==8, "typedef");
+_Static_assert(_Alignof(struct S)==32 && sizeof(struct S)==64 && __builtin_offsetof(struct S,v)==32, "vector_size and aligned on the member");
+_Static_assert(_Alignof(struct P)==32 && sizeof(struct P)==64 && __builtin_offsetof(struct P,v)==32, "aligned among the specifiers");
+_Static_assert(_Alignof(struct O)==32 && __builtin_offsetof(struct O,v)==32, "aligned before vector_size");
+_Static_assert(_Alignof(struct G)==32 && __builtin_offsetof(struct G,v)==32, "standard attribute spelling");
+_Static_assert(_Alignof(struct M)==8 && sizeof(struct M)==40 && __builtin_offsetof(struct M,v)==8, "both on a typedef");
+_Static_assert(__alignof__(object)==8, "object");
+"#;
+    with_configuration(
+        source,
+        CompilerConfiguration::default()
+            .with_target(Target::LinuxGnu)
+            .with_gnu_extensions(true),
+        |context, _| {
+            assert_eq!(
+                context.error_count(),
+                0,
+                "{:?}",
+                context.take_pending_errors()
+            );
+        },
+    );
+}
+
 #[test]
 fn standard_alignment_checks_the_original_type_even_with_zero_requests() {
     for declaration in [

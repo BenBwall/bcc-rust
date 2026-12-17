@@ -567,6 +567,51 @@ fn missing_call_argument_comma_preserves_later_arguments() {
     });
 }
 
+/// An identifier before `:` in a call's argument, as in `c ? f(b : d)`,
+/// is no operand to the argument, which takes it for a label: the call
+/// parsed another argument at the same token, forever, keeping one each
+/// time until memory ran out (found by the malformed-input sweep). The call
+/// now ends there with a few errors.
+#[test]
+fn an_argument_that_reads_nothing_ends_the_call() {
+    for source in [
+        "void f(void) { 1 ? a(b : c); } int ok;",
+        "void f(void) { x ? g(1, y : z) : 0; } int ok;",
+        "n{?a(b:",
+    ] {
+        with_parse(source, |parsed| {
+            let errors = parser_errors(parsed).count();
+            assert!((1..=8).contains(&errors), "{source}: {:#?}", parsed.errors);
+        });
+    }
+}
+
+/// A run of arguments without separators reports the first missing `,`
+/// only, and still keeps every argument.
+#[test]
+fn a_run_of_call_arguments_without_commas_reports_one_error() {
+    with_parse("int f(void) { foo(a b c d, e); return; }\n", |parsed| {
+        let items = block_items(function_definition(parsed, 0).body);
+        let BlockItem::Statement(statement) = items[0] else {
+            panic!("expected expression statement")
+        };
+        let StatementType::Expression(ExpressionSlot::Parsed(root)) = statement.kind else {
+            panic!("expected parsed expression")
+        };
+        let ExpressionType::Call { arguments, .. } = root.kind else {
+            panic!("expected call expression")
+        };
+        assert_eq!(
+            arguments
+                .iter()
+                .map(|expression| expression_text(parsed, expression))
+                .collect::<Vec<_>>(),
+            ["a", "b", "c", "d", "e"]
+        );
+        assert_eq!(parser_errors(parsed).count(), 1, "{:#?}", parsed.errors);
+    });
+}
+
 #[test]
 fn equal_precedence_chains_nested_conditionals_and_casts_keep_their_associativity() {
     with_parse(

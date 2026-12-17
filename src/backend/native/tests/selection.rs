@@ -2447,3 +2447,37 @@ block0(v0: i64, v1: f64):
         assert!(message.contains("`apply_args` instruction"), "{message}");
     }
 }
+
+/// A constant offset of `i64::MIN`, as `p[-__PTRDIFF_MAX__ - 1]` writes, is
+/// too far to fold into an operand's displacement: the address is computed
+/// in a register instead of the selector overflowing on its magnitude.
+#[test]
+fn the_most_negative_offset_is_not_folded_into_an_operand() {
+    let text = assembly(
+        "abi lowered
+function @g(ptr) -> i8 external {
+block0(v0: ptr):
+    v1 = iconst.i64 -9223372036854775808
+    v2 = ptr_add inbounds v0, v1
+    v3 = load.i8 v2, align 1
+    return v3
+}
+",
+        Target::LinuxGnu,
+    );
+    let g = function_text(&text, "g");
+    assert!(g.contains("$-9223372036854775808"), "{g}");
+}
+
+/// An empty `byval` argument (a zero-sized GNU record with a flexible array
+/// member, which Clang passes `byval` of size 0) takes one eight-byte stack
+/// slot, as LLVM's `CCState::HandleByVal` gives it, so the arguments after
+/// it are where Clang's code looks for them.
+#[test]
+fn empty_byval_arguments_take_one_stack_slot() {
+    let mut assigner = crate::backend::native::conv::CallConv::SYSTEM_V.assigner();
+    let empty = assigner.memory(0, 8);
+    let next = assigner.memory(24, 8);
+    assert_eq!((empty, next), (0, 8));
+    assert_eq!(assigner.stack_bytes(), 32);
+}

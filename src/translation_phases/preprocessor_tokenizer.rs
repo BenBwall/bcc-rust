@@ -152,7 +152,7 @@ impl<'a> LexedFile<'a> {
         let trigraphs = !preprocessed && context.configuration.accepts(Feature::Trigraphs);
         let (text, remaps) = splice(source, &scratch, trigraphs, !preprocessed);
         let terminal_splice = terminal_splice_length(source, trigraphs).filter(|_| !preprocessed);
-        let system_header = context.is_system_header_from_start(source_file_index);
+        let system_header = context.is_system_header_file(source_file_index);
         let file = Lexer::new(context, arena, &scratch, text, remaps, source.is_empty())
             .with_terminal_splice(terminal_splice.is_some())
             .in_system_header(system_header)
@@ -229,9 +229,6 @@ struct Lexer<'a, 'tu, 'arena, 's> {
     reached_eof:         bool,
     /// Whether the source's final newline is escaped by a line splice.
     terminal_splice:     bool,
-    /// Whether the whole file is a system header, where `//` starts a
-    /// comment in every mode ([`Lexer::starts_line_comment`]).
-    system_header:       bool,
     /// Whether reading the end of input now reports the escaped final
     /// newline: until a real character is read again, it is reported once.
     splice_armed:        bool,
@@ -242,6 +239,9 @@ struct Lexer<'a, 'tu, 'arena, 's> {
     /// The level at which a comment stands for a `fallthrough` statement,
     /// or 0 when none does (`scanning/fallthrough.rs`).
     fallthrough_level:   u8,
+    /// Whether the file is a system header, where `//` starts a comment in
+    /// every language mode ([`Lexer::line_comment_before`]).
+    system_header:       bool,
     /// Lexing's temporary storage.
     scratch:             &'s Bump,
     /// Diagnostics raised while lexing the current token, in order.

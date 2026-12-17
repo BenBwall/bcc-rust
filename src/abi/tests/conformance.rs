@@ -12,6 +12,7 @@
 //! runtime library ([`Runtime::Library`]), which a freestanding link lacks.
 
 mod aggregate_varargs;
+mod atomic_members;
 mod complex_values;
 mod layout_alignment;
 mod native_wide_floats;
@@ -28,7 +29,10 @@ use std::{
 };
 
 use super::{
-    programs::lower_c,
+    programs::{
+        lower_c,
+        lower_c_with,
+    },
     *,
 };
 use crate::{

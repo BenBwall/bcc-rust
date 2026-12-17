@@ -357,7 +357,12 @@ impl<'pp: 'x, 'x> Expander<'_, '_, 'pp, 'x> {
         // The rest of the line, through its new-line, belongs to the
         // directive whether or not the resource is valid. C99: §6.10p2,
         // pp. 146-147; PDF pp. 158-159.
-        while let Some(token) = self.next_preprocessor_token::<false>() {
+        // A line that ends the file without a new-line ends with the file's
+        // frame, which stays: the embedded tokens go above it, and reading
+        // past it would pop it first.
+        while !self.source_frame_exhausted()
+            && let Some(token) = self.next_preprocessor_token::<false>()
+        {
             if token.kind == T::Newline {
                 break;
             }

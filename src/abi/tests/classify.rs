@@ -116,8 +116,13 @@ fn memory_by_size_alignment_flexibility_and_x87_merges() {
             )),
         ),
         (
-            "flexible array member",
-            classify(layout(4, 4, AggregateFlags::FLEXIBLE, &[(0, Type::I32)])),
+            "flexible array member under Clang's rules",
+            classify(layout(
+                4,
+                4,
+                AggregateFlags::FLEXIBLE | AggregateFlags::MEMORY,
+                &[(0, Type::I32)],
+            )),
         ),
         (
             "union of long double and int",
@@ -131,6 +136,11 @@ fn memory_by_size_alignment_flexibility_and_x87_merges() {
     for (name, classification) in memory {
         assert_eq!(classification, Classification::Memory, "{name}");
     }
+    // GCC (since 4.4) classifies the members before a flexible array member.
+    assert_ne!(
+        classify(layout(4, 4, AggregateFlags::FLEXIBLE, &[(0, Type::I32)])),
+        Classification::Memory
+    );
 }
 
 #[test]
@@ -160,7 +170,8 @@ function @chars(ptr result(size 3, align 1, [0: i8, 1: i8, 2: i8]), ptr aggregat
                           [0: i8, 1: i8, 2: i8])) external
 function @big(ptr result(size 24, align 8), ptr aggregate(size 24, align 8)) external
 function @packed(ptr aggregate(size 5, align 1, unaligned, [0: i8, 1: i32])) external
-function @flexible(ptr aggregate(size 4, align 4, flexible, [0: i32])) external
+function @flexible(ptr aggregate(size 4, align 4, flexible, memory, [0: i32])) external
+function @flexible_gcc(ptr aggregate(size 4, align 4, flexible, [0: i32])) external
 function @empty(ptr result(size 0, align 1), ptr aggregate(size 0, align 1), i32) external
 function @ld(ptr result(size 16, align 16, [0: f80]), ptr aggregate(size 16, align 16, [0: f80])) \
                           external
@@ -182,11 +193,25 @@ fn system_v_signatures() {
 @chars(ptr registers(i32, align 1), i32)
 @big(ptr sret(size 24, align 8), ptr byval(size 24, align 8))
 @packed(ptr byval(size 5, align 8, unaligned))
-@flexible(ptr byval(size 4, align 8, flexible))
+@flexible(ptr byval(size 4, align 8, flexible, memory))
+@flexible_gcc(i32)
 @empty(i32)
 @ld(ptr registers(f80, align 16), ptr byval(size 16, align 16))
 @quad(ptr registers(f128, align 16), f128)
 @pointer(ptr registers(i64, align 8), ptr)"
+    );
+}
+
+/// A 32-byte vector result in XMM0 and XMM1 (Clang without AVX) has a
+/// 16-aligned return area even where a typedef lowers the vector's
+/// alignment to 8; the area used to keep the vector's 8 and failed to
+/// verify.
+#[test]
+fn system_v_vector_pair_results_have_a_sixteen_byte_area() {
+    let text = "function @v(ptr result(size 32, align 8, vector, [0: f128, 16: f128])) external\n";
+    pretty_assertions::assert_eq!(
+        lowered_signatures(text, Target::LinuxGnu),
+        "@v(ptr registers(f128, f128, offset 16, align 16))"
     );
 }
 
@@ -204,6 +229,7 @@ fn win64_signatures() {
 @big(ptr sret(size 24, align 8), ptr)
 @packed(ptr)
 @flexible(ptr)
+@flexible_gcc(ptr)
 @empty(ptr sret(size 0, align 1), ptr, i32)
 @ld(ptr sret(size 16, align 16), ptr)
 @quad(ptr sret(size 16, align 16), ptr)

@@ -35,7 +35,7 @@ impl Lexer<'_, '_, '_, '_> {
             end += byte_scan::horizontal_space_run(&self.bytes[end..]);
             match self.peek(end) {
                 | Some(b'/') => match self.peek(end + 1) {
-                    | Some(b'/') if self.starts_line_comment(end + 2) => {
+                    | Some(b'/') if self.line_comment_before(end + 2) => {
                         self.record_spliced_extension(Feature::LineComments, "//", end, end + 2);
                         end = self.skip_line_comment(end + 2);
                     },
@@ -50,23 +50,23 @@ impl Lexer<'_, '_, '_, '_> {
         self.respelled(end, PreprocessorTokenType::Whitespace, " ")
     }
 
-    /// Whether the `//` before offset `after` starts a comment. Every mode
-    /// but C89's and C95's has the comment, and Clang takes it there too
-    /// unless `*` follows ([`crate::configuration::CompilerConfiguration::line_comment_before`]).
-    /// In a file that is a system header from its start, by its directory
-    /// or the header that includes it, GCC takes `//` for a comment in
-    /// every mode, `//*` included (`lex.cc`, `_cpp_lex_direct`, which reads
-    /// system headers before checking the mode), and Clang by its own rule
-    /// even where bcc's strict C89 would not; neither reports it there.
-    /// C89 had no such comment; C99: §6.4.9 paragraph 2, p. 66; PDF p. 78.
-    pub(super) fn starts_line_comment(&mut self, after: usize) -> bool {
-        let configuration = self.context.configuration;
+    /// Whether the `//` before offset `after` starts a comment: where the
+    /// language mode has such comments ([`line_comment_before`]), and in a
+    /// system header in every mode, as GCC and Clang read their own
+    /// headers in C89 (GCC's `_cpp_lex_direct` skips its C90 check in a
+    /// system header; Clang takes `//` for a comment it does not report
+    /// there). Before `*` Clang keeps a division in C89 (`a //**/ b`),
+    /// in a system header too; GCC's system header takes the comment
+    /// there as well, so under GCC's rules `12 //**/ +3` is 12.
+    /// C99: §6.4.9p2, p. 66; PDF p. 78.
+    ///
+    /// [`line_comment_before`]: crate::configuration::CompilerConfiguration::line_comment_before
+    pub(super) fn line_comment_before(&mut self, after: usize) -> bool {
         let next = self.peek(after);
-        configuration.line_comment_before(next)
-            || (self.system_header
-                && (configuration.compiler_identity().rules()
-                    == crate::configuration::RuleSet::Gcc
-                    || next != Some(b'*')))
+        let gcc = self.context.configuration.compiler_identity().rules()
+            == crate::configuration::RuleSet::Gcc;
+        self.context.configuration.line_comment_before(next)
+            || (self.system_header && (gcc || next != Some(b'*')))
     }
 
     /// Returns the offset of the line ending that ends a `//` comment.

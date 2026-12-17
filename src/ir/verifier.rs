@@ -497,7 +497,7 @@ fn verify_signature(
             Some(problem)
         } else if let Some(layout) = param.abi.layout()
             && layout.flags.contains(super::AggregateFlags::COMPLEX)
-            && (layout.flags != super::AggregateFlags::COMPLEX
+            && (layout.flags - super::AggregateFlags::MEMORY != super::AggregateFlags::COMPLEX
                 || !matches!(layout.scalars, [a, b] if a.offset == 0 && a.ty == b.ty && (a.ty.is_float() || a.ty.is_int()) && u64::from(b.offset) * 2 == layout.size && u64::from(b.offset) == if a.ty == Type::F80 { 16 } else { u64::from(a.ty.bytes()) }))
         {
             Some(ParamAbiProblem::ComplexLayout)

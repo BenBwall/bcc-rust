@@ -102,7 +102,8 @@ impl<'x> Expander<'_, '_, '_, 'x> {
             self.context.text_events.push(TextEvent {
                 position: self.context.preprocessed_tokens,
                 file,
-                line: position.line + 1,
+                // `#line 4294967295` may have numbered the `#include`.
+                line: position.line.saturating_add(1),
                 kind: TextEventKind::FileReturned,
             });
         }

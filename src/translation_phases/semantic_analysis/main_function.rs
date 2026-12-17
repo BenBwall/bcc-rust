@@ -232,7 +232,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         let identity = self.context.configuration.compiler_identity();
         let hosted = self.context.configuration.hosted();
-        let specifiers = spec.source_vectors;
+        let specifiers = specifiers_or_name(spec, name);
         match (identity, kind) {
             | (CompilerIdentity::Gcc, BindingKind::Object) if linkage == Linkage::External =>
                 if self.gcc_checks_main() {
@@ -264,7 +264,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         spec: DeclarationSpecifiers<'tu>,
         ty: TypeId,
     ) {
-        let specifiers = spec.source_vectors;
+        let specifiers = specifiers_or_name(spec, name);
         if spec.storage_class == Some(StorageClass::Static) {
             self.main_rule(MainRule::ClangStatic, specifiers);
         }
@@ -592,5 +592,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | Some(group) => self.group_diagnostic(group, kind, site, None, None),
             | None => self.error(kind, site, None, None),
         }
+    }
+}
+
+/// Where Clang reports a rule of `main`: its declaration specifiers, or the
+/// name when there are none, as in `main;` (an implicit `int`), whose
+/// specifiers' source is empty.
+fn specifiers_or_name(spec: DeclarationSpecifiers<'_>, name: Identifier) -> SourceVectors {
+    if spec.source_vectors.length() == 0 {
+        name.source_vectors
+    } else {
+        spec.source_vectors
     }
 }

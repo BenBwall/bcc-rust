@@ -151,6 +151,24 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
         }
     }
 
+    /// Whether the innermost frame is a source file with no tokens left:
+    /// the next read would pop it. A directive whose line ends the file
+    /// without a new-line stops there, so that what it pushes (an
+    /// `#embed`'s tokens) goes above the file's frame.
+    pub(in crate::translation_phases::preprocessing) fn source_frame_exhausted(&mut self) -> bool {
+        if !matches!(
+            self.tokenizer_stack.last().map(|frame| &frame.frame_type),
+            Some(TokenizerFrameType::SourceFile { .. })
+        ) {
+            return false;
+        }
+        let ignored = self.context.ignore_tokenizer_errors();
+        self.context.set_ignore_tokenizer_errors(true);
+        let exhausted = self.tokenizer.clone().next_item(self.context).is_none();
+        self.context.set_ignore_tokenizer_errors(ignored);
+        exhausted
+    }
+
     pub(in crate::translation_phases::preprocessing) fn skip_and_expand_until_newline(&mut self) {
         loop {
             if matches!(

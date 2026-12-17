@@ -13,7 +13,10 @@ conventions (`ms_abi`), which Clang rejects there and bcc's back ends refuse
 by name instead.
 
 Deprecated, unavailable and discarded declarations (2026-12-12):
-`sema-deprecated-gcc` and `-clang` pin `-Wdeprecated-declarations` for
+`sema-deprecated-invalid-byte-gcc` pins GCC's place after a byte that is no
+UTF-8 earlier on the line (one column, three bytes of text; checked against
+GCC 13.3 on 16 December 2026). `sema-deprecated-gcc` and `-clang` pin
+`-Wdeprecated-declarations` for
 functions, objects, typedefs, tags, members and enumerators in the GNU, C23
 and `gnu::` spellings, with and without a message: each compiler's place (the
 name in Clang; GCC's `input_location`, the first token of the line its lexer
@@ -893,7 +896,7 @@ The lexer no longer forms header names: an `#include` operand is ordinary prepro
 | `UnknownPragmaSTDCArgument` | rendered | [pp-unknown-pragma-s-t-d-c-argument.c](pp-unknown-pragma-s-t-d-c-argument.c) |
 | `ExtraTokensAfterPragmaOnce` | rendered | [pp-extra-tokens-after-pragma-once.c](pp-extra-tokens-after-pragma-once.c) |
 | `ExtraTokensAfterPragmaOperator` | rendered | [pp-extra-tokens-after-pragma-operator.c](pp-extra-tokens-after-pragma-operator.c) |
-| `ExtraTokensAfterIncludeDirective` | rendered | [pp-extra-tokens-after-include-directive.c](pp-extra-tokens-after-include-directive.c). A written angle name followed immediately by `>` or `=` (which ordinary lexing reads as `>>` or `>=`) warns at the first character after the closing `>`. While the quoted-backslash extension is accepted, non-whitespace text after the first closing quote also warns at its first character; whitespace alone does not. Both cases are covered by `preprocessing/tests/header_name_regressions.rs`. |
+| `ExtraTokensAfterIncludeDirective` | rendered | [pp-extra-tokens-after-include-directive.c](pp-extra-tokens-after-include-directive.c). A written angle name followed immediately by `>` or `=` (which ordinary lexing reads as `>>` or `>=`) warns at the first character after the closing `>`. While the quoted-backslash extension is accepted, non-whitespace text after the first closing quote also warns at its first character; whitespace alone does not. Both cases are covered by `preprocessing/tests/header_name_regressions.rs`. [pp-include-tail-at-end-of-file.c](pp-include-tail-at-end-of-file.c): a tail that runs to the end of the file without a newline still reads the header (`included-error.h`'s error follows), as GCC and Clang do; the preprocessor once panicked there. |
 | `ExtraTokensAfterIfdefDirective` | rendered | [pp-extra-tokens-after-ifdef-directive.c](pp-extra-tokens-after-ifdef-directive.c) |
 | `ExtraTokensAfterIfndefDirective` | rendered | [pp-extra-tokens-after-ifndef-directive.c](pp-extra-tokens-after-ifndef-directive.c) |
 | `STDCPragmaDirectiveWithoutArgument` | rendered | [pp-s-t-d-c-pragma-directive-without-argument.c](pp-s-t-d-c-pragma-directive-without-argument.c) |
@@ -1254,7 +1257,7 @@ below; implicit functions are reported under `-Wimplicit-function-declaration`
 | `NonConstantInitializer` | [static-initializer](sema2-static-initializer.c) | Static arithmetic/address constant eligibility. |
 | `NonConstantInitializer`, `FoldedIntegerConstant`, `Extension(ConstantCompoundLiteral)` | [GCC](sema-static-compound-literal-gcc.c), [Clang](sema-static-compound-literal-clang.c) | Compound literals in static initializers and integer constants under each identity: GCC's whole-literal wrappers and their pedantic report, Clang's folded literal values, and the forms both reject. |
 | `ConstantOverflow` | [static-overflow](sema2-static-overflow.c) | Shared exceptional constant evaluation in initializers. |
-| `InvalidConstant`, `NonPositiveBitIntWidth`, `SignedBitIntWidth`, `BitIntWidthTooLarge` | [GCC](sema-bitint-width-gcc.c), [Clang](sema-bitint-width-clang.c) | `_BitInt` widths in declarations, typedefs, casts, `sizeof` and `_Generic`: GCC's value checks against its 65535-bit maximum, Clang's zero-extended 64-bit reading against 2^23 bits, and the compound literal Clang folds and GCC rejects. |
+| `InvalidConstant`, `NonPositiveBitIntWidth`, `SignedBitIntWidth`, `BitIntWidthTooLarge` | [GCC](sema-bitint-width-gcc.c), [Clang](sema-bitint-width-clang.c) | `_BitInt` widths in declarations, typedefs, casts, `sizeof` and `_Generic`: GCC's value checks against its 65535-bit maximum, Clang's zero-extended 64-bit reading against 2^23 bits, and the compound literal Clang folds and GCC rejects. [A width of a type wider than 128 bits](sema-bit-int-wide-width.c) is read from its low bits, as Clang reads it (checked against Clang 23.1.5 on 16 December 2026: the same lines, in Clang's words). |
 | `OverflowBuiltinOperand`, `OverflowBuiltinResult` | [Clang](sema-stdckdint-clang.c), [GCC](sema-stdckdint-gcc.c); kinds in `semantic_analysis/tests/scalar_builtins.rs` | The first argument `__builtin_add_overflow`, `__builtin_sub_overflow` or `__builtin_mul_overflow` refuses, in each compiler's words. Under Clang's rules a call that `ckd_add`, `ckd_sub` or `ckd_mul` wrote also refuses plain `char`, `bool`, bit-precise and enumerated types (C23 §7.20.1p3). A short result and direct builtin calls are not affected. |
 | `OverflowBuiltinBitInt` | unit tests in `semantic_analysis/tests/bit_int_types.rs` | Clang's refusal of `__builtin_mul_overflow` with a signed `_BitInt` operand or result of more than 128 bits, under the Clang identity only; unsigned ones and the other overflow builtins are accepted. |
 | `AtomicBuiltinBitInt`, `AtomicOperandSize`, `AtomicOperandBytes` | unit tests in `semantic_analysis/tests/bit_int_types.rs` | Clang's refusals of `_BitInt` objects in the `__atomic` value builtins and in `__sync` builtins of a width that is no power of two, under the Clang identity only, and of a `__sync` builtin on more than 16 bytes, which GCC refuses too. |
@@ -1289,12 +1292,14 @@ pinned by the `.args` sidecars.
 | `InvalidFunctionDefinition` | [function-declarator](sema3-function-declarator.c) |
 | `FunctionDefinitionStorage` | [function-storage](sema3-function-storage.c) |
 | `NestedFunctionStorage` | [nested-function-storage](sema-nested-function-storage.c) |
+| `InvalidInference` | [GCC's later declarators](sema-auto-type-later-declarators-gcc.c): GCC reports a second declarator of `__auto_type` after a valid first one, and an uninitialized first one, and reads no further, as bcc does; it once analyzed a declarator past the fault as valid and stopped on its missing initializer. Checked 16 December 2026 against GCC 13.3: the same lines. |
+| `NestedFunctionInParameter` | [GCC's rules](sema-nested-function-in-parameter-gcc.c): a named refusal of GCC's noncompile/pr30552-4.c, whose nested body semantic analysis would enter before the enclosing function's, though numbered after it (an assertion once stopped it); [Clang's](sema-nested-function-in-parameter-clang.c), whose parser rejects both definitions |
 | `IncompleteFunctionReturn` | [function-return](sema3-function-return.c) |
 | `InvalidDefinitionParameterList` | [parameter-list](sema3-parameter-list.c) |
 | `UnnamedDefinitionParameter` | [parameter-name](sema3-parameter-name.c), [parameter typedef warning](sema3-parameter-typedef-warn.c) |
 | `IncompleteDefinitionParameter` | [parameter-complete](sema3-parameter-complete.c) |
 | `DefinitionStarArray` | [parameter-star](sema3-parameter-star.c) |
-| `Main` | [bcc's format](sema3-main.c); GCC's rules under `-Wall`: [return type](sema-main-gcc-return.c), [first](sema-main-gcc-first.c) and [third](sema-main-gcc-third.c) parameter, [count](sema-main-gcc-count.c), [static](sema-main-gcc-static.c), [variadic](sema-main-gcc-variadic.c), [object](sema-main-gcc-object.c), [`-Werror`](sema-main-gcc-werror.c); Clang's rules: [return type](sema-main-clang-return.c) and [its strict error](sema-main-clang-strict.c), [first](sema-main-clang-first.c) and [third](sema-main-clang-third.c) parameter, [one parameter](sema-main-clang-one.c), [too many](sema-main-clang-count.c), [static](sema-main-clang-static.c), [variadic](sema-main-clang-variadic.c), [object](sema-main-clang-object.c) |
+| `Main` | [bcc's format](sema3-main.c); GCC's rules under `-Wall`: [return type](sema-main-gcc-return.c), [first](sema-main-gcc-first.c) and [third](sema-main-gcc-third.c) parameter, [count](sema-main-gcc-count.c), [static](sema-main-gcc-static.c), [variadic](sema-main-gcc-variadic.c), [object](sema-main-gcc-object.c), [`-Werror`](sema-main-gcc-werror.c); Clang's rules: [return type](sema-main-clang-return.c) and [its strict error](sema-main-clang-strict.c), [first](sema-main-clang-first.c) and [third](sema-main-clang-third.c) parameter, [one parameter](sema-main-clang-one.c), [too many](sema-main-clang-count.c), [static](sema-main-clang-static.c), [variadic](sema-main-clang-variadic.c), [object](sema-main-clang-object.c), [object without specifiers](sema-main-clang-implicit.c) (`main;`, reported at the name, as Clang does) |
 | `IncompleteInternalTentative` | [internal-tentative](sema3-internal-tentative.c) |
 | `DuplicateDefinition` | [definition](sema3-definition.c) |
 | `TentativeArrayAssumedOne` | [array-completion](sema3-array-completion.c) |
@@ -1503,7 +1508,7 @@ unknown-attribute warning of the Clang identity.
 
 ### GNU vector constraints
 
-The four `sema-vector-*` fixtures cover `InvalidVectorAttribute` (invalid byte
+[`sema-vector-size-too-large`](sema-vector-size-too-large.c) refuses more lanes than Clang counts (u32) or GCC takes (2147483646), where Clang says `vector size too large` and GCC `number of vector components ... exceeds 2147483646`. The four other `sema-vector-*` fixtures cover `InvalidVectorAttribute` (invalid byte
 count), `InvalidVectorElement` (a void element, which GCC words "invalid vector
 type for attribute 'vector_size'"), `InvalidVectorOperand` (unsafe scalar splat, floating
 remainder, logical negation and vector element addresses), `InvalidVectorBuiltin` (runtime shuffle index

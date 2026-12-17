@@ -343,15 +343,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     .filter(|descriptor| descriptor.operation.retains_instance())
                     .map(|descriptor| self.checked_named_builtin(info, descriptor, arguments)),
             },
-            | Some(binding) if direct && self.declared_alloca(binding) => Callee::Builtin {
-                binding:  Some(binding),
-                direct:   Some(self.correspondence.entity(binding, self.bindings[binding])),
-                instance: Some(self.checked_named_builtin(
-                    info,
-                    crate::builtins::BuiltinId::PlainAlloca.descriptor(),
-                    arguments,
-                )),
-            },
+            // A call with another number of arguments, through a declaration
+            // without a prototype, calls the function, as GCC's does.
+            | Some(binding) if direct && arguments.len() == 1 && self.declared_alloca(binding) =>
+                Callee::Builtin {
+                    binding:  Some(binding),
+                    direct:   Some(self.correspondence.entity(binding, self.bindings[binding])),
+                    instance: Some(self.checked_named_builtin(
+                        info,
+                        crate::builtins::BuiltinId::PlainAlloca.descriptor(),
+                        arguments,
+                    )),
+                },
             | Some(binding) if direct => Callee::Direct {
                 entity: self.correspondence.entity(binding, self.bindings[binding]),
                 binding,

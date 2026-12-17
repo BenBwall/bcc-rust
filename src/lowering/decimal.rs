@@ -250,6 +250,18 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         source: SourceVectors,
     ) -> Result<Item, LoweringError> {
         let unsupported = || LoweringError::missing("a decimal conversion has no lowering", source);
+        // A `_BitInt` wider than 128 bits is held in memory; GCC converts
+        // it with libgcc's `__bid_floatbitint*` and `__bid_fix*bitint`
+        // routines, which bcc does not call.
+        if matches!(
+            (from, target),
+            (Repr::Aggregate, Repr::Decimal { .. }) | (Repr::Decimal { .. }, Repr::Aggregate)
+        ) {
+            return Err(LoweringError::unsupported(
+                super::errors::Construct::WideBitIntDecimal,
+                source,
+            ));
+        }
         // A complex value converts through its real part, and a decimal
         // value to a complex type gives its real part, the imaginary part
         // zero (C23 §6.3.1.7, p. 48; PDF p. 61), for GNU complex integer
