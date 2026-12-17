@@ -43,14 +43,16 @@ use crate::{
     diagnostics::format_in,
     translation_phases::{
         SourceVectors,
-        parsing::AttributeSyntax,
-        parsing::syntax::{
-            AttributedStatement,
-            BlockItem,
-            Expression,
-            ExpressionSlot,
-            ExpressionType,
-            StatementType as S,
+        parsing::{
+            AttributeSyntax,
+            syntax::{
+                AttributedStatement,
+                BlockItem,
+                Expression,
+                ExpressionSlot,
+                ExpressionType,
+                StatementType as S,
+            },
         },
     },
 };

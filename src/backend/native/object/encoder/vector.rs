@@ -46,7 +46,14 @@ pub(super) fn instruction<'a>(name: &str, args: &'a str) -> Result<Code<'a>> {
                 byte: 0xA9,
             };
             let wide = name == "vfmadd213sd";
-            code.vex_wide(opcode, false, wide, operands[1].reg()?, operands[2].reg()?, operands[0])?;
+            code.vex_wide(
+                opcode,
+                false,
+                wide,
+                operands[1].reg()?,
+                operands[2].reg()?,
+                operands[0],
+            )?;
         },
         | _ => {
             let spec = spec(name).ok_or(Error("unknown machine instruction"))?;
@@ -65,8 +72,7 @@ pub(super) fn validate(name: &str, operands: &[Operand<'_>]) -> Result<()> {
             matches!(a, Operand::Mem { .. }) && (b.xmm() || b.ymm())
                 || matches!(b, Operand::Mem { .. }) && (a.xmm() || a.ymm()),
         | ("vzeroupper" | "vzeroall" | "xgetbv", operands) => operands.is_empty(),
-        | ("vfmadd213ss" | "vfmadd213sd", &[a, b, c]) =>
-            Shape::Xm.accepts(a) && b.xmm() && c.xmm(),
+        | ("vfmadd213ss" | "vfmadd213sd", &[a, b, c]) => Shape::Xm.accepts(a) && b.xmm() && c.xmm(),
         | (name, operands) => match spec(name) {
             | Some(spec) => return spec.validate(operands),
             | None => false,

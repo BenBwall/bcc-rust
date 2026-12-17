@@ -5,9 +5,10 @@
 //! approximations each processor computes its own way, so they stop the run
 //! as unsupported rather than give one processor's values; `xgetbv` reads
 //! the modeled processor's XCR0, and the modeled processor's random number
-//! generator never has a number ready (`rdrand`, `rdseed`). The conversions round as MXCSR's default
-//! mode does, to nearest even, and no instruction records the exception
-//! flags: the interpreter models neither another mode nor the flags.
+//! generator never has a number ready (`rdrand`, `rdseed`). The conversions
+//! round as MXCSR's default mode does, to nearest even, and no instruction
+//! records the exception flags: the interpreter models neither another mode nor
+//! the flags.
 
 use super::{
     Machine,
@@ -81,7 +82,8 @@ impl Machine<'_, '_, '_> {
                 | _ => Type::I64,
             };
             let address = self.value(operands[0]);
-            self.memory.store(ty, RuntimeValue::Int(0), address, Align::BYTE)?;
+            self.memory
+                .store(ty, RuntimeValue::Int(0), address, Align::BYTE)?;
             return Ok(Some(RuntimeValue::Int(0)));
         }
         if intrinsic == Intrinsic::Xgetbv {

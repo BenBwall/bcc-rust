@@ -140,10 +140,26 @@ mod tests {
         // words; Clang's rules apply them to the statement. A secondary
         // statement is no block item.
         for (identity, source, refused) in [
-            ("gcc", "int g (int); int f (int x) { __attribute__((musttail)) return g (x); }", true),
-            ("gcc", "int g (int); int f (int x) { __attribute__((unused)) return g (x); }", true),
-            ("clang", "int g (int); int f (int x) { __attribute__((musttail)) return g (x); }", false),
-            ("gcc", "int g (int); int f (int x) { __attribute__((fallthrough)); return g (x); }", false),
+            (
+                "gcc",
+                "int g (int); int f (int x) { __attribute__((musttail)) return g (x); }",
+                true,
+            ),
+            (
+                "gcc",
+                "int g (int); int f (int x) { __attribute__((unused)) return g (x); }",
+                true,
+            ),
+            (
+                "clang",
+                "int g (int); int f (int x) { __attribute__((musttail)) return g (x); }",
+                false,
+            ),
+            (
+                "gcc",
+                "int g (int); int f (int x) { __attribute__((fallthrough)); return g (x); }",
+                false,
+            ),
         ] {
             let output = bcc(&[
                 LINUX,
@@ -153,7 +169,11 @@ mod tests {
                 source,
             ]);
             let stderr = text(&output.stderr);
-            assert_eq!(!output.status.success(), refused, "{identity} {source}: {stderr}");
+            assert_eq!(
+                !output.status.success(),
+                refused,
+                "{identity} {source}: {stderr}"
+            );
             assert_eq!(
                 stderr.contains("expected identifier or '(' before 'return'"),
                 refused,

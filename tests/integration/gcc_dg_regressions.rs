@@ -2088,9 +2088,16 @@ mod tests {
             .concat());
             let stderr = text(&output.stderr);
             assert!(output.status.success(), "{flags:?}: {stderr}");
-            assert_eq!(stderr.matches(note).count(), usize::from(reported), "{flags:?}: {stderr}");
+            assert_eq!(
+                stderr.matches(note).count(),
+                usize::from(reported),
+                "{flags:?}: {stderr}"
+            );
             if reported {
-                assert!(stderr.contains("<input>:1:9") || stderr.contains(":1:9"), "{stderr}");
+                assert!(
+                    stderr.contains("<input>:1:9") || stderr.contains(":1:9"),
+                    "{stderr}"
+                );
             }
         }
         let errors = bcc(&[

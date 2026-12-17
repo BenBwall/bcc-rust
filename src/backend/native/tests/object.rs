@@ -1024,7 +1024,11 @@ fn vector_extension_encodings() {
     }
     for (a, b, c) in [(0, 1, 2), (2, 9, 0), (15, 8, 7), (3, 12, 11)] {
         for op in ["vfmadd213ss", "vfmadd213sd"] {
-            writeln!(&mut text, "{op} %xmm{a},%xmm{b},%xmm{c}\n{op} 8(%r13),%xmm{b},%xmm{c}").unwrap();
+            writeln!(
+                &mut text,
+                "{op} %xmm{a},%xmm{b},%xmm{c}\n{op} 8(%r13),%xmm{b},%xmm{c}"
+            )
+            .unwrap();
         }
     }
     equivalent(&text).unwrap();

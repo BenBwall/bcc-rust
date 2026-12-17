@@ -1005,8 +1005,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(__builtin_ia32_rdrand64_s
             (
                 &["--compiler-identity=gcc", "-DGATED"],
                 &[
-                    "inlining failed in call to 'always_inline' '_rdrand32_step': target \
-                     specific option mismatch",
+                    "inlining failed in call to 'always_inline' '_rdrand32_step': target specific \
+                     option mismatch",
                     "'__builtin_ia32_rdseed64_step' needs isa option -mrdseed",
                 ],
             ),
@@ -1038,15 +1038,26 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(__builtin_ia32_rdrand64_s
         )
         .unwrap();
         let gpr = gpr.to_str().unwrap();
-        for (identity, builds) in [("--compiler-identity=gcc", true), ("--compiler-identity=clang", false)] {
+        for (identity, builds) in [
+            ("--compiler-identity=gcc", true),
+            ("--compiler-identity=clang", false),
+        ] {
             let output = bcc(&[identity, "-ffreestanding", "-c", gpr, "-o", object]);
-            assert_eq!(output.status.success(), builds, "{identity}: {}", text(&output.stderr));
+            assert_eq!(
+                output.status.success(),
+                builds,
+                "{identity}: {}",
+                text(&output.stderr)
+            );
         }
         let direct = temporary("random-direct.c");
         std::fs::write(&direct, "#include <rdseedintrin.h>\n").unwrap();
         let direct = direct.to_str().unwrap();
         for (identity, wanted) in [
-            ("--compiler-identity=gcc", "include <x86gprintrin.h> instead"),
+            (
+                "--compiler-identity=gcc",
+                "include <x86gprintrin.h> instead",
+            ),
             ("--compiler-identity=clang", "include <immintrin.h> instead"),
         ] {
             let output = bcc(&[identity, "-ffreestanding", "-c", direct, "-o", object]);
