@@ -37,6 +37,9 @@ pub(super) enum AttributeSite {
     /// selects the basic type follows the last of them
     /// (`DeclarationSpecifiers::type_after_attributes`).
     Specifiers { type_after: bool },
+    /// Among a structure or union member's specifiers, likewise, where an
+    /// alignment applies to the member's storage rather than to the type.
+    MemberSpecifiers { type_after: bool },
     /// After a member's declarator, where an alignment applies to the
     /// member's storage.
     MemberDeclarator,
@@ -55,8 +58,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         chain: Option<&'tu super::SpecifierExtension<'tu>>,
         site: AttributeSite,
     ) -> TypeId {
-        let member = site == AttributeSite::MemberDeclarator;
-        let tcc_mode = site == AttributeSite::Specifiers { type_after: false };
+        let member = matches!(
+            site,
+            AttributeSite::MemberDeclarator | AttributeSite::MemberSpecifiers { .. }
+        );
+        let tcc_mode = matches!(
+            site,
+            AttributeSite::Specifiers { type_after: false }
+                | AttributeSite::MemberSpecifiers { type_after: false }
+        );
         let mut current = chain;
         while let Some(item) = current {
             if let super::SpecifierExtensionKind::Attributes(a) = item.kind {
@@ -73,7 +83,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     ty = if self.layout_attribute(a) {
                         self.types.unmodeled(UnmodeledType::ExtendedVector)
                     } else {
-                        self.vector_attribute(ty, a, member, member)
+                        self.vector_attribute(
+                            ty,
+                            a,
+                            site == AttributeSite::MemberDeclarator,
+                            member,
+                        )
                     };
                 }
                 current = item.next;
@@ -610,17 +625,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 ));
             }
         }
-        // After a member's declarator, `aligned` alone sets the member's
-        // storage alignment, which it can only raise, even for a vector
-        // member: GCC and Clang place `v4d v __attribute__((aligned(8)))`
-        // at the vector's own 32-byte boundary. A typedef or an object
-        // declaration takes it as the vector type's alignment, which it may
-        // lower. GCC manual, "Common Variable Attributes" (`aligned`).
+        // In a member's declaration, before or after its declarator and
+        // beside `vector_size` or alone, `aligned` sets the member's
+        // storage alignment ([`Self::declared_alignment`]), which it can
+        // only raise, even for a vector member: GCC and Clang place
+        // `int v __attribute__((vector_size(32), aligned(8)))` at the
+        // vector's own 32-byte boundary. A typedef or an object declaration
+        // takes it as the vector type's alignment, which it may lower.
+        // GCC manual, "Common Variable Attributes" (`aligned`).
         let member_storage = member && bytes.is_none();
         if let Some((element, count, mut align)) = vector.filter(|_| !member_storage) {
             if let Some(value) = alignment {
                 if let Some(value) = value.filter(|n| n.is_power_of_two()) {
-                    if self.honours_alignment(value, a.source_vectors) {
+                    if !member && self.honours_alignment(value, a.source_vectors) {
                         align = value;
                     }
                 } else {

@@ -3376,11 +3376,13 @@ bit-fields, occupied-bit sizing of packed unions and lowering/static packing
 of fields spanning more than their declared slot. Microsoft bit-field units
 follow bundled Clang, including its MinGW/MSVC alignment difference.
 GNU `aligned` uses semantic integer constant evaluation; `vector_size` retains
-its token reducer. After a member's declarator, `aligned` sets the member's
-storage alignment, which it can only raise, also for a vector member (`V v
-__attribute__((aligned(8)))` with a 32-byte `V` stays at a 32-byte offset, as
-in GCC and Clang); on a typedef or an object it sets the vector type's
-alignment, which it may lower. C11 §6.7.5p4,p6 combines multiple `_Alignas` requests before
+its token reducer. In a member's declaration, among its specifiers or after its
+declarator, alone or beside `vector_size` in either order and spelling,
+`aligned` sets the member's storage alignment, which it can only raise, also
+for a vector member (`V v __attribute__((aligned(8)))` with a 32-byte `V`,
+and `int v __attribute__((vector_size(32), aligned(8)))`, stay at a 32-byte
+offset, as in GCC and Clang); on a typedef or an object it sets the vector
+type's alignment, which it may lower. C11 §6.7.5p4,p6 combines multiple `_Alignas` requests before
 checking natural alignment, including runtime-sized arrays and VLA typedefs.
 In a declaration that declares no object (`_Alignas (0) struct s;`), the
 operand is checked as each compiler checks it (an incomplete structure, union

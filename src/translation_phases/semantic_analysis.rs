@@ -1646,7 +1646,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     self.work.push(Work::RecordMemberBase(tag, member, members));
                     self.work.push(Work::VectorAttributes(
                         member.extensions,
-                        vectors::AttributeSite::Specifiers {
+                        vectors::AttributeSite::MemberSpecifiers {
                             type_after: member.type_after_attributes,
                         },
                     ));
