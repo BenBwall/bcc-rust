@@ -1105,7 +1105,12 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
         };
         for (identity, compiler) in references {
             let callee = object(compiler, &["-DCALLEE"]);
-            let expected = build_and_run(compiler, &source, &["-mavx2", callee.to_str().unwrap()]);
+            // The atomic vector record's loads and stores call libatomic.
+            let expected = build_and_run(
+                compiler,
+                &source,
+                &["-mavx2", callee.to_str().unwrap(), "-latomic"],
+            );
             std::fs::remove_file(&callee).unwrap();
             for flags in COMPILED {
                 for (half, other) in [(&["-DCALLEE"][..], &[][..]), (&[], &["-DCALLEE"])] {
@@ -1115,7 +1120,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
                     let output = build_and_run(
                         compiler,
                         mine.to_str().unwrap(),
-                        &[theirs.to_str().unwrap()],
+                        &[theirs.to_str().unwrap(), "-latomic"],
                     );
                     std::fs::remove_file(mine).unwrap();
                     std::fs::remove_file(theirs).unwrap();
@@ -1133,7 +1138,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
                 let output = build_and_run(
                     compiler,
                     definitions.to_str().unwrap(),
-                    &[calls.to_str().unwrap()],
+                    &[calls.to_str().unwrap(), "-latomic"],
                 );
                 std::fs::remove_file(definitions).unwrap();
                 std::fs::remove_file(calls).unwrap();

@@ -25,6 +25,7 @@ use crate::{
     translation_phases::Context,
     util::bump::{
         ArenaMap,
+        ArenaSet,
         ArenaVec,
         Bump,
     },
@@ -79,6 +80,7 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             external: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             scope_entries: ArenaVec::new_in(scratch),
             parameters: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            member_declarators: ArenaSet::with_hasher_in(FxBuildHasher, scratch),
             work: ArenaVec::new_in(scratch),
             values: ArenaVec::new_in(scratch),
             integers: ArenaVec::new_in(scratch),

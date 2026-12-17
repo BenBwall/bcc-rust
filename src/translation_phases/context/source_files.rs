@@ -300,6 +300,17 @@ impl<'tu> Context<'tu> {
         }
     }
 
+    /// Whether all of `file` is a system header: one found through a system
+    /// directory, beside a system header or included from one, which header
+    /// search marks before the file is lexed.
+    /// C99: implementation-defined header places, §6.10.2p2-3, pp. 149-150;
+    /// PDF pp. 161-162.
+    pub(crate) fn is_system_header_file(&self, file: u32) -> bool {
+        self.system_headers
+            .get(&self.physical_source_file(file))
+            .is_some_and(|&from| from == 0)
+    }
+
     /// Whether any part of `file` is a system header.
     pub(crate) fn has_system_header_part(&self, file: u32) -> bool {
         self.system_headers.contains_key(&file)

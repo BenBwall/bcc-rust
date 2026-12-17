@@ -37,6 +37,9 @@ pub(super) enum AttributeSite {
     /// selects the basic type follows the last of them
     /// (`DeclarationSpecifiers::type_after_attributes`).
     Specifiers { type_after: bool },
+    /// Among a structure or union member's specifiers, likewise, where an
+    /// alignment applies to the member's storage rather than to the type.
+    MemberSpecifiers { type_after: bool },
     /// After a member's declarator, where an alignment applies to the
     /// member's storage.
     MemberDeclarator,
@@ -55,8 +58,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         chain: Option<&'tu super::SpecifierExtension<'tu>>,
         site: AttributeSite,
     ) -> TypeId {
-        let storage_alignment = site == AttributeSite::MemberDeclarator;
-        let tcc_mode = site == AttributeSite::Specifiers { type_after: false };
+        let member = matches!(
+            site,
+            AttributeSite::MemberDeclarator | AttributeSite::MemberSpecifiers { .. }
+        );
+        let tcc_mode = matches!(
+            site,
+            AttributeSite::Specifiers { type_after: false }
+                | AttributeSite::MemberSpecifiers { type_after: false }
+        );
         let mut current = chain;
         while let Some(item) = current {
             if let super::SpecifierExtensionKind::Attributes(a) = item.kind {
@@ -73,7 +83,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     ty = if self.layout_attribute(a) {
                         self.types.unmodeled(UnmodeledType::ExtendedVector)
                     } else {
-                        self.vector_attribute(ty, a, storage_alignment)
+                        self.vector_attribute(
+                            ty,
+                            a,
+                            site == AttributeSite::MemberDeclarator,
+                            member,
+                        )
                     };
                 }
                 current = item.next;
@@ -468,7 +483,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     /// GNU `vector_size` operates on the element even on a pointer, array or
-    /// function declarator. Explicit stacks rebuild the derivations.
+    /// function declarator. Explicit stacks rebuild the derivations. With
+    /// `storage_alignment`, `aligned` alone on a type that is no vector
+    /// aligns the declared object; with `member`, after a member's
+    /// declarator, it does so for a vector type too.
     /// GNU extension: GCC manual, "Vector Extensions".
     /// <https://gcc.gnu.org/onlinedocs/gcc/Vector-Extensions.html>
     pub(super) fn vector_attribute(
@@ -476,6 +494,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         mut ty: TypeId,
         a: &AttributeSpecifier<'tu>,
         storage_alignment: bool,
+        member: bool,
     ) -> TypeId {
         let tokens = a.tokens;
         let mut bytes = None;
@@ -606,10 +625,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 ));
             }
         }
-        if let Some((element, count, mut align)) = vector {
+        // In a member's declaration, before or after its declarator and
+        // beside `vector_size` or alone, `aligned` sets the member's
+        // storage alignment ([`Self::declared_alignment`]), which it can
+        // only raise, even for a vector member: GCC and Clang place
+        // `int v __attribute__((vector_size(32), aligned(8)))` at the
+        // vector's own 32-byte boundary. A typedef or an object declaration
+        // takes it as the vector type's alignment, which it may lower.
+        // GCC manual, "Common Variable Attributes" (`aligned`).
+        let member_storage = member && bytes.is_none();
+        if let Some((element, count, mut align)) = vector.filter(|_| !member_storage) {
             if let Some(value) = alignment {
                 if let Some(value) = value.filter(|n| n.is_power_of_two()) {
-                    if self.honours_alignment(value, a.source_vectors) {
+                    if !member && self.honours_alignment(value, a.source_vectors) {
                         align = value;
                     }
                 } else {

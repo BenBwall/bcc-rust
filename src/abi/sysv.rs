@@ -120,6 +120,7 @@ pub(super) fn result<'s>(
         return Ok(ResultPlan::wide(layout));
     }
     if layout.flags.contains(AggregateFlags::COMPLEX)
+        && !layout.flags.contains(AggregateFlags::MEMORY)
         && layout
             .scalars
             .first()
@@ -140,8 +141,12 @@ pub(super) fn result<'s>(
     if layout.flags.contains(AggregateFlags::VECTOR) {
         match layout.scalars {
             | [] => return Ok(memory(registers)),
-            // Clang's 32-byte vector result without AVX: XMM0 and XMM1.
+            // Clang's 32-byte vector result without AVX: XMM0 and XMM1. The
+            // return area holds two 16-byte registers, so it is 16-aligned
+            // even where a typedef lowers the vector's alignment
+            // (`aligned(8)`).
             | [low, high] => {
+                let sixteen = Align::from_bytes(16).expect("16 is a power of two");
                 return Ok(ResultPlan::Registers {
                     layout,
                     registers: ResultRegisters {
@@ -149,7 +154,11 @@ pub(super) fn result<'s>(
                         first:         low.ty,
                         second:        Some(high.ty),
                         second_offset: u16::try_from(high.offset).unwrap_or(u16::MAX),
-                        align:         layout.align,
+                        align:         if layout.align.bytes() < 16 {
+                            sixteen
+                        } else {
+                            layout.align
+                        },
                         whole:         0,
                     },
                 });
@@ -326,18 +335,19 @@ pub(crate) enum Classification {
 ///
 /// An aggregate larger than two eightbytes is MEMORY, since without vector
 /// types no larger one is passed in registers; so is one with a misaligned
-/// member or a flexible array member, as Clang decides, or with a one-lane
-/// vector member that the claimed compiler classifies as MEMORY. Otherwise each
-/// scalar's classes merge into the eightbytes it covers, and the clean-up
-/// runs.
+/// member, as Clang decides, or one lowering marks `memory` for the claimed
+/// compiler: with a flexible array member or an atomic member under
+/// Clang's rules, or a one-lane vector member either classifies as MEMORY.
+/// Otherwise each scalar's classes merge into the eightbytes it covers, and the
+/// clean-up runs.
 /// psABI §3.2.3, "Classification", rules 1-5.
 pub(crate) fn classify(layout: AggregateLayout<'_>) -> Classification {
     // A transparent union's first member is classified in its place.
     let size = layout.first.map_or(layout.size, |first| first.size);
     if size > AggregateLayout::MAX_SCALAR_BYTES
-        || layout.flags.intersects(
-            AggregateFlags::UNALIGNED | AggregateFlags::FLEXIBLE | AggregateFlags::MEMORY,
-        )
+        || layout
+            .flags
+            .intersects(AggregateFlags::UNALIGNED | AggregateFlags::MEMORY)
     {
         return Classification::Memory;
     }

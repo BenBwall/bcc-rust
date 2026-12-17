@@ -327,7 +327,22 @@ pub(super) fn lower_c<'ir>(
     source: &str,
     target: Target,
 ) -> Module<'ir> {
-    let configuration = CompilerConfiguration::default().with_target(target);
+    lower_c_with(
+        tu,
+        arena,
+        source,
+        CompilerConfiguration::default().with_target(target),
+    )
+}
+
+/// As [`lower_c`], under `configuration`, whose target the module is for.
+pub(super) fn lower_c_with<'ir>(
+    tu: &Bump,
+    arena: &'ir Bump,
+    source: &str,
+    configuration: CompilerConfiguration,
+) -> Module<'ir> {
+    let target = configuration.target();
     let source = tu.alloc_str(&format!("{source}\n"));
     let mut context = Context::with_configuration(tu, configuration);
     let unit = parse_translation_unit(

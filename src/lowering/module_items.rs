@@ -1424,6 +1424,12 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
                             vectors.arguments,
                         )?
                     };
+                    let layout = if variadic && self.rules() == crate::configuration::RuleSet::Clang
+                    {
+                        variadic_stack_argument(layout)
+                    } else {
+                        layout
+                    };
                     aggregates.push(AggregateParam {
                         index,
                         abi: ParamAbi::Aggregate(layout),
@@ -3250,6 +3256,37 @@ pub(super) fn at(kind: LoweringErrorKind, source: SourceVectors) -> LoweringErro
     LoweringError {
         kind,
         source: Some(source),
+    }
+}
+
+/// A named parameter `layout` of a variadic function under Clang's rules:
+/// one AVX would pass whole in a YMM register goes on the stack instead,
+/// aligned to its size. Clang still classifies such a vector, or a record
+/// wrapping one, as SSE and SSEUP and passes it as the LLVM vector type
+/// (`<8 x i32>`), but LLVM assigns YMM registers only outside variadic
+/// functions (`CC_X86_64_C`'s `CCIfNotVarArg`) and places the vector in a
+/// stack slot aligned to the vector type's size, 32 bytes, even where a
+/// typedef or the record lowers the C alignment. GCC's named ones in YMM are
+/// refused ([`Unit::check_foreign_vectors`]). Measured with the pinned Clang
+/// 23.1.5 (`-mavx -S`).
+fn variadic_stack_argument(layout: AggregateLayout<'_>) -> AggregateLayout<'_> {
+    if !layout.flags.contains(AggregateFlags::WIDE) {
+        return layout;
+    }
+    let mut flags = layout.flags - AggregateFlags::WIDE;
+    if !flags.contains(AggregateFlags::VECTOR) {
+        flags |= AggregateFlags::MEMORY;
+    }
+    let slot = Align::from_bytes(layout.size).unwrap_or(layout.align);
+    AggregateLayout {
+        flags,
+        scalars: &[],
+        align: if slot.bytes() > layout.align.bytes() {
+            slot
+        } else {
+            layout.align
+        },
+        ..layout
     }
 }
 
