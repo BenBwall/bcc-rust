@@ -28,7 +28,7 @@ pub(crate) fn ms_bitfields_at(
     configured: Option<bool>,
 ) -> Option<bool> {
     let effective = pragmas.partition_point(|pragma| pragma.position <= position);
-    effective
-        .checked_sub(1)
-        .map_or(configured, |index| pragmas[index].ms_bitfields.or(configured))
+    effective.checked_sub(1).map_or(configured, |index| {
+        pragmas[index].ms_bitfields.or(configured)
+    })
 }

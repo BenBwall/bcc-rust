@@ -2217,22 +2217,20 @@ fn error_limit_value(option: &str) -> Option<Result<u32, ErrorLimitFault<'_>>> {
 /// radix 0: `0x` or `0X` hexadecimal, `0b` or `0B` binary, `0o` or a
 /// leading `0` octal, and decimal otherwise, with no sign or space.
 fn clang_unsigned(text: &str) -> Option<u32> {
-    let (digits, radix) = if let Some(digits) = text
-        .strip_prefix("0x")
-        .or_else(|| text.strip_prefix("0X"))
-    {
-        (digits, 16)
-    } else if let Some(digits) = text.strip_prefix("0b").or_else(|| text.strip_prefix("0B")) {
-        (digits, 2)
-    } else if let Some(digits) = text.strip_prefix("0o") {
-        (digits, 8)
-    } else if text.len() > 1
-        && let Some(digits) = text.strip_prefix('0')
-    {
-        (digits, 8)
-    } else {
-        (text, 10)
-    };
+    let (digits, radix) =
+        if let Some(digits) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+            (digits, 16)
+        } else if let Some(digits) = text.strip_prefix("0b").or_else(|| text.strip_prefix("0B")) {
+            (digits, 2)
+        } else if let Some(digits) = text.strip_prefix("0o") {
+            (digits, 8)
+        } else if text.len() > 1
+            && let Some(digits) = text.strip_prefix('0')
+        {
+            (digits, 8)
+        } else {
+            (text, 10)
+        };
     if digits.is_empty() || !digits.chars().all(|digit| digit.is_digit(radix)) {
         return None;
     }
@@ -2254,15 +2252,17 @@ enum ErrorLimitFault<'a> {
 }
 
 impl std::fmt::Display for ErrorLimitFault<'_> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            | Self::Clang(value) =>
-                write!(formatter, "invalid integral value '{value}' in '-ferror-limit {value}'"),
-            | Self::GccMissing => formatter.write_str("missing argument to '-fmax-errors='"),
-            | Self::GccNotInteger => formatter
-                .write_str("argument to '-fmax-errors=' should be a non-negative integer"),
+            | Self::Clang(value) => write!(
+                f,
+                "invalid integral value '{value}' in '-ferror-limit {value}'"
+            ),
+            | Self::GccMissing => f.write_str("missing argument to '-fmax-errors='"),
+            | Self::GccNotInteger =>
+                f.write_str("argument to '-fmax-errors=' should be a non-negative integer"),
             | Self::GccTooBig =>
-                formatter.write_str("argument to '-fmax-errors=' is bigger than 2147483647"),
+                f.write_str("argument to '-fmax-errors=' is bigger than 2147483647"),
         }
     }
 }

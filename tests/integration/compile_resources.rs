@@ -297,7 +297,10 @@ mod tests {
                 }
                 ratios.push(ratio);
             }
-            assert!(ratios.len() < 2, "the limited runs took {ratios:.2?} of the unlimited");
+            assert!(
+                ratios.len() < 2,
+                "the limited runs took {ratios:.2?} of the unlimited"
+            );
         }
     }
 

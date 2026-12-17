@@ -3,10 +3,10 @@
 //! each compiler refuses, and the other driver options this module pins:
 //! `-ffp-contract=`, the baseline `-m` options, unknown options,
 //! Clang's `#pragma ms_struct`, `//` in a C89 system header, and when
-//! `__GCC_HAVE_DWARF2_CFI_ASM` is defined. Each expectation is what Clang 23.1.5 or
-//! GCC 14.2 printed for the same input, recorded on 2026-12-17: Clang's
-//! driver passes `-ferror-limit 19` and replaces the twentieth error with a
-//! fatal error it counts; GCC has no limit unless asked, and stops after
+//! `__GCC_HAVE_DWARF2_CFI_ASM` is defined. Each expectation is what Clang
+//! 23.1.5 or GCC 14.2 printed for the same input, recorded on 2026-12-17:
+//! Clang's driver passes `-ferror-limit 19` and replaces the twentieth error
+//! with a fatal error it counts; GCC has no limit unless asked, and stops after
 //! the `N`th error with a note. Every test names its target and searches no
 //! host headers.
 #![expect(
@@ -68,7 +68,9 @@ mod tests {
         assert_eq!(output.status.code(), Some(1), "{text}");
         assert_eq!(count(&text, "error: expected expression"), 19, "{text}");
         assert!(
-            text.contains("\nfatal error: too many errors emitted, stopping now [-ferror-limit=]\n"),
+            text.contains(
+                "\nfatal error: too many errors emitted, stopping now [-ferror-limit=]\n"
+            ),
             "{text}"
         );
         assert!(text.ends_with("\n20 errors generated.\n"), "{text}");
@@ -87,7 +89,11 @@ mod tests {
         ] {
             let output = bcc(&["--diagnostic-format=clang", option], &syntax_errors(30));
             let text = stderr(&output);
-            assert_eq!(count(&text, "error: expected expression"), shown, "{option}: {text}");
+            assert_eq!(
+                count(&text, "error: expected expression"),
+                shown,
+                "{option}: {text}"
+            );
             assert_eq!(
                 text.contains("too many errors emitted"),
                 shown < 30,
@@ -105,7 +111,10 @@ mod tests {
         let text = stderr(&output);
         assert_eq!(count(&text, "error:"), 30, "{text}");
         assert!(!text.contains("terminated"), "{text}");
-        let output = bcc(&[&gcc[..], &["-fmax-errors=2"]].concat(), &syntax_errors(30));
+        let output = bcc(
+            &[&gcc[..], &["-fmax-errors=2"]].concat(),
+            &syntax_errors(30),
+        );
         let text = stderr(&output);
         assert_eq!(count(&text, "error:"), 2, "{text}");
         assert!(
@@ -129,7 +138,10 @@ mod tests {
         let text = stderr(&output);
         assert_eq!(count(&text, "warning:"), 1, "{text}");
         assert_eq!(count(&text, "error: expected expression"), 2, "{text}");
-        assert!(text.ends_with("\n1 warning and 3 errors generated.\n"), "{text}");
+        assert!(
+            text.ends_with("\n1 warning and 3 errors generated.\n"),
+            "{text}"
+        );
         let output = bcc(
             &["--diagnostic-format=clang", "-ferror-limit=2", "-Werror"],
             source,
@@ -148,7 +160,11 @@ mod tests {
         }
         let output = bcc(&["--diagnostic-format=clang", "-ferror-limit=5"], &source);
         let text = stderr(&output);
-        assert_eq!(count(&text, "error: use of undeclared identifier"), 5, "{text}");
+        assert_eq!(
+            count(&text, "error: use of undeclared identifier"),
+            5,
+            "{text}"
+        );
         assert!(text.ends_with("\n6 errors generated.\n"), "{text}");
     }
 
@@ -181,7 +197,10 @@ mod tests {
                 &["-fmax-errors=x"],
                 "error: argument to '-fmax-errors=' should be a non-negative integer",
             ),
-            (&["-fmax-errors="], "error: missing argument to '-fmax-errors='"),
+            (
+                &["-fmax-errors="],
+                "error: missing argument to '-fmax-errors='",
+            ),
             (
                 &["-fmax-errors=4294967296"],
                 "error: argument to '-fmax-errors=' is bigger than 2147483647",
@@ -225,10 +244,16 @@ mod tests {
         assert_eq!(count(&text, "error: expected expression"), 19, "{text}");
         let text = run(&["--clang-mode", "-ferror-limit=2"]);
         assert_eq!(count(&text, "error: expected expression"), 2, "{text}");
-        assert!(text.contains("fatal error: too many errors emitted"), "{text}");
+        assert!(
+            text.contains("fatal error: too many errors emitted"),
+            "{text}"
+        );
         let text = run(&["--gcc-mode", "-fmax-errors=2"]);
         assert_eq!(count(&text, "error:"), 2, "{text}");
-        assert!(text.ends_with("compilation terminated due to -fmax-errors=2.\n"), "{text}");
+        assert!(
+            text.ends_with("compilation terminated due to -fmax-errors=2.\n"),
+            "{text}"
+        );
         let text = run(&["--gcc-mode", "-ferror-limit=2"]);
         assert!(
             text.contains("error: unrecognized command-line option '-ferror-limit=2'"),
@@ -250,7 +275,10 @@ mod tests {
             "error: unsupported argument 'bogus' to option '-ffp-contract='"
         );
         let output = bcc(
-            &["--compiler-identity=gcc", "-ffp-contract=fast-honor-pragmas"],
+            &[
+                "--compiler-identity=gcc",
+                "-ffp-contract=fast-honor-pragmas",
+            ],
             "int x;\n",
         );
         assert_eq!(
@@ -286,7 +314,9 @@ mod tests {
 
     #[test]
     fn baseline_machine_options_are_what_x86_64_code_is() {
-        for option in ["-msse2", "-msse", "-mmmx", "-mfxsr", "-m80387", "-mx87", "-m64"] {
+        for option in [
+            "-msse2", "-msse", "-mmmx", "-mfxsr", "-m80387", "-mx87", "-m64",
+        ] {
             let output = bcc(&[option], "int x;\n");
             assert!(output.status.success(), "{option}: {}", stderr(&output));
         }
@@ -295,7 +325,10 @@ mod tests {
                 "-mno-sse2",
                 "bcc's x86-64 code uses the baseline instruction set",
             ),
-            ("-mno-mmx", "bcc's x86-64 code uses the baseline instruction set"),
+            (
+                "-mno-mmx",
+                "bcc's x86-64 code uses the baseline instruction set",
+            ),
             ("-m32", "bcc's x86 targets are 64-bit"),
         ] {
             let output = bcc(&[option], "int x;\n");
@@ -306,7 +339,12 @@ mod tests {
             );
         }
         let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
-            .args(["--target=wasm32-unknown-unknown", "-msse2", "--input", "int x;"])
+            .args([
+                "--target=wasm32-unknown-unknown",
+                "-msse2",
+                "--input",
+                "int x;",
+            ])
             .env("NO_COLOR", "1")
             .output()
             .unwrap();
@@ -320,7 +358,10 @@ mod tests {
     fn unknown_options_are_named_as_the_identity_names_them() {
         let output = bcc(&["-fbogus"], "int x;\n");
         assert_eq!(output.status.code(), Some(1));
-        assert_eq!(stderr(&output).trim_end(), "error: unknown argument: '-fbogus'");
+        assert_eq!(
+            stderr(&output).trim_end(),
+            "error: unknown argument: '-fbogus'"
+        );
         let output = bcc(&["--compiler-identity=gcc", "-mbogus"], "int x;\n");
         assert_eq!(
             stderr(&output).trim_end(),
@@ -335,12 +376,12 @@ mod tests {
     #[test]
     fn ms_struct_pragma_sets_the_layout_of_later_definitions() {
         let source = "#pragma ms_struct on\nstruct S { unsigned char a : 4; unsigned int b : 4; \
-                      };\n#pragma ms_struct off\nstruct T { unsigned char a : 4; unsigned int b \
-                      : 4; };\n#pragma ms_struct on\nstruct U;\n#pragma ms_struct off\nstruct \
-                      U { unsigned char a : 4; unsigned int b : 4; };\n#pragma ms_struct \
-                      on\nstruct __attribute__((gcc_struct)) G { unsigned char a : 4; unsigned \
-                      int b : 4; };\n#pragma ms_struct reset\nstruct V { unsigned char a : 4; \
-                      unsigned int b : 4; };\n_Static_assert(sizeof(struct S) == 8, \
+                      };\n#pragma ms_struct off\nstruct T { unsigned char a : 4; unsigned int b : \
+                      4; };\n#pragma ms_struct on\nstruct U;\n#pragma ms_struct off\nstruct U { \
+                      unsigned char a : 4; unsigned int b : 4; };\n#pragma ms_struct on\nstruct \
+                      __attribute__((gcc_struct)) G { unsigned char a : 4; unsigned int b : 4; \
+                      };\n#pragma ms_struct reset\nstruct V { unsigned char a : 4; unsigned int b \
+                      : 4; };\n_Static_assert(sizeof(struct S) == 8, \
                       \"S\");\n_Static_assert(sizeof(struct T) == 4, \
                       \"T\");\n_Static_assert(sizeof(struct U) == 4, \
                       \"U\");\n_Static_assert(sizeof(struct G) == 4, \
@@ -359,7 +400,11 @@ mod tests {
                    };\n_Static_assert(sizeof(struct S) == 4, \"S\");\n";
         let output = bcc(&["--compiler-identity=gcc", "-Wunknown-pragmas"], gcc);
         assert!(output.status.success(), "{}", stderr(&output));
-        assert!(stderr(&output).contains("ignoring '#pragma ms_struct on'"), "{}", stderr(&output));
+        assert!(
+            stderr(&output).contains("ignoring '#pragma ms_struct on'"),
+            "{}",
+            stderr(&output)
+        );
     }
 
     #[test]
@@ -375,8 +420,8 @@ mod tests {
             stderr(&output),
             "<input>:1:18: warning: incorrect use of '#pragma ms_struct on|off' - ignored \
              [-Wignored-pragmas]\n<input>:2:19: warning: incorrect use of '#pragma ms_struct \
-             on|off' - ignored [-Wignored-pragmas]\n<input>:3:22: warning: extra tokens at end \
-             of '#pragma ms_struct' - ignored [-Wignored-pragmas]\n"
+             on|off' - ignored [-Wignored-pragmas]\n<input>:3:22: warning: extra tokens at end of \
+             '#pragma ms_struct' - ignored [-Wignored-pragmas]\n"
         );
     }
 
@@ -386,16 +431,14 @@ mod tests {
     /// Clang by its own rule, which keeps `//*` a division.
     #[test]
     fn line_comments_in_a_c89_system_header_are_comments() {
-        let directory = std::env::temp_dir().join(format!(
-            "bcc-c89-system-header-{}",
-            std::process::id()
-        ));
+        let directory =
+            std::env::temp_dir().join(format!("bcc-c89-system-header-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let header = directory.join("comments.h");
         std::fs::write(
             &header,
-            "// leading\nint before; // trailing\nint dv = 4 //**/ 2\n;\n#define M 6 // in \
-             a directive\nint dm = M;\n",
+            "// leading\nint before; // trailing\nint dv = 4 //**/ 2\n;\n#define M 6 // in a \
+             directive\nint dm = M;\n",
         )
         .unwrap();
         let directory_argument = directory.to_str().unwrap();
@@ -431,7 +474,11 @@ mod tests {
     fn dwarf2_cfi_asm_follows_the_unwind_tables_and_debug_information() {
         for (target, options, defined) in [
             ("x86_64-unknown-linux-gnu", &[][..], true),
-            ("x86_64-unknown-linux-gnu", &["-fno-asynchronous-unwind-tables"], false),
+            (
+                "x86_64-unknown-linux-gnu",
+                &["-fno-asynchronous-unwind-tables"],
+                false,
+            ),
             (
                 "x86_64-unknown-linux-gnu",
                 &["-fno-asynchronous-unwind-tables", "-g"],

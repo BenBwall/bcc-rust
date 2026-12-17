@@ -53,33 +53,33 @@ use crate::{
 /// own arena (`'r`). Parser mode keeps it for the whole compilation; token
 /// mode resets it between flushed batches.
 pub(crate) struct DiagnosticReporter<'r, 'tu> {
-    arena:               &'r Bump,
+    arena:                     &'r Bump,
     /// Sees each diagnostic as it is rendered, with its text.
-    observer:            Option<&'r mut Observer<'r>>,
-    diagnostics:         &'tu Bump,
-    renderer:            Renderer,
-    pending:             ArenaVec<'r, PendingDiagnostic<'r, 'tu>>,
+    observer:                  Option<&'r mut Observer<'r>>,
+    diagnostics:               &'tu Bump,
+    renderer:                  Renderer,
+    pending:                   ArenaVec<'r, PendingDiagnostic<'r, 'tu>>,
     /// The parser diagnostic reported last: where it was folded or stored,
     /// and the input the parser had consumed by then.
-    last_parser:         Option<(usize, usize)>,
+    last_parser:               Option<(usize, usize)>,
     /// Where the preprocessing diagnostic reported last was folded or stored.
-    last_other:          Option<usize>,
+    last_other:                Option<usize>,
     /// The latest pending preprocessing error at each location.
-    other_errors:        ArenaMap<'r, &'r [SourceVector], usize>,
-    pub(crate) errors:   usize,
-    pub(crate) warnings: usize,
+    other_errors:              ArenaMap<'r, &'r [SourceVector], usize>,
+    pub(crate) errors:         usize,
+    pub(crate) warnings:       usize,
     /// A fatal diagnostic was written, so nothing further is.
     pub(crate) fatal_reported: bool,
     /// GCC's error limit ended the compilation after the error written
     /// last, so nothing further is written
     /// ([`crate::configuration::CompilerConfiguration::error_stop`]).
-    pub(crate) limit_reached: bool,
+    pub(crate) limit_reached:  bool,
     /// A warning `cl`'s `/WX` made an error was written, after `cl`'s
     /// error C2220.
-    treated_as_error:    bool,
+    treated_as_error:          bool,
     /// The warnings written as errors that GCC's format counts
     /// (`DK_WERROR`), which end its diagnostics with a line saying so.
-    pub(crate) promoted: usize,
+    pub(crate) promoted:       usize,
 }
 
 /// What a compiler says about its own command line with each translation

@@ -1136,7 +1136,9 @@ impl CompilerConfiguration {
     /// C99: §5.1.1.3 paragraph 1, p. 11; PDF p. 23 asks for at least one
     /// diagnostic, so stopping after some is conforming.
     pub(crate) fn error_stop(self) -> Option<ErrorStop> {
-        let limit = usize::try_from(self.error_limit).ok().filter(|&limit| limit != 0)?;
+        let limit = usize::try_from(self.error_limit)
+            .ok()
+            .filter(|&limit| limit != 0)?;
         Some(match self.identity.rules() {
             | super::RuleSet::Gcc => ErrorStop {
                 limit,

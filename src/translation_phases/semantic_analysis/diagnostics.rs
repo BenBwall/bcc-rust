@@ -28,12 +28,12 @@ impl Analyzer<'_, '_, '_> {
     /// error ([`crate::configuration::CompilerConfiguration::error_stop`]).
     /// C99: §5.1.1.3 paragraph 1, p. 11; PDF p. 23.
     pub(super) fn error_stop(&self) -> AnalysisErrorStop {
-        AnalysisErrorStop(self.context.configuration.error_stop().map(|stop| {
-            (
-                self.context.error_count(),
-                stop.stopping_error,
-            )
-        }))
+        AnalysisErrorStop(
+            self.context
+                .configuration
+                .error_stop()
+                .map(|stop| (self.context.error_count(), stop.stopping_error)),
+        )
     }
 
     /// Runs `report` with `operands` as the ranges Clang underlines with `~`

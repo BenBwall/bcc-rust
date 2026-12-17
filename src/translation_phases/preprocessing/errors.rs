@@ -524,7 +524,9 @@ pub(crate) enum PreprocessorErrorType<'tu> {
     /// ignores.
     /// Clang: `PragmaMSStructHandler` in `clang/lib/Parse/ParsePragma.cpp`.
     /// C99: §6.10.6 paragraph 1, p. 159; PDF p. 171.
-    MsStructPragma { extra_tokens: bool },
+    MsStructPragma {
+        extra_tokens: bool,
+    },
     /// C99: §6.10.6 paragraph 2, p. 159; PDF p. 171.
     UnknownPragmaSTDCArgument(&'tu str),
     /// A `#pragma STDC FENV_ROUND` that Clang ignores or reports, or one
@@ -1454,11 +1456,10 @@ impl PreprocessorErrorType<'_> {
             } => new("incorrect use of '#pragma ms_struct on|off' - ignored [-Wignored-pragmas]")
                 .option_suffix()
                 .label("expected `on`, `off` or `reset`"),
-            | Self::MsStructPragma {
-                extra_tokens: true,
-            } => new("extra tokens at end of '#pragma ms_struct' - ignored [-Wignored-pragmas]")
-                .option_suffix()
-                .label("the pragma takes one operand"),
+            | Self::MsStructPragma { extra_tokens: true } =>
+                new("extra tokens at end of '#pragma ms_struct' - ignored [-Wignored-pragmas]")
+                    .option_suffix()
+                    .label("the pragma takes one operand"),
             | Self::UnknownPragmaDirective => new("unknown pragma ignored")
                 .label("not recognized")
                 .note("bcc recognizes `#pragma once` and the `#pragma STDC` pragmas"),

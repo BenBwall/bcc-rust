@@ -639,6 +639,15 @@ enumeration. Every error is on the line GCC 15 or Clang 23 reports;
 
 Each top-level `.c` is run as `bcc-rust <file-name>` with this directory as the current directory. An optional sibling `.args` supplies whitespace-separated CLI flags before the filename. Its sibling `.stderr` stores the exact bytes, including the summary. `NO_COLOR=1` is set; `CLICOLOR_FORCE`, `CPATH`, and `C_INCLUDE_PATH` are removed. `RUST_BACKTRACE=0` keeps crash regressions from depending on an inherited backtrace setting. No paths, whitespace, source spellings, or panic output are normalized.
 
+bcc's own command line has the error limit of its compiler identity
+([`language-standards.md`](../../../language-standards.md#error-limit)): under
+the default Clang identity a unit stops at its twentieth error, which Clang's
+`fatal error: too many errors emitted, stopping now` replaces. No golden here
+reaches it on the merged tree of 2026-12-17; a fixture whose golden should
+hold more errors passes `-ferror-limit=0` in its `.args`, as
+`tests/integration/cli.rs` does for `language/msvc-parser-error.stderr`, and
+`tests/integration/error_limit_cli.rs` pins the limit itself.
+
 Run `cargo test --test integration diagnostics_golden`. Use `BLESS=1 cargo test --test integration diagnostics_golden` to rewrite every snapshot. The guard remains active while blessing and runs every C fixture again. Both tests accumulate failures so one mismatch does not hide later fixtures.
 
 Snapshots record current behavior, including defects. The guard test rejects panics, internal representations, and raw NUL bytes in any output, so a crash or control-byte leak cannot be blessed into a passing snapshot. Fix the compiler instead of normalizing such output.
