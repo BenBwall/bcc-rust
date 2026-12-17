@@ -31,6 +31,7 @@ use super::{
     SourceVectors,
     Work,
     declarations::compatible_enum_type,
+    facts::UnsupportedAttribute,
     types::{
         Tag,
         TagKind,
@@ -127,6 +128,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.types.tags[tag].alignment.set(attributes.alignment);
             }
             self.enum_storage_order(s.attributes);
+            if let Some(mode) = self.enum_mode(s.attributes) {
+                if !fixed_type {
+                    _ = self.enum_modes.insert(tag, mode);
+                } else if self.context.configuration.compiler_identity().rules() == RuleSet::Clang {
+                    // Clang gives the fixed type the mode's width; GCC
+                    // ignores the mode there, as it ignores `packed`.
+                    self.refuse(UnsupportedAttribute::FixedEnumMode, mode.1);
+                }
+            }
         }
         if fixed_type
             && previous.kind == TagKind::Enum
@@ -782,6 +792,52 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
     }
 
+    /// The compatible integer type of an enumeration whose definition has a
+    /// GNU `mode` of `bits` bits, over `packed`, `-fshort-enums` and a target
+    /// whose enumerations are `int`: under GCC's rules unsigned unless a
+    /// value is negative, under Clang's signed, as each compiler takes the
+    /// signedness from the range or from `int`. A value the type does not
+    /// hold is an error, GCC's "specified mode too small for enumerated
+    /// values" (Clang's "enumerator value is not representable").
+    /// C99: implementation-defined, §6.7.2.2 paragraph 4, p. 105; PDF p. 117.
+    /// GNU extension: GCC manual, "Common Type Attributes", `mode`.
+    fn mode_enum_type(
+        &mut self,
+        bits: u32,
+        (low, high): (i128, i128),
+        source: SourceVectors,
+    ) -> Scalar {
+        let signed =
+            low < 0 || self.context.configuration.compiler_identity().rules() == RuleSet::Clang;
+        let scalar = match (bits, signed) {
+            | (8, true) => Scalar::SignedChar,
+            | (8, false) => Scalar::UnsignedChar,
+            | (16, true) => Scalar::Short,
+            | (16, false) => Scalar::UnsignedShort,
+            | (32, true) => Scalar::Int,
+            | (32, false) => Scalar::UnsignedInt,
+            | (64, true) => self.types.target.intmax_t,
+            | (64, false) => self.types.target.uintmax_t,
+            | (_, true) => Scalar::Int128,
+            | (_, false) => Scalar::UnsignedInt128,
+        };
+        let (minimum, maximum) = if bits >= 128 {
+            if signed {
+                (i128::MIN, i128::MAX)
+            } else {
+                (0, i128::MAX)
+            }
+        } else if signed {
+            (-(1_i128 << (bits - 1)), (1_i128 << (bits - 1)) - 1)
+        } else {
+            (0, (1_i128 << bits) - 1)
+        };
+        if low < minimum || high > maximum {
+            self.error(SemanticErrorKind::EnumModeTooSmall, source, None, None);
+        }
+        scalar
+    }
+
     /// Ends the definition of `tag`: retains its members, gives one without
     /// a fixed underlying type its compatible integer type and, when a value
     /// is outside `int`, gives its enumerators its type; then compares a C23
@@ -802,8 +858,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         tag.enumerators.set(Some(retained.leak()));
         tag.complete.set(true);
+        let mode = self.enum_modes.remove(&id);
         if !tag.tainted.get() && tag.underlying.get().is_none() {
-            let compatible = compatible_enum_type(range, &self.types.target, tag.packed.get());
+            let compatible = match mode {
+                | Some((bits, source)) => self.mode_enum_type(bits, range, source),
+                | None => compatible_enum_type(range, &self.types.target, tag.packed.get()),
+            };
             tag.compatible.set(compatible);
             tag.layout
                 .set(self.types.target.scalar(compatible).map(|layout| Layout {

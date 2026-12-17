@@ -492,6 +492,61 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         ty
     }
 
+    /// The width in bits a GNU `mode` among an enumeration definition's
+    /// attributes gives the enumeration, with the attribute's place: `QI`
+    /// and `byte` 8, `HI` 16, `SI` 32, `DI`, `word`, `pointer` and
+    /// `unwind_word` 64, `TI` 128, as GCC and Clang read it on the tag. Any
+    /// other mode is an error in both ("cannot use mode for enumerated
+    /// types"); the last valid one applies. TCC's own `__mode__` rules
+    /// leave a tag's mode alone ([`Self::mode_attribute`]).
+    /// GNU extension: GCC manual, "Common Type Attributes", `mode`.
+    pub(in crate::translation_phases::semantic_analysis) fn enum_mode(
+        &mut self,
+        mut chain: Option<&'tu SpecifierExtension<'tu>>,
+    ) -> Option<(u32, SourceVectors)> {
+        if self.context.configuration.compiler_identity() == CompilerIdentity::Tcc {
+            return None;
+        }
+        let mut result = None;
+        while let Some(item) = chain {
+            if let SpecifierExtensionKind::Attributes(a) = item.kind {
+                let mut modes = ArenaVec::new_in(self.scratch);
+                modes.extend(
+                    super::known_names(a, self.context)
+                        .filter(|&(_, name)| name == "mode")
+                        .map(|(index, _)| index),
+                );
+                for index in modes {
+                    let mode = a.tokens.get(index + 2).map(|token| {
+                        self.context
+                            .string_cache
+                            .at(token.contents)
+                            .trim_matches('_')
+                    });
+                    let bits = match mode {
+                        | Some("QI" | "byte") => 8,
+                        | Some("HI") => 16,
+                        | Some("SI") => 32,
+                        | Some("DI" | "word" | "pointer" | "unwind_word") => 64,
+                        | Some("TI") => 128,
+                        | _ => {
+                            self.error(
+                                SemanticErrorKind::InvalidModeAttribute,
+                                a.source_vectors,
+                                None,
+                                None,
+                            );
+                            continue;
+                        },
+                    };
+                    result = Some((bits, a.source_vectors));
+                }
+            }
+            chain = item.next;
+        }
+        result
+    }
+
     /// Whether TCC applies the mode attribute whose name is token `index`
     /// of `a`. TCC knows the attribute only as `__mode__`, and ignores
     /// `mode` as an attribute it does not know; it applies `__QI__`,

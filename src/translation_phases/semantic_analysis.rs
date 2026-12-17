@@ -2656,6 +2656,9 @@ struct Analyzer<'a, 'tu, 's> {
     redeclared_enumerators:   ArenaMap<'s, usize, (usize, TypeId)>,
     /// Enumerations whose fixed underlying type is being analyzed.
     pending_underlying:       ArenaMap<'s, usize, ()>,
+    /// The width a GNU `mode` on an open enumeration's definition gives it,
+    /// with the attribute's place (`Analyzer::enum_mode`).
+    enum_modes:               ArenaMap<'s, usize, (u32, SourceVectors)>,
     /// The enumerators of an open enumeration, in declaration order.
     enum_members:             ArenaMap<'s, usize, ArenaVec<'s, enumerations::OpenEnumerator>>,
     /// Inferred declarations whose initializers are being analyzed,

@@ -1834,6 +1834,80 @@ mod tests {
         }
     }
 
+    /// GNU `mode` on an enumeration definition gives it that width, with
+    /// and without `-fshort-enums`, wherever the attribute stands on the
+    /// tag, over `packed`; the enumeration is unsigned under GCC's rules
+    /// when no value is negative and signed under Clang's, as each compiler
+    /// makes it. A mode its values do not fit, or that is no integer mode,
+    /// is an error in both; on an enumeration with a C23 fixed type GCC
+    /// ignores the mode and Clang applies it, which bcc refuses by name.
+    #[test]
+    fn enumeration_modes_give_their_width() {
+        let probe = "enum __attribute__((mode(QI))) a { a0 = 1 };\nenum __attribute__((mode(HI))) \
+                     b { b0 = -1 };\nenum c { c0 = 1 } __attribute__((mode(DI)));\nenum \
+                     __attribute__((mode(word))) d { d0 };\nenum __attribute__((packed, \
+                     mode(SI))) e { e0 };\n_Static_assert(sizeof(enum a) == 1 && sizeof(enum b) \
+                     == 2, \"ab\");\n_Static_assert(sizeof(enum c) == 8 && sizeof(enum d) == 8, \
+                     \"cd\");\n_Static_assert(sizeof(enum e) == 4 && _Alignof(enum c) == 8, \
+                     \"e\");\n_Static_assert((enum b)-1 < 0, \"b \
+                     signed\");\n_Static_assert(((enum a)-1 < 0) == SIGNED, \"a\");\n";
+        let run = |identity: &str, options: &[&str], source: &str| {
+            bcc(&[
+                &[
+                    identity,
+                    "--target=x86_64-unknown-linux-gnu",
+                    "-nostdlibinc",
+                    "-std=gnu23",
+                    "--emit=ir",
+                    "--input",
+                    source,
+                ][..],
+                options,
+            ]
+            .concat())
+        };
+        for (identity, signed) in [
+            ("--compiler-identity=gcc", "-DSIGNED=0"),
+            ("--compiler-identity=clang", "-DSIGNED=1"),
+        ] {
+            for short in [&[][..], &["-fshort-enums"]] {
+                let output = run(identity, &[short, &[signed]].concat(), probe);
+                assert!(
+                    output.status.success(),
+                    "{identity} {short:?}: {}",
+                    text(&output.stderr)
+                );
+            }
+            for (source, message) in [
+                (
+                    "enum __attribute__((mode(QI))) e { e0 = -1, e1 = 200 };",
+                    "specified mode too small for enumerated values",
+                ),
+                (
+                    "enum __attribute__((mode(SF))) e { e0 };",
+                    "invalid mode attribute",
+                ),
+            ] {
+                let output = run(identity, &[], source);
+                let stderr = text(&output.stderr);
+                assert!(!output.status.success(), "{identity} {source}");
+                assert!(stderr.contains(message), "{identity} {source}: {stderr}");
+            }
+        }
+        let fixed = "enum __attribute__((mode(HI))) e : int { e0 };\nint size = sizeof(enum e);\n";
+        let output = run("--compiler-identity=gcc", &[], fixed);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        let output = run("--compiler-identity=clang", &[], fixed);
+        let stderr = text(&output.stderr);
+        assert!(
+            stderr.contains(
+                "not yet supported by lowering: the `mode` attribute on an enumeration with a \
+                 fixed underlying type"
+            ),
+            "{stderr}"
+        );
+    }
+
     /// A wide character constant of several `wchar_t` units, several
     /// characters or one outside the BMP under `-fshort-wchar`, is GCC's
     /// warning and its last unit: `L'\U0001f600'` is the low surrogate
