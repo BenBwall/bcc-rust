@@ -1496,6 +1496,9 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
         ) {
             return self.fixed_register(immediate, args);
         }
+        if let Intrinsic::Vcvtph2ps | Intrinsic::Vcvtph2ps256 = intrinsic {
+            return self.widen_halves(intrinsic, args).map(|()| None);
+        }
         if intrinsic.random().is_some() {
             // `{ number, valid }`: the number is stored, the flag returned,
             // as Clang emits `__builtin_ia32_rdrand32_step`.
@@ -1553,19 +1556,20 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                 self.avx,
                 &values,
             )
-        } else if signature.llvm == "llvm.sqrt"
-            && let Some(IntrinsicOperand::Scalar(lane) | IntrinsicOperand::Vector(lane, _)) =
-                signature.result
+        } else if let Some(constrained) = match signature.llvm {
+            | "llvm.sqrt" => Some("llvm.experimental.constrained.sqrt"),
+            | "llvm.fma" => Some("llvm.experimental.constrained.fma"),
+            | _ => None,
+        } && let Some(IntrinsicOperand::Scalar(lane) | IntrinsicOperand::Vector(lane, _)) =
+            signature.result
             && self.strict(&[lane])
         {
-            // `__builtin_elementwise_sqrt` keeps its exceptions under
-            // `-fsignaling-nans`, as every floating operation does there.
-            self.constrained(
-                "llvm.experimental.constrained.sqrt",
-                &values,
-                true,
-                &overloads,
-            )
+            // `__builtin_elementwise_sqrt` and `__builtin_elementwise_fma`
+            // keep their exceptions and round in the program's mode where
+            // the floating environment is observable, as every floating
+            // operation does there; LLVM would fold `llvm.fma` of constants
+            // to nearest even at -O0.
+            self.constrained(constrained, &values, true, &overloads)
         } else {
             self.intrinsic(signature.llvm, &values, &overloads)
         };
@@ -1578,6 +1582,39 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
             | (Some(IntrinsicOperand::Scalar(_)), _) => Ok(Some(call)),
             | _ => Ok(None),
         }
+    }
+
+    /// `vcvtph2ps`: the low half-precision lanes of the vector `args[1]`
+    /// points to, extended to `float` and stored through `args[0]`, as
+    /// Clang converts them (`__builtin_convertvector` of `half` lanes),
+    /// which LLVM selects as the instruction where the function has F16C;
+    /// a constrained extension where the floating environment is
+    /// observable.
+    fn widen_halves(&self, intrinsic: Intrinsic, args: &[Value]) -> Result<(), EmitError<'m>> {
+        let api = self.emitter.api;
+        let count = if intrinsic == Intrinsic::Vcvtph2ps {
+            4
+        } else {
+            8
+        };
+        let halves = api.load(api.vector(api.ty(Type::I16), count), self.value(args[1])?);
+        api.alignment(halves, 1);
+        let half = api.vector(api.ty(Type::F16), count);
+        let half = api.cast(LLVMOpcode::LLVMBitCast, halves, half);
+        let wide = api.vector(api.ty(Type::F32), count);
+        let widened = if self.strict(&[Type::F32]) {
+            self.constrained(
+                "llvm.experimental.constrained.fpext",
+                &[half],
+                false,
+                &[wide, api.vector(api.ty(Type::F16), count)],
+            )
+        } else {
+            api.cast(LLVMOpcode::LLVMFPExt, half, wide)
+        };
+        let store = api.store(widened, self.value(args[0])?);
+        api.alignment(store, 1);
+        Ok(())
     }
 
     /// A read (no operand) or a write of the fixed general register with

@@ -51,6 +51,13 @@ fn x86_builtins_expand_into_lanes_or_named_instructions() {
             "intrinsic x86.vzeroupper",
         ),
         (
+            "typedef float V4 __attribute__((vector_size(16))); typedef short V8 \
+             __attribute__((vector_size(16))); __attribute__((target(\"f16c\"))) V8 f(V4 a) { \
+             return __builtin_ia32_vcvtps2ph(a, 3); }"
+                .to_owned(),
+            "intrinsic x86.vcvtps2ph 3, v",
+        ),
+        (
             "__attribute__((target(\"rdrnd\"))) unsigned f(unsigned short *p) { return \
              __builtin_ia32_rdrand16_step(p); }"
                 .to_owned(),

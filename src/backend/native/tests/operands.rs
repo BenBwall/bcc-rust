@@ -564,7 +564,9 @@ fn x86(inst: MInst) -> (Vec<(Reg, Access)>, Flags) {
                     | VectorOp::RcpPs
                     | VectorOp::RsqrtPs
                     | VectorOp::SqrtPs
-                    | VectorOp::SqrtPd => Write,
+                    | VectorOp::SqrtPd
+                    | VectorOp::CvtPs2Ph
+                    | VectorOp::CvtPh2Ps => Write,
                 },
             );
             Flags::Untouched
@@ -855,6 +857,8 @@ pub(super) fn forms() -> Vec<MInst> {
             VectorOp::SqrtSd,
             VectorOp::SqrtPs,
             VectorOp::SqrtPd,
+            VectorOp::CvtPs2Ph,
+            VectorOp::CvtPh2Ps,
         ].into_iter().flat_map(|op| {
             vector_forms.map(|form| MInst::Vector { op, form, imm: 9, dst: v(), src: v() })
         }).collect::<Vec<_>>(),

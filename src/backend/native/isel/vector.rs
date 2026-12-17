@@ -211,7 +211,19 @@ impl Selector<'_, '_, '_> {
     ) {
         let first = Reg::Phys(PReg::Xmm0);
         let second = Reg::Phys(PReg::Xmm1);
-        self.load_vector(form, first, operands[0]);
+        // F16C's instructions have only VEX forms, which its features
+        // (AVX among them) allow.
+        let form = if op.vex_only() && form == VectorForm::Sse {
+            VectorForm::Vex128
+        } else {
+            form
+        };
+        let source = if op.widens() && form == VectorForm::Vex256 {
+            VectorForm::Vex128
+        } else {
+            form
+        };
+        self.load_vector(source, first, operands[0]);
         let src = if op.reads_destination() {
             self.load_vector(form, second, operands[1]);
             second
@@ -471,6 +483,8 @@ fn vector_op(intrinsic: Intrinsic) -> VectorOp {
         | Intrinsic::SqrtPd | Intrinsic::SqrtPd256 | Intrinsic::SqrtPdStrict => VectorOp::SqrtPd,
         | Intrinsic::SqrtSsStrict => VectorOp::SqrtSs,
         | Intrinsic::SqrtSdStrict => VectorOp::SqrtSd,
+        | Intrinsic::Vcvtps2ph | Intrinsic::Vcvtps2ph256 => VectorOp::CvtPs2Ph,
+        | Intrinsic::Vcvtph2ps | Intrinsic::Vcvtph2ps256 => VectorOp::CvtPh2Ps,
         | other => unreachable!("{other} is no vector operation"),
     }
 }

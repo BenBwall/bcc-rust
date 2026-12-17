@@ -304,6 +304,10 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
             | B::X86Cvttpd2dq256 => named(Intrinsic::CvttPd2dq256),
             | B::X86Vzeroupper => named(Intrinsic::Vzeroupper),
             | B::X86Xgetbv => named(Intrinsic::Xgetbv),
+            | B::X86Vcvtps2ph => named(Intrinsic::Vcvtps2ph),
+            | B::X86Vcvtps2ph256 => named(Intrinsic::Vcvtps2ph256),
+            | B::X86BccVcvtph2ps => named(Intrinsic::Vcvtph2ps),
+            | B::X86BccVcvtph2ps256 => named(Intrinsic::Vcvtph2ps256),
             | B::X86Rdrand16Step => named(Intrinsic::Rdrand16),
             | B::X86Rdrand32Step => named(Intrinsic::Rdrand32),
             | B::X86Rdrand64Step => named(Intrinsic::Rdrand64),
@@ -672,6 +676,10 @@ pub(crate) const fn expands(id: BuiltinId) -> bool {
             | B::X86Vzeroall
             | B::X86Vzeroupper
             | B::X86Xgetbv
+            | B::X86Vcvtps2ph
+            | B::X86Vcvtps2ph256
+            | B::X86BccVcvtph2ps
+            | B::X86BccVcvtph2ps256
             | B::X86Rdrand16Step
             | B::X86Rdrand32Step
             | B::X86Rdrand64Step

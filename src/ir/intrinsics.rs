@@ -130,6 +130,7 @@ use IntrinsicOperand::{
 };
 
 const I8X16: IntrinsicOperand = V(Type::I8, 16);
+const I16X8: IntrinsicOperand = V(Type::I16, 8);
 const I32X4: IntrinsicOperand = V(Type::I32, 4);
 const I32X8: IntrinsicOperand = V(Type::I32, 8);
 const I64X2: IntrinsicOperand = V(Type::I64, 2);
@@ -353,6 +354,20 @@ intrinsics! {
     /// Intel SDM Vol. 2C, "XGETBV"; Clang `BuiltinsX86.td`,
     /// `__builtin_ia32_xgetbv`.
     Xgetbv = "x86.xgetbv" => sig(Some(I64), &[I32], None, "llvm.x86.xgetbv"),
+    /// Each `float` lane narrowed to half precision in the rounding mode of
+    /// the immediate's bits 1:0, or MXCSR's when its bit 2 is set; the
+    /// 16-byte form writes four halves and zeroes the upper eight bytes
+    /// (`vcvtps2ph`). Intel SDM Vol. 2C, "VCVTPS2PH".
+    Vcvtps2ph = "x86.vcvtps2ph"
+        => sig(Some(I16X8), &[F32X4], Some(Type::I32), "llvm.x86.vcvtps2ph.128"),
+    Vcvtps2ph256 = "x86.vcvtps2ph256"
+        => sig(Some(I16X8), &[F32X8], Some(Type::I32), "llvm.x86.vcvtps2ph.256"),
+    /// The low four (eight) half-precision lanes widened exactly to `float`,
+    /// a signaling NaN quieted (`vcvtph2ps`). Intel SDM Vol. 2A,
+    /// "VCVTPH2PS". LLVM has no intrinsic for it: the back end extends
+    /// `half` lanes, which LLVM selects as the instruction.
+    Vcvtph2ps = "x86.vcvtph2ps" => sig(Some(F32X4), &[I16X8], None, "fpext"),
+    Vcvtph2ps256 = "x86.vcvtph2ps256" => sig(Some(F32X8), &[I16X8], None, "fpext"),
     /// A random number from the processor's generator (`rdrand`), of 16,
     /// 32 or 64 bits, stored through the operand; the result is the carry
     /// flag, 1 when the number is valid. When the generator had none ready

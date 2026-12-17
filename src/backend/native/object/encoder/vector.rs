@@ -109,6 +109,9 @@ struct Spec {
     binary: bool,
     /// What a 32-byte (`L` = 1) form does, if it has one.
     long:   Long,
+    /// Whether the destination is the r/m operand and the source the
+    /// `reg` one (`vcvtps2ph`, which may store to memory).
+    stores: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -118,6 +121,8 @@ enum Long {
     Same,
     /// A YMM source and an XMM destination (`vcvtpd2dq`).
     Narrow,
+    /// An XMM source and a YMM destination (`vcvtph2ps`).
+    Widen,
 }
 
 /// A row of [`TABLE`]: the SSE mnemonic, `pp`, map and opcode, whether the
@@ -127,7 +132,7 @@ type Row = (&'static str, u8, u8, u8, bool, bool, Long, bool);
 
 /// The instructions by their SSE mnemonic.
 #[rustfmt::skip]
-const TABLE: [Row; 25] = [
+const TABLE: [Row; 27] = [
     // name, pp, map, opcode, imm, binary, long, has_vex
     ("aesenc",          1, 2, 0xDC, false, true,  Long::None,   true),
     ("aesenclast",      1, 2, 0xDD, false, true,  Long::None,   true),
@@ -154,7 +159,13 @@ const TABLE: [Row; 25] = [
     ("pcmpestri",       1, 3, 0x61, true,  false, Long::None,   true),
     ("pcmpistrm",       1, 3, 0x62, true,  false, Long::None,   true),
     ("pcmpistri",       1, 3, 0x63, true,  false, Long::None,   true),
+    // F16C, VEX only (Intel SDM Vol. 2A, "VCVTPH2PS"; Vol. 2C, "VCVTPS2PH").
+    ("cvtps2ph",        1, 3, 0x1D, true,  false, Long::Narrow, true),
+    ("cvtph2ps",        1, 2, 0x13, false, false, Long::Widen,  true),
 ];
+
+/// The instructions of [`TABLE`] that have no SSE form.
+const VEX_ONLY: [&str; 2] = ["cvtps2ph", "cvtph2ps"];
 
 /// The instruction `name` names, if it is one of these.
 fn spec(name: &str) -> Option<Spec> {
@@ -164,6 +175,9 @@ fn spec(name: &str) -> Option<Spec> {
     };
     let &(_, pp, map, opcode, imm, binary, long, has_vex) =
         TABLE.iter().find(|row| row.0 == stem)?;
+    if !vex && VEX_ONLY.contains(&stem) {
+        return None;
+    }
     (!vex || has_vex).then_some(Spec {
         vex,
         opcode: Opcode {
@@ -174,6 +188,7 @@ fn spec(name: &str) -> Option<Spec> {
         imm,
         binary: binary && vex,
         long,
+        stores: stem == "cvtps2ph",
     })
 }
 
@@ -204,12 +219,16 @@ impl Spec {
         }
         let long = match self.long {
             | Long::Narrow => self.vex && src.ymm(),
-            | Long::Same => self.vex && dst.ymm(),
+            | Long::Same | Long::Widen => self.vex && dst.ymm(),
             | Long::None => false,
         };
         let (source, destination) = match (long, self.long) {
+            // The narrowing store takes a register source and writes an
+            // XMM register (or memory, which nothing here emits).
+            | (false, _) if self.stores => (Shape::Xmm, Shape::Xmm),
             | (false, _) => (Shape::Xm, Shape::Xmm),
             | (true, Long::Narrow) => (Shape::Ymm, Shape::Xmm),
+            | (true, Long::Widen) => (Shape::Xm, Shape::Ymm),
             | (true, _) => (Shape::Ym, Shape::Ymm),
         };
         let accepted =
@@ -229,7 +248,9 @@ impl<'a> Code<'a> {
         let operands = &operands[usize::from(spec.imm)..];
         let src = operands[0];
         let dst = operands[operands.len() - 1];
-        if spec.vex {
+        if spec.vex && spec.stores {
+            self.vex(spec.opcode, src.ymm(), 0, src.reg()?, dst)?;
+        } else if spec.vex {
             let first = if spec.binary { operands[1].reg()? } else { 0 };
             let long = src.ymm() || dst.ymm();
             self.vex(spec.opcode, long, first, dst.reg()?, src)?;

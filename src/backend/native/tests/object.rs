@@ -1022,6 +1022,14 @@ fn vector_extension_encodings() {
     ] {
         writeln!(&mut text, "rdrand %{register}\nrdseed %{register}").unwrap();
     }
+    for (a, b) in [(0, 1), (9, 2), (15, 8), (3, 12)] {
+        writeln!(
+            &mut text,
+            "vcvtps2ph $4,%xmm{a},%xmm{b}\nvcvtps2ph $3,%ymm{a},%xmm{b}\nvcvtph2ps \
+             %xmm{a},%xmm{b}\nvcvtph2ps %xmm{a},%ymm{b}\nvcvtph2ps 8(%r13),%ymm{b}"
+        )
+        .unwrap();
+    }
     for (a, b, c) in [(0, 1, 2), (2, 9, 0), (15, 8, 7), (3, 12, 11)] {
         for op in ["vfmadd213ss", "vfmadd213sd"] {
             writeln!(
@@ -1058,6 +1066,9 @@ fn vector_extension_encodings() {
         "rdseed %xmm0",
         "vfmadd213ss %ymm0,%ymm1,%ymm2",
         "vfmadd213sd %xmm0,%xmm1",
+        "cvtps2ph $0,%xmm0,%xmm1",
+        "cvtph2ps %xmm0,%xmm1",
+        "vcvtph2ps %ymm0,%ymm1",
     ] {
         refuses(text, "native object emission");
     }
@@ -1740,6 +1751,7 @@ fn every_instruction_form_encodes_as_the_assembler_does() {
                             | VectorOp::SqrtSd,
                         VectorForm::Vex256
                     ) | (VectorOp::SqrtSs | VectorOp::SqrtSd, VectorForm::Vex128)
+                        | (VectorOp::CvtPs2Ph | VectorOp::CvtPh2Ps, VectorForm::Sse)
                 ),
                 | _ => true,
             }

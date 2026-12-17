@@ -1435,8 +1435,10 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             | MInst::Vector { .. }
             | MInst::VZero { .. }
             | MInst::StringCompare { .. }
-            | MInst::Xgetbv | MInst::Fma { .. } | MInst::Rdtsc | MInst::Random { .. } =>
-                vector_instruction(out, *inst, None),
+            | MInst::Xgetbv
+            | MInst::Fma { .. }
+            | MInst::Rdtsc
+            | MInst::Random { .. } => vector_instruction(out, *inst, None),
             | MInst::VectorMove { mem, .. } =>
                 vector_instruction(out, *inst, Some(&at(Operand::Mem(mem), Width::B64))),
             | MInst::XStore { width, dst, src } => writeln!(
@@ -2359,7 +2361,14 @@ fn vector_instruction(
             } else {
                 form
             };
-            write!(out, "{}, {}", vector(src, form), vector(dst, to))?;
+            // `vcvtph2ps` widens eight halves in an XMM register to eight
+            // `float`s in a YMM one.
+            let from = if op.widens() && form == VectorForm::Vex256 {
+                VectorForm::Vex128
+            } else {
+                form
+            };
+            write!(out, "{}, {}", vector(src, from), vector(dst, to))?;
             if form.vex() && op.reads_destination() {
                 write!(out, ", {}", vector(dst, to))?;
             }
