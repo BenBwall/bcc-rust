@@ -802,6 +802,8 @@ fn interpret(
             Ok(())
         },
     });
+    #[cfg(feature = "memory-trace")]
+    crate::util::trace::checkpoint("interpreted");
     drop((stdout, stderr));
     if let Err(error) = forwarded
         && error.kind() != io::ErrorKind::BrokenPipe

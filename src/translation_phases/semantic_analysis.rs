@@ -429,6 +429,8 @@ pub(crate) fn analyze<'tu>(
         &global_registers,
     );
     initializers::bss::check(context, &mut result, &scratch);
+    #[cfg(feature = "memory-trace")]
+    crate::util::trace::checkpoint("analysis finished, scratch held");
     result
 }
 
