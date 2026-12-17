@@ -752,7 +752,7 @@ the [2026-12-16 rerun](docs/research/gcc-torture-execute-linux-2026-12-16.md) on
 and the [2026-12-17 rerun](docs/research/gcc-torture-execute-linux-2026-12-17.md) on `main` after #534
 (1,615 of 1,677 top-level sources pass in all six arms under the GCC identity, and 2,006 of
 2,117 `gcc.dg` run tests in all four arms with every runner flag; with `--implemented-options`
-and that record's two option fixes, 1,616 and 2,015),
+and that record's fixes, 1,616 and 2,016),
 before treating a failure as a miscompile.
 `--x-file-options` applies the flags a source's DejaGnu `.x` file sets with a
 top-level `set additional_flags` or `lappend additional_flags` (such as

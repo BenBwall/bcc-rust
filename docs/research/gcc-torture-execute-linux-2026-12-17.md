@@ -50,7 +50,15 @@ Both options were refused before ("unexpected argument"). The runners pass
 them under `--implemented-options` (the list names them now), so the
 counts of the older countings do not move; with it, `eeprof-1` passes in
 all six arms under both identities and `pr71598-2` in all four `gcc.dg`
-arms.
+arms. The branch's review (below, "Review round") then found that the first
+version instrumented inline-only definitions, which neither compiler does,
+and three more defects: GNU `mode` on an enumeration was ignored (made
+worse by `-fshort-enums`), `__alignof__` of a flexible array member was
+refused, which the first triage had filed under object sizes
+(`flex-array-counted-by-2`, which now passes), and the unimplemented
+variants of the option were unnamed refusals. All four are fixed here, and
+every remaining `gcc.dg` failure was placed again by its first failing
+construct.
 
 ## Since 11 December
 
@@ -60,21 +68,20 @@ arms.
 | the same with `--implemented-options` | | | | | 1,533 | 1,534 |
 | Torture top level, all six arms, GCC identity | 1,614 | 1,615 | 1,615 | 1,615 | 1,615 | 1,615 |
 | the same with `--implemented-options` | | | | | 1,615 | 1,616 |
-| Torture recursive, all six arms, Clang identity (of 1,890) | 1,600 | 1,601 | 1,601 | 1,601 | 1,601 | not rerun |
-| Torture recursive, all six arms, GCC identity | 1,682 | 1,682 | 1,683 | 1,683 | 1,683 | not rerun |
-| `ieee/`, GCC identity (of 69; I0/I1/A0/A1/B0/B1) | 69/69/68/68/68/68 | 69/69/68/67/68/67 | 69/69/68/68/68/68 | 69/69/68/68/68/68 | 69/69/68/68/68/68 | not rerun |
-| `gcc.dg`, no runner flags, A0 / B0 / both (of 2,117) | 1,868 / 1,866 / 1,864 | 1,948 / 1,950 / 1,948 | 1,977 / 1,979 / 1,977 | 1,987 / 1,989 / 1,987 | 1,987 / 1,989 / 1,987 | 1,987 / 1,989 / 1,987 |
-| `gcc.dg`, all three flags, A0 / B0 / A1 / B1 / all four | not run | 1,971 / 1,971 / 1,969 / 1,970 / 1,965 | 1,999 / 2,001 / 2,001 / 2,003 / 1,996 | 2,009 / 2,011 / 2,011 / 2,013 / 2,006 | 2,009 / 2,011 / 2,016 / 2,018 / 2,006 | 2,009 / 2,011 / 2,016 / 2,018 / 2,006 |
-| `gcc.dg`, all three flags and `--implemented-options` | | | | | 2,017 / 2,023 / 2,024 / 2,030 / 2,014 | 2,018 / 2,024 / 2,025 / 2,031 / 2,015 |
-| `dfp`, I0/I1/A0/A1/B0/B1 (of 80) | 59/59/63/63/63/63 | 79/79/80/80/80/80 | 79/79/80/80/80/80 | 79/79/80/80/80/80 | 79/79/80/80/80/80 | not rerun |
+| Torture recursive, all six arms, Clang identity (of 1,890) | 1,600 | 1,601 | 1,601 | 1,601 | 1,601 | 1,601 |
+| Torture recursive, all six arms, GCC identity | 1,682 | 1,682 | 1,683 | 1,683 | 1,683 | 1,683 |
+| `ieee/`, GCC identity (of 69; I0/I1/A0/A1/B0/B1) | 69/69/68/68/68/68 | 69/69/68/67/68/67 | 69/69/68/68/68/68 | 69/69/68/68/68/68 | 69/69/68/68/68/68 | 69/69/68/68/68/68 |
+| `gcc.dg`, no runner flags, A0 / B0 / both (of 2,117) | 1,868 / 1,866 / 1,864 | 1,948 / 1,950 / 1,948 | 1,977 / 1,979 / 1,977 | 1,987 / 1,989 / 1,987 | 1,987 / 1,989 / 1,987 | 1,988 / 1,990 / 1,988 |
+| `gcc.dg`, all three flags, A0 / B0 / A1 / B1 / all four | not run | 1,971 / 1,971 / 1,969 / 1,970 / 1,965 | 1,999 / 2,001 / 2,001 / 2,003 / 1,996 | 2,009 / 2,011 / 2,011 / 2,013 / 2,006 | 2,009 / 2,011 / 2,016 / 2,018 / 2,006 | 2,010 / 2,012 / 2,017 / 2,019 / 2,007 |
+| `gcc.dg`, all three flags and `--implemented-options` | | | | | 2,017 / 2,023 / 2,024 / 2,030 / 2,014 | 2,019 / 2,025 / 2,026 / 2,032 / 2,016 |
+| `dfp`, I0/I1/A0/A1/B0/B1 (of 80) | 59/59/63/63/63/63 | 79/79/80/80/80/80 | 79/79/80/80/80/80 | 79/79/80/80/80/80 | 79/79/80/80/80/80 | 79/79/80/80/80/80 |
 | WebAssembly torture, Clang / GCC identity (of 1,677) | not run | not run | 1,480 / 1,547 | 1,481 / 1,547 | 1,481 / 1,547 | 1,481 / 1,547 |
 
-The branch column is measured with the branch's binary (`4fcae604f`, whose
-code the later commits do not change) under the branch's runners. The
-recursive torture runs, `ieee/` and `dfp` were not rerun on the branch: the
-two options appear in no source of theirs but `eeprof-1`, which the
-top-level runs cover, and the plain runs of the branch binary equal
-`main`'s test for test (below). On WebAssembly `eeprof-1` stays a failure
+The branch column is measured with the branch's final binary
+(`1806f18a4`, after the review round) under the branch's runners, every
+survey rerun. Its `gcc.dg` gains over `main` are `flex-array-counted-by-2`
+(the `__alignof__` fix, every counting) and `torture/pr71598-2`
+(`-fshort-enums`, with `--implemented-options`). On WebAssembly `eeprof-1` stays a failure
 under both identities: the target has no return addresses, so the option
 is refused by name ("-finstrument-functions on this target") instead of
 being an unknown argument.
@@ -226,6 +233,8 @@ branch.
 | `-finstrument-functions` | torture `eeprof-1` | wrong result in every arm (the runner dropped the option, "unexpected argument" to bcc) | pass in all six arms under both identities with `--implemented-options` |
 | | `gcc.dg/20001117-1` | pass without its option; front-end error with it | pass in all four arms with the option |
 | `-fshort-enums` | `gcc.dg/torture/pr71598-2` | front-end error ("unexpected argument") in every arm | pass in all four arms |
+| `__alignof__` of an array of unknown size (review round) | `gcc.dg/flex-array-counted-by-2` | front-end error ("size query requires a complete object type") in every arm | pass in all four arms, in every counting |
+| GNU `mode` on an enumeration (review round) | none in the surveys | `enum __attribute__((mode(HI))) E` 4 bytes (1 with `-fshort-enums`) | 2, as in GCC and Clang |
 
 Each was checked on the LLVM and native back ends, with and without bcc's
 optimizer, and in the interpreter, under both identities, by hand and by
@@ -288,27 +297,35 @@ under Clang and abort there too, as they do under bcc's Clang identity
 float conversion). No test that Clang compiles and passes fails under bcc's
 Clang identity.
 
-The `gcc.dg` failures, ranked by cluster, on `main` under all three flags
-and `--implemented-options` (103 tests failing in at least one arm), with
-what this branch fixed:
+The `gcc.dg` failures, ranked by cluster, with the branch's final binary
+under all three flags and `--implemented-options`: 101 tests failing in at
+least one arm (103 on `main`). Each test was placed by its first failing
+construct, not by its cluster's name: the review of this branch found the
+first version of this table had put `flex-array-counted-by-2` among the
+object sizes, where it stopped at a front-end defect (`__alignof__` of a
+flexible array member, fixed below), and had given three tests the wrong
+cause. The per-test table (first failing arm, the error, the undefined
+symbols, or the line of the check that failed) is in the
+[`gcc.dg` failure record](gcc-dg-failures-2026-12-12.md), section "Review
+round (2026-12-17)".
 
 | Rank | Cluster | Tests | Fixable here? |
 | ---: | --- | ---: | --- |
-| 1 | object sizes GCC computes and bcc does not copy (`counted_by`, GCC 15; parameter sizes from `access` and array bounds; a loop's trip count; answers only GCC's `-O2` gives) | 26 | no: GCC-specific optimizer results, and the parameter sizes a deliberate choice (`language-standards.md`, attribute table) |
-| 2 | a GCC fold or optimization the test asserts | 22 | no: GCC-specific optimizer results (five of them, the inline-only calls, pass in A1 and B1 since #532 and fail to link in A0 and B0 as GCC's `-O0` code does) |
+| 1 | object sizes: every first failure is an `__builtin_object_size` or `__builtin_dynamic_object_size` check whose answer GCC 15 computes and bcc does not copy (`counted_by`; parameter sizes from `access` and array bounds; the minimum over a loop's paths; answers only an optimizer gives) | 25 | no: compared line by line with GCC 13.3 and Clang 23 at `-O0` and `-O2`, each line bcc fails is failed by Clang at the same level, or is an answer only bcc's own optimized arm or GCC's `-O2` gives (a folded pointer comparison in `builtin-object-size-15`); `counted_by` is a designed gap |
+| 2 | a GCC fold or optimization the test asserts | 21 | no: each passes only with GCC (`builtins-32` and `pr61441` with GCC even at `-O0`, a front-end fold of `signbit` and of `(float) fabs ((double) f)`) and fails with Clang 23; the five inline-only calls pass in A1 and B1 since #532 |
 | 3 | `_Float128x` | 12 | no: GCC 14 lacks it on x86-64 too (designed gap) |
 | 4 | GCC's GIMPLE front end | 10 | no: GCC-internal |
-| 5 | `-fsplit-stack` in a variadic function on the LLVM arms (`split-3`, `-6`, `pr85388-3`, `-5`) | 4 (A0, A1) | no: LLVM 23 has no stack-limit check for variadic functions; refused by name (#533), and the native back end passes them |
-| 6 | type-based alias analysis | 4 | no: GCC-specific optimizer results |
-| 7 | GCC's default DejaGnu flags or `ilp32` (`attr-ms_struct-1`, `-2` need `ilp32`; `pragma-align` needs `-ansi`'s implicit `int`; `strlenopt-64` needs its own `-Wno-incompatible-pointer-types`, which the runner drops: it passes in all four arms with it) | 4 | runner: the runner passes no `-W` option |
-| 8 | features bcc refuses by name (`mode (BC)`, `no_callee_saved_registers`, `__builtin_has_attribute` asked about GCC 15 attributes, GCC 15's `__builtin_counted_by_ref`) | 5 | no: GCC 14 has none of them but `mode (BC)` and `no_callee_saved_registers`, one test each |
-| 9 | one option each: `-fno-inline-atomics` (`atomic-noinline`), `-fprofile-arcs`, `-Ofast` (`sinatan-1`, which also asserts GCC's `sin (atan (x))` fold), `--specs`, `-fexec-charset=ISO-8859-2` (`utf8-1`, an iconv conversion; Clang has only UTF-8), LLVM 23's `-O0` `bf16` legalization (A0 only) | 6 | no single cause; each refused by name |
-| 10 | `-flto` | 2 | no |
-| 11 | one each: `-fplan9-extensions` (`anon-struct-12`), GCC 15's `nullptr` default (`torture/pr119973`), `-fshort-enums` (`torture/pr71598-2`), `[*]` in a member of a structure declared in a prototype (`vla-stexp-2`, which bcc and Clang 23 reject and GCC accepts) | 4 | **`-fshort-enums` fixed**; the others GCC-only |
-| 12 | an effective target or `dg-shouldfail` the runner does not evaluate (`atomic-store-6`, `field-merge-6`) | 2 | runner |
-| 13 | `cwsc1` (reads the static chain through an uninitialized register variable; Clang 23 fails it too) | 1 | no |
+| 5 | type-based alias analysis (`alias-14`, `gnu23-tag-alias-2`, `-3`, `-5`, `-7`) | 5 | no: GCC's and Clang's `-O2` results; `gnu23-tag-alias-3` was put down to `-flto`, but GCC 13.3 and Clang pass it at `-O2` without LTO and abort at `-O0` |
+| 6 | the runner: `ilp32` (`attr-ms_struct-1`, `-2`, which fail on LP64 with GCC and Clang alike), GCC's default `-ansi` (`pragma-align`), a dropped `-Wno-incompatible-pointer-types` (`strlenopt-64`, which passes in all four arms with it), no `-latomic` (`atomic-store-6`: `__atomic_store_16` undefined on the LLVM arms, as GCC 13.3 links without it) | 5 | runner, not the compiler |
+| 7 | features bcc refuses by name (`mode (BC)`, `no_callee_saved_registers`, `__builtin_has_attribute` on GCC 15 attributes, `__builtin_counted_by_ref`) | 5 | no: GCC 15 features but `mode (BC)` and `no_callee_saved_registers`, one test each |
+| 8 | one option each: `-fno-inline-atomics`, `-fprofile-arcs`, `-Ofast` (with GCC's `sin (atan (x))` fold), `--specs`, `-fexec-charset=ISO-8859-2` | 5 | each a subsystem for one test; refused by name |
+| 9 | `-fsplit-stack` in a variadic function on the LLVM arms | 4 (A0, A1) | no: LLVM 23 has no stack-limit check for variadic functions; refused by name (#533), and the native back end passes them |
+| 10 | undefined behaviour the test relies on: `signbit-6` (negating `INT32_MIN`, which its comment names), `field-merge-6` (a null dereference that bcc's optimized arms, like GCC 13.3's `-O2` code, need not keep, so `dg-shouldfail` sees exit 0: the runner evaluates `dg-shouldfail`, contrary to the first version of this table), `cwsc1` (an uninitialized register variable; Clang 23 fails it too) | 3 | no |
+| 11 | GCC 15's `gnu23` default dialect: `torture/pr119973` (`nullptr`), `pr114713` (a tag defined twice, which C23 allows: it passes in every arm under `-std=gnu23`; the first version blamed `-flto`) | 2 | no: bcc's GCC identity is GCC 14.2's `gnu17` |
+| 12 | GCC-only extensions: `-fplan9-extensions` (`anon-struct-12`), `[*]` in a member of a structure declared in a prototype (`vla-stexp-2`, which Clang 23 rejects as bcc does) | 2 | no |
+| 13 | LLVM 23's `-O0` `bf16` legalization (`torture/bfloat16-builtin-issignaling-1`, A0 only) | 1 | no |
 | 14 | `pr119151`, which fails with GCC 13.3 too | 1 | no |
-| | | 103 | |
+| | | 101 | |
 
 No cluster is a miscompile or an unexplained arm disagreement. The 19
 tests whose arms disagree are the inline-only calls that link only where
@@ -317,14 +334,112 @@ bcc's optimizer runs (`20031102-1`, `loop-2`, `pr27959`, `pr27959-2`,
 the object-size answers that depend on bcc's optimizer
 (`builtin-object-size-4`, `-16`, `builtin-dynamic-object-size-15`, `-16`),
 `fwrapv-2` (a fold only `--opt=bcc` makes), `va-arg-pack-len-1`,
-`atomic-store-6`, `field-merge-6` and LLVM's `bf16` legalization at `-O0`,
-each as the 2026-12-14 and 2026-12-16 records explain. Of the clusters of three or more
-with one cause, none is bcc's to fix: object sizes, folds and alias
-analysis assert GCC's optimizer, `_Float128x` and the GIMPLE front end are
-outside the GCC 14 identity, and the `-fsplit-stack` refusals are LLVM's
-limit. The cheap single-option fixes were the two options this branch
-implements; `-fno-inline-atomics` (a call of a libatomic routine for every
-atomic operation) is the largest of those left, at one test.
+`atomic-store-6`, `field-merge-6` and LLVM's `bf16` legalization at `-O0`.
+Of the clusters of three or more with one cause, none left is bcc's to
+fix; the one defect the test-by-test check found in them (`__alignof__`) is
+fixed in this branch.
+
+## Review round (2026-12-17)
+
+An independent review of the branch (notes and reproducers in
+`build/scratch.survey1217/review/`) reported one blocker, two defects and
+three corrections; each was reproduced, measured against GCC 13.3, GCC 14.2
+(its assembly) and the pinned Clang 23.1.5, and fixed with a host-independent
+regression test that fails on the reviewed head (`af942380c`).
+
+**Inline-only definitions under `-finstrument-functions` (blocker).** The
+first version gave the private copy of an inline definition without an
+external one the calls and the external function's address:
+`extern inline __attribute__((gnu_inline, always_inline)) int f(int)` no
+longer linked at `-O0` (undefined `f` on LLVM, `f.always_inline` on the
+native back end) and the interpreter and optimized arms printed hook events
+the compilers do not. Measured over 13 kinds of definition (external,
+`noinline`, static, static `inline`, static and external `always_inline`,
+C99 inline with and without an external declaration and `always_inline`,
+GNU `extern inline` with and without `always_inline` and with a later
+definition), GCC 13.3, GCC 14.2 and Clang 23 agree at `-O0` and `-O2`: no
+definition that supplies no external definition calls a hook, and a static
+function calls them wherever it is expanded, with its own address. bcc now
+does the same (`lowering/instrumentation.rs`). The 13 probes, the
+reviewer's 10 (`observe-inline`, `observe-c99`, `observe-c99-extern`,
+`observe-inline-hook-noinline`, `extern-inline`, `inline`,
+`regular-inline`, `nested`, `tail`, `split`) and the fixture each print one
+result in all six arms under both identities, except where a reference
+compiler differs in the same way: in `regular-inline` the call site
+reported by a body the optimizer inlined is the caller's return address in
+bcc's optimized arms, as in Clang's `-O2` code (GCC keeps that call out of
+line); `tail` differs by identity because the GCC identity does not honour
+a statement `musttail` (GCC 14.2 rejects that statement; noted, not this
+branch's); `nested` needs nested functions, which the Clang identity
+refuses as Clang does. No probe that links without the option fails to
+link with it. Test: `inline_only_definitions_get_no_calls`, and the
+fixture's checks 13 to 15.
+
+**GNU `mode` on an enumeration.** `enum __attribute__((mode(HI))) E { ... }`
+was 4 bytes, and 1 under `-fshort-enums`; GCC and Clang make it 2 both ways.
+The mode on the definition now sets the width (`QI`/`byte` 8, `HI` 16, `SI`
+32, `DI`/`word`/`pointer` 64, `TI` 128) over `packed`, `-fshort-enums` and
+an MSVC target's `int`; GCC makes the type unsigned unless a value is
+negative and Clang signed, and so does each identity; a mode the values do
+not fit, or a non-integer mode (`SF`, `V4SI`), is an error in both. All 200
+combinations of ten modes, five value sets and both `-fshort-enums`
+settings, under both identities, match the compilers, as do the positions
+(after the brace, on a forward declaration only, beside `packed`, on a
+declarator, with 64-bit values). With a C23 fixed underlying type GCC
+ignores the mode and Clang applies it: bcc ignores it under GCC's rules and
+refuses it by name under Clang's. Test: `enumeration_modes_give_their_width`.
+
+**`__alignof__` of an array of unknown size.** GNU `__alignof__` and
+`_Alignof` of an expression whose type is an array of unknown size (a
+flexible array member, `extern int a[];`) were refused as incomplete; both
+compilers give the element type's alignment, in every mode, with only the
+pedantic warning for `_Alignof (expression)` that bcc already gives. This
+was `flex-array-counted-by-2`'s first failure (line 86), which the first
+triage filed under object sizes; it now passes in all four arms. `_Alignof`
+of such a type name is still refused, as in GCC (Clang 23 takes it as a C2y
+extension). Test: `alignof_an_array_of_unknown_size_is_its_elements`.
+
+**The option's unimplemented variants.** bcc's own command line refused
+GCC's `-finstrument-functions-exclude-function-list=`, `-exclude-file-list=`
+and `-finstrument-functions-once` and Clang's
+`-finstrument-functions-after-inlining` and `-finstrument-function-entry-bare`
+as an unexpected `-f`; it now names them ("is not supported"). The
+personalities already refused them in their compilers' words. Test:
+`unimplemented_variants_are_refused_by_name`.
+
+**Corrections to the first version.** `pr114713` passes in every arm under
+`-std=gnu23`, GCC 15's default: its failure is the dialect (a tag defined
+twice, which C23 allows), not `-flto`. `field-merge-6`'s `dg-shouldfail` is
+applied by the runner; the arms that "pass" are those whose program still
+crashes on the null dereference, and the optimized arms drop it as GCC
+13.3's `-O2` code does, so the test rests on undefined behaviour.
+`gnu23-tag-alias-3` is type-based alias analysis (GCC and Clang pass it at
+`-O2` without LTO). `atomic-store-6` needs `-latomic`, which the runner does
+not pass. `signbit-6` negates `INT32_MIN`, which its comment calls
+undefined. The cluster table above has every test where its first failing
+construct puts it.
+
+After the fixes, measured with the final binary (`1806f18a4`): the plain
+torture runs and the `gcc.dg` runs equal `main`'s test for test and message
+for message but for `flex-array-counted-by-2` (front-end error → pass in
+every arm, in every counting) and the two option fixes under
+`--implemented-options` (`eeprof-1` in all six arms under both identities,
+`torture/pr71598-2` in all four `gcc.dg` arms). The recursive runs and
+`dfp` equal `main`'s test for test. On WebAssembly the one change is
+`eeprof-1`, an unknown argument before and now refused by name; under the
+GCC identity `920604-1` and `920612-1` reached the 20-second compile
+deadline under load and pass when rerun (1.5 s each), so the counts stay
+1,481 and 1,547. Programs that use none of the changed features compile
+byte-identically to `main` (the same 3,110 outputs identical and 562
+failing identically, none different). Checks on the final tree: `cargo
+test --all-targets --no-fail-fast` (lib 3,411 and integration 1,268
+passed; the four host-toolchain failures expected here, and
+`compile_resources::…stray_operands_deep_in_nested_operands_stay_linear`,
+whose quarter-size run measured 0 MiB under the surveys' load and which
+passes alone with the other 18 resource tests), `allocation_count` (34),
+both clippy runs, the WebAssembly explorer's build and both of its clippy
+runs, `+nightly fmt --check`, the site crate's tests (195 and 2),
+`web/pipeline/generate.sh --check`, and the runners' unit tests (55).
 
 ## What was checked and how
 
