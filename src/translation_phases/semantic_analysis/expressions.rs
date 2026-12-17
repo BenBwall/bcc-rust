@@ -438,9 +438,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 info = self.type_sizeof(
                     e,
                     if matches!(e.kind, E::AlignofExpr(_)) {
+                        // GNU: an array of unknown size, such as a flexible
+                        // array member or `extern int a[];`, has its element
+                        // type's alignment, as in GCC and Clang.
+                        let queried = match self.types.nodes[operand.ty.index] {
+                            | TypeKind::Array(element, ArrayBound::Incomplete) => element,
+                            | _ => operand.ty,
+                        };
                         operand
                             .place_alignment()
-                            .map_or(operand.ty, |alignment| operand.ty.with_alignment(alignment))
+                            .map_or(queried, |alignment| queried.with_alignment(alignment))
                     } else {
                         operand.ty
                     },

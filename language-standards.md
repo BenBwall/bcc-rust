@@ -2571,6 +2571,10 @@ semantic types and constant eligibility.
 `typeof(expression)` retains intrinsic typedef and record alignment while
 excluding alignment attached only to an object's, member's or parameter's
 storage; GNU `__alignof__(expression)` still observes that storage alignment.
+An expression of an array type of unknown size (a flexible array member,
+`extern int a[];`) has its element type's alignment there, as GCC and Clang
+give it; `_Alignof` of such a type name stays an error, as in GCC (Clang 23
+takes it as a C2y extension).
 Equal arithmetic operands retain their aligned typedef type, subject to the
 usual promotions. A later object redeclaration supplies its typedef-derived
 alignment, while explicit object alignment requests remain inherited.

@@ -1908,6 +1908,33 @@ mod tests {
         );
     }
 
+    /// GNU `__alignof__` and `_Alignof` of an expression whose type is an
+    /// array of unknown size, a flexible array member or `extern T a[];`,
+    /// give its element type's alignment, as GCC and Clang do
+    /// (`flex-array-counted-by-2`).
+    #[test]
+    fn alignof_an_array_of_unknown_size_is_its_elements() {
+        let probe = "struct s { int n; double d[]; } *p;\nstruct t { char c; struct { short x; } \
+                     a[]; } *q;\nextern short ar[];\n_Static_assert(__alignof__(p->d) == 8 && \
+                     _Alignof(p->d) == 8, \"d\");\n_Static_assert(__alignof__(q->a) == 2 && \
+                     __alignof__(ar) == 2, \"a\");\n";
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            let output = bcc(&[
+                identity,
+                "--target=x86_64-unknown-linux-gnu",
+                "-nostdlibinc",
+                "-fsyntax-only",
+                "--input",
+                probe,
+            ]);
+            assert!(
+                output.status.success(),
+                "{identity}: {}",
+                text(&output.stderr)
+            );
+        }
+    }
+
     /// A wide character constant of several `wchar_t` units, several
     /// characters or one outside the BMP under `-fshort-wchar`, is GCC's
     /// warning and its last unit: `L'\U0001f600'` is the low surrogate
