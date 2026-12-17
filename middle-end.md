@@ -5387,6 +5387,38 @@ programs of `backend/difftest/named.rs` call helpers that pass vectors in
 YMM registers, and `native/tests/selection.rs` pins the instructions at
 each boundary.
 
+### Random numbers and fused multiply-adds (2026-12-17)
+
+`__builtin_ia32_rdrand{16,32,64}_step` and `__builtin_ia32_rdseed{16,32,64}_step`
+are one `intrinsic` each (`x86.rdrand32` and kin), whose one operand is the
+`ptr` the number is stored through and whose `i32` result is the carry
+flag: `v1 = intrinsic x86.rdrand64 v0`. The LLVM back end calls
+`llvm.x86.rdrand.64`, stores the first member of the pair it returns and
+gives the second, as Clang does; the native back end emits `rdrand` into a
+general register, takes CF with `setb` and stores the register (`MInst::Random`,
+`0F C7 /6` and `/7` in the object writer, with `66` or `REX.W` for 16 and 64
+bits); the interpreter stores zero and returns 0, a processor whose
+generator has no number ready, which the SDM allows and software retries
+past; WebAssembly refuses them by name. The difference tests leave them
+out, since their numbers differ between runs.
+
+`__builtin_elementwise_fma` (Clang's, for a scalar or each lane of a
+vector, `float` or `double`) lowers to `fma.f32` or `fma.f64`, which LLVM
+gets as `llvm.fma`; the native back end emits `vfmadd213ss`/`vfmadd213sd`
+(`MInst::Fma`, `VEX.LIG.66.0F38.W0/W1 A9`) where the function has FMA and
+calls `fmaf` or `fma` elsewhere, as LLVM does there; the interpreter rounds
+`x * y + z` once to nearest (`mul_add`) and refuses another mode, whose
+result it does not compute. `<fmaintrin.h>` is built on it.
+
+**Evidence.** `tests/fixtures/programs/x86_random.c` runs every step on
+every arm (the interpreter's answer is "never ready") against the pinned
+Clang's build; `tests/integration/x86_intrinsics.rs` checks the feature
+diagnostics; `lowering/tests/x86.rs` and `ir/tests/intrinsics.rs` pin the
+instructions, and the native back end's `tests/object.rs` the encodings
+against the bundled assembler. `scripts/x86_intrinsics_differential.py`
+checks every intrinsic of the new headers on every arm against the pinned
+Clang (`docs/research/x86-intrinsics-audit-2026-12-17.md`).
+
 ## GNU global register variables (2026-12-10)
 
 `register long x asm("r15");` at file scope makes `x` the register `%r15`

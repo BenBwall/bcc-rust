@@ -740,7 +740,7 @@ still follows the configured extension policy.
 | `stdbit.h` | C23's `<stdbit.h>` (§7.18): `__STDC_VERSION_STDBIT_H__` (`202311L`), `__STDC_ENDIAN_LITTLE__` (1234), `__STDC_ENDIAN_BIG__` (4321), `__STDC_ENDIAN_NATIVE__` (little), the 70 `stdc_*_u{c,s,i,l,ll}` functions and the 14 type-generic macros. Wherever the C library has the header (glibc 2.39 and later, whose macros use the `__builtin_stdc_*` builtins when the compiler has them) it defers to it, freestanding too, as GCC and Clang find it there. Otherwise it declares the functions with external linkage and defines each as a macro over its builtin, converting the argument as the prototype does; the same text is the `<stdbit.h>` of bcc's WASI C library, which defines the functions (`backend/wasm/runtime/stdbit.c`). Elsewhere a call that suppresses a macro needs a C library that defines them. Neither GCC nor Clang ships the header, so for the Clang and clang-cl identities the resource directory has none (`headers::provides`): without a C library's (`-nostdlibinc`), `#include <stdbit.h>` finds no header, as in Clang. |
 | `stdckdint.h` | C23's `<stdckdint.h>` (§7.20): `__STDC_VERSION_STDCKDINT_H__` (`202311L`) and `ckd_add`, `ckd_sub` and `ckd_mul`, each `__builtin_{add,sub,mul}_overflow((A), (B), (R))` as in Clang's header; GCC 14's casts the builtin's `bool` result to `_Bool`, which changes neither value nor type. Available in every language mode, as both compilers ship it, and deferring to a hosted C library's header as Clang's does. The MSVC and TCC identities find none (`headers::provides`): TCC 0.9.27 ships none, and MSVC's is unverified, so it stays as it was. Under Clang's rules, a call these macros write refuses an operand or result of plain `char`, `bool`, bit-precise or enumerated type (§7.20.1p3), as Clang does by the macro's name. GCC's rules check it as any call of the builtin (`builtins/overflow.rs`). Pinned by `tests/integration/stdckdint.rs` and the `sema-stdckdint-{clang,gcc}` goldens. |
 | `stdnoreturn.h` | Like Clang: `noreturn` and `__noreturn_is_defined` in every mode, retained in C23 despite deprecation. |
-| `mm_malloc.h` | Not ISO C; GCC and Clang ship it, and MinGW-w64's `<malloc.h>` includes it. Like Clang's, it includes `<stdlib.h>` and defines `static __inline__` `_mm_malloc` and `_mm_free`: through `__mingw_aligned_malloc` for MinGW-w64, `_aligned_malloc` for the MSVC runtime (from its `<malloc.h>`, unless that defines `_mm_malloc` as a macro), and `posix_memalign`, which it declares, elsewhere. An alignment of 1 uses `malloc`, and a smaller power of two is raised to a pointer's alignment. The x86 intrinsic headers (`x86intrin.h`, `x86gprintrin.h`, `emmintrin.h`, `immintrin.h`, `cpuid.h` and their family) are provided; MMX through SSE4.2 compile and run (see [x86 intrinsic headers](#x86-intrinsic-headers-2026-10-30)). |
+| `mm_malloc.h` | Not ISO C; GCC and Clang ship it, and MinGW-w64's `<malloc.h>` includes it. Like Clang's, it includes `<stdlib.h>` and defines `static __inline__` `_mm_malloc` and `_mm_free`: through `__mingw_aligned_malloc` for MinGW-w64, `_aligned_malloc` for the MSVC runtime (from its `<malloc.h>`, unless that defines `_mm_malloc` as a macro), and `posix_memalign`, which it declares, elsewhere. An alignment of 1 uses `malloc`, and a smaller power of two is raised to a pointer's alignment. The x86 intrinsic headers (`x86intrin.h`, `x86gprintrin.h`, `emmintrin.h`, `immintrin.h`, `cpuid.h` and their family) are provided; MMX through AVX2, FMA, F16C, SHA, AES, PCLMUL, BMI, RDRAND, RDSEED and the other general-register families compile and run (see [x86 intrinsic headers](#x86-intrinsic-headers-2026-10-30) and [x86 intrinsic families](#x86-intrinsic-families-2026-12-17)). |
 
 Reserved `__builtin_va_arg`, `__builtin_va_start`, `__builtin_va_end`,
 `__builtin_va_copy`, `__builtin_va_list` and `__builtin_offsetof` support the
@@ -2725,8 +2725,13 @@ array member, `extern int a[];`), as GCC refuses another such expression
 (`__alignof__(*(int (*)[])p)`) as incomplete; under Clang's any. `_Alignof`
 and `__alignof__` of such a type name are errors under GCC's rules, as in
 GCC 14, and give the element type's alignment under Clang's, as Clang 23
-does in every mode (a C2y change); Clang's `-pedantic` note that
-`_Alignof` of it is a C2y extension before C2y is not given.
+does in every mode (a C2y change). Before C2y, Clang's `-pedantic` note
+follows `_Alignof` and `alignof` of it (not `__alignof__`, and not inside
+`__extension__`), in its words and group: "'alignof' on an incomplete array
+type is a C2y extension [-Wc2y-extensions]". `-Wc2y-extensions` turns it on
+without `-pedantic` and `-Wno-c2y-extensions` off; bcc files no other
+diagnostic under that group (its other C2y notes name `-Wpedantic`, where
+Clang names `-Wc2y-extensions`), and says the option is partly implemented.
 Equal arithmetic operands retain their aligned typedef type, subject to the
 usual promotions. A later object redeclaration supplies its typedef-derived
 alignment, while explicit object alignment requests remain inherited.
@@ -3447,6 +3452,71 @@ there is no `_mm_tzcnt_*` or `_bextr2_*`, `_mulx_u32` is 32-bit only, and
 without the feature hears the same `always_inline` target-mismatch error as
 for AVX.
 
+### x86 intrinsic families (2026-12-17)
+
+An audit measured every intrinsic Clang 23's x86 headers define for
+x86-64-v1 to v3 and the common extras against the pinned Clang's builds on
+every bcc arm (`scripts/x86_intrinsics_differential.py`;
+`docs/research/x86-intrinsics-audit-2026-12-17.md`), and bcc's headers
+now declare the families it found missing. All are bcc's own, written from
+Intel's definitions of the instructions and under bcc's licence; each
+needs its feature in the calling function, as in both compilers, and a
+caller without it hears each identity's words, as for AVX.
+
+- RDRAND and RDSEED (`_rdrand16/32/64_step`, `_rdseed16/32/64_step`) call
+  `__builtin_ia32_rdrand*_step` and `__builtin_ia32_rdseed*_step`, which
+  are the instructions on every back end but WebAssembly ("x86
+  intrinsics" in `middle-end.md`). bcc's interpreter models a processor
+  whose generator never has a number ready: each step stores zero and
+  returns 0, which the SDM allows and software must handle (it retries,
+  then takes another source). `<rdseedintrin.h>` is its own header, which
+  each identity's umbrella includes; RDRAND is in `<immintrin.h>`, as in
+  Clang, and in `<x86gprintrin.h>` under GCC's identity, as in GCC.
+- FMA (`<fmaintrin.h>`, all 32) computes each lane with
+  `__builtin_elementwise_fma`, which bcc now has: `x * y + z` rounded once,
+  the instruction where the function has FMA and C's `fma` elsewhere, as
+  Clang calls it. `fmsub`, `fnmadd` and `fnmsub` negate an operand first,
+  so a negated NaN operand comes out with its sign flipped, as from Clang
+  and GCC at `-O0`; Clang at `-O1` folds the negation into the instruction,
+  which keeps the sign.
+- F16C (`<f16cintrin.h>`) converts in plain C over the bits, exact for
+  every operand and rounding immediate (bit 2 takes MXCSR's mode, read
+  through an SSE addition); unlike the instruction it records no exception
+  in MXCSR. SHA (`<shaintrin.h>`) is plain C over the four lanes from the
+  SDM's definitions; LLVM does not select the instructions from it.
+  `_mm_sha1rnds4_epu32`'s selector and the F16C rounding immediate are
+  checked through their builtins, as Clang checks them.
+- ADX (`<adxintrin.h>`, `_addcarryx_u32/64`, which Clang gates on ADX and
+  GCC does not) and the `_addcarry`/`_subborrow` of `<adcintrin.h>`, which
+  `<immintrin.h>` now includes.
+- `<ia32intrin.h>` (through `<x86intrin.h>`, and `<immintrin.h>` and
+  `<x86gprintrin.h>` under GCC's identity): bit scans, byte swaps, rotates,
+  `__popcnt*`, the `_cast*` bit casts and `__crc32b/w/d/q` in plain C over
+  bcc's builtins; `__rdtscp` and `__rdpmc` as assembly; `__readeflags`,
+  `__writeeflags` and `_wbinvd` are declared `unavailable` and so refused
+  by name, since PUSHF and POPF in assembly would write below the stack
+  pointer, where a function's red zone may hold its data.
+- MOVBE (`_loadbe_*`, `_storebe_*`, Clang's identity only, as GCC 14 has
+  none) is plain C over unaligned byte swaps. RDPID, FSGSBASE, CLFLUSHOPT,
+  CLWB, FXSR and the XSAVE family (`_xsave*`, `_xrstor*`, `_xsavec*`,
+  `_xsaveopt*`, `_xsaves*`, `_xrstors*`, `_xsetbv`) are the instructions as
+  assembly, as `_mm_clflush` and `_mm_pause` already were: the interpreter
+  and the direct object writer refuse them by name, and the native back
+  end's assembly path and LLVM run them.
+
+`-mrdrnd`, `-mrdseed`, `-msha`, `-madx`, `-mfsgsbase`, `-mxsaveopt`,
+`-mxsavec`, `-mxsaves`, `-mclflushopt`, `-mclwb` and `-mrdpid` (and their
+`-mno-` forms) now turn their features on for the whole unit, as `-mfma` and
+`-maes` did, under bcc's own command line and both personalities, and
+define their macros (`__RDRND__`, `__SHA__`, ...); `-march=native` finds
+RDRAND, RDSEED, SHA, ADX, XSAVEOPT, XSAVEC and XSAVES where the processor
+has them (not FSGSBASE, CLFLUSHOPT, CLWB or RDPID, which Clang finds too). `#pragma GCC target` and Clang's
+`#pragma clang attribute` with `target` are not implemented: a function
+under either keeps the command line's features.
+
+AVX-512, AMX, AVX10 and the other extensions remain undeclared (out of
+scope; the audit records their use).
+
 ### Common GCC scalar intrinsics (2026-10-12)
 
 `GnuBuiltins` is a GNU-origin feature in the existing configuration vocabulary.
@@ -3729,7 +3799,7 @@ Implemented meanings, with Clang's applicability diagnostics:
 | Dropped with a warning | `common` (bcc emits ordinary definitions), `target("default")` (the multiversioning default), `target_clones` (the default version runs), `weak_import` (still weak where the dead-code model folds), `copy` |
 | Supported | `dllimport` and `dllexport`: Clang's diagnostics, `__imp_name` references, export directives, and inline-body retention with COMDAT linkage |
 | Accepted, nothing to honor | hints, diagnostics and optimization promises: `access` (no diagnostics, and object sizes do not read it: its size bounds the access, not the object), `alloc_align`, `artificial`, `assume`, `assume_aligned`, `cold`, `const`, `counted_by`, `designated_init`, `fallthrough`, `flag_enum`, `flatten`, `format`, `format_arg`, `hot`, `leaf`, `malloc`, `maybe_unused`, `may_alias` (no type-based alias analysis), `no_*` instrumentation and sanitizer controls (`no_sanitize` and its spellings keep a function out of the sanitizers bcc has), `noclone`, `nocommon`, `nonstring`, `noreturn` (its only effect is on which code counts as emitted; see `semantic-analysis.md`), `nothrow`, `optimize`, `pure`, `retain`, `returns_nonnull` (which `-fsanitize=returns-nonnull-attribute` checks), `sentinel`, `simd`, `tls_model`, `unused`, the thread-safety capability attributes, and the C23 standard attributes; see the catalog for the full list |
-| Implemented (statement) | `musttail` (`__attribute__((musttail))`, `[[clang::musttail]]`) on a `return` of a call, under Clang's identity: Clang's checks (a `return` whose value is a call, a callee with a prototype, neither function variadic, the same result and parameter types up to qualifiers at every pointer level); the call is marked `musttail` in the IR, its structure or complex result goes straight to the caller's own result object, a variable length array's storage goes with the frame, and a `cleanup` it would skip is refused as Clang refuses it. Every back end makes it a sibling call or refuses it by name; never an ordinary call (`middle-end.md`, "Sibling calls"). Not checked: `not_tail_called` and calling-convention mismatches. GCC 14 has no `musttail` (GCC 15 added it): `__has_attribute (musttail)` is 0, `[[gnu::musttail]]` and `[[clang::musttail]]` are ignored with a warning and `__attribute__((musttail)) return` is a syntax error, so under GCC's identity no spelling requires a tail call and the call is an ordinary one (which `-foptimize-sibling-calls` may still make a sibling call); bcc ignores the GNU spelling there instead of rejecting it |
+| Implemented (statement) | `musttail` (`__attribute__((musttail))`, `[[clang::musttail]]`) on a `return` of a call, under Clang's identity: Clang's checks (a `return` whose value is a call, a callee with a prototype, neither function variadic, the same result and parameter types up to qualifiers at every pointer level); the call is marked `musttail` in the IR, its structure or complex result goes straight to the caller's own result object, a variable length array's storage goes with the frame, and a `cleanup` it would skip is refused as Clang refuses it. Every back end makes it a sibling call or refuses it by name; never an ordinary call (`middle-end.md`, "Sibling calls"). Not checked: `not_tail_called` and calling-convention mismatches. GCC 14 has no `musttail` (GCC 15 added it): `__has_attribute (musttail)` is 0, `[[gnu::musttail]]` and `[[clang::musttail]]` are ignored with a warning and `__attribute__((musttail)) return` is a syntax error, so under GCC's identity no spelling requires a tail call and the call is an ordinary one (which `-foptimize-sibling-calls` may still make a sibling call). Under GCC's identity bcc gives GCC's error for a `return` after a GNU attribute list that opens a block item ("expected identifier or '(' before 'return'"), `musttail` or any other, as GCC 14 parses those attributes as a declaration's; `[[gnu::musttail]]` and `[[clang::musttail]]` remain silent where GCC warns |
 | GCC identity only | `scalar_storage_order` on a structure or union definition, with `#pragma scalar_storage_order` and `-fsso-struct`: implemented ("Scalar storage order" below); a typedef that changes a record's order is refused; ignored with a warning elsewhere; unknown under the other identities |
 | GCC identity only | `hardbool`, `hardbool (false)`, `hardbool (false, true)` on an integer type: implemented as GCC 14 has it ("GCC hardbool types" below); `++`, `--`, compound assignment, subscripts and atomic builtins of such an object, and such a parameter of an old-style definition, are refused; unknown under the other identities |
 | Unknown (warning, as in bundled Clang) | every other name, including GCC-only `noinit`, `symver` and `persistent`, MSVC `restrict`, `uuid`, `allocate` and `align` through MinGW's `__declspec` macro, a name in the other vendor scope, and target-specific names on other targets |

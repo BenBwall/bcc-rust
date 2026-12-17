@@ -1,0 +1,296 @@
+# x86 intrinsics audit (2026-12-17)
+
+A real-project campaign found BearSSL stopping on `_rdrand32_step`: bcc had
+no RDRAND intrinsics. Nobody had measured how much of what Clang's x86
+headers offer bcc's headers declare, or whether what they declare gives the
+hardware's results on every back end. This audit measures both, weighs the
+gaps by use, and records what this branch filled.
+
+## Method
+
+`scripts/x86_intrinsics_differential.py` (unit tests in
+`scripts/test_x86_intrinsics_differential.py`):
+
+- **Inventory.** Every intrinsic Clang 23.1.5's x86 resource headers define:
+  the `static inline` functions from its AST (with their signatures and
+  `target` features) and the function-like macros from `-dD` (helpers a
+  header `#undef`s left out): 7,599 names (5,378 functions and 2,221
+  macros). Each belongs to the family of its
+  header, or in `<immintrin.h>` and `<ia32intrin.h>` of its `target`
+  feature.
+- **Cases.** For the 38 families of x86-64-v1 to v3 and the common extras
+  (MMX, SSE to SSE4.2, CRC32, POPCNT, AVX, AVX2, FMA, F16C, BMI, BMI2, LZCNT,
+  MOVBE, AES, PCLMUL, SHA, RDRAND, RDSEED, `<ia32intrin.h>`, CLFLUSHOPT, CLWB,
+  the XSAVE family, FSGSBASE, ADX, FXSR, RDPID, `<mm_malloc.h>`, `<cpuid.h>`;
+  1,129 intrinsics), one function per intrinsic and input set, with the
+  intrinsic's feature as its `target` attribute, fills each operand with
+  deterministic pseudo-random bytes (random bytes; small lanes; special
+  values: signed zeros, infinities, NaNs, extremes), calls it and prints the
+  bytes of its result and of the memory or lvalues it wrote. A macro's
+  operands are classified from the casts in its expansion and corrected from
+  Clang's diagnostics (a scalar Clang wants constant becomes an immediate, an
+  immediate out of range moves into Clang's range, an operand Clang wants as
+  a vector becomes one).
+- **Reference.** The pinned Clang (`-O1`) builds each family's program; its
+  run on this host is the reference. A case whose feature the host lacks
+  (`/proc/cpuinfo`) is built by every arm and not run.
+- **Arms.** bcc's interpreter (I0), LLVM at `-O0` (A0), bcc's optimizer with
+  LLVM `-O2` (A3), the native back end through the assembler (B0), and bcc's
+  optimizer with the native back end's direct object writer (B1), under the
+  Clang identity (and the new families under the GCC identity too).
+- **Judgement.** `pass` where the arm prints the reference's lines; `built`
+  for a case that is compiled but not run; `missing` where bcc declares no
+  such intrinsic; `refused` where bcc names what it does not implement;
+  `wrong` and `error` otherwise. Results that are no function of their
+  operands (RDRAND, RDTSC, CPUID, `_mm_undefined_*`, the XSAVE areas) print
+  only their success flag; RCPPS and RSQRTPS compare within the
+  instructions' bound of 1.5 * 2^-12; intrinsics that fault in user mode or
+  change the process (MXCSR writes, MONITOR, XRSTOR, XSETBV, FS base writes,
+  `_mm_free`) are built and not run; the upper half of
+  `_mm256_cast*128_*256`, which Intel leaves undefined, is not compared; the
+  bit scans take random operands only, being undefined for zero; and a
+  negated NaN operand of the negating FMAs may come out with either sign
+  (below).
+
+Host: AMD EPYC with SSE4.2, AVX2, FMA, F16C, BMI2, AES, PCLMULQDQ, SHA,
+RDRAND, ADX, MOVBE, FSGSBASE, CLFLUSHOPT, CLWB, XSAVEC/XSAVES and AVX-512;
+its kernel masks RDSEED in `/proc/cpuinfo` (the CPUID bit is set, and the
+instruction runs), so the audit builds the RDSEED cases without running
+them, while `tests/fixtures/programs/x86_random.c` runs it where
+`__builtin_cpu_supports("rdseed")` says so. bcc: the branch point `main`
+(`49ae5af27`) before, this branch after; both dev-profile builds.
+
+Commands (`$S` a scratch directory):
+
+```sh
+python3 scripts/x86_intrinsics_differential.py --clang target/llvm/bin/clang \
+    usage --output $S/usage-real $S/corpus
+python3 scripts/x86_intrinsics_differential.py --clang target/llvm/bin/clang \
+    audit --bcc $BCC --output $S/after --jobs 3
+python3 scripts/x86_intrinsics_differential.py --clang target/llvm/bin/clang \
+    audit --bcc $BCC --output $S/after-gcc --identity gcc --families ...
+```
+
+## Coverage
+
+An intrinsic counts under "every arm" when every case passes (or is built)
+on all five arms; "refused" when the only failures are refusals by name.
+
+| Family | Intrinsics | Before: every arm | After: every arm |
+| --- | ---: | --- | --- |
+| adx | 6 | 0 (6 missing) | 6 |
+| aes | 6 | 6 | 6 |
+| avx | 187 | 185 (2 refused) | 185 (2 refused) |
+| avx2 | 191 | 191 | 191 |
+| bmi | 19 | 19 | 19 |
+| bmi2 | 8 | 8 | 8 |
+| clflushopt | 1 | 0 (1 missing) | 0 (1 refused) |
+| clwb | 1 | 0 (1 missing) | 0 (1 refused) |
+| cpuid | 5 | 0 (5 refused) | 0 (5 refused) |
+| crc32 | 8 | 4 (4 missing) | 8 |
+| f16c | 6 | 0 (6 missing) | 6 |
+| fma | 32 | 0 (32 missing) | 32 |
+| fsgsbase | 8 | 0 (8 missing) | 4 (4 refused) |
+| fxsr | 4 | 0 (4 missing) | 4 |
+| ia32 | 39 | 0 (39 missing) | 35 (4 refused) |
+| lzcnt | 5 | 5 | 5 |
+| mm_malloc | 2 | 1 (1 error) | 1 (1 error) |
+| mmx | 67 | 67 | 67 |
+| movbe | 6 | 0 (6 missing) | 6 |
+| pclmul | 1 | 1 | 1 |
+| popcnt | 2 | 2 | 2 |
+| rdpid | 1 | 0 (1 missing) | 0 (1 refused) |
+| rdrnd | 3 | 0 (3 missing) | 3 |
+| rdseed | 3 | 0 (3 missing) | 3 |
+| sha | 7 | 0 (7 missing) | 7 |
+| sse | 139 | 135 (4 refused) | 135 (4 refused) |
+| sse2 | 234 | 233 (1 refused) | 233 (1 refused) |
+| sse3 | 13 | 13 | 13 |
+| sse4.1 | 79 | 79 | 79 |
+| ssse3 | 32 | 32 | 32 |
+| xsave | 6 | 1 (5 missing) | 6 |
+| xsavec | 2 | 0 (2 missing) | 2 |
+| xsaveopt | 2 | 0 (2 missing) | 2 |
+| xsaves | 4 | 0 (4 missing) | 4 |
+| **total** | 1129 | 982 (12 refused, 134 missing, 1 error) | 1105 (23 refused, 1 error) |
+
+The refusals that remain are by name and documented: inline assembly
+(`_mm_getcsr`, `_mm_pause`, `_mm_clflush`, the fences, `<cpuid.h>`, RDPID,
+FSGSBASE, CLFLUSHOPT, CLWB, `__rdtscp`, `__rdpmc`) stops the interpreter
+and the direct object writer, which name it; the
+interpreter refuses the approximations `_mm256_rcp_ps` and
+`_mm256_rsqrt_ps`, whose results each processor chooses; `__readeflags`,
+`__writeeflags` and `_wbinvd` are declared `unavailable`. The interpreter
+lacks `posix_memalign`, so `_mm_malloc` stops there, naming it.
+
+"Every arm" for the XSAVE family, FXSR, `_xsetbv`, the FS and GS
+base writes and the MXCSR writes means built, not run: they fault in user
+mode or change the process, and since nothing calls their case functions,
+the interpreter and the direct object writer do not meet their assembly
+either (they would refuse it by name). `tests/fixtures/programs/x86_random.c`
+and the native back end's encoding tests cover what runs.
+
+Under the GCC identity the new families pass on every arm as under Clang's,
+but for what GCC 14 does differently: BMI and LZCNT need their feature in
+every function, as in GCC (the audit's cases carry Clang's attributes, which
+lend the counts to any function), and GCC has no `_bextr2_*`,
+`_mm_tzcnt_*` or MOVBE intrinsics.
+
+## Bugs found
+
+The intrinsics bcc already declared gave no wrong result on any arm. The
+audit found:
+
+- **`__rdtsc` on the native back end.** The native back end refused the
+  `read_timestamp` instruction by name; it now emits `rdtsc` (`0F 31` in the
+  object writer). Found under the GCC identity, where `<ia32intrin.h>`'s
+  `_rdtsc()` reaches it.
+- **The interpreter's message for `xgetbv`** of a register other than XCR0
+  called it an approximation "each processor approximates its own way"; it
+  now says the modeled processor lacks the register.
+- **Missing declarations.** 134 intrinsics of the audited families had none
+  (table above), including the CRC32 spellings of `<ia32intrin.h>` and ADX's
+  `_addcarry_*`, which bcc's `<adcintrin.h>` had but no umbrella included.
+- **Command-line features.** `-mrdrnd`, `-mrdseed`, `-msha`, `-madx`,
+  `-mfsgsbase`, `-mxsaveopt`, `-mxsavec`, `-mxsaves`, `-mclflushopt`,
+  `-mclwb` and `-mrdpid` were unknown options to bcc's own command line and
+  ignored with a warning under the GCC and Clang personalities, so their
+  macros (`__RDRND__`, `__SHA__`, ...) were missing and a caller relying on
+  the option was refused. They now turn their features on, define the
+  macros, and `-march=native` finds RDRAND, RDSEED, SHA, ADX and the XSAVE
+  extensions on the host (FSGSBASE, CLFLUSHOPT, CLWB and RDPID, which Rust's
+  feature detection does not name, it does not).
+
+Not bugs, but recorded:
+
+- With LLVM at `-O2`, an invalid operation on constants folds to the
+  positive quiet NaN where the instruction gives the negative "QNaN
+  floating-point indefinite": `_mm256_add_ps(_mm256_set1_ps(INFINITY),
+  _mm256_set1_ps(-INFINITY))` gives `0x7fc00000` from Clang 23 `-O2` too
+  (GCC 14 keeps `0xffc00000`). The audit's first version saw it on bcc's A3
+  arm because bcc's lane code let LLVM fold the whole input generator; the
+  audit now keeps its inputs opaque.
+- The negating FMAs (`fmsub`, `fnmadd`, `fnmsub`, `fmaddsub`, `fmsubadd`)
+  negate an operand before the fused operation, as Clang's header writes
+  them; a negated NaN operand then comes out with its sign flipped, as from
+  Clang and GCC at `-O0`, while Clang at `-O1` folds the negation into
+  VFNMADD and its kin, which keep it.
+- `_mm256_cast*128_*256` leaves the upper half undefined (Clang's build
+  repeats the lower half there, bcc's clears it).
+
+## Target-feature plumbing
+
+- Feature macros: `-march=x86-64`, `-v2` and `-v3` define the same feature
+  macros as Clang 23 but `__FXSR__`, which bcc leaves out (`language-
+  standards.md` records it with the other macros of unimplemented features);
+  `-march=x86-64-v4`, `haswell`, `skylake` and `znver3` define none, being
+  processors bcc ignores (`docs/design/driver-modes.md`), and `-march=native`
+  defines what the native detection above finds.
+- `__attribute__((target("...")))` gates every intrinsic, as before, and a
+  caller without the feature hears each identity's words ("always_inline
+  function '_rdrand32_step' requires target feature 'rdrnd'", "inlining
+  failed in call to 'always_inline' '_rdrand32_step': target specific option
+  mismatch"; "'__builtin_ia32_rdseed64_step' needs target feature rdseed" or
+  "needs isa option -mrdseed").
+- `#pragma GCC target` and `#pragma clang attribute push
+  (__attribute__((target(...))), apply_to = function)` are not implemented:
+  under either identity a function in such a region does not get the
+  feature, and its intrinsics are refused as above (Clang 23 ignores
+  `#pragma GCC target` too). BearSSL uses the pragma only for GCC before 5.
+- bcc never emits an instruction the selected target lacks: the new
+  intrinsics are plain C, assembly in a feature-gated function, or named
+  instructions in a feature-gated function; `__builtin_elementwise_fma`
+  outside an FMA function calls `fmaf` or `fma`.
+- WebAssembly targets reject the x86 headers with "This header is only meant
+  to be used on x86 and x64 architecture", as Clang does.
+
+## Usage
+
+Uses of each name as an identifier (definitions included) in the sources of
+the last campaign's 24 real projects, and in GCC 15.2's testsuite
+(`gcc.target/i386`, `gcc.dg`, `c-c++-common`), which tests GCC's own
+intrinsics and so weighs every family:
+
+| Family | Real projects | GCC testsuite | Most used in the real projects |
+| --- | ---: | ---: | --- |
+| sse2 | 488 | 1374 | `_mm_xor_si128` 126, `_mm_loadu_si128` 57, `_mm_storeu_si128` 45 |
+| aes | 349 | 119 | `_mm_aesenc_si128` 225, `_mm_aesdec_si128` 60, `_mm_aesenclast_si128` 45 |
+| avx | 44 | 1134 | `_mm256_set1_pd` 13, `_mm256_load_pd` 12, `_mm256_store_pd` 10 |
+| sse4.1 | 24 | 613 | `_mm_cmpeq_epi64` 9, `_mm_blendv_epi8` 5, `_mm_insert_epi32` 5 |
+| ssse3 | 23 | 135 | `_mm_shuffle_epi8` 21, `_mm_abs_epi16` 1, `_mm_alignr_epi8` 1 |
+| ia32 | 23 | 104 | `_rotl` 9, `_rotr` 6, `_bit_scan_reverse` 3 |
+| pclmul | 13 | 16 | `_mm_clmulepi64_si128` 13 |
+| adx | 12 | 87 | `_addcarry_u64` 12 |
+| cpuid | 6 | 34 | `__cpuid` 4, `__get_cpuid` 2 |
+| mm_malloc | 4 | 2 | `_mm_free` 2, `_mm_malloc` 2 |
+| crc32 | 3 | 16 | `__crc32b` 2, `__crc32d` 1 |
+| avx2 | 2 | 735 | `_mm256_permute4x64_pd` 2 |
+| sse | 2 | 541 | `_mm_prefetch` 2 |
+| fma | 2 | 65 | `_mm256_fmsub_pd` 2 |
+| xsave | 1 | 19 | `_xgetbv` 1 |
+| rdrnd | 1 | 7 | `_rdrand32_step` 1 |
+| mmx | 0 | 127 |  |
+| bmi2 | 0 | 114 |  |
+| bmi | 0 | 84 |  |
+| sse3 | 0 | 40 |  |
+| f16c | 0 | 32 |  |
+| sha | 0 | 20 |  |
+| fsgsbase | 0 | 16 |  |
+| lzcnt | 0 | 11 |  |
+| fxsr | 0 | 10 |  |
+| xsaves | 0 | 8 |  |
+| popcnt | 0 | 6 |  |
+| rdseed | 0 | 6 |  |
+| xsavec | 0 | 5 |  |
+| xsaveopt | 0 | 4 |  |
+| clflushopt | 0 | 2 |  |
+| clwb | 0 | 2 |  |
+| rdpid | 0 | 1 |  |
+
+Out of scope (not run): AVX-512 (10,392 uses in GCC's testsuite, none in the
+real projects), AVX10 (1,019), AMX (133), CMPCCXADD (90), TBM (60), XOP
+(53), GFNI (46), AVX-VNNI-INT8 (36), CET (28; 1 in the real projects:
+`_get_ssp`), FMA4 (24) and some 30 smaller families, each under 25. They
+remain undeclared.
+
+## What was filled
+
+In order of measured use: RDRAND and RDSEED (named instructions on every
+back end; the interpreter models a generator that never has a number
+ready), ADX's `_addcarry_*`, `_subborrow_*` and `_addcarryx_*`,
+`<ia32intrin.h>` (bit scans, byte swaps, rotates, `__popcnt*`, the `_cast*`
+bit casts, `__crc32b/w/d/q`, `__rdtscp`, `__rdpmc`), FMA (all 32, through
+`__builtin_elementwise_fma`, which bcc now lowers: `llvm.fma`, `vfmadd213ss`
+natively), F16C and SHA (exact plain C), MOVBE (Clang's identity), and the
+XSAVE family, FXSR, FSGSBASE, RDPID, CLFLUSHOPT and CLWB (the instructions,
+as assembly). Every one is gated on its feature as in both compilers.
+
+## BearSSL
+
+BearSSL 0.6's default configuration, built by `scripts/real_world_builds.py`
+(PR #539's) with this branch's bcc under the Clang personality: `bcc` (LLVM)
+and `bcc-native` both build and pass `testcrypto` (24/24) and `testx509`
+(53/53), as Clang's build does, with no configure difference. Its
+`seeder_rdrand` now compiles to RDRAND.
+
+## Preprocessing cost
+
+`#include <immintrin.h>` and `#include <x86intrin.h>` grow by the new
+headers. Median CPU time of the dev-profile compiler over 15 runs each:
+
+| Program | `main` | this branch | ratio |
+| --- | ---: | ---: | ---: |
+| `#include <immintrin.h>`, `-E` | 243 ms | 243 ms | 1.00 |
+| `#include <immintrin.h>`, `-fsyntax-only` | 507 ms | 577 ms | 1.14 |
+| `#include <x86intrin.h>`, `-E` | 207 ms | 224 ms | 1.08 |
+| `#include <x86intrin.h>`, `-fsyntax-only` | 483 ms | 577 ms | 1.19 |
+
+The machine was shared with other builds, so the times carry some noise; the
+`-E` output grows from 4,887 to 5,569 lines (`<immintrin.h>`) and from 4,897
+to 5,738 (`<x86intrin.h>`), and `-fsyntax-only` also analyses the new
+functions' bodies.
+
+Programs that do not include the intrinsic headers, and programs that
+include them but use only the intrinsics bcc had, compile byte-identically
+(IR, LLVM IR, assembly from both back ends); their `-E` output grows by the
+new headers' text.
