@@ -1453,7 +1453,9 @@ test by its first failing construct; its table replaces this one.)
 it fails only because the runner passes no `-W` option, and with its
 `-Wno-incompatible-pointer-types` it passes in A0, B0, A1 and B1.
 
-None of these is a miscompile, and none of the clusters of three or more
+One of these is wrong code in a configuration bcc supports:
+`torture/bfloat16-builtin-issignaling-1` on the LLVM back end without
+optimization (below, "Second review round"). None of the clusters of three or more
 is bcc's to take on: they assert GCC's optimizer (object sizes, folds,
 alias analysis), lie outside the GCC 14 identity (`_Float128x`, the
 GIMPLE front end), or are LLVM's limit (`-fsplit-stack` in variadic
@@ -1493,9 +1495,11 @@ What changed:
 - `atomic-store-6` (runner) needs `-latomic` on the LLVM arms, which the
   runner does not pass; `signbit-6` (folds) relies on negating `INT32_MIN`,
   as its comment says.
-- `pr61441` and `builtins-32` (folds) pass with GCC even at `-O0`, front-end
-  folds of `(float) fabs ((double) f)` and of `signbit`; Clang 23 fails
-  both.
+- `pr61441` (folds) passes with GCC even at `-O0`, a front-end fold of
+  `(float) fabs ((double) f)`; `builtins-32` (folds) passes with GCC at `-O1`
+  and `-O2`, where it expands `signbit`, and fails to link at `-O0`, as GCC
+  14.2's `-O0` code keeps the three calls; Clang 23 fails both at every
+  level. (The second review corrected `builtins-32`.)
 
 Every object-size line bcc fails is also failed by Clang 23 at the same
 level, or is an answer only GCC's `-O2` or bcc's own optimized arm gives
@@ -1532,7 +1536,7 @@ construct:
 | `builtin-dynamic-object-size-1` | W/W/W/W | 2 FAIL lines, first 550: if (__builtin_object_size (p, 0) != 0) FAIL ();; 667: if (__builtin_object_size (res, 0) != 64) FAIL (); | object sizes |
 | `builtin-dynamic-object-size-13` | W/W/W/W | 48 FAIL lines, first 86: TF (a1->a2, s);; 88: TF (a2->a2, s);; 114: TF (b1->b2.a2, s); | object sizes |
 | `builtin-dynamic-object-size-15` | W/W/P/P | 1 FAIL lines, first 12: if (__builtin_object_size (a.buf1 + (0 + 4), 1) != 5) FAIL (); | object sizes |
-| `builtin-dynamic-object-size-16` | P/P/W/W | SIGABRT outside the test's own `abort ()` calls FAIL: line 123: __builtin_object_size(&a3x5[0][0] + 1, 3) == 14, got 4 | object sizes |
+| `builtin-dynamic-object-size-16` | P/P/W/W | line 119, then 123 (A1): `__builtin_object_size` of a pointer into a multidimensional array under type 3, GCC's answer (Clang 23 at `-O2` fails both) | object sizes |
 | `builtin-dynamic-object-size-2` | W/W/W/W | 9 FAIL lines, first 143: if (__builtin_object_size (extb + 10, 1) != sizeof (extb) - 10) FAIL ();; 162: if (__builtin_object_size (var + 10, 1) != x)  | object sizes |
 | `builtin-dynamic-object-size-20` | W/W/W/W | abort at line 39: __builtin_abort(); | object sizes |
 | `builtin-dynamic-object-size-3` | W/W/W/W | 1 FAIL lines, first 263: if (__builtin_object_size (r, 2) != 0) FAIL (); | object sizes |
@@ -1601,7 +1605,7 @@ construct:
 | `sinatan-1` | W/W/W/W | abort at line 85: abort (); | one option |
 | `spec-options` | W/W/W/W | abort at line 14: abort(); | one option |
 | `utf8-1` | W/W/W/W | abort at line 35: __builtin_abort (); | one option |
-| `torture/bfloat16-builtin-issignaling-1` | W/P/P/P | SIGABRT outside the test's own `abort ()` calls  | LLVM bf16 at -O0 |
+| `torture/bfloat16-builtin-issignaling-1` | W/P/P/P | a signaling `__bf16` NaN passed by value reaches the callee quiet in A0: LLVM 23's `-O0` instruction selection copies it through `float` with `__truncsfbf2` (wrong code, shared with Clang 23 `-O0`) | LLVM bf16 at -O0 |
 | `alias-14` | W/W/W/W | abort at line 42: __builtin_abort (); | alias analysis |
 | `gnu23-tag-alias-2` | W/W/W/W | abort at line 69: __builtin_abort(); | alias analysis |
 | `gnu23-tag-alias-3` | W/W/W/W | abort at line 67: __builtin_abort(); | alias analysis |
@@ -1623,3 +1627,23 @@ construct:
 | `cwsc1` | W/W/W/W | abort at line 41: abort(); | undefined behaviour |
 | `field-merge-6` | P/P/W/W | exits 0 in A1, where `dg-shouldfail` expects the null dereference to crash | undefined behaviour |
 | `signbit-6` | W/W/W/W | abort at line 61: __builtin_abort (); | undefined behaviour |
+
+### Second review round (2026-12-17)
+
+The second review confirmed the per-test table above and corrected three
+of its details, now in place: `builtins-32` passes with GCC 13.3 only from
+`-O1` (it fails to link at `-O0`), `builtin-dynamic-object-size-16` first
+fails at line 119, and `torture/bfloat16-builtin-issignaling-1` is wrong code
+in a supported configuration, the LLVM back end without optimization: a
+signaling `__bf16` NaN passed by value reaches the callee quiet, because
+LLVM 23's `-O0` instruction selection moves it through `float` with
+`__truncsfbf2`. Clang 23 at `-O0` gives the same wrong answer; GCC 13.3,
+bcc's native back end and both compilers' LLVM code at `-O2` are right. bcc
+cannot avoid it short of passing every `__bf16` to LLVM in another form
+than `bfloat`, so it is recorded
+([2026-12-17 torture record](gcc-torture-execute-linux-2026-12-17.md),
+"Second review round", which also lists the `mode` and `-finstrument-functions`
+fixes of that round). The counts above are unchanged by them: no `gcc.dg`
+run test uses `mode` on an enumeration or a weak inline definition with
+the option.
+

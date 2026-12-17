@@ -5068,7 +5068,16 @@ routine from such a body at `-O0` or `-O2`, and its private copy
 (`f.always_inline`) names no external symbol, so a program that links
 without the option links with it. A static function, `inline` or
 `always_inline`, is instrumented wherever its body is expanded, with its own
-address, as in both compilers. An interrupt handler, which the
+address, as in both compilers. A weak inline definition, which bcc emits
+as a weak definition, is instrumented as Clang instruments it, except
+under GCC's rules when it is GNU `extern inline` or `always_inline`, which
+GCC 13.3 and 14.2 leave without calls (GCC instruments only a plain C99
+weak inline definition). One limit both compilers share: the hooks make a
+static function's address observable, so its body is kept even where
+every call is expanded, and a call in that body to a function no unit
+defines, which inlining would have proved dead (`return x ? missing () :
+0` called with 0), fails to link with the option and links without it, in
+GCC, Clang and bcc alike. An interrupt handler, which the
 processor enters without a return address, and every function on
 WebAssembly, whose code has none (Clang's WebAssembly back end cannot lower
 `llvm.returnaddress` either), are refused by name. The two routines are

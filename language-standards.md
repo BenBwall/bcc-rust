@@ -44,7 +44,9 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
   exception unwinds it, as in Clang), on both back ends and in the
   interpreter; GNU `no_instrument_function` and `naked` functions, and inline
   definitions that supply no external definition (C99 inline-only, GNU
-  `extern inline`), are left alone, as in GCC and Clang, and an interrupt
+  `extern inline`), are left alone, as in GCC and Clang, as is, under GCC's
+  rules, a weak one that is GNU `extern inline` or `always_inline`, as GCC
+  leaves it (Clang instruments it), and an interrupt
   handler and WebAssembly targets are refused by name (see
   [middle-end.md](middle-end.md), "Function instrumentation"). GCC's
   `-finstrument-functions-exclude-*` lists and `-finstrument-functions-once`
@@ -267,14 +269,19 @@ whose enumerations are not fixed at `int` (§6.7.2.2p4 leaves the type to
 the implementation); `-fno-short-enums` keeps `int`'s. GNU `mode` on an
 enumeration's definition (`enum __attribute__((mode(HI))) E {...}`, or after
 the closing brace) gives it that width over `packed`, `-fshort-enums` and an
-MSVC target's `int`: `QI` and `byte` 8 bits, `HI` 16, `SI` 32, `DI`, `word`
-and `pointer` 64, `TI` 128, unsigned under GCC's rules unless a value is
-negative and signed under Clang's, as each compiler makes it; a mode its
-values do not fit, or a mode that is no integer mode, is an error, and a
-mode on a declaration that does not define the enumeration changes
-nothing, as in both. On an enumeration with a C23 fixed underlying type GCC
-ignores the mode and Clang applies it; bcc ignores it under GCC's rules and
-refuses it by name under Clang's. `-ffloatn-types` adds GCC 7's `_FloatN` keywords,
+MSVC target's `int`, whose enumerators then keep their values: `QI` and
+`byte` 8 bits, `HI` 16, `SI` 32, `DI` 64, `TI` 128, and `word`, `pointer`
+and `unwind_word` the target's pointer width (64 bits on x86-64, 32 on
+wasm32, also for `mode` on other declarations), unsigned under GCC's rules
+unless a value is negative and signed under Clang's, as each compiler makes
+it. A mode its values do not fit, a mode that is no integer mode, and an
+argument that is not one mode name (`mode(QI, HI)`) are errors, and a mode
+on a declaration that does not define the enumeration changes nothing, as
+in both. A `mode(TI)` enumerator above the signed 128-bit range, which
+GCC's unsigned `TI` enumeration holds, is refused by name. On an
+enumeration with a C23 fixed underlying type GCC ignores the mode,
+whatever it names, with a warning, and Clang applies it; bcc warns and
+ignores it under GCC's rules and refuses it by name under Clang's. `-ffloatn-types` adds GCC 7's `_FloatN` keywords,
 constants, macros and builtins (see
 [Interchange floating types](#interchange-floating-types-2026-10-26)); it is
 on by default only under the `gcc` compiler identity, below, and off
@@ -2571,10 +2578,14 @@ semantic types and constant eligibility.
 `typeof(expression)` retains intrinsic typedef and record alignment while
 excluding alignment attached only to an object's, member's or parameter's
 storage; GNU `__alignof__(expression)` still observes that storage alignment.
-An expression of an array type of unknown size (a flexible array member,
-`extern int a[];`) has its element type's alignment there, as GCC and Clang
-give it; `_Alignof` of such a type name stays an error, as in GCC (Clang 23
-takes it as a C2y extension).
+An expression of an array type of unknown size has its element type's
+alignment there: under GCC's rules a declared object or member (a flexible
+array member, `extern int a[];`), as GCC refuses another such expression
+(`__alignof__(*(int (*)[])p)`) as incomplete; under Clang's any. `_Alignof`
+and `__alignof__` of such a type name are errors under GCC's rules, as in
+GCC 14, and give the element type's alignment under Clang's, as Clang 23
+does in every mode (a C2y change); Clang's `-pedantic` note that
+`_Alignof` of it is a C2y extension before C2y is not given.
 Equal arithmetic operands retain their aligned typedef type, subject to the
 usual promotions. A later object redeclaration supplies its typedef-derived
 alignment, while explicit object alignment requests remain inherited.

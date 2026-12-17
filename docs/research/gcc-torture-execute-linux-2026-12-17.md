@@ -312,22 +312,45 @@ round (2026-12-17)".
 | Rank | Cluster | Tests | Fixable here? |
 | ---: | --- | ---: | --- |
 | 1 | object sizes: every first failure is an `__builtin_object_size` or `__builtin_dynamic_object_size` check whose answer GCC 15 computes and bcc does not copy (`counted_by`; parameter sizes from `access` and array bounds; the minimum over a loop's paths; answers only an optimizer gives) | 25 | no: compared line by line with GCC 13.3 and Clang 23 at `-O0` and `-O2`, each line bcc fails is failed by Clang at the same level, or is an answer only bcc's own optimized arm or GCC's `-O2` gives (a folded pointer comparison in `builtin-object-size-15`); `counted_by` is a designed gap |
-| 2 | a GCC fold or optimization the test asserts | 21 | no: each passes only with GCC (`builtins-32` and `pr61441` with GCC even at `-O0`, a front-end fold of `signbit` and of `(float) fabs ((double) f)`) and fails with Clang 23; the five inline-only calls pass in A1 and B1 since #532 |
+| 2 | a GCC fold or optimization the test asserts | 21 | no: each passes only with GCC (`pr61441` with GCC even at `-O0`, a front-end fold of `(float) fabs ((double) f)`; `builtins-32` with GCC at `-O1` and `-O2`, which expand `signbit`) and fails with Clang 23; the five inline-only calls pass in A1 and B1 since #532 |
 | 3 | `_Float128x` | 12 | no: GCC 14 lacks it on x86-64 too (designed gap) |
 | 4 | GCC's GIMPLE front end | 10 | no: GCC-internal |
 | 5 | type-based alias analysis (`alias-14`, `gnu23-tag-alias-2`, `-3`, `-5`, `-7`) | 5 | no: GCC's and Clang's `-O2` results; `gnu23-tag-alias-3` was put down to `-flto`, but GCC 13.3 and Clang pass it at `-O2` without LTO and abort at `-O0` |
-| 6 | the runner: `ilp32` (`attr-ms_struct-1`, `-2`, which fail on LP64 with GCC and Clang alike), GCC's default `-ansi` (`pragma-align`), a dropped `-Wno-incompatible-pointer-types` (`strlenopt-64`, which passes in all four arms with it), no `-latomic` (`atomic-store-6`: `__atomic_store_16` undefined on the LLVM arms, as GCC 13.3 links without it) | 5 | runner, not the compiler |
+| 6 | the runner: `ilp32` (`attr-ms_struct-1`, `-2`, which fail on LP64 with GCC and Clang alike), GCC's default `-ansi` (`pragma-align`), a dropped `-Wno-incompatible-pointer-types` (`strlenopt-64`, which passes in all four arms with it), no `-latomic` (`atomic-store-6`: `__atomic_store_16` undefined on the LLVM arms, which link with `-latomic`; GCC 13.3 needs it too) | 5 | runner, not the compiler |
 | 7 | features bcc refuses by name (`mode (BC)`, `no_callee_saved_registers`, `__builtin_has_attribute` on GCC 15 attributes, `__builtin_counted_by_ref`) | 5 | no: GCC 15 features but `mode (BC)` and `no_callee_saved_registers`, one test each |
 | 8 | one option each: `-fno-inline-atomics`, `-fprofile-arcs`, `-Ofast` (with GCC's `sin (atan (x))` fold), `--specs`, `-fexec-charset=ISO-8859-2` | 5 | each a subsystem for one test; refused by name |
 | 9 | `-fsplit-stack` in a variadic function on the LLVM arms | 4 (A0, A1) | no: LLVM 23 has no stack-limit check for variadic functions; refused by name (#533), and the native back end passes them |
 | 10 | undefined behaviour the test relies on: `signbit-6` (negating `INT32_MIN`, which its comment names), `field-merge-6` (a null dereference that bcc's optimized arms, like GCC 13.3's `-O2` code, need not keep, so `dg-shouldfail` sees exit 0: the runner evaluates `dg-shouldfail`, contrary to the first version of this table), `cwsc1` (an uninitialized register variable; Clang 23 fails it too) | 3 | no |
 | 11 | GCC 15's `gnu23` default dialect: `torture/pr119973` (`nullptr`), `pr114713` (a tag defined twice, which C23 allows: it passes in every arm under `-std=gnu23`; the first version blamed `-flto`) | 2 | no: bcc's GCC identity is GCC 14.2's `gnu17` |
 | 12 | GCC-only extensions: `-fplan9-extensions` (`anon-struct-12`), `[*]` in a member of a structure declared in a prototype (`vla-stexp-2`, which Clang 23 rejects as bcc does) | 2 | no |
-| 13 | LLVM 23's `-O0` `bf16` legalization (`torture/bfloat16-builtin-issignaling-1`, A0 only) | 1 | no |
+| 13 | LLVM 23's `-O0` `bf16` legalization (`torture/bfloat16-builtin-issignaling-1`, A0 only): **wrong code** in a supported configuration, shared with Clang 23 `-O0` (below) | 1 | no: inside LLVM's instruction selection |
 | 14 | `pr119151`, which fails with GCC 13.3 too | 1 | no |
 | | | 101 | |
 
-No cluster is a miscompile or an unexplained arm disagreement. The 19
+One failure is wrong code in a configuration bcc supports, as the second
+review round established: `torture/bfloat16-builtin-issignaling-1` on the
+LLVM back end without optimization (A0). Reduced (`bf16-min.c`):
+
+```c
+__attribute__((noinline)) int check(__bf16 x) { return __builtin_issignaling(x); }
+int main(void) {
+    union { unsigned short bits; __bf16 f; } u = { 0x7f81 };
+    return !check(u.f);
+}
+```
+
+It exits 1 on bcc's LLVM back end at `-O0`, under both identities, and on
+Clang 23 at `-O0`; it exits 0 with GCC 13.3, bcc's native back end, and bcc's
+and Clang's LLVM code at `-O2`. bcc's IR passes the `bfloat` value
+unchanged; LLVM 23's `-O0` x86 instruction selection copies a `bf16` value
+into an XMM register for the call by extending it to `float` and calling
+`__truncsfbf2`, in the caller and again in the callee, and that conversion
+quiets the signaling NaN. Avoiding it in bcc would mean passing every
+`__bf16` argument and result to LLVM as something other than `bfloat`
+(`i16` in the XMM register's low half), a change of the IR's ABI form for
+all `bf16` code on every target, not a small local fix; it is left
+recorded here. No other failure is a miscompile or an unexplained arm
+disagreement. The 19
 tests whose arms disagree are the inline-only calls that link only where
 bcc's optimizer runs (`20031102-1`, `loop-2`, `pr27959`, `pr27959-2`,
 `pr48837`, `torture/pr27302`), the four `-fsplit-stack` refusals on LLVM,
@@ -440,6 +463,60 @@ passes alone with the other 18 resource tests), `allocation_count` (34),
 both clippy runs, the WebAssembly explorer's build and both of its clippy
 runs, `+nightly fmt --check`, the site crate's tests (195 and 2),
 `web/pipeline/generate.sh --check`, and the runners' unit tests (55).
+
+## Second review round (2026-12-17)
+
+A second review of the branch (`build/scratch.survey1217/review2/`)
+confirmed the first round's fixes and found these, each reproduced against
+GCC 13.3, GCC 14.2 (assembly) and Clang 23.1.5, fixed with a test that fails
+on `b3f98b3`, or recorded:
+
+- **`mode` on an MSVC target lost wide enumerators.** `enum
+  __attribute__((mode(DI))) E { A = 1LL << 40, B };` for
+  `x86_64-pc-windows-msvc` stored 0 and 1, the values cut to the target's
+  fixed `int` before the mode applied; Clang keeps 2^40 and 2^40 + 1. A
+  definition with a mode no longer takes the target's `int`.
+- **`word`, `pointer` and `unwind_word` were 64 bits everywhere.** They are
+  the target's pointer width: 32 bits on wasm32, as Clang gives them (GCC
+  and Clang agree with 64 on every x86-64 target), also for `mode` on other
+  declarations.
+- **`mode(TI)` refused enumerators beyond 64 bits.** They now keep their
+  128-bit values (`(__int128)1 << 80`), as in both compilers; a value above
+  the signed 128-bit range, which GCC's unsigned `TI` enumeration holds and
+  bcc's enumeration ranges do not, is refused by name ("an enumerator above
+  the signed 128-bit range is not supported").
+- **Malformed `mode` arguments.** `mode(QI, HI)` and `mode(QI + 42)` were
+  read as `QI`; they are errors, as in GCC ("wrong number of arguments") and
+  Clang. Beside a C23 fixed underlying type GCC 14.2 ignores any mode, an
+  invalid one included, with a warning: the GCC identity now warns and
+  ignores it instead of rejecting `mode(SF)`.
+- **Weak inline definitions under `-finstrument-functions`.** GCC leaves a
+  weak inline definition without calls when it is GNU `extern inline` or
+  `always_inline` (and instruments a plain C99 weak inline one); Clang
+  instruments all of them. Measured over six weak definitions: the GCC
+  identity now matches GCC (`7 1` for the reviewer's `weak-gnu-count.c`) and
+  the Clang identity Clang (`7 2`), on both back ends with and without
+  bcc's optimizer.
+- **`__alignof__` of other incomplete-array expressions and the type name.**
+  GCC refuses `__alignof__(*(int (*)[])0)` and `_Alignof(int[])` as
+  incomplete; Clang accepts both (the type name as a C2y change, in every
+  mode, with a `-pedantic` note before C2y). Each identity now follows its
+  compiler; the `-pedantic` note is not given.
+- **`bf16` wrong code at `-O0` on the LLVM back end**, recorded above ("The
+  `gcc.dg` failures"): shared with Clang 23 `-O0`, inside LLVM's instruction
+  selection, and not avoided.
+- **Record details.** `builtins-32` passes with GCC 13.3 only from `-O1`
+  (at `-O0` it fails to link, as GCC 14.2's `-O0` code keeps the calls);
+  `builtin-dynamic-object-size-16` first fails at line 119 (then 123), both
+  type-3 answers of GCC's for a multidimensional array that Clang also
+  fails; `atomic-store-6` links on the LLVM arms with `-latomic`, which GCC
+  13.3 needs as well.
+- **A limit both compilers share.** With the hooks on, an inlined static
+  function's address is observable, so its body is kept; in
+  `constant-inline.c` that body calls a function no unit defines, behind a
+  condition inlining proves false, and the program links without the option
+  and fails to link with it, in GCC, Clang and bcc (both identities) alike
+  (`middle-end.md`, "Function instrumentation").
 
 ## What was checked and how
 
