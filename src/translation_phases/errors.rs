@@ -163,7 +163,8 @@ impl TranslationError<'_> {
                     super::preprocessing::FenvRoundProblem::ExpectedIdentifier
                     | super::preprocessing::FenvRoundProblem::InvalidMode
                     | super::preprocessing::FenvRoundProblem::ExtraTokens,
-                ) => Some(G::IgnoredPragmas),
+                )
+                | P::MsStructPragma { .. } => Some(G::IgnoredPragmas),
                 | P::ForcedSignedPromotion { .. } | P::ForcedUnsignedPromotion { .. } =>
                     Some(G::ConstantPromotion),
                 | _ => None,

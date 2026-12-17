@@ -519,6 +519,12 @@ pub(crate) enum PreprocessorErrorType<'tu> {
     /// two names, as `ignoring '#pragma omp parallel'`.
     /// C99: §6.10.6 paragraph 1, p. 159; PDF p. 171.
     IgnoredPragma(&'tu str),
+    /// Clang's `#pragma ms_struct` with an operand other than `on`, `off`
+    /// or `reset`, or with tokens after it (`extra_tokens`), which it
+    /// ignores.
+    /// Clang: `PragmaMSStructHandler` in `clang/lib/Parse/ParsePragma.cpp`.
+    /// C99: §6.10.6 paragraph 1, p. 159; PDF p. 171.
+    MsStructPragma { extra_tokens: bool },
     /// C99: §6.10.6 paragraph 2, p. 159; PDF p. 171.
     UnknownPragmaSTDCArgument(&'tu str),
     /// A `#pragma STDC FENV_ROUND` that Clang ignores or reports, or one
@@ -1443,6 +1449,16 @@ impl PreprocessorErrorType<'_> {
             .option_suffix()
             .label("GCC knows no such pragma")
             .note("C99 §6.10.6p1: a pragma the implementation does not recognize is ignored"),
+            | Self::MsStructPragma {
+                extra_tokens: false,
+            } => new("incorrect use of '#pragma ms_struct on|off' - ignored [-Wignored-pragmas]")
+                .option_suffix()
+                .label("expected `on`, `off` or `reset`"),
+            | Self::MsStructPragma {
+                extra_tokens: true,
+            } => new("extra tokens at end of '#pragma ms_struct' - ignored [-Wignored-pragmas]")
+                .option_suffix()
+                .label("the pragma takes one operand"),
             | Self::UnknownPragmaDirective => new("unknown pragma ignored")
                 .label("not recognized")
                 .note("bcc recognizes `#pragma once` and the `#pragma STDC` pragmas"),
@@ -2232,6 +2248,7 @@ impl GetSeverity for PreprocessorError<'_> {
             | PreprocessorErrorType::PragmaDiagnostic(_)
             | PreprocessorErrorType::UnknownPragmaDirective
             | PreprocessorErrorType::IgnoredPragma(_)
+            | PreprocessorErrorType::MsStructPragma { .. }
             | PreprocessorErrorType::UnknownEscapeSequence(_)
             | PreprocessorErrorType::IllegalCharacterEncoding { prefixed: false, .. }
             | PreprocessorErrorType::UnknownPragmaSTDCArgument(..)

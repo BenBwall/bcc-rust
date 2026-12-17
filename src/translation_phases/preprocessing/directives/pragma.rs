@@ -6,6 +6,7 @@
 
 mod comment;
 mod diagnostic;
+mod ms_struct;
 
 use std::fmt::Write as _;
 
@@ -239,6 +240,16 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                                 == CompilerIdentity::Tcc =>
                         {
                             self.pragma_comment(token);
+                            consumed_newline = true;
+                            break 'base;
+                        },
+                        | "ms_struct"
+                            if matches!(
+                                self.context.configuration.compiler_identity(),
+                                CompilerIdentity::Clang | CompilerIdentity::ClangCl
+                            ) =>
+                        {
+                            self.pragma_ms_struct(token);
                             consumed_newline = true;
                             break 'base;
                         },
