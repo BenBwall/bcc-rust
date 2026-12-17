@@ -106,6 +106,9 @@ pub(crate) fn parse_translation_unit<'tu>(
     crate::util::trace::checkpoint("preprocessing arena dropped");
     let parse = Bump::new();
     let unit = parse_with_arena(preprocessed, context, &parse);
+    // Parsing is the deepest recursion; later phases need none of its stack.
+    #[cfg(feature = "native")]
+    crate::compilation_stack::release_unused();
     #[cfg(feature = "memory-trace")]
     crate::util::trace::checkpoint("parsed");
     unit
