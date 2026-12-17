@@ -947,9 +947,9 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
 
     /// RDRAND and RDSEED give valid, varying numbers on every compiled arm
     /// where the processor has them, as the pinned Clang's build does; the
-    /// interpreter's modeled generator never has one ready, so each step
-    /// stores zero and returns 0. `__rdtsc` grows on every arm, the native
-    /// back end's included.
+    /// interpreter's modeled processor has neither, and a step stops the run
+    /// by name. `__rdtsc` grows on every arm, the native back end's
+    /// included.
     #[test]
     fn random_numbers_run_where_the_processor_has_them() {
         if !cfg!(all(
@@ -966,13 +966,125 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
                 let context = format!("{identity} {flags:?}");
                 let stdout = run_arm(identity, &source, defines, flags, &context);
                 let wanted = if flags[0] == "--interpret" {
-                    "rdrand: never ready\nrdseed: never ready\nrdtsc: grows\n"
+                    "rdrand: skip\nrdseed: skip\nrdtsc: grows\n"
                 } else {
                     expected.as_str()
                 };
                 assert_eq!(stdout, wanted, "{context}");
             }
         }
+        let stepped = bcc(&[
+            "--interpret",
+            "--input",
+            "#include <immintrin.h>\n__attribute__((target(\"rdrnd\"))) int main(void) { unsigned \
+             x; return !_rdrand32_step(&x); }\n",
+        ]);
+        assert!(
+            !stepped.status.success()
+                && text(&stepped.stderr).contains("the modeled processor has no random number"),
+            "{}",
+            text(&stepped.stderr)
+        );
+    }
+
+    /// The instructions' own effects on the processor's state, which the
+    /// intrinsics leave to them, through LLVM and the native back end, as
+    /// the pinned Clang's build prints them: F16C's narrowing under DAZ and
+    /// its precision flag, an alternating FMA's flags, the registers
+    /// FXRSTOR replaces (`x86_mxcsr_effects.c`), and a fused multiply-add
+    /// of constants rounding in the program's mode under `FENV_ACCESS`
+    /// (`x86_fma_rounding.c`). Their assembly keeps them from the
+    /// interpreter and the direct object writer.
+    #[test]
+    fn processor_state_follows_the_instructions() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        for name in ["x86_mxcsr_effects.c", "x86_fma_rounding.c"] {
+            let source = fixture(name);
+            let expected = build_and_run("target/llvm/bin/clang", &source, &["-lm"]);
+            for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+                for flags in [
+                    &["-O0"][..],
+                    &["-O2"],
+                    &["--opt=bcc", "--llvm-opt=O0"],
+                    &["--backend=native"],
+                    &["--backend=native", "--opt=bcc"],
+                ] {
+                    let context = format!("{name} {identity} {flags:?}");
+                    let stdout = run_arm(identity, &source, &["-lm"], flags, &context);
+                    assert_eq!(stdout, expected, "{context}");
+                }
+            }
+        }
+    }
+
+    /// Only the builtins bcc lowers answer `__has_builtin`: a program that
+    /// asks before calling F16C's narrowing, which bcc lowers, takes it,
+    /// and one that asks for Clang's SHA-1 rounds or its elementwise
+    /// fused multiply-add, which bcc's headers reach under spellings of
+    /// their own, takes its fallback and compiles.
+    #[test]
+    fn has_builtin_answers_only_for_builtins_that_lower() {
+        let source = temporary("builtin-probe.c");
+        std::fs::write(
+            &source,
+            r#"typedef float v4sf __attribute__((vector_size(16)));
+typedef short v8hi __attribute__((vector_size(16)));
+typedef int v4si __attribute__((vector_size(16)));
+__attribute__((target("f16c"))) v8hi half(v4sf x) {
+#if __has_builtin(__builtin_ia32_vcvtps2ph)
+  return __builtin_ia32_vcvtps2ph(x, 0);
+#else
+#error "F16C's narrowing is a builtin"
+#endif
+}
+long double fused(long double a, long double b, long double c) {
+#if __has_builtin(__builtin_elementwise_fma)
+  return __builtin_elementwise_fma(a, b, c);
+#else
+  return a * b + c;
+#endif
+}
+__attribute__((target("sha"))) v4si sha(v4si x) {
+#if __has_builtin(__builtin_ia32_sha1rnds4)
+  return __builtin_ia32_sha1rnds4(x, x, 0);
+#else
+  return x;
+#endif
+}
+"#,
+        )
+        .unwrap();
+        let object = temporary("builtin-probe.o");
+        for identity in ["--compiler-identity=clang", "--compiler-identity=gcc"] {
+            for back_end in [&[][..], &["--backend=native"]] {
+                let output = bcc(&[
+                    &[
+                        identity,
+                        "--target=x86_64-unknown-linux-gnu",
+                        "-ffreestanding",
+                        "-c",
+                        source.to_str().unwrap(),
+                        "-o",
+                        object.to_str().unwrap(),
+                    ][..],
+                    back_end,
+                ]
+                .concat());
+                assert!(
+                    output.status.success(),
+                    "{identity} {back_end:?}: {}",
+                    text(&output.stderr)
+                );
+            }
+        }
+        std::fs::remove_file(object).unwrap();
+        std::fs::remove_file(source).unwrap();
     }
 
     /// `_rdrand*_step` and `_rdseed*_step` need RDRND and RDSEED in the

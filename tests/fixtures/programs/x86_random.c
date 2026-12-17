@@ -1,9 +1,8 @@
 /* RDRAND and RDSEED through <immintrin.h>: each step either stores a
    number and returns 1, or stores zero and returns 0. A processor prints
    "ready" for a generator that gave valid, varying numbers within a few
-   hundred tries; bcc's interpreter models one whose generator never has a
-   number ready, which prints "never ready". A processor without the
-   instruction prints "skip". The time-stamp counter grows between two
+   hundred tries, and "skip" without the instruction, as bcc's interpreter,
+   whose modeled processor has none, takes it (-DINTERPRETED). The time-stamp counter grows between two
    reads, on a processor and in the interpreter, whose counter counts its
    reads. */
 #include <x86intrin.h>
@@ -37,7 +36,7 @@ __attribute__((target("rdseed"))) STEPS(rdseed, _rdseed16_step, _rdseed32_step,
 
 int main(void) {
 #ifdef INTERPRETED
-  int rdrnd = 1, seed = 1;
+  int rdrnd = 0, seed = 0;
 #else
   __builtin_cpu_init();
   int rdrnd = __builtin_cpu_supports("rdrnd"), seed = __builtin_cpu_supports("rdseed");
