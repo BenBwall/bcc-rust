@@ -201,6 +201,7 @@ pub(super) fn plan_translated(
         bad_standard: None,
         exceptions: false,
         non_call_exceptions: false,
+        linker: None,
         other_languages: Vec::new(),
         ignored: Vec::new(),
     };
@@ -812,6 +813,9 @@ struct State<'a> {
     /// `-fexceptions` and which bcc's command line gets. Clang's driver
     /// ignores both (`clang-ignored.list`), and so does its personality.
     non_call_exceptions: bool,
+    /// The last `-fuse-ld=` value, which GCC's `-print-prog-name=ld` names
+    /// (`ld.bfd`) and bcc's `--linker` runs.
+    linker: Option<String>,
     /// The options of other languages GCC's C compiler warns about, with
     /// the languages it names.
     other_languages: Vec<(String, &'static str)>,
@@ -2415,6 +2419,7 @@ impl State<'_> {
                 self.unrecognized.push(text.into());
             } else {
                 self.out.push(format!("--linker={linker}").into());
+                self.linker = Some(linker.into());
             }
             return;
         }
@@ -2730,6 +2735,16 @@ impl State<'_> {
             // GCC and Clang print a file they do not find as named.
             | Query::FileName(name) => format!("{}\n", self.library_file(name, target)),
             | Query::LibgccFileName => format!("{}\n", self.library_file("libgcc.a", target)),
+            // GCC's `-print-prog-name=ld` names the linker `-fuse-ld=` chose,
+            // `ld.bfd` or `ld.gold`, as its collect2 runs it; `lld` and the
+            // default are the bundled LLD bcc runs. Clang's ignores the
+            // option and names its default linker.
+            | Query::ProgramName(name)
+                if name == "ld"
+                    && personality == Personality::Gcc
+                    && let Some(linker) =
+                        self.linker.as_deref().filter(|&linker| linker != "lld") =>
+                format!("ld.{linker}\n"),
             | Query::ProgramName(name) => format!("{}\n", version::program_name(name)),
             | Query::Multiarch => format!("{}\n", version::gcc_machine(target)),
             | Query::MultiLib if personality == Personality::Gcc => ".;\n".into(),

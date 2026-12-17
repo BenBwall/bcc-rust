@@ -16334,6 +16334,49 @@ warn.c:34: warning: cast between pointer and integer of different size
             "{}",
             stderr(&missing)
         );
+        // GCC's `-print-prog-name=ld` names the linker `-fuse-ld=` chose;
+        // Clang's names its default, as bcc's is the bundled LLD.
+        let probe = |mode: &str, options: &[&str]| {
+            let output = directory.bcc(mode, &[options, &["-print-prog-name=ld"]].concat());
+            succeeds(&output);
+            stdout(&output).trim().to_owned()
+        };
+        let bundled = probe("--gcc-mode", &[]);
+        assert!(bundled.ends_with("ld.lld"), "{bundled}");
+        assert_eq!(probe("--gcc-mode", &["-fuse-ld=bfd"]), "ld.bfd");
+        assert_eq!(probe("--gcc-mode", &["-fuse-ld=gold"]), "ld.gold");
+        assert_eq!(probe("--gcc-mode", &["-fuse-ld=lld"]), bundled);
+        assert_eq!(probe("--clang-mode", &["-fuse-ld=bfd"]), bundled);
+        // A path to the bundled LLD is `lld`, with its GNU ld defaults: a
+        // version script may name a symbol the library does not define.
+        directory.write("v.map", "V1 { global: json_f; missing; local: *; };\n");
+        let fuse_bundled = format!("-fuse-ld={bundled}");
+        for linker in ["-fuse-ld=lld", fuse_bundled.as_str()] {
+            let output = directory.bcc(
+                "--clang-mode",
+                &[
+                    linker,
+                    "-fPIC",
+                    "-shared",
+                    "-Wl,--version-script,v.map",
+                    "s.c",
+                    "-o",
+                    "v.so",
+                ],
+            );
+            succeeds(&output);
+        }
+        // `-v` lists no linker command for a link that cannot run.
+        let missing = directory.bcc(
+            "--clang-mode",
+            &[&["-v", "-fuse-ld=/no/such/ld"], &shared[..]].concat(),
+        );
+        assert!(!missing.status.success());
+        assert!(
+            !stderr(&missing).contains("crtbeginS.o"),
+            "{}",
+            stderr(&missing)
+        );
         for option in ["-fuse-ld=foo", "-fuse-ld=/usr/bin/ld.bfd"] {
             let output = directory.bcc("--gcc-mode", &[&[option], &shared[..]].concat());
             assert!(!output.status.success(), "{option}");

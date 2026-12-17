@@ -187,7 +187,25 @@ pub(crate) fn select_linker(linker: Option<&str>) {
     let mut selected = LINKER
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    *selected = linker.filter(|&name| name != "lld").map(str::to_owned);
+    *selected = linker
+        .filter(|&name| name != "lld" && !is_bundled_lld(name))
+        .map(str::to_owned);
+}
+
+/// Whether `linker`, a `-fuse-ld=` value, is a path to the bundled LLD,
+/// which is the linker `lld` names: it gets LLD's GNU ld defaults as `lld`
+/// does.
+fn is_bundled_lld(linker: &str) -> bool {
+    let bundled = Path::new(BUNDLED_CLANG).with_file_name(if cfg!(windows) {
+        "ld.lld.exe"
+    } else {
+        "ld.lld"
+    });
+    Path::new(linker).is_absolute()
+        && matches!(
+            (std::fs::canonicalize(linker), std::fs::canonicalize(bundled)),
+            (Ok(chosen), Ok(bundled)) if chosen == bundled
+        )
 }
 
 /// The options that choose the linker of a link to `kind` for `target`:
@@ -318,7 +336,14 @@ fn run_link(command: &mut Command) -> io::Result<Output> {
             .args(command.get_args())
             .output()?;
         let mut stderr = io::stderr().lock();
-        for words in clang_listed_commands(&String::from_utf8_lossy(&listed.stderr)) {
+        // A dry run that fails (a linker `-fuse-ld=` names that clang cannot
+        // find) lists no command that will run; the link reports the error.
+        let listing = if listed.status.success() {
+            String::from_utf8_lossy(&listed.stderr)
+        } else {
+            std::borrow::Cow::Borrowed("")
+        };
+        for words in clang_listed_commands(&listing) {
             if let Some((program, arguments)) = words.split_first() {
                 drop(write_command(
                     &mut stderr,
