@@ -45,10 +45,14 @@ Usage, from the repository root:
         --output DIR --seed 1 --count 10000 --jobs 2
     python scripts/malformed_input_sweep.py as-is --bcc BIN --output DIR FILES...
     python scripts/malformed_input_sweep.py reduce --bcc BIN --input FILE \\
-        --key KEY -- ARGS...
+        --work DIR --key KEY -- ARGS...
     python scripts/malformed_input_sweep.py print --corpus DIR --seed N
 
-Run the sweep in its own memory-capped scope, niced, at low parallelism.
+Each run writes its input under the command's work directory (`OUTPUT/work`,
+or `--work` for `reduce`), never elsewhere; the directory is removed on exit,
+including on SIGINT, SIGTERM and SIGHUP, and what a SIGKILLed sweep left in
+it is removed by the next one. Run the sweep in its own memory-capped scope,
+niced, at low parallelism.
 """
 
 import argparse
@@ -57,6 +61,7 @@ import os
 import random
 import re
 import resource
+import shutil
 import signal
 import subprocess
 import sys
@@ -1002,17 +1007,63 @@ def resident_kb(pid):
         return 0
 
 
+# The process groups of the compilers running now, which a signal that ends
+# the sweep kills, and whether it is ending, after which no run starts.
+LIVE = set()
+LIVE_LOCK = threading.Lock()
+STOPPING = threading.Event()
+
+
+class Stopping(Exception):
+    """A run asked for after a signal began to end the sweep."""
+
+
+class BoundedCapture:
+    """The first and last `limit / 2` bytes of a stream, read to its end on a
+    thread of its own: a run that writes a million diagnostics neither
+    fills the disk nor the sweep's memory, and a panic at the end of them is
+    still seen."""
+
+    def __init__(self, stream, limit):
+        self.half = limit // 2
+        self.head = bytearray()
+        self.tail = bytearray()
+        self.elided = 0
+        self.thread = threading.Thread(target=self.read, args=(stream,), daemon=True)
+        self.thread.start()
+
+    def read(self, stream):
+        with stream:
+            while chunk := stream.read(65536):
+                room = self.half - len(self.head)
+                self.head += chunk[:room]
+                self.tail += chunk[room:] if room > 0 else chunk
+                if len(self.tail) > self.half:
+                    self.elided += len(self.tail) - self.half
+                    del self.tail[:len(self.tail) - self.half]
+
+    def text(self):
+        self.thread.join()
+        middle = f"\n[{self.elided} bytes not kept]\n".encode() if self.elided else b""
+        return (bytes(self.head) + middle + bytes(self.tail)).decode("utf-8", "replace")
+
+
 def execute(command, timeout, cwd, rss_cap_kb=None, stderr_limit=1 << 20):
     """Run `command` with its output discarded and its error stream kept
-    (up to `stderr_limit` bytes). A watchdog kills it after `timeout`
-    seconds or once its resident size passes `rss_cap_kb`: bcc reserves its
-    arenas and stack as address space, so no rlimit can bound it. The peak
-    resident size comes from wait4."""
-    with tempfile.TemporaryFile(dir=cwd) as err:
+    (its first and last `stderr_limit / 2` bytes). A watchdog kills it after
+    `timeout` seconds or once its resident size passes `rss_cap_kb`: bcc
+    reserves its arenas and stack as address space, so no rlimit can bound
+    it. The peak resident size comes from wait4."""
+    with LIVE_LOCK:
+        if STOPPING.is_set():
+            raise Stopping
         start = time.monotonic()
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                   stderr=err, cwd=cwd, start_new_session=True,
+                                   stderr=subprocess.PIPE, cwd=cwd, start_new_session=True,
                                    env=dict(os.environ, RUST_BACKTRACE="1"))
+        LIVE.add(process.pid)
+    capture = BoundedCapture(process.stderr, stderr_limit)
+    try:
         timed_out = threading.Event()
         over_memory = threading.Event()
         finished = threading.Event()
@@ -1041,12 +1092,73 @@ def execute(command, timeout, cwd, rss_cap_kb=None, stderr_limit=1 << 20):
             watchdog.join()
         process.returncode = os.waitstatus_to_exitcode(status)
         seconds = time.monotonic() - start
-        err.seek(0)
-        stderr = err.read(stderr_limit).decode("utf-8", "replace")
+        stderr = capture.text()
+    finally:
+        with LIVE_LOCK:
+            LIVE.discard(process.pid)
     rss_kb = usage.ru_maxrss
     if over_memory.is_set():
         rss_kb = max(rss_kb, rss_cap_kb + 1)
     return Outcome(process.returncode, stderr, seconds, rss_kb, timed_out.is_set())
+
+
+class WorkDirectory:
+    """The directory every run of a command writes under, each in a fresh
+    `case-*` directory. Entering it removes the `case-*` directories a
+    SIGKILLed sweep left; leaving it, also through SIGINT, SIGTERM or SIGHUP,
+    kills the compilers still running and removes them and the directory
+    (unless something else was put in it)."""
+
+    SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+    def __init__(self, path):
+        self.path = Path(path).resolve()
+        self.previous = {}
+
+    def __enter__(self):
+        self.path.mkdir(parents=True, exist_ok=True)
+        self.remove_cases()
+        if threading.current_thread() is threading.main_thread():
+            self.previous = {s: signal.signal(s, self.stop) for s in self.SIGNALS}
+        return self
+
+    def __exit__(self, *exc):
+        STOPPING.set()
+        kill_live()
+        for number, handler in self.previous.items():
+            signal.signal(number, handler)
+        self.remove_cases()
+        try:
+            self.path.rmdir()
+        except OSError:
+            pass
+        STOPPING.clear()
+        return False
+
+    @staticmethod
+    def stop(number, _frame):
+        STOPPING.set()
+        kill_live()
+        raise SystemExit(128 + number)
+
+    def case(self):
+        """A fresh directory for one input's runs, removed with its files."""
+        return tempfile.TemporaryDirectory(prefix="case-", dir=self.path)
+
+    def remove_cases(self):
+        for entry in self.path.iterdir():
+            if entry.name.startswith("case-") and entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry, ignore_errors=True)
+
+
+def kill_live():
+    """Kills the process group of every compiler running now."""
+    with LIVE_LOCK:
+        for pid in LIVE:
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
 
 BCC_FRAME = re.compile(r"^\s*\d+: (\S*bcc_rust::\S*)$", re.MULTILINE)
@@ -1147,10 +1259,11 @@ def diagnostic_quality(stderr, input_name, input_lines):
 
 
 class Runner:
-    def __init__(self, bcc, output, files, builtins, timeout=10, rss_cap_mb=600,
+    def __init__(self, bcc, output, work, files, builtins, timeout=10, rss_cap_mb=600,
                  identities=IDENTITIES, quality_every=20):
         self.bcc = bcc
         self.output = output
+        self.work = work
         self.files = files
         self.builtins = builtins
         self.timeout = timeout
@@ -1188,7 +1301,7 @@ class Runner:
                   "findings": [], "quality": [], "accepted": []}
         rng = random.Random(seed * 7919 + 1)
         standard = rng.choice(STANDARDS)
-        with tempfile.TemporaryDirectory(prefix="mis-") as workdir:
+        with self.work.case() as workdir:
             (Path(workdir) / "input.c").write_bytes(case.data)
             if case.response is not None:
                 (Path(workdir) / "args.rsp").write_text(case.response)
@@ -1275,9 +1388,9 @@ def reduce_input(data, interesting):
     return data
 
 
-def reducer_predicate(bcc, args, key, timeout, rss_cap_kb):
+def reducer_predicate(bcc, args, key, timeout, rss_cap_kb, work):
     def interesting(data):
-        with tempfile.TemporaryDirectory(prefix="mis-reduce-") as workdir:
+        with work.case() as workdir:
             (Path(workdir) / "input.c").write_bytes(data)
             command = [bcc] + [a if a != "{input}" else "input.c" for a in args]
             outcome = execute(command, timeout, workdir, rss_cap_kb)
@@ -1298,11 +1411,12 @@ def command_run(args):
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
     files = corpus_files(args.corpus)
-    runner = Runner(os.path.abspath(args.bcc), output, files, builtin_names(), args.timeout,
-                    args.rss_cap_mb)
     counts, keys = Counter(), {}
     seeds = range(args.seed, args.seed + args.count)
-    with open(output / "results.jsonl", "a") as log, ThreadPoolExecutor(args.jobs) as pool:
+    with WorkDirectory(output / "work") as work, open(output / "results.jsonl", "a") as log, \
+            ThreadPoolExecutor(args.jobs) as pool:
+        runner = Runner(os.path.abspath(args.bcc), output, work, files, builtin_names(),
+                        args.timeout, args.rss_cap_mb)
         for record in pool.map(runner.one, seeds):
             counts["inputs"] += 1
             counts.update(f"runs {k}" for k in record["runs"].elements())
@@ -1335,7 +1449,9 @@ def command_as_is(args):
     and the back-end modes for the files bcc accepts."""
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
-    runner = Runner(os.path.abspath(args.bcc), output, [], [], args.timeout, args.rss_cap_mb)
+    work = WorkDirectory(output / "work")
+    runner = Runner(os.path.abspath(args.bcc), output, work, [], [], args.timeout,
+                    args.rss_cap_mb)
     names = list(args.files)
     if args.list:
         names += Path(args.list).read_text().split()
@@ -1345,7 +1461,7 @@ def command_as_is(args):
     def one(path):
         case = Case(0, path.read_bytes(), [f"as-is:{path.name}"])
         record = {"file": str(path), "runs": Counter(), "findings": [], "accepted": []}
-        with tempfile.TemporaryDirectory(prefix="mis-") as workdir:
+        with work.case() as workdir:
             (Path(workdir) / "input.c").write_bytes(case.data)
             for identity in IDENTITIES:
                 standard = "gnu17"
@@ -1358,7 +1474,7 @@ def command_as_is(args):
                             runner.run_mode(case, mode, identity, standard, workdir, record)
         return record
 
-    with open(output / "results.jsonl", "a") as log, ThreadPoolExecutor(args.jobs) as pool:
+    with work, open(output / "results.jsonl", "a") as log, ThreadPoolExecutor(args.jobs) as pool:
         for record in pool.map(one, files):
             counts["inputs"] += 1
             counts.update(f"runs {k}" for k in record["runs"].elements())
@@ -1385,12 +1501,13 @@ def command_as_is(args):
 
 def command_reduce(args):
     data = Path(args.input).read_bytes()
-    interesting = reducer_predicate(os.path.abspath(args.bcc), args.args, args.key,
-                                    args.timeout, args.rss_cap_mb * 1024)
-    if not interesting(data):
-        print("the input does not reproduce the key", file=sys.stderr)
-        return 1
-    reduced = reduce_input(data, interesting)
+    with WorkDirectory(args.work) as work:
+        interesting = reducer_predicate(os.path.abspath(args.bcc), args.args, args.key,
+                                        args.timeout, args.rss_cap_mb * 1024, work)
+        if not interesting(data):
+            print("the input does not reproduce the key", file=sys.stderr)
+            return 1
+        reduced = reduce_input(data, interesting)
     sys.stdout.buffer.write(reduced)
     return 0
 
@@ -1429,6 +1546,8 @@ def main():
     reduce.add_argument("--bcc", required=True)
     reduce.add_argument("--input", required=True)
     reduce.add_argument("--key", required=True)
+    reduce.add_argument("--work", required=True,
+                        help="the directory the runs write their inputs under")
     reduce.add_argument("--timeout", type=float, default=20)
     reduce.add_argument("--rss-cap-mb", type=int, default=600)
     reduce.add_argument("args", nargs=argparse.REMAINDER,

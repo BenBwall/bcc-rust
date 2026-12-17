@@ -6,7 +6,11 @@ Run from the repository root with
 
 from pathlib import Path
 import random
+import signal
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 
 import malformed_input_sweep as sweep
@@ -167,6 +171,67 @@ class ClassifierTests(unittest.TestCase):
         cascade = "".join(f"error: e{i}\n --> input.c:1:{i}\n" for i in range(60))
         self.assertEqual([p[0] for p in sweep.diagnostic_quality(cascade, "input.c", 3)],
                          ["cascade"])
+
+
+class RunTests(unittest.TestCase):
+    def test_captured_stderr_keeps_its_ends_within_the_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            program = ("import sys; sys.stderr.write('first\\n' + 'x' * 3_000_000 + "
+                       "'\\npanicked at src/a.rs:1:1:\\n'); sys.exit(101)")
+            outcome = sweep.execute([sys.executable, "-c", program], 30, directory,
+                                    stderr_limit=1 << 16)
+        self.assertEqual(outcome.status, 101)
+        self.assertLess(len(outcome.stderr), (1 << 16) + 100)
+        self.assertTrue(outcome.stderr.startswith("first\n"))
+        self.assertTrue(outcome.stderr.endswith("panicked at src/a.rs:1:1:\n"))
+        self.assertIn("bytes not kept", outcome.stderr)
+
+
+class WorkDirectoryTests(unittest.TestCase):
+    def test_cases_stay_inside_and_are_removed(self):
+        with tempfile.TemporaryDirectory() as parent:
+            path = Path(parent) / "work"
+            (path / "case-left-by-a-killed-run").mkdir(parents=True)
+            (path / "case-left-by-a-killed-run" / "input.c").write_text("int x;")
+            with sweep.WorkDirectory(path) as work:
+                self.assertEqual(list(path.iterdir()), [])
+                with work.case() as case:
+                    self.assertEqual(Path(case).parent, path.resolve())
+                    inside = Path(case)
+                self.assertFalse(inside.exists())
+                with work.case():
+                    pass
+            self.assertFalse(path.exists())
+
+    def test_what_else_is_in_the_directory_stays(self):
+        with tempfile.TemporaryDirectory() as parent:
+            path = Path(parent) / "work"
+            path.mkdir()
+            (path / "notes.txt").write_text("mine")
+            with sweep.WorkDirectory(path):
+                # As a run a signal interrupts leaves it.
+                tempfile.mkdtemp(prefix="case-", dir=path)
+            self.assertEqual([p.name for p in path.iterdir()], ["notes.txt"])
+
+    def test_a_signal_kills_the_run_and_removes_the_directory(self):
+        with tempfile.TemporaryDirectory() as parent:
+            path = Path(parent) / "work"
+            program = (
+                "import sys; sys.path.insert(0, sys.argv[1]); import malformed_input_sweep as s\n"
+                "with s.WorkDirectory(sys.argv[2]) as work, work.case() as case:\n"
+                "    print('ready', flush=True)\n"
+                "    s.execute(['sleep', '60'], 120, case)\n")
+            child = subprocess.Popen(
+                [sys.executable, "-c", program, str(Path(__file__).parent), str(path)],
+                stdout=subprocess.PIPE, text=True)
+            self.assertEqual(child.stdout.readline(), "ready\n")
+            time.sleep(0.3)
+            start = time.monotonic()
+            child.send_signal(signal.SIGTERM)
+            self.assertEqual(child.wait(30), 128 + signal.SIGTERM)
+            self.assertLess(time.monotonic() - start, 10)
+            child.stdout.close()
+            self.assertFalse(path.exists())
 
 
 class ReducerTests(unittest.TestCase):
