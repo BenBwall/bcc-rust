@@ -1067,7 +1067,9 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(__builtin_ia32_rdrand64_s
                 text(&output.stderr)
             );
         }
-        _ = std::fs::remove_file(object);
+        if Path::new(object).exists() {
+            std::fs::remove_file(object).unwrap();
+        }
         for path in [source, gpr, direct] {
             std::fs::remove_file(path).unwrap();
         }

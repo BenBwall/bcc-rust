@@ -1435,22 +1435,8 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             | MInst::Vector { .. }
             | MInst::VZero { .. }
             | MInst::StringCompare { .. }
-            | MInst::Xgetbv => vector_instruction(out, *inst, None),
-            | MInst::Fma { double, dst, a, b } => writeln!(
-                out,
-                "\tvfmadd213s{}\t{}, {}, {}",
-                if double { 'd' } else { 's' },
-                reg(b, Width::B64),
-                reg(a, Width::B64),
-                reg(dst, Width::B64)
-            ),
-            | MInst::Rdtsc => writeln!(out, "\trdtsc"),
-            | MInst::Random { seed, width, dst } => writeln!(
-                out,
-                "\t{}\t{}",
-                if seed { "rdseed" } else { "rdrand" },
-                reg(dst, width)
-            ),
+            | MInst::Xgetbv | MInst::Fma { .. } | MInst::Rdtsc | MInst::Random { .. } =>
+                vector_instruction(out, *inst, None),
             | MInst::VectorMove { mem, .. } =>
                 vector_instruction(out, *inst, Some(&at(Operand::Mem(mem), Width::B64))),
             | MInst::XStore { width, dst, src } => writeln!(
@@ -2345,8 +2331,9 @@ impl fmt::Display for RegName {
     }
 }
 
-/// A vector instruction of the x86 intrinsics, with the text of its memory
-/// operand when it has one.
+/// A vector instruction of the x86 intrinsics, or one of their named
+/// general-register instructions (`xgetbv`, `rdtsc`, `rdrand`, `rdseed`),
+/// with the text of its memory operand when it has one.
 fn vector_instruction(
     out: &mut dyn Write,
     inst: MInst,
@@ -2405,6 +2392,21 @@ fn vector_instruction(
             vector(lhs, form)
         ),
         | MInst::Xgetbv => writeln!(out, "\txgetbv"),
+        | MInst::Fma { double, dst, a, b } => writeln!(
+            out,
+            "\tvfmadd213s{}\t{}, {}, {}",
+            if double { 'd' } else { 's' },
+            vector(b, VectorForm::Vex128),
+            vector(a, VectorForm::Vex128),
+            vector(dst, VectorForm::Vex128)
+        ),
+        | MInst::Rdtsc => writeln!(out, "\trdtsc"),
+        | MInst::Random { seed, width, dst } => writeln!(
+            out,
+            "\t{}\t{}",
+            if seed { "rdseed" } else { "rdrand" },
+            RegName(dst.phys(), width)
+        ),
         | _ => Err(fmt::Error),
     }
 }

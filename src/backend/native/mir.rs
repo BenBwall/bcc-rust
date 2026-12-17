@@ -1750,7 +1750,8 @@ impl MInst {
             | Self::MovImm64 { dst, .. }
             | Self::Setcc { dst, .. }
             | Self::XZero { dst }
-            | Self::ThreadPointer { dst } => visit(dst, Role::Def),
+            | Self::ThreadPointer { dst }
+            | Self::Random { dst, .. } => visit(dst, Role::Def),
             | Self::TlsLea { dst, base, .. } => {
                 visit(base, Role::Use);
                 visit(dst, Role::Def);
@@ -1931,7 +1932,6 @@ impl MInst {
                 }
             },
             | Self::SjljLongjmp => phys(PReg::Rdi, Role::Use, &mut visit),
-            | Self::Random { dst, .. } => visit(dst, Role::Def),
             | Self::Rdtsc => {
                 phys(PReg::Rax, Role::Def, &mut visit);
                 phys(PReg::Rdx, Role::Def, &mut visit);

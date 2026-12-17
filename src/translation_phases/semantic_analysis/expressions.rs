@@ -701,10 +701,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if matches!(
             self.context.source_spelling(keyword),
             Some("_Alignof" | "alignof")
-        ) {
-            if !self.under_extension() {
-                self.context.report_alignof_incomplete_array(keyword);
-            }
+        ) && !self.under_extension()
+        {
+            self.context.report_alignof_incomplete_array(keyword);
         }
     }
 
