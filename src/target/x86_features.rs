@@ -23,8 +23,9 @@
 //! `-mno-xsave` leaves AVX on and turning AVX off takes XSAVE with it. These
 //! are `i386-options.cc`'s `ix86_option_override_internal` in GCC and
 //! `TargetInfo::initFeatureMap` in Clang (`clang/lib/Basic/Targets/X86.cpp`).
-//! The command line implements 18 of the features ([`COMMAND_LINE`]); the
-//! others are options bcc only warns about.
+//! The command line implements 29 of the features ([`COMMAND_LINE`]): those
+//! whose intrinsics bcc's headers give; the others are options bcc only warns
+//! about.
 //!
 //! A `target` attribute (`"avx2,no-bmi,arch=haswell,tune=znver3"`) reads
 //! like those options, from the command line's features, over every feature
@@ -47,6 +48,7 @@ use std::{
 };
 
 use table::{
+    ADX,
     AES,
     AVX,
     AVX2,
@@ -54,21 +56,31 @@ use table::{
     BMI,
     BMI2,
     BUILTINS,
+    CLFLUSHOPT,
+    CLWB,
     CRC32,
     F16C,
     FEATURES,
     FMA,
+    FSGSBASE,
     LZCNT,
     MOVBE,
     PCLMUL,
     POPCNT,
     PROCESSORS,
+    RDPID,
+    RDRND,
+    RDSEED,
     SAHF,
+    SHA,
     SSE3,
     SSE4_1,
     SSE4_2,
     SSSE3,
     XSAVE,
+    XSAVEC,
+    XSAVEOPT,
+    XSAVES,
 };
 
 /// One feature: its name in an option or attribute, LLVM's name, its macro,
@@ -99,9 +111,10 @@ struct Processor {
 
 /// The features `-m` options implement, in the order bcc defines their
 /// macros and writes LLVM's feature string.
-const COMMAND_LINE: [u128; 18] = [
+const COMMAND_LINE: [u128; 29] = [
     SSE3, SSSE3, SSE4_1, SSE4_2, POPCNT, CRC32, AVX, AVX2, FMA, F16C, BMI, BMI2, LZCNT, MOVBE, AES,
-    PCLMUL, XSAVE, SAHF,
+    PCLMUL, XSAVE, SAHF, RDRND, RDSEED, SHA, ADX, FSGSBASE, XSAVEOPT, XSAVEC, XSAVES, CLFLUSHOPT,
+    CLWB, RDPID,
 ];
 
 const COMMAND_LINE_MASK: u128 = SSE3
@@ -121,7 +134,18 @@ const COMMAND_LINE_MASK: u128 = SSE3
     | AES
     | PCLMUL
     | XSAVE
-    | SAHF;
+    | SAHF
+    | RDRND
+    | RDSEED
+    | SHA
+    | ADX
+    | FSGSBASE
+    | XSAVEOPT
+    | XSAVEC
+    | XSAVES
+    | CLFLUSHOPT
+    | CLWB
+    | RDPID;
 
 const ALL_FEATURES: u128 = u128::MAX >> (128 - FEATURES.len());
 
@@ -1165,6 +1189,13 @@ fn native() -> u128 {
         (std::is_x86_feature_detected!("aes"), AES),
         (std::is_x86_feature_detected!("pclmulqdq"), PCLMUL),
         (std::is_x86_feature_detected!("xsave"), XSAVE),
+        (std::is_x86_feature_detected!("rdrand"), RDRND),
+        (std::is_x86_feature_detected!("rdseed"), RDSEED),
+        (std::is_x86_feature_detected!("sha"), SHA),
+        (std::is_x86_feature_detected!("adx"), ADX),
+        (std::is_x86_feature_detected!("xsaveopt"), XSAVEOPT),
+        (std::is_x86_feature_detected!("xsavec"), XSAVEC),
+        (std::is_x86_feature_detected!("xsaves"), XSAVES),
     ] {
         if found {
             features |= bit;
