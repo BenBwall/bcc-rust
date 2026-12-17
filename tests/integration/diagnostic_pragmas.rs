@@ -348,7 +348,7 @@ int d[0];
     /// one is fatal).
     #[test]
     fn clang_extension_pragma_matrix() {
-        let expected = include_str!("../fixtures/diagnostics/clang_extension_pragmas.txt");
+        let expected = include_str!("../fixtures/diagnostics/clang_extension_pragmas.matrix");
         let cases: Vec<&str> = expected.lines().collect();
         let failures = std::sync::Mutex::new(Vec::new());
         let workers = 8;

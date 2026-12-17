@@ -5,7 +5,7 @@
 compiles every case below with `bcc --clang-mode -fsyntax-only` and compares
 each reported diagnostic's line and severity with what the pinned Clang
 reported, which this script records in
-`tests/fixtures/diagnostics/clang_extension_pragmas.txt`. A case is a
+`tests/fixtures/diagnostics/clang_extension_pragmas.matrix`. A case is a
 language mode, command-line options, a layout of `#pragma clang diagnostic`
 lines (with `push` and `pop`), a class (`ignored`, `warning`, `error`,
 `fatal`) and a group (`-Wc11-extensions`, `-Wc23-extensions`, its old name
@@ -27,7 +27,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-FIXTURE = Path(__file__).resolve().parent.parent / "tests/fixtures/diagnostics/clang_extension_pragmas.txt"
+FIXTURE = Path(__file__).resolve().parent.parent / "tests/fixtures/diagnostics/clang_extension_pragmas.matrix"
 STANDARDS = ("c99", "c17")
 GROUPS = ("c11-extensions", "c23-extensions", "c2x-extensions", "everything")
 CLASSES = ("ignored", "warning", "error", "fatal")
