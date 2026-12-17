@@ -11,7 +11,7 @@ error-dialog suppression that every compiled test program relies on.
 """
 
 from collections import Counter
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import os
 import re
 import shutil
@@ -106,8 +106,17 @@ WSL_SYSROOT = ROOT / "target/sysroots/wsl-ubuntu"
 
 
 def to_wsl_path(path):
-    """The WSL spelling of a Windows path (C:\\a\\b becomes /mnt/c/a/b)."""
-    path = Path(path).resolve()
+    """The WSL spelling of a Windows path (C:\\a\\b becomes /mnt/c/a/b).
+
+    The harness runs on Windows. Elsewhere (the unit tests run on Linux too) an absolute
+    Windows path converts the same way, and a POSIX path is already one WSL can open.
+    """
+    if os.name == "nt":
+        path = Path(path).resolve()
+    elif PureWindowsPath(path).drive:
+        path = PureWindowsPath(path)
+    else:
+        return Path(path).resolve().as_posix()
     return "/mnt/" + path.drive[0].lower() + "/" + "/".join(path.parts[1:])
 
 
