@@ -15,6 +15,7 @@
 mod tests {
     use std::{
         collections::HashMap,
+        fmt::Write as _,
         fs,
         path::{
             Path,
@@ -224,7 +225,7 @@ mod tests {
                     let column = fields.next()?;
                     // A note's place, as a header's `In file included from`
                     // line, has no column.
-                    column.trim().parse::<u32>().ok()?;
+                    let _column: u32 = column.trim().parse().ok()?;
                     let place = format!("{file}:{number}");
                     let rest = fields.collect::<Vec<_>>().join(":");
                     (rest.is_empty() || !rest.trim_start().starts_with("note")).then_some(place)
@@ -256,7 +257,7 @@ mod tests {
         let root = directory("limit");
         let mut source = String::new();
         for index in 0..30 {
-            source.push_str(&format!("int x{index} = ;\n"));
+            writeln!(source, "int x{index} = ;").unwrap();
         }
         source.push_str("#error late\n");
         fs::write(root.join("input.c"), &source).unwrap();
