@@ -61,9 +61,11 @@ impl Expander<'_, '_, '_, '_> {
             return;
         }
         if let Some(ms_bitfields) = state {
+            let source = self.context.retain_token_source(pragma.source_vectors);
             self.context.layout_pragmas.push(LayoutPragma {
                 position: self.context.preprocessed_tokens,
                 ms_bitfields,
+                ms_struct: Some(source),
             });
         }
     }

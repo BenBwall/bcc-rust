@@ -130,6 +130,7 @@ impl Expander<'_, '_, '_, '_> {
             self.context.layout_pragmas.push(LayoutPragma {
                 position:     self.context.preprocessed_tokens,
                 ms_bitfields: Some(ms_bitfields),
+                ms_struct:    None,
             });
             return;
         }

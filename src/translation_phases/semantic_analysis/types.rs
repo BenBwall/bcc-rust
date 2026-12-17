@@ -967,6 +967,10 @@ pub(crate) enum UnmodeledType {
     InferredBitField,
     PointerModifier,
     ExtendedVector,
+    /// Clang's `ms_struct` layout outside Windows: a bit-field after a
+    /// zero-width one that took the data size back inside a unit packing
+    /// had misaligned, whose placement bcc does not follow.
+    MsBitFieldAfterRewind,
 }
 
 impl UnmodeledType {
@@ -979,6 +983,8 @@ impl UnmodeledType {
             | Self::InferredBitField => "types inferred from bit-fields",
             | Self::PointerModifier => "MSVC pointer modifiers",
             | Self::ExtendedVector => "ext_vector_type types",
+            | Self::MsBitFieldAfterRewind =>
+                "bit-fields after a zero-width bit-field that ends a misaligned ms_struct unit",
         }
     }
 }

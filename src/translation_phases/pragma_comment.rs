@@ -17,6 +17,10 @@ pub(crate) struct LayoutPragma {
     /// `-mno-ms-bitfields` (false); `None` for `#pragma ms_struct off` or
     /// `reset`, which restore the command line's layout.
     pub(crate) ms_bitfields: Option<bool>,
+    /// Where Clang's `#pragma ms_struct` names itself, which the parser
+    /// reports when the pragma stands inside a record's body; `None` for
+    /// TCC's pragma.
+    pub(crate) ms_struct:    Option<super::SourceVectors>,
 }
 
 /// The bit-field layout in effect at `position` by the last of `pragmas`

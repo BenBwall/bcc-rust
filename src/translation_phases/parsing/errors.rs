@@ -941,6 +941,12 @@ pub(crate) enum ParserErrorType<'tu> {
     /// -Wmissing-declarations accepts type-only declarations with a warning;
     /// they declare no member unless anonymous-member syntax applies.
     MemberDeclaresNothing,
+    /// Clang's `#pragma ms_struct` inside the body of a structure or union,
+    /// which it refuses there and does not carry out.
+    /// Clang: `err_pragma_misplaced_in_decl` in `ParseDecl.cpp`.
+    /// C99: implementation-defined pragma, §6.10.6 paragraph 1, p. 159;
+    /// PDF p. 171.
+    PragmaInRecord(super::declaration_syntax::StructOrUnion),
 }
 
 const SPECIFIER_COMBINATIONS_NOTE: &str =
@@ -1174,6 +1180,7 @@ impl ParserErrorType<'_> {
             | Self::TypedefDeclaresNoName
             | Self::TccLabelAtBlockEnd
             | Self::MemberDeclaresNothing => ParserDiagnosticCode::Quality,
+            | Self::PragmaInRecord(_) => ParserDiagnosticCode::Syntax,
             | Self::StorageClassRedefinition(..)
             | Self::ThreadStorageConflict { .. }
             | Self::ConstexprStorageConflict { .. }
@@ -1271,7 +1278,8 @@ impl ParserErrorType<'_> {
     pub(super) fn leaves_syntax_intact(&self) -> bool {
         matches!(
             self,
-            Self::StorageClassRedefinition(..)
+            Self::PragmaInRecord(_)
+                | Self::StorageClassRedefinition(..)
                 | Self::ThreadStorageConflict { .. }
                 | Self::ConstexprStorageConflict { .. }
                 | Self::ConstexprSpecifiedTwice
@@ -1387,6 +1395,7 @@ impl ParserErrorType<'_> {
             | Self::TypedefDeclaresNoName
             | Self::TccLabelAtBlockEnd
             | Self::MemberDeclaresNothing
+            | Self::PragmaInRecord(_)
             | Self::DuplicateDefaultLabel
             | Self::NestedFunctionDefinition(_) => ExpectedSyntax::None,
         }
@@ -1859,6 +1868,13 @@ impl ParserErrorType<'_> {
                 expected_with_label("`)` after `...`", "expected `)`", None),
             | Self::MemberDeclaresNothing => new("declaration does not declare anything")
                 .label("this declaration declares a type but no member"),
+            | Self::PragmaInRecord(kind) => new(match kind {
+                | super::declaration_syntax::StructOrUnion::Struct =>
+                    "this pragma cannot appear in struct declaration",
+                | super::declaration_syntax::StructOrUnion::Union =>
+                    "this pragma cannot appear in union declaration",
+            })
+            .label("ignored"),
         }
     }
 }
