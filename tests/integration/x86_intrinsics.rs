@@ -948,7 +948,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
     /// RDRAND and RDSEED give valid, varying numbers on every compiled arm
     /// where the processor has them, as the pinned Clang's build does; the
     /// interpreter's modeled generator never has one ready, so each step
-    /// stores zero and returns 0.
+    /// stores zero and returns 0. `__rdtsc` grows on every arm, the native
+    /// back end's included.
     #[test]
     fn random_numbers_run_where_the_processor_has_them() {
         if !cfg!(all(
@@ -965,7 +966,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
                 let context = format!("{identity} {flags:?}");
                 let stdout = run_arm(identity, &source, defines, flags, &context);
                 let wanted = if flags[0] == "--interpret" {
-                    "rdrand: never ready\nrdseed: never ready\n"
+                    "rdrand: never ready\nrdseed: never ready\nrdtsc: grows\n"
                 } else {
                     expected.as_str()
                 };

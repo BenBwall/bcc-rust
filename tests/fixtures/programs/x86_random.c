@@ -3,8 +3,10 @@
    "ready" for a generator that gave valid, varying numbers within a few
    hundred tries; bcc's interpreter models one whose generator never has a
    number ready, which prints "never ready". A processor without the
-   instruction prints "skip". */
-#include <immintrin.h>
+   instruction prints "skip". The time-stamp counter grows between two
+   reads, on a processor and in the interpreter, whose counter counts its
+   reads. */
+#include <x86intrin.h>
 #include <stdio.h>
 
 #define STEPS(name, step16, step32, step64)                                    \
@@ -42,5 +44,7 @@ int main(void) {
 #endif
   printf("rdrand: %s\n", rdrnd ? rdrand() : "skip");
   printf("rdseed: %s\n", seed ? rdseed() : "skip");
+  unsigned long long before = __rdtsc(), after = __rdtsc();
+  printf("rdtsc: %s\n", after > before ? "grows" : "stuck");
   return 0;
 }

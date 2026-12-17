@@ -1594,6 +1594,8 @@ pub(crate) enum MInst {
     /// `xgetbv`: `%edx:%eax ←` the extended control register `%ecx`
     /// selects.
     Xgetbv,
+    /// `rdtsc`: `%edx:%eax ←` the time-stamp counter.
+    Rdtsc,
     /// `vfmadd213ss` (`vfmadd213sd` for `double`): `dst ← a * dst + b`,
     /// rounded once.
     Fma {
@@ -1930,6 +1932,10 @@ impl MInst {
             },
             | Self::SjljLongjmp => phys(PReg::Rdi, Role::Use, &mut visit),
             | Self::Random { dst, .. } => visit(dst, Role::Def),
+            | Self::Rdtsc => {
+                phys(PReg::Rax, Role::Def, &mut visit);
+                phys(PReg::Rdx, Role::Def, &mut visit);
+            },
             | Self::Fma { dst, a, b, .. } => {
                 visit(a, Role::Use);
                 visit(b, Role::Use);

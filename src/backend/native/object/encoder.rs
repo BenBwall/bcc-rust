@@ -34,6 +34,7 @@ pub(super) fn instruction<'a>(name: &str, args: &'a str) -> Result<Code<'a>> {
         // The operand-size and REX.W padding of a general-dynamic TLS call.
         | "data16" | "rex64" => code.byte(if name == "data16" { 0x66 } else { 0x48 })?,
         | "mfence" => code.raw(&[0x0F, 0xAE, 0xF0])?,
+        | "rdtsc" => code.raw(&[0x0F, 0x31])?,
         | "int3" => code.byte(0xCC)?,
         | "cltd" => code.byte(0x99)?,
         | "cqto" => code.raw(&[0x48, 0x99])?,
@@ -633,7 +634,7 @@ fn validate(name: &str, args: &str, operands: &[Operand<'_>]) -> Result<()> {
                 Ok(())
             },
         | "ud2" | "cld" | "iretq" | "uiret" | "int3" | "cltd" | "cqto" | "mfence" | "data16"
-        | "rex64" => form(&[]),
+        | "rex64" | "rdtsc" => form(&[]),
         | "callq" | "jmpq" =>
             if args.starts_with('*') {
                 form(&[Rm(64)])

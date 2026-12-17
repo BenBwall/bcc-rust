@@ -520,6 +520,13 @@ fn x86(inst: MInst) -> (Vec<(Reg, Access)>, Flags) {
             at.reg(dst, ReadWrite);
             Flags::Untouched
         },
+        // `rdtsc` loads the counter into %edx:%eax, clearing both upper
+        // halves.
+        | MInst::Rdtsc => {
+            at.phys(PReg::Rax, Write);
+            at.phys(PReg::Rdx, Write);
+            Flags::Untouched
+        },
         // `rdrand` and `rdseed` write their register, set CF when the
         // number is valid and clear OF, SF, ZF, AF and PF.
         | MInst::Random { dst, width, .. } => {
@@ -856,6 +863,7 @@ pub(super) fn forms() -> Vec<MInst> {
         }).collect::<Vec<_>>(),
         VZero => [false, true].map(|all| MInst::VZero { all }),
         Xgetbv => [MInst::Xgetbv],
+        Rdtsc => [MInst::Rdtsc],
         Fma => [false, true].map(|double| MInst::Fma { double, dst: v(), a: v(), b: v() }),
         Random => [false, true].into_iter().flat_map(|seed| {
             [Width::B16, Width::B32, Width::B64].map(|width| MInst::Random { seed, width, dst: v() })

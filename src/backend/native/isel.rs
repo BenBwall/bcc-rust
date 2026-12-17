@@ -1116,6 +1116,26 @@ impl<'a, 'm, 'ir> Selector<'a, 'm, 'ir> {
                 let dst = self.result_reg(result);
                 self.save_rounding(dst);
             },
+            // `rdtsc` writes the counter's halves to `%edx:%eax`, whose
+            // 32-bit writes clear the upper halves. Intel SDM Vol. 2B,
+            // "RDTSC".
+            | InstData::Nullary {
+                opcode: Opcode::ReadTimestamp,
+                ..
+            } => {
+                self.emit(MInst::Rdtsc);
+                let high = self.vreg();
+                self.copy(high, Reg::Phys(PReg::Rdx));
+                let dst = self.result_reg(result);
+                self.copy(dst, Reg::Phys(PReg::Rax));
+                self.shift_imm(ShiftOp::Shl, Width::B64, high, 32);
+                self.emit(MInst::Alu {
+                    op: AluOp::Or,
+                    width: Width::B64,
+                    dst,
+                    src: Operand::Reg(high),
+                });
+            },
             // GNU extension: GCC manual, "Getting the Return or Frame
             // Address of a Function", level 0.
             | InstData::Nullary {

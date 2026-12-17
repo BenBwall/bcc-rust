@@ -1014,7 +1014,7 @@ fn vector_extension_encodings() {
             .unwrap();
         }
     }
-    text.push_str("vzeroupper\nvzeroall\nxgetbv\n");
+    text.push_str("vzeroupper\nvzeroall\nxgetbv\nrdtsc\n");
     for register in [
         "ax", "cx", "dx", "bx", "sp", "bp", "si", "di", "r8w", "r15w", "eax", "ecx", "edx", "ebx",
         "esp", "ebp", "esi", "edi", "r8d", "r9d", "r12d", "r13d", "r15d", "rax", "rcx", "rsp",
@@ -1832,6 +1832,11 @@ fn physical(mut inst: crate::backend::native::mir::MInst) -> crate::backend::nat
         | MInst::FloatToFloat { dst, src, .. } | MInst::Vector { dst, src, .. } => {
             take(dst);
             take(src);
+        },
+        | MInst::Fma { dst, a, b, .. } => {
+            take(dst);
+            take(a);
+            take(b);
         },
         | _ => {},
     }

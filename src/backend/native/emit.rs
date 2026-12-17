@@ -1444,6 +1444,7 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
                 reg(a, Width::B64),
                 reg(dst, Width::B64)
             ),
+            | MInst::Rdtsc => writeln!(out, "\trdtsc"),
             | MInst::Random { seed, width, dst } => writeln!(
                 out,
                 "\t{}\t{}",
