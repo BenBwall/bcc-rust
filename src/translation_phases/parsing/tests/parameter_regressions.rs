@@ -304,6 +304,41 @@ fn typedef_lookups_in_deep_block_nesting_use_a_bounded_number_of_probes() {
     });
 }
 
+/// An attribute specifier after a name in an identifier list is one
+/// mistake, reported once at its first `[`: recovery
+/// skipped one bracket and reported the same mistake again at the second
+/// `[`. What follows the specifier is read as if it followed the name.
+#[test]
+fn attribute_in_an_identifier_list_is_one_error() {
+    for (source, expected) in [
+        ("int f(a [[x]] b); int ok;", ["a", "b"]),
+        ("int f(a [[x]], b); int ok;", ["a", "b"]),
+        ("int f(a [[x]] [[y(1, 2)]] b); int ok;", ["a", "b"]),
+    ] {
+        with_parse(source, |parsed| {
+            let errors = errors(parsed);
+            assert_eq!(errors.len(), 1, "{source}: {errors:#?}");
+            assert_eq!(parsed.items.len(), 2, "{source}");
+            let DirectDeclarator::KAndRStyleFunction { parameters } = declared_suffix(parsed, 0)
+            else {
+                panic!("{source}: expected an identifier list");
+            };
+            let names = parameters
+                .iter()
+                .map(|identifier| {
+                    parsed
+                        .parser
+                        .context
+                        .string_cache
+                        .at(identifier.name)
+                        .to_owned()
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(names, expected, "{source}");
+        });
+    }
+}
+
 #[test]
 fn declarator_in_an_identifier_list_is_one_error() {
     // Round-2 review: `T *r` in an identifier list reported the `*` and then
