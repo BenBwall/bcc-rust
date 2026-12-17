@@ -396,7 +396,10 @@ pub(super) const PROCESSORS: [Processor; 120] = [
 
 /// The x86 builtins that need a feature in Clang, by name.
 #[rustfmt::skip]
-pub(super) const BUILTINS: [(&str, u128); 255] = [
+pub(super) const BUILTINS: [(&str, u128); 257] = [
+    ("__bcc_builtin_ia32_sha1rnds4", SHA),
+    ("__bcc_builtin_ia32_vcvtph2ps", F16C),
+    ("__bcc_builtin_ia32_vcvtph2ps256", F16C),
     ("__builtin_ia32_addsubpd", SSE3),
     ("__builtin_ia32_addsubpd256", AVX),
     ("__builtin_ia32_addsubps", SSE3),
@@ -603,7 +606,6 @@ pub(super) const BUILTINS: [(&str, u128); 255] = [
     ("__builtin_ia32_roundsd", SSE4_1),
     ("__builtin_ia32_roundss", SSE4_1),
     ("__builtin_ia32_rsqrtps256", AVX),
-    ("__builtin_ia32_sha1rnds4", SHA),
     ("__builtin_ia32_shufpd256", AVX),
     ("__builtin_ia32_shufps256", AVX),
     ("__builtin_ia32_vcvtps2ph", F16C),

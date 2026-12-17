@@ -56,7 +56,7 @@ __BCC_SHA __m128i __bcc_sha1rnds4(__m128i __x, __m128i __y, int __f) {
 }
 
 #define _mm_sha1rnds4_epu32(V1, V2, M)                                         \
-  ((void)sizeof(__builtin_ia32_sha1rnds4((__v4si)(__m128i)(V1), (__v4si)(__m128i)(V2), (M))), \
+  ((void)sizeof(__bcc_builtin_ia32_sha1rnds4((__v4si)(__m128i)(V1), (__v4si)(__m128i)(V2), (M))), \
    __bcc_sha1rnds4((__m128i)(V1), (__m128i)(V2), (M) & 3))
 
 __BCC_SHA __m128i _mm_sha1nexte_epu32(__m128i __x, __m128i __y) {

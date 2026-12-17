@@ -417,7 +417,6 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
     x86(Id::X86Rsqrtps, "__builtin_ia32_rsqrtps", V4_FLOAT, &[V4_FLOAT], &[P]),
     x86(Id::X86Rsqrtps256, "__builtin_ia32_rsqrtps256", V8_FLOAT, &[V8_FLOAT], &[P]),
     x86(Id::X86Rsqrtss, "__builtin_ia32_rsqrtss", V4_FLOAT, &[V4_FLOAT], &[P]),
-    x86(Id::X86Sha1rnds4, "__builtin_ia32_sha1rnds4", V4_INT, &[V4_INT, V4_INT, CHAR], &[P, P, imm(0, 3, 0)]),
     x86(Id::X86Shufpd, "__builtin_ia32_shufpd", V2_DOUBLE, &[V2_DOUBLE, V2_DOUBLE, INT], &[P, P, imm(0, 3, 0)]),
     x86(Id::X86Shufpd256, "__builtin_ia32_shufpd256", V4_DOUBLE, &[V4_DOUBLE, V4_DOUBLE, INT], &[P, P, imm(0, 15, 0)]),
     x86(Id::X86Shufps, "__builtin_ia32_shufps", V4_FLOAT, &[V4_FLOAT, V4_FLOAT, INT], &[P, P, imm(0, 255, 0)]),
@@ -501,6 +500,13 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
     header_x86(Id::X86BccSqrtps, "__bcc_builtin_ia32_sqrtps", V4_FLOAT, &[V4_FLOAT], &[P]),
     header_x86(Id::X86BccSqrtsd, "__bcc_builtin_ia32_sqrtsd", V2_DOUBLE, &[V2_DOUBLE], &[P]),
     header_x86(Id::X86BccSqrtss, "__bcc_builtin_ia32_sqrtss", V4_FLOAT, &[V4_FLOAT], &[P]),
+    // The spellings bcc's own headers call for SHA1RNDS4's immediate check
+    // and F16C's widening, which no compiler advertises: `<shaintrin.h>`
+    // computes the rounds in C, and Clang widens through
+    // `__builtin_convertvector` of half-precision lanes.
+    header_x86(Id::X86BccSha1rnds4, "__bcc_builtin_ia32_sha1rnds4", V4_INT, &[V4_INT, V4_INT, CHAR], &[P, P, imm(0, 3, 0)]),
+    header_x86(Id::X86BccVcvtph2ps, "__bcc_builtin_ia32_vcvtph2ps", V4_FLOAT, &[V8_SHORT], &[P]),
+    header_x86(Id::X86BccVcvtph2ps256, "__bcc_builtin_ia32_vcvtph2ps256", V8_FLOAT, &[V8_SHORT], &[P]),
     // GCC's SSE and SSE2 bitwise operations, which Clang 23 lacks and bcc's
     // headers do not call (`GCC_ONLY_UNCALLED` in the generator).
     gcc_x86(Id::X86Andnpd, "__builtin_ia32_andnpd", V2_DOUBLE, &[V2_DOUBLE, V2_DOUBLE], &[P, P]),

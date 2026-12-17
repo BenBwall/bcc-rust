@@ -66,7 +66,18 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
     },
     overload(Id::ElementwiseAbs, "__builtin_elementwise_abs", O::Abs),
     overload(Id::ElementwiseSqrt, "__builtin_elementwise_sqrt", O::Sqrt),
-    overload(Id::ElementwiseFma, "__builtin_elementwise_fma", O::Fma),
+    // Clang's `__builtin_elementwise_fma` under a spelling of bcc's own,
+    // which `<fmaintrin.h>` calls and `__has_builtin` never advertises:
+    // bcc computes `float` and `double` lanes alone, where Clang takes
+    // every floating type.
+    BuiltinDescriptor {
+        availability: Availability {
+            feature:    Some(Feature::VectorBuiltins),
+            naming:     NamingPolicy::Internal,
+            clang_only: false,
+        },
+        ..overload(Id::ElementwiseFma, "__bcc_builtin_elementwise_fma", O::Fma)
+    },
     overload(
         Id::ElementwiseAddSat,
         "__builtin_elementwise_add_sat",
