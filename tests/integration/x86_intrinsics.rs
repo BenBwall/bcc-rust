@@ -23,7 +23,8 @@
 //! `avx_target_variadic.c` does for a variadic one, and `avx_vector_abi.c`
 //! the vectors of a unit built with `-mavx2` in every place the psABI
 //! gives them. `x86_wide_immediates.c` passes immediates that change value
-//! when they convert to their builtin's parameter type.
+//! when they convert to their builtin's parameter type. `x86_random.c`
+//! draws numbers from RDRAND and RDSEED.
 
 #[cfg(test)]
 #[expect(
@@ -942,6 +943,122 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
         );
         std::fs::remove_file(source).unwrap();
         std::fs::remove_file(gpr).unwrap();
+    }
+
+    /// RDRAND and RDSEED give valid, varying numbers on every compiled arm
+    /// where the processor has them, as the pinned Clang's build does; the
+    /// interpreter's modeled generator never has one ready, so each step
+    /// stores zero and returns 0.
+    #[test]
+    fn random_numbers_run_where_the_processor_has_them() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let source = fixture("x86_random.c");
+        let expected = build_and_run("target/llvm/bin/clang", &source, &[]);
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            for (defines, flags) in arms(&["-DINTERPRETED"]) {
+                let context = format!("{identity} {flags:?}");
+                let stdout = run_arm(identity, &source, defines, flags, &context);
+                let wanted = if flags[0] == "--interpret" {
+                    "rdrand: never ready\nrdseed: never ready\n"
+                } else {
+                    expected.as_str()
+                };
+                assert_eq!(stdout, wanted, "{context}");
+            }
+        }
+    }
+
+    /// `_rdrand*_step` and `_rdseed*_step` need RDRND and RDSEED in the
+    /// caller, refused in each identity's words; GCC's <x86gprintrin.h>
+    /// declares them too, and <rdseedintrin.h> is no header of its own.
+    #[test]
+    fn random_numbers_follow_each_identity() {
+        let source = temporary("random.c");
+        std::fs::write(
+            &source,
+            r#"#include <immintrin.h>
+#ifdef GATED
+int f(unsigned *p) { return _rdrand32_step(p); }
+int g(unsigned long long *p) { return __builtin_ia32_rdseed64_step(p); }
+#endif
+__attribute__((target("rdrnd,rdseed"))) int h(unsigned short *p, unsigned long long *q) {
+  return _rdrand16_step(p) + _rdseed64_step(q);
+}
+_Static_assert(__builtin_types_compatible_p(__typeof__(__builtin_ia32_rdrand64_step(0)),
+                                            unsigned int), "");
+"#,
+        )
+        .unwrap();
+        let source = source.to_str().unwrap();
+        let object = temporary("random.o");
+        let object = object.to_str().unwrap();
+        for (flags, expected) in [
+            (&["--compiler-identity=gcc"][..], &[][..]),
+            (&["--compiler-identity=clang"], &[]),
+            (
+                &["--compiler-identity=gcc", "-DGATED"],
+                &[
+                    "inlining failed in call to 'always_inline' '_rdrand32_step': target \
+                     specific option mismatch",
+                    "'__builtin_ia32_rdseed64_step' needs isa option -mrdseed",
+                ],
+            ),
+            (
+                &["--compiler-identity=clang", "-DGATED"],
+                &[
+                    "always_inline function '_rdrand32_step' requires target feature 'rdrnd'",
+                    "'__builtin_ia32_rdseed64_step' needs target feature rdseed",
+                ],
+            ),
+        ] {
+            let output =
+                bcc(&[&["-ffreestanding", "-c", source, "-o", object][..], flags].concat());
+            let stderr = text(&output.stderr);
+            assert_eq!(
+                output.status.success(),
+                expected.is_empty(),
+                "{flags:?}: {stderr}"
+            );
+            for wanted in expected {
+                assert!(stderr.contains(wanted), "{flags:?}: {stderr}");
+            }
+        }
+        let gpr = temporary("random-gpr.c");
+        std::fs::write(
+            &gpr,
+            "#include <x86gprintrin.h>\n__attribute__((target(\"rdrnd,rdseed\"))) int h(unsigned \
+             *p) { return _rdrand32_step(p) + _rdseed32_step(p); }\n",
+        )
+        .unwrap();
+        let gpr = gpr.to_str().unwrap();
+        for (identity, builds) in [("--compiler-identity=gcc", true), ("--compiler-identity=clang", false)] {
+            let output = bcc(&[identity, "-ffreestanding", "-c", gpr, "-o", object]);
+            assert_eq!(output.status.success(), builds, "{identity}: {}", text(&output.stderr));
+        }
+        let direct = temporary("random-direct.c");
+        std::fs::write(&direct, "#include <rdseedintrin.h>\n").unwrap();
+        let direct = direct.to_str().unwrap();
+        for (identity, wanted) in [
+            ("--compiler-identity=gcc", "include <x86gprintrin.h> instead"),
+            ("--compiler-identity=clang", "include <immintrin.h> instead"),
+        ] {
+            let output = bcc(&[identity, "-ffreestanding", "-c", direct, "-o", object]);
+            assert!(
+                !output.status.success() && text(&output.stderr).contains(wanted),
+                "{identity}: {}",
+                text(&output.stderr)
+            );
+        }
+        _ = std::fs::remove_file(object);
+        for path in [source, gpr, direct] {
+            std::fs::remove_file(path).unwrap();
+        }
     }
 
     /// External functions whose `target` attribute turns AVX on, in units
