@@ -398,14 +398,6 @@ impl MBlockData<'_> {
             self.sources.truncate(kept);
         }
     }
-
-    /// Removes the instruction at `index`.
-    pub(crate) fn remove_inst(&mut self, index: usize) {
-        _ = self.insts.remove(index);
-        if !self.sources.is_empty() {
-            _ = self.sources.remove(index);
-        }
-    }
 }
 
 /// What a machine instruction was made for, for a reader of the listing such
