@@ -2039,11 +2039,15 @@ one of them changes nothing, nor does its `ignored "-Wunused-variable"` reach
 `-Wunused-const-variable=`, and that its `-Wextra` turns a parameter's warning on
 only with `-Wunused`;
 `-Wpedantic` covers extension diagnostics of every phase, and Clang's
-`-Weverything` every group. Under Clang's rules a pragma naming
-`-Wc11-extensions` or `-Wc23-extensions` (`-Wc2x-extensions`) maps the
-diagnostics of its own group as the option of that name does, and leaves
-the rest, those Clang warns of by default included, to the command line;
-gnulib's `static_assert` check makes `-Wc2x-extensions` an error so. A
+`-Weverything` every group. Under Clang's rules, while a pragma naming
+`-Wc11-extensions` or `-Wc23-extensions` (`-Wc2x-extensions`) is in force,
+the extension diagnostics Clang files under those groups
+(`clang_extension_groups`, each with every group that holds it, such as the
+omitted variadic argument's GNU subgroups) follow the latest pragma naming
+a group that holds them, as the option of that name does, and the command
+line where none does; gnulib's `static_assert` check makes
+`-Wc2x-extensions` an error so. Every other diagnostic, `_BitInt` (Clang's
+`-Wbit-int-extension`) among them, is classified as below. A
 pragma naming any other option leaves the
 command line's classification of the extension diagnostics standing, as
 does a `push` and `pop` around any pragma: `-Werror`, `-Werror=pedantic`,
