@@ -141,8 +141,12 @@ pub(super) fn result<'s>(
     if layout.flags.contains(AggregateFlags::VECTOR) {
         match layout.scalars {
             | [] => return Ok(memory(registers)),
-            // Clang's 32-byte vector result without AVX: XMM0 and XMM1.
+            // Clang's 32-byte vector result without AVX: XMM0 and XMM1. The
+            // return area holds two 16-byte registers, so it is 16-aligned
+            // even where a typedef lowers the vector's alignment
+            // (`aligned(8)`).
             | [low, high] => {
+                let sixteen = Align::from_bytes(16).expect("16 is a power of two");
                 return Ok(ResultPlan::Registers {
                     layout,
                     registers: ResultRegisters {
@@ -150,7 +154,11 @@ pub(super) fn result<'s>(
                         first:         low.ty,
                         second:        Some(high.ty),
                         second_offset: u16::try_from(high.offset).unwrap_or(u16::MAX),
-                        align:         layout.align,
+                        align:         if layout.align.bytes() < 16 {
+                            sixteen
+                        } else {
+                            layout.align
+                        },
                         whole:         0,
                     },
                 });

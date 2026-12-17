@@ -202,6 +202,19 @@ fn system_v_signatures() {
     );
 }
 
+/// A 32-byte vector result in XMM0 and XMM1 (Clang without AVX) has a
+/// 16-aligned return area even where a typedef lowers the vector's
+/// alignment to 8; the area used to keep the vector's 8 and failed to
+/// verify.
+#[test]
+fn system_v_vector_pair_results_have_a_sixteen_byte_area() {
+    let text = "function @v(ptr result(size 32, align 8, vector, [0: f128, 16: f128])) external\n";
+    pretty_assertions::assert_eq!(
+        lowered_signatures(text, Target::LinuxGnu),
+        "@v(ptr registers(f128, f128, offset 16, align 16))"
+    );
+}
+
 #[test]
 fn win64_signatures() {
     for target in [Target::WindowsGnu, Target::WindowsMsvc] {
