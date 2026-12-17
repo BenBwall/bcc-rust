@@ -216,7 +216,7 @@ options, including `cl`'s `/c /Fo /Fe /link` and `tcc -run`. Of the options
 the compiler knows and bcc does not implement, it ignores those that cannot
 change the program (warnings, diagnostics, tuning), warns
 about hardening it does not apply (`-fstack-protector`, `/GS`), and refuses
-the rest (`-fshort-enums`, `-mno-sse`, `/Gv`) with the compiler's kind of
+the rest (`-fpack-struct=3`, `-mno-sse`, `/Gv`) with the compiler's kind of
 error. It diagnoses unknown options as the compiler does, and claims the
 compiler: `__GNUC__` 14 and the `_Float32`-family keyword types for GCC,
 `_MSC_VER` 1933 with every Microsoft extension for `cl`, `__TINYC__` for

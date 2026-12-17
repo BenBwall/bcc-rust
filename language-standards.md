@@ -156,10 +156,10 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
   Preprocessing diagnostics precede parser diagnostics by pipeline design.
 - GCC features GCC's own run tests still find missing or different under
   the GCC identity (the
-  [2026-12-16 survey](docs/research/gcc-torture-execute-linux-2026-12-16.md)
+  [2026-12-17 survey](docs/research/gcc-torture-execute-linux-2026-12-17.md)
   and the [`gcc.dg` failure record](docs/research/gcc-dg-failures-2026-12-12.md)
   have the tests and the rest of the triage):
-  - `-fsplit-stack`, an "unexpected argument". `-fexceptions` runs cleanups
+  - `-fexceptions` runs cleanups
     while an exception or forced unwind passes a call on the LLVM and
     native back ends and in the interpreter on Linux, but is refused where a
     function needs a landing pad on Windows (both back ends for
@@ -170,10 +170,6 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
     lowering"), and under GCC's identity for WebAssembly targets, which
     ignore it under Clang's. [The design](docs/design/c-exceptions.md) has
     what remains. bcc does not define `__GCC_HAVE_DWARF2_CFI_ASM`.
-  - A structure or union member declared with no type specifier (C89's
-    implicit `int`: `struct s { const a; };`, a member whose only specifier
-    is an attribute) is refused in every mode ("missing type specifier"),
-    which stops `gcc.dg/bitfld-9`.
   - GCC 15's `counted_by` (accepted and ignored by object-size queries) and
     `__builtin_counted_by_ref`, and `__builtin_has_attribute`, which is
     refused by name.
