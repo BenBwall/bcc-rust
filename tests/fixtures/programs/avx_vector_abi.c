@@ -30,12 +30,27 @@ __m256 nine(__m256 a0, __m256 a1, __m256 a2, __m256 a3, __m256 a4, __m256 a5, __
             double l, double m);
 struct wrap wrapped(struct wrap w, float x);
 struct tagged tagged_add(struct tagged t, __m256d d);
+/* A record with an atomic vector member: memory for Clang, whose
+ * classification has no case for an atomic type, and %ymm0 for GCC. */
+struct atomic_wrap {
+  _Atomic(__m256i) v;
+};
+struct atomic_wrap atomic_swap_halves(struct atomic_wrap w);
 __m256 sum_va(int n, ...);
 #ifdef __clang__
 /* A variadic function's named vector: on the stack for Clang, as LLVM's
  * convention keeps every vector of a variadic function, and in %ymm0 for
  * GCC, which bcc refuses under its identity. */
 __m256d named_va(__m256d a, double x, ...);
+/* A wrapper of a vector whose typedef lowers its alignment to 8, named
+ * after seven integers: its stack slot is aligned to 32, the vector's size,
+ * as LLVM places the vector Clang passes, and the next unnamed argument
+ * follows it. */
+typedef int low8 __attribute__((vector_size(32), aligned(8)));
+struct low8_wrap {
+  low8 v;
+};
+int spill_va(int a, int b, int c, int d, int e, int f, int g, struct low8_wrap x, ...);
 #endif
 v16sf scale16(v16sf a, float s);
 __m256i apply(binary f, __m256i a, __m256i b);
@@ -63,6 +78,13 @@ struct wrap wrapped(struct wrap w, float x) {
   return w;
 }
 
+struct atomic_wrap atomic_swap_halves(struct atomic_wrap w) {
+  __m256i v = w.v;
+  struct atomic_wrap r;
+  r.v = _mm256_permute2x128_si256(v, v, 1);
+  return r;
+}
+
 struct tagged tagged_add(struct tagged t, __m256d d) {
   t.v = _mm256_add_pd(t.v, d);
   t.tag = -t.tag;
@@ -70,6 +92,14 @@ struct tagged tagged_add(struct tagged t, __m256d d) {
 }
 
 #ifdef __clang__
+int spill_va(int a, int b, int c, int d, int e, int f, int g, struct low8_wrap x, ...) {
+  va_list ap;
+  va_start(ap, x);
+  int next = va_arg(ap, int);
+  va_end(ap);
+  return a + b + c + d + e + f + g * 10 + x.v[0] * 100 + x.v[7] * 1000 + next * 100000;
+}
+
 __m256d named_va(__m256d a, double x, ...) {
   va_list ap;
   va_start(ap, x);
@@ -139,12 +169,19 @@ static void run(void) {
   struct tagged t = tagged_add((struct tagged){_mm256_setr_pd(1, 2, 3, 4), 17},
                                _mm256_set1_pd(0.5));
   print("tagged", &t.v, 32);
+  struct atomic_wrap aw;
+  aw.v = _mm256_setr_epi32(1, 2, 3, 4, 5, 6, 7, 8);
+  struct atomic_wrap swapped = atomic_swap_halves(aw);
+  __m256i swapped_value = swapped.v;
+  print("atomic_wrap", &swapped_value, 32);
   printf("tag:%d\n", t.tag);
   __m256 s = sum_va(3, 2.0, v[1], 0.5, v[2], -1.0, v[3]);
   print("sum_va", &s, 32);
 #ifdef __clang__
   __m256d named = named_va(_mm256_setr_pd(1, 2, 3, 4), 2.0, 0.5, _mm256_setr_pd(8, 6, 4, 2));
   print("named_va", &named, 32);
+  low8 spill = {3, 0, 0, 0, 0, 0, 0, 5};
+  printf("spill_va:%d\n", spill_va(1, 2, 3, 4, 5, 6, 7, (struct low8_wrap){spill}, 9));
 #endif
   v16sf big = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
   v16sf scaled = scale16(big, -0.5f);

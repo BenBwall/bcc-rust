@@ -2089,9 +2089,12 @@ Atomic types split the two compilers. Clang's `X86_64ABIInfo::classify` has
 no case for an atomic type and leaves its eightbyte MEMORY, so under the
 Clang identity a record with an `_Atomic` member at any depth (an array
 element, a nested record, a union member) and an `_Atomic(_Complex T)`
-parameter or result go in memory (`byval` and `sret`), while an atomic
-scalar or vector travels as its value type; GCC classifies the value types,
-and the GCC identity does too. Lowering marks such layouts `memory`.
+parameter or result go in memory (`byval` and `sret`), whatever the atomic
+value's type, also where AVX would pass the record whole in YMM; an atomic
+scalar or vector itself travels as its value type. GCC classifies the value
+types, and the GCC identity does too. Lowering marks such layouts `memory`
+(`types::clang_memory_for_atomic_member`, which every System V
+classification asks first).
 `src/abi/tests/conformance/atomic_members.rs` exchanges them with Clang and
 `tests/fixtures/programs/atomic_member_abi.c` links bcc's halves with the
 claimed compiler's under each identity.

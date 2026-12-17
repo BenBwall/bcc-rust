@@ -45,7 +45,10 @@ pub(super) fn record_travels_whole(
     ty: TypeId,
     rules: RuleSet,
 ) -> Result<bool, LoweringErrorKind> {
-    if types.tag(ty).is_none() || layout(types, ty)?.size != YMM_BYTES {
+    if types.tag(ty).is_none()
+        || layout(types, ty)?.size != YMM_BYTES
+        || types::clang_memory_for_atomic_member(types, ty, rules)
+    {
         return Ok(false);
     }
     if rules == RuleSet::Gcc {

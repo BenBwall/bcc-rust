@@ -1718,6 +1718,20 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// a zero-width field affects layout only after a nonzero bit-field.
     /// C99: implementation-defined bit-field
     /// allocation §6.7.2.1p10-16, pp. 102-103; PDF pp. 114-115.
+    /// Whether a member of type `ty` has an atomic type, or is an array of
+    /// one or a record that holds one ([`Tag::contains_atomic`]).
+    /// C11: atomic types, §6.2.5 paragraph 27, p. 41; PDF p. 59.
+    fn member_holds_atomic(&self, mut ty: TypeId) -> bool {
+        while let TypeKind::Array(element, _) = self.types.nodes[ty.index] {
+            ty = element;
+        }
+        match self.types.nodes[ty.index] {
+            | TypeKind::Atomic(_) => true,
+            | TypeKind::Tag(nested) => self.types.tags[nested].contains_atomic.get(),
+            | _ => false,
+        }
+    }
+
     pub(super) fn complete_record(&mut self, id: usize, members: &'tu [Member]) {
         let tag = self.types.tags[id];
         let mut output = ArenaVec::new_in(self.types.tu);
@@ -1790,6 +1804,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     // reports them only under `-pedantic`.
                     self.flexible_extension(spelling, source, Some(RuleSet::Clang));
                 }
+            }
+            if self.member_holds_atomic(member.ty) {
+                tag.contains_atomic.set(true);
             }
             // Nor may such a structure, or a union containing one, be a
             // structure member (§6.7.2.1p2); GCC accepts that too.
@@ -2894,6 +2911,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             tainted: Cell::new(false),
             unmodeled: Cell::new(None),
             contains_flexible: Cell::new(false),
+            contains_atomic: Cell::new(false),
             compatible: Cell::new(Scalar::Int),
             packed: Cell::new(false),
             microsoft_layout: Cell::new(None),

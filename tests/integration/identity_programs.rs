@@ -55,6 +55,14 @@ mod tests {
         links_with_the_claimed_compiler("flexible_member_abi.c");
     }
 
+    /// GNU vectors whose typedef lowers their alignment: a record holding
+    /// one off its natural boundary is memory for both compilers, and a
+    /// 32-byte result returns in two vector registers from Clang.
+    #[test]
+    fn reduced_alignment_vectors_link_with_the_claimed_compiler() {
+        links_with_the_claimed_compiler("vector_alignment_abi.c");
+    }
+
     /// `aligned` after a vector member's declarator raises the member's
     /// alignment and never lowers it; a typedef may lower it.
     #[test]

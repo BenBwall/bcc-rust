@@ -203,6 +203,90 @@ fn variadic_functions_keep_32_byte_vector_arguments_in_memory_under_clang() {
     }
 }
 
+/// The stack slot of a variadic function's named argument that AVX would
+/// pass whole is aligned to the vector's size under Clang's rules, even
+/// where a typedef lowers the vector's C alignment or a record wraps it:
+/// LLVM places the `<8 x i32>` Clang passes at a 32-byte boundary (`clang
+/// -mavx -S`: after seven `int` arguments, at offset 32 rather than 8).
+#[test]
+fn variadic_wide_arguments_take_a_slot_aligned_to_the_vector() {
+    use crate::configuration::CompilerIdentity;
+    let types = "typedef int V8 __attribute__((vector_size(32), aligned(8))); struct W { V8 v; }; ";
+    for declaration in [
+        "void f(int a, struct W x, ...) { (void)a; (void)&x; }",
+        "void f(int a, V8 x, ...) { (void)a; (void)&x; }",
+    ] {
+        let source = format!("{types}{declaration}");
+        let text = lower_with(&source, with_options(CompilerIdentity::Clang, &["-mavx2"]))
+            .expect("lowers");
+        let line = text
+            .lines()
+            .find(|line| line.starts_with("function @f("))
+            .expect("signature");
+        assert!(
+            line.contains("size 32, align 32") && !line.contains(", wide"),
+            "{declaration}\n{line}"
+        );
+    }
+}
+
+/// A vector member at an offset that is not a multiple of its size makes
+/// the record unaligned, and so memory, under both identities, even where a
+/// typedef lowers the vector's alignment to make the offset legal: Clang
+/// judges the offset by the canonical type's alignment and GCC also passes
+/// such a record in memory (`clang -S -emit-llvm`, `gcc -S`).
+#[test]
+fn under_aligned_vector_members_make_records_unaligned() {
+    use crate::configuration::CompilerIdentity;
+    let types = "typedef int V2 __attribute__((vector_size(8), aligned(4))); typedef short S2 \
+                 __attribute__((vector_size(4), aligned(2))); ";
+    for (declaration, unaligned) in [
+        ("struct { int a; V2 v; } x", true),
+        ("struct { char c; S2 v; } x", true),
+        ("struct { V2 v; int a; } x", false),
+    ] {
+        for compiler in [CompilerIdentity::Clang, CompilerIdentity::Gcc] {
+            let source = format!("{types}void f({declaration}) {{ (void)&x; }}");
+            let text = lower_with(&source, with_options(compiler, &[])).expect("lowers");
+            assert_eq!(
+                text.contains("unaligned"),
+                unaligned,
+                "{compiler:?} {declaration}\n{text}"
+            );
+        }
+    }
+}
+
+/// Under Clang's rules a record with an atomic member is memory even where
+/// AVX would otherwise pass it whole, at any depth and in a union; GCC
+/// classifies the atomic vector as the vector (`clang -mavx -S` and `gcc
+/// -mavx -S`).
+#[test]
+fn atomic_members_keep_wide_records_in_memory_under_clang() {
+    use crate::configuration::CompilerIdentity;
+    let types = "typedef int V __attribute__((vector_size(32))); ";
+    for (declaration, clang_wide, gcc_wide) in [
+        ("struct { _Atomic(V) v; } x", false, true),
+        ("struct { struct { _Atomic(V) v; } s; } x", false, true),
+        ("union { _Atomic(V) v; V w; } x", false, true),
+        ("struct { _Atomic(V) v[1]; } x", false, true),
+        ("struct { V v; } x", true, true),
+    ] {
+        for (compiler, wanted) in [
+            (CompilerIdentity::Clang, clang_wide),
+            (CompilerIdentity::Gcc, gcc_wide),
+        ] {
+            let source = format!("{types}void f({declaration}) {{ (void)&x; }}");
+            let text = lower_with(&source, with_options(compiler, &["-mavx2"])).expect("lowers");
+            assert_eq!(
+                text.contains(", wide"),
+                wanted,
+                "{compiler:?} {declaration}\n{text}"
+            );
+        }
+    }
+}
+
 /// With AVX both compilers return 32 bytes in a register of their own, and
 /// Clang 64 bytes in two; on Windows Clang's are the only ones measured.
 #[test]
