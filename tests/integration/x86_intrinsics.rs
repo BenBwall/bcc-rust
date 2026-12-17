@@ -1195,21 +1195,39 @@ __attribute__((target("sha"))) v4si sha(v4si x) {
     /// `_rdrand*_step` and `_rdseed*_step` need RDRND and RDSEED in the
     /// caller, refused in each identity's words; GCC's <x86gprintrin.h>
     /// declares them too, and <rdseedintrin.h> is no header of its own.
+    /// Each identity has its compiler's builtins: GCC 14 spells the RDSEED
+    /// steps `__builtin_ia32_rdseed_{hi,si,di}_step` and returns `int` from
+    /// both families, where Clang 23 has `__builtin_ia32_rdseed{16,32,64}_step`
+    /// and `unsigned int`.
     #[test]
     fn random_numbers_follow_each_identity() {
         let source = temporary("random.c");
         std::fs::write(
             &source,
             r#"#include <immintrin.h>
+#ifdef __clang__
+#define SEED64 __builtin_ia32_rdseed64_step
+#define STATUS unsigned int
+#if !__has_builtin(__builtin_ia32_rdseed32_step) || __has_builtin(__builtin_ia32_rdseed_si_step)
+#error "Clang's RDSEED spellings"
+#endif
+#else
+#define SEED64 __builtin_ia32_rdseed_di_step
+#define STATUS int
+#if __has_builtin(__builtin_ia32_rdseed32_step) || !__has_builtin(__builtin_ia32_rdseed_si_step)
+#error "GCC's RDSEED spellings"
+#endif
+#endif
 #ifdef GATED
 int f(unsigned *p) { return _rdrand32_step(p); }
-int g(unsigned long long *p) { return __builtin_ia32_rdseed64_step(p); }
+int g(unsigned long long *p) { return SEED64(p); }
 #endif
 __attribute__((target("rdrnd,rdseed"))) int h(unsigned short *p, unsigned long long *q) {
-  return _rdrand16_step(p) + _rdseed64_step(q);
+  return _rdrand16_step(p) + _rdseed64_step(q) + SEED64(q);
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(__builtin_ia32_rdrand64_step(0)),
-                                            unsigned int), "");
+                                            STATUS), "");
+_Static_assert(__builtin_types_compatible_p(__typeof__(SEED64(0)), STATUS), "");
 "#,
         )
         .unwrap();
@@ -1224,7 +1242,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(__builtin_ia32_rdrand64_s
                 &[
                     "inlining failed in call to 'always_inline' '_rdrand32_step': target specific \
                      option mismatch",
-                    "'__builtin_ia32_rdseed64_step' needs isa option -mrdseed",
+                    "'__builtin_ia32_rdseed_di_step' needs isa option -mrdseed",
                 ],
             ),
             (

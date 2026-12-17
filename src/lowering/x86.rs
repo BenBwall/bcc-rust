@@ -311,9 +311,9 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
             | B::X86Rdrand16Step => named(Intrinsic::Rdrand16),
             | B::X86Rdrand32Step => named(Intrinsic::Rdrand32),
             | B::X86Rdrand64Step => named(Intrinsic::Rdrand64),
-            | B::X86Rdseed16Step => named(Intrinsic::Rdseed16),
-            | B::X86Rdseed32Step => named(Intrinsic::Rdseed32),
-            | B::X86Rdseed64Step => named(Intrinsic::Rdseed64),
+            | B::X86Rdseed16Step | B::X86RdseedHiStep => named(Intrinsic::Rdseed16),
+            | B::X86Rdseed32Step | B::X86RdseedSiStep => named(Intrinsic::Rdseed32),
+            | B::X86Rdseed64Step | B::X86RdseedDiStep => named(Intrinsic::Rdseed64),
             | B::X86Vzeroall => named(Intrinsic::Vzeroall),
             | B::X86Pcmpistri128 => named(Intrinsic::Pcmpistri128),
             | B::X86Pcmpistrm128 => named(Intrinsic::Pcmpistrm128),
@@ -686,6 +686,9 @@ pub(crate) const fn expands(id: BuiltinId) -> bool {
             | B::X86Rdseed16Step
             | B::X86Rdseed32Step
             | B::X86Rdseed64Step
+            | B::X86RdseedHiStep
+            | B::X86RdseedSiStep
+            | B::X86RdseedDiStep
             | B::X86Xorpd
             | B::X86Xorps
     )

@@ -26,7 +26,19 @@ impl Analyzer<'_, '_, '_> {
         descriptor: &BuiltinDescriptor,
     ) -> TypeId {
         let signature = descriptor.signature;
-        let result = self.signature_type(signature.result);
+        // GCC 14's RDRAND steps return `int`, Clang 23's `unsigned int`.
+        let result = if matches!(
+            descriptor.id,
+            crate::builtins::BuiltinId::X86Rdrand16Step
+                | crate::builtins::BuiltinId::X86Rdrand32Step
+                | crate::builtins::BuiltinId::X86Rdrand64Step
+        ) && self.context.configuration.compiler_identity().rules()
+            == crate::configuration::RuleSet::Gcc
+        {
+            self.types.scalar(Scalar::Int)
+        } else {
+            self.signature_type(signature.result)
+        };
         let mut parameters = ArenaVec::new_in(self.types.tu);
         for &parameter in signature.parameters {
             parameters.push(self.signature_type(parameter));

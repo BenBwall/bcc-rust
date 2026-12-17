@@ -396,7 +396,7 @@ pub(super) const PROCESSORS: [Processor; 120] = [
 
 /// The x86 builtins that need a feature in Clang, by name.
 #[rustfmt::skip]
-pub(super) const BUILTINS: [(&str, u128); 257] = [
+pub(super) const BUILTINS: [(&str, u128); 260] = [
     ("__bcc_builtin_ia32_sha1rnds4", SHA),
     ("__bcc_builtin_ia32_vcvtph2ps", F16C),
     ("__bcc_builtin_ia32_vcvtph2ps256", F16C),
@@ -599,6 +599,9 @@ pub(super) const BUILTINS: [(&str, u128); 257] = [
     ("__builtin_ia32_rdseed16_step", RDSEED),
     ("__builtin_ia32_rdseed32_step", RDSEED),
     ("__builtin_ia32_rdseed64_step", RDSEED),
+    ("__builtin_ia32_rdseed_di_step", RDSEED),
+    ("__builtin_ia32_rdseed_hi_step", RDSEED),
+    ("__builtin_ia32_rdseed_si_step", RDSEED),
     ("__builtin_ia32_roundpd", SSE4_1),
     ("__builtin_ia32_roundpd256", AVX),
     ("__builtin_ia32_roundps", SSE4_1),
