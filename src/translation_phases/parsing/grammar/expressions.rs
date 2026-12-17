@@ -1435,6 +1435,8 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         e: &mut ExpressionParts<'tu, 'p>,
         question_source: SourceVectors,
     ) -> Option<()> {
+        // The `?` was just consumed.
+        let question = self.cursor.consumed - 1;
         let token = self.cursor.current();
         let (middle, colon_source) = if let Some(colon) =
             token.filter(|token| is_operator(Some(*token), OperatorTokenType::Colon))
@@ -1477,18 +1479,29 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         let condition = e.pop().expression;
         let omitted = middle.is_none();
         let middle = middle.unwrap_or(condition);
-        let mut source = self
-            .context
-            .merge_vectors(condition.source_vectors, question_source);
-        if !omitted {
-            source = self.context.merge_vectors(source, middle.source_vectors);
-        }
-        if let Some(colon) = colon_source {
-            source = self.context.merge_vectors(source, colon);
-        }
-        source = self
-            .context
-            .merge_vectors(source, final_expression.source_vectors);
+        // A recovered conditional's source is its condition's followed by
+        // every token read since the `?`, one range of the token array, as
+        // a recovered group's is (`parse_grouped`). Merging its operands
+        // instead, where recovery left a gap between them (`(b` before a
+        // missing `:`), copied the third operand, and each conditional
+        // nested in that operand had copied it again: quadratic in the
+        // nesting.
+        let source = if self.hard_error_count > e.errors {
+            let since = self.cursor.source_since(question);
+            self.context.merge_vectors(condition.source_vectors, since)
+        } else {
+            let mut source = self
+                .context
+                .merge_vectors(condition.source_vectors, question_source);
+            if !omitted {
+                source = self.context.merge_vectors(source, middle.source_vectors);
+            }
+            if let Some(colon) = colon_source {
+                source = self.context.merge_vectors(source, colon);
+            }
+            self.context
+                .merge_vectors(source, final_expression.source_vectors)
+        };
         let operands = self.alloc_syntax_part(ConditionalExpression {
             condition_expression: condition,
             then_expression:      middle,

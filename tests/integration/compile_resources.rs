@@ -947,4 +947,41 @@ void f(int x, unsigned v)                  {{
             assert_growth_linear(16_000, shape(open, close), &["-fsyntax-only"], budget);
         }
     }
+
+    /// A conditional whose second operand recovery cut short, as `(b`
+    /// before a missing `:` in `(1 ? (b : ...))`, merged its operands'
+    /// sources, which no longer formed one range: it copied its third
+    /// operand, and the conditional nested in that operand had copied its
+    /// own, so 1,000 levels took 114 MB, 2,000 336 MB and 4,000 1.2 GB; a
+    /// call around each level (`g(1 ? a(b : ...))`) took 2.6 GB at 4,000.
+    /// A recovered conditional's source is now its condition's and every
+    /// token read since the `?`, and the cost is linear in time and memory
+    /// ([`assert_growth_linear`]): in a debug build 16,000 levels peak at
+    /// 317 MiB and 375 MiB, 4,000 at 103 MiB and 117 MiB. The budget only
+    /// stops a runaway, which the quadratic version passed at 4,000 levels.
+    #[test]
+    fn recovered_conditionals_deep_in_nested_operands_stay_linear() {
+        let shape = |open: &'static str| {
+            move |levels: usize| {
+                format!(
+                    "void f(void) {{ x = {}c{}; }}\n",
+                    open.repeat(levels),
+                    ")".repeat(2 * levels)
+                )
+            }
+        };
+        let budget = Budget {
+            megabytes: 1500,
+            seconds:   HANG_GUARD,
+        };
+        for open in ["(1 ? (b : ", "g(1 ? a(b : "] {
+            let (status, messages) =
+                assert_growth_linear(16_000, shape(open), &["-fsyntax-only"], budget);
+            assert!(
+                libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 1,
+                "{open}: status {status:#x}"
+            );
+            assert!(messages.contains("errors generated."), "{open}");
+        }
+    }
 }
