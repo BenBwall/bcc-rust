@@ -2,12 +2,12 @@
 # Peak resident set and processor time of one compilation.
 # usage: SCRATCH=dir measure.sh KIND BIN MODE NAME
 #   KIND bcc|clang|gcc; MODE syntax|ir|llvm|native|opt|interp; NAME a line of
-#   $SCRATCH/inputs.txt ("name|path|flags"). Prints: NAME KIND MODE maxrss_KiB
+#   $SCRATCH/inputs.list ("name|path|flags"). Prints: NAME KIND MODE maxrss_KiB
 #   user_s sys_s status. Each run is capped at 3 GiB in its own systemd scope;
 #   /usr/bin/time's %M is the compiler's own peak, since the scope execs it.
 KIND=$1 BIN=$2 MODE=$3 NAME=$4
-D=${SCRATCH:?set SCRATCH to a scratch directory holding inputs.txt}
-LINE=$(grep "^$NAME|" "$D/inputs.txt"); IN=$(echo "$LINE" | cut -d'|' -f2); FLAGS=$(echo "$LINE" | cut -d'|' -f3)
+D=${SCRATCH:?set SCRATCH to a scratch directory holding inputs.list}
+LINE=$(grep "^$NAME|" "$D/inputs.list"); IN=$(echo "$LINE" | cut -d'|' -f2); FLAGS=$(echo "$LINE" | cut -d'|' -f3)
 mkdir -p "$D/out"; OUT=$D/out/$NAME.$KIND.$MODE
 case $KIND-$MODE in
   bcc-syntax) ARGS="-fsyntax-only";;
