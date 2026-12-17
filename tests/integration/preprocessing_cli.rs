@@ -194,6 +194,42 @@ mod tests {
         expect_spacing(&source, &expected);
     }
 
+    /// GCC's comma paste `, ## __VA_ARGS__` (and `args...`, `__VA_OPT__`,
+    /// and the `x ## , ## __VA_ARGS__` form), with the variable arguments
+    /// absent, empty or present, at the start, middle and end of a
+    /// replacement list, followed by `)`, `]`, another expansion, a string
+    /// or nothing, nested in another macro's argument, and stringified
+    /// whole. The expected text is `gcc -E -P -std=gnu2x` from GCC 13.3,
+    /// byte for byte the same as Clang 23's.
+    #[test]
+    fn gnu_comma_pastes_are_spaced_as_gcc_and_clang_space_them() {
+        let source =
+            include_str!("../fixtures/preprocessing/gnu_comma_spacing.c").replace("\r\n", "\n");
+        let expected = include_str!("../fixtures/preprocessing/gnu_comma_spacing.expected")
+            .replace("\r\n", "\n");
+        expect_spacing(&source, &expected);
+    }
+
+    /// Where the comma is deleted with nothing pasted before it, the token
+    /// that followed `__VA_ARGS__` keeps the space before the comma, as it
+    /// has since the comma paste was added; GCC and Clang print `f(a)`,
+    /// `"f(a)"` and `"f(a , 1)"`. This pins that text so that a change to it
+    /// is deliberate.
+    #[test]
+    fn deleted_gnu_comma_keeps_its_space() {
+        expect_spacing(
+            concat!(
+                "#define E(fmt, ...) f(fmt , ## __VA_ARGS__)\n",
+                "#define N(fmt, args...) f(fmt , ## args)\n",
+                "#define STR(x) #x\n",
+                "#define XS(x) STR(x)\n",
+                "#define CALL(m) m\n",
+                "E(a) N(a) CALL(E(a)) XS(E(a)) XS(N(a)) XS(E(a, 1))\n",
+            ),
+            "f(a ) f(a ) f(a ) \"f(a )\" \"f(a )\" \"f(a ,1)\"\n",
+        );
+    }
+
     /// `#` drops a final `\\` that would escape the closing quote and warns
     /// in GCC's and Clang's words, in every revision, through `__VA_OPT__`
     /// too (gcc.dg/cpp/strify2.c). C99 §6.10.3.2p2.
