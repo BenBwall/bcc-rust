@@ -1014,6 +1014,7 @@ mod tests {
         ArenaSet,
         ArenaString,
         ArenaVec,
+        BLOCK_OFFSET,
         Bump,
     };
     use crate::util::vm::{
@@ -1114,7 +1115,7 @@ mod tests {
         assert_eq!(large[0], 7);
         assert_eq!(*first, 1);
         assert_eq!(first_address as usize, std::ptr::from_ref(first) as usize);
-        assert!(arena.committed() >= 8 * 1024 * 1024);
+        assert!(arena.high_water() >= 8 * 1024 * 1024);
     }
 
     #[test]
@@ -1147,8 +1148,10 @@ mod tests {
     #[test]
     fn grow_across_commit_boundary_stays_in_place_and_zeroes_tail() {
         let arena = Bump::new();
-        let old = Layout::from_size_align(3 * 1024 * 1024, 64).unwrap();
-        let new = Layout::from_size_align(5 * 1024 * 1024, 64).unwrap();
+        // Alignment beyond a page keeps these blocks in the arena's own
+        // region rather than giving them regions of their own.
+        let old = Layout::from_size_align(3 * 1024 * 1024, 2 * BLOCK_OFFSET).unwrap();
+        let new = Layout::from_size_align(5 * 1024 * 1024, 2 * BLOCK_OFFSET).unwrap();
         let first = arena.allocate(old).unwrap().cast::<u8>();
         // SAFETY: the first byte lies in the committed old allocation.
         unsafe {
@@ -1332,7 +1335,9 @@ mod tests {
         let arena = Bump::new();
         let first = arena.alloc(1_u64);
         let committed = arena.committed();
-        let large = Layout::from_size_align(committed, 8).unwrap();
+        // Aligned beyond a page, so the block is the arena's own rather
+        // than a large block in a region of its own.
+        let large = Layout::from_size_align(committed, 2 * BLOCK_OFFSET).unwrap();
         {
             let _failing = faults::fail_commits(2);
             _ = arena.allocate(large).unwrap_err();

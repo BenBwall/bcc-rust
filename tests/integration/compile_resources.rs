@@ -283,6 +283,48 @@ mod tests {
         (field("VmRSS:"), field("VmHWM:"))
     }
 
+    /// Semantic analysis grows a hundred-odd tables side by side with the
+    /// input. Each copy a table outgrew stayed in its arena until the large-
+    /// block threshold (16 MiB then, 1 MiB now) gave it a region of its own,
+    /// so on a unit of 12,500 small functions (1.15 MB) the outgrown copies
+    /// were a third of the peak: in a debug build it rose 327 bytes above an
+    /// empty unit's for each source byte, against 219 now. The bound is 270
+    /// bytes, the smaller of two runs; a ratio to the input's size holds on
+    /// any host where an absolute peak would not.
+    #[test]
+    fn semantic_analysis_keeps_few_outgrown_tables() {
+        let budget = Budget {
+            megabytes: 1500,
+            seconds:   HANG_GUARD,
+        };
+        let mut source = String::new();
+        for index in 0..12_500 {
+            writeln!(
+                source,
+                "int f{index}(int a, int b) {{ int c = a * {index} + b; if (c > {index}) return c \
+                 - b; return a + c; }}"
+            )
+            .unwrap();
+        }
+        let args = ["-fsyntax-only", "-w"];
+        let mut per_byte = u64::MAX;
+        for _ in 0..2 {
+            let (_, _, _, empty) = run_child("", &args, false, budget);
+            let (status, messages, _, peak) = run_child(&source, &args, false, budget);
+            assert!(
+                libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
+                "status {status:#x}\n{messages}"
+            );
+            let bytes = peak.saturating_sub(empty) / source.len() as u64;
+            eprintln!("{bytes} bytes of peak per source byte above an empty unit");
+            per_byte = per_byte.min(bytes);
+        }
+        assert!(
+            per_byte <= 270,
+            "semantic analysis peaked {per_byte} bytes above an empty unit per source byte"
+        );
+    }
+
     /// The error limit ends the compilation promptly: once the errors reach
     /// it no phase reads further, so 100,000 bad declarations, or a function
     /// of 100,000 bad statements, 50,000 `#error` directives or a function
