@@ -698,7 +698,11 @@ diagnostics the reference does not give. Seven of those follow the model
 snapshots: a lexical error made when the file was opened now comes at its
 place, and a macro's token-conversion warning at the macro's use); in
 `lexpp-c23-constraints` the conversion error Clang does not give (see
-below) now comes first, at its declarator, which is all its range covers.
+below) now comes first, at its declarator, which is all its range covers. The two
+`-pedantic-errors` snapshots under `language/` moved too: GNU's now matches
+GCC 14's order, and MSVC's places `__asm` before `_asm` and the ignored
+`dllexport` at its declaration, by the model (Clang reports other errors
+there for SEH on this target).
 `clang_extension_pragmas.known`, whose 80 cases stopped at a later fatal
 error than Clang, is gone, and `extension_pragmas_main.matrix` was
 regenerated: 68 of its units print the same diagnostics in Clang's order.
