@@ -616,6 +616,9 @@ pub(crate) enum SemanticErrorKind {
     /// GCC's `-pedantic` report of a folded value where a constant
     /// expression is required, in its words.
     PedanticConstant(StringCacheId),
+    /// Clang 23's report of syntax C2y adds used before C2y, in its words,
+    /// under `-Wc2y-extensions`: `++` or `--` on a complex operand.
+    C2yExtension(StringCacheId),
     /// GCC's pedantic "overflow in constant expression": a static
     /// initializer's floating value converted out of an integer type's
     /// range, by a cast too, or arithmetic on one.
@@ -1556,6 +1559,7 @@ impl SemanticErrorKind {
                 "the value is not the integer's",
             | Self::ExceptionalConstant(..) => "this operation has no defined value",
             | Self::PedanticConstant(_) => "folded, but not a constant expression",
+            | Self::C2yExtension(_) => "C2y syntax before C2y",
             | Self::CompilerRefusal(_) => "the selected compiler refuses this",
             | Self::CompilerWarning(_) => "this value is replaced",
             | Self::ExcessString => "characters past the array's end are dropped",
@@ -2105,6 +2109,11 @@ impl SemanticErrorKind {
             | Self::CompilerWarning(_) => (
                 "an invalid argument is replaced",
                 "GNU extension: GCC replaces this constant argument and warns",
+            ),
+            | Self::C2yExtension(_) => (
+                "syntax C2y adds, used before C2y",
+                "Clang -Wc2y-extensions: C2y (WG14 N3259) adds '++' and '--' on complex operands, \
+                 which earlier revisions take as an extension",
             ),
             | Self::PedanticConstant(_) => (
                 "a value folded where a constant expression is required",
@@ -4376,6 +4385,15 @@ impl ToDiagnostic for SemanticError {
                     "non-zero bytes"
                 }
             )
+        } else if let SemanticErrorKind::C2yExtension(text) = self.kind {
+            // Clang names `-Werror` before the group on every extension
+            // diagnostic that is an error (`printDiagnosticOptions`).
+            let option = if self.severity() == ErrorSeverity::Error {
+                "-Werror,-Wc2y-extensions"
+            } else {
+                "-Wc2y-extensions"
+            };
+            format_in!(arena, "{} [{option}]", context.string_cache.at(text))
         } else if let SemanticErrorKind::PedanticConstant(text) = self.kind {
             let option = if gcc_werror {
                 "-Werror=pedantic"

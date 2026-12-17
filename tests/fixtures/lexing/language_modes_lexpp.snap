@@ -277,9 +277,7 @@ Warning: '__COUNTER__' is a GNU extension
 <test>:5:1: identifier `$foo`
 <test>:6:1: integer constant `0` = 0 (int)
 === C2y GNU=false
-Warning: 'imaginary constant' is a GNU extension
 Warning: '$' is a GNU extension
-Warning: '__COUNTER__' is a GNU extension
 <test>:1:1: char8_t string literal u8"x"
 <test>:1:7: character constant `u'a'` = 97 (char16_t)
 <test>:1:12: character constant `u8'a'` = 97 (char8_t)
@@ -294,9 +292,7 @@ Warning: '__COUNTER__' is a GNU extension
 <test>:5:1: identifier `$foo`
 <test>:6:1: integer constant `0` = 0 (int)
 === C2y GNU=true
-Warning: 'imaginary constant' is a GNU extension
 Warning: '$' is a GNU extension
-Warning: '__COUNTER__' is a GNU extension
 <test>:1:1: char8_t string literal u8"x"
 <test>:1:7: character constant `u'a'` = 97 (char16_t)
 <test>:1:12: character constant `u8'a'` = 97 (char8_t)

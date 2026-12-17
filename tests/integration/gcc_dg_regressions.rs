@@ -2782,8 +2782,8 @@ __attribute__((alloc_size(1))) int obj;
 
     /// `++` and `--` on a complex operand step its real part only, keeping
     /// the sign of an imaginary zero; before C2y it is GCC's and Clang's
-    /// extension, which `-pedantic` reports in each one's words, and C2y
-    /// takes it.
+    /// extension, which `-pedantic` reports in each one's words (Clang 23's
+    /// under `-Wc2y-extensions`), and C2y takes it.
     #[test]
     fn complex_operands_step_their_real_part() {
         run_everywhere(
@@ -2806,7 +2806,7 @@ __attribute__((alloc_size(1))) int obj;
             (
                 "clang",
                 "-std=c17",
-                Some("ISO C does not support '++'/'--' on complex integer type '_Complex float'"),
+                Some("'++' on an object of complex type is a C2y extension [-Wc2y-extensions]"),
             ),
             ("gcc", "-std=c2y", None),
             ("clang", "-std=c2y", None),

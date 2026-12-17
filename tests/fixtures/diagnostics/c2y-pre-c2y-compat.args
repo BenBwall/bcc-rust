@@ -1,0 +1,1 @@
+-std=c2y -Wpre-c2y-compat --target=x86_64-unknown-linux-gnu -nostdlibinc

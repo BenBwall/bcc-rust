@@ -679,6 +679,11 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
         let is_binary = contents.starts_with("0b") || contents.starts_with("0B");
         let prefixed_octal = contents.starts_with("0o") || contents.starts_with("0O");
         if prefixed_octal && self.context.configuration.accepts(Feature::OctalPrefix) {
+            _ = self.context.report_pre_c2y_compat(
+                Some(Feature::OctalPrefix),
+                "0o",
+                token.source_vectors,
+            );
             return self.parse_integer_radix(
                 8,
                 2,
@@ -868,6 +873,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
         };
         let mut failed = false;
         let mut escape_character = false;
+        let mut delimited = false;
         let mut kept_bytes = false;
         while index < end {
             let c = string[index..].chars().next().unwrap();
@@ -909,6 +915,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                         if string.as_bytes().get(index) == Some(&b'{')
                             && context.configuration.accepts(Feature::DelimitedEscapes) =>
                     {
+                        delimited = true;
                         index += 1;
                         let radix = if c == 'x' { 16 } else { 8 };
                         let mut value = Some(0u32);
@@ -1061,6 +1068,13 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
             context.report_extension(
                 Feature::EscapeCharacter,
                 "\\e escape sequence",
+                token.source_vectors,
+            );
+        }
+        if delimited {
+            _ = context.report_pre_c2y_compat(
+                Some(Feature::DelimitedEscapes),
+                "delimited escape sequence",
                 token.source_vectors,
             );
         }
