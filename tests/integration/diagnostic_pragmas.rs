@@ -428,8 +428,9 @@ int d[0];
     /// diagnostic of both phases fatal, bcc stops at the suffix on a later
     /// line, where Clang stops at the earlier `_Static_assert`. Those 80 cases
     /// are pinned to bcc's output in `clang_extension_pragmas.known` until the
-    /// reporter orders diagnostics before it stops (PR #537 changes its fatal
-    /// handling).
+    /// reporter orders diagnostics across phases before it stops at a fatal
+    /// error (its fatal handling stops as they are queued). Every run passes
+    /// `-ferror-limit=0`, as the generator gives Clang.
     #[test]
     fn clang_extension_pragma_matrix() {
         let expected = include_str!("../fixtures/diagnostics/clang_extension_pragmas.matrix");
@@ -452,7 +453,7 @@ int d[0];
             }
             fs::write(root.join("input.c"), matrix_source(&body, layout, pragmas)).unwrap();
             let std = format!("-std={standard}");
-            let mut arguments = vec!["--clang-mode", &std, "-fsyntax-only"];
+            let mut arguments = vec!["--clang-mode", &std, "-fsyntax-only", "-ferror-limit=0"];
             arguments.extend(command_line.split_whitespace());
             arguments.push("input.c");
             let output = run(root, &arguments);
@@ -505,7 +506,7 @@ int d[0];
             };
             fs::write(root.join("input.c"), decode(text)).unwrap();
             let std = format!("-std={standard}");
-            let mut arguments = vec!["--clang-mode", &std, "-fsyntax-only"];
+            let mut arguments = vec!["--clang-mode", &std, "-fsyntax-only", "-ferror-limit=0"];
             arguments.extend(options.split_whitespace());
             arguments.push("input.c");
             let output = run(root, &arguments);

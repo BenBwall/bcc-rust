@@ -547,9 +547,15 @@ and Clang at the assertion: 80 cases, pinned to bcc's output in
 `tests/fixtures/diagnostics/clang_extension_pragmas.known`, which the
 generator refuses to extend with any other kind of difference. The same
 holds for any diagnostic of an earlier phase on a later line before a fatal
-parser diagnostic (the review's `#warning later`); stopping in source order
-needs the reporter to order diagnostics before it stops, which PR #537 is
-changing, so it is left to that work.
+parser diagnostic (the review's `#warning later`, which bcc prints before
+the fatal error where Clang prints the fatal error alone). PR #537, merged
+into this branch, gave the reporter Clang's error limit and fatal handling,
+but it stops as diagnostics are queued, before it orders each run, and
+preprocessing diagnostics remain ordering barriers; the 80 pinned cases are
+the same on the merged tree. Stopping in source order across phases is a
+change to that ordering design, left to the reporter's own work. The
+matrix and the `main` differential pass `-ferror-limit=0`, since the Clang
+identity now stops after 19 errors as Clang does.
 
 ### F6. `-fuse-ld=` chooses the linker (fixed, 4de63d053)
 

@@ -234,7 +234,7 @@ def known(bcc, check):
             standard, command_line, layout, spec, wanted = case.split("|")
             if wanted == "SKIP":
                 continue
-            found = reported([bcc, "--clang-mode", "-nostdlibinc"],
+            found = reported([bcc, "--clang-mode", "-nostdlibinc", "-ferror-limit=0"],
                              [f"-std={standard}", *command_line.split()],
                              source(layout, pragmas_of(spec)), directory)
             if sorted(found) == sorted(wanted.split()):
