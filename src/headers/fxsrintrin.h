@@ -2,7 +2,9 @@
  * Written for bcc from Intel's definitions of the instructions (Intel SDM
  * Vol. 2A, "FXSAVE", "FXRSTOR"); part of bcc and under its licence. The
  * instructions as assembly, which bcc's interpreter does not run, on the
- * 512-byte area the pointer names, which must be 16-byte aligned. */
+ * 512-byte area the pointer names, which must be 16-byte aligned. A
+ * restore clobbers every register it replaces (<xsaveintrin.h>'s
+ * `__BCC_STATE_CLOBBERS`). */
 
 #if !defined(__IMMINTRIN_H) && !defined(__X86GPRINTRIN_H)
 #error "Never use <fxsrintrin.h> directly; include <immintrin.h> instead."
@@ -19,7 +21,7 @@ static __inline__ void __BCC_FXSR_ATTRS _fxsave(void *__p) {
 }
 
 static __inline__ void __BCC_FXSR_ATTRS _fxrstor(void *__p) {
-  __asm__ __volatile__("fxrstor (%0)" ::"r"(__p) : "memory");
+  __asm__ __volatile__("fxrstor (%0)" ::"r"(__p) : __BCC_STATE_CLOBBERS);
 }
 
 #ifdef __x86_64__
@@ -28,7 +30,7 @@ static __inline__ void __BCC_FXSR_ATTRS _fxsave64(void *__p) {
 }
 
 static __inline__ void __BCC_FXSR_ATTRS _fxrstor64(void *__p) {
-  __asm__ __volatile__("fxrstor64 (%0)" ::"r"(__p) : "memory");
+  __asm__ __volatile__("fxrstor64 (%0)" ::"r"(__p) : __BCC_STATE_CLOBBERS);
 }
 #endif
 

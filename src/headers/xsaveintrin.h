@@ -40,12 +40,26 @@ _xgetbv(unsigned int __A) {
                        "d"((unsigned int)((mask) >> 32))                       \
                        : "memory")
 
+/* A restore replaces the x87, MMX and SSE registers (and the upper halves
+   of the AVX ones, which a clobbered XMM register takes along), the status
+   flags and the x87 status word: the compiler keeps nothing there across
+   it, as it keeps nothing across Clang's restore builtins. */
+#define __BCC_STATE_CLOBBERS                                                   \
+  "memory", "cc", "fpsr", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", \
+      "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14",       \
+      "xmm15", "st", "st(1)", "st(2)", "st(3)", "st(4)", "st(5)", "st(6)",       \
+      "st(7)", "mm0", "mm1", "mm2", "mm3", "mm4", "mm5", "mm6", "mm7"
+#define __BCC_XRSTOR_ASM(instruction, area, mask)                              \
+  __asm__ __volatile__(instruction " (%0)" ::"r"(area), "a"((unsigned int)(mask)),     \
+                       "d"((unsigned int)((mask) >> 32))                       \
+                       : __BCC_STATE_CLOBBERS)
+
 static __inline__ void __BCC_XSAVE_ATTRS _xsave(void *__p, unsigned long long __m) {
   __BCC_XSAVE_ASM("xsave", __p, __m);
 }
 
 static __inline__ void __BCC_XSAVE_ATTRS _xrstor(void *__p, unsigned long long __m) {
-  __BCC_XSAVE_ASM("xrstor", __p, __m);
+  __BCC_XRSTOR_ASM("xrstor", __p, __m);
 }
 
 #ifdef __x86_64__
@@ -54,7 +68,7 @@ static __inline__ void __BCC_XSAVE_ATTRS _xsave64(void *__p, unsigned long long 
 }
 
 static __inline__ void __BCC_XSAVE_ATTRS _xrstor64(void *__p, unsigned long long __m) {
-  __BCC_XSAVE_ASM("xrstor64", __p, __m);
+  __BCC_XRSTOR_ASM("xrstor64", __p, __m);
 }
 #endif
 
