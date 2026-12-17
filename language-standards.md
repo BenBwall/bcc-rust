@@ -39,6 +39,19 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
   allocation aligned above 16 bytes and `-fcf-protection` beside the option (see
   [middle-end.md](middle-end.md), "Split stacks"); the interpreter takes the
   option on any target.
+- `-finstrument-functions` makes each function call `__cyg_profile_func_enter`
+  on entry and `__cyg_profile_func_exit` before each return (not while an
+  exception unwinds it, as in Clang), on both back ends and in the
+  interpreter; GNU `no_instrument_function` and `naked` functions, and inline
+  definitions that supply no external definition (C99 inline-only, GNU
+  `extern inline`), are left alone, as in GCC and Clang, as is, under GCC's
+  rules, a weak one that is GNU `extern inline` or `always_inline`, as GCC
+  leaves it (Clang instruments it), and an interrupt
+  handler and WebAssembly targets are refused by name (see
+  [middle-end.md](middle-end.md), "Function instrumentation"). GCC's
+  `-finstrument-functions-exclude-*` lists and `-finstrument-functions-once`
+  and Clang's `-finstrument-functions-after-inlining` and
+  `-finstrument-function-entry-bare` are refused by name.
 - Integer constants are limited to 64-bit magnitudes, except `wb` and `uwb`
   constants, which reach `BITINT_MAXWIDTH`; larger magnitudes are diagnosed.
   Preprocessing expressions use a 64-bit intmax/uintmax model.
@@ -148,10 +161,10 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
   Preprocessing diagnostics precede parser diagnostics by pipeline design.
 - GCC features GCC's own run tests still find missing or different under
   the GCC identity (the
-  [2026-12-16 survey](docs/research/gcc-torture-execute-linux-2026-12-16.md)
+  [2026-12-17 survey](docs/research/gcc-torture-execute-linux-2026-12-17.md)
   and the [`gcc.dg` failure record](docs/research/gcc-dg-failures-2026-12-12.md)
   have the tests and the rest of the triage):
-  - `-fsplit-stack`, an "unexpected argument". `-fexceptions` runs cleanups
+  - `-fexceptions` runs cleanups
     while an exception or forced unwind passes a call on the LLVM and
     native back ends and in the interpreter on Linux, but is refused where a
     function needs a landing pad on Windows (both back ends for
@@ -162,10 +175,6 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
     lowering"), and under GCC's identity for WebAssembly targets, which
     ignore it under Clang's. [The design](docs/design/c-exceptions.md) has
     what remains. bcc does not define `__GCC_HAVE_DWARF2_CFI_ASM`.
-  - A structure or union member declared with no type specifier (C89's
-    implicit `int`: `struct s { const a; };`, a member whose only specifier
-    is an attribute) is refused in every mode ("missing type specifier"),
-    which stops `gcc.dg/bitfld-9`.
   - GCC 15's `counted_by` (accepted and ignored by object-size queries) and
     `__builtin_counted_by_ref`, and `__builtin_has_attribute`, which is
     refused by name.
@@ -251,7 +260,28 @@ keep their `wchar_t` value. `-fshort-wchar` (2026-12-13) makes `wchar_t`
 `unsigned short` on every target through the same layout, with UTF-16 wide
 literals and wide constants of that range, and the `__WCHAR_*__` macros
 GCC 14 and Clang 23 give under the option (§7.17p2 leaves `wchar_t` to the
-implementation); `-fno-short-wchar` keeps the target's. `-ffloatn-types` adds GCC 7's `_FloatN` keywords,
+implementation); `-fno-short-wchar` keeps the target's. `-fshort-enums`
+(2026-12-17) gives every enumeration without a fixed underlying type the
+smallest integer type its range fits, as GNU `packed` does for one
+(`unsigned char`, `unsigned short`, `unsigned int` or the unsigned maximum
+type for a nonnegative range, the signed ones otherwise), on every target
+whose enumerations are not fixed at `int` (§6.7.2.2p4 leaves the type to
+the implementation); `-fno-short-enums` keeps `int`'s. GNU `mode` on an
+enumeration's definition (`enum __attribute__((mode(HI))) E {...}`, or after
+the closing brace) gives it that width over `packed`, `-fshort-enums` and an
+MSVC target's `int`, whose enumerators then keep their values: `QI` and
+`byte` 8 bits, `HI` 16, `SI` 32, `DI` 64, `TI` 128, and `word`, `pointer`
+and `unwind_word` the target's pointer width (64 bits on x86-64, 32 on
+wasm32, also for `mode` on other declarations), unsigned under GCC's rules
+unless a value is negative and signed under Clang's, as each compiler makes
+it. A mode its values do not fit, a mode that is no integer mode, and an
+argument that is not one mode name (`mode(QI, HI)`) are errors, and a mode
+on a declaration that does not define the enumeration changes nothing, as
+in both. A `mode(TI)` enumerator above the signed 128-bit range, which
+GCC's unsigned `TI` enumeration holds, is refused by name. On an
+enumeration with a C23 fixed underlying type GCC ignores the mode,
+whatever it names, with a warning, and Clang applies it; bcc warns and
+ignores it under GCC's rules and refuses it by name under Clang's. `-ffloatn-types` adds GCC 7's `_FloatN` keywords,
 constants, macros and builtins (see
 [Interchange floating types](#interchange-floating-types-2026-10-26)); it is
 on by default only under the `gcc` compiler identity, below, and off
@@ -2553,6 +2583,14 @@ semantic types and constant eligibility.
 `typeof(expression)` retains intrinsic typedef and record alignment while
 excluding alignment attached only to an object's, member's or parameter's
 storage; GNU `__alignof__(expression)` still observes that storage alignment.
+An expression of an array type of unknown size has its element type's
+alignment there: under GCC's rules a declared object or member (a flexible
+array member, `extern int a[];`), as GCC refuses another such expression
+(`__alignof__(*(int (*)[])p)`) as incomplete; under Clang's any. `_Alignof`
+and `__alignof__` of such a type name are errors under GCC's rules, as in
+GCC 14, and give the element type's alignment under Clang's, as Clang 23
+does in every mode (a C2y change); Clang's `-pedantic` note that
+`_Alignof` of it is a C2y extension before C2y is not given.
 Equal arithmetic operands retain their aligned typedef type, subject to the
 usual promotions. A later object redeclaration supplies its typedef-derived
 alignment, while explicit object alignment requests remain inherited.
@@ -3546,7 +3584,7 @@ Implemented meanings, with Clang's applicability diagnostics:
 | Implemented (call contracts) | `overloadable`, `pass_object_size`, `pass_dynamic_object_size`, `diagnose_if`, `enable_if`, `unavailable` on an overload; unsupported predicate shapes diagnose and unmodeled object-size origins remain unknown |
 | Implemented (use diagnostics) | `deprecated` (`-Wdeprecated-declarations`) and `unavailable` (an error) at each use of a function, object, parameter, typedef, tag, member or enumerator, in every spelling the mode knows; `nodiscard` and `warn_unused_result` (`-Wunused-result`, and Clang's `-Wunused-value` for a type) at a discarded call; see `semantic-analysis.md`, "Deprecated, unavailable and discarded declarations". GCC's `warn_unused_result` warning, which GCC's middle end gives when it compiles, is not modeled |
 | Implemented (object sizes) | `strict_flex_array (N)` on a member: its `-fstrict-flex-arrays` level for `__builtin_object_size` and `__builtin_dynamic_object_size` under GCC's rules (`middle-end.md`, "Subobjects under GCC's rules"); `alloc_size` on a function, a pointer or member that points to one, or a typedef of either: the size of the object a call returns, in every mode (`middle-end.md`, "Object sizes") |
-| Implemented (representation) | `aligned`, `packed`, scalar `mode`, `vector_size`, `transparent_union`; `gnu_inline`; `ms_struct` and `gcc_struct`, which give the record Microsoft's or System V's bit-field layout whatever the target's (`-mms-bitfields` and `-mno-ms-bitfields` give it to every record that names neither, as in GCC 14 and Clang 23), with each identity's rules where GCC and Clang differ (union bit-field alignment, zero-width fields in packed records, an attribute on an earlier declaration); under Clang's rules a `gcc_struct` record on an MSVC target is an error, as in Clang 23, but at its definition rather than where its layout is first needed |
+| Implemented (representation) | `aligned`, `packed`, scalar `mode` and `mode` on an enumeration definition, `vector_size`, `transparent_union`; `gnu_inline`; `ms_struct` and `gcc_struct`, which give the record Microsoft's or System V's bit-field layout whatever the target's (`-mms-bitfields` and `-mno-ms-bitfields` give it to every record that names neither, as in GCC 14 and Clang 23), with each identity's rules where GCC and Clang differ (union bit-field alignment, zero-width fields in packed records, an attribute on an earlier declaration); under Clang's rules a `gcc_struct` record on an MSVC target is an error, as in Clang 23, but at its definition rather than where its layout is first needed |
 | Calling conventions | `cdecl`, `regparm`: the x86-64 C convention. `stdcall`, `fastcall`, `thiscall`: accepted on Windows, warning elsewhere; `pascal`: warning everywhere (as Clang). `ms_abi` on Windows and `sysv_abi` on Linux are the default; the opposite one, `vectorcall` (and the `__vectorcall` keyword), `regcall`, `preserve_*`, `swift*`, `intel_ocl_bicc`, `no_callee_saved_registers` and the other non-x86 conventions are refused |
 | Implemented (x86 code features) | `target("...")` on functions: features (`avx2`, `no-avx`, ...), `arch=` and `tune=`, below |
 | Machine entries (Linux targets; refused by lowering on the others) | `interrupt` (handlers, below), `no_caller_saved_registers`, and under GCC's identity `naked` |

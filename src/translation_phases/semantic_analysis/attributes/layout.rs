@@ -422,12 +422,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             if tcc && (!self.tcc_mode(a, index) || !tcc_applies) {
                 continue;
             }
-            let mode = a.tokens.get(index + 2).map(|token| {
-                self.context
-                    .string_cache
-                    .at(token.contents)
-                    .trim_matches('_')
-            });
+            let mode = self.mode_name(a, index);
             let scalar = match self.types.nodes[ty.index] {
                 | TypeKind::Scalar(scalar) => Some(scalar),
                 | _ => None,
@@ -439,10 +434,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | Some("SI") => Some(32),
                 // TCC's word is `int` (`TOK_MODE_word` in `tccgen.c`).
                 | Some("word") if tcc => Some(32),
+                | Some("DI") => Some(64),
                 // `unwind_word`, the unwinder's word (`<unwind.h>`'s
                 // `_Unwind_Word`), is the target's word: GCC's
                 // `targetm.unwind_word_mode`, Clang's `getUnwindWordWidth`.
-                | Some("DI" | "word" | "pointer" | "unwind_word") => Some(64),
+                // Word, pointer and unwinder word are the pointer's width
+                // on every target bcc has: 64 bits on x86-64, 32 on wasm32.
+                | Some("word" | "pointer" | "unwind_word") => Some(self.pointer_bits()),
                 | Some("TI") => Some(128),
                 | _ => None,
             };
@@ -490,6 +488,107 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return self.types.unknown();
         }
         ty
+    }
+
+    /// The width in bits a GNU `mode` among an enumeration definition's
+    /// attributes gives the enumeration, with the attribute's place: `QI`
+    /// and `byte` 8, `HI` 16, `SI` 32, `DI` 64, `TI` 128, and `word`,
+    /// `pointer` and `unwind_word` the target's pointer width
+    /// ([`Self::pointer_bits`]), as GCC and Clang read it on the tag. Any
+    /// other mode is an error in both ("cannot use mode for enumerated
+    /// types"); the last valid one applies. TCC's own `__mode__` rules
+    /// leave a tag's mode alone ([`Self::mode_attribute`]).
+    /// GNU extension: GCC manual, "Common Type Attributes", `mode`.
+    pub(in crate::translation_phases::semantic_analysis) fn enum_mode(
+        &mut self,
+        mut chain: Option<&'tu SpecifierExtension<'tu>>,
+    ) -> Option<(u32, SourceVectors)> {
+        if self.context.configuration.compiler_identity() == CompilerIdentity::Tcc {
+            return None;
+        }
+        let mut result = None;
+        while let Some(item) = chain {
+            if let SpecifierExtensionKind::Attributes(a) = item.kind {
+                let mut modes = ArenaVec::new_in(self.scratch);
+                modes.extend(
+                    super::known_names(a, self.context)
+                        .filter(|&(_, name)| name == "mode")
+                        .map(|(index, _)| index),
+                );
+                for index in modes {
+                    let mode = self.mode_name(a, index);
+                    let bits = match mode {
+                        | Some("QI" | "byte") => 8,
+                        | Some("HI") => 16,
+                        | Some("SI") => 32,
+                        | Some("DI") => 64,
+                        | Some("word" | "pointer" | "unwind_word") => self.pointer_bits(),
+                        | Some("TI") => 128,
+                        | _ => {
+                            self.error(
+                                SemanticErrorKind::InvalidModeAttribute,
+                                a.source_vectors,
+                                None,
+                                None,
+                            );
+                            continue;
+                        },
+                    };
+                    result = Some((bits, a.source_vectors));
+                }
+            }
+            chain = item.next;
+        }
+        result
+    }
+
+    /// Warns, as GCC 14 does, of each GNU `mode` among the attributes of an
+    /// enumeration with a fixed underlying type, which GCC ignores whatever
+    /// its argument. GNU extension: GCC manual, "Common Type Attributes".
+    pub(in crate::translation_phases::semantic_analysis) fn ignored_enum_mode(
+        &mut self,
+        mut chain: Option<&'tu SpecifierExtension<'tu>>,
+    ) {
+        while let Some(item) = chain {
+            if let SpecifierExtensionKind::Attributes(a) = item.kind
+                && super::known_names(a, self.context).any(|(_, name)| name == "mode")
+            {
+                let name = self.context.string_cache.intern("mode");
+                self.error(
+                    SemanticErrorKind::IgnoredAttribute,
+                    a.source_vectors,
+                    Some(name),
+                    None,
+                );
+            }
+            chain = item.next;
+        }
+    }
+
+    /// The machine mode the GNU `mode` attribute whose name is token
+    /// `index` of `a` names, without the underscores around it: its one
+    /// argument, which must be a single token. `None` for any other
+    /// argument list (`mode(QI, HI)`, `mode(QI+42)`, `mode()`), which GCC
+    /// ("wrong number of arguments") and Clang reject, as callers then do.
+    /// GNU extension: GCC manual, "Common Variable Attributes", `mode`.
+    fn mode_name(&self, a: &AttributeSpecifier<'tu>, index: usize) -> Option<&str> {
+        let text = |offset: usize| {
+            a.tokens
+                .get(index + offset)
+                .map(|token| self.context.string_cache.at(token.contents))
+        };
+        if text(1) != Some("(") || text(3) != Some(")") {
+            return None;
+        }
+        text(2).map(|name| name.trim_matches('_'))
+    }
+
+    /// The width of GNU `mode`'s `word`, `pointer` and `unwind_word`: the
+    /// target's pointer width, as GCC's `word_mode`, `ptr_mode` and Clang's
+    /// `getUnwindWordWidth` are on bcc's targets (64 bits on x86-64, 32 on
+    /// wasm32). GNU extension: GCC internals, "Machine Modes".
+    fn pointer_bits(&self) -> u32 {
+        u32::try_from(self.types.target.pointer.size * 8).unwrap_or(64)
     }
 
     /// Whether TCC applies the mode attribute whose name is token `index`

@@ -7,6 +7,10 @@ use crate::half_precision::HalfFormat;
 /// is shared by the Linux targets. C99: representations §6.2.5, pp. 33-37; PDF
 /// pp. 45-49.
 #[derive(Debug, Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each is an independent layout choice of the target or the command line."
+)]
 pub(crate) struct TargetLayout {
     pub(crate) fixed_enum_type:    Option<Scalar>,
     pub(crate) va_list_is_pointer: bool,
@@ -29,6 +33,10 @@ pub(crate) struct TargetLayout {
     /// What lowering records about a structure or union for the calling
     /// convention.
     pub(crate) record_passing:     RecordPassing,
+    /// `-fshort-enums`: every enumeration without a fixed underlying type
+    /// takes the smallest integer type its range fits, as GNU `packed`
+    /// makes one enumeration do.
+    pub(crate) short_enums:        bool,
 }
 
 impl TargetLayout {
@@ -198,6 +206,7 @@ impl TargetLayout {
         wchar_t:            Scalar::Int,
         long_double_format: LongDoubleFormat::Layout,
         record_passing:     RecordPassing::Classified,
+        short_enums:        false,
     };
 }
 

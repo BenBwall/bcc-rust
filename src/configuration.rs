@@ -190,6 +190,9 @@ pub(crate) struct CompilerConfiguration {
     char_signed: Option<bool>,
     /// `-fshort-wchar`: `wchar_t` is `unsigned short` whatever the target's.
     short_wchar: bool,
+    /// `-fshort-enums`: enumerations take the smallest type their range
+    /// fits.
+    short_enums: bool,
     /// `-ffloatn-types` or `-fno-floatn-types`, over the identity's default.
     interchange_float_types: Option<bool>,
     /// `-ftrigraphs` or `-fno-trigraphs`, over the mode's default.

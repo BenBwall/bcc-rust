@@ -463,6 +463,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                     | None => None,
                 };
                 _ = self.cleanup_jump(statement)?;
+                self.instrument_exit();
                 self.draft
                     .terminate_and_continue_dead(Terminator::Return(value));
             },
@@ -963,6 +964,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                     .ok_or_else(|| LoweringError::missing("a result has no object", source))?;
                 if from == to {
                     _ = self.cleanup_jump(statement)?;
+                    self.instrument_exit();
                     self.draft
                         .terminate_and_continue_dead(Terminator::Return(None));
                     return Ok(());
@@ -992,6 +994,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             },
         };
         _ = self.cleanup_jump(statement)?;
+        self.instrument_exit();
         self.draft
             .terminate_and_continue_dead(Terminator::Return(value));
         Ok(())
@@ -1391,6 +1394,7 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
             terminate: None,
             indirect: None,
             musttail: None,
+            instrumentation: None,
             returned_call: None,
             pack: None,
             chain_in: None,
@@ -1413,6 +1417,7 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
         if copy_is_none {
             lowerer.flush_denormals_in_main(func, source)?;
         }
+        lowerer.instrument_entry(func, !copy_is_none, source)?;
         if let Some(index) = signature.chain_param() {
             lowerer.chain_in = lowerer
                 .draft
@@ -1698,6 +1703,7 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
         {
             self.draft.location = self.debug_location(&brace);
         }
+        self.instrument_exit();
         self.draft
             .terminate_and_continue_dead(Terminator::Return(value));
         self.dispatch_receiver();

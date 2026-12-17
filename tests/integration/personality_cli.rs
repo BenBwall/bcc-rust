@@ -11499,8 +11499,8 @@ void f(double d)
         for (mode, option, message) in [
             (
                 "--gcc-mode",
-                "-fshort-enums",
-                "gcc: error: '-fshort-enums' is not supported",
+                "-fno-inline-atomics",
+                "gcc: error: '-fno-inline-atomics' is not supported",
             ),
             (
                 "--gcc-mode",
@@ -11514,8 +11514,8 @@ void f(double d)
             ),
             (
                 "--clang-mode",
-                "-fshort-enums",
-                "clang: error: '-fshort-enums' is not supported",
+                "-fpack-struct=3",
+                "clang: error: '-fpack-struct=3' is not supported",
             ),
             // An option TCC implements and bcc does not.
             (
@@ -11527,6 +11527,18 @@ void f(double d)
             let output = directory.bcc(mode, &["-c", option, "x.c"]);
             assert_eq!(output.status.code(), Some(1), "{mode} {option}");
             assert!(stderr(&output).contains(message), "{}", stderr(&output));
+        }
+        // bcc implements these, so both personalities pass them on.
+        for mode in ["--gcc-mode", "--clang-mode"] {
+            for option in ["-fshort-enums", "-finstrument-functions"] {
+                let output = directory.bcc(mode, &["-c", option, "x.c"]);
+                assert_eq!(
+                    output.status.code(),
+                    Some(0),
+                    "{mode} {option}: {}",
+                    stderr(&output)
+                );
+            }
         }
         // Hardening warns where bcc does not apply it; a distribution's
         // flags otherwise pass. Linux has these checks, and bcc doesn't give

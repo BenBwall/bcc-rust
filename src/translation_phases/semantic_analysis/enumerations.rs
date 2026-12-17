@@ -31,6 +31,7 @@ use super::{
     SourceVectors,
     Work,
     declarations::compatible_enum_type,
+    facts::UnsupportedAttribute,
     types::{
         Tag,
         TagKind,
@@ -127,6 +128,19 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.types.tags[tag].alignment.set(attributes.alignment);
             }
             self.enum_storage_order(s.attributes);
+            let clang = self.context.configuration.compiler_identity().rules() == RuleSet::Clang;
+            if fixed_type && !clang {
+                // GCC 14 ignores a mode beside a fixed underlying type, as
+                // it ignores `packed`, whatever the mode, with a warning.
+                self.ignored_enum_mode(s.attributes);
+            } else if let Some(mode) = self.enum_mode(s.attributes) {
+                if fixed_type {
+                    // Clang gives the fixed type the mode's width.
+                    self.refuse(UnsupportedAttribute::FixedEnumMode, mode.1);
+                } else {
+                    _ = self.enum_modes.insert(tag, mode);
+                }
+            }
         }
         if fixed_type
             && previous.kind == TagKind::Enum
@@ -541,9 +555,27 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         invalid_implicit: bool,
     ) -> (TypeId, Option<Integer>, Option<Integer>) {
         // The enum ABI still selects a standard integer type, at most
-        // 64 bits. Do not truncate a full-width unsigned value here.
+        // 64 bits, or a GNU `mode(TI)` one of 128. Do not truncate a
+        // full-width unsigned value here.
         // C99: implementation-defined §6.7.2.2p4, p. 105; PDF p. 117.
-        if self.types.target.fixed_enum_type.is_none()
+        let fixed_by_target = self.target_fixes_enum(tag);
+        let wide_mode = self
+            .enum_modes
+            .get(&tag)
+            .is_some_and(|&(bits, _)| bits == 128);
+        if wide_mode && value.is_some_and(|v| v.to_i128().is_none()) {
+            // GCC's unsigned 128-bit mode holds it; enumeration ranges here
+            // are signed 128-bit, so the value is refused by name.
+            self.error(
+                SemanticErrorKind::EnumeratorBeyondInt128,
+                item.source_vectors,
+                Some(item.name.name),
+                None,
+            );
+            self.types.tags[tag].tainted.set(true);
+            value = None;
+        } else if !fixed_by_target
+            && !wide_mode
             && value.is_some_and(|v| {
                 v.to_i128()
                     .is_none_or(|n| n < i128::from(i64::MIN) || n > i128::from(u64::MAX))
@@ -559,6 +591,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             value = None;
         }
         if let Some(v) = value
+            && !wide_mode
             && v.bits == 128
             && v.to_i128().is_some_and(|n| i32::try_from(n).is_err())
         {
@@ -609,8 +642,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 .copied()
                 .unwrap_or((v.value, v.value));
             let (low, high) = (low.min(v.value), high.max(v.value));
-            if low < 0 && high > i128::from(i64::MAX) && self.types.target.fixed_enum_type.is_none()
-            {
+            if low < 0 && high > i128::from(i64::MAX) && !fixed_by_target && !wide_mode {
                 self.error(
                     SemanticErrorKind::EnumeratorRange,
                     item.name.source_vectors,
@@ -628,7 +660,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let opaque = self.types.tags[tag].tainted.get();
         let (ty, retained) = match value {
             | _ if opaque => (self.types.unknown(), None),
-            | Some(v) if self.types.target.fixed_enum_type.is_some() =>
+            | Some(v) if fixed_by_target =>
                 (self.types.scalar(Scalar::Int), Some(v.cast(32, true))),
             | Some(v) if wide => {
                 let ty = self.wide_enumerator_type(tag, item, v);
@@ -643,11 +675,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 value.map(|v| Integer::int(v.value)),
             ),
         };
-        let next = if self.types.target.fixed_enum_type.is_some() {
-            retained
-        } else {
-            value
-        };
+        let next = if fixed_by_target { retained } else { value };
         (ty, retained, next)
     }
 
@@ -684,6 +712,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     Scalar::UnsignedInt,
                     Scalar::UnsignedLong,
                     Scalar::UnsignedLongLong,
+                    Scalar::UnsignedInt128,
                 ]
             };
             let scalar = candidates
@@ -782,6 +811,59 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
     }
 
+    /// Whether the target fixes the enumeration `tag` at `int` (the MSVC
+    /// targets), so its enumerators are `int` values: not when the
+    /// definition's GNU `mode` gives it another width, as Clang lets it.
+    fn target_fixes_enum(&self, tag: usize) -> bool {
+        self.types.target.fixed_enum_type.is_some() && !self.enum_modes.contains_key(&tag)
+    }
+
+    /// The compatible integer type of an enumeration whose definition has a
+    /// GNU `mode` of `bits` bits, over `packed`, `-fshort-enums` and a target
+    /// whose enumerations are `int`: under GCC's rules unsigned unless a
+    /// value is negative, under Clang's signed, as each compiler takes the
+    /// signedness from the range or from `int`. A value the type does not
+    /// hold is an error, GCC's "specified mode too small for enumerated
+    /// values" (Clang's "enumerator value is not representable").
+    /// C99: implementation-defined, §6.7.2.2 paragraph 4, p. 105; PDF p. 117.
+    /// GNU extension: GCC manual, "Common Type Attributes", `mode`.
+    fn mode_enum_type(
+        &mut self,
+        bits: u32,
+        (low, high): (i128, i128),
+        source: SourceVectors,
+    ) -> Scalar {
+        let signed =
+            low < 0 || self.context.configuration.compiler_identity().rules() == RuleSet::Clang;
+        let scalar = match (bits, signed) {
+            | (8, true) => Scalar::SignedChar,
+            | (8, false) => Scalar::UnsignedChar,
+            | (16, true) => Scalar::Short,
+            | (16, false) => Scalar::UnsignedShort,
+            | (32, true) => Scalar::Int,
+            | (32, false) => Scalar::UnsignedInt,
+            | (64, true) => self.types.target.intmax_t,
+            | (64, false) => self.types.target.uintmax_t,
+            | (_, true) => Scalar::Int128,
+            | (_, false) => Scalar::UnsignedInt128,
+        };
+        let (minimum, maximum) = if bits >= 128 {
+            if signed {
+                (i128::MIN, i128::MAX)
+            } else {
+                (0, i128::MAX)
+            }
+        } else if signed {
+            (-(1_i128 << (bits - 1)), (1_i128 << (bits - 1)) - 1)
+        } else {
+            (0, (1_i128 << bits) - 1)
+        };
+        if low < minimum || high > maximum {
+            self.error(SemanticErrorKind::EnumModeTooSmall, source, None, None);
+        }
+        scalar
+    }
+
     /// Ends the definition of `tag`: retains its members, gives one without
     /// a fixed underlying type its compatible integer type and, when a value
     /// is outside `int`, gives its enumerators its type; then compares a C23
@@ -802,8 +884,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         tag.enumerators.set(Some(retained.leak()));
         tag.complete.set(true);
+        let fixed_by_target = self.target_fixes_enum(id);
+        let mode = self.enum_modes.remove(&id);
         if !tag.tainted.get() && tag.underlying.get().is_none() {
-            let compatible = compatible_enum_type(range, &self.types.target, tag.packed.get());
+            let compatible = match mode {
+                | Some((bits, source)) => self.mode_enum_type(bits, range, source),
+                | None => compatible_enum_type(range, &self.types.target, tag.packed.get()),
+            };
             tag.compatible.set(compatible);
             tag.layout
                 .set(self.types.target.scalar(compatible).map(|layout| Layout {
@@ -811,7 +898,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     ..layout
                 }));
             let wide = range.0 < i128::from(i32::MIN) || range.1 > i128::from(i32::MAX);
-            if wide && self.types.target.fixed_enum_type.is_none() {
+            if wide && !fixed_by_target {
                 self.give_enumerators_their_type(id, tag, members.as_deref().unwrap_or(&[]));
             }
         }

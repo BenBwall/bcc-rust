@@ -1345,3 +1345,305 @@ inline-only bodies (4 of the 22 folds), and one test each for
 attributes), `mode (BC)`, `no_callee_saved_registers` and
 `__builtin_counted_by_ref`. The `-fexceptions` and `-frounding-math` rows
 of 2026-12-14 are empty.
+
+## Rerun on `main` at `e9c75d604` (2026-12-17), and two options
+
+Run as the 2026-12-16 rerun, with the tracked runner, GCC identity, three
+workers and a 60-second deadline, on the dev-profile binary of `main` after
+#532, #533, #534 and #535 (`build/scratch.survey1217/runs.sh`, which also
+reran the torture, `dfp` and WebAssembly surveys:
+[2026-12-17 torture record](gcc-torture-execute-linux-2026-12-17.md)), and
+once more with `--implemented-options`, the option list #532 added
+(`scripts/gcc_survey_options.list`), from an export of `main`'s own
+`scripts/`. The branch `agent/survey-1217` then implements
+`-finstrument-functions` and `-fshort-enums`, and its binary was run the
+same three ways under the branch's runners:
+
+| Binary | Runner flags | A0 pass | B0 pass | A1 pass | B1 pass | Pass in every arm run |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `main` at `13469eb03` (2026-12-16) | none | 1,987 | 1,989 | | | 1,987 |
+| `main` at `e9c75d604` | none | 1,987 | 1,989 | | | 1,987 |
+| `agent/survey-1217` | none | 1,987 | 1,989 | | | 1,987 |
+| `main` at `13469eb03` (2026-12-16) | all three | 2,009 | 2,011 | 2,011 | 2,013 | 2,006 |
+| `main` at `e9c75d604` | all three | 2,009 | 2,011 | 2,016 | 2,018 | 2,006 |
+| `agent/survey-1217` | all three | 2,009 | 2,011 | 2,016 | 2,018 | 2,006 |
+| `main` at `e9c75d604` | all three, `--implemented-options` | 2,017 | 2,023 | 2,024 | 2,030 | 2,014 |
+| `agent/survey-1217` | all three, `--implemented-options` | 2,018 | 2,024 | 2,025 | 2,031 | 2,015 |
+
+**No test passes in fewer arms than on 2026-12-16** under the same runner
+flags, and every arm failing in both runs fails with the same message, but
+for #532's `bitfld-9` (258 and 414 such arms). The changes:
+
+| PR | Tests | Change |
+| --- | --- | --- |
+| #532 | `20031102-1`, `loop-2`, `pr27959`, `pr27959-2`, `pr48837` | link error → pass in A1 and B1 (all three flags): calls of C99 inline-only functions take the inline body where bcc's optimizer runs; A0 and B0 still fail to link, as GCC's and Clang's `-O0` code does |
+| #532 | `bitfld-9` | front-end error ("missing type specifier") → wrong result, both countings: the member's implicit `int` is accepted, and the test needs `-funsigned-bitfields -fsigned-char`, which only `--implemented-options` passes |
+
+With `--implemented-options` on `main` (no 2026-12-16 run to compare), the
+list passes `-fstrict-flex-arrays` and `-funsigned-bitfields -fsigned-char`
+(#532: `pr101836`, `_1`, `_2`, `_3` and `bitfld-9` pass in every arm) and
+`-fsplit-stack` (#533: `split-1`, `-2`, `-5`, `pr85388-1`, `-2` pass in every
+arm; `split-3` and `pr85388-3` pass in B0 and B1; `split-6` and `pr85388-5`,
+which passed only because the option was dropped, are refused by name in
+A0 and A1 with `split-3` and `pr85388-3`: LLVM 23 gives a variadic function
+no stack-limit check). These are #533's own after-counts.
+
+The runs of 2026-12-17 first read the option list from the branch's
+worktree, which already named the two new options, so `main`'s binary was
+handed `-finstrument-functions` for `20001117-1` and refused it; that run
+was discarded and repeated from `main`'s `scripts/`, which the table uses.
+
+### `-finstrument-functions` and `-fshort-enums`
+
+Both were refused as unknown arguments; the GCC identity's personality
+refused `-fshort-enums` as an option that changes the program.
+
+- `-finstrument-functions` makes lowering call
+  `__cyg_profile_func_enter (this_fn, call_site)` at each function's entry and
+  `__cyg_profile_func_exit` before each return, after the return's cleanups
+  and before a `musttail` call, so the LLVM and native back ends and the
+  interpreter run the same calls ([middle-end.md](../../middle-end.md),
+  "Function instrumentation"). `no_instrument_function` and naked functions
+  are left alone; interrupt handlers and WebAssembly targets, which have no
+  return address to report, are refused by name. `20001117-1` passed before
+  only because the runner dropped the option; it passes with it now, and
+  the torture `eeprof-1`, which checks the calls' order and addresses,
+  passes in all six arms under both identities.
+- `-fshort-enums` gives every enumeration without a fixed underlying type
+  the smallest integer type its range fits, as GNU `packed` gives one
+  (`language-standards.md`); `torture/pr71598-2`, which stores through
+  `unsigned short *` and `unsigned char *` into such enumerations, passes in
+  every arm.
+
+The branch's binary gives `main`'s class in every arm and `main`'s
+message in every failing arm without the runner's flags and with all three
+(258 and 414 arms). With `--implemented-options` the one change is
+`torture/pr71598-2`, front-end error → pass in every arm; `20001117-1` gets
+its option and passes in every arm, as it did without it; the other 370
+failing arms keep their messages.
+
+### Remaining failures (all flags, `--implemented-options`)
+
+(The review round below corrects five of these causes and places every
+test by its first failing construct; its table replaces this one.)
+
+102 tests fail in at least one of the four arms on the branch (103 on
+`main`; 111 on 2026-12-16 without the option list). By cause, ranked:
+
+| Class | Tests | Cause | Tests by name |
+| --- | ---: | --- | --- |
+| O | 26 | object sizes: GCC answers bcc does not copy, `counted_by` (GCC 15), parameter sizes from `access` and array bounds, a loop's trip count, a pointer comparison GCC folds | `builtin-dynamic-object-size-0`, `-1`, `-2`, `-3`, `-4`, `-5`, `-6`, `-8`, `-13`, `-15`, `-16`, `-20`, `-pr120780`, `builtin-object-size-1`, `-2`, `-3`, `-4`, `-6`, `-8`, `-13`, `-15`, `-16`, `flex-array-counted-by-2`, `-3`, `-4`, `-5` |
+| O | 22 | a GCC fold or optimization the test asserts; the first five fail only to link in A0 and B0 since #532 | `20031102-1`, `loop-2`, `pr27959`, `pr27959-2`, `pr48837`, `addr_equal-1`, `builtin-bswap-12`, `builtins-32`, `fold-cstring`, `fold-cvect`, `fwrapv-2`, `noreturn-8`, `pr19633-1`, `pr61441`, `pr88598-3`, `signbit-6`, `strlenopt-81`, `torture/builtin-math-7`, `torture/pr27302`, `torture/pr27302-2`, `va-arg-pack-len-1`, `vrp-overflow-1` |
+| O | 12 | `_Float128x`, which GCC 14 lacks on x86-64 too | `torture/float128x-*` (10), `torture/fp-int-convert-float128x`, `-timode` |
+| O | 10 | GCC's GIMPLE front end | `gimplefe-14`, `pr109732`, `pr119071`, `pr80170`, `pr93820-2`, `pr98211`, `torture/20191011-1`, `torture/pr117363-1`, `torture/pr89595`, `torture/pr93586` |
+| R | 5 | GCC 14 or 15 features bcc refuses | `torture/bfloat16-complex` (`mode (BC)`), `torture/no-callee-saved-run-1a` (`no_callee_saved_registers`), `c23-attr-reproducible-5`, `c23-attr-unsequenced-5` (`__builtin_has_attribute` on GCC 15 attributes), `builtin-counted-by-ref-1` |
+| R | 4 | `-fsplit-stack` in a variadic function on the LLVM arms (A0, A1; B0 and B1 pass) | `split-3`, `split-6`, `pr85388-3`, `pr85388-5` |
+| O | 5 | one option each: `-fno-inline-atomics`, `-fprofile-arcs`, `-Ofast` (and GCC's `sin (atan (x))` fold), `--specs`, `-fexec-charset=ISO-8859-2` | `atomic-noinline`, `gcov-info-to-gcda`, `sinatan-1`, `spec-options`, `utf8-1` |
+| O | 1 | LLVM 23's `-O0` `bf16` legalization (A0 only) | `torture/bfloat16-builtin-issignaling-1` |
+| runner | 4 | `ilp32` (`attr-ms_struct-1`, `-2`), GCC's default `-ansi` (`pragma-align`'s implicit `int main`), a dropped `-Wno-incompatible-pointer-types` (`strlenopt-64` passes in all four arms with it) | `attr-ms_struct-1`, `-2`, `pragma-align`, `strlenopt-64` |
+| O | 4 | type-based alias analysis | `alias-14`, `gnu23-tag-alias-2`, `-5`, `-7` |
+| O | 2 | `-flto` | `gnu23-tag-alias-3`, `pr114713` |
+| O | 3 | one each: `-fplan9-extensions`, GCC 15's `nullptr` default, `[*]` in a member of a structure declared in a prototype (bcc and Clang 23 reject it, GCC takes it) | `anon-struct-12`, `torture/pr119973`, `vla-stexp-2` |
+| runner | 2 | an effective target or `dg-shouldfail` the runner does not evaluate | `atomic-store-6` (LLVM arms), `field-merge-6` (A1, B1) |
+| R | 1 | the builtin works; the test reads the chain through an uninitialized register variable (Clang 23 fails it too) | `cwsc1` |
+| G | 1 | fails with GCC 13.3 too | `pr119151` |
+| | 102 | | |
+
+`strlenopt-64` moves from "`ilp32` or GCC's default flags" to the runner:
+it fails only because the runner passes no `-W` option, and with its
+`-Wno-incompatible-pointer-types` it passes in A0, B0, A1 and B1.
+
+One of these is wrong code in a configuration bcc supports:
+`torture/bfloat16-builtin-issignaling-1` on the LLVM back end without
+optimization (below, "Second review round"). None of the clusters of three or more
+is bcc's to take on: they assert GCC's optimizer (object sizes, folds,
+alias analysis), lie outside the GCC 14 identity (`_Float128x`, the
+GIMPLE front end), or are LLVM's limit (`-fsplit-stack` in variadic
+functions, refused by name). The single options left are each a subsystem
+for one test: `-fno-inline-atomics` (every atomic operation as a libatomic
+call), `-fexec-charset` (a conversion table per character set),
+`-fplan9-extensions`, `-fprofile-arcs` and `--specs`.
+
+### Review round (2026-12-17)
+
+The branch's review found that the table above filed three tests under the
+wrong cause and one under the wrong cluster, so every remaining failure was
+placed again by its first failing construct
+(`build/scratch.survey1217/tools/first_failure.py`): for an error or a
+refusal, the first error of its first failing arm, rebuilt with the
+runner's recorded command; for a link error, the undefined symbols; for a
+wrong result, the check that failed, from a copy whose `abort ()` and
+`__builtin_abort ()` calls report their line, or from the `Failure at
+line` output of the object-size tests' own `FAIL ()` (run unbuffered).
+The object-size lines bcc fails were then compared with GCC 13.3's and
+Clang 23's own failing lines at `-O0` and `-O2`
+(`build/scratch.survey1217/objsize/cmp.out`).
+
+What changed:
+
+- `flex-array-counted-by-2` (object sizes) stopped at `__alignof__` of a
+  flexible array member (line 86), a front-end defect: GCC and Clang give
+  the element type's alignment. Fixed; the test passes in every arm.
+- `pr114713` (`-flto`) passes in every arm under `-std=gnu23`, GCC 15's
+  default dialect, in which its second definition of a tag is allowed; it
+  joins `torture/pr119973` under GCC 15's default.
+- `gnu23-tag-alias-3` (`-flto`) is type-based alias analysis: GCC 13.3 and
+  Clang 23 pass it at `-O2` without LTO and abort at `-O0`, as bcc does.
+- `field-merge-6` (runner) is not a `dg-shouldfail` the runner ignores: it
+  applies it, and the test needs a null dereference to crash that bcc's
+  optimized arms, like GCC 13.3's `-O2` code, need not keep.
+- `atomic-store-6` (runner) needs `-latomic` on the LLVM arms, which the
+  runner does not pass; `signbit-6` (folds) relies on negating `INT32_MIN`,
+  as its comment says.
+- `pr61441` (folds) passes with GCC even at `-O0`, a front-end fold of
+  `(float) fabs ((double) f)`; `builtins-32` (folds) passes with GCC at `-O1`
+  and `-O2`, where it expands `signbit`, and fails to link at `-O0`, as GCC
+  14.2's `-O0` code keeps the three calls; Clang 23 fails both at every
+  level. (The second review corrected `builtins-32`.)
+
+Every object-size line bcc fails is also failed by Clang 23 at the same
+level, or is an answer only GCC's `-O2` or bcc's own optimized arm gives
+(`builtin-object-size-15` line 25 needs a pointer comparison folded, which
+bcc's optimizer does not do and Clang's does); no object-size failure is a
+defect of bcc's queries as Clang answers them.
+
+The branch's final binary (`1806f18a4`) under the branch's runners:
+
+| Runner flags | A0 pass | B0 pass | A1 pass | B1 pass | Pass in every arm run |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| none | 1,988 (1,987) | 1,990 (1,989) | | | 1,988 (1,987) |
+| all three | 2,010 (2,009) | 2,012 (2,011) | 2,017 (2,016) | 2,019 (2,018) | 2,007 (2,006) |
+| all three, `--implemented-options` | 2,019 (2,017) | 2,025 (2,023) | 2,026 (2,024) | 2,032 (2,030) | 2,016 (2,014) |
+
+(`main` at `e9c75d604` in parentheses.) The changes are
+`flex-array-counted-by-2` (front-end error → pass in every arm, all three
+countings) and, under `--implemented-options`, `torture/pr71598-2`
+(`-fshort-enums`); every other failing arm keeps its message (256, 410 and
+366 arms).
+
+The 101 tests that still fail in at least one arm, by their first failing
+construct:
+
+| Test | A0/B0/A1/B1 | First failing construct (first failing arm) | Cause |
+| --- | --- | --- | --- |
+| `pr119151` | W/W/W/W | abort at line 114: __builtin_abort (); | fails with GCC 13.3 |
+| `atomic-store-6` | L/P/L/P | undefined: __atomic_store_16 | runner flags |
+| `attr-ms_struct-1` | W/W/W/W | abort at line 141: abort (); | runner flags |
+| `attr-ms_struct-2` | W/W/W/W | abort at line 33: abort (); | runner flags |
+| `pragma-align` | F/F/F/F | error: return type defaults to int: main [-Wimplicit-int] --> pragma-align.c:40:1 | runner flags |
+| `strlenopt-64` | F/F/F/F | error: incompatible pointer types in conversion [-Wincompatible-pointer-types] --> strlenopt-64.c:27:11 | runner flags |
+| `builtin-dynamic-object-size-0` | W/W/W/W | 17 FAIL lines, first 725: if (test_alloc_nested_structs (42) != 42 - sizeof (int)) FAIL ();; 732: != __builtin_strlen (argv[0]) + 1) FAIL ();; 735: != | object sizes |
+| `builtin-dynamic-object-size-1` | W/W/W/W | 2 FAIL lines, first 550: if (__builtin_object_size (p, 0) != 0) FAIL ();; 667: if (__builtin_object_size (res, 0) != 64) FAIL (); | object sizes |
+| `builtin-dynamic-object-size-13` | W/W/W/W | 48 FAIL lines, first 86: TF (a1->a2, s);; 88: TF (a2->a2, s);; 114: TF (b1->b2.a2, s); | object sizes |
+| `builtin-dynamic-object-size-15` | W/W/P/P | 1 FAIL lines, first 12: if (__builtin_object_size (a.buf1 + (0 + 4), 1) != 5) FAIL (); | object sizes |
+| `builtin-dynamic-object-size-16` | P/P/W/W | line 119, then 123 (A1): `__builtin_object_size` of a pointer into a multidimensional array under type 3, GCC's answer (Clang 23 at `-O2` fails both) | object sizes |
+| `builtin-dynamic-object-size-2` | W/W/W/W | 9 FAIL lines, first 143: if (__builtin_object_size (extb + 10, 1) != sizeof (extb) - 10) FAIL ();; 162: if (__builtin_object_size (var + 10, 1) != x)  | object sizes |
+| `builtin-dynamic-object-size-20` | W/W/W/W | abort at line 39: __builtin_abort(); | object sizes |
+| `builtin-dynamic-object-size-3` | W/W/W/W | 1 FAIL lines, first 263: if (__builtin_object_size (r, 2) != 0) FAIL (); | object sizes |
+| `builtin-dynamic-object-size-4` | W/W/W/W | 5 FAIL lines, first 130: if (__builtin_object_size (extb + 10, 3) != sizeof (extb) - 10) FAIL ();; 149: if (__builtin_object_size (var + 10, 3) != x)  | object sizes |
+| `builtin-dynamic-object-size-5` | W/W/W/W | line 25 of `builtin-object-size-5.c`: the size after a loop of `x` steps, which GCC computes from the trip count (Clang fails it too) | object sizes |
+| `builtin-dynamic-object-size-6` | W/W/W/W | 2 FAIL lines, first 211: if (__builtin_object_size (&p->c, 3) != s - __builtin_offsetof (struct A, c)) FAIL ();; 226: if (__builtin_object_size (c, 3) | object sizes |
+| `builtin-dynamic-object-size-8` | W/W/W/W | 48 FAIL lines, first 78: TF (a1->a2, s);; 81: TF (a2->a2, s);; 91: TF (b1->b2.a2, s); | object sizes |
+| `builtin-dynamic-object-size-pr120780` | W/W/W/W | 12 FAIL lines, first 34: if (__builtin_dynamic_object_size (&sdata->mesh, 1) != expected) FAIL ();; 77: if (__builtin_dynamic_object_size (&sdata->u.d | object sizes |
+| `builtin-object-size-1` | W/W/W/W | 2 FAIL lines, first 550: if (__builtin_object_size (p, 0) != 0) FAIL ();; 667: if (__builtin_object_size (res, 0) != 64) FAIL (); | object sizes |
+| `builtin-object-size-13` | W/W/W/W | 48 FAIL lines, first 86: TF (a1->a2, s);; 88: TF (a2->a2, s);; 114: TF (b1->b2.a2, s); | object sizes |
+| `builtin-object-size-15` | W/W/W/W | 2 FAIL lines, first 12: if (__builtin_object_size (a.buf1 + (0 + 4), 1) != 5) FAIL ();; 25: if (__builtin_object_size (t, 1) != 6) FAIL (); | object sizes |
+| `builtin-object-size-16` | P/P/W/W | abort at line 204: __builtin_abort (); | object sizes |
+| `builtin-object-size-2` | W/W/W/W | 6 FAIL lines, first 143: if (__builtin_object_size (extb + 10, 1) != sizeof (extb) - 10) FAIL ();; 218: if (__builtin_object_size ("abcd\0efg" + 5, 1) | object sizes |
+| `builtin-object-size-3` | W/W/W/W | 1 FAIL lines, first 622: if (__builtin_object_size (p - 3, 2) != 3) FAIL (); | object sizes |
+| `builtin-object-size-4` | W/W/P/P | 2 FAIL lines, first 130: if (__builtin_object_size (extb + 10, 3) != sizeof (extb) - 10) FAIL ();; 205: if (__builtin_object_size ("abcd\0efg" + 5, 3) | object sizes |
+| `builtin-object-size-6` | W/W/W/W | 2 FAIL lines, first 211: if (__builtin_object_size (&p->c, 3) != s - __builtin_offsetof (struct A, c)) FAIL ();; 226: if (__builtin_object_size (c, 3) | object sizes |
+| `builtin-object-size-8` | W/W/W/W | 48 FAIL lines, first 78: TF (a1->a2, s);; 81: TF (a2->a2, s);; 91: TF (b1->b2.a2, s); | object sizes |
+| `flex-array-counted-by-3` | W/W/W/W | 2 FAIL lines, first 52: EXPECT(__builtin_dynamic_object_size(array_annotated->c, 1),; 54: EXPECT(__builtin_dynamic_object_size(array_nested_annotated- | object sizes |
+| `flex-array-counted-by-4` | W/W/W/W | 16 FAIL lines, first 74: EXPECT(__builtin_dynamic_object_size(p->array, 0),; 77: EXPECT(__builtin_dynamic_object_size(p->array, 1),; 80: EXPECT(__buil | object sizes |
+| `flex-array-counted-by-5` | W/W/W/W | 2 FAIL lines, first 39: EXPECT(__builtin_dynamic_object_size(array_annotated->c, 1), 0);; 40: EXPECT(__builtin_dynamic_object_size(array_nested_annota | object sizes |
+| `20031102-1` | L/L/P/P | undefined: InlineFunc | GCC fold |
+| `addr_equal-1` | L/L/L/L | undefined: inline_fn0 inline_fn1 undef_fn0 undef_var0 | GCC fold |
+| `builtin-bswap-12` | L/L/L/L | undefined: link_error | GCC fold |
+| `builtins-32` | L/L/L/L | undefined: signbit signbitf signbitl | GCC fold |
+| `fold-cstring` | L/L/L/L | undefined: blah | GCC fold |
+| `fold-cvect` | L/L/L/L | undefined: blah | GCC fold |
+| `fwrapv-2` | W/W/P/P | abort at line 26: abort (); | GCC fold |
+| `loop-2` | L/L/P/P | undefined: tag | GCC fold |
+| `noreturn-8` | L/L/L/L | undefined: noreturn_autodetection_failed | GCC fold |
+| `pr19633-1` | L/L/L/L | undefined: link_error | GCC fold |
+| `pr27959-2` | L/L/P/P | undefined: bar | GCC fold |
+| `pr27959` | L/L/P/P | undefined: bar | GCC fold |
+| `pr48837` | L/L/P/P | undefined: bar | GCC fold |
+| `pr61441` | W/W/W/W | abort at line 46: __builtin_abort(); | GCC fold |
+| `pr88598-3` | W/W/W/W | abort at line 24: __builtin_abort (); | GCC fold |
+| `strlenopt-81` | L/L/L/L | undefined: test_on_line_102_not_eliminated test_on_line_161_not_eliminated test_on_line_177_not_eliminated | GCC fold |
+| `torture/builtin-math-7` | L/L/L/L | undefined: link_error | GCC fold |
+| `torture/pr27302-2` | L/L/L/L | undefined: link_error | GCC fold |
+| `torture/pr27302` | L/L/P/P | undefined: link_error | GCC fold |
+| `va-arg-pack-len-1` | W/W/W/P | abort at line 32: abort (); | GCC fold |
+| `vrp-overflow-1` | L/L/L/L | undefined: unreachable | GCC fold |
+| `torture/float128x-basic` | F/F/F/F | error: invalid floating constant --> floatn-basic.h:27:24 | _Float128x |
+| `torture/float128x-builtin-issignaling-1` | F/F/F/F | error: invalid floating constant --> builtin-issignaling-1.c:85:38 | _Float128x |
+| `torture/float128x-builtin` | F/F/F/F | error: invalid floating constant --> floatn-builtin.h:81:28 | _Float128x |
+| `torture/float128x-complex` | F/F/F/F | error: invalid floating constant --> floatn-complex.h:26:24 | _Float128x |
+| `torture/float128x-floath` | F/F/F/F | error: invalid floating constant --> floatn-floath.h:29:26 | _Float128x |
+| `torture/float128x-nan-floath` | F/F/F/F | error: unknown type name _Float128x --> floatn-nan-floath.h:26:10 | _Float128x |
+| `torture/float128x-nan` | F/F/F/F | error: unknown type name _Float128x --> floatn-nan.h:25:10 | _Float128x |
+| `torture/float128x-tg-2` | F/F/F/F | error: invalid floating constant --> floatn-tg-2.h:29:27 | _Float128x |
+| `torture/float128x-tg-3` | F/F/F/F | error: invalid floating constant --> floatn-tg-3.h:43:27 | _Float128x |
+| `torture/float128x-tg` | F/F/F/F | error: invalid floating constant --> floatn-tg.h:28:27 | _Float128x |
+| `torture/fp-int-convert-float128x-timode` | F/F/F/F | error: unknown type name _Float128x --> fp-int-convert-float128x-timode.c:14:29 | _Float128x |
+| `torture/fp-int-convert-float128x` | F/F/F/F | error: unknown type name _Float128x --> fp-int-convert-float128x.c:14:40 | _Float128x |
+| `gimplefe-14` | F/F/F/F | error: expected ;, found identifier main --> gimplefe-14.c:5:1 | GIMPLE front end |
+| `pr109732` | F/F/F/F | error: expected , or ) after the parameter name, found ( --> pr109732.c:9:31 | GIMPLE front end |
+| `pr119071` | F/F/F/F | error: expected , or ) after the parameter name, found ( --> pr119071.c:7:28 | GIMPLE front end |
+| `pr80170` | F/F/F/F | error: expected , or ) after the parameter name, found ( --> pr80170.c:21:25 | GIMPLE front end |
+| `pr93820-2` | F/F/F/F | error: expected , or ) after the parameter name, found ( --> pr93820-2.c:9:29 | GIMPLE front end |
+| `pr98211` | F/F/F/F | error: expected , or ) after the parameter name, found ( --> pr98211.c:6:29 | GIMPLE front end |
+| `torture/20191011-1` | F/F/F/F | error: expected , or ) after the parameter name, found ( --> 20191011-1.c:10:28 | GIMPLE front end |
+| `torture/pr117363-1` | F/F/F/F | error: expected ;, found identifier test2 --> pr117363-1.c:12:1 | GIMPLE front end |
+| `torture/pr89595` | F/F/F/F | error: expected , or ) after the parameter name, found ( --> pr89595.c:5:23 | GIMPLE front end |
+| `torture/pr93586` | F/F/F/F | error: expected ,, =, ;, or a function body after the declarator, found identifier foo --> p | GIMPLE front end |
+| `atomic-noinline` | W/W/W/W | abort at line 25: abort (); | one option |
+| `gcov-info-to-gcda` | L/L/L/L | <unknown>:0: Undefined temporary symbol .LPBX2 | one option |
+| `sinatan-1` | W/W/W/W | abort at line 85: abort (); | one option |
+| `spec-options` | W/W/W/W | abort at line 14: abort(); | one option |
+| `utf8-1` | W/W/W/W | abort at line 35: __builtin_abort (); | one option |
+| `torture/bfloat16-builtin-issignaling-1` | W/P/P/P | a signaling `__bf16` NaN passed by value reaches the callee quiet in A0: LLVM 23's `-O0` instruction selection copies it through `float` with `__truncsfbf2` (wrong code, shared with Clang 23 `-O0`) | LLVM bf16 at -O0 |
+| `alias-14` | W/W/W/W | abort at line 42: __builtin_abort (); | alias analysis |
+| `gnu23-tag-alias-2` | W/W/W/W | abort at line 69: __builtin_abort(); | alias analysis |
+| `gnu23-tag-alias-3` | W/W/W/W | abort at line 67: __builtin_abort(); | alias analysis |
+| `gnu23-tag-alias-5` | W/W/W/W | abort at line 85: __builtin_abort(); | alias analysis |
+| `gnu23-tag-alias-7` | W/W/W/W | abort at line 73: __builtin_abort(); | alias analysis |
+| `pr114713` | F/F/F/F | error: tag is already defined: foo --> pr114713.c:28:1 | GCC 15 gnu23 default |
+| `torture/pr119973` | F/F/F/F | error: identifier has no visible declaration: nullptr --> pr119973.c:29:9 | GCC 15 gnu23 default |
+| `anon-struct-12` | F/F/F/F | error: incompatible pointer types in conversion [-Wincompatible-pointer-types] --> anon-struct-12.c:15:11 | GCC only |
+| `vla-stexp-2` | F/F/F/F | error: [*] array bound outside a function prototype declaration --> vla-stexp-2.c:21:16 | GCC only |
+| `builtin-counted-by-ref-1` | U/U/U/U | error: not yet supported by lowering: a type built from an extension semantic analysis does not model --> bu | refused by name |
+| `c23-attr-reproducible-5` | F/F/F/F | error: __builtin_has_attribute is not supported --> c23-attr-reproducible-5.c:16:10 | refused by name |
+| `c23-attr-unsequenced-5` | F/F/F/F | error: __builtin_has_attribute is not supported --> c23-attr-unsequenced-5.c:16:10 | refused by name |
+| `torture/bfloat16-complex` | F/F/F/F | error: invalid mode attribute --> bfloat16-complex.c:11:32 | refused by name |
+| `torture/no-callee-saved-run-1a` | U/U/U/U | error: not yet supported by lowering: calling conventions --> no-callee-saved-run-1a.c:5:4 | refused by name |
+| `pr85388-3` | L/P/L/P | @down: -fsplit-stack cannot be given to a variadic function, which LLVM 23 cannot g | -fsplit-stack variadic (LLVM) |
+| `pr85388-5` | L/P/L/P | @down: -fsplit-stack cannot be given to a variadic function, which LLVM 23 cannot g | -fsplit-stack variadic (LLVM) |
+| `split-3` | L/P/L/P | @down: -fsplit-stack cannot be given to a variadic function, which LLVM 23 cannot giv | -fsplit-stack variadic (LLVM) |
+| `split-6` | L/P/L/P | @down: -fsplit-stack cannot be given to a variadic function, which LLVM 23 cannot giv | -fsplit-stack variadic (LLVM) |
+| `cwsc1` | W/W/W/W | abort at line 41: abort(); | undefined behaviour |
+| `field-merge-6` | P/P/W/W | exits 0 in A1, where `dg-shouldfail` expects the null dereference to crash | undefined behaviour |
+| `signbit-6` | W/W/W/W | abort at line 61: __builtin_abort (); | undefined behaviour |
+
+### Second review round (2026-12-17)
+
+The second review confirmed the per-test table above and corrected three
+of its details, now in place: `builtins-32` passes with GCC 13.3 only from
+`-O1` (it fails to link at `-O0`), `builtin-dynamic-object-size-16` first
+fails at line 119, and `torture/bfloat16-builtin-issignaling-1` is wrong code
+in a supported configuration, the LLVM back end without optimization: a
+signaling `__bf16` NaN passed by value reaches the callee quiet, because
+LLVM 23's `-O0` instruction selection moves it through `float` with
+`__truncsfbf2`. Clang 23 at `-O0` gives the same wrong answer; GCC 13.3,
+bcc's native back end and both compilers' LLVM code at `-O2` are right. bcc
+cannot avoid it short of passing every `__bf16` to LLVM in another form
+than `bfloat`, so it is recorded
+([2026-12-17 torture record](gcc-torture-execute-linux-2026-12-17.md),
+"Second review round", which also lists the `mode` and `-finstrument-functions`
+fixes of that round). The counts above are unchanged by them: no `gcc.dg`
+run test uses `mode` on an enumeration or a weak inline definition with
+the option.
+

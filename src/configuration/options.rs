@@ -371,6 +371,19 @@ impl CompilerConfiguration {
         self
     }
 
+    /// Gives every enumeration without a fixed underlying type the
+    /// smallest integer type its range fits (`-fshort-enums`), as GNU
+    /// `packed` gives one enumeration; `false` (`-fno-short-enums`) keeps
+    /// `int` or `unsigned int` where the range fits them. Code built so
+    /// does not match code built without it wherever an enumeration crosses
+    /// between them, as GCC's manual warns.
+    /// C99: implementation-defined, §6.7.2.2 paragraph 4, p. 105; PDF p. 117.
+    /// GCC manual, "Code Gen Options", `-fshort-enums`.
+    pub(crate) const fn with_short_enums(mut self, enabled: bool) -> Self {
+        self.short_enums = enabled;
+        self
+    }
+
     /// Whether `-fshort-wchar` makes `wchar_t` `unsigned short` on a
     /// target whose own `wchar_t` is wider, so the predefined macros that
     /// describe it change too.
@@ -384,7 +397,8 @@ impl CompilerConfiguration {
 
     /// The target's scalar layout, with plain `char`'s signedness as
     /// [`Self::with_char_signed`] chose it and `wchar_t` as
-    /// [`Self::with_short_wchar`] did. Semantic analysis, constant folding,
+    /// [`Self::with_short_wchar`] did, and enumerations as
+    /// [`Self::with_short_enums`] did. Semantic analysis, constant folding,
     /// wide literals and lowering read their types from this layout.
     pub(crate) const fn layout(self) -> crate::target::TargetLayout {
         let mut layout = self.target.layout();
@@ -394,6 +408,7 @@ impl CompilerConfiguration {
         if self.short_wchar {
             layout.wchar_t = crate::target::Scalar::UnsignedShort;
         }
+        layout.short_enums = self.short_enums;
         layout
     }
 
@@ -1387,6 +1402,7 @@ impl CompilerConfiguration {
             gnu89_inline: None,
             char_signed: None,
             short_wchar: false,
+            short_enums: false,
             interchange_float_types: None,
             trigraphs: None,
             dollar_identifiers: true,

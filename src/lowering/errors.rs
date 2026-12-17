@@ -286,6 +286,14 @@ pub(crate) enum Construct {
     /// `__builtin_apply` in the scope of a cleanup under `-fexceptions`,
     /// which no unwind edge would cover.
     UnwindingApply,
+    /// An interrupt handler under `-finstrument-functions`, which the
+    /// processor enters without a return address to report
+    /// (`instrumentation.rs`).
+    InstrumentedHandler,
+    /// A function under `-finstrument-functions` on WebAssembly, whose code
+    /// has no return addresses to report, as Clang's WebAssembly back end
+    /// has none.
+    InstrumentationTarget,
 }
 
 /// The errors of one translation unit, in the `'ir` arena.
@@ -426,6 +434,9 @@ impl Construct {
                  STDC FENV_ROUND` names, whose dynamic mode must be restored after the call",
             | Self::UnwindingApply =>
                 "`__builtin_apply` in the scope of a cleanup under -fexceptions",
+            | Self::InstrumentedHandler => "an interrupt handler under -finstrument-functions",
+            | Self::InstrumentationTarget =>
+                "-finstrument-functions on this target, whose code has no return addresses",
             | Self::StaticInitializer => "this static initializer",
             | Self::Initializer => "this initializer",
             | Self::SelectionDeclaration => "declarations in selection statements",
