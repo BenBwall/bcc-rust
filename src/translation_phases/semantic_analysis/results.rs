@@ -334,6 +334,12 @@ pub(crate) struct FunctionRecord<'tu> {
     /// across its second return, so under GCC's identity lowering keeps
     /// them in memory. GNU extension: GCC manual, "Nonlocal Gotos".
     pub(crate) builtin_setjmp:    bool,
+    /// The definition follows GNU inline rules (`gnu_inline`, or
+    /// `-fgnu89-inline` and its modes), so an inline definition of it that
+    /// supplies no external definition is GNU `extern inline`, which GCC
+    /// never instruments (`lowering/instrumentation.rs`).
+    /// GNU extension: GCC manual, "An Inline Function is As Fast As a Macro".
+    pub(crate) gnu_inline:        bool,
 }
 
 /// A lexical scope and its enclosing scope.

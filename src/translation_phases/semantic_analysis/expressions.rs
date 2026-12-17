@@ -438,9 +438,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 info = self.type_sizeof(
                     e,
                     if matches!(e.kind, E::AlignofExpr(_)) {
-                        operand
-                            .place_alignment()
-                            .map_or(operand.ty, |alignment| operand.ty.with_alignment(alignment))
+                        self.aligned_operand_type(operand_syntax, &operand)
                     } else {
                         operand.ty
                     },
@@ -656,6 +654,40 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         self.retain_expression(info);
     }
 
+    /// The type GNU `__alignof__` and `_Alignof` of an expression query: the
+    /// operand's, with the alignment of the place it designates. An array of
+    /// unknown size has its element type's alignment: under Clang's rules
+    /// whatever the expression, under GCC's only a declared object or member
+    /// (a flexible array member, `extern int a[];`), as GCC refuses
+    /// `__alignof__ (*(int (*)[]) p)` as incomplete.
+    /// GNU extension: GCC manual, "Alignment".
+    fn aligned_operand_type(
+        &self,
+        syntax: &Expression<'tu>,
+        operand: &ExpressionInfo<'tu>,
+    ) -> TypeId {
+        let mut named = syntax;
+        while let ExpressionType::Parenthesized { expression } = named.kind {
+            named = expression;
+        }
+        let declared = matches!(
+            named.kind,
+            ExpressionType::Identifier(_)
+                | ExpressionType::DirectMember { .. }
+                | ExpressionType::IndirectMember { .. }
+        );
+        let queried = match self.types.nodes[operand.ty.index] {
+            | TypeKind::Array(element, ArrayBound::Incomplete)
+                if declared
+                    || self.context.configuration.compiler_identity().rules() == RuleSet::Clang =>
+                element,
+            | _ => operand.ty,
+        };
+        operand
+            .place_alignment()
+            .map_or(queried, |alignment| queried.with_alignment(alignment))
+    }
+
     /// The result of `sizeof` or `_Alignof` of the type name `name`.
     /// C99: §6.5.3.4, p. 80; PDF p. 92.
     fn sizeof_type_result(
@@ -668,12 +700,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             .get(&super::type_name_identity(name))
             .copied()
             .unwrap_or_else(|| self.types.unknown());
-        let info = self.type_sizeof(
-            e,
-            ty,
-            None,
-            matches!(e.kind, ExpressionType::AlignofType(_)),
-        );
+        let align = matches!(e.kind, ExpressionType::AlignofType(_));
+        // Clang takes the alignment of an array type of unknown size, its
+        // element's (a C2y change, which it accepts in every mode); GCC 14
+        // refuses it as incomplete.
+        let ty = match self.types.nodes[ty.index] {
+            | TypeKind::Array(element, ArrayBound::Incomplete)
+                if align
+                    && self.context.configuration.compiler_identity().rules() == RuleSet::Clang =>
+                element.with_alignment(ty.alignment),
+            | _ => ty,
+        };
+        let info = self.type_sizeof(e, ty, None, align);
         if matches!(e.kind, ExpressionType::SizeofType(_))
             && let Some(site) = self.type_name_sites.get(&super::type_name_identity(name))
         {

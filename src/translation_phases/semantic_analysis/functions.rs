@@ -366,6 +366,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             assembly: false,
             va_arg_pack: false,
             builtin_setjmp: false,
+            gnu_inline: self.context.configuration.gnu89_inline()
+                || binding.is_some_and(|binding| {
+                    self.functions
+                        .entities
+                        .get(&self.function_identity(binding))
+                        .is_some_and(|entity| entity.gnu_inline)
+                }),
         });
         self.functions.current = Some(FunctionContext {
             id,

@@ -114,43 +114,48 @@ pub(crate) enum StackProtector {
     reason = "Each is a separate option's on or off, in any combination."
 )]
 pub(crate) struct Hardening {
-    pub(crate) stack_protector:    StackProtector,
+    pub(crate) stack_protector:      StackProtector,
     /// `-fcf-protection=branch`: indirect branches land on `endbr64`.
-    pub(crate) branch_protection:  bool,
+    pub(crate) branch_protection:    bool,
     /// `-fcf-protection=return`: the object says it works with a shadow stack.
-    pub(crate) return_protection:  bool,
+    pub(crate) return_protection:    bool,
     /// `-fstack-clash-protection`: a large frame probes each page.
-    pub(crate) stack_clash:        bool,
+    pub(crate) stack_clash:          bool,
     /// `-fno-omit-frame-pointer`, and the default of an unoptimized
     /// compilation: every function keeps a frame pointer.
-    pub(crate) keep_frame_pointer: bool,
+    pub(crate) keep_frame_pointer:   bool,
     /// `-fsanitize=address`: LLVM's `AddressSanitizer` checks each access.
-    pub(crate) sanitize_address:   bool,
+    pub(crate) sanitize_address:     bool,
     /// `-fsanitize=thread`: LLVM's `ThreadSanitizer` records each access.
-    pub(crate) sanitize_thread:    bool,
+    pub(crate) sanitize_thread:      bool,
     /// `-fsanitize=undefined` and its checks, which lowering writes.
-    pub(crate) undefined:          super::sanitizers::UndefinedSanitizer,
+    pub(crate) undefined:            super::sanitizers::UndefinedSanitizer,
     /// `-pg`: each function calls `mcount` on entry, for `gprof`.
-    pub(crate) profile:            bool,
+    pub(crate) profile:              bool,
     /// `-fsplit-stack`: each function checks the stack limit glibc keeps
     /// for the thread and calls libgcc's `__morestack` for a new stack
     /// segment when its frame would not fit (`crate::ir::split_stack`).
     /// Only `x86_64-unknown-linux-gnu` has it (`Cli::report_split_stack`).
-    pub(crate) split_stack:        bool,
+    pub(crate) split_stack:          bool,
+    /// `-finstrument-functions`: each function calls
+    /// `__cyg_profile_func_enter` on entry and `__cyg_profile_func_exit`
+    /// before it returns, which lowering writes (`instrumentation.rs`).
+    pub(crate) instrument_functions: bool,
 }
 
 impl Hardening {
     pub(crate) const NONE: Self = Self {
-        stack_protector:    StackProtector::Off,
-        branch_protection:  false,
-        return_protection:  false,
-        stack_clash:        false,
-        keep_frame_pointer: false,
-        sanitize_address:   false,
-        sanitize_thread:    false,
-        undefined:          super::sanitizers::UndefinedSanitizer::NONE,
-        profile:            false,
-        split_stack:        false,
+        stack_protector:      StackProtector::Off,
+        branch_protection:    false,
+        return_protection:    false,
+        stack_clash:          false,
+        keep_frame_pointer:   false,
+        sanitize_address:     false,
+        sanitize_thread:      false,
+        undefined:            super::sanitizers::UndefinedSanitizer::NONE,
+        profile:              false,
+        split_stack:          false,
+        instrument_functions: false,
     };
 
     /// What a compilation for `target` has before its options: on Linux,

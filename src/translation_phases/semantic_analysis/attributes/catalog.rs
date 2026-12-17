@@ -82,7 +82,8 @@ pub(in crate::translation_phases::semantic_analysis) enum Rule {
     /// GCC `stack_protect`: a guard under `-fstack-protector` and its
     /// relatives whatever the function's objects. Clang does not know it.
     StackProtect,
-    /// GNU `no_instrument_function`: `-pg` leaves the function alone.
+    /// GNU `no_instrument_function`: `-pg` and `-finstrument-functions`
+    /// leave the function alone.
     NoInstrument,
     /// GNU `no_sanitize` and its `_address`, `_thread` and `_undefined`
     /// spellings: a function a sanitizer leaves alone.

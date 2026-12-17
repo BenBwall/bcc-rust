@@ -651,10 +651,14 @@ impl Cli {
     /// The run-time checks the options ask for, each from its last option,
     /// over what an unoptimized or optimized compilation starts with
     /// ([`Hardening::initial`]). Only Linux has them: the personalities warn
-    /// about them on Windows.
+    /// about them on Windows. `-finstrument-functions`, whose calls lowering
+    /// writes, applies on every target, and lowering refuses it by name
+    /// where the code has no return addresses.
     fn hardening(&self) -> Hardening {
         let mut hardening =
             Hardening::initial(self.target, self.code_generation.optimization_macros().0);
+        hardening.instrument_functions =
+            self.last_of("-finstrument-functions", "-fno-instrument-functions");
         if !matches!(self.target, Target::LinuxGnu | Target::LinuxMusl) {
             return hardening;
         }
@@ -1046,6 +1050,33 @@ impl Cli {
         failed
     }
 
+    /// Refuses by name the variants of `-finstrument-functions` bcc does not
+    /// implement ([`is_unimplemented_instrumentation`]), which its command
+    /// line reads so that the refusal can name them. Returns whether it
+    /// refused any.
+    pub(super) fn report_unimplemented_instrumentation(&self) -> bool {
+        use super::driver::{
+            Severity,
+            report,
+        };
+        let mut failed = false;
+        for option in &self.language_option {
+            if is_unimplemented_instrumentation(option) {
+                failed = true;
+                report(
+                    self,
+                    Severity::Error,
+                    format_args!(
+                        "'{option}' is not supported: bcc's -finstrument-functions instruments \
+                         every function without no_instrument_function, before inlining, at entry \
+                         and exit"
+                    ),
+                );
+            }
+        }
+        failed
+    }
+
     /// Refuses `-fsplit-stack` by name where the code would not grow its
     /// stack: split stacks need the stack limit glibc reserves for them in
     /// the thread's control block (`%fs:0x70`, `tcbhead_t`'s
@@ -1190,6 +1221,25 @@ pub(super) fn implements_language_option(text: &str) -> bool {
         || text.starts_with("-fdiagnostics-format=")
         || LanguageFlag::parse(text)
             .is_some_and(|flag| !matches!(flag, LanguageFlag::UnknownWarning))
+}
+
+/// GCC's `-finstrument-functions-exclude-function-list=`,
+/// `-finstrument-functions-exclude-file-list=` and
+/// `-finstrument-functions-once`, and Clang's
+/// `-finstrument-functions-after-inlining` and
+/// `-finstrument-function-entry-bare`: variants of `-finstrument-functions`
+/// bcc does not implement, which [`Cli::report_unimplemented_instrumentation`]
+/// refuses by name. GCC manual, "Instrumentation Options"; Clang command line
+/// reference.
+fn is_unimplemented_instrumentation(text: &str) -> bool {
+    text.starts_with("-finstrument-functions-exclude-function-list=")
+        || text.starts_with("-finstrument-functions-exclude-file-list=")
+        || matches!(
+            text,
+            "-finstrument-functions-once"
+                | "-finstrument-functions-after-inlining"
+                | "-finstrument-function-entry-bare"
+        )
 }
 
 /// Whether `text` asks for a run-time check [`Cli::code_options`] gives Linux
@@ -1392,6 +1442,8 @@ enum LanguageFlag {
     CharSigned(bool),
     /// `-fshort-wchar` (true) or `-fno-short-wchar`.
     ShortWchar(bool),
+    /// `-fshort-enums` (true) or `-fno-short-enums`.
+    ShortEnums(bool),
     /// `-ffloatn-types` or `-fno-floatn-types`, bcc's own switch for the
     /// `_FloatN` keywords a GCC identity provides.
     InterchangeFloatTypes(bool),
@@ -1560,6 +1612,8 @@ impl LanguageFlag {
             | "-funsigned-char" | "-fno-signed-char" => return Some(Self::CharSigned(false)),
             | "-fshort-wchar" => return Some(Self::ShortWchar(true)),
             | "-fno-short-wchar" => return Some(Self::ShortWchar(false)),
+            | "-fshort-enums" => return Some(Self::ShortEnums(true)),
+            | "-fno-short-enums" => return Some(Self::ShortEnums(false)),
             | "-ffloatn-types" => return Some(Self::InterchangeFloatTypes(true)),
             | "-fno-signed-zeros" | "-fsigned-zeros" =>
                 return Some(Self::RelaxedFloatingPoint(
@@ -1676,7 +1730,10 @@ impl LanguageFlag {
             | "-fno-omit-frame-pointer"
             | "-fomit-frame-pointer"
             | "-fsplit-stack"
-            | "-fno-split-stack" => return Some(Self::Code),
+            | "-fno-split-stack"
+            | "-finstrument-functions"
+            | "-fno-instrument-functions" => return Some(Self::Code),
+            | _ if is_unimplemented_instrumentation(text) => return Some(Self::Code),
             | _ if is_hardening_option(text) => return Some(Self::Code),
             | _ if is_diagnostic_presentation(text) => return Some(Self::Presentation),
             | "-fstrict-aliasing" | "-fno-strict-aliasing" | "-fno-ident" =>
@@ -1900,6 +1957,7 @@ impl LanguageFlag {
             | Self::StrictFlexArrays(level) => configuration.with_strict_flex_arrays(level),
             | Self::CharSigned(signed) => configuration.with_char_signed(signed),
             | Self::ShortWchar(enabled) => configuration.with_short_wchar(enabled),
+            | Self::ShortEnums(enabled) => configuration.with_short_enums(enabled),
             | Self::InterchangeFloatTypes(enabled) =>
                 configuration.with_interchange_float_types(enabled),
             | Self::RelaxedFloatingPoint(option, relaxed) =>

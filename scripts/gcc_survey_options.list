@@ -30,6 +30,11 @@
 !-fno-show-column
 !-fshow-column
 
+# Excluded: variants of -finstrument-functions bcc refuses by name.
+!-finstrument-functions-exclude-file-list=
+!-finstrument-functions-exclude-function-list=
+!-finstrument-functions-once
+
 # Excluded: a sanitizer test states its verdict in dg-output, which the
 # runners do not read; without the sanitizer the program runs to its end.
 !-fno-sanitize-recover
@@ -82,6 +87,7 @@
 -fgnu89-inline
 -fhosted
 -finline
+-finstrument-functions
 -fjump-tables
 -fmath-errno
 -fms-extensions
@@ -102,6 +108,7 @@
 -fno-gnu89-inline
 -fno-ident
 -fno-inline
+-fno-instrument-functions
 -fno-jump-tables
 -fno-math-errno
 -fno-ms-extensions
@@ -112,6 +119,7 @@
 -fno-permissive
 -fno-reciprocal-math
 -fno-rounding-math
+-fno-short-enums
 -fno-short-wchar
 -fno-signaling-nans
 -fno-signed-bitfields
@@ -146,6 +154,7 @@
 -fpie
 -freciprocal-math
 -frounding-math
+-fshort-enums
 -fshort-wchar
 -fsignaling-nans
 -fsigned-bitfields
