@@ -883,17 +883,31 @@ impl CompilerConfiguration {
             && self.no_trapping_math()
     }
 
-    /// `-ffp-contract=off` or `=on` (true): bcc contracts no floating
-    /// operation, so both forbid what `-ffast-math` and
-    /// `-funsafe-math-optimizations` would otherwise permit LLVM, and `on`
-    /// asks for no contraction it must do. `-ffp-contract=fast` (false)
-    /// gives that permission back; Clang's `-ffast-math` and
-    /// `-funsafe-math-optimizations` give it too, GCC's do not.
+    /// `-ffp-contract=`, or what Clang's `-ffast-math` and
+    /// `-funsafe-math-optimizations` imply. bcc contracts nothing itself:
+    /// `off` and `on` leave the LLVM back end no permission to (C permits
+    /// leaving contraction undone, so `on` holds), and `fast` gives every
+    /// floating operation LLVM's `contract` flag, which it may use where the
+    /// processor fuses; `fast-honor-pragmas` does too unless the unit has a
+    /// `#pragma STDC FP_CONTRACT` ([`Self::contract_flags`]). The native
+    /// back end, the interpreter and WebAssembly never fuse.
     /// C99: §6.5 paragraph 8, p. 68; PDF p. 80 (a floating expression may be
     /// contracted); §7.12.2, p. 215; PDF p. 227 (`FP_CONTRACT`).
-    pub(crate) const fn with_no_contraction(mut self, no_contraction: bool) -> Self {
-        self.no_contraction = no_contraction;
+    pub(crate) const fn with_contraction(mut self, contraction: Option<super::FpContract>) -> Self {
+        self.contraction = contraction;
         self
+    }
+
+    /// [`Self::fast_math_flags`] for a unit that has (`pragma`) or has no
+    /// `#pragma STDC FP_CONTRACT`: under `fast-honor-pragmas` such a pragma
+    /// takes the `contract` flag away from the whole unit, which may fuse
+    /// less than asked but never where the pragma forbids it.
+    pub(crate) const fn contract_flags(self, pragma: bool) -> super::FastMathFlags {
+        let mut flags = self.fast_math_flags();
+        if pragma && matches!(self.contraction, Some(super::FpContract::FastHonorPragmas)) {
+            flags.contract = false;
+        }
+        flags
     }
 
     /// The fast-math flags of every floating operation, as Clang gives
@@ -914,8 +928,11 @@ impl CompilerConfiguration {
             no_signed_zeros:  self.relaxes_floating_point(Relaxed::NoSignedZeros),
             reciprocal:       self.relaxes_floating_point(Relaxed::ReciprocalMath),
             reassociate:      self.associative_math(),
-            contract:         self.relaxes_floating_point(Relaxed::UnsafeMath)
-                && !self.no_contraction,
+            contract:         match self.contraction {
+                | None => self.relaxes_floating_point(Relaxed::UnsafeMath),
+                | Some(super::FpContract::Off | super::FpContract::On) => false,
+                | Some(super::FpContract::Fast | super::FpContract::FastHonorPragmas) => true,
+            },
             approximate_func: self.relaxes_floating_point(Relaxed::ApproxFunc),
             no_trapping:      self.no_trapping_math(),
             no_math_errno:    self.relaxes_floating_point(Relaxed::NoMathErrno),
@@ -1122,6 +1139,31 @@ impl CompilerConfiguration {
     pub(crate) const fn with_error_limit(mut self, limit: u32) -> Self {
         self.error_limit = limit;
         self
+    }
+
+    /// `-fno-dwarf2-cfi-asm`, or `--native-object`, whose in-process object
+    /// writer encodes no inline assembly (true).
+    pub(crate) const fn without_inline_cfi(mut self, without: bool) -> Self {
+        self.no_inline_cfi = without;
+        self
+    }
+
+    /// Whether inline assembly may write `.cfi_*` directives within the
+    /// frames the back end describes, which `__GCC_HAVE_DWARF2_CFI_ASM`
+    /// tells it: on ELF targets when functions have unwind tables or debug
+    /// information describes their frames, unless `-fno-dwarf2-cfi-asm`
+    /// asks GCC and Clang for unwind tables without such directives or the
+    /// in-process object writer, which encodes no inline assembly, writes
+    /// the object. Both bcc back ends describe frames with the directives
+    /// either way; the option only takes away the promise.
+    pub(crate) fn inline_cfi_directives(self) -> bool {
+        let code = self.code_options;
+        !self.no_inline_cfi
+            && matches!(
+                self.target,
+                crate::target::Target::LinuxGnu | crate::target::Target::LinuxMusl
+            )
+            && (!code.omit_unwind_tables || code.debug_info)
     }
 
     /// How many errors are reported before the compilation stops, and the
@@ -1421,6 +1463,7 @@ impl CompilerConfiguration {
             extension_mappings: super::extension_mapping::ExtensionMappings::NONE,
             fatal_errors: false,
             error_limit: 0,
+            no_inline_cfi: false,
             accepted: 0,
             native: 0,
             system_header_warnings: false,
@@ -1454,7 +1497,7 @@ impl CompilerConfiguration {
             given_floating_point: 0,
             fast_math_given: 0,
             standard_excess_precision: false,
-            no_contraction: false,
+            contraction: None,
             fast_math_saved: 0,
             signaling_nans: false,
             rounding_math: false,

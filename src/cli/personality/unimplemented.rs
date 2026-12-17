@@ -269,7 +269,6 @@ const IGNORED: &[&str] = &[
     "-f[no-]enable-new-pm-codegen",
     // Debug information, which bcc does not emit.
     "-f[no-]debug-*",
-    "-f[no-]dwarf2-cfi-asm",
     "-f[no-]dwarf-directory-asm",
     "-f[no-]eliminate-*",
     "-femit-class-debug-always",

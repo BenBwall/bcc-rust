@@ -51,6 +51,13 @@ pub(super) fn knows_exactly(compiler: Compiler, option: &str) -> bool {
 }
 
 fn knows_name(compiler: Compiler, option: &str, negative: bool) -> bool {
+    // Aliases Clang's driver takes that its autocompletion, which the lists
+    // come from, leaves out.
+    let option = match (compiler, option) {
+        | (Compiler::Clang, "-m80387") => "-mx87",
+        | (Compiler::Clang, "-mno-80387") => "-mno-x87",
+        | _ => option,
+    };
     let Some(kind) = option.get(..2) else {
         return false;
     };

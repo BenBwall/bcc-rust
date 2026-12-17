@@ -188,3 +188,5 @@
 -ffp-contract=off
 -ffp-contract=on
 -ffp-contract=fast
+-fdwarf2-cfi-asm
+-fno-dwarf2-cfi-asm

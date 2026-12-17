@@ -225,10 +225,9 @@ pub(crate) struct CompilerConfiguration {
     /// semantics up; GCC's driver, which drops an option a later negation
     /// cancels, links `crtfastmath.o` if either does.
     fast_math_given: u8,
-    /// `-ffp-contract=off` or `=on` is in effect: no floating operation is
-    /// contracted, even under `-ffast-math`
+    /// The `-ffp-contract=` in effect, if any
     /// ([`CompilerConfiguration::fast_math_flags`]).
-    no_contraction: bool,
+    contraction: Option<FpContract>,
     /// `-fexcess-precision=standard` was given last, which keeps GCC from
     /// defining `__FAST_MATH__`; bcc evaluates in each type's own format
     /// either way.
@@ -280,6 +279,10 @@ pub(crate) struct CompilerConfiguration {
     /// before the compilation stops; 0 for no limit, the library's default
     /// ([`CompilerConfiguration::error_stop`]).
     error_limit: u32,
+    /// Inline assembly cannot write `.cfi_*` directives: `-fno-dwarf2-cfi-asm`
+    /// or the in-process object writer
+    /// ([`CompilerConfiguration::inline_cfi_directives`]).
+    no_inline_cfi: bool,
     /// The compiler the identity macros claim.
     identity: CompilerIdentity,
     diagnostic_format: DiagnosticFormat,
@@ -308,6 +311,22 @@ pub(crate) struct CompilerConfiguration {
 /// derivations; footnote 13 asks implementations to avoid fixed limits, so
 /// the limit is configurable (`--max-nesting-depth`).
 pub(crate) const DEFAULT_MAX_NESTING_DEPTH: u32 = 1 << 18;
+
+/// What `-ffp-contract=` permits.
+/// C99: §6.5 paragraph 8, p. 68; PDF p. 80 (a floating expression may be
+/// contracted); §7.12.2, p. 215; PDF p. 227 (`FP_CONTRACT`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum FpContract {
+    /// `off`: no contraction.
+    Off,
+    /// `on`: contraction within an expression, which bcc leaves undone.
+    On,
+    /// `fast`: contraction anywhere, which the LLVM back end may make.
+    Fast,
+    /// Clang's `fast-honor-pragmas`: as `fast`, but not where
+    /// `#pragma STDC FP_CONTRACT` asks otherwise.
+    FastHonorPragmas,
+}
 
 /// Where an error limit ([`CompilerConfiguration::error_stop`]) ends the
 /// compilation, counting errors as they are reported.

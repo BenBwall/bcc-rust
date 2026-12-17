@@ -287,7 +287,9 @@ mod tests {
              arguments to '-ffp-contract=' are: fast off on"
         );
         let source = "double f(double a, double b, double c) { return a * b + c; }\n";
-        let contracts = |arguments: &[&str]| {
+        let pragma = "#pragma STDC FP_CONTRACT OFF\ndouble f(double a, double b, double c) { \
+                      return a * b + c; }\n";
+        let contracts_in = |source: &str, arguments: &[&str]| {
             let output = bcc(&[arguments, &["--emit=llvm", "-O0"]].concat(), source);
             assert!(output.status.success(), "{}", stderr(&output));
             let ir = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -298,6 +300,7 @@ mod tests {
                 .to_owned();
             multiply.contains("contract") || multiply.contains(" fast ")
         };
+        let contracts = |arguments: &[&str]| contracts_in(source, arguments);
         assert!(contracts(&["-ffast-math"]));
         assert!(!contracts(&["-ffast-math", "-ffp-contract=off"]));
         assert!(!contracts(&["-ffast-math", "-ffp-contract=on"]));
@@ -309,7 +312,20 @@ mod tests {
             "-ffp-contract=off",
             "-ffast-math"
         ]));
-        assert!(!contracts(&["-ffp-contract=fast"]));
+        // `fast` permits contraction on its own, as Clang 23 does; `on`
+        // asks for none bcc must make; `fast-honor-pragmas` gives the
+        // permission up for a unit with `#pragma STDC FP_CONTRACT`.
+        assert!(contracts(&["-ffp-contract=fast"]));
+        assert!(contracts(&["-ffp-contract=fast-honor-pragmas"]));
+        assert!(!contracts(&["-ffp-contract=on"]));
+        assert!(!contracts(&[]));
+        assert!(contracts_in(pragma, &["-ffp-contract=fast"]));
+        assert!(!contracts_in(pragma, &["-ffp-contract=fast-honor-pragmas"]));
+        assert!(!contracts_in(
+            pragma,
+            &["-ffast-math", "-ffp-contract=fast-honor-pragmas"]
+        ));
+        assert!(!contracts(&["-ffast-math", "-fno-fast-math"]));
     }
 
     #[test]
@@ -524,5 +540,151 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Clang 23 replaces only an error with its limit's fatal error: a
+    /// fatal error of its own, such as a missing header, still ends the
+    /// unit in its own words, counted, in every view.
+    #[test]
+    fn a_genuine_fatal_error_is_not_replaced_by_the_limit() {
+        let first = "#error first\n#include \"nonexisting.h\"\n";
+        for view in [&[][..], &["-E"], &["--tokens"], &["--syntax-tree"]] {
+            let output = bcc(
+                &[
+                    &[
+                        "--diagnostic-format=clang",
+                        "-fno-caret-diagnostics",
+                        "-ferror-limit=1",
+                    ],
+                    view,
+                ]
+                .concat(),
+                first,
+            );
+            let text = stderr(&output);
+            assert!(
+                text.contains("fatal error: 'nonexisting.h' file not found"),
+                "{view:?}: {text}"
+            );
+            assert!(!text.contains("too many errors"), "{view:?}: {text}");
+            assert_eq!(output.status.code(), Some(1), "{view:?}");
+        }
+        let output = bcc(
+            &[
+                "--diagnostic-format=clang",
+                "-fno-caret-diagnostics",
+                "-ferror-limit=1",
+            ],
+            "#error a\n#error b\n#include \"nonexisting.h\"\n",
+        );
+        let text = stderr(&output);
+        assert!(text.contains("too many errors emitted"), "{text}");
+        assert!(!text.contains("file not found"), "{text}");
+    }
+
+    /// Clang reads only the last `-ferror-limit=`; GCC every `-fmax-errors=`.
+    #[test]
+    fn only_clangs_last_error_limit_is_read() {
+        let output = bcc(&["-ferror-limit=-1", "-ferror-limit=2"], "int x;\n");
+        assert!(output.status.success(), "{}", stderr(&output));
+        let output = bcc(&["-ferror-limit=2", "-ferror-limit=-1"], "int x;\n");
+        assert_eq!(output.status.code(), Some(1));
+        let output = bcc(&["-fmax-errors=x", "-fmax-errors=2"], "int x;\n");
+        assert_eq!(output.status.code(), Some(1));
+    }
+
+    /// Clang 23 refuses `#pragma ms_struct` in a record's body and carries
+    /// none of it out.
+    #[test]
+    fn ms_struct_pragma_in_a_record_body_is_an_error() {
+        let output = bcc(
+            &["--diagnostic-format=clang", "-fno-caret-diagnostics"],
+            "struct S { char x;\n#pragma ms_struct on\nchar y; };\nunion W { int a;\n#pragma \
+             ms_struct on\n};\nstruct T { unsigned char a : 4; unsigned int b : 4; \
+             };\n_Static_assert(sizeof(struct T) == 4, \"T\");\n",
+        );
+        assert_eq!(
+            stderr(&output),
+            "<input>:2:9: error: this pragma cannot appear in struct declaration\n<input>:5:9: \
+             error: this pragma cannot appear in union declaration\n"
+        );
+    }
+
+    /// `-fno-dwarf2-cfi-asm` takes `__GCC_HAVE_DWARF2_CFI_ASM` away, as in GCC
+    /// and Clang, and so does the in-process object writer, which encodes no
+    /// inline assembly, so code the macro guards still compiles there.
+    #[test]
+    fn dwarf2_cfi_asm_is_withdrawn_where_inline_cfi_cannot_be_written() {
+        let defines = |arguments: &[&str]| {
+            let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .args(arguments)
+                .args([
+                    "-E",
+                    "-dM",
+                    "--target=x86_64-unknown-linux-gnu",
+                    "-nostdinc",
+                    "-x",
+                    "c",
+                    "-",
+                ])
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{}", stderr(&output));
+            String::from_utf8_lossy(&output.stdout).contains("__GCC_HAVE_DWARF2_CFI_ASM")
+        };
+        assert!(defines(&[]));
+        for personality in [&[][..], &["--gcc-mode"], &["--clang-mode"]] {
+            assert!(!defines(&[personality, &["-fno-dwarf2-cfi-asm"]].concat()));
+            assert!(!defines(
+                &[personality, &["-g", "-fno-dwarf2-cfi-asm"]].concat()
+            ));
+            assert!(defines(
+                &[personality, &["-fno-dwarf2-cfi-asm", "-fdwarf2-cfi-asm"]].concat()
+            ));
+        }
+        let object = std::env::temp_dir().join(format!("bcc-cfi-{}.o", std::process::id()));
+        let output = bcc(
+            &[
+                "--backend=native",
+                "--native-object",
+                "-c",
+                "-o",
+                object.to_str().unwrap(),
+            ],
+            "int f(int x) {\n#ifdef __GCC_HAVE_DWARF2_CFI_ASM\n  __asm__ volatile \
+             (\".cfi_remember_state\\n.cfi_restore_state\");\n#endif\n  return x + 1;\n}\n",
+        );
+        drop(std::fs::remove_file(&object));
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+
+    /// Clang takes `-m80387`, an alias of `-mx87` its option list omits.
+    #[test]
+    fn clang_personality_takes_the_80387_alias() {
+        let run = |option: &str| {
+            Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .args([
+                    "--clang-mode",
+                    "-fsyntax-only",
+                    "--target=x86_64-unknown-linux-gnu",
+                    "-nostdinc",
+                    option,
+                    "-x",
+                    "c",
+                    "-",
+                ])
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap()
+        };
+        assert!(run("-m80387").status.success());
+        let refused = run("-mno-80387");
+        assert_eq!(refused.status.code(), Some(1));
+        assert!(
+            stderr(&refused).contains("'-mno-80387' is not supported"),
+            "{}",
+            stderr(&refused)
+        );
     }
 }

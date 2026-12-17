@@ -443,6 +443,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                         },
                         | "STDC" => {
                             let fenv_access;
+                            let fp_contract;
                             let fenv_source;
                             match Self::next_ignore_whitespace(&mut self.tokenizer, self.context) {
                                 | Some(token) if token.kind == PreprocessorTokenType::Newline => {
@@ -457,6 +458,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                                 | Some(token) => {
                                     let s = self.context.string_cache.at(token.contents);
                                     fenv_access = token.kind.is_identifier() && s == "FENV_ACCESS";
+                                    fp_contract = token.kind.is_identifier() && s == "FP_CONTRACT";
                                     fenv_source = token.source_vectors;
                                     if token.kind.is_identifier()
                                         && s == "FENV_ROUND"
@@ -525,6 +527,12 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                                                 },
                                             );
                                         break 'base;
+                                    }
+                                    // `-ffp-contract=fast-honor-pragmas`
+                                    // gives up contraction for a unit with
+                                    // one (`fast_math_flags`).
+                                    if fp_contract && s != "DEFAULT" {
+                                        self.context.fp_contract_pragma = true;
                                     }
                                     if fenv_access {
                                         self.retain_fenv_pragma(

@@ -423,6 +423,10 @@ impl Cli {
             .with_cl_warnings(self.cl_warnings())
             .with_non_call_exceptions(self.non_call_exceptions())
             .with_error_limit(self.error_limit())
+            .without_inline_cfi(
+                self.last_of("-fno-dwarf2-cfi-asm", "-fdwarf2-cfi-asm")
+                    || self.code_generation.direct_object_writer(),
+            )
     }
 
     /// The error limit: the last `-ferror-limit=N` or `-fmax-errors=N`
@@ -437,7 +441,8 @@ impl Cli {
         self.language_option
             .iter()
             .rev()
-            .find_map(|option| error_limit_value(option)?.ok())
+            .find_map(|option| error_limit_value(option))
+            .and_then(Result::ok)
             .unwrap_or(match self.compiler_identity {
                 | Identity::Clang | Identity::ClangCl => CLANG_ERROR_LIMIT,
                 | Identity::Gcc | Identity::Msvc | Identity::Tcc => 0,
@@ -472,9 +477,17 @@ impl Cli {
                 );
             }
         }
-        for option in &self.language_option {
+        // Clang's driver passes its compiler only the last `-ferror-limit=`;
+        // GCC reads every `-fmax-errors=`.
+        let last_clang_limit = self
+            .language_option
+            .iter()
+            .rposition(|option| option.starts_with("-ferror-limit="));
+        for (index, option) in self.language_option.iter().enumerate() {
             let option = option.as_str();
-            if let Some(Err(fault)) = error_limit_value(option) {
+            if let Some(Err(fault)) = error_limit_value(option)
+                && (!matches!(fault, ErrorLimitFault::Clang(_)) || Some(index) == last_clang_limit)
+            {
                 failed = true;
                 report(self, Severity::Error, format_args!("{fault}"));
             }
@@ -1564,7 +1577,8 @@ enum LanguageFlag {
     /// `-f[no-]strict-volatile-bitfields`, `-f[no-]function-sections`,
     /// `-f[no-]data-sections`, `-f[no-]jump-tables`,
     /// `-f[no-]optimize-sibling-calls`, `-f[no-]asynchronous-unwind-tables`
-    /// or `-f[no-]unwind-tables`, which [`Cli::code_options`] does.
+    /// or `-f[no-]unwind-tables`, which [`Cli::code_options`] does, or
+    /// `-f[no-]dwarf2-cfi-asm`, which [`Cli::configuration`] does.
     Code,
     /// An option [`Cli::diagnostic_presentation`] reads.
     Presentation,
@@ -1572,11 +1586,11 @@ enum LanguageFlag {
     /// [`Cli::error_limit`] reads in order and
     /// [`Cli::report_option_values`] checks.
     ErrorLimit,
-    /// `-ffp-contract=off` or `=on` (true): no floating operation is
-    /// contracted; `=fast` or `=fast-honor-pragmas` (false): contraction is
-    /// permitted, which bcc may leave undone. `None` for another value,
-    /// which [`Cli::report_option_values`] refuses.
-    FpContract(Option<bool>),
+    /// `-ffp-contract=off`, `=on`, `=fast` or `=fast-honor-pragmas`
+    /// ([`crate::configuration::CompilerConfiguration::with_contraction`]);
+    /// `None` for another value, which [`Cli::report_option_values`]
+    /// refuses.
+    FpContract(Option<crate::configuration::FpContract>),
     /// A `-m` option for an instruction set every x86-64 processor has
     /// (`-msse2`, `-mfxsr`) or for the 64-bit ABI bcc's x86 targets use
     /// (`-m64`): what bcc's code already is. A WebAssembly target refuses
@@ -1641,14 +1655,17 @@ impl FloatingPointGroup {
             | Self::Finite => configuration,
         };
         // Clang's `-ffast-math` and `-funsafe-math-optimizations` imply
-        // `-ffp-contract=fast` over an earlier `-ffp-contract=off`
-        // (`RenderFloatingPointOptions`); GCC's leave the contraction mode
-        // alone.
-        let configuration = if relaxed
-            && self != Self::Finite
+        // `-ffp-contract=fast` over an earlier `-ffp-contract=`, and their
+        // `-fno-` forms `on` (`RenderFloatingPointOptions`); GCC's leave the
+        // contraction mode alone.
+        let configuration = if self != Self::Finite
             && configuration.compiler_identity().rules() == RuleSet::Clang
         {
-            configuration.with_no_contraction(false)
+            configuration.with_contraction(Some(if relaxed {
+                crate::configuration::FpContract::Fast
+            } else {
+                crate::configuration::FpContract::On
+            }))
         } else {
             configuration
         };
@@ -1824,6 +1841,8 @@ impl LanguageFlag {
             | _ if is_diagnostic_presentation(text) => return Some(Self::Presentation),
             | "-fstrict-aliasing" | "-fno-strict-aliasing" | "-fno-ident" =>
                 return Some(Self::NoEffect),
+            // [`Cli::configuration`] reads the last of the two.
+            | "-fdwarf2-cfi-asm" | "-fno-dwarf2-cfi-asm" => return Some(Self::Code),
             | "-mmmx" | "-msse" | "-msse2" | "-mfxsr" | "-m80387" | "-mx87" | "-m64" =>
                 return Some(Self::Baseline),
             | "-mno-mmx" | "-mno-sse" | "-mno-sse2" | "-mno-fxsr" | "-mno-80387" | "-mno-x87"
@@ -1861,9 +1880,12 @@ impl LanguageFlag {
             return Some(Self::ErrorLimit);
         }
         if let Some(value) = text.strip_prefix("-ffp-contract=") {
+            use crate::configuration::FpContract as F;
             return Some(Self::FpContract(match value {
-                | "off" | "on" => Some(true),
-                | "fast" | "fast-honor-pragmas" => Some(false),
+                | "off" => Some(F::Off),
+                | "on" => Some(F::On),
+                | "fast" => Some(F::Fast),
+                | "fast-honor-pragmas" => Some(F::FastHonorPragmas),
                 | _ => None,
             }));
         }
@@ -1995,7 +2017,8 @@ impl LanguageFlag {
             | Self::Baseline
             | Self::BaselineOff
             | Self::Builtins => configuration,
-            | Self::FpContract(Some(off)) => configuration.with_no_contraction(off),
+            | Self::FpContract(Some(contraction)) =>
+                configuration.with_contraction(Some(contraction)),
             // GCC's and Clang's `-Wall` hold `-Wimplicit` and
             // `-Wreturn-mismatch`, each in its own way.
             | Self::AllWarnings(enabled) => configuration.with_all_warnings(enabled),
