@@ -355,7 +355,7 @@ int d[0];
         std::thread::scope(|scope| {
             for worker in 0..workers {
                 let (cases, failures) = (&cases, &failures);
-                _ = scope.spawn(move || {
+                drop(scope.spawn(move || {
                     let root = directory(&format!("matrix-{worker}"));
                     for case in cases.iter().skip(worker).step_by(workers) {
                         let fields: Vec<&str> = case.split('|').collect();
@@ -403,7 +403,7 @@ int d[0];
                             ));
                         }
                     }
-                });
+                }));
             }
         });
         let failures = failures.into_inner().unwrap();

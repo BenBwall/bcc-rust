@@ -318,11 +318,14 @@ impl<'tu> Context<'tu> {
     }
 
     /// Whether, under Clang's rules, the command line's classification
-    /// decides an extension diagnostic a pragma reaches
-    /// ([`Self::pragma_extension_severity`]), so that the severity it gives
-    /// is final: `-Wno-error=` has had its say.
+    /// decides an extension diagnostic of a warning option that a pragma
+    /// reaches ([`Self::pragma_extension_severity`]), so that the severity
+    /// it gives is final: `-Wno-error=` has had its say. One of no warning
+    /// option (`ExtensionOption::None`) keeps the extension policy.
     fn clang_command_line_decides(&self, reach: ExtensionReach, source: SourceVectors) -> bool {
         self.configuration.compiler_identity().rules() == RuleSet::Clang
+            && reach.option != ExtensionOption::None
+            && self.extension_pragma_governs(reach.group, source)
             && self
                 .everything_class_outside_pedantic(reach.option, source)
                 .is_none()
