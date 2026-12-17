@@ -295,6 +295,7 @@ pub(crate) fn analyze<'tu>(
     context: &mut Context<'tu>,
     unit: &ParsedTranslationUnit<'tu>,
 ) -> SemanticTranslationUnit<'tu> {
+    context.begin_diagnostic_phase(crate::translation_phases::DiagnosticPhase::Semantic);
     let scratch = Bump::new();
     let mut analyzer = Analyzer::new(context, &scratch);
     analyzer.record_weak_names(unit.external_declarations(), unit.root_ends());

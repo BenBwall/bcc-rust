@@ -91,7 +91,9 @@ impl Expander<'_, '_, '_, '_> {
             // the error limit at (`Preprocessor::collect_with_limit`).
             if matches!(self.output_purpose, OutputPurpose::Parsing)
                 && self.context.error_limit_check_due()
-                && self.context.stop_at_error_limit()
+                && self
+                    .context
+                    .stop_at_error_limit(crate::translation_phases::StoppingPhase::Preprocessing)
             {
                 return None;
             }

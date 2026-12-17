@@ -48,6 +48,11 @@ mod literals;
 use std::path::Path;
 
 pub(crate) use diagnostic_pragmas::GroupPragma;
+use diagnostics::ErrorReading;
+pub(crate) use diagnostics::{
+    DiagnosticPhase,
+    StoppingPhase,
+};
 pub(crate) use expansion_sites::ArgumentSubstitution;
 use expansion_sites::ExpansionSites;
 pub(crate) use fix_it_places::FixItPlacement;
@@ -260,6 +265,11 @@ pub(crate) struct Context<'tu> {
     /// diagnostics with the limit's message even if errors it folds leave
     /// it short of the stopping error.
     pub(crate) stopped_at_error_limit: bool,
+    /// The preprocessor ended the parser's input early because its own
+    /// errors reached the error limit ([`Self::stop_at_error_limit`]): the
+    /// parser still reads the tokens it produced, whose diagnostics the
+    /// reporter places among the preprocessor's.
+    pub(crate) input_cut_at_error_limit: bool,
     /// The distinct places of the queued errors, which bound from below the
     /// errors the reporter writes ([`Self::stop_at_error_limit`]).
     error_places: diagnostics::ErrorPlaces<'tu>,
@@ -309,15 +319,24 @@ pub(crate) struct Context<'tu> {
     pub(super) pending_errors: ArenaQueue<'tu, TranslationError<'tu>>,
     /// The stretch of source the preprocessor was reading when it queued a
     /// diagnostic, by the diagnostic's range in each source arena: which
-    /// reading of a file read more than once the diagnostic is in. Like the
-    /// ranges, they follow their arena's lifetime.
-    error_readings: [ArenaMap<'tu, SourceVectors, u32>; 3],
+    /// reading of a file read more than once the diagnostic is in, and how
+    /// far its output had come ([`ErrorReading`]). Like the ranges, they
+    /// follow their arena's lifetime.
+    error_readings: [ArenaMap<'tu, SourceVectors, ErrorReading>; 3],
     /// How many leading pending errors have had their reading recorded in
     /// `error_readings`.
     recorded_errors: usize,
     suppressed_errors: usize,
     /// Error-severity diagnostics already taken from `pending_errors`.
     drained_errors: usize,
+    /// Every diagnostic taken from `pending_errors` so far, suppressed ones
+    /// included: the queue position, counted from the first diagnostic of
+    /// the unit, of the next one taken.
+    popped_errors: usize,
+    /// The queue positions, counted as `popped_errors` counts them, at which
+    /// parsing and then semantic analysis began to queue diagnostics
+    /// ([`Self::begin_diagnostic_phase`]).
+    diagnostic_phase_starts: [usize; 2],
     /// Counts each change to a queued diagnostic that can change
     /// [`Self::error_count`]: one leaving the queue or being suppressed.
     queue_edits: u64,

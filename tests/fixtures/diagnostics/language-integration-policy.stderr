@@ -1,9 +1,3 @@
-warning: 'imaginary constant' is a GNU extension [-Wpedantic]
- --> language-integration-policy.c:1:15
-  |
-1 | #define VALUE 2j
-  |               ^^
-
 warning: '__has_c_attribute' is a C23 extension [-Wc23-extensions]
  --> language-integration-policy.c:2:5
   |
@@ -35,5 +29,11 @@ warning: attribute ignored: `dllexport` [-Wignored-attributes]
   |                             ^^^^^^^^^ attribute ignored here
   |
   = note: Clang -Wignored-attributes: the attribute does not apply to this declaration, or bcc drops its effect (see language-standards.md, "Attribute status")
+
+warning: 'imaginary constant' is a GNU extension [-Wpedantic]
+ --> language-integration-policy.c:1:15
+  |
+1 | #define VALUE 2j
+  |               ^^
 
 6 warnings generated.

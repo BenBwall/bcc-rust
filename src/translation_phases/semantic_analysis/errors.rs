@@ -169,6 +169,19 @@ pub(crate) enum ReportOrder {
     /// (`c_parse_final_cleanups` in `c-decl.cc`, `analyze_functions` in
     /// `cgraphunit.cc`).
     UnitEnd,
+    /// At the place it names among semantic analysis's own diagnostics, but
+    /// reported once the token after this closing brace was read, as Clang
+    /// reports a scope's unused declarations on leaving it
+    /// (`Sema::ActOnPopScope`) and a function's end
+    /// (`Sema::ActOnFinishFunctionBody`) after its parser consumed the
+    /// brace: a directive between the brace and the next token is reported
+    /// first.
+    Reached(SourceVectors),
+    /// At the place it names among semantic analysis's own diagnostics, but
+    /// reported once this token was read: GCC places a deprecated name's use
+    /// at the first token of its line (`input_location`), and reports it
+    /// after whatever the lexer reported up to the name.
+    ReadAt(SourceVectors),
 }
 
 /// What an excess initializer element lies beyond, as GCC and Clang word it.

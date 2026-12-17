@@ -38,7 +38,6 @@ from pathlib import Path
 
 FIXTURES = Path(__file__).resolve().parent.parent / "tests/fixtures/diagnostics"
 CLANG_FIXTURE = FIXTURES / "clang_extension_pragmas.matrix"
-KNOWN_FIXTURE = FIXTURES / "clang_extension_pragmas.known"
 MAIN_FIXTURE = FIXTURES / "extension_pragmas_main.matrix"
 
 # Every diagnostic of the table, one per line: the C11 ones are extensions
@@ -221,35 +220,6 @@ def membership(clang):
     return 1 if failures else 0
 
 
-def known(bcc, check):
-    """The cases where bcc's diagnostics differ from Clang's as a set, each
-    with bcc's: only a fatal error may differ, because bcc reports the
-    diagnostics of token conversion (a `_BitInt` literal suffix) before the
-    parser's of earlier lines and stops at the first fatal one it reports;
-    any other difference is a failure here."""
-    lines, wrong = [], []
-    cases = CLANG_FIXTURE.read_text().splitlines()[1:]
-    with tempfile.TemporaryDirectory() as directory:
-        for case in cases:
-            standard, command_line, layout, spec, wanted = case.split("|")
-            if wanted == "SKIP":
-                continue
-            found = reported([bcc, "--clang-mode", "-nostdlibinc", "-ferror-limit=0"],
-                             [f"-std={standard}", *command_line.split()],
-                             source(layout, pragmas_of(spec)), directory)
-            if sorted(found) == sorted(wanted.split()):
-                continue
-            if "fatal-error" not in wanted:
-                wrong.append(f"{case} -> {' '.join(found)}")
-                continue
-            lines.append("|".join([standard, command_line, layout, spec, " ".join(found)]))
-    if wrong:
-        print("\n".join(wrong))
-        sys.exit(f"{len(wrong)} cases differ from Clang in more than the fatal error's place")
-    write(KNOWN_FIXTURE, lines, check)
-    return 0
-
-
 def encode(text):
     """`text` on one fixture line: `\\`, `\n` and `|` escaped as `\\\\`,
     `\\n` and `\\p`."""
@@ -272,15 +242,10 @@ def main():
     parser.add_argument("--clang")
     parser.add_argument("--main", help="bcc built from main, for the unchanged cases")
     parser.add_argument("--membership", action="store_true")
-    parser.add_argument("--known", metavar="BCC",
-                        help="record the cases where BCC stops at another fatal error than "
-                             "Clang, which bcc's reporter orders by phase")
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     if args.membership:
         return membership(args.clang)
-    if args.known:
-        return known(args.known, args.check)
     with tempfile.TemporaryDirectory() as directory:
         if args.clang:
             lines = [f"#body {encode(BODY)}"]
@@ -294,8 +259,10 @@ def main():
         if args.main:
             lines = []
             for name, standard, options, text in MAIN_CASES:
+                # As `other_pragmas_match_main` runs it, without an error limit.
                 done = run([args.main, "--clang-mode", "-nostdlibinc"],
-                           [f"-std={standard}", *options.split()], text, directory)
+                           [f"-std={standard}", "-ferror-limit=0", *options.split()], text,
+                           directory)
                 lines.append("|".join([name, standard, options, encode(text),
                                        str(done.returncode), encode(done.stderr)]))
             write(MAIN_FIXTURE, lines, args.check)

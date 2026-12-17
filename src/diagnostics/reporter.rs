@@ -21,8 +21,10 @@ use super::{
 use crate::{
     translation_phases::{
         Context,
+        DiagnosticPhase,
         ErrorSeverity,
         GetSourceVectors,
+        ReadingPosition,
         SourceVector,
         SourceVectors,
         TranslationError,
@@ -38,6 +40,11 @@ use crate::{
 
 /// Renders diagnostics to a caller's writer (stderr, for the CLI) and
 /// summarizes them at the end, like `N errors and M warnings generated`.
+///
+/// The phases run one after the other, but the reporter writes their
+/// diagnostics in the order of the places in the unit where they arose, as
+/// Clang and GCC, which run them together, report them
+/// ([`Self::order_source_runs`], `docs/design/diagnostic-order.md`).
 ///
 /// An error reported at exactly the same place as an earlier error from the
 /// same mistake is folded into it rather than printed again: a parser error
@@ -115,24 +122,34 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
         // error in the unit, whichever phase reports it.
         let warning = diagnostic.severity == ErrorSeverity::Warning
             || (tcc && is_semantic(error) && error.group().is_some());
-        let ordering_location = match error {
+        let phase = diagnostic_phase(error, context);
+        // Where the diagnostic arose, in the file it names: the parser's
+        // token, or the place, the closing brace or the unit's end that
+        // semantic analysis reports it at.
+        let place = match error {
             | TranslationError::Parsing(error) => error.ordering_location,
-            // Preprocessing errors may still point into a macro definition.
-            | _ if !warning => None,
             | _ => match report_order(error) {
-                | ReportOrder::AtSite => location
-                    .first()
-                    .map(|source| (source.source_file_index, source.index)),
+                | ReportOrder::AtSite | ReportOrder::Reached(_) | ReportOrder::ReadAt(_) =>
+                    location
+                        .first()
+                        .map(|source| (source.source_file_index, source.index)),
                 | ReportOrder::After(token) => context
                     .get_source_vectors(token)
                     .first()
                     .map(|source| (source.source_file_index, source.index)),
-                // Last in its file's run, which ends the diagnostics.
                 | ReportOrder::UnitEnd => location
                     .first()
                     .map(|source| (source.source_file_index, u32::MAX)),
             },
         };
+        // Within their phase, the errors of semantic analysis and the
+        // parser's extension errors keep the order they were found in; the
+        // preprocessor's are placed with the others.
+        let ordering_location = place.filter(|_| {
+            warning
+                || phase == DiagnosticPhase::Preprocessing
+                || matches!(error, TranslationError::Parsing(_))
+        });
         // TCC reports as it reads, in one pass, so the warnings of one line
         // come in the order it compiles them, which semantic analysis
         // follows, rather than in the order of the places they point at:
@@ -198,6 +215,25 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
                 diagnostic,
                 location,
                 ordering_location,
+                place,
+                phase,
+                // A preprocessing diagnostic arose after the last token the
+                // preprocessor had handed on, wherever it points; one Clang
+                // reports on leaving a scope, once the next token was read.
+                after: match report_order(error) {
+                    | _ if phase == DiagnosticPhase::Preprocessing =>
+                        context.output_position_at(source),
+                    | ReportOrder::Reached(closing) =>
+                        Some(context.position_after(closing).unwrap_or(UNIT_END)),
+                    | ReportOrder::ReadAt(token) => context.token_position(token),
+                    | ReportOrder::AtSite => construct_end(error, context),
+                    | _ => None,
+                },
+                // The parser's reports of the end of an input the error
+                // limit cut short come after everything it reports.
+                at_cut_end: context.input_cut_at_error_limit
+                    && matches!(error, TranslationError::Parsing(error) if error.found.is_none()),
+                position: None,
                 tcc_line,
                 sequence: self.pending.len(),
                 foldable,
@@ -230,6 +266,11 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
             diagnostic,
             location: &[],
             ordering_location: None,
+            place: None,
+            phase: DiagnosticPhase::Semantic,
+            after: None,
+            at_cut_end: false,
+            position: None,
             tcc_line: None,
             sequence: self.pending.len(),
             foldable: false,
@@ -262,6 +303,11 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
                         .at(severity, SourceVectors::default()),
                         location: &[],
                         ordering_location: None,
+                        place: None,
+                        phase: DiagnosticPhase::Preprocessing,
+                        after: None,
+                        at_cut_end: false,
+                        position: None,
                         tcc_line: None,
                         sequence: 0,
                         foldable: false,
@@ -378,7 +424,7 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
         // queued are sure to reach the stopping error here
         // (`Context::stop_at_error_limit`).
         debug_assert!(
-            !context.stopped_at_error_limit
+            !(context.stopped_at_error_limit || context.input_cut_at_error_limit)
                 || self.fatal_reported
                 || self.limit_reached
                 || context.configuration.fatal_errors()
@@ -522,17 +568,25 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
         while let Some(error) = context.pop_pending_error() {
             self.report(&error, context);
         }
-        self.order_source_runs();
+        self.order_source_runs(context);
         self.flush(context, out)
     }
 
-    /// Lookahead can fetch a warning beyond the current parser error. Order
-    /// each file run only after folding; preprocessing errors, file
-    /// transitions and unknown locations remain barriers, and macro
-    /// diagnostics use their captured invocation. Must be followed by
+    /// Puts the pending diagnostics in the order the imitated compiler
+    /// reports them, which reads the unit once with all its phases
+    /// together: by the place in the unit, as it was read, where each arose
+    /// ([`ReadingPosition`]). Each phase keeps its own order, in which runs
+    /// of placed diagnostics are ordered by place: the parser's lookahead
+    /// can fetch a warning beyond its current error, and the preprocessor
+    /// lexes a file whole when it opens it. Unplaced diagnostics and the
+    /// errors of semantic analysis stay where their phase reported them
+    /// ([`Self::order_phase_runs`]). The phases are then merged by place,
+    /// earlier phases first at one place ([`Self::merge_phases`]). Runs after
+    /// folding and before the error limit and fatal errors stop the output,
+    /// so those stop where the imitated compiler stops. Must be followed by
     /// [`Self::flush`], since the pending indices that folding remembers no
     /// longer hold.
-    fn order_source_runs(&mut self) {
+    fn order_source_runs(&mut self, context: &Context<'_>) {
         // Under TCC's format, a line whose warnings all come from semantic
         // analysis orders them as they were reported.
         let mut mixed_lines = ArenaMap::with_hasher_in(FxBuildHasher, self.arena);
@@ -549,19 +603,97 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
                 && mixed_lines.get(&(file, line)) == Some(&false)
             {
                 pending.ordering_location = Some((file, line));
+                pending.place = Some((file, line));
             }
         }
-        for run in self.pending.chunk_by_mut(|left, right| {
-            left.ordering_location.is_some()
-                && left.ordering_location.map(|(file, _)| file)
-                    == right.ordering_location.map(|(file, _)| file)
-        }) {
-            // Diagnostics at one location keep the order they were reported
-            // in. An unstable sort with that tiebreak needs no buffer.
-            run.sort_unstable_by_key(|diagnostic| {
-                (diagnostic.ordering_location, diagnostic.sequence)
+        self.place_in_unit(context);
+        self.order_phase_runs();
+        self.merge_phases();
+    }
+
+    /// Finds where in the unit, as it was read, each pending diagnostic
+    /// arose: its place in the reading of its file that holds it, the last
+    /// of its phase's earlier diagnostics or the preprocessor's output then
+    /// telling the readings of a file read twice apart.
+    fn place_in_unit(&mut self, context: &Context<'_>) {
+        let mut last: [Option<ReadingPosition>; 3] = [None; 3];
+        for pending in &mut self.pending {
+            let phase = pending.phase as usize;
+            let preprocessing = pending.phase == DiagnosticPhase::Preprocessing;
+            let reading = pending.diagnostic.reading.unwrap_or_default();
+            let position = pending.place.and_then(|(file, offset)| {
+                if offset == u32::MAX {
+                    return Some(UNIT_END);
+                }
+                // A directive's diagnostic is in the reading it was queued
+                // in, though its place lies past an `#include` that ends it.
+                if preprocessing
+                    && let Some(position) = context.queued_reading_position(reading, file, offset)
+                {
+                    return Some(position);
+                }
+                let hint = if preprocessing {
+                    pending.after.or(last[phase])
+                } else {
+                    last[phase]
+                };
+                context.reading_position(reading, file, offset, hint)
             });
+            if let Some(position) = position.filter(|&position| position != UNIT_END) {
+                last[phase] = Some(position);
+            }
+            pending.position = if pending.at_cut_end {
+                Some(UNIT_END)
+            } else if preprocessing {
+                // Placed among the preprocessor's own diagnostics no earlier
+                // than its output had come.
+                match (position, pending.after) {
+                    | (Some(position), Some(after)) => Some(position.max(after)),
+                    | (position, after) => position.or(after),
+                }
+            } else {
+                position
+            };
         }
+    }
+
+    /// Orders each run of one phase's diagnostics that have a place by their
+    /// places, those at one place in the order they were reported. An
+    /// unstable sort with that tiebreak needs no buffer.
+    fn order_phase_runs(&mut self) {
+        for run in self.pending.chunk_by_mut(|left, right| {
+            left.phase == right.phase
+                && left.ordering_location.is_some()
+                && right.ordering_location.is_some()
+                && left.position.is_some()
+                && right.position.is_some()
+        }) {
+            if run.len() > 1 && run[0].ordering_location.is_some() && run[0].position.is_some() {
+                run.sort_unstable_by_key(|diagnostic| (diagnostic.position, diagnostic.sequence));
+            }
+        }
+    }
+
+    /// Merges the phases' diagnostics by place, keeping each phase's order:
+    /// a diagnostic counts as placed no earlier than the phase's diagnostics
+    /// before it, and one without a place sits with the one before it.
+    fn merge_phases(&mut self) {
+        let mut reached: [ReadingPosition; 3] = [(0, 0); 3];
+        for (rank, pending) in self.pending.iter_mut().enumerate() {
+            let phase = pending.phase as usize;
+            if let Some(position) = pending.position {
+                reached[phase] = reached[phase].max(position);
+            }
+            // A diagnostic reported later than the place it names.
+            if let Some(after) = pending.after {
+                reached[phase] = reached[phase].max(after);
+            }
+            pending.position = Some(reached[phase]);
+            pending.sequence = rank;
+        }
+        self.pending.sort_unstable_by_key(|diagnostic| {
+            (diagnostic.position, diagnostic.phase, diagnostic.sequence)
+        });
     }
 
     pub(crate) fn new(arena: &'r Bump, diagnostics: &'tu Bump, color: RenderColor) -> Self {
@@ -596,6 +728,43 @@ fn too_many_errors<'tu>(diagnostics: &'tu Bump, context: &Context<'_>) -> Diagno
         Explanation::new(diagnostics, message).at(ErrorSeverity::Error, SourceVectors::default());
     diagnostic.fatal = true;
     diagnostic
+}
+
+/// Where the unit ends, after every place in it.
+const UNIT_END: ReadingPosition = (u32::MAX, u32::MAX);
+
+/// The phase that reported `error`: its kind says so, but for the
+/// extension diagnostics every phase reports, which the queue's order tells
+/// apart ([`Context::popped_phase`]).
+fn diagnostic_phase(error: &TranslationError<'_>, context: &Context<'_>) -> DiagnosticPhase {
+    match error.unclassified() {
+        | TranslationError::InitialProcessing(_)
+        | TranslationError::PreprocessorTokenizining(_)
+        | TranslationError::Preprocessing(_) => DiagnosticPhase::Preprocessing,
+        | TranslationError::Parsing(_) => DiagnosticPhase::Parsing,
+        | TranslationError::Semantic(_) => DiagnosticPhase::Semantic,
+        | TranslationError::Extension(_) | TranslationError::Classified(_) =>
+            context.popped_phase(),
+    }
+}
+
+/// Where the last token of what a semantic diagnostic is about was read:
+/// Clang analyzes a construct once it has parsed it, after whatever the
+/// preprocessor reported within it, such as an initializer's string
+/// concatenation.
+fn construct_end(error: &TranslationError<'_>, context: &Context<'_>) -> Option<ReadingPosition> {
+    let TranslationError::Semantic(error) = error.unclassified() else {
+        return None;
+    };
+    [
+        error.source_vectors,
+        error.highlights[0],
+        error.highlights[1],
+    ]
+    .into_iter()
+    .filter(|range| range.length() != 0)
+    .filter_map(|range| context.range_end_position(range))
+    .max()
 }
 
 /// Whether semantic analysis reported `error`.
@@ -633,7 +802,22 @@ impl<'r> DiagnosticReporter<'r, '_> {
 struct PendingDiagnostic<'r, 'tu> {
     diagnostic: Diagnostic<'tu>,
     location: &'r [SourceVector],
+    /// Its place among its own phase's diagnostics, a physical file and byte
+    /// offset; `None` keeps it where its phase reported it.
     ordering_location: Option<(u32, u32)>,
+    /// Where it arose, a physical file and byte offset (`u32::MAX` for the
+    /// end of the unit), which places it among the other phases'.
+    place: Option<(u32, u32)>,
+    phase: DiagnosticPhase,
+    /// For a preprocessing diagnostic, how far the preprocessor's output had
+    /// come when it was queued ([`Context::output_position_at`]); for one
+    /// reported on leaving a scope, where the next token was read. It is
+    /// placed no earlier.
+    after: Option<ReadingPosition>,
+    /// A parser report of the end of an input the error limit cut short.
+    at_cut_end: bool,
+    /// Its place in the unit as it was read, once ordering finds it.
+    position: Option<ReadingPosition>,
     /// Under TCC's format, a warning's line, by where it starts, and whether
     /// semantic analysis reported it.
     tcc_line: Option<(u32, bool)>,
