@@ -14,7 +14,8 @@ found **26 distinct defects**, every one present on `main`: 21 panics,
 internal errors, endless loops or wrong output (among them a valid GNU
 paste rejected and an invalid WebAssembly module emitted), and 5 quadratic
 or unbounded costs; the diagnostic-quality sample found one more, a
-message split by a raw new-line. All are fixed or refused by name, each with a regression test; the
+message split by a raw new-line, and the pull request's review a 27th, a
+quadratic cost of the same kind as the 24th. All are fixed or refused by name, each with a regression test; the
 pull request's checks are listed at the end. What remains (no error limit,
 quadratic costs GCC and Clang share, the interpreter's memory per byte) is
 recorded under "Not bcc's, or left".
@@ -111,43 +112,47 @@ Each finding below is one root cause, with its minimised input, the input
 the sweep met it on, what went wrong, the commit that introduced the code it
 was in (and the pull request that merged it, where `git log -S` finds it),
 and what this branch does. "Pre-existing" means `main` at `382cfe9c9`
-fails the same way; every finding was.
+fails the same way; every finding was. "Later error" says whether an
+independent error after the minimised input in the same file
+(`void later_fn(void) { later_undeclared = 1; }`) is still reported on this
+branch, under both identities and in the finding's mode.
 
 ### Panics, internal errors and invalid output
 
-| # | Minimised input | Found in | Cause | Introduced | Status |
-| --- | --- | --- | --- | --- | --- |
-| 1 | `char g(char *p) { return p[-__PTRDIFF_MAX__ - 1]; }` (native back end) | `gcc.dg/Warray-bounds-22.c`, `pr82596.c`, `pr94121.c` as they are | the selector's displacement bound took `i64::abs` of `i64::MIN` | `f2bc3e9fc` (#78) | fixed (`25dce0984`): unsigned magnitudes |
-| 2 | `size_t f(char *p) { return __builtin_object_size (p, 0); }` on `wasm32` | the first round's generated programs, WebAssembly arm | object sizes were computed and returned in 64 bits where `size_t` is 32: a verifier failure | `57d05f041` (#72) | fixed (`4cf5c7c37`) |
-| 3 | `#include "x.h" -` at the end of a file without a new-line | `#include __FILE__-` (pp mutation) | reading the directive's tail popped the includer's frame, and pushing the header's unwrapped an empty stack; the first repair let a self-including file recurse forever, since the stack never deepened | `b432cc438` (#8) | fixed (`ec3b77438`, `7b54d5de6`): the tail is discarded in place and the nesting limit still counts |
-| 4 | `#embed "f"` at the end of a file without a new-line | `#embed __FILE__` (pp mutation) | the same frame pop through `#embed` | `2ee16058e` (#33) | fixed (`23de76c89`) |
-| 5 | `void fun(int a[({ void h(void) {} 10; })]) {}` | `gcc.dg/noncompile/pr30552-4.c` as it is | a nested definition in a definition's parameter took the function number its enclosing definition had reserved; analysis asserted | `dd390429d` (#72) | refused by name (`fd7746ae8`); GCC accepts it, so analysing it is left |
-| 6 | `int foo(_BitInt(236) n, struct { char a[n]; } o)`, `char a[n]` with a wide `n` | `gcc.dg/debug/dwarf2/pr114015.c` | a VLA bound held in memory (a `_BitInt` over 128 bits) was read as a register value: internal error | `033f98084` (#72) | fixed (`758df8db2`): the low limb |
-| 7 | `_BitInt(129) *x; _Decimal64 *y; x[0] = y[0];` | `gcc.dg/bitint-10.c`, `dfp/bitint-4.c` | no lowering for wide `_BitInt` ↔ decimal: internal error | `06bbbd123` (#493) | refused by name (`2735f205d`); calling libgcc's `__bid_*bitint*` routines is left |
-| 8 | `struct foo { int k; int p[][n]; }; sizeof (struct foo)` | `gcc.dg/ubsan/flex-array-counted-by-bounds-2.c` | a flexible member of variably modified element type had no size formula, so the record had none: internal error | `b0e2e9067` (#254) | fixed (`6b31839c0`): it occupies no bytes; GCC prints 4 and 424 for the test's shapes, as bcc now does |
-| 9 | `void *alloca (); ... alloca ()` | `gcc.dg/Walloca-16.c` | a call of an unprototyped `alloca` with other than one argument was expanded in place without its operand: internal error | `58b3d278c` (#355) | fixed (`bd5bfb5fa`): the function is called, as GCC does; GCC's warning and Clang's error for the count are left |
-| 10 | `int main(void) { char a[] = {}; f(a); }` on `wasm32` | targeted initializer program, WebAssembly arm | a frame of only empty slots declared no frame pointer, which the slot's address reads: an invalid module and a panic in the text writer | `4e64d40da` (#168) | fixed (`b207ea5a4`) |
-| 11 | `int f(_Static_assert);` | token mutation of a generated program | after a parameter, a token that starts declarations restarted the parameter loop without reading anything: an unbounded loop keeping an empty parameter per turn, until memory ran out | `64afafcaf` (#119) | fixed (`60cf618c6`, `34dec7788`) |
-| 12 | `int f(a [[x]] b);`, `f(f()[[` | attribute and token mutations | parameter-list recovery stopped on the token it was called for, and the list reported it again forever | `61d1556d3` (#119) | fixed (`34dec7788`): recovery consumes the stray token |
-| 13 | `__auto_type(a,p` (GCC's rules) | keyword insertion | a declarator past GCC's first fault was analysed as a valid inference and its missing initializer unwrapped | `8038f046b` (#203) | fixed (`3a390de4f`) |
-| 14 | `main;` | token duplication in a diagnostics fixture | Clang's rules for `main` asked the severity of a diagnostic at the empty source of absent specifiers | `31ae69a76` (#281) | fixed (`512403103`): the name, as Clang reports |
-| 15 | `__attribute__((deprecated)) int s; ... <80> return s;` (GCC's rules) | invalid UTF-8 mutation | GCC's line-start location subtracted bytes from a column that counts characters (the byte is held as three) | `2988ec6fc` (#362) | fixed (`c47084963`) |
-| 16 | `_BitInt((_BitInt(1000))1) a;` | token duplication in `stdbit.c` | Clang's width reading masked by `128 - bits` of the width's type, negative for a type wider than 128 | `b85a2eb02` (#174) | fixed (`beb58c225`) |
-| 17 | `__attribute__((vector_size(1LL << 40))) int g;` | targeted attribute program | a 1 TiB vector was accepted and lowering had no layout: internal error | `d8ea5f4cc` (#33) | fixed (`69e475516`): refused past Clang's and GCC's lane limits; an 8 GiB vector Clang accepts, aligned past the IR's 2^31, is refused by name (`a5adc8494`) |
-| 18 | `#line 4294967295` then `#include "h.h"`, under `-E` | `#line` mutation | the line after the include overflowed computing the return marker | `59763ffa4` (#292) | fixed (`04198adc4`) |
-| 19 | `#define A(x,...) x##,##__VA_ARGS__` / `A(1)` | `gcc.dg/cpp/pr30805.c` (a `dg-do preprocess` test GCC passes) | the elided GNU comma left no placemarker, so `x ##` pasted with the next token of the file: a valid input rejected, `x` printed instead of `1` | `2ee16058e` (#33) | fixed (`ad69eb2ff`); `x ## , ## __VA_ARGS__ ## y`, where GCC and Clang both report pastes, still differs |
-| 25 | `static int bar (int); void foo (void) { int e; { int baz (void) { return bar (e); } } }` (GCC's rules) | `gcc.dg/debug/debug-4.c` | a nested function is lowered with the body around it, called or not, but reachability counted its references only when it was referenced: the static function it named was omitted, and lowering stopped with an internal error | `4cb220d3b` (#486) | fixed (`40e5274e0`): each nested function is reached from the function around it |
-| 26 | `void f(void) { 1 ? a(b : c); }` | a splice of two programs (seed 145,066; minimised `n{?a(b:`) | an identifier before `:` in a call's argument is taken for a label and left unread, while the call saw an operand starter after a missing comma and parsed another argument at the same token: an endless loop keeping an argument per turn until memory ran out | `8f688cc85` (#4) | fixed (`27fb69e30`) |
+| # | Minimised input | Found in | Cause | Introduced | Status | Later error |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | `char g(char *p) { return p[-__PTRDIFF_MAX__ - 1]; }` (native back end) | `gcc.dg/Warray-bounds-22.c`, `pr82596.c`, `pr94121.c` as they are | the selector's displacement bound took `i64::abs` of `i64::MIN` | `f2bc3e9fc` (#78) | fixed (`25dce0984`): unsigned magnitudes | yes |
+| 2 | `size_t f(char *p) { return __builtin_object_size (p, 0); }` on `wasm32` | the first round's generated programs, WebAssembly arm | object sizes were computed and returned in 64 bits where `size_t` is 32: a verifier failure | `57d05f041` (#72) | fixed (`4cf5c7c37`) | yes |
+| 3 | `#include "x.h" -` at the end of a file without a new-line | `#include __FILE__-` (pp mutation) | reading the directive's tail popped the includer's frame, and pushing the header's unwrapped an empty stack; the first repair let a self-including file recurse forever, since the stack never deepened | `b432cc438` (#8) | fixed (`ec3b77438`, `7b54d5de6`): the tail is discarded in place and the nesting limit still counts | n/a: the directive must end the file; an error in the header it includes is reported |
+| 4 | `#embed "f"` at the end of a file without a new-line | `#embed __FILE__` (pp mutation) | the same frame pop through `#embed` | `2ee16058e` (#33) | fixed (`23de76c89`) | n/a: the directive must end the file; errors before it and its own are reported |
+| 5 | `void fun(int a[({ void h(void) {} 10; })]) {}` | `gcc.dg/noncompile/pr30552-4.c` as it is | a nested definition in a definition's parameter took the function number its enclosing definition had reserved; analysis asserted | `dd390429d` (#72) | refused by name (`fd7746ae8`); GCC accepts it, so analysing it is left | yes |
+| 6 | `int foo(_BitInt(236) n, struct { char a[n]; } o)`, `char a[n]` with a wide `n` | `gcc.dg/debug/dwarf2/pr114015.c` | a VLA bound held in memory (a `_BitInt` over 128 bits) was read as a register value: internal error | `033f98084` (#72) | fixed (`758df8db2`): the low limb | yes |
+| 7 | `_BitInt(129) *x; _Decimal64 *y; x[0] = y[0];` | `gcc.dg/bitint-10.c`, `dfp/bitint-4.c` | no lowering for wide `_BitInt` ↔ decimal: internal error | `06bbbd123` (#493) | refused by name (`2735f205d`); calling libgcc's `__bid_*bitint*` routines is left | yes |
+| 8 | `struct foo { int k; int p[][n]; }; sizeof (struct foo)` | `gcc.dg/ubsan/flex-array-counted-by-bounds-2.c` | a flexible member of variably modified element type had no size formula, so the record had none: internal error | `b0e2e9067` (#254) | fixed (`6b31839c0`): it occupies no bytes; GCC prints 4 and 424 for the test's shapes, as bcc now does | yes |
+| 9 | `void *alloca (); ... alloca ()` | `gcc.dg/Walloca-16.c` | a call of an unprototyped `alloca` with other than one argument was expanded in place without its operand: internal error | `58b3d278c` (#355) | fixed (`bd5bfb5fa`): the function is called, as GCC does; GCC's warning and Clang's error for the count are left | yes |
+| 10 | `int main(void) { char a[] = {}; f(a); }` on `wasm32` | targeted initializer program, WebAssembly arm | a frame of only empty slots declared no frame pointer, which the slot's address reads: an invalid module and a panic in the text writer | `4e64d40da` (#168) | fixed (`b207ea5a4`) | yes |
+| 11 | `int f(_Static_assert);` | token mutation of a generated program | after a parameter, a token that starts declarations restarted the parameter loop without reading anything: an unbounded loop keeping an empty parameter per turn, until memory ran out | `64afafcaf` (#119) | fixed (`60cf618c6`, `34dec7788`) | yes |
+| 12 | `int f(a [[x]] b);`, `f(f()[[` | attribute and token mutations | parameter-list recovery stopped on the token it was called for, and the list reported it again forever | `61d1556d3` (#119) | fixed (`34dec7788`): recovery consumes the stray token; an attribute specifier there is read whole and reported once (`9c9bb89c6`) | yes |
+| 13 | `__auto_type(a,p` (GCC's rules) | keyword insertion | a declarator past GCC's first fault was analysed as a valid inference and its missing initializer unwrapped | `8038f046b` (#203) | fixed (`3a390de4f`) | yes |
+| 14 | `main;` | token duplication in a diagnostics fixture | Clang's rules for `main` asked the severity of a diagnostic at the empty source of absent specifiers | `31ae69a76` (#281) | fixed (`512403103`): the name, as Clang reports | yes |
+| 15 | `__attribute__((deprecated)) int s; ... <80> return s;` (GCC's rules) | invalid UTF-8 mutation | GCC's line-start location subtracted bytes from a column that counts characters (the byte is held as three) | `2988ec6fc` (#362) | fixed (`c47084963`) | yes |
+| 16 | `_BitInt((_BitInt(1000))1) a;` | token duplication in `stdbit.c` | Clang's width reading masked by `128 - bits` of the width's type, negative for a type wider than 128 | `b85a2eb02` (#174) | fixed (`beb58c225`) | yes |
+| 17 | `__attribute__((vector_size(1LL << 40))) int g;` | targeted attribute program | a 1 TiB vector was accepted and lowering had no layout: internal error | `d8ea5f4cc` (#33) | fixed (`69e475516`): refused past Clang's and GCC's lane limits; an 8 GiB vector Clang accepts, aligned past the IR's 2^31, is refused by name (`a5adc8494`) | yes |
+| 18 | `#line 4294967295` then `#include "h.h"`, under `-E` | `#line` mutation | the line after the include overflowed computing the return marker | `59763ffa4` (#292) | fixed (`04198adc4`) | yes |
+| 19 | `#define A(x,...) x##,##__VA_ARGS__` / `A(1)` | `gcc.dg/cpp/pr30805.c` (a `dg-do preprocess` test GCC passes) | the elided GNU comma left no placemarker, so `x ##` pasted with the next token of the file: a valid input rejected, `x` printed instead of `1` | `2ee16058e` (#33) | fixed (`ad69eb2ff`, `c6dae89e8`): a placemarker only where `##` stands before the comma, so every other comma paste keeps `main`'s spacing (exact `-E` tests against GCC and Clang); `x ## , ## __VA_ARGS__ ## y`, where GCC and Clang both report pastes, still differs | yes |
+| 25 | `static int bar (int); void foo (void) { int e; { int baz (void) { return bar (e); } } }` (GCC's rules) | `gcc.dg/debug/debug-4.c` | a nested function is lowered with the body around it, called or not, but reachability counted its references only when it was referenced: the static function it named was omitted, and lowering stopped with an internal error | `4cb220d3b` (#486) | fixed (`40e5274e0`): each nested function is reached from the function around it | yes |
+| 26 | `void f(void) { 1 ? a(b : c); }` | a splice of two programs (seed 145,066; minimised `n{?a(b:`) | an identifier before `:` in a call's argument is taken for a label and left unread, while the call saw an operand starter after a missing comma and parsed another argument at the same token: an endless loop keeping an argument per turn until memory ran out | `8f688cc85` (#4) | fixed (`27fb69e30`) | yes |
 
 ### Resource blow-ups
 
-| # | Minimised input | Measured before | Cause | Introduced | Status |
-| --- | --- | --- | --- | --- | --- |
-| 20 | `int a[] = { 1 1 1 ... };` and `f(1 1 1 ...)`, from one bad macro argument expanding to a million elements | 1,048,576 errors, 1.7 GB, 29 s | a list without separators reported each element again | the list productions | fixed (`122ad0745`): one error per run, later elements kept |
-| 21 | a 250 KB line with an error on every token | 1,906 errors, 485 MB of error output, over 60 s | every diagnostic quoted the whole line | `1b8c6f3bf` (#72) | fixed (`68dc95a02`): lines over 4,096 bytes are not quoted, as in Clang |
-| 22 | `int p(void)(void)...` (and with `[1]` alternating) | 4,096 levels: 1 GiB, 10.6 s; 2^18 levels past any cap | each level reported a function returning a function again, quoting the line | `f08b0342c` (#33) | fixed (`415eb54c7`, `f5ab7debe`): one error per declarator, as Clang; resource test |
-| 23 | `{ ... { #pragma STDC FENV_ACCESS ON ... } }`, or `#pragma pack` in nested parentheses | 8,000 levels: 1.3 GB; a self-including program: 2.5 GB | a pragma's place was kept between the output tokens' provenance, which split every enclosing construct's source range, so each copied its pieces: quadratic | `9d019dc80` (#72, `pack`), `f6e4e6212` (#523, `FENV_*`) | fixed (`5e39d3699`): kept in the retained arena; resource test |
-| 24 | `y = ((((...(x) 1);` (also `a[` and `({` nests) | 8,000 levels: 660 MB | a stray operand skipped in recovery was left out of the enclosing group's source, which then had to be copied, and each level copied it again | `61d1556d3` (#119) | fixed (`b23080f1b`): a recovered construct's source is every token it read; resource test |
+| # | Minimised input | Measured before | Cause | Introduced | Status | Later error |
+| --- | --- | --- | --- | --- | --- | --- |
+| 20 | `int a[] = { 1 1 1 ... };` and `f(1 1 1 ...)`, from one bad macro argument expanding to a million elements | 1,048,576 errors, 1.7 GB, 29 s | a list without separators reported each element again | the list productions | fixed (`122ad0745`): one error per run, later elements kept | yes |
+| 21 | a 250 KB line with an error on every token | 1,906 errors, 485 MB of error output, over 60 s | every diagnostic quoted the whole line | `1b8c6f3bf` (#72) | fixed (`68dc95a02`, `c60d6c2cb`): lines over 4,096 bytes are not quoted, and a diagnostic with nothing else to quote prints its place alone, as in Clang | yes |
+| 22 | `int p(void)(void)...` (and with `[1]` alternating) | 4,096 levels: 1 GiB, 10.6 s; 2^18 levels past any cap | each level reported a function returning a function again, quoting the line | `f08b0342c` (#33) | fixed (`415eb54c7`, `f5ab7debe`): one error per declarator, as Clang; resource test | yes |
+| 23 | `{ ... { #pragma STDC FENV_ACCESS ON ... } }`, or `#pragma pack` in nested parentheses | 8,000 levels: 1.3 GB; a self-including program: 2.5 GB | a pragma's place was kept between the output tokens' provenance, which split every enclosing construct's source range, so each copied its pieces: quadratic | `9d019dc80` (#72, `pack`), `f6e4e6212` (#523, `FENV_*`) | fixed (`5e39d3699`): kept in the retained arena; resource test | yes |
+| 24 | `y = ((((...(x) 1);` (also `a[` and `({` nests) | 8,000 levels: 660 MB | a stray operand skipped in recovery was left out of the enclosing group's source, which then had to be copied, and each level copied it again | `61d1556d3` (#119) | fixed (`b23080f1b`): a recovered construct's source is every token it read; resource test | yes |
+| 27 | `x = (1 ? (b : (1 ? (b : ... c))));`, and with a call around each level (`g(1 ? a(b : ...`) | the pull request's review, from finding 26's shape | 1,000 levels: 114 MB; 2,000: 336 MB; 4,000: 1.2 GB (2.6 GB with the calls) | recovery ended the second operand at `(b`, so the conditional's operands were no longer one range; merging them copied the third operand, which held the copy each conditional nested in it had made | `96e2b9c9b` (#119) | fixed (`e6f9e03ab`): a recovered conditional's source is its condition's and every token read since the `?`; 16,000 levels take 320 MiB; resource test | yes |
 
 ### Not bcc's, or left
 
@@ -160,6 +165,7 @@ fails the same way; every finding was.
 | `char a[] = { [0 ... 1000000000] = 1 };` | over the 1 GB cap in lowering | 10^8 elements take bcc 2.7 s and 312 MB; GCC and Clang each take more than 60 s; input amplification |
 | A 400 KB line in a macro body invoked 21 times, under `--tokens` | over the cap | 4 million output tokens, each printed with its place; amplification |
 | `gcc.dg/binary-constants-1.c`, `pr59992.c` as they are, and some 10 s timeouts in the first chunks | over 10 s | linear (checked at 1, 2, 4 and 8 times the size); the development profile on a loaded machine |
+| `#define E(fmt, ...) f(fmt , ## __VA_ARGS__)` with the variable arguments absent: `E(a)` | `f(a )`, and `"f(a )"` stringified, as on `main`; GCC and Clang print `f(a)` | a spacing difference `main` already had, pinned by a test so that changing it is deliberate; left |
 | `void fun(int a[({10;})]) {}` at file scope | accepted | GCC and Clang reject a statement expression outside a function; an accept-invalid, left |
 
 ## Diagnostic quality
@@ -189,22 +195,38 @@ following `#endif`, which COVERAGE.md's review criteria ask to avoid; left.
 
 ## Checks
 
-On this branch's head (`27fb69e30`), after merging `main` at `042056d59`:
+On the merged head (`fd8ec8784`, with `main` at `5e5fbaf39`):
 `cargo +nightly fmt --check`; `cargo clippy --all-targets -- -D warnings`
 and with `--features benchmarking-internals`; `cargo test --features
 benchmarking-internals --test allocation_count` (34 passed); `cargo test
---all-targets --no-fail-fast`: 4,644 passed and the four host-toolchain
+--all-targets --no-fail-fast`: 4,679 passed and the four host-toolchain
 failures expected on this machine
 (`coff_direct_objects_link_with_both_bundled_windows_linkers`,
 `default_windows_native_fallback_reports_shared_failures_plainly`,
 `every_target_definition_equals_live_clang_minus_documented_exclusions`,
 `every_mode_and_target_claims_the_gnu_and_clang_identity_clang_claims`);
-the script tests CI runs and this sweep's own; the WebAssembly explorer's
-build and both clippy runs and `web/pipeline/generate.sh --check`; the
-site crate's tests (`RUSTFLAGS= cargo test --features ssr,worker,compiler`
-in `web/`, one build job: 197 passed). The explorer smoke crate's
-`--release` build was not run (this machine's rules forbid release
-builds).
+the Python script tests CI runs (`scripts/agentbus/tests` and
+`test_codegraph_mcp.py`) and this sweep's own (21), which CI does not run;
+the WebAssembly explorer's build and both clippy runs and
+`web/pipeline/generate.sh --check`; the site crate's tests (one build job:
+197 passed). The explorer smoke crate's `--release` build was not run
+(this machine's rules forbid release builds).
+
+`-E` of every `gcc.dg/cpp` source, every `gcc.dg` source that pastes or
+takes variable arguments, and every test `.c` (2,486 files, 4,348 runs
+`main` accepts, both identities) is byte-identical to `main`'s after the
+placemarker repair.
+
+CI's workflows run only those two sets of Python tests. The other
+`scripts/test_*.py` are run by hand: `test_compare_coff_objects.py`,
+`test_compare_optimizers.py`, `test_conformance_common.py`,
+`test_crash_dialogs.py`, `test_gcc_identity_differential.py`,
+`test_libc_header_survey.py`, `test_malformed_input_sweep.py`,
+`test_mini_m4.py`, `test_random_program_conformance.py`,
+`test_reduce_conformance.py`, `test_rounding_differential.py`,
+`test_run_gcc_dg_execute.py`, `test_run_gcc_torture_execute.py`,
+`test_run_gcc_torture.py`, `test_run_program_corpus.py` and
+`test_unwind_differential.py`. This branch adds no workflow step for them.
 
 Byte identity with `main`'s binary (`382cfe9c9`): the diagnostics goldens
 under each fixture's own options and again with `--compiler-identity=gcc`
