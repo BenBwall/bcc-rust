@@ -2010,7 +2010,8 @@ mod tests {
     /// GNU `__alignof__` and `_Alignof` of an expression whose type is an
     /// array of unknown size, a flexible array member or `extern T a[];`,
     /// give its element type's alignment, as GCC and Clang do
-    /// (`flex-array-counted-by-2`).
+    /// (`flex-array-counted-by-2`); other such expressions and the type name
+    /// follow each identity's compiler.
     #[test]
     fn alignof_an_array_of_unknown_size_is_its_elements() {
         let probe = "struct s { int n; double d[]; } *p;\nstruct t { char c; struct { short x; } \
@@ -2029,6 +2030,34 @@ mod tests {
             assert!(
                 output.status.success(),
                 "{identity}: {}",
+                text(&output.stderr)
+            );
+        }
+        // Another expression of such a type, and the type name itself: GCC
+        // refuses both as incomplete; Clang takes the element's alignment
+        // (the type name is a C2y change it accepts in every mode).
+        for source in [
+            "_Static_assert(__alignof__(*(int (*)[])0) == 4, \"deref\");",
+            "_Static_assert(_Alignof(int[]) == 4 && __alignof__(short[]) == 2, \"type\");",
+        ] {
+            let check = |identity: &str| {
+                bcc(&[
+                    identity,
+                    "--target=x86_64-unknown-linux-gnu",
+                    "-nostdlibinc",
+                    "-fsyntax-only",
+                    "--input",
+                    source,
+                ])
+            };
+            assert!(
+                !check("--compiler-identity=gcc").status.success(),
+                "gcc {source}"
+            );
+            let output = check("--compiler-identity=clang");
+            assert!(
+                output.status.success(),
+                "clang {source}: {}",
                 text(&output.stderr)
             );
         }
