@@ -5422,11 +5422,29 @@ where the environment is observable). The native back end emits
 `vcvtps2ph`/`vcvtph2ps` (VEX only; `vcvtps2ph` names its destination in
 ModRM's r/m field), so MXCSR's DAZ, mode and flags apply; the interpreter
 converts exactly, with the immediate's mode or its modeled MXCSR's (to
-nearest).
+nearest), and refuses a program that then reads the flags, naming the
+instruction.
+
+LLVM's x86 intrinsics are pure to its optimizer, which drops a
+`llvm.x86.vcvtps2ph.128` whose result goes unused and merges two of one
+operand across a change of the rounding mode. Where the floating
+environment is observable (a module whose functions are `strictfp`; see "The optimizer"),
+the back end emits narrowing as an assembly statement (`vcvtps2ph`, with
+the immediate in its template, constraints `=x,x` and
+`memory(inaccessiblemem: readwrite)`, the access LLVM gives a constrained
+operation's environment), and widening as
+`llvm.experimental.constrained.fpext` with strict exceptions; elsewhere it
+keeps the intrinsic and LLVM's freedom, which Clang's builtins have too.
+bcc's own optimizer never removes, merges or moves an `intrinsic`
+instruction: GVN takes none as pure and dead-code elimination takes every
+one as having an effect.
 
 **Evidence.** `tests/fixtures/programs/x86_random.c` runs every step on
 the compiled arms against the pinned Clang's build, and the interpreter's
-refusal; `x86_mxcsr_effects.c` and `x86_fma_rounding.c` compare F16C under
+refusal; `x86_f16c_environment.c` checks unused conversions' flags and
+conversions on either side of a rounding change under `FENV_ACCESS` on
+every compiled arm, LLVM `-O2` included, against the instructions' own
+results; `x86_mxcsr_effects.c` and `x86_fma_rounding.c` compare F16C under
 DAZ and its flags, an alternating FMA's flags, FXRSTOR's clobbers and FMA
 of constants under `FE_UPWARD` with Clang's build;
 `tests/integration/x86_intrinsics.rs` checks the feature diagnostics and

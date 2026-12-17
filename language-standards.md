@@ -3479,6 +3479,11 @@ caller without it hears each identity's words, as for AVX.
   are the instructions on LLVM and the native back end and refused by name
   on WebAssembly ("x86 intrinsics" in `middle-end.md`). bcc's interpreter
   models a processor without them, so a step stops the run by name.
+  Each identity has its compiler's builtins: Clang's
+  `__builtin_ia32_rdseed{16,32,64}_step` answer `__has_builtin` only under
+  the Clang identity and GCC's `__builtin_ia32_rdseed_{hi,si,di}_step` only
+  under the GCC identity, and `__builtin_ia32_rdrand*_step` returns
+  `unsigned int` under Clang's and `int` under GCC's, as in each compiler.
   `<rdseedintrin.h>` is its own header, which each identity's umbrella
   includes; RDRAND is in `<immintrin.h>`, as in Clang, and in
   `<x86gprintrin.h>` under GCC's identity, as in GCC.
@@ -3498,7 +3503,13 @@ caller without it hears each identity's words, as for AVX.
 - F16C (`<f16cintrin.h>`) is the instructions, `vcvtps2ph` through
   `__builtin_ia32_vcvtps2ph` and `vcvtph2ps` through bcc's
   `__bcc_builtin_ia32_vcvtph2ps`, on LLVM and the native back end, so
-  MXCSR's rounding mode, DAZ and flags apply as on the processor; the
+  MXCSR's rounding mode, DAZ and flags apply as on the processor. Under
+  `FENV_ACCESS` (the pragma, `FENV_ROUND`, or the options that make the
+  rounding mode dynamic) they are operations on the floating environment
+  that no optimizer drops or merges: a conversion whose result goes unused
+  still raises its flags, and two on either side of a rounding change stay
+  two. Without it LLVM's optimizer may drop an unused conversion or merge
+  two of one operand, as Clang's builtins let it at any level. The
   interpreter converts exactly in its modeled MXCSR (to nearest, DAZ
   clear) and refuses reading the flags afterwards, as for the other SSE
   instructions. SHA (`<shaintrin.h>`) is plain C over the four lanes from

@@ -42,9 +42,11 @@ gaps by use, and records what this branch filled.
   program exits with status 0; `compiled` for a case that is compiled but
   not run; `host-skipped` for one whose feature the host lacks; `missing`
   where bcc declares no such intrinsic; `refused` where bcc names what it does not implement;
-  `wrong` and `error` otherwise. Results that are no function of their
-  operands (RDRAND, RDTSC, CPUID, `_mm_undefined_*`, the XSAVE areas) print
-  only their success flag; RCPPS and RSQRTPS compare within the
+  `wrong` and `error` otherwise. A step of RDRAND or RDSEED prints whether
+  it kept the instruction's contract (status 1 with any number, or status 0
+  with the destination cleared), not its number; other results that are no
+  function of their operands (RDTSC, CPUID, `_mm_undefined_*`, the XSAVE
+  areas) print only their success flag; RCPPS and RSQRTPS compare within the
   instructions' bound of 1.5 * 2^-12; intrinsics that fault in user mode or
   change the process (MXCSR writes, MONITOR, XRSTOR, XSETBV, FS base writes,
   `_mm_free`) are compiled and not run, their bodies kept reachable behind
@@ -53,7 +55,9 @@ gaps by use, and records what this branch filled.
   `_mm256_cast*128_*256`, which Intel leaves undefined, is not compared; the
   bit scans take random operands only, being undefined for zero; and a
   negated NaN operand of the negating FMAs may come out with either sign
-  (below).
+  (below). A family's program runs its cases in one process; one that
+  times out keeps the lines it printed, so the cases that finished keep
+  their judgement, and the tool runs the others again one at a time.
 
 Host: AMD EPYC with SSE4.2, AVX2, FMA, F16C, BMI2, AES, PCLMULQDQ, SHA,
 RDRAND, ADX, MOVBE, FSGSBASE, CLFLUSHOPT, CLWB, XSAVEC/XSAVES and AVX-512;
@@ -228,7 +232,26 @@ regression test that failed before:
 - **The audit** dropped compile-only bodies (so the direct object writer
   never met their assembly) and passed a case whose program printed every
   line and then failed; both are fixed, and the tables above come from the
-  corrected tool.
+  corrected tool. A review found two more: a family's program that timed
+  out lost what it had printed, so the case that hung and those that had
+  finished were all judged errors, and RDRAND and RDSEED were judged by
+  comparing runs rather than by the instruction's contract. Both are fixed
+  too (`test_a_timeout_keeps_what_ran_and_reruns_it`,
+  `test_random_steps_are_judged_by_their_contract`).
+- **F16C under `FENV_ACCESS` at LLVM `-O2`.** The conversions were LLVM's
+  target intrinsics, which its optimizer treats as pure: a narrowing whose
+  result went unused was deleted with its precision flag, and two
+  narrowings of one operand on either side of `fesetround` or
+  `_mm_setcsr` were merged into one. Clang's own builtins do the same at
+  `-O2`. Where the floating environment is observable, narrowing is an
+  assembly statement that reads and writes it now, and widening a
+  constrained extension (`x86_f16c_environment.c`). Elsewhere LLVM may
+  still drop or merge them, as for Clang.
+- **GCC's RDSEED and RDRAND builtins.** Under the GCC identity bcc offered
+  Clang's `__builtin_ia32_rdseed{16,32,64}_step`, which GCC 14 lacks, in
+  place of GCC's `__builtin_ia32_rdseed_{hi,si,di}_step`, and gave
+  `__builtin_ia32_rdrand*_step` Clang's `unsigned int` result where GCC's
+  is `int`. Each identity has its own spellings and result type now.
 
 Not bugs, but recorded:
 
