@@ -318,10 +318,8 @@ fn run_link(command: &mut Command) -> io::Result<Output> {
             .args(command.get_args())
             .output()?;
         let mut stderr = io::stderr().lock();
-        for line in String::from_utf8_lossy(&listed.stderr).lines() {
-            if let Some(words) = clang_listed_command(line)
-                && let Some((program, arguments)) = words.split_first()
-            {
+        for words in clang_listed_commands(&String::from_utf8_lossy(&listed.stderr)) {
+            if let Some((program, arguments)) = words.split_first() {
                 drop(write_command(
                     &mut stderr,
                     style,
@@ -334,17 +332,39 @@ fn run_link(command: &mut Command) -> io::Result<Output> {
     command.output()
 }
 
-/// The words of a command `clang -###` lists, ` "word" "word"...`, each
-/// quoted with `"`, `\` and `$` escaped by a backslash; `None` for its
-/// other lines (the version, the target, the installed directory).
+/// The commands `clang -###` lists in `text`, each ` "word" "word"...` with
+/// `"`, `\` and `$` escaped by a backslash and ended by an unquoted newline;
+/// a quoted word may hold a newline of its own, as an object named
+/// `new\nline.o` does. Its other lines (the version, the target, the
+/// installed directory) are none.
 #[expect(
     clippy::disallowed_types,
     reason = "The words of a startup command line clang printed are owned strings."
 )]
-fn clang_listed_command(line: &str) -> Option<Vec<String>> {
-    let mut rest = line.strip_prefix(' ')?;
-    let mut words = Vec::new();
+fn clang_listed_commands(text: &str) -> Vec<Vec<String>> {
+    let mut commands = Vec::new();
+    let mut rest = text;
     while !rest.is_empty() {
+        if let Some((words, after)) = clang_listed_command(rest) {
+            commands.push(words);
+            rest = after;
+        } else {
+            rest = rest.split_once('\n').map_or("", |(_, after)| after);
+        }
+    }
+    commands
+}
+
+/// The command `clang -###` lists at the start of `text`, and the text after
+/// its line; `None` if no command starts there.
+#[expect(
+    clippy::disallowed_types,
+    reason = "The words of a startup command line clang printed are owned strings."
+)]
+fn clang_listed_command(text: &str) -> Option<(Vec<String>, &str)> {
+    let mut rest = text.strip_prefix(' ')?;
+    let mut words = Vec::new();
+    loop {
         let mut word = String::new();
         let mut characters = rest.strip_prefix('"')?.chars();
         loop {
@@ -356,9 +376,16 @@ fn clang_listed_command(line: &str) -> Option<Vec<String>> {
         }
         words.push(word);
         rest = characters.as_str();
-        rest = rest.strip_prefix(' ').unwrap_or(rest);
+        if let Some(next) = rest.strip_prefix(' ') {
+            rest = next;
+            continue;
+        }
+        let after = rest
+            .strip_prefix("\r\n")
+            .or_else(|| rest.strip_prefix('\n'))
+            .or_else(|| rest.is_empty().then_some(rest))?;
+        return Some((words, after));
     }
-    (!words.is_empty()).then_some(words)
 }
 
 /// Writes a command as a compiler driver's `-v` or `-###` prints one, in
@@ -374,10 +401,13 @@ pub(crate) fn write_command<'a>(
         let bytes = word.as_encoded_bytes();
         let quoted = match style {
             | CommandStyle::Clang => true,
-            | CommandStyle::GccDryRun => !bytes.iter().all(|byte| {
-                byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'/' | b'-' | b'.')
-            }),
-            | CommandStyle::GccVerbose => false,
+            // GCC quotes an empty word in both forms (`""`).
+            | CommandStyle::GccDryRun =>
+                bytes.is_empty()
+                    || !bytes.iter().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'/' | b'-' | b'.')
+                    }),
+            | CommandStyle::GccVerbose => bytes.is_empty(),
             | CommandStyle::ClangVerbose =>
                 index == 0
                     || bytes
@@ -992,8 +1022,9 @@ mod tests {
     }
 
     /// `clang -###` lists each command with every word quoted, as
-    /// [`CommandStyle::Clang`] prints it; the words come back unescaped, and
-    /// the lines that name no command are none.
+    /// [`CommandStyle::Clang`] prints it; the words come back unescaped, a
+    /// newline inside a word included, and the lines that name no command
+    /// are none.
     #[test]
     fn clang_listed_commands_read_back_their_words() {
         let words = [
@@ -1003,28 +1034,47 @@ mod tests {
             "say \"hi\"",
             "C:\\x",
             "$HOME",
-        ];
-        let mut line = Vec::new();
-        write_command(
-            &mut line,
-            CommandStyle::Clang,
-            OsStr::new(words[0]),
-            words[1..].iter().map(OsStr::new),
-        )
-        .unwrap();
-        let line = String::from_utf8(line).unwrap();
-        assert_eq!(
-            clang_listed_command(line.trim_end()),
-            Some(words.map(str::to_owned).to_vec())
-        );
-        for other in [
-            "clang version 23.1.5",
-            "Target: x86_64-unknown-linux-gnu",
-            "InstalledDir: /usr/bin",
+            "new\nline.o",
             "",
-            " \"unterminated",
-        ] {
-            assert_eq!(clang_listed_command(other), None, "{other}");
+        ];
+        let mut listing = b"clang version 23.1.5\nTarget: x86_64-unknown-linux-gnu\n".to_vec();
+        for _ in 0..2 {
+            write_command(
+                &mut listing,
+                CommandStyle::Clang,
+                OsStr::new(words[0]),
+                words[1..].iter().map(OsStr::new),
+            )
+            .unwrap();
+            listing.extend_from_slice(b"InstalledDir: /usr/bin\n \"unterminated\n");
         }
+        let listing = String::from_utf8(listing).unwrap();
+        let expected = words.map(str::to_owned).to_vec();
+        assert_eq!(
+            clang_listed_commands(&listing),
+            [expected.clone(), expected.clone()]
+        );
+        assert_eq!(
+            clang_listed_commands(&listing.replace('\n', "\r\n")).len(),
+            2
+        );
+        for other in ["", "clang version 23.1.5\n", " \"unterminated", " \"a\"x"] {
+            assert!(clang_listed_commands(other).is_empty(), "{other}");
+        }
+    }
+
+    /// GCC quotes an empty word in `-v` and `-###`; Clang's `-v` leaves it
+    /// an empty field and its `-###` quotes it.
+    #[test]
+    fn empty_words_are_quoted_as_each_compiler_quotes_them() {
+        let print = |style| {
+            let mut line = Vec::new();
+            write_command(&mut line, style, OsStr::new("cc"), [OsStr::new("")]).unwrap();
+            String::from_utf8(line).unwrap()
+        };
+        assert_eq!(print(CommandStyle::GccVerbose), " cc \"\"\n");
+        assert_eq!(print(CommandStyle::GccDryRun), " cc \"\"\n");
+        assert_eq!(print(CommandStyle::Clang), " \"cc\" \"\"\n");
+        assert_eq!(print(CommandStyle::ClangVerbose), " \"cc\" \n");
     }
 }
