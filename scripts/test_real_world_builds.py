@@ -77,7 +77,53 @@ class ParserTests(unittest.TestCase):
 
     def test_ctest_summary(self):
         counts = rwb.count_tests("ctest", "95% tests passed, 1 tests failed out of 20\n", Path("."))
-        self.assertEqual(counts, {"total": 20, "pass": 19, "fail": 1})
+        self.assertEqual(counts, {"total": 20, "pass": 19, "fail": 1, "skip": 0})
+
+    def test_ctest_skips_are_not_passes(self):
+        # CTest counts a test skipped by SKIP_RETURN_CODE among those passed.
+        text = ("1/2 Test #1: pass ....   Passed    0.00 sec\n"
+                "2/2 Test #2: skip ....***Skipped   0.00 sec\n\n"
+                "100% tests passed, 0 tests failed out of 2\n\n"
+                "The following tests did not run:\n\t  2 - skip (Skipped)\n")
+        self.assertEqual(rwb.count_tests("ctest", text),
+                         {"total": 1, "pass": 1, "fail": 0, "skip": 1})
+
+    def test_a_regex_step_that_matched_nothing_is_unreported(self):
+        self.assertIsNone(rwb.count_tests({"kind": "regex", "pass": "^ok"}, "nothing\n"))
+        self.assertEqual(rwb.count_tests({"kind": "regex", "pass": "^ok", "expect": 2}, "x\n"),
+                         {"total": 0, "pass": 0, "fail": 0, "not_run": 2})
+
+    def test_only_a_shells_signal_report_is_a_crash(self):
+        for text, crashes in (("Killed test scenarios are disabled\n", 0),
+                              ("Aborted reading the input: retrying\n", 0),
+                              ("Segmentation fault (core dumped)\n", 1),
+                              ("Killed\n", 1),
+                              ("/bin/sh: line 1: 4242 Aborted (core dumped) ./t\n", 1),
+                              ("bash: line 3: 77 Killed                  ./t --long\n", 1)):
+            self.assertEqual(rwb.count_crashes(text), crashes, text)
+
+    def test_an_independent_outer_failure_after_a_sub_make_counts(self):
+        # The recipe that ran an ignored failing sub-make is not repeated
+        # by the next, independent failure one level up (review probe).
+        text = ("make[1]: *** [Inner:2: check] Error 1\n"
+                "make: [Makefile:3: inner] Error 2 (ignored)\n"
+                "make: *** [Makefile:5: outer] Error 1\n")
+        self.assertEqual(rwb.make_failures(text), ["check", "outer"])
+
+    def test_a_known_harness_failure_is_reported_as_known(self):
+        step = {"name": "check", "kind": "test", "summary": "automake",
+                "harness_failures": r"(\S+):err\b", "known_failures": ["./198.sysval"]}
+        text = ("# TOTAL: 3\n# PASS:  2\n# SKIP:  1\n# XFAIL: 0\n# FAIL:  0\n# XPASS: 0\n"
+                "# ERROR: 0\nFailed checks were:\n  ./198.sysval:err\n")
+        outcome = {"name": "check", "kind": "test", "exit": 2}
+        rwb.recount_step(outcome, step, text)
+        self.assertEqual(outcome["status"], "known-fail")
+        self.assertEqual(outcome["tests"]["known_fail"], 1)
+        self.assertEqual(rwb.aggregate_status([outcome]), "known-fail")
+        outcome = {"name": "check", "kind": "test", "exit": 2}
+        rwb.recount_step(outcome, step, text.replace("198.sysval", "199.other"))
+        self.assertEqual(outcome["status"], "fail")
+        self.assertEqual(outcome["tests"]["fail"], 1)
 
     def test_regex_summary_reports_tests_not_run(self):
         summary = {"kind": "regex", "pass": r"^ok", "fail": r"^bad", "expect": 3}
@@ -249,6 +295,35 @@ class ResultTests(unittest.TestCase):
             self.assertEqual(result["status"], "test-unreported")
 
 
+class AggregateTests(unittest.TestCase):
+    def test_a_recounted_result_takes_its_steps_status(self):
+        # An older result said test-fail for a step a newer manifest
+        # tolerates; its kept log passes (review probe).
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            logs = output / "logs" / "p-bcc"
+            logs.mkdir(parents=True)
+            (logs / "check.log").write_text(
+                "# TOTAL: 1\n# PASS:  1\n# SKIP:  0\n# XFAIL: 0\n# FAIL:  0\n# XPASS: 0\n"
+                "# ERROR: 0\n")
+            (output / "p-bcc.json").write_text(json.dumps({
+                "project": "p", "arm": "bcc", "label": "p-bcc", "status": "test-fail",
+                "steps": [{"name": "check", "kind": "test", "exit": 2, "status": "fail"}]}))
+            manifest = {"p": {"steps": [{"name": "check", "kind": "test", "summary": "automake",
+                                         "tolerate_exit": True}]}}
+            self.assertEqual(rwb.load_result(output / "p-bcc.json", manifest)["status"], "pass")
+
+    def test_results_are_written_whole_and_report_skips_a_broken_one(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            rwb.write_result(output / "p-clang.json", {
+                "project": "p", "arm": "clang", "label": "p-clang", "status": "pass",
+                "steps": []})
+            self.assertEqual(sorted(path.name for path in output.iterdir()), ["p-clang.json"])
+            (output / "q-clang.json").write_text('{"project": ')
+            self.assertIn("| Project |", rwb.render_report(output))
+
+
 class FileSafetyTests(unittest.TestCase):
     def test_remove_tree_refuses_paths_outside_the_root(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -342,6 +417,7 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(result["steps"][1]["tests"], {"total": 2, "pass": 2, "fail": 0})
         self.assertEqual(len(result["compiles"]["units"]), 2)
         self.assertFalse((self.output / "work" / "tiny-bcc").exists())
+        self.assertFalse((self.output / "bin" / "tiny-bcc").exists())
 
     def test_steps_keep_their_temporary_files_inside_the_work_tree(self):
         self.manifest["tiny"]["steps"].append(
@@ -370,6 +446,31 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(result["steps"][1]["status"], "unreported")
         self.assertNotIn("tests", result["steps"][1])
 
+    def test_an_interruption_as_a_step_starts_stops_its_child(self):
+        # SIGTERM right after Popen returns, before the driver registers the
+        # child (review probe): the child must not outlive the driver.
+        marker = Path(self.directory.name) / "child-completed"
+        self.manifest["tiny"]["steps"][1] = {
+            "name": "check", "kind": "test", "timeout": 30,
+            "argv": ["sh", "-c", f"sleep 2; touch {marker}"]}
+        script = (f"import os, signal, subprocess, sys; sys.path.insert(0, {str(Path(rwb.__file__).parent)!r})\n"
+                  "import real_world_builds as rwb, json\n"
+                  f"rwb.load_manifest = lambda path=None: json.loads({json.dumps(json.dumps(self.manifest))})\n"
+                  "real = subprocess.Popen\n"
+                  "class Popen(real):\n"
+                  "    def __init__(self, argv, *args, **kwargs):\n"
+                  "        super().__init__(argv, *args, **kwargs)\n"
+                  "        if 'sleep 2' in ' '.join(map(str, argv)):\n"
+                  "            os.kill(os.getpid(), signal.SIGTERM)\n"
+                  "rwb.subprocess.Popen = Popen\n"
+                  f"sys.exit(rwb.main({self.arguments()!r}))\n")
+        done = subprocess.run([sys.executable, "-c", script], capture_output=True, check=False)
+        self.assertEqual(done.returncode, 128 + signal.SIGTERM, done.stderr)
+        time.sleep(3)
+        self.assertFalse(marker.exists())
+        self.assertFalse((self.output / "work" / "tiny-bcc").exists())
+        self.assertFalse((self.output / "bin" / "tiny-bcc").exists())
+
     def test_an_interruption_during_setup_leaves_nothing(self):
         script = (f"import os, signal, sys; sys.path.insert(0, {str(Path(rwb.__file__).parent)!r})\n"
                   "import real_world_builds as rwb, json\n"
@@ -384,6 +485,7 @@ class EndToEndTests(unittest.TestCase):
         done = subprocess.run([sys.executable, "-c", script], capture_output=True, check=False)
         self.assertEqual(done.returncode, 128 + signal.SIGTERM, done.stderr)
         self.assertFalse((self.output / "work" / "tiny-bcc").exists())
+        self.assertFalse((self.output / "bin" / "tiny-bcc").exists())
 
     def test_keep_leaves_the_work_tree(self):
         self.assertEqual(self.run_main("--keep"), 0)

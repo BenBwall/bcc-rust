@@ -71,7 +71,8 @@ ARMS = {
 PERSONALITIES = {"gcc": "--gcc-mode", "clang": "--clang-mode"}
 
 # Set while a run is in progress, for the signal handler.
-_ACTIVE = {"scope": None, "process": None, "work": None, "keep": False}
+_ACTIVE = {"scope": None, "process": None, "work": None, "keep": False, "starting": False,
+           "deferred": None, "partial": None}
 
 
 def main(argv=None):
@@ -151,7 +152,7 @@ def run_project(manifest, args):
     work = output / "work" / label
     logs = output / "logs" / label
     # From here on an interruption removes the work tree, even half made.
-    _ACTIVE.update(scope=None, work=(work, output), keep=args.keep)
+    _ACTIVE.update(scope=None, work=(work, output, output / "bin" / label), keep=args.keep)
     install_signal_handlers()
     remove_tree(work, output)
     remove_tree(logs, output)
@@ -179,24 +180,48 @@ def run_project(manifest, args):
         for step in project["steps"]:
             outcome = run_step(step, variables, logs, args)
             result["steps"].append(outcome)
-            if outcome["status"] != "pass":
-                result["status"] = f"{step['kind']}-{outcome['status']}"
-                if not step.get("continue", False):
-                    break
+            if outcome["status"] not in PASSING and not step.get("continue", False):
+                break
         collect_artifacts(project, work, variables, logs, result)
     finally:
         result["compiles"] = summarize_compiles(read_compile_log(logs / "compiles.jsonl"))
         result["finished"] = time.strftime("%Y-%m-%dT%H:%M:%S")
-        (output / f"{label}.json").write_text(json.dumps(result, indent=1) + "\n")
+        result["status"] = aggregate_status(result["steps"])
+        write_result(output / f"{label}.json", result)
         if not args.keep:
             remove_tree(work, output)
+            remove_tree(output / "bin" / label, output)
         _ACTIVE.update(scope=None, work=None)
     print(f"{label}: {result['status']}")
     for step in result["steps"]:
         tests = step.get("tests")
         print(f"  {step['name']:12} {step['status']:8} {step['seconds']:8.1f}s"
               + (f"  {tests}" if tests else ""))
-    return 0 if result["status"] == "pass" else 1
+    return 0 if result["status"] in PASSING else 1
+
+
+# The step statuses that let a run go on and leave it passing: a pass, and a
+# failure the manifest names as known in every arm (`known_failures`).
+PASSING = ("pass", "known-fail")
+
+
+def aggregate_status(steps):
+    """A run's status from its steps': the first that did not pass, as
+    `KIND-STATUS`, else `known-fail` when one failed as known, else `pass`."""
+    for step in steps:
+        if step["status"] not in PASSING:
+            return f"{step['kind']}-{step['status']}"
+    return "known-fail" if any(step["status"] == "known-fail" for step in steps) else "pass"
+
+
+def write_result(path, result):
+    """Write a result file whole or not at all: a temporary file beside it,
+    then a rename, which an interruption cannot leave half done."""
+    partial = path.with_name(path.name + ".partial")
+    _ACTIVE["partial"] = partial
+    partial.write_text(json.dumps(result, indent=1) + "\n")
+    os.replace(partial, path)
+    _ACTIVE["partial"] = None
 
 
 def run_step(step, variables, logs, args):
@@ -218,9 +243,18 @@ def run_step(step, variables, logs, args):
     _ACTIVE["scope"] = None if args.no_sandbox else unit
     start = time.monotonic()
     with open(log, "wb") as sink:
-        process = subprocess.Popen(command, cwd=cwd, env=env, stdin=stdin or subprocess.DEVNULL,
-                                   stdout=sink, stderr=subprocess.STDOUT, start_new_session=True)
-        _ACTIVE["process"] = process
+        # A signal while the child starts waits until it is registered, so
+        # that the interruption stops it too.
+        _ACTIVE["starting"] = True
+        try:
+            process = subprocess.Popen(command, cwd=cwd, env=env,
+                                       stdin=stdin or subprocess.DEVNULL, stdout=sink,
+                                       stderr=subprocess.STDOUT, start_new_session=True)
+            _ACTIVE["process"] = process
+        finally:
+            _ACTIVE["starting"] = False
+        if _ACTIVE["deferred"] is not None:
+            _interrupted(_ACTIVE["deferred"], None)
         process.wait()
     seconds = time.monotonic() - start
     _ACTIVE.update(scope=None, process=None)
@@ -271,12 +305,17 @@ def output_body(text, mode):
 AUTOMAKE_FIELDS = ("total", "pass", "skip", "xfail", "fail", "xpass", "error")
 
 # What a shell prints when a program it ran dies of a signal, once per crash.
-CRASH = re.compile(r"^(?:.*: line \d+: +\d+ )?(Segmentation fault|Aborted|Bus error|"
-                   r"Illegal instruction|Floating point exception|Killed)(?: +\(core dumped\))?",
+# Either a shell's line for a background-free command (`sh: line 1: 4242
+# Segmentation fault (core dumped) ./t`), or the bare message alone on its
+# line, never a message's words at the start of other text.
+CRASH = re.compile(r"^(?:(?:\S+: )?line \d+: +\d+ +(?:Segmentation fault|Aborted|Bus error|"
+                   r"Illegal instruction|Floating point exception|Killed)(?: +\(core dumped\))?"
+                   r"(?: .*)?|(?:Segmentation fault|Aborted|Bus error|Illegal instruction|"
+                   r"Floating point exception|Killed)(?: +\(core dumped\))?)$",
                    re.MULTILINE)
 
 # GNU make's report of a failed recipe, with the sub-make's depth.
-MAKE_FAILURE = re.compile(r"^make(?:\[(\d+)\])?: \*\*\* \[(?:[^]]*?: )?([^]]+)\] Error \d+",
+MAKE_FAILURE = re.compile(r"^make(?:\[(\d+)\])?: \*\*\* \[(?:[^]]*?: )?([^]]+)\] Error (\d+)",
                           re.MULTILINE)
 
 
@@ -301,7 +340,11 @@ def count_tests(summary, text, cwd=None):
         if not match:
             return None
         failed, total = int(match.group(2)), int(match.group(3))
-        return {"total": total, "pass": total - failed, "fail": failed}
+        # CTest counts a skipped test among those that passed.
+        skipped = len(re.findall(r"^\s*\d+ - .* \((?:Skipped|Disabled|Not Run)\)\s*$",
+                                 text, re.MULTILINE))
+        return {"total": total - skipped, "pass": total - skipped - failed, "fail": failed,
+                "skip": skipped}
     if kind == "regex":
         # `pass` matches each passed test, or with `started` each test begun,
         # of which the failures are the rest; `make_failures` counts each
@@ -314,8 +357,10 @@ def count_tests(summary, text, cwd=None):
             run, passed = max(matched, failed), max(matched - failed, 0)
         else:
             run, passed = matched + failed, matched
-        counts = {"total": run, "pass": passed, "fail": failed}
         expected = summary.get("expect")
+        if run == 0 and expected is None:
+            return None
+        counts = {"total": run, "pass": passed, "fail": failed}
         if expected is not None and run < expected:
             counts["not_run"] = expected - run
         return counts
@@ -323,14 +368,16 @@ def count_tests(summary, text, cwd=None):
 
 
 def make_failures(text):
-    """The recipes that failed under `make -k`, each once: a failure that only
-    reports a failed sub-make one level deeper (the next shallower line
-    after a deeper one) is the same failure again."""
+    """The recipes that failed under `make -k`, each once: the recipe that
+    ran a failed sub-make reports it again one level up with make's own
+    status 2, which is the same failure; another failure at that level
+    (status 1, or after an ignored sub-make's `(ignored)` line, which this
+    does not match) is a recipe of its own."""
     failures = []
     deeper = None
     for match in MAKE_FAILURE.finditer(text):
-        depth = int(match.group(1) or 0)
-        if deeper is not None and depth == deeper - 1:
+        depth, status = int(match.group(1) or 0), match.group(3)
+        if deeper is not None and depth == deeper - 1 and status == "2":
             deeper = depth
             continue
         failures.append(match.group(2))
@@ -533,10 +580,8 @@ def load_result(path, manifest=None):
         if step is None or not log.is_file():
             continue
         recount_step(outcome, step, log.read_text(errors="replace"))
-    statuses = [o["status"] for o in result["steps"] if o["status"] != "pass"]
-    if statuses and result["status"].endswith("pass"):
-        failed = next(o for o in result["steps"] if o["status"] != "pass")
-        result["status"] = f"{failed['kind']}-{failed['status']}"
+    if result["steps"]:
+        result["status"] = aggregate_status(result["steps"])
     return result
 
 
@@ -561,6 +606,25 @@ def recount_step(outcome, step, text):
             outcome["tests"] = tests
             if tests.get("fail", 0) or tests.get("error", 0) or tests.get("not_run", 0):
                 outcome["status"] = "fail"
+    # Checks of a harness besides the summary (m4's `checks`), which name
+    # their failures; the manifest's `known_failures` fail in every arm, the
+    # reference's included, and leave the step a known failure if they are
+    # all its failures and the exit status is one of theirs.
+    pattern = step.get("harness_failures")
+    if pattern:
+        named = re.findall(pattern, text, re.MULTILINE)
+        known = [name for name in named if name in step.get("known_failures", ())]
+        unknown = [name for name in named if name not in known]
+        outcome["harness_failures"] = named
+        tests = outcome.setdefault("tests", {})
+        tests["fail"] = tests.get("fail", 0) + len(unknown)
+        if known:
+            tests["known_fail"] = len(known)
+        if unknown:
+            outcome["status"] = "fail"
+        elif known and outcome["status"] == "fail" and not tests.get("error") \
+                and not tests.get("not_run") and tests.get("fail", 0) == 0:
+            outcome["status"] = "known-fail"
 
 
 def compare_results(reference, candidate):
@@ -627,7 +691,14 @@ def render_report(output):
     """One row per result in `output`, each bcc arm against the reference
     of its identity: `clang` for bcc's own command line and the Clang
     personality, `gcc` for the GCC personality."""
-    results = {path.stem: path for path in sorted(output.glob("*.json"))}
+    results = {}
+    for path in sorted(output.glob("*.json")):
+        try:
+            json.loads(path.read_text())
+        except json.JSONDecodeError:
+            print(f"warning: {path} is not a whole result; left out", file=sys.stderr)
+            continue
+        results[path.stem] = path
     rows = ["| Project | Arm | Status | Configure differences | Tests (reference → arm) "
             "| Compile CPU ratio (median) |", "| --- | --- | --- | ---: | --- | ---: |"]
     for label, path in results.items():
@@ -673,7 +744,8 @@ def format_counts(counts, crashes=0):
     text = "exit status" if not counts else f"{counts.get('pass', 0)}/{counts.get('total', 0)}"
     counts = dict(counts or {}, crash=crashes)
     extra = [f"{counts[name]} {name.replace('_', ' ')}"
-             for name in ("skip", "xfail", "fail", "error", "not_run", "crash") if counts.get(name)]
+             for name in ("skip", "xfail", "fail", "known_fail", "error", "not_run", "crash")
+             if counts.get(name)]
     return text + (f" ({', '.join(extra)})" if extra else "")
 
 
@@ -759,6 +831,11 @@ def install_signal_handlers():
 
 def _interrupted(signum, _frame):
     """Stop the running step's scope and remove the work tree, then exit."""
+    if _ACTIVE.get("starting"):
+        # The child is starting: `run_step` calls this again once it can
+        # stop it.
+        _ACTIVE["deferred"] = signum
+        return
     scope, process = _ACTIVE.get("scope"), _ACTIVE.get("process")
     if scope:
         subprocess.run(["systemctl", "--user", "stop", f"{scope}.scope"],
@@ -777,7 +854,12 @@ def _interrupted(signum, _frame):
                 break
     work = _ACTIVE.get("work")
     if work and not _ACTIVE.get("keep"):
-        remove_tree(*work)
+        tree, root, wrapper = work
+        remove_tree(tree, root)
+        remove_tree(wrapper, root)
+    partial = _ACTIVE.get("partial")
+    if partial is not None and partial.exists():
+        partial.unlink()
     sys.stderr.write(f"interrupted by signal {signum}\n")
     os._exit(128 + signum)
 

@@ -891,7 +891,10 @@
     ],
     "timeout": 3600,
     "summary": "automake",
-    "tolerate_exit": true
+    "harness_failures": "(\\S+):err\\b",
+    "known_failures": [
+     "./198.sysval"
+    ]
    }
   ],
   "artifacts": [
