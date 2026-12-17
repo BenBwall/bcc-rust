@@ -16,6 +16,12 @@
 //! abandoned bytes, and the compiler frames behind every block or abandoned
 //! copy of [`SITE_BYTES`] or more ([`site`]).
 //!
+//! The full report needs Linux: resident bytes come from `mincore` and
+//! `/proc/self/status`, and the C heap from glibc's `mallinfo2` (0 under
+//! other C libraries). Other Unix systems print committed bytes as
+//! resident and 0 for the process and the heap. Windows reads no
+//! environment variable and prints nothing; the feature still builds there.
+//!
 //! The per-type and per-region tables are fixed arrays, so they allocate
 //! nothing; a table that fills counts the rest under its last entry. Only
 //! the call sites, recorded under `types`, keep backtraces on the C heap.
@@ -413,12 +419,15 @@ fn process_resident() -> (usize, usize) {
 fn resident_bytes(base: usize, bytes: usize) -> usize {
     #[cfg(target_os = "linux")]
     {
-        const PAGE: usize = 4096;
+        // SAFETY: sysconf reads the page size and does not access memory.
+        let Ok(page) = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }) else {
+            return bytes;
+        };
         let mut vector = [0_u8; 4096];
         let mut resident = 0;
         let mut offset = 0;
         while offset < bytes {
-            let length = (bytes - offset).min(vector.len() * PAGE);
+            let length = (bytes - offset).min(vector.len() * page);
             // SAFETY: the range lies in a live region's committed prefix,
             // and the vector holds one byte for each of its pages.
             let status = unsafe {
@@ -431,11 +440,11 @@ fn resident_bytes(base: usize, bytes: usize) -> usize {
             if status != 0 {
                 return 0;
             }
-            resident += vector[..length.div_ceil(PAGE)]
+            resident += vector[..length.div_ceil(page)]
                 .iter()
-                .filter(|&&page| page & 1 != 0)
+                .filter(|&&state| state & 1 != 0)
                 .count()
-                * PAGE;
+                * page;
             offset += length;
         }
         resident
