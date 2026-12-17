@@ -161,7 +161,13 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
     integer division, floating arithmetic: "not yet supported by
     lowering"), and under GCC's identity for WebAssembly targets, which
     ignore it under Clang's. [The design](docs/design/c-exceptions.md) has
-    what remains. bcc does not define `__GCC_HAVE_DWARF2_CFI_ASM`.
+    what remains. `__GCC_HAVE_DWARF2_CFI_ASM` is defined under the GCC and
+    Clang identities on the Linux targets when functions have unwind tables
+    (the default, `-funwind-tables`, or exceptions) or `-g` describes their
+    frames, as GCC 14 and Clang 23 define it: both back ends then write each
+    frame's `.cfi_*` directives and take inline ones within them, and refuse
+    inline ones otherwise, as the assemblers do. `-fno-dwarf2-cfi-asm`, which
+    the personalities ignore, does not remove it.
   - A structure or union member declared with no type specifier (C89's
     implicit `int`: `struct s { const a; };`, a member whose only specifier
     is an attribute) is refused in every mode ("missing type specifier"),
@@ -1669,7 +1675,21 @@ Phase 1 trigraph replacement and phase 2 splicing use the same mode gate in the
 main lexer, included files, terminal-splice diagnostics, and written header-name
 reconstruction. Strict C89-C17 translate trigraphs; GNU modes and C23/C2y
 preserve them. Strict C89 does not combine digraphs; C95 adds them. Strict
-C89/C95 lex `//` as two `/` tokens. GNU89 accepts both features and reports
+C89/C95 lex `//` as two `/` tokens, except in a file that is a system header
+from its start (found through a system directory, or included from a system
+header): there `//` is a silent comment in every mode, always under GCC's
+rules, as GCC 14 reads system headers before checking the mode (`//*` and
+`//` in a directive included), and unless `*` follows under Clang's, as Clang
+23 does. Gaps: after `#pragma GCC system_header`, or a line marker with flag
+3, the rest of the file was lexed before the pragma took effect, so it keeps
+the mode's rule; GCC's strict C89 takes `//` in user code for a comment too
+(not before `*`, in a directive or a skipped group), with the error `C++ style
+comments are not allowed in ISO C90` once per file and none in a system
+header, where bcc's GCC personality lexes two `/`; GCC's `gnu89 -pedantic`
+warns once per file in those words, where bcc warns at each comment in
+Clang's; Clang reports its `//` once per file as `// comments are not allowed
+in this language [-Wcomment]`; and Clang's `-E` in C89 keeps `//` as tokens,
+where bcc removes the comment. GNU89 accepts both features and reports
 their origins under pedantic policy. Diagnostics are deferred with the batch
 token entries, so skipped conditional groups do not report extension spellings.
 
@@ -2405,7 +2425,7 @@ backend work before they can be enabled.
 | `__FXSR__` | Vector/CPU intrinsics, inline assembly and address-space semantics are not implemented. |
 | `__GCC_CONSTRUCTIVE_SIZE` | Vector/CPU intrinsics, inline assembly and address-space semantics are not implemented. |
 | `__GCC_DESTRUCTIVE_SIZE` | Vector/CPU intrinsics, inline assembly and address-space semantics are not implemented. |
-| `__GCC_HAVE_DWARF2_CFI_ASM` | DWARF CFI assembly and unwind code generation are not implemented. |
+| `__GCC_HAVE_DWARF2_CFI_ASM` | Follows the unwind tables and -g on ELF targets; defined beside the identity macros. |
 | `__GNUC_MINOR__` | Compiler identity/version or hosted-mode contract owned separately. |
 | `__GNUC_PATCHLEVEL__` | Compiler identity/version or hosted-mode contract owned separately. |
 | `__GNUC_STDC_INLINE__` | Compiler identity/version or hosted-mode contract owned separately. |
@@ -2504,7 +2524,7 @@ frozen listing too.
 | `__DEC128_*`, `__DEC32_*`, `__DEC64_*`, `__DECIMAL_BID_FORMAT__`, `__DEC_EVAL_METHOD__` | Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs). |
 | `__FLT_EVAL_METHOD__`, `__GCC_IEC_559`, `__GCC_IEC_559_COMPLEX`, `__LONG_LONG_WIDTH__`, `__NO_INLINE__`, `__SCHAR_WIDTH__`, `__STDC_UTF_16__`, `__STDC_UTF_32__` | Follows the options and language mode; written by the GCC identity's macros. |
 | `__FXSR__`, `__GCC_CONSTRUCTIVE_SIZE`, `__GCC_DESTRUCTIVE_SIZE`, `__SEG_FS`, `__SEG_GS` | Vector/CPU intrinsics, inline assembly and address-space semantics are not implemented. |
-| `__GCC_HAVE_DWARF2_CFI_ASM` | DWARF CFI assembly and unwind code generation are not implemented. |
+| `__GCC_HAVE_DWARF2_CFI_ASM` | Follows the unwind tables and -g on ELF targets; defined beside the identity macros. |
 | `__GNUC_EXECUTION_CHARSET_NAME`, `__GNUC_MINOR__`, `__GNUC_PATCHLEVEL__`, `__GNUC_STDC_INLINE__`, `__GNUC_WIDE_EXECUTION_CHARSET_NAME`, `__GNUC__`, `__STDC_HOSTED__` | Compiler identity/version or hosted-mode contract owned separately. |
 | `__GXX_ABI_VERSION` | C++ ABI and type-info semantics are not implemented. |
 | `__HAVE_SPECULATION_SAFE_VALUE` | __builtin_speculation_safe_value is not implemented. |
