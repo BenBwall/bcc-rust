@@ -303,7 +303,8 @@ pub(crate) enum Unsupported {
     /// for System V x86-64, whose registers the blocks hold.
     ApplyConvention,
     /// A named target instruction whose result the processor chooses, such
-    /// as the approximate reciprocal `vrcpps`.
+    /// as the approximate reciprocal `vrcpps`, or `xgetbv` of a register the
+    /// modeled processor lacks.
     Intrinsic(crate::ir::Intrinsic),
     /// A decimal routine that rounds, while libgcc's decimal rounding mode
     /// is a number `__dfp_set_round` stored that names no mode: libgcc's
@@ -371,6 +372,9 @@ impl fmt::Display for Unsupported {
             | Self::ApplyConvention =>
                 "__builtin_apply_args, __builtin_apply and __builtin_return outside the System V \
                  x86-64 calling convention",
+            | Self::Intrinsic(crate::ir::Intrinsic::Xgetbv) =>
+                "xgetbv of an extended control register other than XCR0, which the modeled \
+                 processor lacks; compile it with -o instead",
             | Self::Intrinsic(intrinsic) =>
                 return write!(
                     f,
