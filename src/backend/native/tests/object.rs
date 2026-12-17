@@ -1015,6 +1015,18 @@ fn vector_extension_encodings() {
         }
     }
     text.push_str("vzeroupper\nvzeroall\nxgetbv\n");
+    for register in [
+        "ax", "cx", "dx", "bx", "sp", "bp", "si", "di", "r8w", "r15w", "eax", "ecx", "edx", "ebx",
+        "esp", "ebp", "esi", "edi", "r8d", "r9d", "r12d", "r13d", "r15d", "rax", "rcx", "rsp",
+        "rbp", "rdi", "r8", "r11", "r12", "r13", "r15",
+    ] {
+        writeln!(&mut text, "rdrand %{register}\nrdseed %{register}").unwrap();
+    }
+    for (a, b, c) in [(0, 1, 2), (2, 9, 0), (15, 8, 7), (3, 12, 11)] {
+        for op in ["vfmadd213ss", "vfmadd213sd"] {
+            writeln!(&mut text, "{op} %xmm{a},%xmm{b},%xmm{c}\n{op} 8(%r13),%xmm{b},%xmm{c}").unwrap();
+        }
+    }
     equivalent(&text).unwrap();
     for text in [
         "vaesenc %ymm0,%ymm1,%ymm2",
@@ -1036,6 +1048,12 @@ fn vector_extension_encodings() {
         "vpclmulqdq $1,%xmm0,%ymm1,%xmm2",
         "movq %rax,%rbx,%rcx,%rdx",
         "aesenc %xmm16,%xmm1",
+        "rdrand %al",
+        "rdseed (%rax)",
+        "rdrand %eax,%ebx",
+        "rdseed %xmm0",
+        "vfmadd213ss %ymm0,%ymm1,%ymm2",
+        "vfmadd213sd %xmm0,%xmm1",
     ] {
         refuses(text, "native object emission");
     }
@@ -1757,6 +1775,7 @@ fn every_instruction_form_encodes_as_the_assembler_does() {
                 keep_frame_pointer:     false,
                 stack_protector:        crate::target::StackProtector::Off,
                 avx:                    true,
+                fma:                    false,
                 jump_tables:            true,
                 split_stack:            false,
             },

@@ -1594,6 +1594,21 @@ pub(crate) enum MInst {
     /// `xgetbv`: `%edx:%eax ←` the extended control register `%ecx`
     /// selects.
     Xgetbv,
+    /// `vfmadd213ss` (`vfmadd213sd` for `double`): `dst ← a * dst + b`,
+    /// rounded once.
+    Fma {
+        double: bool,
+        dst:    Reg,
+        a:      Reg,
+        b:      Reg,
+    },
+    /// `rdrand dst` (`rdseed` for `seed`): a random number of `width`,
+    /// with CF set when it is valid and the other flags cleared.
+    Random {
+        seed:  bool,
+        width: Width,
+        dst:   Reg,
+    },
     /// `shld`/`shrd` of 64-bit registers: `dst` shifted, filled from `src`.
     ShiftDouble {
         left:   bool,
@@ -1914,6 +1929,12 @@ impl MInst {
                 }
             },
             | Self::SjljLongjmp => phys(PReg::Rdi, Role::Use, &mut visit),
+            | Self::Random { dst, .. } => visit(dst, Role::Def),
+            | Self::Fma { dst, a, b, .. } => {
+                visit(a, Role::Use);
+                visit(b, Role::Use);
+                visit(dst, Role::UseDef);
+            },
             | Self::Xgetbv => {
                 phys(PReg::Rcx, Role::Use, &mut visit);
                 phys(PReg::Rax, Role::Def, &mut visit);
@@ -2080,6 +2101,7 @@ impl MInst {
             | Self::InlineAsm { .. }
             | Self::X87Compare { .. }
             | Self::StringCompare { .. }
+            | Self::Random { .. }
             | Self::LockXadd { .. }
             | Self::LockAlu { .. }
             | Self::LockCmpxchg { .. }

@@ -159,6 +159,7 @@ fn with_selection<R>(
             keep_frame_pointer:     false,
             stack_protector:        crate::target::StackProtector::Off,
             avx:                    false,
+            fma:                    false,
             jump_tables:            true,
             split_stack:            false,
         },

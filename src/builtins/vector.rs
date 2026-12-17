@@ -66,6 +66,7 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
     },
     overload(Id::ElementwiseAbs, "__builtin_elementwise_abs", O::Abs),
     overload(Id::ElementwiseSqrt, "__builtin_elementwise_sqrt", O::Sqrt),
+    overload(Id::ElementwiseFma, "__builtin_elementwise_fma", O::Fma),
     overload(
         Id::ElementwiseAddSat,
         "__builtin_elementwise_add_sat",

@@ -1,6 +1,6 @@
-//! x86-64 v1 encodings for the native emitter (Intel SDM volume 2), and the
+//! x86-64 v1 encodings for the native emitter (Intel SDM volume 2), the
 //! SSE4, AVX, AES-NI and PCLMULQDQ instructions of the x86 intrinsics
-//! (`vector.rs`).
+//! (`vector.rs`), and `rdrand` and `rdseed`.
 //!
 //! `instruction` selects an opcode; `Code::rm` owns REX, `Code::modrm` the
 //! `ModRM`, SIB and displacements. Fixups retain the instruction-end bias,
@@ -355,6 +355,19 @@ pub(super) fn instruction<'a>(name: &str, args: &'a str) -> Result<Code<'a>> {
                 b,
             )?;
         },
+        // `0F C7 /6` and `/7` on a register of their operand size. Intel SDM
+        // Vol. 2B, "RDRAND", "RDSEED".
+        | "rdrand" | "rdseed" => {
+            let bits = a.bits()?;
+            code.rm(
+                if bits == 16 { &[0x66] } else { &[] },
+                bits == 64,
+                false,
+                &[0x0F, 0xC7],
+                if name == "rdrand" { 6 } else { 7 },
+                a,
+            )?;
+        },
         | name if name.starts_with("bswap") => {
             let r = a.reg()?;
             code.rex(width(name)? == 64, 0, 0, r, false)?;
@@ -696,6 +709,13 @@ fn validate(name: &str, args: &str, operands: &[Operand<'_>]) -> Result<()> {
                 return Err(Error("unsupported reversed x87 arithmetic"));
             }
             Ok(())
+        },
+        | "rdrand" | "rdseed" => {
+            let bits = a.bits()?;
+            if !matches!(bits, 16 | 32 | 64) {
+                return Err(Error("unsupported random-number width"));
+            }
+            form(&[Reg(bits)])
         },
         | name if name.starts_with("set") => {
             _ = condition(&name[3..])?;

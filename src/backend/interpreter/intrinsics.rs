@@ -4,7 +4,8 @@
 //! an operand makes the whole result poison. `vrcpps` and `vrsqrtps` are
 //! approximations each processor computes its own way, so they stop the run
 //! as unsupported rather than give one processor's values; `xgetbv` reads
-//! the modeled processor's XCR0. The conversions round as MXCSR's default
+//! the modeled processor's XCR0, and the modeled processor's random number
+//! generator never has a number ready (`rdrand`, `rdseed`). The conversions round as MXCSR's default
 //! mode does, to nearest even, and no instruction records the exception
 //! flags: the interpreter models neither another mode nor the flags.
 
@@ -65,6 +66,24 @@ impl Machine<'_, '_, '_> {
             },
             | _ => {},
         }
+        if let Some((bits, _)) = intrinsic.random() {
+            // The generator of the modeled processor never has a number
+            // ready: the instruction clears the destination and the carry
+            // flag, as a processor's does when its generator is drained
+            // (Intel SDM Vol. 2B, "RDRAND", "RDSEED"), which software must
+            // expect: Intel's Digital Random Number Generator Software
+            // Implementation Guide has it retry a few times, then give up.
+            // A run is then the same on every host, and the program takes
+            // the path it takes on such a processor.
+            let ty = match bits {
+                | 16 => Type::I16,
+                | 32 => Type::I32,
+                | _ => Type::I64,
+            };
+            let address = self.value(operands[0]);
+            self.memory.store(ty, RuntimeValue::Int(0), address, Align::BYTE)?;
+            return Ok(Some(RuntimeValue::Int(0)));
+        }
         if intrinsic == Intrinsic::Xgetbv {
             return match self.value(operands[0]) {
                 | RuntimeValue::Int(bits) if low_i32(bits) == 0 =>
@@ -88,6 +107,19 @@ impl Machine<'_, '_, '_> {
             return Ok(Some(match self.value(operands[0]) {
                 | RuntimeValue::F32(x) => RuntimeValue::F32(x.sqrt()),
                 | RuntimeValue::F64(x) => RuntimeValue::F64(x.sqrt()),
+                | _ => RuntimeValue::Poison,
+            }));
+        }
+        // Rounded once, to nearest: the interpreter models neither another
+        // mode for it nor its flags.
+        if let Intrinsic::FmaF32 | Intrinsic::FmaF64 = intrinsic {
+            super::floating_environment::unmodelled("a fused multiply-add")?;
+            let [x, y, z] = [0, 1, 2].map(|index| self.value(operands[index]));
+            return Ok(Some(match (x, y, z) {
+                | (RuntimeValue::F32(x), RuntimeValue::F32(y), RuntimeValue::F32(z)) =>
+                    RuntimeValue::F32(x.mul_add(y, z)),
+                | (RuntimeValue::F64(x), RuntimeValue::F64(y), RuntimeValue::F64(z)) =>
+                    RuntimeValue::F64(x.mul_add(y, z)),
                 | _ => RuntimeValue::Poison,
             }));
         }
@@ -129,7 +161,15 @@ impl Machine<'_, '_, '_> {
             | Intrinsic::Vzeroupper | Intrinsic::Vzeroall => return Ok(None),
             | Intrinsic::SqrtF32
             | Intrinsic::SqrtF64
+            | Intrinsic::FmaF32
+            | Intrinsic::FmaF64
             | Intrinsic::Xgetbv
+            | Intrinsic::Rdrand16
+            | Intrinsic::Rdrand32
+            | Intrinsic::Rdrand64
+            | Intrinsic::Rdseed16
+            | Intrinsic::Rdseed32
+            | Intrinsic::Rdseed64
             | Intrinsic::ReadRegister
             | Intrinsic::WriteRegister
             | Intrinsic::PowiF32

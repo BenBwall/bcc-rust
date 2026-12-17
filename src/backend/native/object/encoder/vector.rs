@@ -13,10 +13,13 @@ use super::{
 };
 
 /// Whether `name` is one of these instructions, which [`instruction`]
-/// encodes: those of [`spec`], `vmovups`, `vzeroupper`, `vzeroall` and
-/// `xgetbv`.
+/// encodes: those of [`spec`], `vmovups`, `vzeroupper`, `vzeroall`,
+/// `xgetbv` and the scalar FMAs `vfmadd213ss` and `vfmadd213sd`.
 pub(super) fn encodes(name: &str) -> bool {
-    matches!(name, "vmovups" | "vzeroupper" | "vzeroall" | "xgetbv") || spec(name).is_some()
+    matches!(
+        name,
+        "vmovups" | "vzeroupper" | "vzeroall" | "xgetbv" | "vfmadd213ss" | "vfmadd213sd"
+    ) || spec(name).is_some()
 }
 
 /// Encodes the instruction `name` with the operands `args`, after checking
@@ -33,6 +36,18 @@ pub(super) fn instruction<'a>(name: &str, args: &'a str) -> Result<Code<'a>> {
         | "vzeroupper" => code.raw(&[0xC5, 0xF8, 0x77])?,
         | "vzeroall" => code.raw(&[0xC5, 0xFC, 0x77])?,
         | "xgetbv" => code.raw(&[0x0F, 0x01, 0xD0])?,
+        // `VEX.LIG.66.0F38.W0 A9 /r`, `W1` for doubles: the first source in
+        // `vvvv`, the destination in `reg`. Intel SDM Vol. 2A,
+        // "VFMADD132SS/VFMADD213SS/VFMADD231SS".
+        | "vfmadd213ss" | "vfmadd213sd" => {
+            let opcode = Opcode {
+                pp:   1,
+                map:  2,
+                byte: 0xA9,
+            };
+            let wide = name == "vfmadd213sd";
+            code.vex_wide(opcode, false, wide, operands[1].reg()?, operands[2].reg()?, operands[0])?;
+        },
         | _ => {
             let spec = spec(name).ok_or(Error("unknown machine instruction"))?;
             code.vector(spec, &operands[..count])?;
@@ -50,6 +65,8 @@ pub(super) fn validate(name: &str, operands: &[Operand<'_>]) -> Result<()> {
             matches!(a, Operand::Mem { .. }) && (b.xmm() || b.ymm())
                 || matches!(b, Operand::Mem { .. }) && (a.xmm() || a.ymm()),
         | ("vzeroupper" | "vzeroall" | "xgetbv", operands) => operands.is_empty(),
+        | ("vfmadd213ss" | "vfmadd213sd", &[a, b, c]) =>
+            Shape::Xm.accepts(a) && b.xmm() && c.xmm(),
         | (name, operands) => match spec(name) {
             | Some(spec) => return spec.validate(operands),
             | None => false,
@@ -244,13 +261,28 @@ impl<'a> Code<'a> {
     }
 
     /// A VEX instruction: the two-byte prefix `C5` when the map is `0F` and
-    /// the r/m operand needs neither `X` nor `B` (W is always 0 here), else
+    /// the r/m operand needs neither `X` nor `B` (W is 0 here; see
+    /// [`Code::vex_wide`]), else
     /// the three-byte `C4`; then the opcode and the operands as
     /// [`Code::rm`] writes them. `R`, `X`, `B` and `vvvv` are inverted.
     fn vex(
         &mut self,
         opcode: Opcode,
         long: bool,
+        vvvv: u8,
+        reg: u8,
+        rm: Operand<'a>,
+    ) -> Result<()> {
+        self.vex_wide(opcode, long, false, vvvv, reg, rm)
+    }
+
+    /// [`Code::vex`] with `VEX.W` given, which needs the three-byte prefix
+    /// when set.
+    fn vex_wide(
+        &mut self,
+        opcode: Opcode,
+        long: bool,
+        wide: bool,
         vvvv: u8,
         reg: u8,
         rm: Operand<'a>,
@@ -270,10 +302,14 @@ impl<'a> Code<'a> {
         let x = (!index >> 3) & 1;
         let b = (!base >> 3) & 1;
         let tail = ((!vvvv & 15) << 3) | (u8::from(long) << 2) | pp;
-        if map == 1 && x == 1 && b == 1 {
+        if map == 1 && x == 1 && b == 1 && !wide {
             self.raw(&[0xC5, (r << 7) | tail])?;
         } else {
-            self.raw(&[0xC4, (r << 7) | (x << 6) | (b << 5) | map, tail])?;
+            self.raw(&[
+                0xC4,
+                (r << 7) | (x << 6) | (b << 5) | map,
+                (u8::from(wide) << 7) | tail,
+            ])?;
         }
         self.byte(byte)?;
         self.modrm(reg, rm, false)

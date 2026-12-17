@@ -512,6 +512,20 @@ fn x86(inst: MInst) -> (Vec<(Reg, Access)>, Flags) {
             at.phys(PReg::Rdx, Write);
             Flags::Untouched
         },
+        // `vfmadd213ss b, a, dst` computes `a * dst + b` into dst's low lane
+        // and keeps its others.
+        | MInst::Fma { dst, a, b, .. } => {
+            at.reg(a, Read);
+            at.reg(b, Read);
+            at.reg(dst, ReadWrite);
+            Flags::Untouched
+        },
+        // `rdrand` and `rdseed` write their register, set CF when the
+        // number is valid and clear OF, SF, ZF, AF and PF.
+        | MInst::Random { dst, width, .. } => {
+            at.reg(dst, integer_write(width));
+            Flags::Written
+        },
         // `aesenc src, dst` (and `vaesenc src, dst, dst`) combines the state
         // in dst with the round key in src; `pclmulqdq` multiplies a
         // quadword of each; `roundss` rounds src's low lane into dst and
@@ -842,6 +856,10 @@ pub(super) fn forms() -> Vec<MInst> {
         }).collect::<Vec<_>>(),
         VZero => [false, true].map(|all| MInst::VZero { all }),
         Xgetbv => [MInst::Xgetbv],
+        Fma => [false, true].map(|double| MInst::Fma { double, dst: v(), a: v(), b: v() }),
+        Random => [false, true].into_iter().flat_map(|seed| {
+            [Width::B16, Width::B32, Width::B64].map(|width| MInst::Random { seed, width, dst: v() })
+        }).collect::<Vec<_>>(),
         StringCompare => [
             StringOp::ImplicitIndex,
             StringOp::ImplicitMask,

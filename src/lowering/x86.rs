@@ -16,7 +16,9 @@
 //! at great length, become one `intrinsic` instruction naming them
 //! (`ir/intrinsics.rs`): AES rounds, the carry-less product, rounding,
 //! conversions in MXCSR's rounding mode, the approximate reciprocals,
-//! `vzeroupper` and `vzeroall`, and SSE4.2's string comparisons.
+//! `vzeroupper` and `vzeroall`, SSE4.2's string comparisons, `xgetbv`, and
+//! `rdrand` and `rdseed`, which store their number through the builtin's
+//! pointer operand and return the carry flag.
 //!
 //! For `_mm256_add_epi16`'s neighbour `_mm256_mulhi_epi16(a, b)`, which
 //! calls `__builtin_ia32_pmulhw256(a, b)`, lowering makes a 32-byte stack
@@ -302,6 +304,12 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
             | B::X86Cvttpd2dq256 => named(Intrinsic::CvttPd2dq256),
             | B::X86Vzeroupper => named(Intrinsic::Vzeroupper),
             | B::X86Xgetbv => named(Intrinsic::Xgetbv),
+            | B::X86Rdrand16Step => named(Intrinsic::Rdrand16),
+            | B::X86Rdrand32Step => named(Intrinsic::Rdrand32),
+            | B::X86Rdrand64Step => named(Intrinsic::Rdrand64),
+            | B::X86Rdseed16Step => named(Intrinsic::Rdseed16),
+            | B::X86Rdseed32Step => named(Intrinsic::Rdseed32),
+            | B::X86Rdseed64Step => named(Intrinsic::Rdseed64),
             | B::X86Vzeroall => named(Intrinsic::Vzeroall),
             | B::X86Pcmpistri128 => named(Intrinsic::Pcmpistri128),
             | B::X86Pcmpistrm128 => named(Intrinsic::Pcmpistrm128),
@@ -664,6 +672,12 @@ pub(crate) const fn expands(id: BuiltinId) -> bool {
             | B::X86Vzeroall
             | B::X86Vzeroupper
             | B::X86Xgetbv
+            | B::X86Rdrand16Step
+            | B::X86Rdrand32Step
+            | B::X86Rdrand64Step
+            | B::X86Rdseed16Step
+            | B::X86Rdseed32Step
+            | B::X86Rdseed64Step
             | B::X86Xorpd
             | B::X86Xorps
     )

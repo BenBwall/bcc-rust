@@ -453,6 +453,9 @@ fn emit<'m>(
                     avx: function
                         .target
                         .map_or(code.x86_features.avx(), |features| features.avx()),
+                    fma: function
+                        .target
+                        .map_or(code.x86_features.fma(), |features| features.fma()),
                 },
                 arena,
             )

@@ -1496,6 +1496,14 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
         ) {
             return self.fixed_register(immediate, args);
         }
+        if intrinsic.random().is_some() {
+            // `{ number, valid }`: the number is stored, the flag returned,
+            // as Clang emits `__builtin_ia32_rdrand32_step`.
+            let pair = self.intrinsic(signature.llvm, &[], &[]);
+            let store = api.store(api.extract_value(pair, 0), self.value(args[0])?);
+            api.alignment(store, 1);
+            return Ok(Some(api.extract_value(pair, 1)));
+        }
         let vector = |lane: Type, count: u8| api.vector(api.ty(lane), u32::from(count));
         let (destination, operands) = if signature.has_destination() {
             let (&destination, operands) = args.split_first().ok_or(std::fmt::Error)?;

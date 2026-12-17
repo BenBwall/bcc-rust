@@ -412,6 +412,11 @@ impl X86Features {
         self.enabled() & AVX != 0
     }
 
+    /// Whether the code may use the FMA instructions.
+    pub(crate) const fn fma(self) -> bool {
+        self.enabled() & FMA != 0
+    }
+
     /// Whether another compiler given these options would pass vectors of 32
     /// bytes or wider, or of 64 bytes, differently from what this table knows:
     /// a `-march=` or feature option bcc only warns about, or AVX-512, which
@@ -701,6 +706,11 @@ impl CodeFeatures {
     /// Whether the code may use AVX instructions.
     pub(crate) const fn avx(&self) -> bool {
         self.enabled & AVX != 0
+    }
+
+    /// Whether the code may use the FMA instructions.
+    pub(crate) const fn fma(&self) -> bool {
+        self.enabled & FMA != 0
     }
 
     /// These features with those `lent` on as well.

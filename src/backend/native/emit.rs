@@ -1436,6 +1436,20 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             | MInst::VZero { .. }
             | MInst::StringCompare { .. }
             | MInst::Xgetbv => vector_instruction(out, *inst, None),
+            | MInst::Fma { double, dst, a, b } => writeln!(
+                out,
+                "\tvfmadd213s{}\t{}, {}, {}",
+                if double { 'd' } else { 's' },
+                reg(b, Width::B64),
+                reg(a, Width::B64),
+                reg(dst, Width::B64)
+            ),
+            | MInst::Random { seed, width, dst } => writeln!(
+                out,
+                "\t{}\t{}",
+                if seed { "rdseed" } else { "rdrand" },
+                reg(dst, width)
+            ),
             | MInst::VectorMove { mem, .. } =>
                 vector_instruction(out, *inst, Some(&at(Operand::Mem(mem), Width::B64))),
             | MInst::XStore { width, dst, src } => writeln!(

@@ -250,7 +250,8 @@ impl<'r> Function<'r> {
     /// routines the generated programs do not exercise here, and a register
     /// access needs a module that fixes its register.
     fn allowed(&self, intrinsic: Intrinsic) -> bool {
-        if intrinsic.powi_routine().is_some() {
+        // A random number differs between runs and back ends.
+        if intrinsic.powi_routine().is_some() || intrinsic.random().is_some() {
             return false;
         }
         let signature = intrinsic.signature();
@@ -265,6 +266,8 @@ impl<'r> Function<'r> {
                 | Intrinsic::RsqrtPs256
                 | Intrinsic::SqrtF32
                 | Intrinsic::SqrtF64
+                | Intrinsic::FmaF32
+                | Intrinsic::FmaF64
                 | Intrinsic::Xgetbv
                 | Intrinsic::Vzeroall
                 | Intrinsic::ReadRegister
