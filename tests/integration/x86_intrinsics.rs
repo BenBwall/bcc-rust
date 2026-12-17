@@ -1023,6 +1023,111 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
         }
     }
 
+    /// Under `FENV_ACCESS` an F16C conversion is an operation on the
+    /// floating environment, through LLVM's optimizer too: a narrowing
+    /// whose result goes unused still raises its precision flag, a
+    /// widening of a signaling NaN its invalid flag, and two narrowings of
+    /// one operand on either side of a rounding change stay two
+    /// (`x86_f16c_environment.c`). The expected lines are the instructions'
+    /// own results; Clang's builtins lose the first three and merge the
+    /// pair at `-O2`, and its `-O0` drops the vector forms and the widening's
+    /// flag, so no Clang build serves as the reference.
+    #[test]
+    fn f16c_conversions_stay_under_fenv_access() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let source = fixture("x86_f16c_environment.c");
+        let hardware = "narrow: 20\nnarrow 128: 20\nnarrow 256: 20\nwiden: 01\nfesetround: 3c00 \
+                        3c01\nsetcsr: 3c00 3c01\n";
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            for flags in [
+                &["-O0"][..],
+                &["-O2"],
+                &["--opt=bcc", "--llvm-opt=O2"],
+                &["--backend=native"],
+                &["--backend=native", "--opt=bcc"],
+            ] {
+                let context = format!("{identity} {flags:?}");
+                let stdout = run_arm(identity, &source, &["-lm"], flags, &context);
+                if stdout != "f16c: skip\n" {
+                    assert_eq!(stdout, hardware, "{context}");
+                }
+            }
+        }
+    }
+
+    /// The interpreter converts exactly but does not model the flags, so a
+    /// program that reads them after an F16C conversion stops, naming the
+    /// instruction.
+    #[test]
+    fn interpreter_names_f16c_conversions_whose_flags_it_refuses() {
+        for (conversion, instruction) in [
+            ("_cvtss_sh(x, 0)", "vcvtps2ph"),
+            ("_cvtsh_ss(0x3c01)", "vcvtph2ps"),
+        ] {
+            let source = temporary("f16c-flags.c");
+            std::fs::write(
+                &source,
+                format!(
+                    "#include <fenv.h>\n#include <immintrin.h>\n__attribute__((target(\"f16c\"))) \
+                     int main(void) {{\n\x20 volatile float x = 1.0001f;\n\x20 \
+                     feclearexcept(FE_ALL_EXCEPT);\n\x20 volatile float r = {conversion};\n\x20 \
+                     return fetestexcept(FE_ALL_EXCEPT) != 0;\n}}\n"
+                ),
+            )
+            .unwrap();
+            let output = bcc(&["--interpret", "-w", source.to_str().unwrap()]);
+            let stderr = text(&output.stderr);
+            assert!(
+                stderr.contains(&format!(
+                    "the floating exception flags after {instruction}, whose flags"
+                )),
+                "{stderr}"
+            );
+        }
+    }
+
+    /// Without `FENV_ACCESS` the conversions are LLVM's ordinary target
+    /// intrinsics, which its optimizer may drop or merge as Clang's do;
+    /// under it narrowing is an assembly statement that reads and writes
+    /// the environment and widening a constrained `fpext`.
+    #[test]
+    fn f16c_conversions_are_environment_operations_only_under_fenv_access() {
+        let body = "#include <immintrin.h>\n__attribute__((target(\"f16c\"))) float f(float x) \
+                    {\n\x20 return _cvtsh_ss(_cvtss_sh(x, 4));\n}\n";
+        for (pragma, strict) in [("", false), ("#pragma STDC FENV_ACCESS ON\n", true)] {
+            let source = temporary(if strict {
+                "f16c-strict.c"
+            } else {
+                "f16c-plain.c"
+            });
+            std::fs::write(&source, format!("{pragma}{body}")).unwrap();
+            let output = bcc(&[
+                "--target=x86_64-unknown-linux-gnu",
+                "--emit=llvm",
+                source.to_str().unwrap(),
+            ]);
+            assert!(output.status.success(), "{}", text(&output.stderr));
+            let llvm = text(&output.stdout);
+            assert_eq!(llvm.contains("@llvm.x86.vcvtps2ph.128"), !strict, "{llvm}");
+            assert_eq!(
+                llvm.contains("asm sideeffect \"vcvtps2ph $$4, $1, $0\""),
+                strict,
+                "{llvm}"
+            );
+            assert_eq!(
+                llvm.contains("@llvm.experimental.constrained.fpext"),
+                strict,
+                "{llvm}"
+            );
+        }
+    }
+
     /// Only the builtins bcc lowers answer `__has_builtin`: a program that
     /// asks before calling F16C's narrowing, which bcc lowers, takes it,
     /// and one that asks for Clang's SHA-1 rounds or its elementwise

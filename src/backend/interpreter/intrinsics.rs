@@ -122,7 +122,11 @@ impl Machine<'_, '_, '_> {
             | IntrinsicOperand::Vector(lane, _) | IntrinsicOperand::Scalar(lane) => lane.is_float(),
         };
         if signature.operands.iter().copied().any(lane) || signature.result.is_some_and(lane) {
-            super::floating_environment::unmodelled("an SSE floating instruction")?;
+            super::floating_environment::unmodelled(match intrinsic {
+                | Intrinsic::Vcvtps2ph | Intrinsic::Vcvtps2ph256 => "vcvtps2ph",
+                | Intrinsic::Vcvtph2ps | Intrinsic::Vcvtph2ps256 => "vcvtph2ps",
+                | _ => "an SSE floating instruction",
+            })?;
         }
         let mut vectors = [[0; 32]; 2];
         let mut lengths = [0_i32; 2];

@@ -1547,6 +1547,10 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                 square_roots::call(api, self.emitter.square_roots, intrinsic, self.avx, &values)
         {
             call
+        } else if self.emitter.strict
+            && let Intrinsic::Vcvtps2ph | Intrinsic::Vcvtps2ph256 = intrinsic
+        {
+            narrowing_asm(api, self.emitter.arena, intrinsic, immediate, values[0])
         } else if let Some(mnemonic) = self.assembled(intrinsic) {
             instruction_asm(
                 api,
@@ -2330,6 +2334,42 @@ pub(super) fn instruction_asm<'id>(
     let call = api.call(ty, asm, operands);
     // `memory(inaccessiblemem: readwrite)`: read-write (3) for the
     // inaccessible location, LLVM's second, and no other effect.
+    let effects = [
+        api.indexed_attribute(u32::MAX, "nounwind", 0, None),
+        api.indexed_attribute(u32::MAX, "memory", 3 << 2, None),
+    ];
+    api.add_attributes(call, &effects, true);
+    call
+}
+
+/// `vcvtps2ph` with its rounding immediate, as assembly with side effects
+/// on inaccessible memory, for a function where the floating environment is
+/// observable: LLVM's `llvm.x86.vcvtps2ph` is `memory(none)`, so it would
+/// delete a conversion whose result goes unused, with its exceptions, and
+/// merge two of the same operand across a change of MXCSR's mode, which an
+/// immediate with bit 2 set reads. Intel SDM Vol. 2C, "VCVTPS2PH".
+fn narrowing_asm<'id>(
+    api: &Session<'id>,
+    arena: &Bump,
+    intrinsic: Intrinsic,
+    immediate: u8,
+    operand: Val<'id>,
+) -> Val<'id> {
+    let count = if intrinsic == Intrinsic::Vcvtps2ph {
+        4
+    } else {
+        8
+    };
+    let template = if api.intel_syntax() {
+        format_in!(arena, "vcvtps2ph $0, $1, {immediate}")
+    } else {
+        // `$$` is a literal `$` in LLVM's assembly template.
+        format_in!(arena, "vcvtps2ph $${immediate}, $1, $0")
+    };
+    let result = api.vector(api.ty(Type::I16), 8);
+    let ty = api.signature(result, &[api.vector(api.ty(Type::F32), count)], false);
+    let asm = api.inline_asm(ty, template, "=x,x", true);
+    let call = api.call(ty, asm, &[operand]);
     let effects = [
         api.indexed_attribute(u32::MAX, "nounwind", 0, None),
         api.indexed_attribute(u32::MAX, "memory", 3 << 2, None),
