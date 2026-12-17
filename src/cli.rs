@@ -207,7 +207,7 @@ struct Cli {
     /// it refuses by name in the words of the identity's compiler
     /// (`Cli::report_option_values`).
     #[arg(long, hide = true)]
-    unknown_option: Vec<String>,
+    unknown_driver_option: Vec<String>,
     /// A warning option Clang's front end does not take, which the Clang
     /// and clang-cl personalities pass for bcc to warn about as Clang does,
     /// without effect.

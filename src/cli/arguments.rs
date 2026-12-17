@@ -217,7 +217,7 @@ pub(super) fn normalize_language_arguments(
         } else if text.len() > 2 && (text.starts_with("-f") || text.starts_with("-m")) {
             // No option of clap's is spelled so: name it rather than let
             // clap read `-f` as a short option it does not have.
-            normalized.push(format!("--unknown-option={text}").into());
+            normalized.push(format!("--unknown-driver-option={text}").into());
         } else {
             opaque_value = matches!(
                 text,
@@ -456,7 +456,7 @@ impl Cli {
         };
         let gcc = self.compiler_identity == Identity::Gcc;
         let mut failed = false;
-        for option in &self.unknown_option {
+        for option in &self.unknown_driver_option {
             failed = true;
             if gcc {
                 report(

@@ -2,7 +2,8 @@
 //! command line and in the GCC and Clang personalities, the option values
 //! each compiler refuses, and the other driver options this module pins:
 //! `-ffp-contract=`, the baseline `-m` options, unknown options,
-//! Clang's `#pragma ms_struct`, and `//` in a C89 system header. Each expectation is what Clang 23.1.5 or
+//! Clang's `#pragma ms_struct`, `//` in a C89 system header, and when
+//! `__GCC_HAVE_DWARF2_CFI_ASM` is defined. Each expectation is what Clang 23.1.5 or
 //! GCC 14.2 printed for the same input, recorded on 2026-12-17: Clang's
 //! driver passes `-ferror-limit 19` and replaces the twentieth error with a
 //! fatal error it counts; GCC has no limit unless asked, and stops after
@@ -421,5 +422,60 @@ mod tests {
         }
         drop(std::fs::remove_file(header));
         drop(std::fs::remove_dir(directory));
+    }
+
+    /// GCC 14 and Clang 23 define `__GCC_HAVE_DWARF2_CFI_ASM` on ELF
+    /// targets when functions have unwind tables or `-g` describes their
+    /// frames, the cases in which they write `.cfi_*` directives.
+    #[test]
+    fn dwarf2_cfi_asm_follows_the_unwind_tables_and_debug_information() {
+        for (target, options, defined) in [
+            ("x86_64-unknown-linux-gnu", &[][..], true),
+            ("x86_64-unknown-linux-gnu", &["-fno-asynchronous-unwind-tables"], false),
+            (
+                "x86_64-unknown-linux-gnu",
+                &["-fno-asynchronous-unwind-tables", "-g"],
+                true,
+            ),
+            (
+                "x86_64-unknown-linux-gnu",
+                &["-fno-asynchronous-unwind-tables", "-funwind-tables"],
+                true,
+            ),
+            (
+                "x86_64-unknown-linux-gnu",
+                &["-fno-asynchronous-unwind-tables", "-fexceptions"],
+                true,
+            ),
+            (
+                "x86_64-unknown-linux-gnu",
+                &["-fno-asynchronous-unwind-tables", "-g", "-g0"],
+                false,
+            ),
+            ("x86_64-w64-mingw32", &[], false),
+            ("wasm32-unknown-unknown", &[], false),
+        ] {
+            for identity in ["clang", "gcc"] {
+                let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                    .args([
+                        &format!("--target={target}"),
+                        &format!("--compiler-identity={identity}"),
+                        "-nostdlibinc",
+                        "-E",
+                        "-dM",
+                    ])
+                    .args(options)
+                    .args(["--input", ""])
+                    .output()
+                    .unwrap();
+                assert!(output.status.success(), "{}", stderr(&output));
+                assert_eq!(
+                    String::from_utf8_lossy(&output.stdout)
+                        .contains("#define __GCC_HAVE_DWARF2_CFI_ASM 1\n"),
+                    defined,
+                    "{target} {identity} {options:?}"
+                );
+            }
+        }
     }
 }
