@@ -33,20 +33,23 @@ gaps by use, and records what this branch filled.
   a vector becomes one).
 - **Reference.** The pinned Clang (`-O1`) builds each family's program; its
   run on this host is the reference. A case whose feature the host lacks
-  (`/proc/cpuinfo`) is built by every arm and not run.
+  (`/proc/cpuinfo`) is compiled by every arm and not run (`host-skipped`).
 - **Arms.** bcc's interpreter (I0), LLVM at `-O0` (A0), bcc's optimizer with
   LLVM `-O2` (A3), the native back end through the assembler (B0), and bcc's
   optimizer with the native back end's direct object writer (B1), under the
   Clang identity (and the new families under the GCC identity too).
-- **Judgement.** `pass` where the arm prints the reference's lines; `built`
-  for a case that is compiled but not run; `missing` where bcc declares no
-  such intrinsic; `refused` where bcc names what it does not implement;
+- **Judgement.** `pass` where the arm prints the reference's lines and the
+  program exits with status 0; `compiled` for a case that is compiled but
+  not run; `host-skipped` for one whose feature the host lacks; `missing`
+  where bcc declares no such intrinsic; `refused` where bcc names what it does not implement;
   `wrong` and `error` otherwise. Results that are no function of their
   operands (RDRAND, RDTSC, CPUID, `_mm_undefined_*`, the XSAVE areas) print
   only their success flag; RCPPS and RSQRTPS compare within the
   instructions' bound of 1.5 * 2^-12; intrinsics that fault in user mode or
   change the process (MXCSR writes, MONITOR, XRSTOR, XSETBV, FS base writes,
-  `_mm_free`) are built and not run; the upper half of
+  `_mm_free`) are compiled and not run, their bodies kept reachable behind
+  a volatile zero, so every arm, the direct object writer included,
+  compiles and emits them; the upper half of
   `_mm256_cast*128_*256`, which Intel leaves undefined, is not compared; the
   bit scans take random operands only, being undefined for zero; and a
   negated NaN operand of the negating FMAs may come out with either sign
@@ -73,10 +76,11 @@ python3 scripts/x86_intrinsics_differential.py --clang target/llvm/bin/clang \
 
 ## Coverage
 
-An intrinsic counts under "every arm" when every case passes (or is built)
-on all five arms; "refused" when the only failures are refusals by name.
+Per family, each intrinsic counts once, by its worst case on its worst arm
+(an intrinsic that passes on four arms and is refused by name on the fifth
+counts as refused):
 
-| Family | Intrinsics | Before: every arm | After: every arm |
+| Family | Intrinsics | Before | After |
 | --- | ---: | --- | --- |
 | adx | 6 | 0 (6 missing) | 6 |
 | aes | 6 | 6 | 6 |
@@ -90,51 +94,87 @@ on all five arms; "refused" when the only failures are refusals by name.
 | crc32 | 8 | 4 (4 missing) | 8 |
 | f16c | 6 | 0 (6 missing) | 6 |
 | fma | 32 | 0 (32 missing) | 32 |
-| fsgsbase | 8 | 0 (8 missing) | 4 (4 refused) |
-| fxsr | 4 | 0 (4 missing) | 4 |
-| ia32 | 39 | 0 (39 missing) | 35 (4 refused) |
+| fsgsbase | 8 | 0 (8 missing) | 0 (8 refused) |
+| fxsr | 4 | 0 (4 missing) | 0 (4 refused) |
+| ia32 | 39 | 0 (39 missing) | 33 (6 refused) |
 | lzcnt | 5 | 5 | 5 |
-| mm_malloc | 2 | 1 (1 error) | 1 (1 error) |
+| mm_malloc | 2 | 0 (1 compiled, 1 error) | 0 (1 compiled, 1 error) |
 | mmx | 67 | 67 | 67 |
 | movbe | 6 | 0 (6 missing) | 6 |
 | pclmul | 1 | 1 | 1 |
 | popcnt | 2 | 2 | 2 |
 | rdpid | 1 | 0 (1 missing) | 0 (1 refused) |
-| rdrnd | 3 | 0 (3 missing) | 3 |
-| rdseed | 3 | 0 (3 missing) | 3 |
+| rdrnd | 3 | 0 (3 missing) | 0 (3 refused) |
+| rdseed | 3 | 0 (3 missing) | 0 (3 host-skipped) |
 | sha | 7 | 0 (7 missing) | 7 |
-| sse | 139 | 135 (4 refused) | 135 (4 refused) |
-| sse2 | 234 | 233 (1 refused) | 233 (1 refused) |
-| sse3 | 13 | 13 | 13 |
+| sse | 139 | 131 (8 refused) | 131 (8 refused) |
+| sse2 | 234 | 232 (2 refused) | 232 (2 refused) |
+| sse3 | 13 | 11 (2 refused) | 11 (2 refused) |
 | sse4.1 | 79 | 79 | 79 |
 | ssse3 | 32 | 32 | 32 |
-| xsave | 6 | 1 (5 missing) | 6 |
-| xsavec | 2 | 0 (2 missing) | 2 |
-| xsaveopt | 2 | 0 (2 missing) | 2 |
-| xsaves | 4 | 0 (4 missing) | 4 |
-| **total** | 1129 | 982 (12 refused, 134 missing, 1 error) | 1105 (23 refused, 1 error) |
+| xsave | 6 | 1 (5 missing) | 1 (5 refused) |
+| xsavec | 2 | 0 (2 missing) | 0 (2 refused) |
+| xsaveopt | 2 | 0 (2 missing) | 0 (2 refused) |
+| xsaves | 4 | 0 (4 missing) | 0 (4 refused) |
+| **total** | 1129 | 974 (1 compiled, 19 refused, 134 missing, 1 error) | 1068 (1 compiled, 3 host-skipped, 56 refused, 1 error) |
 
-The refusals that remain are by name and documented: inline assembly
-(`_mm_getcsr`, `_mm_pause`, `_mm_clflush`, the fences, `<cpuid.h>`, RDPID,
-FSGSBASE, CLFLUSHOPT, CLWB, `__rdtscp`, `__rdpmc`) stops the interpreter
-and the direct object writer, which name it; the
-interpreter refuses the approximations `_mm256_rcp_ps` and
-`_mm256_rsqrt_ps`, whose results each processor chooses; `__readeflags`,
-`__writeeflags` and `_wbinvd` are declared `unavailable`. The interpreter
-lacks `posix_memalign`, so `_mm_malloc` stops there, naming it.
+After, per arm (`main`'s per-arm table differs only in the families it
+lacked):
 
-"Every arm" for the XSAVE family, FXSR, `_xsetbv`, the FS and GS
-base writes and the MXCSR writes means built, not run: they fault in user
-mode or change the process, and since nothing calls their case functions,
-the interpreter and the direct object writer do not meet their assembly
-either (they would refuse it by name). `tests/fixtures/programs/x86_random.c`
-and the native back end's encoding tests cover what runs.
+| Family | Intrinsics | I0 | A0 | A3 | B0 | B1 |
+| --- | ---: | --- | --- | --- | --- | --- |
+| adx | 6 | 6 | 6 | 6 | 6 | 6 |
+| aes | 6 | 6 | 6 | 6 | 6 | 6 |
+| avx | 187 | 185 (2 refused) | 187 | 187 | 187 | 187 |
+| avx2 | 191 | 191 | 191 | 191 | 191 | 191 |
+| bmi | 19 | 19 | 19 | 19 | 19 | 19 |
+| bmi2 | 8 | 8 | 8 | 8 | 8 | 8 |
+| clflushopt | 1 | 0 (1 refused) | 1 | 1 | 1 | 0 (1 refused) |
+| clwb | 1 | 0 (1 refused) | 1 | 1 | 1 | 0 (1 refused) |
+| cpuid | 5 | 0 (5 refused) | 5 | 5 | 5 | 0 (5 refused) |
+| crc32 | 8 | 8 | 8 | 8 | 8 | 8 |
+| f16c | 6 | 6 | 6 | 6 | 6 | 6 |
+| fma | 32 | 32 | 32 | 32 | 32 | 32 |
+| fsgsbase | 8 | 0 (4 compiled, 4 refused) | 4 (4 compiled) | 4 (4 compiled) | 4 (4 compiled) | 0 (8 refused) |
+| fxsr | 4 | 0 (4 compiled) | 0 (4 compiled) | 0 (4 compiled) | 0 (4 compiled) | 0 (4 refused) |
+| ia32 | 39 | 33 (2 compiled, 4 refused) | 34 (2 compiled, 3 refused) | 34 (2 compiled, 3 refused) | 34 (2 compiled, 3 refused) | 33 (6 refused) |
+| lzcnt | 5 | 5 | 5 | 5 | 5 | 5 |
+| mm_malloc | 2 | 0 (1 compiled, 1 error) | 1 (1 compiled) | 1 (1 compiled) | 1 (1 compiled) | 1 (1 compiled) |
+| mmx | 67 | 67 | 67 | 67 | 67 | 67 |
+| movbe | 6 | 6 | 6 | 6 | 6 | 6 |
+| pclmul | 1 | 1 | 1 | 1 | 1 | 1 |
+| popcnt | 2 | 2 | 2 | 2 | 2 | 2 |
+| rdpid | 1 | 0 (1 refused) | 1 | 1 | 1 | 0 (1 refused) |
+| rdrnd | 3 | 0 (3 refused) | 3 | 3 | 3 | 3 |
+| rdseed | 3 | 0 (3 host-skipped) | 0 (3 host-skipped) | 0 (3 host-skipped) | 0 (3 host-skipped) | 0 (3 host-skipped) |
+| sha | 7 | 7 | 7 | 7 | 7 | 7 |
+| sse | 139 | 131 (4 compiled, 4 refused) | 135 (4 compiled) | 135 (4 compiled) | 135 (4 compiled) | 131 (8 refused) |
+| sse2 | 234 | 232 (1 compiled, 1 refused) | 233 (1 compiled) | 233 (1 compiled) | 233 (1 compiled) | 232 (2 refused) |
+| sse3 | 13 | 11 (2 compiled) | 11 (2 compiled) | 11 (2 compiled) | 11 (2 compiled) | 11 (2 refused) |
+| sse4.1 | 79 | 79 | 79 | 79 | 79 | 79 |
+| ssse3 | 32 | 32 | 32 | 32 | 32 | 32 |
+| xsave | 6 | 1 (5 compiled) | 1 (5 compiled) | 1 (5 compiled) | 1 (5 compiled) | 1 (5 refused) |
+| xsavec | 2 | 0 (2 compiled) | 0 (2 compiled) | 0 (2 compiled) | 0 (2 compiled) | 0 (2 refused) |
+| xsaveopt | 2 | 0 (2 compiled) | 0 (2 compiled) | 0 (2 compiled) | 0 (2 compiled) | 0 (2 refused) |
+| xsaves | 4 | 0 (4 compiled) | 0 (4 compiled) | 0 (4 compiled) | 0 (4 compiled) | 0 (4 refused) |
 
-Under the GCC identity the new families pass on every arm as under Clang's,
-but for what GCC 14 does differently: BMI and LZCNT need their feature in
-every function, as in GCC (the audit's cases carry Clang's attributes, which
-lend the counts to any function), and GCC has no `_bextr2_*`,
-`_mm_tzcnt_*` or MOVBE intrinsics.
+No intrinsic gives a wrong result on any arm, before or after. What is
+refused is refused by name and documented: inline assembly (`_mm_getcsr`,
+`_mm_pause`, `_mm_clflush`, the fences, `<cpuid.h>`, RDPID, FSGSBASE,
+CLFLUSHOPT, CLWB, FXSR, the XSAVE family, `__rdtscp`, `__rdpmc`) stops the
+interpreter and the direct object writer; the interpreter refuses the
+approximations `_mm256_rcp_ps` and `_mm256_rsqrt_ps`, and RDRAND, which
+its modeled processor lacks; `__readeflags`, `__writeeflags` and
+`_wbinvd` are declared `unavailable`. The interpreter lacks
+`posix_memalign`, so `_mm_malloc` stops there, naming it. RDSEED is
+host-skipped here (the kernel masks its flag);
+`tests/fixtures/programs/x86_random.c` runs it where CPUID has it.
+
+Under the GCC identity the new families give the same per-arm results, but
+for what GCC 14 does differently: BMI and LZCNT need their feature in every
+function, as in GCC (the audit's cases carry Clang's attributes, which lend
+the counts to any function), and GCC has no `_bextr2_*`, `_mm_tzcnt_*` or
+MOVBE intrinsics.
 
 ## Bugs found
 
@@ -160,6 +200,35 @@ audit found:
   macros, and `-march=native` finds RDRAND, RDSEED, SHA, ADX and the XSAVE
   extensions on the host (FSGSBASE, CLFLUSHOPT, CLWB and RDPID, which Rust's
   feature detection does not name, it does not).
+
+An independent review of the first version found more, each fixed with a
+regression test that failed before:
+
+- **FMA in directed rounding.** Under `FENV_ACCESS` and `FE_UPWARD`,
+  `_mm_fmadd_ss` of constants rounded to nearest: bcc emitted
+  `llvm.fma`, which LLVM folds even at `-O0`. It is
+  `llvm.experimental.constrained.fma` there now.
+- **F16C and MXCSR.** The plain-C conversions ignored DAZ (the smallest
+  float subnormal narrowed to `0x0001`, not zero) and raised the wrong
+  flags (precision for an exact conversion, through the mode probe, and
+  none for an inexact one). The conversions are the instructions now.
+- **State restores.** `_fxrstor*`, `_xrstor*` and `_xrstors*` clobbered
+  only memory, so a value kept in XMM0 across them came back as the
+  restored image's. They clobber the registers they replace now.
+- **`__has_builtin`.** `__builtin_elementwise_fma` (`long double`
+  refused) and `__builtin_ia32_sha1rnds4` (never lowered) answered it, so a
+  program that asked before using them broke where it took its fallback on
+  `main`. The headers reach them under spellings of bcc's own now, and
+  `__builtin_ia32_vcvtps2ph`, which does answer, lowers.
+- **Alternating FMAs** computed both signs in every lane, raising overflow
+  from discarded lanes; each lane is one fused operation now.
+- **RDRAND in the interpreter.** A generator that never had a number ready
+  made retry loops spin to the step limit; the modeled processor has no
+  RDRAND or RDSEED now, and a step stops by name.
+- **The audit** dropped compile-only bodies (so the direct object writer
+  never met their assembly) and passed a case whose program printed every
+  line and then failed; both are fixed, and the tables above come from the
+  corrected tool.
 
 Not bugs, but recorded:
 
@@ -199,7 +268,7 @@ Not bugs, but recorded:
   `#pragma GCC target` too). BearSSL uses the pragma only for GCC before 5.
 - bcc never emits an instruction the selected target lacks: the new
   intrinsics are plain C, assembly in a feature-gated function, or named
-  instructions in a feature-gated function; `__builtin_elementwise_fma`
+  instructions in a feature-gated function; `__bcc_builtin_elementwise_fma`
   outside an FMA function calls `fmaf` or `fma`.
 - WebAssembly targets reject the x86 headers with "This header is only meant
   to be used on x86 and x64 architecture", as Clang does.
@@ -255,13 +324,14 @@ remain undeclared.
 
 ## What was filled
 
-In order of measured use: RDRAND and RDSEED (named instructions on every
-back end; the interpreter models a generator that never has a number
-ready), ADX's `_addcarry_*`, `_subborrow_*` and `_addcarryx_*`,
+In order of measured use: RDRAND and RDSEED (named instructions on LLVM
+and the native back end; the interpreter's modeled processor has neither),
+ADX's `_addcarry_*`, `_subborrow_*` and `_addcarryx_*`,
 `<ia32intrin.h>` (bit scans, byte swaps, rotates, `__popcnt*`, the `_cast*`
 bit casts, `__crc32b/w/d/q`, `__rdtscp`, `__rdpmc`), FMA (all 32, through
-`__builtin_elementwise_fma`, which bcc now lowers: `llvm.fma`, `vfmadd213ss`
-natively), F16C and SHA (exact plain C), MOVBE (Clang's identity), and the
+Clang's `__builtin_elementwise_fma` under bcc's own spelling, which bcc now
+lowers: `llvm.fma`, `vfmadd213ss` natively), F16C (the instructions), SHA
+(exact plain C), MOVBE (Clang's identity), and the
 XSAVE family, FXSR, FSGSBASE, RDPID, CLFLUSHOPT and CLWB (the instructions,
 as assembly). Every one is gated on its feature as in both compilers.
 

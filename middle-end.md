@@ -5387,7 +5387,7 @@ programs of `backend/difftest/named.rs` call helpers that pass vectors in
 YMM registers, and `native/tests/selection.rs` pins the instructions at
 each boundary.
 
-### Random numbers and fused multiply-adds (2026-12-17)
+### Random numbers, fused multiply-adds and F16C (2026-12-17)
 
 `__builtin_ia32_rdrand{16,32,64}_step` and `__builtin_ia32_rdseed{16,32,64}_step`
 are one `intrinsic` each (`x86.rdrand32` and kin), whose one operand is the
@@ -5397,27 +5397,45 @@ flag: `v1 = intrinsic x86.rdrand64 v0`. The LLVM back end calls
 gives the second, as Clang does; the native back end emits `rdrand` into a
 general register, takes CF with `setb` and stores the register (`MInst::Random`,
 `0F C7 /6` and `/7` in the object writer, with `66` or `REX.W` for 16 and 64
-bits); the interpreter stores zero and returns 0, a processor whose
-generator has no number ready, which the SDM allows and software retries
-past; WebAssembly refuses them by name. The difference tests leave them
-out, since their numbers differ between runs.
+bits). The interpreter's modeled processor has no random number generator
+(`backend/interpreter/intrinsics.rs` describes the modeled processor), so a
+step stops the run by name; WebAssembly refuses them by name. The
+difference tests leave them out.
 
-`__builtin_elementwise_fma` (Clang's, for a scalar or each lane of a
-vector, `float` or `double`) lowers to `fma.f32` or `fma.f64`, which LLVM
-gets as `llvm.fma`; the native back end emits `vfmadd213ss`/`vfmadd213sd`
-(`MInst::Fma`, `VEX.LIG.66.0F38.W0/W1 A9`) where the function has FMA and
-calls `fmaf` or `fma` elsewhere, as LLVM does there; the interpreter rounds
-`x * y + z` once to nearest (`mul_add`) and refuses another mode, whose
-result it does not compute. `<fmaintrin.h>` is built on it.
+`__bcc_builtin_elementwise_fma` (Clang's `__builtin_elementwise_fma` for a
+scalar or each lane of a vector, `float` or `double`, under a spelling
+`__has_builtin` does not report) lowers to `fma.f32` or `fma.f64`, which
+LLVM gets as `llvm.fma`, or as `llvm.experimental.constrained.fma` in the
+program's rounding mode where the floating environment is observable (LLVM
+folds `llvm.fma` of constants to nearest even even at `-O0`); the native
+back end emits `vfmadd213ss`/`vfmadd213sd` (`MInst::Fma`,
+`VEX.LIG.66.0F38.W0/W1 A9`) where the function has FMA and calls `fmaf` or
+`fma` elsewhere, as LLVM does there; the interpreter rounds `x * y + z`
+once to nearest (`mul_add`) and refuses another mode. `<fmaintrin.h>` is
+built on it.
+
+F16C's conversions are named instructions too: `x86.vcvtps2ph` and
+`x86.vcvtps2ph256` (the rounding immediate, `llvm.x86.vcvtps2ph.128/256`)
+and `x86.vcvtph2ps` and `x86.vcvtph2ps256`, which LLVM gets as an extension
+of `half` lanes (it has no intrinsic for them; a constrained extension
+where the environment is observable). The native back end emits
+`vcvtps2ph`/`vcvtph2ps` (VEX only; `vcvtps2ph` names its destination in
+ModRM's r/m field), so MXCSR's DAZ, mode and flags apply; the interpreter
+converts exactly, with the immediate's mode or its modeled MXCSR's (to
+nearest).
 
 **Evidence.** `tests/fixtures/programs/x86_random.c` runs every step on
-every arm (the interpreter's answer is "never ready") against the pinned
-Clang's build; `tests/integration/x86_intrinsics.rs` checks the feature
-diagnostics; `lowering/tests/x86.rs` and `ir/tests/intrinsics.rs` pin the
-instructions, and the native back end's `tests/object.rs` the encodings
-against the bundled assembler. `scripts/x86_intrinsics_differential.py`
-checks every intrinsic of the new headers on every arm against the pinned
-Clang (`docs/research/x86-intrinsics-audit-2026-12-17.md`).
+the compiled arms against the pinned Clang's build, and the interpreter's
+refusal; `x86_mxcsr_effects.c` and `x86_fma_rounding.c` compare F16C under
+DAZ and its flags, an alternating FMA's flags, FXRSTOR's clobbers and FMA
+of constants under `FE_UPWARD` with Clang's build;
+`tests/integration/x86_intrinsics.rs` checks the feature diagnostics and
+that `__has_builtin` reports only builtins that lower;
+`lowering/tests/x86.rs` and `ir/tests/intrinsics.rs` pin the instructions,
+and the native back end's `tests/object.rs` the encodings against the
+bundled assembler. `scripts/x86_intrinsics_differential.py` checks every
+intrinsic of the new headers on every arm against the pinned Clang
+(`docs/research/x86-intrinsics-audit-2026-12-17.md`).
 
 ## GNU global register variables (2026-12-10)
 

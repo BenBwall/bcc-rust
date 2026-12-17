@@ -3465,27 +3465,36 @@ caller without it hears each identity's words, as for AVX.
 
 - RDRAND and RDSEED (`_rdrand16/32/64_step`, `_rdseed16/32/64_step`) call
   `__builtin_ia32_rdrand*_step` and `__builtin_ia32_rdseed*_step`, which
-  are the instructions on every back end but WebAssembly ("x86
-  intrinsics" in `middle-end.md`). bcc's interpreter models a processor
-  whose generator never has a number ready: each step stores zero and
-  returns 0, which the SDM allows and software must handle (it retries,
-  then takes another source). `<rdseedintrin.h>` is its own header, which
-  each identity's umbrella includes; RDRAND is in `<immintrin.h>`, as in
-  Clang, and in `<x86gprintrin.h>` under GCC's identity, as in GCC.
+  are the instructions on LLVM and the native back end and refused by name
+  on WebAssembly ("x86 intrinsics" in `middle-end.md`). bcc's interpreter
+  models a processor without them, so a step stops the run by name.
+  `<rdseedintrin.h>` is its own header, which each identity's umbrella
+  includes; RDRAND is in `<immintrin.h>`, as in Clang, and in
+  `<x86gprintrin.h>` under GCC's identity, as in GCC.
 - FMA (`<fmaintrin.h>`, all 32) computes each lane with
-  `__builtin_elementwise_fma`, which bcc now has: `x * y + z` rounded once,
-  the instruction where the function has FMA and C's `fma` elsewhere, as
-  Clang calls it. `fmsub`, `fnmadd` and `fnmsub` negate an operand first,
-  so a negated NaN operand comes out with its sign flipped, as from Clang
-  and GCC at `-O0`; Clang at `-O1` folds the negation into the instruction,
-  which keeps the sign.
-- F16C (`<f16cintrin.h>`) converts in plain C over the bits, exact for
-  every operand and rounding immediate (bit 2 takes MXCSR's mode, read
-  through an SSE addition); unlike the instruction it records no exception
-  in MXCSR. SHA (`<shaintrin.h>`) is plain C over the four lanes from the
-  SDM's definitions; LLVM does not select the instructions from it.
-  `_mm_sha1rnds4_epu32`'s selector and the F16C rounding immediate are
-  checked through their builtins, as Clang checks them.
+  `__bcc_builtin_elementwise_fma`, Clang's `__builtin_elementwise_fma`
+  under a spelling of bcc's own, which `__has_builtin` does not report
+  (bcc computes `float` and `double` lanes, where Clang takes every
+  floating type): `x * y + z` rounded once, the instruction where the
+  function has FMA and C's `fma` elsewhere, as Clang calls it, and a
+  constrained operation rounding in the program's mode where the floating
+  environment is observable. `fmsub`, `fnmadd` and `fnmsub` negate an
+  operand first, so a negated NaN operand comes out with its sign flipped,
+  as from Clang and GCC at `-O0`; Clang at `-O1` folds the negation into
+  the instruction, which keeps the sign. `fmaddsub` and `fmsubadd` negate
+  the alternate lanes of the addend and fuse each lane once, so they raise
+  only their own lanes' exceptions.
+- F16C (`<f16cintrin.h>`) is the instructions, `vcvtps2ph` through
+  `__builtin_ia32_vcvtps2ph` and `vcvtph2ps` through bcc's
+  `__bcc_builtin_ia32_vcvtph2ps`, on LLVM and the native back end, so
+  MXCSR's rounding mode, DAZ and flags apply as on the processor; the
+  interpreter converts exactly in its modeled MXCSR (to nearest, DAZ
+  clear) and refuses reading the flags afterwards, as for the other SSE
+  instructions. SHA (`<shaintrin.h>`) is plain C over the four lanes from
+  the SDM's definitions; LLVM does not select the instructions from it, and
+  `_mm_sha1rnds4_epu32`'s selector is checked through
+  `__bcc_builtin_ia32_sha1rnds4`, unevaluated, which `__has_builtin` does
+  not report.
 - ADX (`<adxintrin.h>`, `_addcarryx_u32/64`, which Clang gates on ADX and
   GCC does not) and the `_addcarry`/`_subborrow` of `<adcintrin.h>`, which
   `<immintrin.h>` now includes.
@@ -3502,7 +3511,10 @@ caller without it hears each identity's words, as for AVX.
   `_xsaveopt*`, `_xsaves*`, `_xrstors*`, `_xsetbv`) are the instructions as
   assembly, as `_mm_clflush` and `_mm_pause` already were: the interpreter
   and the direct object writer refuse them by name, and the native back
-  end's assembly path and LLVM run them.
+  end's assembly path and LLVM run them. The restores clobber every
+  register they replace (the x87, MMX and XMM registers, with the YMM
+  upper halves, the flags and the x87 status word), so no value lives
+  there across them.
 
 `-mrdrnd`, `-mrdseed`, `-msha`, `-madx`, `-mfsgsbase`, `-mxsaveopt`,
 `-mxsavec`, `-mxsaves`, `-mclflushopt`, `-mclwb` and `-mrdpid` (and their
@@ -3510,9 +3522,10 @@ caller without it hears each identity's words, as for AVX.
 `-maes` did, under bcc's own command line and both personalities, and
 define their macros (`__RDRND__`, `__SHA__`, ...); `-march=native` finds
 RDRAND, RDSEED, SHA, ADX, XSAVEOPT, XSAVEC and XSAVES where the processor
-has them (not FSGSBASE, CLFLUSHOPT, CLWB or RDPID, which Clang finds too). `#pragma GCC target` and Clang's
-`#pragma clang attribute` with `target` are not implemented: a function
-under either keeps the command line's features.
+has them (not FSGSBASE, CLFLUSHOPT, CLWB or RDPID, which Clang finds too).
+`#pragma GCC target` and Clang's `#pragma clang attribute` with `target`
+are not implemented: a function under either keeps the command line's
+features.
 
 AVX-512, AMX, AVX10 and the other extensions remain undeclared (out of
 scope; the audit records their use).
