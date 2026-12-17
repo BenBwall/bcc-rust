@@ -1,8 +1,12 @@
 /* -finstrument-functions: each function a unit defines calls
    __cyg_profile_func_enter on entry and __cyg_profile_func_exit before it
    returns, with its own address and its call site; no_instrument_function
-   leaves a function out. The routines log each call, and main checks the
-   log: main exits 0, or the number of the first check that failed. */
+   leaves a function out, and so does an inline definition that supplies no
+   external definition (GNU extern inline, C99 inline), as in GCC and
+   Clang, which neither reports nor needs the external symbol. A static
+   inline function reports itself wherever its body is expanded. The
+   routines log each call, and main checks the log: main exits 0, or the
+   number of the first check that failed. */
 
 #define NOCHK __attribute__((no_instrument_function))
 
@@ -63,6 +67,18 @@ __attribute__((noinline)) int implicit(int x) {
         logged += 0;
 }
 
+/* Inline definitions without an external definition: none is defined in
+   any other unit, so the program links only if every call expands them. */
+extern inline __attribute__((gnu_inline, always_inline)) int gnu_inline_only(int x) {
+    return x + 1;
+}
+
+inline __attribute__((always_inline)) int c99_inline_only(int x) { return x + 2; }
+
+static inline int static_inline(int x) { return x + 3; }
+
+static inline __attribute__((always_inline)) int static_always(int x) { return x + 4; }
+
 static int expect(int at, int kind, void *fn) {
     return at < logged && log_[at].kind == kind && log_[at].fn == fn
         && (kind == CLEANUP || log_[at].site != 0);
@@ -116,5 +132,16 @@ NOCHK int main(void) {
     implicit(1);
     if (logged != 2 || !expect(1, EXIT, (void *)implicit))
         return 12;
+    /* Inline-only bodies report nothing; static inline ones report
+       themselves, inlined or not. */
+    logged = 0;
+    if (gnu_inline_only(1) != 2 || c99_inline_only(1) != 3 || logged != 0)
+        return 13;
+    if (static_inline(1) != 4 || logged != 2 || !expect(0, ENTER, (void *)static_inline)
+        || !expect(1, EXIT, (void *)static_inline))
+        return 14;
+    logged = 0;
+    if (static_always(1) != 5 || logged != 2 || !expect(0, ENTER, (void *)static_always))
+        return 15;
     return 0;
 }

@@ -164,6 +164,66 @@ mod tests {
         }
     }
 
+    /// An inline definition that supplies no external definition (GNU
+    /// `extern inline`, a C99 inline definition) gets no calls, as in GCC
+    /// and Clang, and its private body names no external symbol, so a unit
+    /// that links without the option links with it; the function that
+    /// expands it is instrumented as usual.
+    #[test]
+    fn inline_only_definitions_get_no_calls() {
+        let source = "extern inline __attribute__((gnu_inline, always_inline)) int g(int x) { \
+                      return x + 1; }\ninline __attribute__((always_inline)) int h(int x) { \
+                      return x + 2; }\nint f(int x) { return g(x) + h(x); }\n";
+        for opt in ["--opt=none", "--opt=bcc"] {
+            let output = bcc(&[
+                TARGET,
+                "-nostdlibinc",
+                "-finstrument-functions",
+                opt,
+                "--emit=ir",
+                "--input",
+                source,
+            ]);
+            assert!(output.status.success(), "{}", text(&output.stderr));
+            let ir = text(&output.stdout);
+            assert_eq!(
+                ir.matches("call @__cyg_profile_func_enter(").count(),
+                1,
+                "{opt}: {ir}"
+            );
+            assert!(!ir.contains("func_addr @g"), "{opt}: {ir}");
+            assert!(!ir.contains("func_addr @h"), "{opt}: {ir}");
+        }
+    }
+
+    /// The variants of the option bcc does not implement are refused by
+    /// name, not as an unknown `-f`.
+    #[test]
+    fn unimplemented_variants_are_refused_by_name() {
+        for option in [
+            "-finstrument-functions-exclude-function-list=main",
+            "-finstrument-functions-exclude-file-list=x.c",
+            "-finstrument-functions-once",
+            "-finstrument-functions-after-inlining",
+            "-finstrument-function-entry-bare",
+        ] {
+            let output = bcc(&[
+                TARGET,
+                "-nostdlibinc",
+                "--emit=ir",
+                "--input",
+                "int f(void) { return 0; }\n",
+                option,
+            ]);
+            assert_eq!(output.status.code(), Some(1), "{option}");
+            let stderr = text(&output.stderr);
+            assert!(
+                stderr.contains(&format!("'{option}' is not supported")),
+                "{option}: {stderr}"
+            );
+        }
+    }
+
     /// An interrupt handler enters without a return address, and
     /// WebAssembly code has none: both are refused by name.
     #[test]

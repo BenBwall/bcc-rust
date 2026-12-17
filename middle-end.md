@@ -5061,15 +5061,24 @@ in Clang's code (GCC calls it from a finally clause while an exception
 unwinds). A copy of a function made for one call's
 `__builtin_va_arg_pack ()` reports the function it copies. GNU
 `no_instrument_function` leaves a function alone, as do `naked` functions,
-whose body may hold nothing but assembly. An interrupt handler, which the
+whose body may hold nothing but assembly, and an inline definition that
+supplies no external definition (C99's inline-only definition, GNU `extern
+inline`, `always_inline` or not): GCC 13.3, GCC 14.2 and Clang 23 call no
+routine from such a body at `-O0` or `-O2`, and its private copy
+(`f.always_inline`) names no external symbol, so a program that links
+without the option links with it. A static function, `inline` or
+`always_inline`, is instrumented wherever its body is expanded, with its own
+address, as in both compilers. An interrupt handler, which the
 processor enters without a return address, and every function on
 WebAssembly, whose code has none (Clang's WebAssembly back end cannot lower
 `llvm.returnaddress` either), are refused by name. The two routines are
 called by name (`runtime_calls.rs`): the program defines them, with
 `no_instrument_function`, or links a library that does. GCC's
-`-finstrument-functions-exclude-function-list=` and `-exclude-file-list=`
-and Clang's `-finstrument-functions-after-inlining` are refused as unknown
-options. Without the option, nothing changes.
+`-finstrument-functions-exclude-function-list=`, `-exclude-file-list=` and
+`-finstrument-functions-once` and Clang's
+`-finstrument-functions-after-inlining` and
+`-finstrument-function-entry-bare` are refused by name. Without the option,
+nothing changes.
 
 ## x86 `target` attributes (2026-11-08)
 

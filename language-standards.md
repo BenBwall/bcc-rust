@@ -42,11 +42,14 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
 - `-finstrument-functions` makes each function call `__cyg_profile_func_enter`
   on entry and `__cyg_profile_func_exit` before each return (not while an
   exception unwinds it, as in Clang), on both back ends and in the
-  interpreter; GNU `no_instrument_function` and `naked` functions are left
-  alone, and an interrupt handler and WebAssembly targets are refused by name
-  (see [middle-end.md](middle-end.md), "Function instrumentation"). GCC's
-  `-finstrument-functions-exclude-*` lists and Clang's
-  `-finstrument-functions-after-inlining` are refused.
+  interpreter; GNU `no_instrument_function` and `naked` functions, and inline
+  definitions that supply no external definition (C99 inline-only, GNU
+  `extern inline`), are left alone, as in GCC and Clang, and an interrupt
+  handler and WebAssembly targets are refused by name (see
+  [middle-end.md](middle-end.md), "Function instrumentation"). GCC's
+  `-finstrument-functions-exclude-*` lists and `-finstrument-functions-once`
+  and Clang's `-finstrument-functions-after-inlining` and
+  `-finstrument-function-entry-bare` are refused by name.
 - Integer constants are limited to 64-bit magnitudes, except `wb` and `uwb`
   constants, which reach `BITINT_MAXWIDTH`; larger magnitudes are diagnosed.
   Preprocessing expressions use a 64-bit intmax/uintmax model.

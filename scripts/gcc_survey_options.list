@@ -30,6 +30,11 @@
 !-fno-show-column
 !-fshow-column
 
+# Excluded: variants of -finstrument-functions bcc refuses by name.
+!-finstrument-functions-exclude-file-list=
+!-finstrument-functions-exclude-function-list=
+!-finstrument-functions-once
+
 # Excluded: a sanitizer test states its verdict in dg-output, which the
 # runners do not read; without the sanitizer the program runs to its end.
 !-fno-sanitize-recover

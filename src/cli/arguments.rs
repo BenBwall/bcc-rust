@@ -1050,6 +1050,33 @@ impl Cli {
         failed
     }
 
+    /// Refuses by name the variants of `-finstrument-functions` bcc does not
+    /// implement ([`is_unimplemented_instrumentation`]), which its command
+    /// line reads so that the refusal can name them. Returns whether it
+    /// refused any.
+    pub(super) fn report_unimplemented_instrumentation(&self) -> bool {
+        use super::driver::{
+            Severity,
+            report,
+        };
+        let mut failed = false;
+        for option in &self.language_option {
+            if is_unimplemented_instrumentation(option) {
+                failed = true;
+                report(
+                    self,
+                    Severity::Error,
+                    format_args!(
+                        "'{option}' is not supported: bcc's -finstrument-functions instruments \
+                         every function without no_instrument_function, before inlining, at entry \
+                         and exit"
+                    ),
+                );
+            }
+        }
+        failed
+    }
+
     /// Refuses `-fsplit-stack` by name where the code would not grow its
     /// stack: split stacks need the stack limit glibc reserves for them in
     /// the thread's control block (`%fs:0x70`, `tcbhead_t`'s
@@ -1194,6 +1221,25 @@ pub(super) fn implements_language_option(text: &str) -> bool {
         || text.starts_with("-fdiagnostics-format=")
         || LanguageFlag::parse(text)
             .is_some_and(|flag| !matches!(flag, LanguageFlag::UnknownWarning))
+}
+
+/// GCC's `-finstrument-functions-exclude-function-list=`,
+/// `-finstrument-functions-exclude-file-list=` and
+/// `-finstrument-functions-once`, and Clang's
+/// `-finstrument-functions-after-inlining` and
+/// `-finstrument-function-entry-bare`: variants of `-finstrument-functions`
+/// bcc does not implement, which [`Cli::report_unimplemented_instrumentation`]
+/// refuses by name. GCC manual, "Instrumentation Options"; Clang command line
+/// reference.
+fn is_unimplemented_instrumentation(text: &str) -> bool {
+    text.starts_with("-finstrument-functions-exclude-function-list=")
+        || text.starts_with("-finstrument-functions-exclude-file-list=")
+        || matches!(
+            text,
+            "-finstrument-functions-once"
+                | "-finstrument-functions-after-inlining"
+                | "-finstrument-function-entry-bare"
+        )
 }
 
 /// Whether `text` asks for a run-time check [`Cli::code_options`] gives Linux
@@ -1687,6 +1733,7 @@ impl LanguageFlag {
             | "-fno-split-stack"
             | "-finstrument-functions"
             | "-fno-instrument-functions" => return Some(Self::Code),
+            | _ if is_unimplemented_instrumentation(text) => return Some(Self::Code),
             | _ if is_hardening_option(text) => return Some(Self::Code),
             | _ if is_diagnostic_presentation(text) => return Some(Self::Presentation),
             | "-fstrict-aliasing" | "-fno-strict-aliasing" | "-fno-ident" =>

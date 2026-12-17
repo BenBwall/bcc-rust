@@ -20,7 +20,13 @@
 //! does not return or by an exception unwinding the frame calls nothing, as
 //! in Clang (GCC's finally clause calls it while an exception unwinds). A
 //! function with `no_instrument_function` is left alone, as is a naked one,
-//! whose body may hold nothing but assembly; an interrupt handler, and any
+//! whose body may hold nothing but assembly, and an inline definition that
+//! supplies no external definition (C99's inline-only definition, GNU
+//! `extern inline`), as GCC and Clang leave it: such a body is never the
+//! function's own, so it reports nothing where it is expanded and adds no
+//! reference to the external symbol. A static function is instrumented
+//! wherever its body is expanded, with its own address. An interrupt
+//! handler, and any
 //! function on WebAssembly, whose code has no return addresses, are refused
 //! by name. The routines are the program's: the unit may define them, with
 //! `no_instrument_function`, or link a library that does
@@ -48,7 +54,10 @@ use crate::{
         Type,
         Value,
     },
-    translation_phases::SourceVectors,
+    translation_phases::{
+        SourceVectors,
+        semantic_analysis::BodyEmission,
+    },
 };
 
 /// What an instrumented function's exits pass on: the exit routine and the
@@ -82,11 +91,29 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         {
             return Ok(());
         }
-        let excluded = self
-            .record
-            .binding
-            .and_then(|binding| self.unit.sema.entity_attributes(binding))
-            .is_some_and(|attributes| attributes.no_instrument);
+        let Some(binding) = self.record.binding else {
+            return Ok(());
+        };
+        // An inline definition that supplies no external definition (C99's
+        // inline-only one, GNU `extern inline`) gets no calls, wherever its
+        // body is expanded or kept as a private copy, as in GCC and Clang:
+        // only an external or internal definition is instrumented.
+        let inline_only = self
+            .unit
+            .sema
+            .function_policy(binding)
+            .is_some_and(|policy| {
+                matches!(
+                    policy.body,
+                    BodyEmission::InlineOnly | BodyEmission::PrivateInline
+                )
+            });
+        let excluded = inline_only
+            || self
+                .unit
+                .sema
+                .entity_attributes(binding)
+                .is_some_and(|attributes| attributes.no_instrument);
         let entry = self.unit.module.function(func).entry;
         if excluded || entry == EntryConvention::Naked {
             return Ok(());
