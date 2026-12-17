@@ -1,5 +1,7 @@
 //! The error limit changes only where the diagnostics stop. For every
-//! diagnostics fixture and a corpus of generated malformed inputs, the
+//! diagnostics fixture and a corpus of generated malformed inputs, whose
+//! diagnostics of every phase, in a header and through macros, the reporter
+//! merges in the order of the unit (`docs/design/diagnostic-order.md`), the
 //! output at the default limit (Clang's 20 errors) equals the output
 //! without a limit when that has at most 19 errors, and otherwise its first
 //! 19 errors, with the notes and warnings between them, followed by Clang's
@@ -204,7 +206,19 @@ mod tests {
             "static int unused{n};",
             "void o{n}(void) { int v; int w; }",
             "void f{n}(void) { for ( ; ) { ] } }",
+            "#define R{n} 1\n#define R{n} 2",
+            "#define P{n}(a, b) a##b\nint pp{n} = P{n}(+, -);",
+            "char c{n} = '\\q';",
+            "unsigned long long b{n} = 1wb;",
+            "#include \"limit-header.h\"",
         ];
+        // A header the fragments include, with errors of several phases, read
+        // again each time.
+        fs::write(
+            directory.join("limit-header.h"),
+            "int in_header = ;\n#warning in header\nint h = missing_h;\n#error header\n",
+        )
+        .unwrap();
         let mut state = 0x9E37_79B9_7F4A_7C15_u64;
         let mut next = |bound: usize| {
             state ^= state << 13;
@@ -288,6 +302,7 @@ mod tests {
                 directory.join(format!("input-{index:03}.c")),
             ));
         }
+        drop(fs::remove_file(directory.join("limit-header.h")));
         drop(fs::remove_dir(&directory));
         let failures = failures.into_inner().unwrap();
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
