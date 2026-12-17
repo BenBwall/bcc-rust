@@ -115,6 +115,8 @@ pub(super) fn generate_code<'tu>(
     }
     let unit = parse_translation_unit(context, source_filename, input_string, search);
     let sema = analyze_translation_unit(context, &unit);
+    #[cfg(feature = "memory-trace")]
+    crate::util::trace::checkpoint("analyzed");
     let reporter_arena = Bump::new();
     let mut reporter = DiagnosticReporter::new(
         &reporter_arena,
@@ -158,6 +160,8 @@ pub(super) fn generate_code<'tu>(
         let prepared = retention::prepare(&diagnosed, context, &ir, target, code, options)?;
         Ok((diagnosed, prepared))
     });
+    #[cfg(feature = "memory-trace")]
+    crate::util::trace::checkpoint("generated");
     let (diagnosed, prepared) = match prepared {
         | Ok(value) => value,
         | Err(retention::Failure::MiddleEnd(MiddleEndError::Lowering(errors))) => {

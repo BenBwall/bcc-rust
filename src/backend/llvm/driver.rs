@@ -65,6 +65,8 @@ pub(crate) fn compile_module_checked(
     let buffer = super::api::Session::with_code(&arena, options.target, options.code, |api| {
         super::build_module(module, options.target, api, &arena)
             .map_err(|error| io::Error::other(error.to_string()))?;
+        #[cfg(feature = "memory-trace")]
+        crate::util::trace::checkpoint("llvm module built");
         let Some(machine) = api
             .prepare_checked(
                 options.target,
@@ -76,6 +78,8 @@ pub(crate) fn compile_module_checked(
         else {
             return Ok(None);
         };
+        #[cfg(feature = "memory-trace")]
+        crate::util::trace::checkpoint("llvm passes run");
         match stream {
             | Some(name) => {
                 // Create or truncate the file as `std::fs::write` would, with
@@ -93,6 +97,8 @@ pub(crate) fn compile_module_checked(
                 .map_err(|error| io::Error::other(error.to_string())),
         }
     })?;
+    #[cfg(feature = "memory-trace")]
+    crate::util::trace::checkpoint("llvm object emitted");
     let Some(buffer) = buffer else {
         return Ok(false);
     };

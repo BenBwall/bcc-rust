@@ -195,6 +195,8 @@ fn lower_diagnosed<'tu, 'ir>(
         &mut options,
     )
     .map_err(MiddleEndError::Lowering)?;
+    #[cfg(feature = "memory-trace")]
+    crate::util::trace::checkpoint("lowered");
     if wide_bit_int_runtime::needed(&module) {
         let mut runtime = compile_runtime(context, arena, &BIT_INT_RUNTIME)?;
         scratch.reset();
@@ -212,6 +214,8 @@ fn lower_diagnosed<'tu, 'ir>(
     if let Some(options) = optimizer {
         scratch.reset();
         _ = optimize(&mut module, options, &scratch);
+        #[cfg(feature = "memory-trace")]
+        crate::util::trace::checkpoint("optimized");
     }
     match copies {
         | InlineCopies::Resolve => {
@@ -256,6 +260,8 @@ fn lower_diagnosed<'tu, 'ir>(
             error,
         })?;
     }
+    #[cfg(feature = "memory-trace")]
+    crate::util::trace::checkpoint("middle end done");
     Ok(DiagnosedModule {
         module,
         call_diagnostics,

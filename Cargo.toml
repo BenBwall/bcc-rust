@@ -44,6 +44,9 @@ benchmarking-internals = ["native", "dep:coz"]
 parser-study-small-regions = ["benchmarking-internals"]
 # Isolated frame-machine memory experiment; see the research report.
 parser-study-leak-alignment = ["benchmarking-internals"]
+# Per-region and per-type memory accounting printed at phase checkpoints
+# under BCC_MEMORY_TRACE (`util/memory/trace.rs`); measurement only.
+memory-trace = ["benchmarking-internals"]
 # Vectorized lexer scans through the unstable `std::simd`; requires nightly.
 portable-simd = []
 

@@ -19,6 +19,8 @@
 //! grow in place in the arena, so a large table that grew there would leave
 //! every outgrown copy behind.
 
+#[cfg(feature = "memory-trace")]
+use std::panic::Location;
 use std::{
     alloc::{
         Layout,
@@ -51,6 +53,8 @@ use super::large_blocks::{
     BLOCK_OFFSET,
     LargeBlocks,
 };
+#[cfg(feature = "memory-trace")]
+use super::trace;
 use crate::util::{
     raw_bytes,
     vm::{
@@ -80,7 +84,7 @@ impl Bump {
         }
         let layout = Layout::new::<T>();
         let ptr = self
-            .allocate(layout)
+            .allocate_typed::<T>(layout)
             .unwrap_or_else(|_| handle_alloc_error(layout));
         let typed = ptr.cast::<T>();
         // SAFETY: the allocator returned aligned, writable memory for `T`.
@@ -100,7 +104,7 @@ impl Bump {
     pub(crate) fn alloc_slice_copy<T: Copy>(&self, values: &[T]) -> &mut [T] {
         let layout = Layout::array::<T>(values.len()).expect("slice layout overflow");
         let ptr = self
-            .allocate(layout)
+            .allocate_typed::<T>(layout)
             .unwrap_or_else(|_| handle_alloc_error(layout));
         let typed = ptr.cast::<T>();
         // SAFETY: source and new arena allocation do not overlap, both cover
@@ -122,6 +126,22 @@ impl Bump {
         let bytes = self.alloc_slice_copy(value.as_bytes());
         // SAFETY: copied bytes came from a valid UTF-8 string.
         unsafe { std::str::from_utf8_unchecked_mut(bytes) }
+    }
+
+    /// Allocates a block for values of type `T`, which the memory trace
+    /// counts under that type.
+    fn allocate_typed<T>(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        let mut inner = self.inner.borrow_mut();
+        #[cfg(feature = "memory-trace")]
+        trace::allocated(
+            Some(inner.site),
+            std::any::type_name::<T>(),
+            0,
+            layout.size(),
+        );
+        #[cfg(feature = "memory-trace")]
+        trace::site("block", layout.size());
+        inner.allocate(layout)
     }
 
     /// Read a source file into stable arena storage, reading each byte of
@@ -289,15 +309,18 @@ impl Bump {
     }
 
     /// An empty arena. It holds no region until something is allocated.
+    #[cfg_attr(feature = "memory-trace", track_caller)]
     pub(crate) const fn new() -> Self {
         Self {
             inner: RefCell::new(Inner {
-                region:     None,
-                used:       0,
-                last:       None,
+                region: None,
+                used: 0,
+                last: None,
                 high_water: 0,
-                tail:       None,
-                large:      LargeBlocks::new(),
+                tail: None,
+                large: LargeBlocks::new(),
+                #[cfg(feature = "memory-trace")]
+                site: Location::caller(),
             }),
         }
     }
@@ -319,6 +342,9 @@ struct Inner {
     /// Blocks of at least [`large_blocks::LARGE_BLOCK_BYTES`], each in its
     /// own region.
     large:      LargeBlocks,
+    /// Where the arena was created, which labels it in the memory trace.
+    #[cfg(feature = "memory-trace")]
+    site:       &'static Location<'static>,
 }
 
 impl Inner {
@@ -341,6 +367,10 @@ impl Inner {
         }
         // Without a region of its own, a large block takes its place in the
         // arena like any other.
+        #[cfg(feature = "memory-trace")]
+        if LargeBlocks::wants(layout) {
+            trace::label_next(trace::Label::Large(self.site));
+        }
         if LargeBlocks::wants(layout)
             && let Ok(block) = self.large.allocate(layout)
         {
@@ -367,8 +397,11 @@ impl Inner {
     fn region(&mut self) -> Result<&mut GrowingRegion, AllocError> {
         match &mut self.region {
             | Some(region) => Ok(region),
-            | region @ None =>
-                Ok(region.insert(GrowingRegion::reserve(REGION_BYTES).map_err(|_| AllocError)?)),
+            | region @ None => {
+                #[cfg(feature = "memory-trace")]
+                trace::label_next(trace::Label::Arena(self.site));
+                Ok(region.insert(GrowingRegion::reserve(REGION_BYTES).map_err(|_| AllocError)?))
+            },
         }
     }
 
@@ -451,6 +484,13 @@ impl<'a, T: Copy> TailVec<'a, T> {
             return &mut [];
         }
         inner.set_used(this.start + this.len * size_of::<T>());
+        #[cfg(feature = "memory-trace")]
+        trace::allocated(
+            Some(inner.site),
+            std::any::type_name::<T>(),
+            0,
+            this.len * size_of::<T>(),
+        );
         drop(inner);
         // SAFETY: the first `len` elements were written into committed memory
         // that `ptr` reaches. They now lie below the arena's `used`, so later
@@ -706,7 +746,13 @@ impl Default for Bump {
 // invalidates only the abandoned tail, never earlier allocations.
 unsafe impl Allocator for Bump {
     fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
-        self.inner.borrow_mut().allocate(layout)
+        let mut inner = self.inner.borrow_mut();
+        #[cfg(feature = "memory-trace")]
+        {
+            trace::allocated(Some(inner.site), "", layout.align(), layout.size());
+            trace::site("block", layout.size());
+        }
+        inner.allocate(layout)
     }
 
     /// # Safety
@@ -734,6 +780,12 @@ unsafe impl Allocator for Bump {
         {
             inner.used = last.start;
             inner.last = None;
+        } else {
+            #[cfg(feature = "memory-trace")]
+            {
+                trace::abandoned(Some(inner.site), layout.size());
+                trace::site("freed", layout.size());
+            }
         }
     }
 

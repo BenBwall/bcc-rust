@@ -95,10 +95,20 @@ pub(crate) fn parse_translation_unit<'tu>(
         source_filename,
         source,
         search,
-        |preprocessor, context, _pp| Parser::preprocess(preprocessor, context),
+        |preprocessor, context, _pp| {
+            let preprocessed = Parser::preprocess(preprocessor, context);
+            #[cfg(feature = "memory-trace")]
+            crate::util::trace::checkpoint("preprocessed");
+            preprocessed
+        },
     );
+    #[cfg(feature = "memory-trace")]
+    crate::util::trace::checkpoint("preprocessing arena dropped");
     let parse = Bump::new();
-    parse_with_arena(preprocessed, context, &parse)
+    let unit = parse_with_arena(preprocessed, context, &parse);
+    #[cfg(feature = "memory-trace")]
+    crate::util::trace::checkpoint("parsed");
+    unit
 }
 
 /// The semantic half of phase 7 starts after syntax parsing has completed.
