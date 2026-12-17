@@ -82,7 +82,7 @@ __BCC_F16C unsigned short __bcc_float_to_half(float __f, int __mode) {
 /* The mode the immediate selects: its bits 1:0, or with bit 2 MXCSR's
    rounding control, which an SSE addition of `float`s observes. */
 __BCC_F16C int __bcc_f16c_dynamic_mode(void) {
-  volatile float __one = 1.0f, __tiny = 0x1p-30f;
+  volatile float __one = 1.0f, __tiny = 9.31322574615478515625e-10f; /* 2^-30 */
   if (__one + __tiny > 1.0f)
     return 2;
   if (-__one - __tiny < -1.0f)
