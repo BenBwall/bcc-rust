@@ -218,6 +218,37 @@ class ReportTests(unittest.TestCase):
             self.assertIn("| p | clang | pass | | check: 2/3 (1 skip) | |", table)
 
 
+class ResultTests(unittest.TestCase):
+    def test_kept_logs_are_recounted_with_the_current_parsers(self):
+        # A result an older driver wrote: a step without an Automake summary
+        # counted as 0 of 0 and passed, and a crash counted twice.
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            logs = output / "logs" / "p-bcc"
+            logs.mkdir(parents=True)
+            (logs / "check.log").write_text("make: Nothing to be done for 'check'.\n")
+            (logs / "test.log").write_text(
+                "ok\nSegmentation fault (core dumped)\n"
+                "make[1]: *** [Makefile:1: t] Error 139\nmake: *** [Makefile:2: test] Error 2\n")
+            old = {"project": "p", "arm": "bcc", "label": "p-bcc", "status": "pass", "steps": [
+                {"name": "check", "kind": "test", "exit": 0, "status": "pass",
+                 "tests": {"total": 0, "pass": 0}},
+                {"name": "test", "kind": "test", "exit": 2, "status": "pass",
+                 "tests": {"total": 3, "pass": 1, "fail": 2}}]}
+            (output / "p-bcc.json").write_text(json.dumps(old))
+            manifest = {"p": {"steps": [
+                {"name": "check", "kind": "test", "summary": "automake"},
+                {"name": "test", "kind": "test", "tolerate_exit": True,
+                 "summary": {"kind": "regex", "pass": "^ok", "started": True, "make_failures": True}}]}}
+            result = rwb.load_result(output / "p-bcc.json", manifest)
+            check, test = result["steps"]
+            self.assertEqual(check["status"], "unreported")
+            self.assertNotIn("tests", check)
+            self.assertEqual(test["tests"], {"total": 1, "pass": 0, "fail": 1})
+            self.assertEqual(test["crashes"], 1)
+            self.assertEqual(result["status"], "test-unreported")
+
+
 class FileSafetyTests(unittest.TestCase):
     def test_remove_tree_refuses_paths_outside_the_root(self):
         with tempfile.TemporaryDirectory() as directory:

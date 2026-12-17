@@ -234,25 +234,10 @@ def run_step(step, variables, logs, args):
         outcome["status"] = "timeout"
     elif process.returncode in (-9, 137) or process.returncode < 0:
         outcome["status"] = "killed"
-    elif process.returncode != 0 and not step.get("tolerate_exit", False):
-        outcome["status"] = "fail"
     else:
-        outcome["status"] = "pass"
-    crashes = count_crashes(text)
-    if crashes:
-        outcome["crashes"] = crashes
-    summary = step.get("summary")
-    if summary:
-        tests = count_tests(summary, text, cwd)
-        if tests is None:
-            # The step ran, but said nothing this driver can count: report
-            # that rather than a pass of no tests.
-            if outcome["status"] == "pass":
-                outcome["status"] = "unreported"
-        else:
-            outcome["tests"] = tests
-            if tests.get("fail", 0) or tests.get("error", 0) or tests.get("not_run", 0):
-                outcome["status"] = "fail"
+        # A step that ran but printed nothing its convention can count is
+        # "unreported" rather than a pass of no tests.
+        recount_step(outcome, step, text)
     if step.get("record_output"):
         body = output_body(text, step.get("record_output"))
         outcome["output_sha256"] = hashlib.sha256(body.encode()).hexdigest()
@@ -295,7 +280,7 @@ MAKE_FAILURE = re.compile(r"^make(?:\[(\d+)\])?: \*\*\* \[(?:[^]]*?: )?([^]]+)\]
                           re.MULTILINE)
 
 
-def count_tests(summary, text, cwd):
+def count_tests(summary, text, cwd=None):
     """Count tests from a step's output in the named convention: `total`
     is the tests run, skips apart; `None` when the output holds no summary
     of the kind at all."""
@@ -533,13 +518,49 @@ def normalize_value(value, label):
     return re.sub(rf"\S*/work/{re.escape(label)}\b", "$WORK", value)
 
 
-def load_result(path):
-    """A result file, its compile summary redone from its log when that is kept."""
+def load_result(path, manifest=None):
+    """A result file, with what its kept logs say redone by this driver's
+    parsers: the compile summary, and each test step's counts, crashes and
+    status, so that results of an older driver report as a new one would."""
     result = json.loads(path.read_text())
-    log = path.parent / "logs" / result["label"] / "compiles.jsonl"
-    if log.is_file():
-        result["compiles"] = summarize_compiles(read_compile_log(log))
+    logs = path.parent / "logs" / result["label"]
+    if (logs / "compiles.jsonl").is_file():
+        result["compiles"] = summarize_compiles(read_compile_log(logs / "compiles.jsonl"))
+    manifest = load_manifest() if manifest is None else manifest
+    steps = {step["name"]: step for step in manifest.get(result["project"], {}).get("steps", [])}
+    for outcome in result["steps"]:
+        step, log = steps.get(outcome["name"]), logs / f"{outcome['name']}.log"
+        if step is None or not log.is_file():
+            continue
+        recount_step(outcome, step, log.read_text(errors="replace"))
+    statuses = [o["status"] for o in result["steps"] if o["status"] != "pass"]
+    if statuses and result["status"].endswith("pass"):
+        failed = next(o for o in result["steps"] if o["status"] != "pass")
+        result["status"] = f"{failed['kind']}-{failed['status']}"
     return result
+
+
+def recount_step(outcome, step, text):
+    """Redo a finished step's counts and status from its output."""
+    if outcome.get("status") in ("timeout", "killed"):
+        return
+    outcome.pop("tests", None)
+    outcome.pop("crashes", None)
+    failed = outcome["exit"] != 0 and not step.get("tolerate_exit", False)
+    outcome["status"] = "fail" if failed else "pass"
+    crashes = count_crashes(text)
+    if crashes:
+        outcome["crashes"] = crashes
+    summary = step.get("summary")
+    if summary:
+        tests = count_tests(summary, text, None)
+        if tests is None:
+            if outcome["status"] == "pass":
+                outcome["status"] = "unreported"
+        else:
+            outcome["tests"] = tests
+            if tests.get("fail", 0) or tests.get("error", 0) or tests.get("not_run", 0):
+                outcome["status"] = "fail"
 
 
 def compare_results(reference, candidate):

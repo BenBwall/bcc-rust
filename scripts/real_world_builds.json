@@ -1039,5 +1039,54 @@
     "timeout": 3600
    }
   ]
+ },
+ "jansson-bfd": {
+  "version": "2.14",
+  "summary": "jansson linked with GNU ld (LDFLAGS=-fuse-ld=bfd), whose --default-symver LLD lacks",
+  "archives": [
+   {
+    "file": "jansson-2.14.tar.gz",
+    "sha256": "5798d010e41cf8d76b66236cfb2f2543c8d082181d16bc3085ab49538d4b9929",
+    "url": "https://github.com/akheron/jansson/releases/download/v2.14/jansson-2.14.tar.gz"
+   }
+  ],
+  "top": "jansson-2.14",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure"
+    ],
+    "timeout": 1800,
+    "env": {
+     "LDFLAGS": "-fuse-ld=bfd"
+    }
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "check",
+    "kind": "test",
+    "argv": [
+     "make",
+     "check",
+     "-j{jobs}"
+    ],
+    "timeout": 3600,
+    "summary": "automake"
+   }
+  ],
+  "artifacts": [
+   "{top}/config.h",
+   "{top}/config.log"
+  ]
  }
 }
