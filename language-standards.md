@@ -2009,7 +2009,12 @@ one of them changes nothing, nor does its `ignored "-Wunused-variable"` reach
 `-Wunused-const-variable=`, and that its `-Wextra` turns a parameter's warning on
 only with `-Wunused`;
 `-Wpedantic` covers extension diagnostics of every phase, and Clang's
-`-Weverything` every group. A pragma naming any other option leaves the
+`-Weverything` every group. Under Clang's rules a pragma naming
+`-Wc11-extensions` or `-Wc23-extensions` (`-Wc2x-extensions`) maps the
+diagnostics of its own group as the option of that name does, and leaves
+the rest, those Clang warns of by default included, to the command line;
+gnulib's `static_assert` check makes `-Wc2x-extensions` an error so. A
+pragma naming any other option leaves the
 command line's classification of the extension diagnostics standing, as
 does a `push` and `pop` around any pragma: `-Werror`, `-Werror=pedantic`,
 Clang's `-Werror=c11-extensions` and the `-Wno-error=` forms still decide

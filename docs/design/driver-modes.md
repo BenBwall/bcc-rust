@@ -899,8 +899,9 @@ reported but no unused argument is; `-Weverything` turns on only the warnings no
 does not undo `-Wno-unused-command-line-argument` or `-Wno-everything`. After a source that fails to compile, Clang compiles the others, as
 GCC does.
 
-`-v`, `-###`, `-H` and `-MG` work as for GCC, with Clang's forms: `-v`
-and `-###` quote every word; `-H`, like clang-cl's `/showIncludes`, begins
+`-v`, `-###`, `-H` and `-MG` work as for GCC, with Clang's forms: `-###`
+quotes every word, and `-v` the program and the words holding a space,
+`"`, `\` or `$` (libtool greps a shared link's `-v` output for ` -lc `); `-H`, like clang-cl's `/showIncludes`, begins
 every path it reaches from a main file in the working directory through
 its includers' directories with `./` (`./a.h`, `./sub/../b.h`); `-MM -MG`
 lists a missing `<...>` header too; and `-MG` without `-M` or `-MM` is
@@ -2633,7 +2634,12 @@ What still differs, and why:
   `-print-prog-name=ld` names (GCC prints `ld`). Each passes GNU-style
   linker options, which LLD reads, and CMake still uses linker dependency
   files. The implicit link directories and libtool's
-  `sys_lib_search_path_spec` are the bundled clang's.
+  `sys_lib_search_path_spec` are the bundled clang's. An ELF link passes
+  `--undefined-version`, so that a version script may name symbols the
+  link does not define, as GNU ld allows (zlib's `configure` relies on
+  it); GNU ld options LLD lacks, such as jansson's `--default-symver`,
+  still fail, and `-fuse-ld=` does not choose another linker
+  ([real-world builds](../research/real-world-builds-2026-12-17.md), L2).
 - **Embedded headers.** The implicit include directories lack the
   compilers' own include directory, since bcc's resource headers are no
   directory on disk; CMake only leaves such directories out of `-I`.
