@@ -368,7 +368,16 @@ operation LLVM's `contract` flag, which LLVM may use where the processor
 fuses (`-march=x86-64-v3`, `-mfma`), with or without `-ffast-math`; and
 Clang's `=fast-honor-pragmas` does too unless the unit has a `#pragma STDC
 FP_CONTRACT ON` or `OFF`, which then takes the flag from the whole unit: it
-may fuse less than asked, never where the pragma forbids it. Without the
+may fuse less than asked, never where the pragma forbids it. Under Clang's
+rules `#pragma clang fp contract(off)` or `contract(on)` anywhere in the
+unit takes the flag from the whole unit under `fast` too, and
+`reassociate(off)` and `reciprocal(off)` take LLVM's reassociation and
+reciprocal flags, the conservative reading of pragmas Clang applies by
+scope; `contract(fast)`, `reassociate(on)` and `reciprocal(on)` grant
+nothing the command line did not. `exceptions(maytrap|strict)` and
+`eval_method(double|extended)`, which bcc does not apply, are named with a
+`-Wignored-pragmas` warning (`'#pragma clang fp exceptions(strict)' is not
+applied`) rather than dropped. Without the
 option, bcc permits contraction only under `-ffast-math` or
 `-funsafe-math-optimizations`, where Clang's default is `on` and GCC's
 `fast` in its GNU modes; bcc's code is the same either way unless LLVM
@@ -2015,8 +2024,10 @@ from the bit the unit reached and takes the data size back, so a later
 member may use the unit's tail while the record keeps its end; and an
 `aligned` bit-field in a packed record starts from its type's alignment
 (System V too). A bit-field after such a zero-width field, where packing had
-misaligned the unit, is refused by name ("not yet supported": Clang places it
-in a way bcc does not follow). GCC 14 keeps `packed` under `ms_struct`, as
+misaligned the unit, starts a unit where the zero-width field aligned the
+data size, as Clang 23's AST layout (`-fdump-record-layouts`) places it;
+Clang's code generation then stores such a member elsewhere (it disagrees
+with its own layout), and bcc follows the layout. GCC 14 keeps `packed` under `ms_struct`, as
 its identity does. Differentials against Clang 23: 1,200 records with
 bit-fields toggled by the pragma (396 of whose layouts it changes) matched
 in sizes, alignments and bit images; 4,000 random records mixing the pragma,
@@ -2025,8 +2036,7 @@ and members, `#pragma pack(1|2|4|8)`, zero-width, `_Bool` and enum
 bit-fields, unions and nested records matched in sizes, alignments and
 member offsets on `x86_64-unknown-linux-gnu` (with and without
 `-mms-bitfields`) and `wasm32-unknown-unknown`, and in bit images on Linux
-but for 3 records, measured before the refusal above, which now covers
-those 3 and 4 more records of the same shape. On MSVC targets an `aligned`
+but for 3 records, the shape above, which now match. On MSVC targets an `aligned`
 bit-field keeps its alignment past `#pragma pack` when it starts a unit and
 is not packed, without becoming the record's required alignment. The same
 4,000 records compared with Clang, `main` and this layout on
@@ -2035,9 +2045,20 @@ as Clang does changed, and 125 (MSVC) and 376 (MinGW) more now match; the
 Windows targets' own Microsoft layout still differs from Clang's for 183 and
 237 of them, mostly zero-width bit-fields under packing, where on MinGW bcc
 follows GCC (`semantic-analysis.md`), and GNU `packed` and `aligned` on
-mixed bit-fields on MSVC targets. GCC knows no such
-pragma on the targets bcc has, so its identity ignores it as an unknown
-pragma.
+mixed bit-fields on MSVC targets. A later sweep of 5,200 records per row,
+adding `packed` and `aligned(N)` on every kind of member, unnamed and
+zero-width bit-fields included, and `#pragma pack(1|2|4|8|16)`, compared
+`main` and this layout with Clang 23 on the four targets (Linux and MinGW
+with and without their `-m[no-]ms-bitfields`, MSVC, WebAssembly): no record
+`main` laid out as Clang does changed (2,126 more match on Linux and
+WebAssembly, 549 more with `-mms-bitfields`, 497 on MinGW, 197 on MSVC),
+the member bit images Clang's layout dump gives matched on Linux, and under
+the GCC identity on Linux 9 records still differ from GCC 14, where `main`
+missed 42. On MinGW bcc lays
+records out as MinGW-w64 GCC does, so the pragma is not applied there: an
+`on` that would change a layout (under `-mno-ms-bitfields`) is named with a
+`-Wignored-pragmas` warning. GCC knows no such pragma on the targets bcc
+has, so its identity ignores it as an unknown pragma.
 Another operand is ignored with GCC's `-Wpragmas` warning. Packing is implementation-defined pragma behavior
 under C99 §6.10.6p1, not a GNU/MSVC language-mode gate. Semantic analysis owns
 the cap, bit-field placement and explicit-alignment interaction; see
@@ -2175,11 +2196,15 @@ Clang personality leaves `-fmax-errors=` without effect as Clang does
 The limit only changes where the diagnostics stop: the output is the
 unlimited output's first errors, with their notes and the warnings between
 them, and then the limit's message, which a test checks over every
-diagnostics fixture and generated malformed inputs. A fatal error of
-Clang's own, such as a missing header, is never replaced by the limit's.
-Clang reads only its last `-ferror-limit=`, GCC every `-fmax-errors=`; GCC's
-reading of an overlong `-fmax-errors=` value (it stops before the first
-diagnostic of any kind) is not followed: bcc takes it as the largest limit.
+diagnostics fixture and generated malformed inputs. An error that ends the
+unit in Clang, such as a missing header, is never replaced by the limit's,
+in any diagnostic format (bcc's own reports a missing header as an error,
+Clang's and GCC's as a fatal error) and in every view (`-E`, `--tokens`,
+`--syntax-tree`, `--semantic-types`). Clang reads only its last
+`-ferror-limit=`, GCC every `-fmax-errors=`. GCC reads an overlong
+`-fmax-errors=` value as 4294967295 and then stops before the first
+diagnostic of any kind, printing only `compilation terminated due to
+-fmax-errors=4294967295.`; the GCC identity does the same.
 
 The stop is prompt. On the compile path the preprocessor (between tokens and
 between directives) and the parser (at its next block item or external
