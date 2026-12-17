@@ -66,6 +66,9 @@ whose preprocessed text `-E` prints, with `-P` and `-dM` as for C),
 and objects, archives and libraries, which go to the linker in order with
 `-l`, `-L`, `-Wl,`, `-Xlinker`, `-static`, `-rdynamic`, `-pthread` and
 `-nostdlib`; `-pthread` also defines `_REENTRANT`, as in GCC and Clang.
+The bundled LLD links unless `--linker=NAME` (the personalities'
+`-fuse-ld=`) names another, which the bundled clang finds as Clang does
+(`bfd`, `gold`, a path), for Linux targets only.
 `-Wa,` and `-Xassembler` options go to the assembly inputs; C
 sources, which bcc assembles itself, warn about any but `--noexecstack`.
 Assembly inputs use the bundled clang's integrated assembler, or the

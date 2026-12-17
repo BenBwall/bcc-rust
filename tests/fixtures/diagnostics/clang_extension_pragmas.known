@@ -1,0 +1,80 @@
+c99||plain|fatal:c23-extensions|12:fatal-error
+c99||plain|fatal:c2x-extensions|12:fatal-error
+c99||inside-push|fatal:c23-extensions|13:fatal-error
+c99||inside-push|fatal:c2x-extensions|13:fatal-error
+c99|-pedantic|plain|fatal:c23-extensions|2:warning 3:warning 4:warning 5:warning 6:warning 7:warning 8:warning 10:warning 12:fatal-error
+c99|-pedantic|plain|fatal:c2x-extensions|2:warning 3:warning 4:warning 5:warning 6:warning 7:warning 8:warning 10:warning 12:fatal-error
+c99|-pedantic|inside-push|fatal:c23-extensions|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning 9:warning 11:warning 13:fatal-error
+c99|-pedantic|inside-push|fatal:c2x-extensions|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning 9:warning 11:warning 13:fatal-error
+c99|-pedantic-errors|plain|fatal:c23-extensions|2:error 3:error 4:error 5:error 6:error 7:error 8:error 10:error 12:fatal-error
+c99|-pedantic-errors|plain|fatal:c2x-extensions|2:error 3:error 4:error 5:error 6:error 7:error 8:error 10:error 12:fatal-error
+c99|-pedantic-errors|inside-push|fatal:c23-extensions|3:error 4:error 5:error 6:error 7:error 8:error 9:error 11:error 13:fatal-error
+c99|-pedantic-errors|inside-push|fatal:c2x-extensions|3:error 4:error 5:error 6:error 7:error 8:error 9:error 11:error 13:fatal-error
+c99|-Werror|plain|fatal:c23-extensions|12:fatal-error
+c99|-Werror|plain|fatal:c2x-extensions|12:fatal-error
+c99|-Werror|inside-push|fatal:c23-extensions|13:fatal-error
+c99|-Werror|inside-push|fatal:c2x-extensions|13:fatal-error
+c99|-Werror=c11-extensions|plain|fatal:c23-extensions|2:error 3:error 4:error 5:error 6:error 7:error 8:error 10:error 12:fatal-error
+c99|-Werror=c11-extensions|plain|fatal:c2x-extensions|2:error 3:error 4:error 5:error 6:error 7:error 8:error 10:error 12:fatal-error
+c99|-Werror=c11-extensions|inside-push|fatal:c23-extensions|3:error 4:error 5:error 6:error 7:error 8:error 9:error 11:error 13:fatal-error
+c99|-Werror=c11-extensions|inside-push|fatal:c2x-extensions|3:error 4:error 5:error 6:error 7:error 8:error 9:error 11:error 13:fatal-error
+c99|-Werror=c23-extensions|plain|fatal:c23-extensions|12:fatal-error
+c99|-Werror=c23-extensions|plain|fatal:c2x-extensions|12:fatal-error
+c99|-Werror=c23-extensions|inside-push|fatal:c23-extensions|13:fatal-error
+c99|-Werror=c23-extensions|inside-push|fatal:c2x-extensions|13:fatal-error
+c99|-Wno-c11-extensions|plain|fatal:c23-extensions|12:fatal-error
+c99|-Wno-c11-extensions|plain|fatal:c2x-extensions|12:fatal-error
+c99|-Wno-c11-extensions|inside-push|fatal:c23-extensions|13:fatal-error
+c99|-Wno-c11-extensions|inside-push|fatal:c2x-extensions|13:fatal-error
+c99|-Wno-c23-extensions|plain|fatal:c23-extensions|12:fatal-error
+c99|-Wno-c23-extensions|plain|fatal:c2x-extensions|12:fatal-error
+c99|-Wno-c23-extensions|inside-push|fatal:c23-extensions|13:fatal-error
+c99|-Wno-c23-extensions|inside-push|fatal:c2x-extensions|13:fatal-error
+c99|-Werror -Wno-error=c23-extensions|plain|fatal:c23-extensions|12:fatal-error
+c99|-Werror -Wno-error=c23-extensions|plain|fatal:c2x-extensions|12:fatal-error
+c99|-Werror -Wno-error=c23-extensions|inside-push|fatal:c23-extensions|13:fatal-error
+c99|-Werror -Wno-error=c23-extensions|inside-push|fatal:c2x-extensions|13:fatal-error
+c99|-Wfatal-errors|plain|fatal:c23-extensions|12:fatal-error
+c99|-Wfatal-errors|plain|fatal:c2x-extensions|12:fatal-error
+c99|-Wfatal-errors|inside-push|fatal:c23-extensions|13:fatal-error
+c99|-Wfatal-errors|inside-push|fatal:c2x-extensions|13:fatal-error
+c17||plain|fatal:c23-extensions|12:fatal-error
+c17||plain|fatal:c2x-extensions|12:fatal-error
+c17||inside-push|fatal:c23-extensions|13:fatal-error
+c17||inside-push|fatal:c2x-extensions|13:fatal-error
+c17|-pedantic|plain|fatal:c23-extensions|12:fatal-error
+c17|-pedantic|plain|fatal:c2x-extensions|12:fatal-error
+c17|-pedantic|inside-push|fatal:c23-extensions|13:fatal-error
+c17|-pedantic|inside-push|fatal:c2x-extensions|13:fatal-error
+c17|-pedantic-errors|plain|fatal:c23-extensions|12:fatal-error
+c17|-pedantic-errors|plain|fatal:c2x-extensions|12:fatal-error
+c17|-pedantic-errors|inside-push|fatal:c23-extensions|13:fatal-error
+c17|-pedantic-errors|inside-push|fatal:c2x-extensions|13:fatal-error
+c17|-Werror|plain|fatal:c23-extensions|12:fatal-error
+c17|-Werror|plain|fatal:c2x-extensions|12:fatal-error
+c17|-Werror|inside-push|fatal:c23-extensions|13:fatal-error
+c17|-Werror|inside-push|fatal:c2x-extensions|13:fatal-error
+c17|-Werror=c11-extensions|plain|fatal:c23-extensions|12:fatal-error
+c17|-Werror=c11-extensions|plain|fatal:c2x-extensions|12:fatal-error
+c17|-Werror=c11-extensions|inside-push|fatal:c23-extensions|13:fatal-error
+c17|-Werror=c11-extensions|inside-push|fatal:c2x-extensions|13:fatal-error
+c17|-Werror=c23-extensions|plain|fatal:c23-extensions|12:fatal-error
+c17|-Werror=c23-extensions|plain|fatal:c2x-extensions|12:fatal-error
+c17|-Werror=c23-extensions|inside-push|fatal:c23-extensions|13:fatal-error
+c17|-Werror=c23-extensions|inside-push|fatal:c2x-extensions|13:fatal-error
+c17|-Wno-c11-extensions|plain|fatal:c23-extensions|12:fatal-error
+c17|-Wno-c11-extensions|plain|fatal:c2x-extensions|12:fatal-error
+c17|-Wno-c11-extensions|inside-push|fatal:c23-extensions|13:fatal-error
+c17|-Wno-c11-extensions|inside-push|fatal:c2x-extensions|13:fatal-error
+c17|-Wno-c23-extensions|plain|fatal:c23-extensions|12:fatal-error
+c17|-Wno-c23-extensions|plain|fatal:c2x-extensions|12:fatal-error
+c17|-Wno-c23-extensions|inside-push|fatal:c23-extensions|13:fatal-error
+c17|-Wno-c23-extensions|inside-push|fatal:c2x-extensions|13:fatal-error
+c17|-Werror -Wno-error=c23-extensions|plain|fatal:c23-extensions|12:fatal-error
+c17|-Werror -Wno-error=c23-extensions|plain|fatal:c2x-extensions|12:fatal-error
+c17|-Werror -Wno-error=c23-extensions|inside-push|fatal:c23-extensions|13:fatal-error
+c17|-Werror -Wno-error=c23-extensions|inside-push|fatal:c2x-extensions|13:fatal-error
+c17|-Wfatal-errors|plain|fatal:c23-extensions|12:fatal-error
+c17|-Wfatal-errors|plain|fatal:c2x-extensions|12:fatal-error
+c17|-Wfatal-errors|inside-push|fatal:c23-extensions|13:fatal-error
+c17|-Wfatal-errors|inside-push|fatal:c2x-extensions|13:fatal-error

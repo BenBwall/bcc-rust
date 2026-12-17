@@ -419,19 +419,28 @@ pub(super) struct CodeGeneration {
     pub(super) no_default_libm: bool,
     /// Select the code generator for -o and --emit=asm: LLVM through its C
     /// API, or bcc's own x86-64 back end, which refuses what it does not
-    /// support yet.
-    #[arg(long, value_enum, default_value = "llvm", requires = "generation")]
+    /// support yet. A run that generates no code (-E, -M, -fsyntax-only)
+    /// has nothing for it to select, as GCC and Clang take -O2 with -E, so
+    /// a build system's CFLAGS may name it for every step.
+    #[arg(long, value_enum, default_value = "llvm")]
     pub(super) backend: BackEnd,
     /// Encode the native back end's ELF or COFF objects in process, the
     /// default for Windows targets, where a listing the encoder refuses is
     /// assembled unless this flag is given; a module with file-scope assembly
     /// is refused.
-    #[arg(long, requires = "generation", overrides_with = "no_native_object")]
+    #[arg(long, overrides_with = "no_native_object")]
     pub(super) native_object: bool,
     /// Assemble the native back end's listing with the bundled clang, the
     /// default for Linux targets and for a module with file-scope assembly.
-    #[arg(long, requires = "generation", overrides_with = "native_object")]
+    #[arg(long, overrides_with = "native_object")]
     pub(super) no_native_object: bool,
+    /// Link with this linker instead of the bundled LLD, named as Clang's
+    /// -fuse-ld= names it: bfd, gold, mold or any NAME whose ld.NAME the
+    /// bundled clang finds on PATH, a path, or nothing for the system's ld.
+    /// Linux targets only; the GCC and Clang personalities pass their
+    /// -fuse-ld= here.
+    #[arg(long, value_name = "NAME")]
+    pub(super) linker: Option<String>,
 }
 
 /// What `--emit` prints.
@@ -619,7 +628,15 @@ impl CodeGeneration {
             }
             return None;
         }
-        if self.emit.is_none() && self.output_path.is_none() && !self.object && !self.assembly {
+        // A run that generates no code (-E, -M, -fsyntax-only, the default
+        // analysis) has nothing for a back end to do, so naming one is no
+        // conflict; `--interpret` runs the IR in place of any back end.
+        if self.interpret
+            && self.emit.is_none()
+            && self.output_path.is_none()
+            && !self.object
+            && !self.assembly
+        {
             return Some(
                 "--backend=native needs -o, -c, -S or --emit=asm; --interpret runs the IR",
             );

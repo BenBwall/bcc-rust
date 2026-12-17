@@ -21,10 +21,12 @@ use super::{
     SourcePosition,
     SourceVectors,
     TranslationError,
+    context::GroupPragma,
     errors::ClassifiedError,
 };
 use crate::{
     configuration::{
+        ClangGroups,
         CompilerIdentity,
         ExtensionClass,
         ExtensionGroup,
@@ -44,6 +46,11 @@ use crate::{
     util::bump::Bump,
 };
 
+/// The words of the C23 extension of a parameter without a name in a function
+/// definition, which the parser and
+/// [`Context::unnamed_parameter_left_to_analysis`] share.
+pub(crate) const UNNAMED_PARAMETER: &str = "unnamed parameter in function definition";
+
 impl<'tu> Context<'tu> {
     /// Feature-based adapter for lexer, preprocessor, and parser consumers.
     /// A standard feature native to the selected revision has a native
@@ -55,7 +62,10 @@ impl<'tu> Context<'tu> {
         source: SourceVectors,
     ) {
         if !self.configuration.silent_extension(feature) {
-            let reach = self.reach(feature.origin(), Some(feature), ExtensionOption::Pedantic);
+            let reach = ExtensionReach {
+                clang_groups: self.clang_groups(Some(feature), spelling),
+                ..self.reach(feature.origin(), Some(feature), ExtensionOption::Pedantic)
+            };
             self.report_extension_in(spelling, feature.origin(), source, reach);
         }
     }
@@ -77,7 +87,10 @@ impl<'tu> Context<'tu> {
         source: SourceVectors,
     ) {
         if !self.configuration.silent_extension(feature) {
-            let reach = self.reach(feature.origin(), Some(feature), ExtensionOption::Everything);
+            let reach = ExtensionReach {
+                clang_groups: self.clang_groups(Some(feature), spelling),
+                ..self.reach(feature.origin(), Some(feature), ExtensionOption::Everything)
+            };
             self.report_extension_in(spelling, feature.origin(), source, reach);
         }
     }
@@ -173,6 +186,7 @@ impl<'tu> Context<'tu> {
     ) {
         let reach = ExtensionReach {
             gcc: GccFiling::Pedantic,
+            clang_groups: self.clang_groups(None, spelling),
             ..self.reach(origin, None, ExtensionOption::Pedantic)
         };
         self.report_extension_in(spelling, origin, source_vectors, reach);
@@ -223,6 +237,7 @@ impl<'tu> Context<'tu> {
             gcc,
             group,
             feature,
+            clang_groups: None,
             cleared: false,
         }
     }
@@ -254,6 +269,32 @@ impl<'tu> Context<'tu> {
         // mode does not accept stays an error.
         if self.configuration.suppress_warnings() && !matches!(baseline, DiagnosticPolicy::Error) {
             return None;
+        }
+        // A Clang pragma naming a group that holds the diagnostic.
+        match self.group_pragma(reach, source) {
+            | GroupPragma::Elsewhere => {},
+            | GroupPragma::Unnamed => {
+                let severity = self.command_line_extension_severity(baseline, reach)?;
+                return (!self.withholds(
+                    severity,
+                    !matches!(baseline, DiagnosticPolicy::Error),
+                    source,
+                ))
+                .then_some(severity);
+            },
+            | GroupPragma::Mapped(class, _) => {
+                let severity = match class {
+                    | PragmaClass::Ignored => return None,
+                    | PragmaClass::Warning => ErrorSeverity::Warning,
+                    | PragmaClass::Error => ErrorSeverity::Error,
+                };
+                return (!self.withholds(
+                    severity,
+                    !matches!(baseline, DiagnosticPolicy::Error),
+                    source,
+                ))
+                .then_some(severity);
+            },
         }
         let option = reach.option;
         // GCC makes no `-Wpedantic` report where an `__extension__` that
@@ -426,10 +467,33 @@ impl<'tu> Context<'tu> {
         severity: ErrorSeverity,
         reach: ExtensionReach,
     ) {
-        if self.severity_is_settled(reach, source) {
-            self.push_final_extension(error, severity);
-        } else {
-            self.classified_extension(source, error, reach.option);
+        match self.group_pragma(reach, source) {
+            | GroupPragma::Mapped(_, fatal) => self.push_mapped_extension(error, severity, fatal),
+            | GroupPragma::Unnamed => self.push_final_extension(error, severity),
+            | GroupPragma::Elsewhere if self.severity_is_settled(reach, source) =>
+                self.push_final_extension(error, severity),
+            | GroupPragma::Elsewhere => self.classified_extension(source, error, reach.option),
+        }
+    }
+
+    /// The Clang groups that hold the extension diagnostic of `feature`
+    /// spelled `spelling`, under Clang's rules where bcc knows them.
+    fn clang_groups(&self, feature: Option<Feature>, spelling: &str) -> Option<ClangGroups> {
+        (self.configuration.compiler_identity().rules() == RuleSet::Clang)
+            .then(|| crate::configuration::clang_extension_groups(feature, spelling))
+            .flatten()
+    }
+
+    /// What the Clang pragmas make of an extension diagnostic the options
+    /// reach as `reach` says: one of `-Wc11-extensions` or `-Wc23-extensions`
+    /// follows the latest pragma naming a group that holds it while a pragma
+    /// naming either is in force ([`Self::clang_group_pragma_at`]); any other
+    /// is decided as before such pragmas were read.
+    /// C99: §5.1.1.3 paragraph 1, p. 11; PDF p. 23.
+    fn group_pragma(&self, reach: ExtensionReach, source: SourceVectors) -> GroupPragma {
+        match reach.clang_groups {
+            | Some(groups) if !reach.cleared => self.clang_group_pragma_at(groups, source),
+            | _ => GroupPragma::Elsewhere,
         }
     }
 
@@ -572,7 +636,10 @@ impl<'tu> Context<'tu> {
             | DiagnosticPolicy::Warning => ExtensionOption::Everything,
             | DiagnosticPolicy::WarningOnly | DiagnosticPolicy::Error => ExtensionOption::None,
         };
-        let reach = self.reach(feature.origin(), Some(feature), option);
+        let reach = ExtensionReach {
+            clang_groups: self.clang_groups(Some(feature), ""),
+            ..self.reach(feature.origin(), Some(feature), option)
+        };
         if let Some(severity) = self.extension_severity(feature.origin(), baseline, source, reach) {
             let own = if self.gcc_promoted(severity, reach, source) {
                 ErrorSeverity::Warning
@@ -611,14 +678,19 @@ impl<'tu> Context<'tu> {
     /// C99: §6.9.1 paragraph 5, p. 141; PDF p. 153.
     pub(crate) fn unnamed_parameter_left_to_analysis(&self, source: SourceVectors) -> bool {
         let reach = ExtensionReach {
-            option:  ExtensionOption::Everything,
-            clang:   ExtensionClass::C23ByDefault,
-            gcc:     GccFiling::Pedantic,
-            group:   ExtensionGroup::C23Extensions,
-            feature: Some(Feature::UnnamedDefinitionParameters),
-            cleared: false,
+            option:       ExtensionOption::Everything,
+            clang:        ExtensionClass::C23ByDefault,
+            gcc:          GccFiling::Pedantic,
+            group:        ExtensionGroup::C23Extensions,
+            feature:      Some(Feature::UnnamedDefinitionParameters),
+            clang_groups: self.clang_groups(
+                Some(Feature::UnnamedDefinitionParameters),
+                UNNAMED_PARAMETER,
+            ),
+            cleared:      false,
         };
-        !self.command_line_classifies(reach, source)
+        self.group_pragma(reach, source) == GroupPragma::Elsewhere
+            && !self.command_line_classifies(reach, source)
             && self.extension_policy_at(reach.option, source) == ExtensionPolicy::Allow
             && self
                 .everything_class_outside_pedantic(reach.option, source)
@@ -654,12 +726,13 @@ impl<'tu> Context<'tu> {
         error: super::preprocessing::PreprocessorError<'tu>,
     ) {
         let reach = ExtensionReach {
-            option:  ExtensionOption::Everything,
-            clang:   ExtensionClass::VariadicMacrosByDefault,
-            gcc:     GccFiling::Preprocessor,
-            group:   ExtensionGroup::VariadicMacros,
-            feature: None,
-            cleared: false,
+            option:       ExtensionOption::Everything,
+            clang:        ExtensionClass::VariadicMacrosByDefault,
+            gcc:          GccFiling::Preprocessor,
+            group:        ExtensionGroup::VariadicMacros,
+            feature:      None,
+            clang_groups: None,
+            cleared:      false,
         };
         let source = error.source_vectors;
         if self.configuration.compiler_identity().rules() != RuleSet::Clang
@@ -749,16 +822,19 @@ pub(crate) enum ExtensionOption {
 /// GCC files it; and the group its tag names under the identity's rules.
 #[derive(Clone, Copy)]
 struct ExtensionReach {
-    option:  ExtensionOption,
-    clang:   ExtensionClass,
-    gcc:     GccFiling,
-    group:   ExtensionGroup,
-    feature: Option<Feature>,
+    option:       ExtensionOption,
+    clang:        ExtensionClass,
+    gcc:          GccFiling,
+    group:        ExtensionGroup,
+    feature:      Option<Feature>,
+    /// The Clang groups that hold the diagnostic, where bcc knows them
+    /// ([`crate::configuration::clang_extension_groups`]).
+    clang_groups: Option<ClangGroups>,
     /// Whether an `__extension__` operand or marked declaration encloses
     /// the syntax, which GCC reads with `pedantic` cleared. Only a
     /// diagnostic GCC still makes there is reported with it set
     /// ([`Context::report_extension_inside_mark`]).
-    cleared: bool,
+    cleared:      bool,
 }
 
 /// Baseline for a diagnostic controlled by the extension policy.
