@@ -1208,7 +1208,32 @@ fn native() -> u128 {
             features |= bit;
         }
     }
-    features
+    features | native_leaf_seven()
+}
+
+/// The features of CPUID leaf 7 that Rust's detection does not name, read
+/// from CPUID directly: FSGSBASE (EBX bit 0), CLFLUSHOPT (EBX bit 23), CLWB
+/// (EBX bit 24) and RDPID (ECX bit 22). Intel SDM Vol. 2A, "CPUID", Table
+/// 3-8, leaf 07H.
+#[cfg(target_arch = "x86_64")]
+fn native_leaf_seven() -> u128 {
+    use std::arch::x86_64::{
+        __cpuid_count,
+        __get_cpuid_max,
+    };
+    if __get_cpuid_max(0).0 < 7 {
+        return 0;
+    }
+    let leaf = __cpuid_count(7, 0);
+    [
+        (leaf.ebx, 0, FSGSBASE),
+        (leaf.ebx, 23, CLFLUSHOPT),
+        (leaf.ebx, 24, CLWB),
+        (leaf.ecx, 22, RDPID),
+    ]
+    .into_iter()
+    .filter(|&(register, at, _)| register >> at & 1 == 1)
+    .fold(0, |features, (_, _, bit)| features | bit)
 }
 
 /// Whether the processor running the compiler has AVX-512.
