@@ -23,10 +23,13 @@ impl Analyzer<'_, '_, '_> {
     /// Where the error limit ends analysis: once analysis itself has
     /// reported the error that stops the compilation, it reads no further
     /// external declaration or block item. Its errors never fold into
-    /// another, and the reporter writes them after every earlier phase's
-    /// diagnostics in the order they were found, so nothing analysis would
-    /// report later comes before that error
-    /// ([`crate::configuration::CompilerConfiguration::error_stop`]).
+    /// another, and the reporter keeps them in the order they were found,
+    /// merged with the other phases' by the places they arose at, no
+    /// earlier than the errors analysis found before them; what analysis
+    /// would report later is in later block items or declarations, so
+    /// nothing it would report comes before that error
+    /// ([`crate::configuration::CompilerConfiguration::error_stop`],
+    /// `docs/design/diagnostic-order.md`).
     /// C99: §5.1.1.3 paragraph 1, p. 11; PDF p. 23.
     pub(super) fn error_stop_from_here(&self) -> AnalysisErrorStop {
         AnalysisErrorStop {

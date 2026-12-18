@@ -61,12 +61,14 @@ mod interface;
 pub(crate) use context::{
     ArgumentSubstitution,
     Context,
+    DiagnosticPhase,
     FileSystem,
     FixItPlacement,
     IncludeEntry,
     Inclusion,
     ReadingPosition,
     STDIN_NAME,
+    StoppingPhase,
     TextEvent,
     TextEventKind,
 };

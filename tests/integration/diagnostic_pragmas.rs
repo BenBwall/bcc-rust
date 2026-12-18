@@ -428,28 +428,19 @@ int d[0];
     /// Clang's output (with `-ferror-limit=0`); the other diagnostics of the
     /// unit are not compared.
     ///
-    /// Two differences are stated rather than compared. bcc prints a line's
-    /// keyword report (`_Static_assert` in C99) before the parser's reports of
-    /// earlier lines, so each case's diagnostics compare as a set. And bcc's
-    /// reporter takes the diagnostics of token conversion (a `_BitInt`
-    /// literal suffix) before the parser's: where a `fatal` mapping makes a
-    /// diagnostic of both phases fatal, bcc stops at the suffix on a later
-    /// line, where Clang stops at the earlier `_Static_assert`. Those 80 cases
-    /// are pinned to bcc's output in `clang_extension_pragmas.known` until the
-    /// reporter orders diagnostics across phases before it stops at a fatal
-    /// error (its fatal handling stops as they are queued). Every run passes
+    /// One difference is stated rather than compared: bcc prints a line's
+    /// keyword report (`_Static_assert` in C99) before the parser's reports
+    /// of earlier lines, so each case's diagnostics compare as a set. Where a
+    /// `fatal` mapping makes diagnostics of several phases fatal, bcc stops
+    /// at the first of the unit as read, as Clang does
+    /// (`docs/design/diagnostic-order.md`). Every run passes
     /// `-ferror-limit=0`, as the generator gives Clang.
     #[test]
     fn clang_extension_pragma_matrix() {
         let expected = include_str!("../fixtures/diagnostics/clang_extension_pragmas.matrix");
-        let known = include_str!("../fixtures/diagnostics/clang_extension_pragmas.known");
         let mut lines = expected.lines();
         let body = decode(lines.next().unwrap().strip_prefix("#body ").unwrap());
         let cases: Vec<&str> = lines.collect();
-        let pinned: std::collections::HashMap<&str, &str> = known
-            .lines()
-            .map(|line| line.rsplit_once('|').unwrap())
-            .collect();
         let failures = run_cases("matrix", &cases, |root, case| {
             let (key, wanted) = case.rsplit_once('|').unwrap();
             let fields: Vec<&str> = key.split('|').collect();
@@ -466,12 +457,7 @@ int d[0];
             arguments.push("input.c");
             let output = run(root, &arguments);
             let found = table_diagnostics(&String::from_utf8_lossy(&output.stderr));
-            let mut wanted: Vec<&str> = pinned
-                .get(key)
-                .copied()
-                .unwrap_or(wanted)
-                .split_whitespace()
-                .collect();
+            let mut wanted: Vec<&str> = wanted.split_whitespace().collect();
             wanted.sort_unstable();
             (found != wanted).then(|| {
                 format!(

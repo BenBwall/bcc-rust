@@ -1,6 +1,9 @@
 pragma-warning-clang-cl.c:6:23: warning: call to undeclared function 'g1'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
     6 | int f1(void) { return g1(); }
       |                       ^~
+pragma-warning-clang-cl.c:8:23: error: call to undeclared function 'g2'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+    8 | int f2(void) { return g2(); }
+      |                       ^~
 pragma-warning-clang-cl.c:9:16: warning: #pragma warning expected `(` [-Wunknown-pragmas]
     9 | #pragma warning
       |                ^
@@ -19,7 +22,4 @@ pragma-warning-clang-cl.c:13:22: warning: extra tokens at end of #pragma warning
 pragma-warning-clang-cl.c:14:20: warning: pragma diagnostic pop could not pop, no matching push [-Wunknown-pragmas]
    14 | #pragma warning(pop)
       |                    ^
-pragma-warning-clang-cl.c:8:23: error: call to undeclared function 'g2'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
-    8 | int f2(void) { return g2(); }
-      |                       ^~
 7 warnings and 1 error generated.

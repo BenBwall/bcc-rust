@@ -296,10 +296,15 @@ pub(crate) fn analyze<'tu>(
     context: &mut Context<'tu>,
     unit: &ParsedTranslationUnit<'tu>,
 ) -> SemanticTranslationUnit<'tu> {
+    context.begin_diagnostic_phase(crate::translation_phases::DiagnosticPhase::Semantic);
     let scratch = Bump::new();
     let mut analyzer = Analyzer::new(context, &scratch);
-    analyzer.record_weak_names(unit.external_declarations(), unit.root_ends());
-    analyzer.check_fenv_placement(unit.root_ends());
+    // What these find is reported at its own place, though found before
+    // analysis reads the unit (`ReportOrder::AtOwnPlace`).
+    analyzer.with_report_order(ReportOrder::AtOwnPlace, |analyzer| {
+        analyzer.record_weak_names(unit.external_declarations(), unit.root_ends());
+        analyzer.check_fenv_placement(unit.root_ends());
+    });
     analyzer.error_stop = analyzer.error_stop_from_here();
     let mut target_regions = attributes::TargetReplay::new_in(&scratch);
     for (index, &root) in unit.external_declarations().iter().enumerate() {
@@ -970,12 +975,27 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                                 self.context.string_cache.intern(text)
                             })
                         });
-                        self.error(
-                            SemanticErrorKind::FailedAssertion,
-                            e.source_vectors,
-                            message,
-                            None,
-                        );
+                        // Clang reports it once it has read the token after
+                        // the assertion's `;`, its one token of lookahead
+                        // (`ReportOrder::Reached`).
+                        let order = if self.context.configuration.compiler_identity().rules()
+                            == crate::configuration::RuleSet::Clang
+                            && self.report_order == ReportOrder::AtSite
+                        {
+                            ReportOrder::Reached(Context::last_source_vector(
+                                assertion.source_vectors,
+                            ))
+                        } else {
+                            self.report_order
+                        };
+                        self.with_report_order(order, |analyzer| {
+                            analyzer.error(
+                                SemanticErrorKind::FailedAssertion,
+                                e.source_vectors,
+                                message,
+                                None,
+                            );
+                        });
                     }
                 }
             },
