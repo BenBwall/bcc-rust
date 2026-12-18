@@ -55,13 +55,13 @@
 //! registers, so a long function of many blocks pays for its live sets
 //! rather than for blocks × virtual registers.
 //!
-//! Within a block the facts are a hash set indexed by location and by the
-//! program registers each value is computed from ([`State`]), so writing a
-//! location or a value touches only the facts about it: an instruction
-//! costs time in proportion to the facts it changes, not to the live set,
-//! and a block of `n` values live at once checks in time linear in `n`
-//! rather than its square. Between blocks the state is a sorted list, which
-//! the joins intersect.
+//! Within a block the facts are kept by location and by the program
+//! registers each value is computed from ([`State`]), so writing a location
+//! or a value touches only the facts about it: an instruction costs time in
+//! proportion to the facts it changes, not to the live set, and a block of
+//! `n` values live at once checks in time linear in `n` rather than its
+//! square. Between blocks the state is a sorted list, which the joins
+//! intersect.
 
 use std::fmt;
 
@@ -89,8 +89,6 @@ use crate::{
     },
     ir::Entity,
     util::bump::{
-        ArenaMap,
-        ArenaSet,
         ArenaVec,
         Bump,
     },
@@ -354,7 +352,7 @@ impl<'a> Checker<'_, 'a> {
         self.state.clear();
         for &fact in entry {
             if is_live(fact.1, live_in) {
-                self.state.insert(fact);
+                self.state.add(fact);
             }
         }
         let mut deaths = self.deaths[block.index()];
@@ -522,7 +520,7 @@ impl<'a> Checker<'_, 'a> {
     fn define(&mut self, loc: Loc, value: Value) {
         self.state.remove_at(loc);
         self.state.remove_dependents(program_register(value));
-        self.state.insert((loc, value));
+        self.state.add((loc, value));
     }
 
     /// `dst` now holds what `src` holds, and the program value `defined`
@@ -564,83 +562,125 @@ impl<'a> Checker<'_, 'a> {
 
     /// `dst` now holds exactly `values`.
     fn replace(&mut self, dst: Loc) {
-        self.state.remove_at(dst);
-        for &value in &self.values {
-            self.state.insert((dst, value));
-        }
+        self.state.replace(dst, &self.values);
     }
 }
 
-/// The abstract state within a block: a set of facts, with two indexes so
-/// that removing the facts about one location, or those whose value is or
-/// is computed from one program register, visits only those facts.
+/// The abstract state within a block: for each location, the values it
+/// holds, and for each program register, the facts whose value is, or is
+/// computed from, that register's, so that removing either kind visits only
+/// those facts. Both are lists indexed by a dense number of the location or
+/// register.
 ///
-/// The indexes are lazy: a list may still name a fact the set has since
-/// lost through the other index, which a read skips. A fact is added to
-/// each of its lists once each time it enters the set, and a list is
-/// emptied whenever its facts are removed, so every list entry is visited
-/// a bounded number of times and the walk stays linear in the facts it
-/// adds.
+/// The lists by location are exact; those by register are lazy: one may
+/// still name a fact that has since been removed through its location,
+/// which a removal skips. A fact is added to each of its register lists
+/// once each time it enters the state, and a register's list is emptied
+/// whenever its facts are removed, so every entry is visited a bounded
+/// number of times and the walk stays linear in the facts it adds.
 struct State<'a> {
     arena:     &'a Bump,
-    facts:     ArenaSet<'a, Fact>,
-    /// The values each location may hold.
-    at:        ArenaMap<'a, Loc, ArenaVec<'a, Value>>,
-    /// The facts whose value may be, or be computed from, each program
-    /// register's.
-    of:        ArenaMap<'a, Reg, ArenaVec<'a, Fact>>,
+    /// The values each location holds, by [`location_index`].
+    at:        ArenaVec<'a, ArenaVec<'a, Value>>,
+    /// The facts that may depend on each program register, by
+    /// [`register_index`].
+    of:        ArenaVec<'a, ArenaVec<'a, Fact>>,
+    /// The number of facts.
+    len:       usize,
     /// The locations and registers whose lists may be non-empty, so that
     /// emptying the state visits those alone.
-    locations: ArenaVec<'a, Loc>,
-    registers: ArenaVec<'a, Reg>,
+    locations: ArenaVec<'a, usize>,
+    registers: ArenaVec<'a, usize>,
+}
+
+/// A location's number in [`State::at`]: the physical registers, then the
+/// spill slots.
+const fn location_index(loc: Loc) -> usize {
+    match loc {
+        | Loc::Reg(register) => register.index(),
+        | Loc::Spill(slot) => PReg::COUNT + slot as usize,
+    }
+}
+
+/// A program register's number in [`State::of`]: the physical registers,
+/// then the virtual ones.
+fn register_index(register: Reg) -> usize {
+    match register {
+        | Reg::Phys(register) => register.index(),
+        | Reg::Virt(vreg) => PReg::COUNT + vreg.index(),
+    }
+}
+
+/// The program registers a value is, or is computed from.
+fn registers_of(value: Value) -> (Reg, Option<Reg>) {
+    match value {
+        | Value::Phys(register) => (Reg::Phys(register), None),
+        | Value::Virt(vreg) => (Reg::Virt(vreg), None),
+        | Value::Address { base, index, .. } => (base, (index != base).then_some(index)),
+    }
+}
+
+/// `lists[index]`, made (empty) if it is not there yet.
+fn list<'l, 'a, T>(
+    lists: &'l mut ArenaVec<'a, ArenaVec<'a, T>>,
+    index: usize,
+    arena: &'a Bump,
+) -> &'l mut ArenaVec<'a, T> {
+    if index >= lists.len() {
+        lists.resize_with(index + 1, || ArenaVec::new_in(arena));
+    }
+    &mut lists[index]
 }
 
 impl<'a> State<'a> {
     fn new(arena: &'a Bump) -> Self {
         Self {
             arena,
-            facts: ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, arena),
-            at: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, arena),
-            of: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, arena),
+            at: ArenaVec::new_in(arena),
+            of: ArenaVec::new_in(arena),
+            len: 0,
             locations: ArenaVec::new_in(arena),
             registers: ArenaVec::new_in(arena),
         }
     }
 
-    fn len(&self) -> usize {
-        self.facts.len()
+    const fn len(&self) -> usize {
+        self.len
     }
 
-    fn contains(&self, fact: Fact) -> bool {
-        self.facts.contains(&fact)
+    fn contains(&self, (loc, value): Fact) -> bool {
+        self.at
+            .get(location_index(loc))
+            .is_some_and(|values| values.contains(&value))
     }
 
-    fn insert(&mut self, fact: Fact) {
-        if !self.facts.insert(fact) {
-            return;
+    /// `loc` holds exactly `values`, which are distinct.
+    fn replace(&mut self, loc: Loc, values: &[Value]) {
+        self.remove_at(loc);
+        for &value in values {
+            self.add((loc, value));
         }
-        let arena = self.arena;
+    }
+
+    /// Adds `fact`, which the state does not hold: the entry facts, which
+    /// are distinct, and a fact whose location and value were just
+    /// forgotten.
+    fn add(&mut self, fact: Fact) {
         let (loc, value) = fact;
-        let values = self
-            .at
-            .entry(loc)
-            .or_insert_with(|| ArenaVec::new_in(arena));
+        let arena = self.arena;
+        let location = location_index(loc);
+        let values = list(&mut self.at, location, arena);
         if values.is_empty() {
-            self.locations.push(loc);
+            self.locations.push(location);
         }
         values.push(value);
-        let (first, second) = match value {
-            | Value::Phys(register) => (Reg::Phys(register), None),
-            | Value::Virt(vreg) => (Reg::Virt(vreg), None),
-            | Value::Address { base, index, .. } => (base, (index != base).then_some(index)),
-        };
+        self.len += 1;
+        let (first, second) = registers_of(value);
         for register in [Some(first), second].into_iter().flatten() {
-            let facts = self
-                .of
-                .entry(register)
-                .or_insert_with(|| ArenaVec::new_in(arena));
+            let index = register_index(register);
+            let facts = list(&mut self.of, index, arena);
             if facts.is_empty() {
-                self.registers.push(register);
+                self.registers.push(index);
             }
             facts.push(fact);
         }
@@ -648,10 +688,8 @@ impl<'a> State<'a> {
 
     /// Forgets every fact about `loc`.
     fn remove_at(&mut self, loc: Loc) {
-        if let Some(values) = self.at.get_mut(&loc) {
-            for &value in values.iter() {
-                _ = self.facts.remove(&(loc, value));
-            }
+        if let Some(values) = self.at.get_mut(location_index(loc)) {
+            self.len -= values.len();
             values.clear();
         }
     }
@@ -659,54 +697,57 @@ impl<'a> State<'a> {
     /// Forgets every fact whose value is `register`'s, or an address
     /// computed from it.
     fn remove_dependents(&mut self, register: Reg) {
-        if let Some(facts) = self.of.get_mut(&register) {
-            for fact in facts.iter() {
-                _ = self.facts.remove(fact);
+        let Some(facts) = self.of.get_mut(register_index(register)) else {
+            return;
+        };
+        for &(loc, value) in facts.iter() {
+            let values = &mut self.at[location_index(loc)];
+            if let Some(position) = values.iter().position(|&other| other == value) {
+                _ = values.swap_remove(position);
+                self.len -= 1;
             }
-            facts.clear();
         }
+        facts.clear();
     }
 
     /// Appends the values `loc` holds to `out`, sorted.
-    fn values_at(&mut self, loc: Loc, out: &mut ArenaVec<'_, Value>) {
-        let Some(values) = self.at.get_mut(&loc) else {
-            return;
-        };
-        let facts = &self.facts;
-        values.retain(|&value| facts.contains(&(loc, value)));
-        values.sort_unstable();
-        values.dedup();
-        out.extend_from_slice(values);
+    fn values_at(&self, loc: Loc, out: &mut ArenaVec<'_, Value>) {
+        if let Some(values) = self.at.get(location_index(loc)) {
+            let start = out.len();
+            out.extend_from_slice(values);
+            out[start..].sort_unstable();
+        }
     }
 
     /// Replaces `out` with the facts, sorted.
     fn sorted_into(&self, out: &mut ArenaVec<'_, Fact>) {
         out.clear();
-        out.extend(self.facts.iter().copied());
+        for &location in &self.locations {
+            let values = &self.at[location];
+            if !values.is_empty() {
+                let loc = match location.checked_sub(PReg::COUNT) {
+                    | Some(slot) => Loc::Spill(u32::try_from(slot).expect("spill slots fit u32")),
+                    | None => Loc::Reg(PReg::ALL[location]),
+                };
+                out.extend(values.iter().map(|&value| (loc, value)));
+            }
+        }
         out.sort_unstable();
+        // A location emptied and filled again is listed twice.
+        out.dedup();
     }
 
     /// Forgets every fact.
     fn clear(&mut self) {
-        for &loc in &self.locations {
-            if let Some(values) = self.at.get_mut(&loc) {
-                for &value in values.iter() {
-                    _ = self.facts.remove(&(loc, value));
-                }
-                values.clear();
-            }
+        for &location in &self.locations {
+            self.at[location].clear();
         }
         for &register in &self.registers {
-            if let Some(facts) = self.of.get_mut(&register) {
-                facts.clear();
-            }
+            self.of[register].clear();
         }
         self.locations.clear();
         self.registers.clear();
-        debug_assert!(
-            self.facts.is_empty(),
-            "every fact is listed at its location"
-        );
+        self.len = 0;
     }
 }
 
