@@ -1,0 +1,22 @@
+sema-implicit-once-clang.c:3:22: error: call to undeclared function 'lseek'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+    3 | int a(void) { return lseek(1, 2, 3) + lseek(4, 5, 6); }
+      |                      ^~~~~
+sema-implicit-once-clang.c:4:22: error: call to undeclared function 'lseek'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+    4 | int b(void) { return lseek(1, 2, 3); }
+      |                      ^~~~~
+sema-implicit-once-clang.c:5:25: error: call to undeclared function 'qq'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+    5 | int c(void) { { int r = qq(1); (void)r; } return qq(2) + abs(-1); }
+      |                         ^~
+sema-implicit-once-clang.c:5:50: error: call to undeclared function 'qq'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+    5 | int c(void) { { int r = qq(1); (void)r; } return qq(2) + abs(-1); }
+      |                                                  ^~
+sema-implicit-once-clang.c:5:58: error: call to undeclared library function 'abs' with type 'int (int)'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+    5 | int c(void) { { int r = qq(1); (void)r; } return qq(2) + abs(-1); }
+      |                                                          ^~~
+sema-implicit-once-clang.c:6:37: error: call to undeclared library function 'strlen' with type 'unsigned long (const char *)'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+    6 | int d(void) { return abs(-2) + (int)strlen("x"); }
+      |                                     ^~~~~~
+sema-implicit-once-clang.c:7:41: error: call to undeclared library function 'puts' with type 'int (const char *)'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+    7 | int e(void) { return (int)strlen("y") + puts("z") + puts("w"); }
+      |                                         ^~~~
+7 errors generated.

@@ -34,7 +34,7 @@ use crate::{
     },
 };
 
-impl<'tu> Analyzer<'_, 'tu, '_> {
+impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Assignment, scalar initialization, prototype arguments, return and
     /// atomic builtin value operands share this adapter. Other
     /// intrinsic-specific contracts keep `assignment_compatible`.
@@ -450,6 +450,301 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 None,
             );
         }
+    }
+
+    /// `-Wcast-qual`: a cast between pointer types that drops a qualifier
+    /// the operand's pointed-to type has, at any level both types are
+    /// pointers, or that adds one below a level that is not `const`
+    /// (`char **` to `const char **`), which lets a `const` object be
+    /// written without another diagnostic. Neither compiler enables it but
+    /// by name.
+    ///
+    /// GCC (`handle_warn_cast_qual` in `c-typeck.cc`) compares each
+    /// pointed-to type's qualifiers, `restrict` and `_Atomic` included, an
+    /// array's never, while both types are pointers, and reports at the
+    /// cast; only when nothing is dropped and the innermost types agree does
+    /// it look for an added one. Clang (`DiagnoseCastQual` and
+    /// `CastsAwayConstness` in `SemaCast.cpp`) also unwraps arrays to their
+    /// element's qualifiers, counts `const`, `volatile` and `restrict`, and
+    /// reports at the operand. Each withholds a cast spelled in a system
+    /// header.
+    /// C99: §6.5.4p3, p. 81; PDF p. 93 (a pointer cast needs no
+    /// qualifiers in common); §6.7.3p5, p. 109; PDF p. 121 (writing a
+    /// `const` object through a non-`const` lvalue is undefined).
+    pub(in crate::translation_phases::semantic_analysis) fn cast_qual_warning(
+        &mut self,
+        target: TypeId,
+        from: TypeId,
+        cast: &'tu Expression<'tu>,
+        operand: &'tu Expression<'tu>,
+    ) {
+        let group = DiagnosticGroup::CastQual;
+        let site = crate::translation_phases::Context::first_token_vector(cast.source_vectors);
+        if self.context.group_severity(group, site).is_none()
+            || self.pointer_target(target).is_none()
+            || self.pointer_target(from).is_none()
+        {
+            return;
+        }
+        let gcc = self.context.configuration.compiler_identity().rules()
+            == crate::configuration::RuleSet::Gcc;
+        let (text, site) = if gcc {
+            let Some(text) = self.gcc_cast_qual(target, from) else {
+                return;
+            };
+            (text, site)
+        } else {
+            let Some(text) = self.clang_cast_qual(target, from) else {
+                return;
+            };
+            (text, crate::translation_phases::Context::first_token_vector(operand.source_vectors))
+        };
+        if site.length() != 0
+            && self
+                .context
+                .in_system_header(self.context.first_source_vector(site))
+        {
+            return;
+        }
+        let name = self.context.string_cache.intern(text);
+        self.group_diagnostic(
+            group,
+            crate::translation_phases::semantic_analysis::SemanticErrorKind::CastQual,
+            site,
+            Some(name),
+            None,
+        );
+    }
+
+    /// GCC's words for what the cast from `from` to `target` drops or
+    /// adds, if anything (`handle_warn_cast_qual`).
+    fn gcc_cast_qual(&self, target: TypeId, from: TypeId) -> Option<&'s str> {
+        let qualifiers = |ty: TypeId| -> TypeQualifiers {
+            let mut qualifiers = ty.qualifiers & Self::CAST_QUALIFIERS;
+            if matches!(self.types.nodes[ty.index], TypeKind::Atomic(_)) {
+                qualifiers |= TypeQualifiers::ATOMIC;
+            }
+            // GCC's array types carry no qualifiers of their own.
+            if matches!(self.types.nodes[ty.index], TypeKind::Array(..)) {
+                TypeQualifiers::empty()
+            } else {
+                qualifiers
+            }
+        };
+        let (mut to, mut of) = (target, from);
+        let mut discarded = TypeQualifiers::empty();
+        let mut added = TypeQualifiers::empty();
+        loop {
+            let (Some(inner_to), Some(inner_of)) = (self.pointer_target(to), self.pointer_target(of))
+            else {
+                break;
+            };
+            (to, of) = (inner_to, inner_of);
+            let functions = matches!(self.types.nodes[to.index], TypeKind::Function { .. })
+                && matches!(self.types.nodes[of.index], TypeKind::Function { .. });
+            if functions {
+                added |= qualifiers(to) - qualifiers(of);
+            } else {
+                discarded |= qualifiers(of) - qualifiers(to);
+            }
+        }
+        let arena = self.scratch;
+        if !discarded.is_empty() {
+            return Some(crate::diagnostics::format_in!(
+                arena,
+                "cast discards '{}' qualifier from pointer target type",
+                self.gcc_qualifier_words(discarded)
+            ));
+        }
+        if !added.is_empty() {
+            return Some(crate::diagnostics::format_in!(
+                arena,
+                "cast adds '{}' qualifier to function type",
+                self.gcc_qualifier_words(added)
+            ));
+        }
+        // A cast that adds a qualifier below a level that is not `const`,
+        // between types that agree once unqualified, and only to a pointer
+        // to a pointer.
+        if to.unqualified() != of.unqualified()
+            || self
+                .pointer_target(target)
+                .and_then(|inner| self.pointer_target(inner))
+                .is_none()
+        {
+            return None;
+        }
+        let (mut to, mut of) = (target, from);
+        let mut constant = self
+            .pointer_target(target)
+            .is_some_and(|inner| inner.qualifiers.contains(TypeQualifiers::CONST));
+        while let (Some(inner_to), Some(inner_of)) =
+            (self.pointer_target(to), self.pointer_target(of))
+        {
+            (to, of) = (inner_to, inner_of);
+            if !(qualifiers(to) - qualifiers(of)).is_empty() && !constant {
+                return Some(crate::diagnostics::format_in!(
+                    arena,
+                    "to be safe all intermediate pointers in cast from '{}' to '{}' must be \
+                     'const' qualified",
+                    self.type_spelling(from, true)?,
+                    self.type_spelling(target, true)?
+                ));
+            }
+            if constant {
+                constant = to.qualifiers.contains(TypeQualifiers::CONST);
+            }
+        }
+        None
+    }
+
+    /// Clang's words for what the cast from `from` to `target` casts away,
+    /// if anything (`CastsAwayConstness`, C's similar levels: pointers and
+    /// arrays of a known or unknown size, whose element's qualifiers are
+    /// the level's).
+    fn clang_cast_qual(&self, target: TypeId, from: TypeId) -> Option<&'s str> {
+        let unwrap = |ty: TypeId| -> Option<TypeId> {
+            if let Some(inner) = self.pointer_target(ty) {
+                return Some(inner);
+            }
+            match self.types.nodes[ty.index] {
+                | TypeKind::Array(
+                    element,
+                    crate::translation_phases::semantic_analysis::types::ArrayBound::Constant(_)
+                    | crate::translation_phases::semantic_analysis::types::ArrayBound::Incomplete,
+                ) => Some(element),
+                | _ => None,
+            }
+        };
+        let qualifiers = |mut ty: TypeId| -> TypeQualifiers {
+            let mut qualifiers = ty.qualifiers & Self::CAST_QUALIFIERS;
+            while let TypeKind::Array(element, _) = self.types.nodes[ty.index] {
+                ty = element;
+                qualifiers |= ty.qualifiers & Self::CAST_QUALIFIERS;
+            }
+            qualifiers
+        };
+        let arena = self.scratch;
+        let (mut to, mut of) = (target, from);
+        let (mut previous_to, mut previous_of) = (target, from);
+        let mut all_const = true;
+        while let (Some(inner_to), Some(inner_of)) = (unwrap(to), unwrap(of)) {
+            (to, of) = (inner_to, inner_of);
+            let (to_qualifiers, of_qualifiers) = (qualifiers(to), qualifiers(of));
+            if to_qualifiers != of_qualifiers {
+                let dropped = of_qualifiers - to_qualifiers;
+                if !dropped.is_empty() || !all_const {
+                    let what = match (
+                        dropped.contains(TypeQualifiers::CONST),
+                        dropped.contains(TypeQualifiers::VOLATILE),
+                    ) {
+                        | (true, true) => "drops const and volatile qualifiers",
+                        | (true, false) => "drops const qualifier",
+                        | (false, true) => "drops volatile qualifier",
+                        | (false, false) => {
+                            return Some(crate::diagnostics::format_in!(
+                                arena,
+                                "cast from '{}' to '{}' must have all intermediate pointers \
+                                 const qualified to be safe",
+                                self.type_spelling(from, false)?,
+                                self.type_spelling(target, false)?
+                            ));
+                        },
+                    };
+                    return Some(crate::diagnostics::format_in!(
+                        arena,
+                        "cast from '{}' to '{}' {what}",
+                        self.type_spelling(previous_of, false)?,
+                        self.type_spelling(previous_to, false)?
+                    ));
+                }
+            }
+            all_const &= to_qualifiers.contains(TypeQualifiers::CONST);
+            (previous_to, previous_of) = (to, of);
+        }
+        None
+    }
+
+    /// The qualifiers a cast can drop: `const`, `volatile` and `restrict`.
+    const CAST_QUALIFIERS: TypeQualifiers = TypeQualifiers::CONST
+        .union(TypeQualifiers::VOLATILE)
+        .union(TypeQualifiers::RESTRICT);
+
+    /// GCC's `%v` for `qualifiers`, in the order of its words for a
+    /// conversion that discards some.
+    fn gcc_qualifier_words(&self, qualifiers: TypeQualifiers) -> &'s str {
+        let mut words = crate::util::bump::ArenaString::new_in(self.scratch);
+        for (flag, word) in [
+            (TypeQualifiers::ATOMIC, "_Atomic"),
+            (TypeQualifiers::CONST, "const"),
+            (TypeQualifiers::VOLATILE, "volatile"),
+            (TypeQualifiers::RESTRICT, "restrict"),
+        ] {
+            if qualifiers.contains(flag) {
+                if !words.is_empty() {
+                    words.push(' ');
+                }
+                words.push_str(word);
+            }
+        }
+        words.into_str()
+    }
+
+    /// Clang's `-Wstring-plus-int`: a string literal, unparenthesized, plus
+    /// a value of an integer or enumerated type, which a reader may take
+    /// for concatenation, whatever the value (`diagnoseStringPlusInt` in
+    /// `SemaExpr.cpp`), at the `+`, with a note there. GCC has no such
+    /// warning.
+    /// C99: §6.5.6p8, pp. 82-83; PDF pp. 94-95 (adding an integer to a
+    /// pointer).
+    pub(in crate::translation_phases::semantic_analysis) fn string_plus_int(
+        &mut self,
+        e: &'tu Expression<'tu>,
+        left: ExpressionInfo<'tu>,
+        right: ExpressionInfo<'tu>,
+    ) {
+        if self.context.configuration.compiler_identity().rules()
+            != crate::configuration::RuleSet::Clang
+        {
+            return;
+        }
+        let string = |info: ExpressionInfo<'tu>| {
+            matches!(
+                info.expression.kind,
+                crate::translation_phases::parsing::syntax::ExpressionType::StringLiteral(_)
+            )
+        };
+        let index = if string(left) {
+            right
+        } else if string(right) {
+            left
+        } else {
+            return;
+        };
+        let ty = self.types.non_atomic(index.ty);
+        if self.integer_type(ty).is_none() {
+            return;
+        }
+        let site = e.operator_source_vectors.unwrap_or(e.source_vectors);
+        let group = DiagnosticGroup::StringPlusInt;
+        if self.context.group_severity(group, site).is_none() {
+            return;
+        }
+        let Some(spelling) = self.type_spelling(ty.unqualified(), false) else {
+            return;
+        };
+        let words = crate::diagnostics::format_in!(
+            self.scratch,
+            "adding '{spelling}' to a string does not append to the string"
+        );
+        let name = self.context.string_cache.intern(words);
+        self.group_diagnostic(
+            group,
+            crate::translation_phases::semantic_analysis::SemanticErrorKind::StringPlusInt,
+            site,
+            Some(name),
+            Some(site),
+        );
     }
 
     /// Whether TCC is reading a static object's initializer (or anything

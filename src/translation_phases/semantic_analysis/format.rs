@@ -172,10 +172,21 @@ impl Analyzer<'_, '_, '_> {
         if last.length() == 0 {
             return e.source_vectors;
         }
+        self.gcc_line_start(last, e.source_vectors)
+            .unwrap_or(e.source_vectors)
+    }
+
+    /// The first token of the line of `last`, as GCC's lexer moves
+    /// `input_location`: `own` where that token is the first of `own`, which
+    /// GCC underlines whole, `last` where nothing precedes it on its line,
+    /// and `None` where the file's text is not known.
+    pub(super) fn gcc_line_start(
+        &mut self,
+        last: SourceVectors,
+        own: SourceVectors,
+    ) -> Option<SourceVectors> {
         let vector = self.context.file_vector(last).clone();
-        let Some(text) = self.context.source_text(vector.source_file_index) else {
-            return e.source_vectors;
-        };
+        let text = self.context.source_text(vector.source_file_index)?;
         let bytes = text.as_bytes();
         let end = (vector.index as usize).min(bytes.len());
         let line_start = bytes[..end]
@@ -187,18 +198,15 @@ impl Analyzer<'_, '_, '_> {
             .position(|&byte| !matches!(byte, b' ' | b'\t' | b'\x0c' | b'\x0b' | b'\r'))
             .map(|offset| line_start + offset)
         else {
-            return last;
+            return Some(last);
         };
-        // A call on one line is its own first token, which GCC underlines
-        // with the call.
-        if self.context.file_vector(e.source_vectors).index as usize == first
-            && self.context.file_vector(e.source_vectors).source_file_index
-                == vector.source_file_index
+        if self.context.file_vector(own).index as usize == first
+            && self.context.file_vector(own).source_file_index == vector.source_file_index
         {
-            return e.source_vectors;
+            return Some(own);
         }
         let column = 1 + text[line_start..first].chars().count();
-        self.context.create_retained_source_vectors(
+        Some(self.context.create_retained_source_vectors(
             crate::translation_phases::SourcePosition {
                 index:  first,
                 line:   vector.line,
@@ -206,7 +214,7 @@ impl Analyzer<'_, '_, '_> {
             },
             vector.source_file_index,
             text[first..].chars().next().map_or(1, char::len_utf8),
-        )
+        ))
     }
 }
 

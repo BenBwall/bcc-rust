@@ -563,6 +563,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 return result;
             }
         }
+        if compound.is_none() && op == B::Addition {
+            self.string_plus_int(e, left, right);
+        }
         let op = compound.unwrap_or(op);
         // GCC subscripts a register array without taking its address
         // ("ISO C forbids subscripting 'register' array" under -pedantic);
@@ -1769,6 +1772,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return self.invalid_expression(e, SemanticErrorKind::InvalidCast);
         }
         self.pointer_integer_cast_warning(target, from, operand, e.source_vectors);
+        self.cast_qual_warning(target, from, e, operand.expression);
         self.function_object_cast(e, target, from, operand);
         self.convert(operand.expression, target, ConversionKind::Assignment);
         let mut info = Self::expression_result(e, self.rvalue_type(target));
@@ -3371,6 +3375,30 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     })
                 },
             };
+            // GCC reports a name's implicit declaration once in a unit: the
+            // declaration it made the first time stays in the external
+            // scope marked implicit (`C_DECL_IMPLICIT`), and a later call
+            // out of that declaration's scope reuses it silently
+            // (`implicitly_declare`). Clang declares a library function at
+            // file scope (`LazilyCreateBuiltin`), so it too reports only
+            // the first call, and diagnoses every call of another name,
+            // whose declaration lasts to the end of its block
+            // (`ImplicitlyDefineFunction`).
+            let gcc = self.context.configuration.compiler_identity()
+                == crate::configuration::CompilerIdentity::Gcc;
+            // GCC also warns, each time it declares one implicitly, that a
+            // library builtin's type is not `int ()` (`implicitly_declare`).
+            let mismatch = gcc
+                && library.is_some_and(|(ty, _)| !self.matches_implicit_int_function(ty))
+                && crate::builtins::ordinary(self.context.string_cache.at(name.name)).is_some();
+            let reported = (gcc || library.is_some())
+                && self.external.get(&name.name).is_some_and(|&index| {
+                    match self.bindings[index].origin {
+                        | super::super::BindingOrigin::ImplicitLibrary => true,
+                        | super::super::BindingOrigin::ImplicitOrdinary => gcc,
+                        | _ => false,
+                    }
+                });
             self.bind(
                 name,
                 ty,
@@ -3391,9 +3419,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             // GCC's sized atomic routines (`__atomic_load_4` and the like)
             // are built-ins GCC declares itself, so a call to one is no
             // implicit declaration.
-            if library.is_some()
-                && crate::builtins::ordinary(self.context.string_cache.at(name.name)).is_none()
+            if reported
+                || library.is_some()
+                    && crate::builtins::ordinary(self.context.string_cache.at(name.name)).is_none()
             {
+                if reported && mismatch {
+                    self.incompatible_implicit_builtin(name);
+                }
                 return;
             }
             // GCC warns in C89 only about a library function whose type
@@ -3436,7 +3468,26 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 ),
             };
             self.group_diagnostic(group, kind, name.source_vectors, Some(name.name), None);
+            // Before C99 GCC's words for the declaration are those of the
+            // mismatch, which it then reports once.
+            if mismatch && self.context.configuration.standard() >= CStandard::C99 {
+                self.incompatible_implicit_builtin(name);
+            }
         }
+    }
+
+    /// GCC's `-Wbuiltin-declaration-mismatch` for the implicit declaration
+    /// of the library builtin `name`, whose type is not `int ()`.
+    /// C99: §6.7.5.3p15, pp. 119-120; PDF pp. 131-132 (compatible function
+    /// types).
+    fn incompatible_implicit_builtin(&mut self, name: Identifier) {
+        self.group_diagnostic(
+            crate::configuration::DiagnosticGroup::BuiltinDeclarationMismatch,
+            SemanticErrorKind::IncompatibleImplicitBuiltin,
+            name.source_vectors,
+            Some(name.name),
+            None,
+        );
     }
 
     /// Whether the function type `ty` is compatible with `int ()`: it

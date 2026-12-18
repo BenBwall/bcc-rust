@@ -178,6 +178,10 @@ impl TranslationError<'_> {
                 | semantic_analysis::SemanticErrorKind::Unused(_)
                 | semantic_analysis::SemanticErrorKind::Main(_)
                 | semantic_analysis::SemanticErrorKind::SignCompare
+                | semantic_analysis::SemanticErrorKind::CastQual
+                | semantic_analysis::SemanticErrorKind::IncompatibleImplicitBuiltin
+                | semantic_analysis::SemanticErrorKind::StringPlusInt
+                | semantic_analysis::SemanticErrorKind::Prototype(..)
                 | semantic_analysis::SemanticErrorKind::ValueWarning(_)
                 | semantic_analysis::SemanticErrorKind::TypeLimits(_)
                 | semantic_analysis::SemanticErrorKind::ShadowOrBody(_)

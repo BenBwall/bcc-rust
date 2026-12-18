@@ -1,0 +1,23 @@
+sema-implicit-once-gcc.c: In function 'a':
+sema-implicit-once-gcc.c:3:22: error: implicit declaration of function 'lseek' [-Wimplicit-function-declaration]
+    3 | int a(void) { return lseek(1, 2, 3) + lseek(4, 5, 6); }
+      |                      ^~~~~
+sema-implicit-once-gcc.c: In function 'c':
+sema-implicit-once-gcc.c:5:25: error: implicit declaration of function 'qq' [-Wimplicit-function-declaration]
+    5 | int c(void) { { int r = qq(1); (void)r; } return qq(2) + abs(-1); }
+      |                         ^~
+sema-implicit-once-gcc.c:5:58: error: implicit declaration of function 'abs' [-Wimplicit-function-declaration]
+    5 | int c(void) { { int r = qq(1); (void)r; } return qq(2) + abs(-1); }
+      |                                                          ^~~
+sema-implicit-once-gcc.c: In function 'd':
+sema-implicit-once-gcc.c:6:37: error: implicit declaration of function 'strlen' [-Wimplicit-function-declaration]
+    6 | int d(void) { return abs(-2) + (int)strlen("x"); }
+      |                                     ^~~~~~
+sema-implicit-once-gcc.c:6:37: warning: incompatible implicit declaration of built-in function 'strlen' [-Wbuiltin-declaration-mismatch]
+sema-implicit-once-gcc.c: In function 'e':
+sema-implicit-once-gcc.c:7:27: warning: incompatible implicit declaration of built-in function 'strlen' [-Wbuiltin-declaration-mismatch]
+    7 | int e(void) { return (int)strlen("y") + puts("z") + puts("w"); }
+      |                           ^~~~~~
+sema-implicit-once-gcc.c:7:41: error: implicit declaration of function 'puts' [-Wimplicit-function-declaration]
+    7 | int e(void) { return (int)strlen("y") + puts("z") + puts("w"); }
+      |                                         ^~~~
