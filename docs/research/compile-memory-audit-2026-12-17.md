@@ -720,9 +720,11 @@ The branch is within the A/A spread. Processor time on this machine
 resolves nothing finer, so the compile-time audit's exact instruction
 counter (`compile-time-audit-data/icount.c`, single-stepping, address
 randomization off) counted `benches/c/bytecode.c`: with
-`--syntax-only` 45,834,022 instructions on `main` and ICOUNT_SYNTAX on
-the branch; with `--emit=asm --backend=native --opt=bcc` 112,771,667
-and ICOUNT_NATIVE. The hash-table checker had counted 123,398,707
+`--syntax-only` 45,834,022 instructions on `main` and 45,578,216 on
+the branch (-0.56%); with `--emit=asm --backend=native --opt=bcc` 112,771,667
+and 113,139,733 (+0.33%; the dense lists are sorted into the list
+the joins read at the end of each block, which the sorted list did not
+need). The hash-table checker had counted 123,398,707
 there (+9.4%), which is why it was replaced.
 
 Byte identity against `main` (standard output, standard error, exit
