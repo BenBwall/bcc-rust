@@ -154,6 +154,13 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(rwb.parse_config_header(text),
                          {"HAVE_A": "1", "HAVE_B": None, "EMPTY": "", "STR": "\"x y\""})
 
+    def test_make_settings_of_a_hand_written_configure(self):
+        text = ("# generated\nCFLAGS_AUTO = -O2 -pipe\nARCH = x86_64\nCFLAGS_AUTO += -fPIC\n"
+                "prefix ?= /usr/local\nCC:=cc\n\tnot = a setting\n")
+        self.assertEqual(rwb.parse_make_settings(text),
+                         {"CFLAGS_AUTO": "-O2 -pipe -fPIC", "ARCH": "x86_64",
+                          "prefix": "/usr/local", "CC": "cc"})
+
     def test_config_cache_and_cmake_cache(self):
         log = "ac_cv_header_x_h=yes\nac_cv_c_bigendian=no\nother=1\ngl_cv_func_f='no'\n"
         self.assertEqual(rwb.parse_config_cache(log),
@@ -240,6 +247,40 @@ class ComparisonTests(unittest.TestCase):
                                       "steps": [{**step, "output_sha256": "bb"}]})
         self.assertIs(report["tests"][0]["output_matches"], False)
         self.assertIn("DIFFERS", rwb.render_comparison(report))
+
+    def test_a_captured_dispatch_path_is_kept_and_compared(self):
+        text = "Using AVX2\nmore\nUsing AVX2\nUsing SSE2 fallback\n"
+        outcome = {"exit": 0, "status": "pass"}
+        rwb.recount_step(outcome, {"capture": r"^Using (\S+)"}, text)
+        self.assertEqual(outcome["captured"], ["AVX2", "SSE2"])
+        step = {"name": "dispatch", "kind": "test", "status": "pass", "captured": ["AVX2"]}
+        report = rwb.compare_results({"label": "a", "status": "pass", "steps": [step]},
+                                     {"label": "b", "status": "pass",
+                                      "steps": [{**step, "captured": ["SSE2"]}]})
+        self.assertEqual(report["tests"][0]["captured"], (["AVX2"], ["SSE2"]))
+        self.assertIn("[SSE2; reference: AVX2]", rwb.render_comparison(report))
+        same = rwb.compare_results({"label": "a", "status": "pass", "steps": [step]},
+                                   {"label": "b", "status": "pass", "steps": [step]})
+        self.assertIn("[AVX2]", rwb.render_comparison(same))
+
+
+class SandboxTests(unittest.TestCase):
+    def test_a_loopback_step_runs_as_the_user_with_lo_up(self):
+        command = rwb.sandbox(["sh", "-c", "id -u; cat /sys/class/net/lo/operstate"],
+                              60, "1G", "unit", False, loopback=True)
+        # The part after the scope and the deadline, which needs no systemd.
+        inner = command[command.index("unshare"):]
+        if shutil.which("unshare") is None or shutil.which("ip") is None:
+            self.skipTest("needs unshare and ip")
+        probe = subprocess.run(["unshare", "--user", "--map-root-user", "--net", "true"],
+                               capture_output=True, check=False)
+        if probe.returncode != 0:
+            self.skipTest("unprivileged user namespaces are unavailable")
+        output = subprocess.run(inner, capture_output=True, text=True, check=True).stdout
+        self.assertEqual(output.split(), [str(os.getuid()), "unknown"])
+        plain = rwb.sandbox(["true"], 60, "1G", "unit", False)
+        self.assertEqual(plain[plain.index("unshare"):],
+                         ["unshare", "--user", "--map-current-user", "--net", "--", "true"])
 
 
 class ReportTests(unittest.TestCase):
