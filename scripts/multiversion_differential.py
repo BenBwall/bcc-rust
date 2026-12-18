@@ -319,6 +319,11 @@ def check(bcc, clang, work, seed, host, arms=None):
             row["oracles"][name] = "compile-error: " + last_line(err)
             continue
         code, out, _ = run([str(executable)], timeout=30)
+        if code != 0:
+            # A failed run is never agreement, even with a reference that
+            # failed the same way.
+            row["oracles"][name] = f"run-error: exit {code}"
+            continue
         plain, ran = versions_ran(executable, out)
         outputs[name] = f"exit {code}\n{plain}"
         gcc = name.startswith("gcc")
@@ -369,6 +374,7 @@ def compare_symbols(bcc, clang, work, program, row):
             continue
         reference = work / f"ref-{identity}.o"
         if run([compiler, "-O0", "-w", "-c", str(source), "-o", str(reference)])[0] != 0:
+            row["symbols"][identity] = "reference-error"
             continue
         expected = multiversion_symbols(symbols(reference), program)
         for backend in ("llvm", "native"):
@@ -426,17 +432,41 @@ def interlink(bcc, clang, work, program, row):
                 outputs[name] = f"exit {code}\n{out}"
         reference = outputs.get("reference")
         for name in ("bcc-defines", "bcc-calls"):
-            if name in outputs:
-                row["interlink"][f"{identity}-{name}"] = (
-                    "agree" if outputs[name] == reference else outputs[name][:200])
+            if name not in outputs:
+                continue
+            # Only a successful link and run agrees: the same failure on
+            # both sides is a failure.
+            if reference is None or not reference.startswith("exit 0\n"):
+                status = "reference-error: " + (reference or "missing")[:200]
+            elif outputs[name] == reference:
+                status = "agree"
+            else:
+                status = outputs[name][:200]
+            row["interlink"][f"{identity}-{name}"] = status
+
+
+def cache_key(bcc, clang, arms):
+    """What a kept row was made with: the compilers, by path, size and
+    time, and the arms; a row made otherwise is made again."""
+    def stamp(path):
+        try:
+            status = Path(path).stat()
+        except OSError:
+            return [str(path)]
+        return [str(path), status.st_size, status.st_mtime_ns]
+    return [stamp(bcc), stamp(clang) if clang else None, sorted(arms) if arms else None]
 
 
 def one(bcc, clang, directory, seed, host, arms=None):
     work = directory / f"seed-{seed}"
     done = work / "row.json"
+    key = cache_key(bcc, clang, arms)
     if done.exists():
-        return json.loads(done.read_text())
+        row = json.loads(done.read_text())
+        if row.get("key") == key:
+            return row
     row = check(bcc, clang, work, seed, host, arms)
+    row["key"] = key
     done.write_text(json.dumps(row) + "\n")
     return row
 

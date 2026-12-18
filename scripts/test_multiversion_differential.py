@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import multiversion_differential as harness
 
@@ -60,6 +61,20 @@ class GeneratorTests(unittest.TestCase):
         self.assertTrue(any("--native-object" in option for option in options))
         self.assertTrue(any("--interpret" in option for option in options))
         self.assertTrue(any("--compiler-identity=gcc" in option for option in options))
+
+    def test_identical_failures_are_never_agreement(self):
+        program = next(harness.Program(seed) for seed in range(1, 20)
+                       if any(not function["static"] for function in harness.Program(seed).functions))
+
+        def fails_to_link(command, timeout=120):
+            return (0, "", "") if "-c" in command else (1, "", "ld returned 1 exit status")
+
+        row = {"interlink": {}}
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(harness, "run", side_effect=fails_to_link):
+            harness.interlink("bcc", "clang", Path(directory), program, row)
+        self.assertTrue(row["interlink"])
+        self.assertTrue(all(status != "agree" for status in row["interlink"].values()), row)
 
     @unittest.skipUnless(shutil.which("gcc") and Path("/proc/cpuinfo").exists(),
                          "needs GCC on Linux")
