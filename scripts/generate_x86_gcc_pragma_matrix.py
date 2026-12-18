@@ -9,7 +9,7 @@ features, so this matrix pins it: for every feature bcc's command line
 implements turned on (or none), and then every such feature or baseline
 feature turned off (or none), each in a pragma of its own, the feature
 macros GCC defines, in `tests/fixtures/preprocessing/
-gcc-target-pragma-matrix.txt`, one `enable,no-disable: macros` line per
+gcc-target-pragma.matrix`, one `enable,no-disable: macros` line per
 case. `tests/integration/target_pragmas.rs` builds the same input from
 those labels and compares bcc's `-E` under the GCC identity with it.
 
@@ -26,7 +26,7 @@ from pathlib import Path
 from generate_x86_gcc_immediates import gcc_version
 
 ROOT = Path(__file__).resolve().parent.parent
-EXPECTED = ROOT / "tests/fixtures/preprocessing/gcc-target-pragma-matrix.txt"
+EXPECTED = ROOT / "tests/fixtures/preprocessing/gcc-target-pragma.matrix"
 # The features bcc's command line implements, with their macros, in the
 # order of `COMMAND_LINE` in `src/target/x86_features.rs`.
 FEATURES = [

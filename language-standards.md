@@ -3615,7 +3615,7 @@ Clang 23:
   command line implements, and the baseline's (`__MMX__`, `__FXSR__`,
   `__SSE__`, `__SSE2__` and the `__SSE_MATH__` pair), follow the list from
   the pragma on, in `-E` too, as GCC 14's do (GCC 13's `-E` left them
-  alone); `tests/fixtures/preprocessing/gcc-target-pragma-matrix.txt`,
+  alone); `tests/fixtures/preprocessing/gcc-target-pragma.matrix`,
   measured from GCC 14 by `scripts/generate_x86_gcc_pragma_matrix.py`
   (checked in CI), pins them for every feature turned on and then every
   feature turned off. The processor macros an `arch=` or `tune=` brings

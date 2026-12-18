@@ -315,7 +315,7 @@ unsigned call_defined(unsigned a, unsigned b) { return defined(a, b); }
         ];
         let expected = fs::read_to_string(
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/preprocessing/gcc-target-pragma-matrix.txt"),
+                .join("tests/fixtures/preprocessing/gcc-target-pragma.matrix"),
         )
         .unwrap();
         let mut source = String::new();

@@ -161,7 +161,7 @@ const V3: u128 = V2 | AVX | AVX2 | FMA | F16C | BMI | BMI2 | LZCNT | MOVBE | XSA
 /// `#pragma GCC target("rdrnd")` and then `("no-rdrnd,no-FEATURE")` over
 /// every feature: the rest leave the earlier options in force, as a
 /// `target` that changes nothing does
-/// (`tests/fixtures/preprocessing/gcc-target-pragma-matrix.txt`).
+/// (`tests/fixtures/preprocessing/gcc-target-pragma.matrix`).
 const REBUILDING: [&str; 11] = [
     "sse3", "ssse3", "sse4.1", "sse4.2", "avx", "avx2", "xsave", "mmx", "sse", "sse2", "fxsr",
 ];
@@ -613,7 +613,7 @@ impl FunctionTarget {
                 // Turning SSE or SSE2 off turns off SSE3 and what needs it,
                 // as GCC 14's `OPTION_MASK_ISA_SSE2_UNSET` does; AES,
                 // PCLMUL, SHA and the general-register features stay
-                // (`tests/fixtures/preprocessing/gcc-target-pragma-matrix.txt`).
+                // (`tests/fixtures/preprocessing/gcc-target-pragma.matrix`).
                 if negated && matches!(name, "sse" | "sse2") {
                     _ = self.features.machine("no-sse3", ALL_FEATURES);
                     self.named &= self.features.turned_on;
