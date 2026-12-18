@@ -1,13 +1,3 @@
-error: cannot find header `it's.h`
- --> pp-invalid-character-in-header-name.c:1:10
-  |
-1 | #include <it's.h>
-  |          ^^^^^^^^ not found in any search directory
-  |
-  = note: searched these directories:
-            <built-in>
-  = help: add the directory containing it with `--isystem <dir>`
-
 error: unterminated character constant
  --> pp-invalid-character-in-header-name.c:1:13
   |
@@ -24,5 +14,15 @@ error: header name in `#include` cannot contain `'`
   |             ^ not allowed in a header name
   |
   = note: C99 §6.4.7p3: the behavior is undefined if `'`, `\`, `//`, or `/*` occurs in a header name, or `"` occurs between `<` and `>`
+
+error: cannot find header `it's.h`
+ --> pp-invalid-character-in-header-name.c:1:10
+  |
+1 | #include <it's.h>
+  |          ^^^^^^^^ not found in any search directory
+  |
+  = note: searched these directories:
+            <built-in>
+  = help: add the directory containing it with `--isystem <dir>`
 
 3 errors generated.

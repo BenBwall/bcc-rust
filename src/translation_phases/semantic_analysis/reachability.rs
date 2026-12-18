@@ -417,6 +417,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         });
     }
 
+    /// Where Clang's warnings about the function whose body is `body` go,
+    /// which it gives as it finishes the function, after what it reported in
+    /// the body and once it has read past the closing brace
+    /// (`AnalysisBasedWarnings::IssueWarnings`).
+    pub(super) fn analysis_end_order(&mut self, body: SourceVectors) -> ReportOrder {
+        let closing = Context::last_source_vector(body);
+        ReportOrder::FunctionEnd {
+            place: self.context.file_location(closing),
+            closing,
+        }
+    }
+
     /// Where a warning about code that runs outside a function goes among
     /// the others ([`CompletionMark`]).
     fn file_initializer_order(&self) -> ReportOrder {
@@ -543,9 +555,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         // Clang reports them as it finishes the function, after what it
         // reported in the body (`AnalysisBasedWarnings::IssueWarnings`).
         let order = if clang {
-            ReportOrder::After(self.context.file_location(Context::last_source_vector(
-                function.syntax.body.source_vectors,
-            )))
+            self.analysis_end_order(function.syntax.body.source_vectors)
         } else {
             self.report_order
         };

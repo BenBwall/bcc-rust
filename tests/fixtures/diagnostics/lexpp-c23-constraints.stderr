@@ -1,3 +1,9 @@
+error: incompatible string literal encoding prefixes
+ --> lexpp-c23-constraints.c:1:16
+  |
+1 | char *a = u"a" U"b";
+  |                ^^^^
+
 error: incompatible pointer types in conversion [-Wincompatible-pointer-types]
  --> lexpp-c23-constraints.c:1:7
   |
@@ -5,12 +11,6 @@ error: incompatible pointer types in conversion [-Wincompatible-pointer-types]
   |       ^ pointer constraint violation
   |
   = note: C99 §6.5.16.1p1, §6.5.15p3, §6.5.9p2, §6.5.8p2, §6.5.2.2p2,p7, §6.8.6.4p3 and §6.7.8p11: pointer constraints require a diagnostic; a warning satisfies §5.1.1.3p1
-
-error: incompatible string literal encoding prefixes
- --> lexpp-c23-constraints.c:1:16
-  |
-1 | char *a = u"a" U"b";
-  |                ^^^^
 
 error: character constant must encode exactly one code unit
  --> lexpp-c23-constraints.c:2:9

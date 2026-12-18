@@ -121,9 +121,11 @@ void f(double x) {
                 "error: '#pragma STDC FENV_ROUND' can only appear at file scope or at the start \
                  of a compound statement @ 15:34"
                     .to_owned(),
+                // One pragma's two diagnostics, in the order it reported
+                // them.
+                format!("{unsupported} @ 17:45"),
                 "error: rounding to nearest with ties away from zero is not supported @ 17:25"
                     .to_owned(),
-                format!("{unsupported} @ 17:45"),
             ]
         );
         // `-Wno-unknown-pragmas` and `-Wno-ignored-pragmas` quiet them, and

@@ -24,19 +24,13 @@ mod values;
 
 use rustc_hash::FxBuildHasher;
 
-use super::{
-    Analyzer,
-    ReportOrder,
-};
+use super::Analyzer;
 use crate::{
     configuration::{
         DiagnosticGroup as G,
         RuleSet,
     },
-    translation_phases::{
-        Context,
-        parsing::syntax::StatementType,
-    },
+    translation_phases::parsing::syntax::StatementType,
     util::{
         bump::{
             ArenaMap,
@@ -136,9 +130,7 @@ impl Analyzer<'_, '_, '_> {
         }
         // Clang reports them as it finishes the function, after what it
         // reported in the body (`AnalysisBasedWarnings::IssueWarnings`).
-        let order = ReportOrder::After(self.context.file_location(Context::last_source_vector(
-            function.syntax.body.source_vectors,
-        )));
+        let order = self.analysis_end_order(function.syntax.body.source_vectors);
         self.with_report_order(order, |analyzer| {
             analyzer.report_uninitialized(&cfg, &uses);
         });
