@@ -466,4 +466,35 @@ mod tests {
         assert_eq!(cl.status.code(), Some(0), "{}", stderr(&cl));
         assert!(directory.0.join("src.obj").exists());
     }
+
+    /// Autoconf's `AC_CHECK_HEADERS([cet.h])` (libsodium) finds the header
+    /// GCC and Clang ship for Control-flow Enforcement in assembly sources;
+    /// it declares nothing in C. MSVC and TCC 0.9.27 ship none.
+    #[test]
+    fn autoconf_finds_cet_h_where_the_compiler_ships_it() {
+        let directory = Directory::new();
+        directory.write(
+            "conftest.c",
+            "#include <cet.h>\nint main(void) { return 0; }\n",
+        );
+        for (mode, target, found) in [
+            ("--gcc-mode", "x86_64-unknown-linux-gnu", true),
+            ("--clang-mode", "x86_64-unknown-linux-gnu", true),
+            ("", "x86_64-unknown-linux-gnu", true),
+            ("--compiler-identity=msvc", "x86_64-pc-windows-msvc", false),
+            ("--compiler-identity=tcc", "x86_64-unknown-linux-gnu", false),
+        ] {
+            let target = format!("--target={target}");
+            let output = directory.bcc(
+                mode,
+                &[&target, "-nostdlibinc", "-fsyntax-only", "conftest.c"],
+            );
+            assert_eq!(
+                output.status.success(),
+                found,
+                "{mode}: {}",
+                stderr(&output)
+            );
+        }
+    }
 }
