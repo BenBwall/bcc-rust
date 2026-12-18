@@ -168,7 +168,8 @@ mod tests {
             "{warnings}"
         );
         assert!(
-            warnings.contains("warning: 'clang::musttail' attribute directive ignored [-Wattributes]"),
+            warnings
+                .contains("warning: 'clang::musttail' attribute directive ignored [-Wattributes]"),
             "{warnings}"
         );
     }

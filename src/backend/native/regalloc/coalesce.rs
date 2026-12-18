@@ -156,7 +156,12 @@ fn find(parent: &mut [VReg], vreg: VReg) -> VReg {
 /// interval tests against a long one in time for the ranges they share,
 /// not for all of the long one's.
 fn overlaps(left: &[ArenaVec<'_, Range>], right: &[ArenaVec<'_, Range>]) -> bool {
-    let start = |runs: &[ArenaVec<'_, Range>]| runs.iter().filter_map(|run| run.first()).map(|range| range.0).min();
+    let start = |runs: &[ArenaVec<'_, Range>]| {
+        runs.iter()
+            .filter_map(|run| run.first())
+            .map(|range| range.0)
+            .min()
+    };
     let (Some(left_start), Some(right_start)) = (start(left), start(right)) else {
         return false;
     };
@@ -185,8 +190,16 @@ fn merge_uses<'a>(
         let (group, rest) = members.split_at(count);
         members = rest;
         let interval = &mut intervals[rep.index()];
-        interval.uses = union_of(&interval.uses, group.iter().map(|(_, uses, _)| &uses[..]), arena);
-        interval.weak = union_of(&interval.weak, group.iter().map(|(_, _, weak)| &weak[..]), arena);
+        interval.uses = union_of(
+            &interval.uses,
+            group.iter().map(|(_, uses, _)| &uses[..]),
+            arena,
+        );
+        interval.weak = union_of(
+            &interval.weak,
+            group.iter().map(|(_, _, weak)| &weak[..]),
+            arena,
+        );
     }
 }
 
@@ -269,7 +282,8 @@ impl<'a> Union<'a> {
         // Merge neighbours, the runs sorted longest first, until each is
         // less than half as long as the one before.
         loop {
-            self.runs.sort_unstable_by_key(|run| std::cmp::Reverse(run.len()));
+            self.runs
+                .sort_unstable_by_key(|run| std::cmp::Reverse(run.len()));
             let Some(index) = (1..self.runs.len())
                 .find(|&index| 2 * self.runs[index].len() >= self.runs[index - 1].len())
             else {
