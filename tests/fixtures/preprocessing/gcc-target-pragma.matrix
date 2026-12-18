@@ -1,0 +1,1019 @@
+,no-sse3: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-ssse3: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-sse4.1: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-sse4.2: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-popcnt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-crc32: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-avx: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-avx2: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-fma: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-f16c: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-bmi: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-bmi2: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-lzcnt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-movbe: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-aes: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-pclmul: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-xsave: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-sahf: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-rdrnd: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-rdseed: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-sha: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-adx: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-fsgsbase: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-xsaveopt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-xsavec: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-xsaves: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-clflushopt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-clwb: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-rdpid: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-mmx: __FXSR__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-fxsr: __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+,no-sse: __FXSR__ __MMX__
+,no-sse2: __FXSR__ __MMX__ __SSE_MATH__ __SSE__
+sse3,no-: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-sse3: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sse3,no-ssse3: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-sse4.1: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-sse4.2: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-popcnt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-crc32: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-avx: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-avx2: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-fma: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-f16c: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-bmi: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-bmi2: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-lzcnt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-movbe: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-aes: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-pclmul: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-xsave: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-sahf: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-rdrnd: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-rdseed: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-sha: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-adx: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-fsgsbase: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-xsaveopt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-xsavec: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-xsaves: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-clflushopt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-clwb: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-rdpid: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-mmx: __FXSR__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-fxsr: __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse3,no-sse: __FXSR__ __MMX__
+sse3,no-sse2: __FXSR__ __MMX__ __SSE_MATH__ __SSE__
+ssse3,no-: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-sse3: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+ssse3,no-ssse3: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+ssse3,no-sse4.1: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-sse4.2: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-popcnt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-crc32: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-avx: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-avx2: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-fma: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-f16c: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-bmi: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-bmi2: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-lzcnt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-movbe: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-aes: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-pclmul: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-xsave: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-sahf: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-rdrnd: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-rdseed: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-sha: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-adx: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-fsgsbase: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-xsaveopt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-xsavec: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-xsaves: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-clflushopt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-clwb: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-rdpid: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-mmx: __FXSR__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-fxsr: __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+ssse3,no-sse: __FXSR__ __MMX__
+ssse3,no-sse2: __FXSR__ __MMX__ __SSE_MATH__ __SSE__
+sse4.1,no-: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-sse3: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sse4.1,no-ssse3: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse4.1,no-sse4.1: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-sse4.2: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-popcnt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-crc32: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-avx: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-avx2: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-fma: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-f16c: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-bmi: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-bmi2: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-lzcnt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-movbe: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-aes: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-pclmul: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-xsave: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-sahf: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-rdrnd: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-rdseed: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-sha: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-adx: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-fsgsbase: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-xsaveopt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-xsavec: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-xsaves: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-clflushopt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-clwb: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-rdpid: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-mmx: __FXSR__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-fxsr: __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.1,no-sse: __FXSR__ __MMX__
+sse4.1,no-sse2: __FXSR__ __MMX__ __SSE_MATH__ __SSE__
+sse4.2,no-: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-sse3: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sse4.2,no-ssse3: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__
+sse4.2,no-sse4.1: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-sse4.2: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-popcnt: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-crc32: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-avx: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-avx2: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-fma: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-f16c: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-bmi: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-bmi2: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-lzcnt: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-movbe: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-aes: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-pclmul: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-xsave: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-sahf: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-rdrnd: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-rdseed: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-sha: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-adx: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-fsgsbase: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-xsaveopt: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-xsavec: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-xsaves: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-clflushopt: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-clwb: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-rdpid: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-mmx: __CRC32__ __FXSR__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-fxsr: __CRC32__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+sse4.2,no-sse: __CRC32__ __FXSR__ __MMX__ __POPCNT__
+sse4.2,no-sse2: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE_MATH__ __SSE__
+popcnt,no-: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-sse3: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-ssse3: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-sse4.1: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-sse4.2: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-popcnt: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-crc32: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-avx: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-avx2: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-fma: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-f16c: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-bmi: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-bmi2: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-lzcnt: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-movbe: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-aes: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-pclmul: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-xsave: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-sahf: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-rdrnd: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-rdseed: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-sha: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-adx: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-fsgsbase: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-xsaveopt: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-xsavec: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-xsaves: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-clflushopt: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-clwb: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-rdpid: __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-mmx: __FXSR__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-fxsr: __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+popcnt,no-sse: __FXSR__ __MMX__ __POPCNT__
+popcnt,no-sse2: __FXSR__ __MMX__ __POPCNT__ __SSE_MATH__ __SSE__
+crc32,no-: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-sse3: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-ssse3: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-sse4.1: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-sse4.2: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-popcnt: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-crc32: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-avx: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-avx2: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-fma: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-f16c: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-bmi: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-bmi2: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-lzcnt: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-movbe: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-aes: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-pclmul: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-xsave: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-sahf: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-rdrnd: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-rdseed: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-sha: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-adx: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-fsgsbase: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-xsaveopt: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-xsavec: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-xsaves: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-clflushopt: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-clwb: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-rdpid: __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-mmx: __CRC32__ __FXSR__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-fxsr: __CRC32__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+crc32,no-sse: __CRC32__ __FXSR__ __MMX__
+crc32,no-sse2: __CRC32__ __FXSR__ __MMX__ __SSE_MATH__ __SSE__
+avx,no-: __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-sse3: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+avx,no-ssse3: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __XSAVE__
+avx,no-sse4.1: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-sse4.2: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-popcnt: __AVX__ __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-crc32: __AVX__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-avx: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-avx2: __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-fma: __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-f16c: __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-bmi: __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-bmi2: __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-lzcnt: __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-movbe: __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-aes: __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-pclmul: __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-xsave: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+avx,no-sahf: __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-rdrnd: __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-rdseed: __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-sha: __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-adx: __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-fsgsbase: __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-xsaveopt: __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-xsavec: __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-xsaves: __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-clflushopt: __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-clwb: __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-rdpid: __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-mmx: __AVX__ __CRC32__ __FXSR__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-fxsr: __AVX__ __CRC32__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx,no-sse: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __XSAVE__
+avx,no-sse2: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE_MATH__ __SSE__ __XSAVE__
+avx2,no-: __AVX2__ __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-sse3: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+avx2,no-ssse3: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __XSAVE__
+avx2,no-sse4.1: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-sse4.2: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-popcnt: __AVX2__ __AVX__ __CRC32__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-crc32: __AVX2__ __AVX__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-avx: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-avx2: __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-fma: __AVX2__ __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-f16c: __AVX2__ __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-bmi: __AVX2__ __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-bmi2: __AVX2__ __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-lzcnt: __AVX2__ __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-movbe: __AVX2__ __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-aes: __AVX2__ __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-pclmul: __AVX2__ __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-xsave: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+avx2,no-sahf: __AVX2__ __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-rdrnd: __AVX2__ __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-rdseed: __AVX2__ __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-sha: __AVX2__ __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-adx: __AVX2__ __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-fsgsbase: __AVX2__ __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-xsaveopt: __AVX2__ __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-xsavec: __AVX2__ __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-xsaves: __AVX2__ __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-clflushopt: __AVX2__ __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-clwb: __AVX2__ __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-rdpid: __AVX2__ __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-mmx: __AVX2__ __AVX__ __CRC32__ __FXSR__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-fxsr: __AVX2__ __AVX__ __CRC32__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+avx2,no-sse: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __XSAVE__
+avx2,no-sse2: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE_MATH__ __SSE__ __XSAVE__
+fma,no-: __AVX__ __CRC32__ __FMA__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-sse3: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+fma,no-ssse3: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __XSAVE__
+fma,no-sse4.1: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-sse4.2: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-popcnt: __AVX__ __CRC32__ __FMA__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-crc32: __AVX__ __FMA__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-avx: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-avx2: __AVX__ __CRC32__ __FMA__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-fma: __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-f16c: __AVX__ __CRC32__ __FMA__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-bmi: __AVX__ __CRC32__ __FMA__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-bmi2: __AVX__ __CRC32__ __FMA__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-lzcnt: __AVX__ __CRC32__ __FMA__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-movbe: __AVX__ __CRC32__ __FMA__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-aes: __AVX__ __CRC32__ __FMA__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-pclmul: __AVX__ __CRC32__ __FMA__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-xsave: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+fma,no-sahf: __AVX__ __CRC32__ __FMA__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-rdrnd: __AVX__ __CRC32__ __FMA__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-rdseed: __AVX__ __CRC32__ __FMA__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-sha: __AVX__ __CRC32__ __FMA__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-adx: __AVX__ __CRC32__ __FMA__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-fsgsbase: __AVX__ __CRC32__ __FMA__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-xsaveopt: __AVX__ __CRC32__ __FMA__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-xsavec: __AVX__ __CRC32__ __FMA__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-xsaves: __AVX__ __CRC32__ __FMA__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-clflushopt: __AVX__ __CRC32__ __FMA__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-clwb: __AVX__ __CRC32__ __FMA__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-rdpid: __AVX__ __CRC32__ __FMA__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-mmx: __AVX__ __CRC32__ __FMA__ __FXSR__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-fxsr: __AVX__ __CRC32__ __FMA__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+fma,no-sse: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __XSAVE__
+fma,no-sse2: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE_MATH__ __SSE__ __XSAVE__
+f16c,no-: __AVX__ __CRC32__ __F16C__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-sse3: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+f16c,no-ssse3: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __XSAVE__
+f16c,no-sse4.1: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-sse4.2: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-popcnt: __AVX__ __CRC32__ __F16C__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-crc32: __AVX__ __F16C__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-avx: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-avx2: __AVX__ __CRC32__ __F16C__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-fma: __AVX__ __CRC32__ __F16C__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-f16c: __AVX__ __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-bmi: __AVX__ __CRC32__ __F16C__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-bmi2: __AVX__ __CRC32__ __F16C__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-lzcnt: __AVX__ __CRC32__ __F16C__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-movbe: __AVX__ __CRC32__ __F16C__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-aes: __AVX__ __CRC32__ __F16C__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-pclmul: __AVX__ __CRC32__ __F16C__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-xsave: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__
+f16c,no-sahf: __AVX__ __CRC32__ __F16C__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-rdrnd: __AVX__ __CRC32__ __F16C__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-rdseed: __AVX__ __CRC32__ __F16C__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-sha: __AVX__ __CRC32__ __F16C__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-adx: __AVX__ __CRC32__ __F16C__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-fsgsbase: __AVX__ __CRC32__ __F16C__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-xsaveopt: __AVX__ __CRC32__ __F16C__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-xsavec: __AVX__ __CRC32__ __F16C__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-xsaves: __AVX__ __CRC32__ __F16C__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-clflushopt: __AVX__ __CRC32__ __F16C__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-clwb: __AVX__ __CRC32__ __F16C__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-rdpid: __AVX__ __CRC32__ __F16C__ __FXSR__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-mmx: __AVX__ __CRC32__ __F16C__ __FXSR__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-fxsr: __AVX__ __CRC32__ __F16C__ __MMX__ __POPCNT__ __SSE2_MATH__ __SSE2__ __SSE3__ __SSE4_1__ __SSE4_2__ __SSE_MATH__ __SSE__ __SSSE3__ __XSAVE__
+f16c,no-sse: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __XSAVE__
+f16c,no-sse2: __CRC32__ __FXSR__ __MMX__ __POPCNT__ __SSE_MATH__ __SSE__ __XSAVE__
+bmi,no-: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-sse3: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-ssse3: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-sse4.1: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-sse4.2: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-popcnt: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-crc32: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-avx: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-avx2: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-fma: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-f16c: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-bmi: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-bmi2: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-lzcnt: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-movbe: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-aes: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-pclmul: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-xsave: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-sahf: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-rdrnd: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-rdseed: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-sha: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-adx: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-fsgsbase: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-xsaveopt: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-xsavec: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-xsaves: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-clflushopt: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-clwb: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-rdpid: __BMI__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-mmx: __BMI__ __FXSR__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-fxsr: __BMI__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi,no-sse: __BMI__ __FXSR__ __MMX__
+bmi,no-sse2: __BMI__ __FXSR__ __MMX__ __SSE_MATH__ __SSE__
+bmi2,no-: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-sse3: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-ssse3: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-sse4.1: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-sse4.2: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-popcnt: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-crc32: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-avx: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-avx2: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-fma: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-f16c: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-bmi: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-bmi2: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-lzcnt: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-movbe: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-aes: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-pclmul: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-xsave: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-sahf: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-rdrnd: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-rdseed: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-sha: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-adx: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-fsgsbase: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-xsaveopt: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-xsavec: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-xsaves: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-clflushopt: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-clwb: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-rdpid: __BMI2__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-mmx: __BMI2__ __FXSR__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-fxsr: __BMI2__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+bmi2,no-sse: __BMI2__ __FXSR__ __MMX__
+bmi2,no-sse2: __BMI2__ __FXSR__ __MMX__ __SSE_MATH__ __SSE__
+lzcnt,no-: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-sse3: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-ssse3: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-sse4.1: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-sse4.2: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-popcnt: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-crc32: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-avx: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-avx2: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-fma: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-f16c: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-bmi: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-bmi2: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-lzcnt: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-movbe: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-aes: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-pclmul: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-xsave: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-sahf: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-rdrnd: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-rdseed: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-sha: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-adx: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-fsgsbase: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-xsaveopt: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-xsavec: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-xsaves: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-clflushopt: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-clwb: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-rdpid: __FXSR__ __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-mmx: __FXSR__ __LZCNT__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-fxsr: __LZCNT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+lzcnt,no-sse: __FXSR__ __LZCNT__ __MMX__
+lzcnt,no-sse2: __FXSR__ __LZCNT__ __MMX__ __SSE_MATH__ __SSE__
+movbe,no-: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-sse3: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-ssse3: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-sse4.1: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-sse4.2: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-popcnt: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-crc32: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-avx: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-avx2: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-fma: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-f16c: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-bmi: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-bmi2: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-lzcnt: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-movbe: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-aes: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-pclmul: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-xsave: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-sahf: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-rdrnd: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-rdseed: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-sha: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-adx: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-fsgsbase: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-xsaveopt: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-xsavec: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-xsaves: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-clflushopt: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-clwb: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-rdpid: __FXSR__ __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-mmx: __FXSR__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-fxsr: __MMX__ __MOVBE__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+movbe,no-sse: __FXSR__ __MMX__ __MOVBE__
+movbe,no-sse2: __FXSR__ __MMX__ __MOVBE__ __SSE_MATH__ __SSE__
+aes,no-: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-sse3: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-ssse3: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-sse4.1: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-sse4.2: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-popcnt: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-crc32: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-avx: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-avx2: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-fma: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-f16c: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-bmi: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-bmi2: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-lzcnt: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-movbe: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-aes: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-pclmul: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-xsave: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-sahf: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-rdrnd: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-rdseed: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-sha: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-adx: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-fsgsbase: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-xsaveopt: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-xsavec: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-xsaves: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-clflushopt: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-clwb: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-rdpid: __AES__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-mmx: __AES__ __FXSR__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-fxsr: __AES__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+aes,no-sse: __AES__ __FXSR__ __MMX__
+aes,no-sse2: __AES__ __FXSR__ __MMX__ __SSE_MATH__ __SSE__
+pclmul,no-: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-sse3: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-ssse3: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-sse4.1: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-sse4.2: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-popcnt: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-crc32: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-avx: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-avx2: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-fma: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-f16c: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-bmi: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-bmi2: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-lzcnt: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-movbe: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-aes: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-pclmul: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-xsave: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-sahf: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-rdrnd: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-rdseed: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-sha: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-adx: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-fsgsbase: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-xsaveopt: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-xsavec: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-xsaves: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-clflushopt: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-clwb: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-rdpid: __FXSR__ __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-mmx: __FXSR__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-fxsr: __MMX__ __PCLMUL__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+pclmul,no-sse: __FXSR__ __MMX__ __PCLMUL__
+pclmul,no-sse2: __FXSR__ __MMX__ __PCLMUL__ __SSE_MATH__ __SSE__
+xsave,no-: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-sse3: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-ssse3: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-sse4.1: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-sse4.2: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-popcnt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-crc32: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-avx: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-avx2: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-fma: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-f16c: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-bmi: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-bmi2: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-lzcnt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-movbe: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-aes: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-pclmul: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-xsave: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+xsave,no-sahf: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-rdrnd: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-rdseed: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-sha: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-adx: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-fsgsbase: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-xsaveopt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-xsavec: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-xsaves: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-clflushopt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-clwb: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-rdpid: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-mmx: __FXSR__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-fxsr: __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsave,no-sse: __FXSR__ __MMX__ __XSAVE__
+xsave,no-sse2: __FXSR__ __MMX__ __SSE_MATH__ __SSE__ __XSAVE__
+sahf,no-: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-sse3: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-ssse3: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-sse4.1: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-sse4.2: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-popcnt: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-crc32: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-avx: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-avx2: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-fma: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-f16c: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-bmi: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-bmi2: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-lzcnt: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-movbe: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-aes: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-pclmul: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-xsave: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-sahf: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-rdrnd: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-rdseed: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-sha: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-adx: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-fsgsbase: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-xsaveopt: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-xsavec: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-xsaves: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-clflushopt: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-clwb: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-rdpid: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-mmx: __FXSR__ __LAHF_SAHF__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-fxsr: __LAHF_SAHF__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sahf,no-sse: __FXSR__ __LAHF_SAHF__ __MMX__
+sahf,no-sse2: __FXSR__ __LAHF_SAHF__ __MMX__ __SSE_MATH__ __SSE__
+rdrnd,no-: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-sse3: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-ssse3: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-sse4.1: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-sse4.2: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-popcnt: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-crc32: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-avx: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-avx2: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-fma: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-f16c: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-bmi: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-bmi2: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-lzcnt: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-movbe: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-aes: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-pclmul: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-xsave: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-sahf: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-rdrnd: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-rdseed: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-sha: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-adx: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-fsgsbase: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-xsaveopt: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-xsavec: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-xsaves: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-clflushopt: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-clwb: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-rdpid: __FXSR__ __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-mmx: __FXSR__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-fxsr: __MMX__ __RDRND__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdrnd,no-sse: __FXSR__ __MMX__ __RDRND__
+rdrnd,no-sse2: __FXSR__ __MMX__ __RDRND__ __SSE_MATH__ __SSE__
+rdseed,no-: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-sse3: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-ssse3: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-sse4.1: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-sse4.2: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-popcnt: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-crc32: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-avx: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-avx2: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-fma: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-f16c: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-bmi: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-bmi2: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-lzcnt: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-movbe: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-aes: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-pclmul: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-xsave: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-sahf: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-rdrnd: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-rdseed: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-sha: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-adx: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-fsgsbase: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-xsaveopt: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-xsavec: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-xsaves: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-clflushopt: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-clwb: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-rdpid: __FXSR__ __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-mmx: __FXSR__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-fxsr: __MMX__ __RDSEED__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdseed,no-sse: __FXSR__ __MMX__ __RDSEED__
+rdseed,no-sse2: __FXSR__ __MMX__ __RDSEED__ __SSE_MATH__ __SSE__
+sha,no-: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-sse3: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-ssse3: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-sse4.1: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-sse4.2: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-popcnt: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-crc32: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-avx: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-avx2: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-fma: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-f16c: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-bmi: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-bmi2: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-lzcnt: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-movbe: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-aes: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-pclmul: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-xsave: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-sahf: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-rdrnd: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-rdseed: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-sha: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-adx: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-fsgsbase: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-xsaveopt: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-xsavec: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-xsaves: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-clflushopt: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-clwb: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-rdpid: __FXSR__ __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-mmx: __FXSR__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-fxsr: __MMX__ __SHA__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+sha,no-sse: __FXSR__ __MMX__ __SHA__
+sha,no-sse2: __FXSR__ __MMX__ __SHA__ __SSE_MATH__ __SSE__
+adx,no-: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-sse3: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-ssse3: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-sse4.1: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-sse4.2: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-popcnt: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-crc32: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-avx: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-avx2: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-fma: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-f16c: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-bmi: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-bmi2: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-lzcnt: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-movbe: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-aes: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-pclmul: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-xsave: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-sahf: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-rdrnd: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-rdseed: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-sha: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-adx: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-fsgsbase: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-xsaveopt: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-xsavec: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-xsaves: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-clflushopt: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-clwb: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-rdpid: __ADX__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-mmx: __ADX__ __FXSR__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-fxsr: __ADX__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+adx,no-sse: __ADX__ __FXSR__ __MMX__
+adx,no-sse2: __ADX__ __FXSR__ __MMX__ __SSE_MATH__ __SSE__
+fsgsbase,no-: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-sse3: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-ssse3: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-sse4.1: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-sse4.2: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-popcnt: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-crc32: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-avx: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-avx2: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-fma: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-f16c: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-bmi: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-bmi2: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-lzcnt: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-movbe: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-aes: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-pclmul: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-xsave: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-sahf: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-rdrnd: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-rdseed: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-sha: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-adx: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-fsgsbase: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-xsaveopt: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-xsavec: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-xsaves: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-clflushopt: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-clwb: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-rdpid: __FSGSBASE__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-mmx: __FSGSBASE__ __FXSR__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-fxsr: __FSGSBASE__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+fsgsbase,no-sse: __FSGSBASE__ __FXSR__ __MMX__
+fsgsbase,no-sse2: __FSGSBASE__ __FXSR__ __MMX__ __SSE_MATH__ __SSE__
+xsaveopt,no-: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-sse3: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-ssse3: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-sse4.1: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-sse4.2: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-popcnt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-crc32: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-avx: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-avx2: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-fma: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-f16c: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-bmi: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-bmi2: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-lzcnt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-movbe: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-aes: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-pclmul: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-xsave: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+xsaveopt,no-sahf: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-rdrnd: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-rdseed: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-sha: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-adx: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-fsgsbase: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-xsaveopt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsaveopt,no-xsavec: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-xsaves: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-clflushopt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-clwb: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-rdpid: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-mmx: __FXSR__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-fxsr: __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-sse: __FXSR__ __MMX__ __XSAVEOPT__ __XSAVE__
+xsaveopt,no-sse2: __FXSR__ __MMX__ __SSE_MATH__ __SSE__ __XSAVEOPT__ __XSAVE__
+xsavec,no-: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-sse3: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-ssse3: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-sse4.1: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-sse4.2: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-popcnt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-crc32: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-avx: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-avx2: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-fma: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-f16c: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-bmi: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-bmi2: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-lzcnt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-movbe: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-aes: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-pclmul: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-xsave: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+xsavec,no-sahf: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-rdrnd: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-rdseed: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-sha: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-adx: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-fsgsbase: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-xsaveopt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-xsavec: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsavec,no-xsaves: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-clflushopt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-clwb: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-rdpid: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-mmx: __FXSR__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-fxsr: __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsavec,no-sse: __FXSR__ __MMX__ __XSAVEC__ __XSAVE__
+xsavec,no-sse2: __FXSR__ __MMX__ __SSE_MATH__ __SSE__ __XSAVEC__ __XSAVE__
+xsaves,no-: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-sse3: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-ssse3: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-sse4.1: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-sse4.2: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-popcnt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-crc32: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-avx: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-avx2: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-fma: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-f16c: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-bmi: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-bmi2: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-lzcnt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-movbe: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-aes: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-pclmul: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-xsave: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+xsaves,no-sahf: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-rdrnd: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-rdseed: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-sha: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-adx: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-fsgsbase: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-xsaveopt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-xsavec: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-xsaves: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVE__
+xsaves,no-clflushopt: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-clwb: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-rdpid: __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-mmx: __FXSR__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-fxsr: __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+xsaves,no-sse: __FXSR__ __MMX__ __XSAVES__ __XSAVE__
+xsaves,no-sse2: __FXSR__ __MMX__ __SSE_MATH__ __SSE__ __XSAVES__ __XSAVE__
+clflushopt,no-: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-sse3: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-ssse3: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-sse4.1: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-sse4.2: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-popcnt: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-crc32: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-avx: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-avx2: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-fma: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-f16c: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-bmi: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-bmi2: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-lzcnt: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-movbe: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-aes: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-pclmul: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-xsave: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-sahf: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-rdrnd: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-rdseed: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-sha: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-adx: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-fsgsbase: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-xsaveopt: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-xsavec: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-xsaves: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-clflushopt: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-clwb: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-rdpid: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-mmx: __CLFLUSHOPT__ __FXSR__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-fxsr: __CLFLUSHOPT__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clflushopt,no-sse: __CLFLUSHOPT__ __FXSR__ __MMX__
+clflushopt,no-sse2: __CLFLUSHOPT__ __FXSR__ __MMX__ __SSE_MATH__ __SSE__
+clwb,no-: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-sse3: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-ssse3: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-sse4.1: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-sse4.2: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-popcnt: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-crc32: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-avx: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-avx2: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-fma: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-f16c: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-bmi: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-bmi2: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-lzcnt: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-movbe: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-aes: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-pclmul: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-xsave: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-sahf: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-rdrnd: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-rdseed: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-sha: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-adx: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-fsgsbase: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-xsaveopt: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-xsavec: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-xsaves: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-clflushopt: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-clwb: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-rdpid: __CLWB__ __FXSR__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-mmx: __CLWB__ __FXSR__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-fxsr: __CLWB__ __MMX__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+clwb,no-sse: __CLWB__ __FXSR__ __MMX__
+clwb,no-sse2: __CLWB__ __FXSR__ __MMX__ __SSE_MATH__ __SSE__
+rdpid,no-: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-sse3: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-ssse3: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-sse4.1: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-sse4.2: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-popcnt: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-crc32: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-avx: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-avx2: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-fma: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-f16c: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-bmi: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-bmi2: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-lzcnt: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-movbe: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-aes: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-pclmul: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-xsave: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-sahf: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-rdrnd: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-rdseed: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-sha: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-adx: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-fsgsbase: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-xsaveopt: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-xsavec: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-xsaves: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-clflushopt: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-clwb: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-rdpid: __FXSR__ __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-mmx: __FXSR__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-fxsr: __MMX__ __RDPID__ __SSE2_MATH__ __SSE2__ __SSE_MATH__ __SSE__
+rdpid,no-sse: __FXSR__ __MMX__ __RDPID__
+rdpid,no-sse2: __FXSR__ __MMX__ __RDPID__ __SSE_MATH__ __SSE__

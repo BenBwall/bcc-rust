@@ -741,7 +741,7 @@ still follows the configured extension policy.
 | `stdbit.h` | C23's `<stdbit.h>` (§7.18): `__STDC_VERSION_STDBIT_H__` (`202311L`), `__STDC_ENDIAN_LITTLE__` (1234), `__STDC_ENDIAN_BIG__` (4321), `__STDC_ENDIAN_NATIVE__` (little), the 70 `stdc_*_u{c,s,i,l,ll}` functions and the 14 type-generic macros. Wherever the C library has the header (glibc 2.39 and later, whose macros use the `__builtin_stdc_*` builtins when the compiler has them) it defers to it, freestanding too, as GCC and Clang find it there. Otherwise it declares the functions with external linkage and defines each as a macro over its builtin, converting the argument as the prototype does; the same text is the `<stdbit.h>` of bcc's WASI C library, which defines the functions (`backend/wasm/runtime/stdbit.c`). Elsewhere a call that suppresses a macro needs a C library that defines them. Neither GCC nor Clang ships the header, so for the Clang and clang-cl identities the resource directory has none (`headers::provides`): without a C library's (`-nostdlibinc`), `#include <stdbit.h>` finds no header, as in Clang. |
 | `stdckdint.h` | C23's `<stdckdint.h>` (§7.20): `__STDC_VERSION_STDCKDINT_H__` (`202311L`) and `ckd_add`, `ckd_sub` and `ckd_mul`, each `__builtin_{add,sub,mul}_overflow((A), (B), (R))` as in Clang's header; GCC 14's casts the builtin's `bool` result to `_Bool`, which changes neither value nor type. Available in every language mode, as both compilers ship it, and deferring to a hosted C library's header as Clang's does. The MSVC and TCC identities find none (`headers::provides`): TCC 0.9.27 ships none, and MSVC's is unverified, so it stays as it was. Under Clang's rules, a call these macros write refuses an operand or result of plain `char`, `bool`, bit-precise or enumerated type (§7.20.1p3), as Clang does by the macro's name. GCC's rules check it as any call of the builtin (`builtins/overflow.rs`). Pinned by `tests/integration/stdckdint.rs` and the `sema-stdckdint-{clang,gcc}` goldens. |
 | `stdnoreturn.h` | Like Clang: `noreturn` and `__noreturn_is_defined` in every mode, retained in C23 despite deprecation. |
-| `mm_malloc.h` | Not ISO C; GCC and Clang ship it, and MinGW-w64's `<malloc.h>` includes it. Like Clang's, it includes `<stdlib.h>` and defines `static __inline__` `_mm_malloc` and `_mm_free`: through `__mingw_aligned_malloc` for MinGW-w64, `_aligned_malloc` for the MSVC runtime (from its `<malloc.h>`, unless that defines `_mm_malloc` as a macro), and `posix_memalign`, which it declares, elsewhere. An alignment of 1 uses `malloc`, and a smaller power of two is raised to a pointer's alignment. The x86 intrinsic headers (`x86intrin.h`, `x86gprintrin.h`, `emmintrin.h`, `immintrin.h`, `cpuid.h` and their family) are provided; MMX through AVX2, FMA, F16C, SHA, AES, PCLMUL, BMI, RDRAND, RDSEED and the other general-register families compile and run (see [x86 intrinsic headers](#x86-intrinsic-headers-2026-10-30) and [x86 intrinsic families](#x86-intrinsic-families-2026-12-17)). |
+| `mm_malloc.h` | Not ISO C; GCC and Clang ship it, and MinGW-w64's `<malloc.h>` includes it. Like Clang's, it includes `<stdlib.h>` and defines `static __inline__` `_mm_malloc` and `_mm_free`: through `__mingw_aligned_malloc` for MinGW-w64, `_aligned_malloc` for the MSVC runtime (from its `<malloc.h>`, unless that defines `_mm_malloc` as a macro), and `posix_memalign`, which it declares (and the interpreter provides), elsewhere. An alignment of 1 uses `malloc`, and a smaller power of two is raised to a pointer's alignment. The x86 intrinsic headers (`x86intrin.h`, `x86gprintrin.h`, `emmintrin.h`, `immintrin.h`, `cpuid.h` and their family) are provided; MMX through AVX2, FMA, F16C, SHA, AES, PCLMUL, BMI, RDRAND, RDSEED and the other general-register families compile and run (see [x86 intrinsic headers](#x86-intrinsic-headers-2026-10-30) and [x86 intrinsic families](#x86-intrinsic-families-2026-12-17)). |
 
 Reserved `__builtin_va_arg`, `__builtin_va_start`, `__builtin_va_end`,
 `__builtin_va_copy`, `__builtin_va_list` and `__builtin_offsetof` support the
@@ -2580,7 +2580,6 @@ backend work before they can be enabled.
 | `__FPCLASS_POSZERO` | The masks of __builtin_isfpclass follow the compiler identity; defined beside the identity macros. |
 | `__FPCLASS_QNAN` | The masks of __builtin_isfpclass follow the compiler identity; defined beside the identity macros. |
 | `__FPCLASS_SNAN` | The masks of __builtin_isfpclass follow the compiler identity; defined beside the identity macros. |
-| `__FXSR__` | Vector/CPU intrinsics, inline assembly and address-space semantics are not implemented. |
 | `__GCC_CONSTRUCTIVE_SIZE` | Vector/CPU intrinsics, inline assembly and address-space semantics are not implemented. |
 | `__GCC_DESTRUCTIVE_SIZE` | Vector/CPU intrinsics, inline assembly and address-space semantics are not implemented. |
 | `__GCC_HAVE_DWARF2_CFI_ASM` | Follows the unwind tables and -g on ELF targets; defined beside the identity macros. |
@@ -2681,7 +2680,7 @@ frozen listing too.
 | `__DBL_IS_IEC_60559__`, `__FLT_IS_IEC_60559__`, `__LDBL_IS_IEC_60559__`, `__VERSION__` | Part of the GCC identity claim, written beside the identity macros. |
 | `__DEC128_*`, `__DEC32_*`, `__DEC64_*`, `__DECIMAL_BID_FORMAT__`, `__DEC_EVAL_METHOD__` | Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs). |
 | `__FLT_EVAL_METHOD__`, `__GCC_IEC_559`, `__GCC_IEC_559_COMPLEX`, `__LONG_LONG_WIDTH__`, `__NO_INLINE__`, `__SCHAR_WIDTH__`, `__STDC_UTF_16__`, `__STDC_UTF_32__` | Follows the options and language mode; written by the GCC identity's macros. |
-| `__FXSR__`, `__GCC_CONSTRUCTIVE_SIZE`, `__GCC_DESTRUCTIVE_SIZE`, `__SEG_FS`, `__SEG_GS` | Vector/CPU intrinsics, inline assembly and address-space semantics are not implemented. |
+| `__GCC_CONSTRUCTIVE_SIZE`, `__GCC_DESTRUCTIVE_SIZE`, `__SEG_FS`, `__SEG_GS` | Vector/CPU intrinsics, inline assembly and address-space semantics are not implemented. |
 | `__GCC_HAVE_DWARF2_CFI_ASM` | Follows the unwind tables and -g on ELF targets; defined beside the identity macros. |
 | `__GNUC_EXECUTION_CHARSET_NAME`, `__GNUC_MINOR__`, `__GNUC_PATCHLEVEL__`, `__GNUC_STDC_INLINE__`, `__GNUC_WIDE_EXECUTION_CHARSET_NAME`, `__GNUC__`, `__STDC_HOSTED__` | Compiler identity/version or hosted-mode contract owned separately. |
 | `__GXX_ABI_VERSION` | C++ ABI and type-info semantics are not implemented. |
@@ -3584,10 +3583,78 @@ caller without it hears each identity's words, as for AVX.
 `-maes` did, under bcc's own command line and both personalities, and
 define their macros (`__RDRND__`, `__SHA__`, ...); `-march=native` finds
 RDRAND, RDSEED, SHA, ADX, XSAVEOPT, XSAVEC and XSAVES where the processor
-has them (not FSGSBASE, CLFLUSHOPT, CLWB or RDPID, which Clang finds too).
-`#pragma GCC target` and Clang's `#pragma clang attribute` with `target`
-are not implemented: a function under either keeps the command line's
-features.
+has them, and FSGSBASE, CLFLUSHOPT, CLWB and RDPID from CPUID leaf 7, as
+Clang does. `#pragma GCC target` and Clang's `#pragma clang attribute` with
+`target` give the functions of their regions the features
+([target pragmas](#target-pragmas-2026-12-18)).
+
+### Target pragmas (2026-12-18)
+
+The pragmas that give a region's functions a `target` attribute
+(`translation_phases/pragma_target.rs`), measured against GCC 14.2 and
+Clang 23:
+
+- Under the GCC identity, `#pragma GCC target("...")` (or `target "..."`;
+  several strings, adjacent strings joined, escape sequences decoded)
+  appends its text to the list in force, `push_options` saves the list,
+  `pop_options` restores it and `reset_options` returns to the command
+  line's features. Each function declared while a list is in force reads
+  it as a `target` attribute before its own, as GCC's `decl_attributes`
+  does, one pragma at a time: GCC settles the options after each pragma
+  and each attribute, so a feature one brought by default (POPCNT and
+  CRC32 with SSE4.2) stays on after a later `no-sse4.2`. A pragma or a
+  redeclaration's `target` whose options come out as the command line's
+  changes nothing: `target("rdrnd")` and then `target("no-rdrnd")` leaves
+  RDRAND on, and a redeclaration in a `no-rdrnd` region keeps the earlier
+  declaration's options, before or after the definition; GCC 14 rebuilds
+  them nonetheless where the text turns off SSE3, SSSE3, SSE4.1, SSE4.2,
+  AVX, AVX2, XSAVE or a baseline feature, as measured. Any other
+  redeclaration's `target` replaces the options, after the definition
+  too, as GCC compiles the body last.
+  The feature macros (`__AVX2__`, `__RDRND__`, ...) of the features bcc's
+  command line implements, and the baseline's (`__MMX__`, `__FXSR__`,
+  `__SSE__`, `__SSE2__` and the `__SSE_MATH__` pair), follow the list from
+  the pragma on, in `-E` too, as GCC 14's do (GCC 13's `-E` left them
+  alone); `tests/fixtures/preprocessing/gcc-target-pragma.matrix`,
+  measured from GCC 14 by `scripts/generate_x86_gcc_pragma_matrix.py`
+  (checked in CI), pins them for every feature turned on and then every
+  feature turned off. The processor macros an `arch=` or `tune=` brings
+  (`__haswell__`, `__tune_znver3__`) are not changed, and GCC's warning
+  where a pragma replaces a program's own definition of a feature macro is
+  not given. GCC's warnings (`'#pragma GCC option' is not a string`, a
+  missing `)`, junk after the option pragmas, `pop_options` without
+  `push_options`, all `-Wpragmas`) and errors (a badly formed line, a text
+  GCC refuses as it refuses the attribute's, and a pragma inside a
+  function) are reported in its words; the pragma is then ignored.
+  `#pragma GCC optimize` is read and ignored, as the `optimize` attribute
+  is.
+- Under Clang's rules, `#pragma clang attribute push(attributes, apply_to =
+  subjects)`, a bare `push` followed by `#pragma clang attribute
+  (attributes, apply_to = subjects)`, `pop`, and their `namespace.` forms
+  (a `pop` closes its namespace's latest group, leaving later groups of
+  other namespaces), with the operands macro-replaced as Clang replaces
+  them: a `target` (or `__target__`) whose subjects are `function`, alone
+  or in `any(...)`, applies to each function declared in the region, after
+  the declaration's own, the outermost region's first, as
+  `Sema::AddPragmaAttributes` adds them; `function(is_member)` matches
+  nothing in C. A declaration after the function's definition gets nothing,
+  with Clang's warning that the attribute declaration must precede the
+  definition, so a body keeps the features it was defined with. A
+  redeclaration with another region's text is multiversioning, as in Clang,
+  which bcc refuses. The macros do not change. Clang's errors for the
+  operand are Clang's words: an unknown subject rule, extra tokens, a
+  missing `apply_to`, a `target` on another subject than functions, a `pop`
+  without a `push` and a `push` open at the end of the unit. Every other
+  attribute in such a region, and a region opened inside a function, whose
+  block-scope declarations Clang would give it, bcc refuses by name rather
+  than leave out; Clang's `-Wpragma-clang-attribute` warning for an
+  attribute no declaration used is not given. Clang ignores GCC's pragmas
+  with `-Wunknown-pragmas`, and GCC Clang's, under each identity.
+- A function in a region is checked like one with the attribute: calls of
+  an `always_inline` function defined in a region from outside it, and
+  builtins called after the region, are refused in each compiler's words.
+  The regions are read root by root: a GCC pragma within an external
+  declaration is placed after it.
 
 AVX-512, AMX, AVX10 and the other extensions remain undeclared (out of
 scope; the audit records their use).
@@ -3952,8 +4019,8 @@ Clang 23 (`scripts/measure_x86_target_attribute.py` writes
   while it passes a vector of 32 bytes or more by value; an external one keeps the
   refusal of `docs/design/driver-modes.md`.
 - `target("default")` and `target_clones` keep being ignored with a warning: bcc has
-  no multiversioning. `#pragma GCC target` is ignored silently and `#pragma clang
-  attribute` with `-Wunknown-pragmas`; neither is implemented.
+  no multiversioning. `#pragma GCC target` and `#pragma clang attribute` give the
+  functions of their regions a `target` ([target pragmas](#target-pragmas-2026-12-18)).
 
 A `naked` function has no prologue or epilogue, and falls off its end into a
 trap, as GCC's does. GCC documents only basic `asm` in one; a C body also compiles,
@@ -4031,6 +4098,18 @@ was run):
   libgcc's or compiler-rt's `__cpu_model` and `__cpu_features2` on x86-64, with
   each compiler's names, bits and words for an unknown name
   (`target/cpu_model.rs`; `docs/design/driver-modes.md`). WebAssembly refuses them.
+  The interpreter fills those objects, and answers CPUID (`<cpuid.h>`'s macros,
+  MSVC's `__cpuid` and `__cpuidex`, and a program's own `asm("cpuid")` with its
+  operands in EAX to EDX) and `xgetbv` of XCR0, from one modeled processor
+  (`backend/interpreter/processor.rs`): baseline x86-64 through x86-64-v3 with
+  AES, PCLMULQDQ, SHA and ADX and CLFLUSH (which it runs as nothing, having
+  no cache), without RDRAND, RDSEED or AVX-512, and without FXSR and XSAVE,
+  whose `fxsave` and `xsave` would write a register state the interpreter
+  does not keep (OSXSAVE stays, so that `xgetbv` reports the AVX state): no
+  real processor answers so, but every feature it reports runs there. Its
+  vendor is `BccInterpret`, which `__builtin_cpu_is` names as no processor.
+  `-march=native` reads the processor running bcc, for a cross target of
+  the same architecture too, as Clang does.
 - `__rdtsc` is Clang's x86 builtin in every x86 target and mode
   (`unsigned long long __rdtsc(void)`, `llvm.x86.rdtsc`); the interpreter
   gives an increasing counter and the native back end refuses it.

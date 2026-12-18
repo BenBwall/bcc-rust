@@ -69,6 +69,7 @@ mod intrinsics;
 mod machine;
 mod main;
 mod nonlocal;
+mod processor;
 pub(crate) mod signals;
 mod startup;
 mod unwind;

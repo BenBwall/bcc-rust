@@ -74,6 +74,7 @@ pub(super) use floating::{
     nan_payload,
     nan_payload_wide,
 };
+pub(crate) use x86_builtins::gcc_floating_immediate;
 
 use super::expressions;
 use crate::{

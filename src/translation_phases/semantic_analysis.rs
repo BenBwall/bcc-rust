@@ -140,6 +140,7 @@ pub(crate) use attributes::{
     clang_attribute_version,
     gcc_attribute_version,
 };
+pub(crate) use builtins::gcc_floating_immediate;
 use collection::Collection;
 pub(crate) use constants::Floating;
 pub(crate) use decimal::{
@@ -300,11 +301,15 @@ pub(crate) fn analyze<'tu>(
     analyzer.record_weak_names(unit.external_declarations(), unit.root_ends());
     analyzer.check_fenv_placement(unit.root_ends());
     analyzer.error_stop = analyzer.error_stop_from_here();
+    let mut target_regions = attributes::TargetReplay::new_in(&scratch);
     for (index, &root) in unit.external_declarations().iter().enumerate() {
         if analyzer.past_error_limit() {
             break;
         }
         analyzer.assert_balanced();
+        let start = unit.root_starts().get(index).copied().unwrap_or(usize::MAX);
+        analyzer.pragma_target = analyzer.replay_target_pragmas(&mut target_regions, start);
+        target_regions.enter(root, start, unit.root_ends().get(index).copied());
         analyzer.functions.emission.root_end =
             unit.root_ends().get(index).copied().unwrap_or(usize::MAX);
         analyzer.fenv_access = analyzer.file_fenv_access(analyzer.functions.emission.root_end);
@@ -325,6 +330,7 @@ pub(crate) fn analyze<'tu>(
         }
     }
     analyzer.assert_balanced();
+    analyzer.finish_target_pragmas(&mut target_regions);
     analyzer.set_static_rounding(None);
     analyzer.finish_translation_unit();
     analyzer.check_late_register_clobbers();
@@ -2502,6 +2508,9 @@ struct Analyzer<'a, 'tu, 's> {
     /// Whether `#pragma STDC FENV_ACCESS ON` is in effect where analysis
     /// stands, or `-frounding-math` was given ([`Self::dynamic_floating`]).
     fenv_access:              bool,
+    /// The `target` text the target pragmas in force where the current
+    /// root begins give its functions (`attributes/function_target.rs`).
+    pragma_target:            Option<crate::translation_phases::pragma_target::TargetText<'tu>>,
     /// Whether the unit names `__builtin_object_size` or
     /// `__builtin_dynamic_object_size` anywhere, without which no query
     /// reads the subobject a pointer was formed for

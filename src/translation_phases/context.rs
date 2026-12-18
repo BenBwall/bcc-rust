@@ -275,6 +275,9 @@ pub(crate) struct Context<'tu> {
     /// GCC identity only.
     pub(crate) storage_order_pragmas:
         ArenaVec<'tu, super::pragma_storage_order::StorageOrderPragma>,
+    /// The pragmas that give functions a `target` attribute, in order: GCC's
+    /// under the GCC identity, Clang's under Clang's rules.
+    pub(crate) target_pragmas: ArenaVec<'tu, super::pragma_target::TargetPragma<'tu>>,
     /// The bit-field layouts TCC's `#pragma comment(option, "...")` sets,
     /// in order, under the TCC identity only.
     pub(crate) layout_pragmas: ArenaVec<'tu, super::pragma_comment::LayoutPragma>,

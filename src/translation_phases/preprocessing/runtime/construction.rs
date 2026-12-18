@@ -168,6 +168,10 @@ impl<'tu, 'pp> Preprocessor<'tu, 'pp> {
                     literal_scratch: LiteralScratch::new(pp),
                     trace: None,
                     header_names: None,
+                    target_regions: crate::translation_phases::pragma_target::TargetRegions::new_in(
+                        pp,
+                    ),
+                    feature_macro_value: None,
                 },
                 tokenizer,
                 last_was_newline: true,

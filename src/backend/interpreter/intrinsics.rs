@@ -5,13 +5,10 @@
 //! approximations each processor computes its own way, so they stop the run
 //! as unsupported rather than give one processor's values.
 //!
-//! The modeled processor: x86-64 with the SSE to SSE4.2, AVX, AVX2, AES,
-//! PCLMULQDQ, F16C and FMA instructions this file computes, whose XCR0
-//! enables the x87, SSE and AVX state (`xgetbv` of XCR0; another register
-//! stops the run), and without RDRAND or RDSEED, which stop the run by name:
-//! a number no host can reproduce is no deterministic result. CPUID is
-//! inline assembly there, and `__builtin_cpu_supports` reads libgcc's
-//! `__cpu_model`, which the interpreter does not define; both stop by name. The
+//! The modeled processor (`processor.rs`) has the instructions this file
+//! computes; `xgetbv` reads its XCR0 (another register stops the run), and
+//! RDRAND and RDSEED, which it lacks, stop the run by name: a number no host
+//! can reproduce is no deterministic result. The
 //! conversions round as MXCSR's default mode does, to nearest even, and no
 //! instruction records the exception flags: the interpreter models neither
 //! another mode nor the flags.
@@ -34,15 +31,6 @@ use crate::ir::{
 
 /// A vector operand's bytes, up to 32.
 type Bytes = [u8; 32];
-
-/// XCR0 of the processor the interpreter models, as `xgetbv` with index 0
-/// reads it: the operating system manages the x87, SSE and AVX state (bits
-/// 0, 1 and 2), the registers whose instructions the interpreter computes.
-/// That is what a program checks before it takes an AVX path; another
-/// register, which a processor may lack, stops the run as unsupported.
-/// Intel SDM Vol. 1, §13.3, "Enabling the XSAVE Feature Set and
-/// XSAVE-Enabled Features".
-const MODELED_XCR0: u128 = 0b111;
 
 impl Machine<'_, '_, '_> {
     /// Executes `intrinsic` with immediate `immediate` on `args`, and
@@ -80,7 +68,7 @@ impl Machine<'_, '_, '_> {
         if intrinsic == Intrinsic::Xgetbv {
             return match self.value(operands[0]) {
                 | RuntimeValue::Int(bits) if low_i32(bits) == 0 =>
-                    Ok(Some(RuntimeValue::Int(MODELED_XCR0))),
+                    Ok(Some(RuntimeValue::Int(super::processor::XCR0))),
                 | RuntimeValue::Int(_) =>
                     Err(Fault::Unsupported(Unsupported::Intrinsic(intrinsic))),
                 | _ => Ok(Some(RuntimeValue::Poison)),

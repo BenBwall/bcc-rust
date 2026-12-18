@@ -138,6 +138,7 @@ impl TranslationError<'_> {
                 | P::PragmaMessage { error: false, .. } => Some(G::PragmaMessages),
                 | P::StorageOrderPragmaOperand { .. } => Some(G::Pragmas),
                 | P::PragmaDiagnostic(problem) => problem.group(),
+                | P::TargetPragma(problem) => problem.group(),
                 | P::ExtraTokensAfterPragmaOnce(..)
                 | P::ExtraTokensAfterPragmaOperator
                 | P::ExtraTokensAfterIncludeDirective

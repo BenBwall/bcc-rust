@@ -156,6 +156,27 @@ const LENDABLE: u128 = SSE3 | SSSE3 | SSE4_1 | SSE4_2 | POPCNT | CRC32;
 const V2: u128 = SSE4_2 | SSE4_1 | SSSE3 | SSE3 | POPCNT | SAHF;
 const V3: u128 = V2 | AVX | AVX2 | FMA | F16C | BMI | BMI2 | LZCNT | MOVBE | XSAVE;
 
+/// The features whose `no-` form makes GCC 14 build a `target`'s options
+/// anew even where they come out as the command line's, measured with
+/// `#pragma GCC target("rdrnd")` and then `("no-rdrnd,no-FEATURE")` over
+/// every feature: the rest leave the earlier options in force, as a
+/// `target` that changes nothing does
+/// (`tests/fixtures/preprocessing/gcc-target-pragma.matrix`).
+const REBUILDING: [&str; 11] = [
+    "sse3", "ssse3", "sse4.1", "sse4.2", "avx", "avx2", "xsave", "mmx", "sse", "sse2", "fxsr",
+];
+
+/// The baseline's macros, each with the bit of its feature in
+/// [`BASELINE`]'s order: GCC 14's `ix86_target_macros_internal`.
+const BASELINE_MACROS: [(u8, &str); 6] = [
+    (1, "__MMX__"),
+    (2, "__FXSR__"),
+    (3, "__SSE__"),
+    (3, "__SSE_MATH__"),
+    (4, "__SSE2__"),
+    (4, "__SSE2_MATH__"),
+];
+
 /// The features x86-64 always has. An attribute may name them; turning one
 /// off is something bcc does not compile ([`FunctionTarget::refused`]).
 const BASELINE: [&str; 5] = ["x87", "mmx", "fxsr", "sse", "sse2"];
@@ -300,6 +321,7 @@ impl X86Features {
             baseline_off:      0,
             general_regs_only: false,
             x87_math:          false,
+            rebuilds:          false,
         };
         target.read(text);
         target
@@ -458,6 +480,12 @@ impl X86Features {
         }
     }
 
+    /// [`Self::macros`] and the baseline's ([`FunctionTarget::pragma_macros`]).
+    pub(crate) fn pragma_macros(self) -> impl Iterator<Item = &'static str> {
+        self.macros()
+            .chain(BASELINE_MACROS.iter().map(|&(_, name)| name))
+    }
+
     /// The macros of the features in effect that the command line implements.
     pub(crate) fn macros(self) -> impl Iterator<Item = &'static str> {
         let enabled = self.enabled();
@@ -525,18 +553,47 @@ pub(crate) struct FunctionTarget {
     /// GCC's last `fpmath=` asks for floating arithmetic in x87 registers,
     /// with their excess range and precision, which bcc does not compile.
     x87_math:          bool,
+    /// The last `target` line turned off a feature of [`REBUILDING`]: GCC
+    /// builds the options anew even where they come out as the command
+    /// line's ([`Self::is_command_line`]).
+    rebuilds:          bool,
 }
 
 impl FunctionTarget {
     /// Reads `text` part by part, in order.
+    /// GCC's `#pragma GCC target` lines, which the pragmas' list in force
+    /// parts by new-lines, each read as GCC reads one pragma: the defaults
+    /// of what one line turned on stay on after it ([`Self::settle`]).
     fn read(&mut self, text: &str) {
         let text = text.split('\0').next().unwrap_or(text);
+        for (index, line) in text.split('\n').enumerate() {
+            if index != 0 {
+                self.settle();
+            }
+            self.read_line(line);
+        }
+    }
+
+    /// GCC settles the options after each `target` it reads
+    /// (`ix86_option_override_internal`), so that a feature an option
+    /// brought by default (POPCNT and CRC32 with SSE4.2) is on from then
+    /// on, as though turned on, and a later `no-sse4.2` leaves it on.
+    /// Clang reads one attribute's text, and settles nothing.
+    fn settle(&mut self) {
+        if !self.features.clang {
+            self.features.turned_on = self.features.enabled();
+        }
+    }
+
+    fn read_line(&mut self, text: &str) {
         let clang = self.features.clang;
+        self.rebuilds = false;
         for part in parts(text, clang) {
             let (negated, name) = match part.strip_prefix("no-") {
                 | Some(name) => (true, name),
                 | None => (false, part),
             };
+            self.rebuilds |= negated && REBUILDING.contains(&name);
             if let Some(name) = name.strip_prefix("arch=") {
                 if let Some(row) = processor(processor_name(name, clang), clang, false) {
                     self.arch(row);
@@ -553,6 +610,14 @@ impl FunctionTarget {
                 self.x87_math = !clang && value != "sse";
             } else if let Some(at) = BASELINE.iter().position(|&baseline| baseline == name) {
                 self.baseline(at, negated);
+                // Turning SSE or SSE2 off turns off SSE3 and what needs it,
+                // as GCC 14's `OPTION_MASK_ISA_SSE2_UNSET` does; AES,
+                // PCLMUL, SHA and the general-register features stay
+                // (`tests/fixtures/preprocessing/gcc-target-pragma.matrix`).
+                if negated && matches!(name, "sse" | "sse2") {
+                    _ = self.features.machine("no-sse3", ALL_FEATURES);
+                    self.named &= self.features.turned_on;
+                }
             } else {
                 match self.features.machine(part, ALL_FEATURES) {
                     | Some((bit, true)) => self.named |= bit,
@@ -605,8 +670,23 @@ impl FunctionTarget {
     /// declaration, `text`, read over them.
     pub(crate) fn extended(&self, text: &str) -> Self {
         let mut target = *self;
+        target.settle();
         target.read(text);
         target
+    }
+
+    /// [`Self::macros`] and the baseline's, `__MMX__`, `__FXSR__`,
+    /// `__SSE__` and `__SSE2__` with the `__SSE_MATH__` pair, which the
+    /// predefined table holds and GCC removes where `#pragma GCC target`
+    /// turns their feature off.
+    pub(crate) fn pragma_macros(&self) -> impl Iterator<Item = &'static str> {
+        let off = self.baseline_off;
+        self.macros().chain(
+            BASELINE_MACROS
+                .iter()
+                .filter(move |&&(at, _)| off >> at & 1 == 0)
+                .map(|&(_, name)| name),
+        )
     }
 
     /// Whether bcc refuses to compile the function: the attribute turns off
@@ -625,6 +705,36 @@ impl FunctionTarget {
     /// a wider range and precision (`FLT_EVAL_METHOD`), as x87 registers do.
     pub(crate) const fn x87_math(&self) -> bool {
         self.x87_math
+    }
+
+    /// The macros of the features in effect that the command line
+    /// implements, as GCC defines them where `#pragma GCC target` sets
+    /// these features.
+    pub(crate) fn macros(&self) -> impl Iterator<Item = &'static str> {
+        self.features.macros()
+    }
+
+    /// Whether this target leaves every option as `command_line` has it: the
+    /// same features in effect, no processor of its own, and no baseline,
+    /// register or `fpmath=` request, whatever it named explicitly, but for
+    /// the features GCC rebuilds the options for ([`REBUILDING`]). GCC
+    /// builds no options of its own for such a `target`, a declaration's or
+    /// a pragma's, and the earlier ones stay in force
+    /// (`ix86_valid_target_attribute_tree` returns none).
+    pub(crate) const fn is_command_line(&self, command_line: X86Features) -> bool {
+        !self.rebuilds
+            && self.features.enabled() == command_line.enabled()
+            && matches!(
+                (self.features.cpu, command_line.cpu),
+                (None, None)
+                    | (Some(Cpu::V2), Some(Cpu::V2))
+                    | (Some(Cpu::V3), Some(Cpu::V3))
+                    | (Some(Cpu::Native), Some(Cpu::Native))
+            )
+            && self.tune.is_none()
+            && self.baseline_off == 0
+            && !self.general_regs_only
+            && !self.x87_math
     }
 
     /// What the back ends read.
@@ -878,7 +988,11 @@ pub(crate) fn target_attribute_faults(
     clang: bool,
 ) -> impl Iterator<Item = TargetFault<'_>> + '_ {
     let text = text.split('\0').next().unwrap_or(text);
-    let gcc = (!clang).then(|| gcc_faults(text)).into_iter().flatten();
+    // GCC reads each pragma's line on its own.
+    let gcc = (!clang)
+        .then(|| text.split('\n').flat_map(gcc_faults))
+        .into_iter()
+        .flatten();
     clang
         .then(|| clang_fault(text))
         .flatten()
@@ -1201,7 +1315,37 @@ fn native() -> u128 {
             features |= bit;
         }
     }
-    features
+    features | native_cpuid()
+}
+
+/// The features Rust's detection does not name, read from CPUID directly:
+/// leaf 7's FSGSBASE (EBX bit 0), CLFLUSHOPT (EBX bit 23), CLWB (EBX bit 24)
+/// and RDPID (ECX bit 22), and leaf 80000001H's LAHF/SAHF (ECX bit 0).
+/// Intel SDM Vol. 2A, "CPUID", Table 3-8.
+#[cfg(target_arch = "x86_64")]
+fn native_cpuid() -> u128 {
+    use std::arch::x86_64::{
+        __cpuid,
+        __cpuid_count,
+        __get_cpuid_max,
+    };
+    let mut found = [(0, 0, 0); 5];
+    if __get_cpuid_max(0).0 >= 7 {
+        let leaf = __cpuid_count(7, 0);
+        found[..4].copy_from_slice(&[
+            (leaf.ebx, 0, FSGSBASE),
+            (leaf.ebx, 23, CLFLUSHOPT),
+            (leaf.ebx, 24, CLWB),
+            (leaf.ecx, 22, RDPID),
+        ]);
+    }
+    if __get_cpuid_max(0x8000_0000).0 >= 0x8000_0001 {
+        found[4] = (__cpuid(0x8000_0001).ecx, 0, SAHF);
+    }
+    found
+        .into_iter()
+        .filter(|&(register, at, _)| register >> at & 1 == 1)
+        .fold(0, |features, (_, _, bit)| features | bit)
 }
 
 /// Whether the processor running the compiler has AVX-512.

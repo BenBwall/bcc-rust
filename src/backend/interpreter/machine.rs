@@ -1041,6 +1041,18 @@ impl<'m, 'ir, 'a> Machine<'m, 'ir, 'a> {
                 globals.push(pointer);
                 continue;
             }
+            // libgcc's and compiler-rt's processor data, which their
+            // `__cpu_indicator_init` would fill: the modeled processor's.
+            if global.init.is_none()
+                && let Some(bytes) = super::processor::runtime_object(global.name)
+            {
+                let pointer = memory
+                    .allocate(ObjectKind::Global, global.size, global.align)
+                    .map_err(|_| Trap::BadEntry(EntryError::GlobalTooLarge))?;
+                memory.initialize(pointer, &bytes);
+                globals.push(pointer);
+                continue;
+            }
             // The C library's other objects, such as `signgam`, start at
             // zero, as glibc's do.
             if global.init.is_none()
