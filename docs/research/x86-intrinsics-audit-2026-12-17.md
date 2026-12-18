@@ -458,4 +458,3 @@ Not done:
   integer`; bcc's Clang identity refuses it with its own words.
 - `-mno-cx16` with `-march=x86-64-v2` or later is ignored, where GCC drops
   CMPXCHG16B and `__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16`.
-
