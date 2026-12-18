@@ -83,6 +83,7 @@ pub(crate) use catalog::{
     clang_attribute_version,
     gcc_attribute_version,
 };
+pub(super) use function_target::TargetReplay;
 pub(super) use entities::{
     AttributeState,
     FormatHolder,
@@ -397,11 +398,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             chain = item.next;
         }
         let lists = self.declaration_attribute_lists(specifiers, declarator);
+        self.pragma_target_attribute(subject, true);
         for &specifier in &lists {
             if !specifier.recovered {
                 self.entity_attribute_list(subject, specifier);
             }
         }
+        self.pragma_target_attribute(subject, false);
         if let (Subject::Function { binding, .. }, Some(declarator)) = (subject, declarator) {
             self.keep_parameter_nonnull(binding, declarator);
         }

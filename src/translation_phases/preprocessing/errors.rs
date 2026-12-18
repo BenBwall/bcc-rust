@@ -584,6 +584,11 @@ pub(crate) enum PreprocessorErrorType<'tu> {
     /// C99: implementation-defined pragma behavior, §6.10.6 paragraph 1,
     /// p. 159; PDF p. 171.
     PragmaDiagnostic(PragmaDiagnosticProblem<'tu>),
+    /// A `#pragma GCC target` or one of its option pragmas that GCC
+    /// ignores, in GCC's words (`pragma_target.rs`).
+    /// C99: implementation-defined pragma behavior, §6.10.6 paragraph 1,
+    /// p. 159; PDF p. 171.
+    TargetPragma(TargetPragmaProblem<'tu>),
     StorageOrderPragmaOperand {
         missing: bool,
     },
@@ -1578,6 +1583,9 @@ impl PreprocessorErrorType<'_> {
             | Self::PragmaDiagnostic(problem) => new(problem.message(arena))
                 .option_suffix()
                 .label(problem.label()),
+            | Self::TargetPragma(problem) => new(problem.message(arena))
+                .option_suffix()
+                .label(problem.label()),
             | Self::StorageOrderPragmaOperand { missing } => new(if *missing {
                 "missing `big-endian`, `little-endian`, or `default` after `#pragma \
                  scalar_storage_order` [-Wpragmas]"
@@ -2247,6 +2255,9 @@ impl GetSeverity for PreprocessorError<'_> {
                 | PragmaDiagnosticProblem::GccNegativeArgument
                 | PragmaDiagnosticProblem::GccArgumentTooLarge,
             )
+            | PreprocessorErrorType::TargetPragma(
+                TargetPragmaProblem::BadlyFormed | TargetPragmaProblem::Fault(_),
+            )
             | PreprocessorErrorType::HashMustBeFirstCharacterOnLine
             | PreprocessorErrorType::MalformedTccPragma
             | PreprocessorErrorType::TccPragmaOption { .. }
@@ -2281,6 +2292,7 @@ impl GetSeverity for PreprocessorError<'_> {
             | PreprocessorErrorType::LineDirectiveIsNotASimpleDigitSequence
             | PreprocessorErrorType::LineNumberLeadingZero(_)
             | PreprocessorErrorType::PragmaDiagnostic(_)
+            | PreprocessorErrorType::TargetPragma(_)
             | PreprocessorErrorType::UnknownPragmaDirective
             | PreprocessorErrorType::IgnoredPragma(_)
             | PreprocessorErrorType::MsStructPragma { .. }
@@ -2344,6 +2356,63 @@ pub(crate) enum FenvRoundProblem {
     ExtraTokens,
     /// `FE_TONEARESTFROMZERO`, which bcc refuses.
     TiesAway,
+}
+
+/// How GCC's `#pragma GCC target` or an option pragma went wrong, in
+/// GCC's words (`handle_pragma_target`, `handle_pragma_push_options` and
+/// their kin in `c-family/c-pragma.cc`). The faults of the text are errors,
+/// the others `-Wpragmas` warnings but `BadlyFormed`; GCC ignores the
+/// pragma either way.
+/// GCC manual, "Function Specific Option Pragmas".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TargetPragmaProblem<'tu> {
+    /// No string where GCC wants one.
+    NotString,
+    /// No `)` after the strings that `(` began.
+    NoFinalParenthesis,
+    /// Tokens after the operand: an error.
+    BadlyFormed,
+    /// Tokens after `push_options`, `pop_options` or `reset_options`, as GCC
+    /// names the pragma.
+    Junk(&'static str),
+    /// `pop_options` without a `push_options`.
+    PopWithoutPush,
+    /// What GCC refuses of the text, as of a `target` attribute's: an error.
+    Fault(&'tu str),
+}
+
+impl TargetPragmaProblem<'_> {
+    /// GCC's `-Wpragmas` for its warnings.
+    pub(crate) const fn group(self) -> Option<crate::configuration::DiagnosticGroup> {
+        match self {
+            | Self::BadlyFormed | Self::Fault(_) => None,
+            | _ => Some(crate::configuration::DiagnosticGroup::Pragmas),
+        }
+    }
+
+    fn message(self, arena: &Bump) -> &str {
+        match self {
+            | Self::NotString => "'#pragma GCC option' is not a string [-Wpragmas]",
+            | Self::NoFinalParenthesis =>
+                "'#pragma GCC target (string [,string]...)' does not have a final ')' [-Wpragmas]",
+            | Self::BadlyFormed => "'#pragma GCC target' string is badly formed",
+            | Self::Junk(pragma) => format_in!(arena, "junk at end of '#pragma {pragma}' [-Wpragmas]"),
+            | Self::PopWithoutPush =>
+                "'#pragma GCC pop_options' without a corresponding '#pragma GCC push_options' \
+                 [-Wpragmas]",
+            | Self::Fault(fault) => arena.alloc_str(fault),
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            | Self::NotString => "expected a string literal",
+            | Self::NoFinalParenthesis => "expected `)`",
+            | Self::BadlyFormed | Self::Junk(_) => "unexpected token",
+            | Self::PopWithoutPush => "no matching `push_options`",
+            | Self::Fault(_) => "the pragma is ignored",
+        }
+    }
 }
 
 /// How a diagnostic pragma went wrong, each in its compiler's terms.

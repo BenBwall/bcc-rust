@@ -105,6 +105,7 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             translation_nans: 0,
             runtime_floor: None,
             fenv_access: false,
+            pragma_target: None,
             object_size_queries,
             hardbool_written,
             static_rounding: None,

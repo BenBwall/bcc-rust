@@ -627,6 +627,13 @@ impl FunctionTarget {
         self.x87_math
     }
 
+    /// The macros of the features in effect that the command line
+    /// implements, as GCC defines them where `#pragma GCC target` sets
+    /// these features.
+    pub(crate) fn macros(&self) -> impl Iterator<Item = &'static str> {
+        self.features.macros()
+    }
+
     /// What the back ends read.
     pub(crate) const fn code(&self) -> CodeFeatures {
         let enabled = self.features.enabled();

@@ -8,6 +8,7 @@ mod clang_fp;
 mod comment;
 mod diagnostic;
 mod ms_struct;
+mod target;
 
 use std::fmt::Write as _;
 
@@ -356,6 +357,16 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                             break 'base;
                         },
                         | "clang"
+                            if self.pragma_names()[0] == Some("attribute")
+                                && self.context.configuration.compiler_identity().rules()
+                                    == RuleSet::Clang
+                                && !self.context.configuration.target().is_wasm() =>
+                        {
+                            self.pragma_clang_attribute(token);
+                            consumed_newline = true;
+                            break 'base;
+                        },
+                        | "clang"
                             if self.pragma_names()[0] == Some("fp")
                                 && self.context.configuration.compiler_identity().rules()
                                     == RuleSet::Clang =>
@@ -408,6 +419,40 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                                         consumed_newline = true;
                                         break 'base;
                                     },
+                                    | "target" | "push_options" | "pop_options" | "reset_options"
+                                        if self.context.configuration.compiler_identity()
+                                            == CompilerIdentity::Gcc
+                                            && !self.context.configuration.target().is_wasm() =>
+                                    {
+                                        self.pragma_gcc_options(operand);
+                                        consumed_newline = true;
+                                        break 'base;
+                                    },
+                                    // Clang knows fewer of the namespace
+                                    // (`PragmaNamespace` "GCC" in its
+                                    // `Preprocessor::RegisterBuiltinPragmas`
+                                    // and its parser's handlers): it
+                                    // ignores `target`, `push_options` and
+                                    // their kin with `-Wunknown-pragmas`.
+                                    | name
+                                        if matches!(
+                                            self.context.configuration.compiler_identity(),
+                                            CompilerIdentity::Clang | CompilerIdentity::ClangCl
+                                        ) && !clang_knows_gcc_pragma(name) =>
+                                        if self
+                                            .context
+                                            .group_severity(
+                                                DiagnosticGroup::UnknownPragmas,
+                                                operand.source_vectors,
+                                            )
+                                            .is_some()
+                                        {
+                                            self.context.preprocessor_error(PreprocessorError {
+                                                error_type:
+                                                    PreprocessorErrorType::UnknownPragmaDirective,
+                                                source_vectors: operand.source_vectors,
+                                            });
+                                        },
                                     | known if gcc_knows_gcc_pragma(known) => {},
                                     | other => {
                                         let other = self.context.diagnostic_text(other);
@@ -1427,6 +1472,21 @@ const fn gcc_knows_pragma(name: &str) -> bool {
             | b"GCC"
             | b"STDC"
             | b"clang"
+    )
+}
+
+/// Whether Clang knows `#pragma GCC name`.
+const fn clang_knows_gcc_pragma(name: &str) -> bool {
+    matches!(
+        name.as_bytes(),
+        b"visibility"
+            | b"diagnostic"
+            | b"unroll"
+            | b"poison"
+            | b"system_header"
+            | b"warning"
+            | b"error"
+            | b"dependency"
     )
 }
 

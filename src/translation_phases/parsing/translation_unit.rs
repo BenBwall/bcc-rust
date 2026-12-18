@@ -29,11 +29,13 @@ use crate::util::region_vec::RegionVec;
 /// C99: `translation-unit`, §6.9 paragraph 1, p. 140; PDF p. 152.
 #[derive(Debug)]
 pub(crate) struct ParsedTranslationUnit<'tu> {
-    pub(super) roots: RegionVec<ExternalDeclaration<'tu>>,
+    pub(super) roots:  RegionVec<ExternalDeclaration<'tu>>,
     /// For each root, the number of tokens consumed through its last one:
     /// the output-token ordinal of the token after it, comparable with the
     /// ordinals of pragmas.
-    pub(super) ends:  &'tu [usize],
+    pub(super) ends:   &'tu [usize],
+    /// For each root, the tokens consumed before its first one.
+    pub(super) starts: &'tu [usize],
 }
 
 /// [`ParsedTranslationUnit::raw_debug`]'s view.
@@ -53,6 +55,11 @@ impl<'tu> ParsedTranslationUnit<'tu> {
     /// The output-token ordinal just past each root, by root.
     pub(crate) fn root_ends(&self) -> &'tu [usize] {
         self.ends
+    }
+
+    /// The output-token ordinal of each root's first token, by root.
+    pub(crate) fn root_starts(&self) -> &'tu [usize] {
+        self.starts
     }
 
     /// The whole tree as Rust debug output, for storage debugging. Each root

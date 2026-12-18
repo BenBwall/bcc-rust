@@ -25,10 +25,18 @@ use super::{
 };
 use crate::{
     configuration::DiagnosticGroup,
+    util::bump::Bump,
     diagnostics::format_in,
     target::target_attribute_faults,
     translation_phases::{
         SourceVectors,
+        parsing::syntax::ExternalDeclaration,
+        pragma_target::{
+            TargetMisuse,
+            TargetOperation,
+            TargetRegions,
+            TargetText,
+        },
         preprocessing::{
             LiteralEncoding,
             StringTokenType,
@@ -42,6 +50,42 @@ use crate::{
         },
     },
 };
+
+/// The target pragmas replayed root by root (`pragma_target.rs`): those in
+/// force, the next one to replay, and the first and last token ordinals of
+/// the last root when it is a function definition, which GCC's pragmas may
+/// not stand in.
+pub(in crate::translation_phases::semantic_analysis) struct TargetReplay<'s, 'tu> {
+    regions:  TargetRegions<'s, 'tu>,
+    next:     usize,
+    function: Option<(usize, usize)>,
+}
+
+impl<'s> TargetReplay<'s, '_> {
+    pub(in crate::translation_phases::semantic_analysis) fn new_in(scratch: &'s Bump) -> Self {
+        Self {
+            regions:  TargetRegions::new_in(scratch),
+            next:     0,
+            function: None,
+        }
+    }
+
+    /// Notes the root about to be analyzed, which spans the output tokens
+    /// from `start` to `end`.
+    pub(in crate::translation_phases::semantic_analysis) fn enter(
+        &mut self,
+        root: ExternalDeclaration<'_>,
+        start: usize,
+        end: Option<usize>,
+    ) {
+        self.function = matches!(
+            root,
+            ExternalDeclaration::FunctionDefinition(_)
+                | ExternalDeclaration::RecoveredFunctionDefinition(_)
+        )
+        .then(|| (start, end.unwrap_or(usize::MAX)));
+    }
+}
 
 /// The declaration that last wrote an entity's `target`, and its text, as
 /// Clang compares a redeclaration's.
@@ -95,12 +139,111 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             );
             return;
         }
+        self.apply_target(binding, text, attribute.source, literal);
+    }
+
+    /// Gives the function `binding` declares the `target` of the pragmas in
+    /// force, if any, which GCC reads before the declaration's own `target`
+    /// attributes (`before`) and Clang after them (`pragma_target.rs`).
+    pub(super) fn pragma_target_attribute(&mut self, subject: Subject, before: bool) {
+        let (Subject::Function { binding, .. }, Some(pragma)) = (subject, self.pragma_target)
+        else {
+            return;
+        };
+        if before == self.gcc_identity() {
+            self.apply_target(binding, pragma.text, pragma.literal, pragma.literal);
+        }
+    }
+
+    /// Carries out the target pragmas up to output token `until` and returns
+    /// the `target` text they give the functions declared there. A GCC
+    /// pragma within a function definition is refused, as GCC refuses it,
+    /// and changes nothing; a Clang one takes effect after the root, as the
+    /// declarations after it see it. Clang's pops without a push, and its
+    /// attribute without one, are refused as in Clang.
+    pub(in crate::translation_phases::semantic_analysis) fn replay_target_pragmas(
+        &mut self,
+        replay: &mut TargetReplay<'_, 'tu>,
+        until: usize,
+    ) -> Option<TargetText<'tu>> {
+        while let Some(&pragma) = self.context.target_pragmas.get(replay.next) {
+            if pragma.position > until {
+                break;
+            }
+            replay.next += 1;
+            let gcc = matches!(
+                pragma.operation,
+                TargetOperation::Target(_)
+                    | TargetOperation::PushOptions
+                    | TargetOperation::PopOptions
+                    | TargetOperation::ResetOptions
+            );
+            if gcc
+                && replay.function.is_some_and(|(start, end)| {
+                    start < pragma.position && pragma.position < end
+                })
+            {
+                self.target_refusal(
+                    "'#pragma GCC option' is not allowed inside functions",
+                    pragma.source,
+                );
+                continue;
+            }
+            let misuse = match replay.regions.apply(pragma.operation, self.types.tu) {
+                | Err(TargetMisuse::PopWithoutPush) if !gcc =>
+                    "'#pragma clang attribute pop' with no matching '#pragma clang attribute push'",
+                | Err(TargetMisuse::AttributeWithoutPush) =>
+                    "'#pragma clang attribute' attribute with no matching '#pragma clang \
+                     attribute push'",
+                | _ => continue,
+            };
+            self.target_refusal(misuse, pragma.source);
+        }
+        if self.gcc_identity() {
+            replay.regions.gcc()
+        } else {
+            replay.regions.clang()
+        }
+    }
+
+    /// Carries out the target pragmas after the last root, and refuses a
+    /// `#pragma clang attribute push` left open, as Clang does.
+    pub(in crate::translation_phases::semantic_analysis) fn finish_target_pragmas(
+        &mut self,
+        replay: &mut TargetReplay<'_, 'tu>,
+    ) {
+        _ = self.replay_target_pragmas(replay, usize::MAX);
+        if replay.regions.clang_open() {
+            let source = self
+                .context
+                .target_pragmas
+                .iter()
+                .rev()
+                .find(|pragma| matches!(pragma.operation, TargetOperation::ClangPush { .. }))
+                .map_or_else(SourceVectors::default, |pragma| pragma.source);
+            self.target_refusal(
+                "unterminated '#pragma clang attribute push' at end of file",
+                source,
+            );
+        }
+    }
+
+    /// Applies the `target` text `text` to the function `binding` declares:
+    /// `source` is where the attribute stands, `literal` its string.
+    fn apply_target(
+        &mut self,
+        binding: usize,
+        text: &'tu str,
+        source: SourceVectors,
+        literal: SourceVectors,
+    ) {
+        let gcc = self.gcc_identity();
         let mut valid = true;
         for fault in target_attribute_faults(text, !gcc) {
             valid = false;
             let message = format_in!(self.scratch, "{fault}");
             if fault.is_error() {
-                self.target_refusal(message, attribute.source);
+                self.target_refusal(message, source);
             } else {
                 self.target_warning(DiagnosticGroup::IgnoredAttributes, message, literal);
             }
@@ -126,7 +269,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             },
             // Clang's multiversioning: another text declares another version.
             | Some(written) if !gcc && written.text != text => {
-                self.refuse(UnsupportedAttribute::Multiversioning, attribute.source);
+                self.refuse(UnsupportedAttribute::Multiversioning, source);
                 return;
             },
             | Some(_) if !gcc => return,
