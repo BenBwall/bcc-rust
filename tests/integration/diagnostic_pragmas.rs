@@ -353,11 +353,19 @@ int d[0];
     /// sorted: those whose tag names `-Wc11-extensions`, `-Wc23-extensions`
     /// or `-Wvariadic-macro-arguments-omitted`.
     fn table_diagnostics(stderr: &str) -> Vec<String> {
-        const FLAGS: [&str; 3] = [
-            "-Wc11-extensions",
-            "-Wc23-extensions",
-            "-Wvariadic-macro-arguments-omitted",
-        ];
+        tagged_diagnostics(
+            stderr,
+            &[
+                "-Wc11-extensions",
+                "-Wc23-extensions",
+                "-Wvariadic-macro-arguments-omitted",
+            ],
+        )
+    }
+
+    /// The diagnostics in `stderr` whose tag names one of `flags`, each
+    /// `line:severity`, sorted.
+    fn tagged_diagnostics(stderr: &str, flags: &[&str]) -> Vec<String> {
         let mut found: Vec<String> = stderr
             .lines()
             .filter_map(|line| {
@@ -367,7 +375,7 @@ int d[0];
                 _ = fields.next()?;
                 let severity = fields.next()?.trim();
                 let tag = line.rsplit_once('[')?.1;
-                FLAGS
+                flags
                     .iter()
                     .any(|flag| {
                         tag.trim_end_matches(']')
@@ -466,6 +474,96 @@ int d[0];
             cases.len(),
             failures.join("\n")
         );
+    }
+
+    /// Clang's `-Wpre-c2y-compat` is a warning, which a system header
+    /// withholds as it withholds every warning there, even one
+    /// `-Werror=pre-c2y-compat` makes an error; in the main file it reports.
+    #[test]
+    fn pre_c2y_compat_stays_out_of_system_headers() {
+        let root = directory("pre-c2y-system");
+        fs::write(
+            root.join("system.h"),
+            "#pragma GCC system_header\nstatic int value = 0o23;\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("input.c"),
+            "#include \"system.h\"\nint f(void) { return value + 0o1; }\n",
+        )
+        .unwrap();
+        let output = run(
+            &root,
+            &[
+                "--clang-mode",
+                "-std=c2y",
+                "-Werror=pre-c2y-compat",
+                "-fsyntax-only",
+                "input.c",
+            ],
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!stderr.contains("system.h:"), "{stderr}");
+        assert!(
+            stderr.contains("input.c:2:30: error: octal integer literals are incompatible"),
+            "{stderr}"
+        );
+    }
+
+    /// Clang's pragmas naming `-Wc2y-extensions`, `-Wpre-c2y-compat`,
+    /// `-Wpedantic` or `-Weverything` around C2y's syntax, before C2y
+    /// (`-std=gnu23`) and in C2y, under command lines that set the two
+    /// groups: each case is what Clang 23 reports
+    /// (`scripts/generate_extension_pragma_matrix.py --clang`).
+    #[test]
+    fn clang_c2y_pragma_matrices() {
+        for (name, expected) in [
+            (
+                "c2y",
+                include_str!("../fixtures/diagnostics/clang_c2y_pragmas.matrix"),
+            ),
+            (
+                "pre-c2y",
+                include_str!("../fixtures/diagnostics/clang_pre_c2y_pragmas.matrix"),
+            ),
+        ] {
+            let mut lines = expected.lines();
+            let body = decode(lines.next().unwrap().strip_prefix("#body ").unwrap());
+            let cases: Vec<&str> = lines.collect();
+            let failures = run_cases(name, &cases, |root, case| {
+                let (key, wanted) = case.rsplit_once('|').unwrap();
+                let fields: Vec<&str> = key.split('|').collect();
+                let [standard, command_line, layout, pragmas] = fields[..] else {
+                    panic!("malformed case {case}");
+                };
+                fs::write(root.join("input.c"), matrix_source(&body, layout, pragmas)).unwrap();
+                let std = format!("-std={standard}");
+                let mut arguments = vec!["--clang-mode", &std, "-fsyntax-only", "-ferror-limit=0"];
+                arguments.extend(command_line.split_whitespace());
+                arguments.push("input.c");
+                let output = run(root, &arguments);
+                let found = tagged_diagnostics(
+                    &String::from_utf8_lossy(&output.stderr),
+                    &["-Wc2y-extensions", "-Wpre-c2y-compat"],
+                );
+                let mut wanted: Vec<&str> = wanted.split_whitespace().collect();
+                wanted.sort_unstable();
+                (found != wanted).then(|| {
+                    format!(
+                        "{key}: expected `{}`, bcc `{}`",
+                        wanted.join(" "),
+                        found.join(" ")
+                    )
+                })
+            });
+            assert!(
+                failures.is_empty(),
+                "{name}: {} of {} cases differ:\n{}",
+                failures.len(),
+                cases.len(),
+                failures.join("\n")
+            );
+        }
     }
 
     /// Outside the extension diagnostics Clang files under its revision

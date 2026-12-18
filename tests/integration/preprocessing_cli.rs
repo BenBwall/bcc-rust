@@ -210,23 +210,59 @@ mod tests {
         expect_spacing(&source, &expected);
     }
 
-    /// Where the comma is deleted with nothing pasted before it, the token
-    /// that followed `__VA_ARGS__` keeps the space before the comma, as it
-    /// has since the comma paste was added; GCC and Clang print `f(a)`,
-    /// `"f(a)"` and `"f(a , 1)"`. This pins that text so that a change to it
-    /// is deliberate.
+    /// Where the comma is deleted with nothing pasted before it, the white
+    /// space before it goes with it, as GCC's comma token takes its
+    /// `PREV_WHITE` along; where it stays, the variable arguments keep the
+    /// white space written before them, which `#` spells. GCC 13.3, GCC 14.2
+    /// and Clang 23 print this text.
     #[test]
-    fn deleted_gnu_comma_keeps_its_space() {
+    fn deleted_gnu_comma_takes_its_space_along() {
         expect_spacing(
             concat!(
                 "#define E(fmt, ...) f(fmt , ## __VA_ARGS__)\n",
                 "#define N(fmt, args...) f(fmt , ## args)\n",
+                "#define S(fmt, ...) f(fmt,##__VA_ARGS__)\n",
                 "#define STR(x) #x\n",
                 "#define XS(x) STR(x)\n",
                 "#define CALL(m) m\n",
                 "E(a) N(a) CALL(E(a)) XS(E(a)) XS(N(a)) XS(E(a, 1))\n",
+                "XS(E(a,1)) XS(S(a, 1)) XS(S(a,1)) XS(S(a,  1 ,  2)) E(a,1) S(a, 1)\n",
+                // An argument of white space alone keeps none: the
+                // parenthesis that closes the call is no part of it.
+                "#define N(fmt, args...) f(fmt, ## args)\n",
+                "XS(S(a, )) XS(S(a,)) XS(E(a, )) XS(N(a, )) XS(S(a, (b))) XS(S(a, ( ))) S(a, ) \
+                 E(a, )\n",
             ),
-            "f(a ) f(a ) f(a ) \"f(a )\" \"f(a )\" \"f(a ,1)\"\n",
+            concat!(
+                "f(a) f(a) f(a) \"f(a)\" \"f(a)\" \"f(a , 1)\"\n",
+                "\"f(a ,1)\" \"f(a, 1)\" \"f(a,1)\" \"f(a, 1 , 2)\" f(a ,1) f(a, 1)\n",
+                "\"f(a,)\" \"f(a,)\" \"f(a ,)\" \"f(a,)\" \"f(a, (b))\" \"f(a, ( ))\" f(a,) f(a \
+                 ,)\n",
+            ),
+        );
+    }
+
+    /// Variable arguments that begin with another macro's expansion, passed
+    /// on by a macro that forwards them: GCC drops the padding that leads
+    /// an argument, so only white space written before the token itself
+    /// counts, where Clang keeps the space (GCC 14.2, Clang 23).
+    #[test]
+    fn forwarded_arguments_keep_their_space_as_each_compiler_does() {
+        let source = concat!(
+            "#define E(fmt, ...) f(fmt, ##__VA_ARGS__)\n",
+            "#define S0(x) #x\n",
+            "#define S(x) S0(x)\n",
+            "#define NEST(F, ...) F(__VA_ARGS__)\n",
+            "#define ALIAS 1\n",
+            "S(NEST(E,a, ALIAS)) S(NEST(E,a, 1)) S(E(a, ALIAS))\n",
+        );
+        assert_eq!(
+            preprocessed("--gcc-mode", source),
+            "\"f(a,1)\" \"f(a, 1)\" \"f(a, 1)\"\n"
+        );
+        assert_eq!(
+            preprocessed("--clang-mode", source),
+            "\"f(a, 1)\" \"f(a, 1)\" \"f(a, 1)\"\n"
         );
     }
 

@@ -1093,6 +1093,8 @@ foundation's responsibility and are not duplicated by the parser.
 | `ExpectedIsoSyntax` attribute delimiter/component | rendered | [parser-iso-attribute.c](parser-iso-attribute.c), malformed-name and balanced-argument unit tests |
 | `ExpectedIsoSyntax` unavailable case range | rendered | [strict C99](parser-case-range-c99.c), [strict C17](parser-case-range-c17.c); unit tests cover every policy, suppression, retained range syntax and following input |
 | Case-range C2y origin / native silence | rendered | [GNU17 warning](parser-case-range-gnu17.c), [native C2y](language/iso-c2y.c); GNU parser Warn/Deny goldens use C2y origin for ranges |
+| C2y extensions before C2y, Clang's words and `-Wc2y-extensions` | rendered | [GNU23 `-pedantic`](c2y-extensions-gnu23.c): `_Countof`, a `_Generic` type operand, an imaginary constant, `__COUNTER__`, complex `++`/`--`, a case range, each as Clang 23 words it |
+| C2y syntax in C2y under `-Wpre-c2y-compat` | rendered | [C2y](c2y-pre-c2y-compat.c): the same syntax with `0o` and delimited escapes, as Clang 23 words it, and the option's partial-implementation note |
 | `ExpectedIsoSyntax` static assertion message | rendered | [parser-iso-static-assert.c](parser-iso-static-assert.c) |
 | Generic association expression | rendered | [parser-iso-generic.c](parser-iso-generic.c) |
 | Grammar-only ISO origin/severity | rendered | C89 warning/error goldens above; unit matrix exercises all policies through C2y |

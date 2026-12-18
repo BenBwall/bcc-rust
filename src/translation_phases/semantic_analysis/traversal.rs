@@ -476,7 +476,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             },
             | S::Declaration(d) => self.work.push(Work::Declaration(d)),
             | S::Attributed(s) => {
+                self.attributes.on_statement = true;
                 self.check_attribute_list(s.attributes);
+                self.attributes.on_statement = false;
                 self.check_fallthrough_attribute(s);
                 self.check_musttail_attribute(s);
                 self.work.push(Work::Statement(s.statement, new_scope));

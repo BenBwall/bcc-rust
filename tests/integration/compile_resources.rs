@@ -1160,4 +1160,87 @@ void f(int x, unsigned v)                  {{
             assert!(messages.contains("errors generated."), "{open}");
         }
     }
+
+    /// A source of a given size.
+    type Shape<'s> = &'s dyn Fn(usize) -> String;
+
+    /// One huge function through the native back end, at `--opt=none` and
+    /// `--opt=bcc`, with the in-process object writer, so no assembler runs.
+    /// Three shapes once cost the square of their size there (debug build,
+    /// `-S` at 16,000 statements against 4,000):
+    ///
+    /// - A `switch` whose cases each compute from the operand: coalescing
+    ///   joined a copy in every case to the operand's interval and rebuilt the
+    ///   rest of its range and use lists at each join (11.4 s against 1.4 s).
+    /// - As many `case` labels on one statement: each label's block only jumps
+    ///   to the next, and threading the jumps followed the chain from every
+    ///   branch to it (5.4 s against 0.64 s).
+    /// - Calls in one block: the peephole pass shifted the rest of the block
+    ///   for every copy it combined into a `lea` (49 s for 64,000 against 4.5 s
+    ///   for 16,000).
+    ///
+    /// Four times the size may cost four times as much, and the bound is
+    /// eight times.
+    #[test]
+    fn huge_functions_stay_linear_in_the_native_back_end() {
+        let budget = Budget {
+            megabytes: 2000,
+            seconds:   HANG_GUARD,
+        };
+        let switch = |count: usize| {
+            let mut source = String::from("int f(int a) {\n  int r = 0;\n  switch (a) {\n");
+            for case in 0..count {
+                writeln!(
+                    source,
+                    "  case {}: r = a * {}; break;",
+                    case * 3,
+                    case % 13 + 1
+                )
+                .unwrap();
+            }
+            source.push_str("  default: r = -1;\n  }\n  return r;\n}\n");
+            source
+        };
+        let labels = |count: usize| {
+            let mut source = String::from("int f(int x) {\n  switch (x) {\n");
+            for case in 0..count {
+                write!(source, "case {case}: ").unwrap();
+            }
+            source.push_str("return 1;\n  }\n  return 0;\n}\n");
+            source
+        };
+        let calls = |count: usize| {
+            let mut source = String::from("int g(int);\nint f(int a) {\n");
+            for call in 0..count {
+                writeln!(source, "  a = g(a + {call}) ^ (a >> 3);").unwrap();
+            }
+            source.push_str("  return a;\n}\n");
+            source
+        };
+        let shapes: [(&str, usize, Shape<'_>); 3] = [
+            ("switch", 32_768, &switch),
+            ("case labels", 32_768, &labels),
+            ("calls", 65_536, &calls),
+        ];
+        for (name, size, shape) in shapes {
+            // The optimizer leaves the calls' block as it is; one setting
+            // is enough for the largest input.
+            let opts: &[&str] = if name == "calls" {
+                &["--opt=none"]
+            } else {
+                &["--opt=none", "--opt=bcc"]
+            };
+            for &opt in opts {
+                let args = [
+                    "--target=x86_64-unknown-linux-gnu",
+                    "-nostdlibinc",
+                    "--backend=native",
+                    "--native-object",
+                    opt,
+                ];
+                eprintln!("{name}:");
+                assert_linear_within(size, shape, &args, true, budget);
+            }
+        }
+    }
 }

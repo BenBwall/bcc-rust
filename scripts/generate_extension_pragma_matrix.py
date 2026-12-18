@@ -16,6 +16,11 @@ that honest three ways:
   unit that holds every diagnostic of the table, into
   `tests/fixtures/diagnostics/clang_extension_pragmas.matrix`, which
   `diagnostic_pragmas::clang_extension_pragma_matrix` replays through bcc;
+- the default mode also writes `clang_c2y_pragmas.matrix` and
+  `clang_pre_c2y_pragmas.matrix`: Clang's pragmas naming `-Wc2y-extensions`,
+  `-Wpre-c2y-compat`, `-Wpedantic` and `-Weverything` around C2y's syntax
+  before C2y and in C2y, which `diagnostic_pragmas::clang_c2y_pragma_matrices`
+  replays;
 - `--main BIN` runs bcc's `main` build over units whose diagnostics are
   outside the table, or whose pragmas name other groups, into
   `tests/fixtures/diagnostics/extension_pragmas_main.matrix`, which
@@ -38,6 +43,9 @@ from pathlib import Path
 
 FIXTURES = Path(__file__).resolve().parent.parent / "tests/fixtures/diagnostics"
 CLANG_FIXTURE = FIXTURES / "clang_extension_pragmas.matrix"
+# C2y's syntax before C2y (`-Wc2y-extensions`) and in C2y (`-Wpre-c2y-compat`).
+C2Y_FIXTURE = FIXTURES / "clang_c2y_pragmas.matrix"
+PRE_C2Y_FIXTURE = FIXTURES / "clang_pre_c2y_pragmas.matrix"
 MAIN_FIXTURE = FIXTURES / "extension_pragmas_main.matrix"
 
 # Every diagnostic of the table, one per line: the C11 ones are extensions
@@ -65,6 +73,26 @@ BODY = "\n".join([
 ]) + "\n"
 
 STANDARDS = ("c99", "c17")
+
+# The C2y syntax bcc files under Clang's `-Wc2y-extensions` before C2y and
+# reports under `-Wpre-c2y-compat` in C2y, where Clang 23 does the same
+# (complex `++` has no compatibility warning in bcc, `0o` and delimited
+# escapes no extension before C2y, so each is in one body only).
+C2Y_LINES = [
+    "int c1[3];",
+    "int c2 = _Countof c1;",
+    "int c3 = _Generic(int, int: 1, default: 0);",
+    "_Complex double c4 = 1.0i;",
+    "int c5 = __COUNTER__;",
+    "int c6(int v) { switch (v) { case 1 ... 3: return 1; } return 0; }",
+]
+C2Y_BODY = "\n".join(C2Y_LINES + ["void c7(_Complex float w) { w++; }"]) + "\n"
+PRE_C2Y_BODY = "\n".join(C2Y_LINES + ["int c7 = 0o17;"]) + "\n"
+C2Y_GROUPS = ("c2y-extensions", "pre-c2y-compat", "pedantic", "everything")
+C2Y_COMMAND_LINES = ("", "-pedantic", "-pedantic-errors", "-Werror", "-Wc2y-extensions",
+                     "-Wno-c2y-extensions", "-Wpre-c2y-compat", "-Werror=pre-c2y-compat",
+                     "-Wno-pre-c2y-compat", "-w")
+C2Y_FLAGS = ("-Wc2y-extensions", "-Wpre-c2y-compat")
 # The groups whose pragmas the mapping follows, and the others a pragma
 # pairs them with, before or after.
 REVISION_GROUPS = ("c11-extensions", "c23-extensions", "c2x-extensions")
@@ -139,6 +167,15 @@ def pragma(klass, group):
     return f'#pragma clang diagnostic {klass} "-W{group}"\n'
 
 
+def c2y_cases():
+    """(mode, command line, layout, pragma) for the C2y matrices."""
+    for command_line in C2Y_COMMAND_LINES:
+        for layout in LAYOUTS:
+            for klass in ("ignored", "warning", "error"):
+                for group in C2Y_GROUPS:
+                    yield command_line, layout, f"{klass}:{group}"
+
+
 def source(layout, pragmas, body=BODY):
     """The unit for a layout: the pragmas placed around the body, which ends
     with one more C23 extension after any `pop`."""
@@ -187,7 +224,7 @@ def run(compiler, arguments, text, directory):
 TABLE_FLAGS = ("-Wc11-extensions", "-Wc23-extensions", "-Wvariadic-macro-arguments-omitted")
 
 
-def reported(compiler, arguments, text, directory):
+def reported(compiler, arguments, text, directory, table_flags=TABLE_FLAGS):
     """Each of the table's diagnostics as `line:severity`, in the order
     printed; `SKIP` where another diagnostic is the fatal error that stops
     the unit."""
@@ -196,7 +233,7 @@ def reported(compiler, arguments, text, directory):
     for line, severity, flags in re.findall(
             r"^input\.c:(\d+):\d+: (warning|error|fatal error):.*?(?:\[([^]]*)\])?$",
             done.stderr, re.MULTILINE):
-        if not any(flag in flags.split(",") for flag in TABLE_FLAGS):
+        if not any(flag in flags.split(",") for flag in table_flags):
             if severity == "fatal error":
                 return ["SKIP"]
             continue
@@ -256,6 +293,15 @@ def main():
                                  directory)
                 lines.append("|".join([standard, command_line, layout, spec, " ".join(found)]))
             write(CLANG_FIXTURE, lines, args.check)
+            for path, standard, body in ((C2Y_FIXTURE, "gnu23", C2Y_BODY),
+                                         (PRE_C2Y_FIXTURE, "c2y", PRE_C2Y_BODY)):
+                lines = [f"#body {encode(body)}"]
+                for command_line, layout, spec in c2y_cases():
+                    arguments = [f"-std={standard}", "-ferror-limit=0", *command_line.split()]
+                    found = reported([args.clang], arguments,
+                                     source(layout, pragmas_of(spec), body), directory, C2Y_FLAGS)
+                    lines.append("|".join([standard, command_line, layout, spec, " ".join(found)]))
+                write(path, lines, args.check)
         if args.main:
             lines = []
             for name, standard, options, text in MAIN_CASES:

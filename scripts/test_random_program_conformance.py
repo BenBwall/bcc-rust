@@ -14,6 +14,12 @@ import conformance_common as common
 import random_program_conformance as harness
 
 
+def setUpModule():
+    # The harnesses keep their output beneath the worktree's target/ (and refuse anything else);
+    # a fresh checkout, such as CI's, has no target/ before its first build.
+    (common.ROOT / "target").mkdir(exist_ok=True)
+
+
 SUM1 = "sum = 1" + chr(10)
 
 
