@@ -57,6 +57,24 @@ mod tests {
         String::from_utf8_lossy(&output.stdout).into_owned()
     }
 
+    /// GCC 14 warns where a pragma defines a feature macro the program
+    /// defined otherwise than `1`, and replaces it; one defined as `1` is no
+    /// change, and one the pragma turns off goes silently.
+    #[test]
+    fn gcc_pragmas_warn_where_they_redefine_a_program_macro() {
+        let program = "#define __AVX2__ 7\n#pragma GCC target(\"avx2\")\nint x = \
+                       __AVX2__;\n#define __SSE4_2__ 1\n#pragma GCC target(\"sse4.2\")\n#pragma \
+                       GCC push_options\n#undef __AVX2__\n#define __AVX2__ 3\n#pragma GCC \
+                       target(\"no-avx2\")\n#ifdef __AVX2__\nint still;\n#endif\n";
+        let output = bcc(&["--compiler-identity=gcc", "-E"], program);
+        let text = stderr(&output);
+        assert_eq!(text.matches("redefined").count(), 1, "{text}");
+        assert!(text.contains("__AVX2__"), "{text}");
+        let text = stdout(&output);
+        assert!(text.contains("int x = 1;"), "{text}");
+        assert!(!text.contains("still"), "{text}");
+    }
+
     /// The functions of a region: one declared in it and defined after it,
     /// a static one defined in it and called after it, and an
     /// `always_inline` one defined in it, which `call_inline` calls after it.
