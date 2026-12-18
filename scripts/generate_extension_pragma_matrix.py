@@ -294,8 +294,11 @@ def main():
         if args.main:
             lines = []
             for name, standard, options, text in MAIN_CASES:
+                # As `other_pragmas_match_main` runs them: without the
+                # error limit, which a unit of 20 or more errors reaches.
                 done = run([args.main, "--clang-mode", "-nostdlibinc"],
-                           [f"-std={standard}", *options.split()], text, directory)
+                           [f"-std={standard}", "-ferror-limit=0", *options.split()], text,
+                           directory)
                 lines.append("|".join([name, standard, options, encode(text),
                                        str(done.returncode), encode(done.stderr)]))
             write(MAIN_FIXTURE, lines, args.check)
