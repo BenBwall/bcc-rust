@@ -1934,6 +1934,8 @@ impl SemanticErrorKind {
                     | crate::configuration::DiagnosticGroup::UnknownAttributes
                     | crate::configuration::DiagnosticGroup::ScalarStorageOrder
                     | crate::configuration::DiagnosticGroup::IgnoredAttributes
+                    | crate::configuration::DiagnosticGroup::FunctionMultiversion
+                    | crate::configuration::DiagnosticGroup::TargetClonesMixedSpecifiers
                     | crate::configuration::DiagnosticGroup::ExcessiveRegsave
                     | crate::configuration::DiagnosticGroup::AttributeWarning
                     | crate::configuration::DiagnosticGroup::DllAttributeOnRedeclaration

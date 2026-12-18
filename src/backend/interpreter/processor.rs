@@ -24,6 +24,14 @@
 //! vendor is none a library knows (`BccInterpret`), so `__builtin_cpu_is`
 //! names no processor, family or model.
 //!
+//! A function GNU `target_clones` makes versions of runs the version its
+//! resolver chooses by these answers, as on a real processor: the resolver
+//! is ordinary code (`lowering/multiversion.rs`) that the interpreter runs
+//! before the constructors, as for any GNU indirect function, and reads
+//! `__cpu_model` in the compiler's order. So of `avx2`, `sse4.2` and
+//! `default` the `avx2` version runs, of `avx512f` and `default` the
+//! default, and of `fma4` (an AMD feature) and `default` the default.
+//!
 //! Intel SDM Vol. 2A, "CPUID—CPU Identification"; Vol. 1, §13.3. GCC's
 //! `common/config/i386/cpuinfo.h`, which libgcc's `__cpu_indicator_init`
 //! and compiler-rt's agree with for these features.

@@ -7,13 +7,14 @@
 //! the attribute over an entity's declarations its own way too: Clang keeps a
 //! declaration's first `target`, which every later declaration inherits, and
 //! takes another text on a redeclaration for multiversioning, which bcc
-//! refuses; GCC reads every `target` of a declaration in order, and a later
-//! declaration's replace an earlier one's, even after the definition.
-//! Lowering carries the result to the IR function, the back ends to the code,
-//! and calls of `always_inline` functions are checked against it there,
-//! where only emitted code is (`lowering/target_features.rs`).
-//! GNU extension: GCC manual, "x86 Function Attributes", `target`.
-//! <https://gcc.gnu.org/onlinedocs/gcc/x86-Function-Attributes.html>
+//! refuses, as it refuses Clang's `target("default")`; GCC, which knows
+//! no such multiversioning in C, reads `default` as no options at all. GCC
+//! reads every `target` of a declaration in order, and a later declaration's
+//! replace an earlier one's, even after the definition. Lowering carries the
+//! result to the IR function, the back ends to the code, and calls of
+//! `always_inline` functions are checked against it there, where only emitted
+//! code is (`lowering/target_features.rs`). GNU extension: GCC manual, "x86
+//! Function Attributes", `target`. <https://gcc.gnu.org/onlinedocs/gcc/x86-Function-Attributes.html>
 //! Clang extension: Clang Attributes Reference, "target".
 //! <https://clang.llvm.org/docs/AttributeReference.html#target>
 //! C99: §6.7, p. 97; PDF p. 109 (declarations, extended by GNU attributes);
@@ -125,10 +126,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             );
             return;
         };
-        // The default version of a multiversioned function: bcc has no
-        // multiversioning, and drops the attribute with a warning.
+        // The default version of a multiversioned function, which Clang
+        // makes of a function whose only `target` says `default`. GCC knows
+        // such versions in C++ only, and in C reads the text as no options
+        // at all.
         if text == "default" {
-            self.ignored(attribute);
+            if !gcc {
+                self.refuse(UnsupportedAttribute::Multiversioning, attribute.source);
+            }
             return;
         }
         if gcc && text.is_empty() {
@@ -273,6 +278,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return;
         }
         let entity = self.entity_of(binding);
+        // A `target` on a function `target_clones` makes versions of.
+        if self.attributes.entity(entity).clones.is_some() {
+            if gcc {
+                self.refuse(UnsupportedAttribute::TargetClonesTarget, source);
+            } else {
+                self.clone_conflict(source);
+            }
+            return;
+        }
         let command_line = self.context.configuration.code_options().x86_features;
         let written = self.attributes.targets.get(&entity).copied();
         let target = match written {
@@ -400,7 +414,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     /// What one compiler refuses of a `target` attribute, in its words.
-    fn target_refusal(&mut self, text: &str, source: SourceVectors) {
+    pub(super) fn target_refusal(&mut self, text: &str, source: SourceVectors) {
         let text = self.context.string_cache.intern(text);
         self.error(
             SemanticErrorKind::InvalidTargetAttribute,
@@ -412,7 +426,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 
     /// What one compiler warns of a `target` attribute, in its words, under
     /// its `group`.
-    fn target_warning(&mut self, group: DiagnosticGroup, text: &str, source: SourceVectors) {
+    pub(super) fn target_warning(
+        &mut self,
+        group: DiagnosticGroup,
+        text: &str,
+        source: SourceVectors,
+    ) {
         let text = self.context.string_cache.intern(text);
         self.group_diagnostic(
             group,

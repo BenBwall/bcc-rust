@@ -132,6 +132,9 @@ pub(in crate::translation_phases::semantic_analysis) enum Rule {
     /// x86 `target`: the features a function's code may use
     /// (`function_target.rs`).
     Target,
+    /// GNU `target_clones`: versions of a function for several sets of
+    /// features, chosen when the program loads (`target_clones.rs`).
+    TargetClones,
     /// `ms_struct` or `gcc_struct`: the record's own bit-field layout,
     /// which record completion takes over the target's.
     RecordLayout,
@@ -206,6 +209,8 @@ fn clang_rule(
         | Rule::Naked if !linux => Rule::Unsupported(UnsupportedAttribute::Naked),
         // WebAssembly's `target` names its own features, which bcc drops.
         | Rule::Target if target.is_wasm() => Rule::Ignored,
+        | Rule::TargetClones if target.is_wasm() =>
+            Rule::Unsupported(UnsupportedAttribute::TargetClonesTarget),
         | rule => rule,
     });
     // A name Clang lists in this spelling takes bcc's rule for it, or has
@@ -444,7 +449,8 @@ fn gnu(name: &str) -> Option<Rule> {
         | "target" => Rule::Target,
         // Dropped with a warning: link-time or multi-version effects that a
         // single executable's behavior does not depend on.
-        | "target_clones" | "weak_import" | "copy" => Rule::Ignored,
+        | "weak_import" | "copy" => Rule::Ignored,
+        | "target_clones" => Rule::TargetClones,
         | "overloadable"
         | "pass_object_size"
         | "pass_dynamic_object_size"
