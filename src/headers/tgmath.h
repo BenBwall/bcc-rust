@@ -6,6 +6,15 @@
  *
 \*===----------------------------------------------------------------------===*/
 
+/* bcc: GCC ships no <tgmath.h>, so a GCC program reads the C library's
+   (glibc's selects with __builtin_tgmath). Under bcc's GCC identity a C
+   library's header later in the search is read in place of this one; this
+   one serves only where none is (-nostdlibinc, a freestanding sysroot). */
+#if defined(__bcc__) && defined(__GNUC__) && !defined(__clang__) && \
+    __has_include_next(<tgmath.h>)
+#include_next <tgmath.h>
+#else
+
 #ifndef __CLANG_TGMATH_H
 #define __CLANG_TGMATH_H
 
@@ -1420,3 +1429,5 @@ static long double
 #endif /* __cplusplus */
 #endif /* __has_include_next */
 #endif /* __CLANG_TGMATH_H */
+
+#endif /* the C library's <tgmath.h> under the GCC identity */
