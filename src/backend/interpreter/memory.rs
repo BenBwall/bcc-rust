@@ -3,16 +3,18 @@
 //! Memory is a set of objects: stack slots, globals, heap allocations,
 //! functions (size zero, so a function's address is unique), each function's
 //! labels (one byte per label, holding no data) and `va_list` cursors. Each
-//! object has a fresh base address, a size and an array of cells, with backing
+//! object has a fresh base address, a size and its bytes, with backing
 //! capacity rounded up to a power of two for reuse. Logical bounds remain the
-//! requested size. A cell holds the byte, whether it was ever written with a
+//! requested size. Each byte has a tag: whether it was ever written with a
 //! defined value, and, for the eight bytes of a stored pointer, which fragment
-//! of which pointer it is. Loading a pointer whose eight cells are the
-//! fragments of one pointer in order gives that pointer back with its
-//! provenance; loading it from other bytes treats them as an integer address,
-//! as `inttoptr` does. Unresolved globals retain their declared bounds for
-//! pointer arithmetic, but have no backing cells; any data access reports the
-//! missing symbol.
+//! of the pointer it is; the pointer's provenance is kept for each fragment
+//! in a third array, which an object gets only once it holds a pointer with
+//! provenance, so a byte of data costs two bytes. Loading a pointer whose
+//! eight bytes are the fragments of one pointer in order gives that pointer
+//! back with its provenance; loading it from other bytes treats them as an
+//! integer address, as `inttoptr` does. Unresolved globals retain their
+//! declared bounds for pointer arithmetic, but have no backing bytes; any data
+//! access reports the missing symbol.
 //!
 //! A [`Pointer`] is an address with an optional [`ObjectRef`]. An access
 //! through it checks, in order: that it has provenance (null and wild
@@ -27,7 +29,7 @@
 //! object its address falls in, even if the integer was not derived from
 //! that object's address.
 //!
-//! Freed object records and their cells are reused for later allocations of
+//! Freed object records and their bytes are reused for later allocations of
 //! the same size, with the record's generation advanced, so a long-running
 //! program's memory stays bounded by its peak use.
 
@@ -91,7 +93,14 @@ struct Object<'a> {
     kind:       ObjectKind,
     /// Logical bounds, independent of the reusable backing capacity.
     size:       usize,
-    cells:      &'a mut [Cell],
+    /// The bytes, as many as the backing capacity.
+    bytes:      &'a mut [u8],
+    /// Each byte's [`Tag`].
+    tags:       &'a mut [u8],
+    /// For a pointer fragment, the provenance of the stored pointer: empty
+    /// until the object first holds a pointer with provenance, then as long
+    /// as `bytes`. Only a fragment's entry means anything.
+    provenance: &'a mut [Option<ObjectRef>],
     next_free:  Option<NonZeroU32>,
     /// The state of a [`ObjectKind::VaCursor`]; unused for other kinds.
     cursor:     VaCursor,
@@ -107,7 +116,7 @@ pub(crate) enum ObjectKind {
     /// A global that the program may write.
     Global,
     /// A declared object with no definition. Its address has provenance,
-    /// but it has no backing cells and every data access faults.
+    /// but it has no backing bytes and every data access faults.
     UnresolvedGlobal(GlobalId),
     /// A `constant` global, such as a string literal; writing it is
     /// undefined.
@@ -143,37 +152,43 @@ pub(crate) struct VaCursor {
     pub(crate) position:   u32,
 }
 
-/// One byte of an object.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct Cell {
-    /// For a pointer fragment, the provenance of the stored pointer.
-    provenance: Option<ObjectRef>,
-    byte:       u8,
-    /// [`Cell::POISON_TAG`], [`Cell::DATA_TAG`], or [`Cell::FRAGMENT_TAG`]
-    /// plus the fragment's index in its pointer.
-    tag:        u8,
+/// What a byte of an object holds: [`Tag::POISON`], [`Tag::DATA`], or
+/// [`Tag::FRAGMENT`] plus the fragment's index in its pointer.
+struct Tag;
+
+impl Tag {
+    /// A defined byte of data.
+    const DATA: u8 = 1;
+    /// The first byte of a stored pointer; the others follow in order.
+    const FRAGMENT: u8 = 2;
+    /// A byte never written, or written with poison; its value is 0.
+    const POISON: u8 = 0;
 }
 
-impl Cell {
-    /// A defined byte of data.
-    const DATA_TAG: u8 = 1;
-    /// The first byte of a stored pointer; the others follow in order.
-    const FRAGMENT_TAG: u8 = 2;
-    const POISON: Self = Self {
-        provenance: None,
-        byte:       0,
-        tag:        Self::POISON_TAG,
-    };
-    /// A byte never written, or written with poison.
-    const POISON_TAG: u8 = 0;
-
-    const fn data(byte: u8) -> Self {
-        Self {
-            provenance: None,
-            byte,
-            tag: Self::DATA_TAG,
-        }
+impl<'a> Object<'a> {
+    /// The provenance of the pointer whose fragment is byte `offset`.
+    fn provenance_at(&self, offset: usize) -> Option<ObjectRef> {
+        self.provenance.get(offset).copied().flatten()
     }
+
+    /// The provenance array, made the first time it is needed.
+    fn provenance_mut(&mut self, arena: &'a Bump) -> Result<&mut [Option<ObjectRef>], Fault> {
+        if self.provenance.len() != self.bytes.len() {
+            self.provenance = filled(arena, self.bytes.len(), None)?;
+        }
+        Ok(self.provenance)
+    }
+}
+
+/// An arena slice of `len` copies of `value`, or a fault if the arena
+/// cannot hold it.
+fn filled<T: Copy>(arena: &Bump, len: usize, value: T) -> Result<&mut [T], Fault> {
+    let mut items = ArenaVec::new_in(arena);
+    items
+        .try_reserve_exact(len)
+        .map_err(|_| Fault::Unsupported(Unsupported::ObjectSize))?;
+    items.resize(len, value);
+    Ok(items.leak())
 }
 
 /// The gap left after every object, so one object's one-past-the-end address
@@ -197,11 +212,11 @@ impl<'a> Memory<'a> {
         address: RuntimeValue,
         align: Align,
     ) -> Result<RuntimeValue, Fault> {
-        let cells = self.cells_to_load(ty, address, align)?;
-        if cells.iter().any(|cell| cell.tag == Cell::POISON_TAG) {
+        let (index, offset, size) = self.place_to_load(ty, address, align)?;
+        if self.objects[index].tags[offset..offset + size].contains(&Tag::POISON) {
             return Ok(RuntimeValue::Poison);
         }
-        Ok(self.loaded_value(ty, cells))
+        Ok(self.loaded_value(ty, index, offset, size))
     }
 
     /// Loads a value of type `ty` from `address` as a `volatile` load does:
@@ -214,31 +229,35 @@ impl<'a> Memory<'a> {
         address: RuntimeValue,
         align: Align,
     ) -> Result<RuntimeValue, Fault> {
-        let cells = self.cells_to_load(ty, address, align)?;
-        Ok(match self.loaded_value(ty, cells) {
-            | RuntimeValue::Poison => RuntimeValue::Int(u128::from(cells[0].byte & 1)),
+        let (index, offset, size) = self.place_to_load(ty, address, align)?;
+        Ok(match self.loaded_value(ty, index, offset, size) {
+            | RuntimeValue::Poison =>
+                RuntimeValue::Int(u128::from(self.objects[index].bytes[offset] & 1)),
             | value => value,
         })
     }
 
-    /// The cells a load of `ty` from `address` reads.
-    fn cells_to_load(
+    /// The object, offset and size of the bytes a load of `ty` from
+    /// `address` reads.
+    fn place_to_load(
         &self,
         ty: Type,
         address: RuntimeValue,
         align: Align,
-    ) -> Result<&[Cell], Fault> {
+    ) -> Result<(usize, usize, usize), Fault> {
         let size = ty.bytes();
         let (index, offset) = self.resolve(address, u64::from(size), align, false)?;
-        Ok(&self.objects[index].cells[offset..offset + size as usize])
+        Ok((index, offset, size as usize))
     }
 
-    /// The value of type `ty` that `cells`, which are its bytes, hold.
-    fn loaded_value(&self, ty: Type, cells: &[Cell]) -> RuntimeValue {
-        let bits = cells
+    /// The value of type `ty` that bytes `offset..offset + size` of object
+    /// `index` hold.
+    fn loaded_value(&self, ty: Type, index: usize, offset: usize, size: usize) -> RuntimeValue {
+        let object = &self.objects[index];
+        let bits = object.bytes[offset..offset + size]
             .iter()
             .rev()
-            .fold(0_u128, |bits, cell| (bits << 8) | u128::from(cell.byte));
+            .fold(0_u128, |bits, &byte| (bits << 8) | u128::from(byte));
         match ty {
             | Type::I1 if bits > 1 => RuntimeValue::Poison,
             | Type::F16 | Type::BF16 => RuntimeValue::half(ty, truncate_u16(bits)),
@@ -247,10 +266,11 @@ impl<'a> Memory<'a> {
             | Type::F80 => RuntimeValue::F80(X87::from_bits(bits)),
             | Type::F128 => RuntimeValue::F128(bits),
             | Type::Ptr => {
-                let provenance = cells[0].provenance;
-                let whole = cells.iter().enumerate().all(|(index, cell)| {
-                    usize::from(cell.tag) == usize::from(Cell::FRAGMENT_TAG) + index
-                        && cell.provenance == provenance
+                let provenance = object.provenance_at(offset);
+                let whole = (0..size).all(|position| {
+                    usize::from(object.tags[offset + position])
+                        == usize::from(Tag::FRAGMENT) + position
+                        && object.provenance_at(offset + position) == provenance
                 });
                 let address = truncate_u64(bits);
                 RuntimeValue::Ptr(if whole && provenance.is_some() {
@@ -275,12 +295,14 @@ impl<'a> Memory<'a> {
         address: RuntimeValue,
         align: Align,
     ) -> Result<(), Fault> {
-        let size = ty.bytes();
-        let (index, offset) = self.resolve(address, u64::from(size), align, true)?;
-        let cells = &mut self.objects[index].cells[offset..offset + size as usize];
+        let size = ty.bytes() as usize;
+        let (index, offset) = self.resolve(address, size as u64, align, true)?;
+        let arena = self.arena;
+        let object = &mut self.objects[index];
         let (bits, provenance) = match value {
             | RuntimeValue::Poison => {
-                cells.fill(Cell::POISON);
+                object.bytes[offset..offset + size].fill(0);
+                object.tags[offset..offset + size].fill(Tag::POISON);
                 return Ok(());
             },
             | RuntimeValue::Int(bits) | RuntimeValue::F128(bits) => (bits, None),
@@ -290,16 +312,17 @@ impl<'a> Memory<'a> {
             | RuntimeValue::F80(value) => (value.to_bits(), None),
             | RuntimeValue::Ptr(pointer) => (u128::from(pointer.address), Some(pointer)),
         };
-        for (position, cell) in cells.iter_mut().enumerate() {
-            let byte = truncate_u8(bits >> (8 * position));
-            *cell = match provenance {
-                | Some(pointer) => Cell {
-                    provenance: pointer.provenance,
-                    byte,
-                    tag: Cell::FRAGMENT_TAG + truncate_u8(position as u128),
-                },
-                | None => Cell::data(byte),
+        for position in 0..size {
+            object.bytes[offset + position] = truncate_u8(bits >> (8 * position));
+            object.tags[offset + position] = match provenance {
+                | Some(_) => Tag::FRAGMENT + truncate_u8(position as u128),
+                | None => Tag::DATA,
             };
+        }
+        if let Some(pointer) = provenance
+            && (pointer.provenance.is_some() || !object.provenance.is_empty())
+        {
+            object.provenance_mut(arena)?[offset..offset + size].fill(pointer.provenance);
         }
         Ok(())
     }
@@ -321,20 +344,34 @@ impl<'a> Memory<'a> {
         let (from, from_offset) = self.resolve(source, size, align, false)?;
         let (to, to_offset) = self.resolve(destination, size, align, true)?;
         let len = usize::try_from(size).map_err(|_| UbKind::OutOfBounds)?;
+        let arena = self.arena;
         if from == to {
             if !may_overlap && from_offset < to_offset + len && to_offset < from_offset + len {
                 return Err(UbKind::OverlappingCopy.into());
             }
-            self.objects[to]
-                .cells
-                .copy_within(from_offset..from_offset + len, to_offset);
+            let object = &mut self.objects[to];
+            let range = from_offset..from_offset + len;
+            object.bytes.copy_within(range.clone(), to_offset);
+            object.tags.copy_within(range.clone(), to_offset);
+            if !object.provenance.is_empty() {
+                object.provenance.copy_within(range, to_offset);
+            }
         } else {
             let [source, destination] = self
                 .objects
                 .get_disjoint_mut([from, to])
                 .expect("distinct objects are disjoint");
-            destination.cells[to_offset..to_offset + len]
-                .copy_from_slice(&source.cells[from_offset..from_offset + len]);
+            let (range, place) = (from_offset..from_offset + len, to_offset..to_offset + len);
+            destination.bytes[place.clone()].copy_from_slice(&source.bytes[range.clone()]);
+            destination.tags[place.clone()].copy_from_slice(&source.tags[range.clone()]);
+            // Without a provenance array, the source's fragments are of
+            // pointers without provenance.
+            if !source.provenance.is_empty() {
+                destination.provenance_mut(arena)?[place]
+                    .copy_from_slice(&source.provenance[range]);
+            } else if !destination.provenance.is_empty() {
+                destination.provenance[place].fill(None);
+            }
         }
         Ok(())
     }
@@ -353,12 +390,14 @@ impl<'a> Memory<'a> {
             return Ok(());
         }
         let (index, offset) = self.resolve(destination, size, align, true)?;
-        let cell = match byte {
-            | RuntimeValue::Int(bits) => Cell::data(truncate_u8(bits)),
-            | _ => Cell::POISON,
+        let (value, tag) = match byte {
+            | RuntimeValue::Int(bits) => (truncate_u8(bits), Tag::DATA),
+            | _ => (0, Tag::POISON),
         };
         let len = usize::try_from(size).map_err(|_| UbKind::OutOfBounds)?;
-        self.objects[index].cells[offset..offset + len].fill(cell);
+        let object = &mut self.objects[index];
+        object.bytes[offset..offset + len].fill(value);
+        object.tags[offset..offset + len].fill(tag);
         Ok(())
     }
 
@@ -390,10 +429,8 @@ impl<'a> Memory<'a> {
                 let (object, object_offset) = self.resolve(args[0], count, align, false)?;
                 let (expected, expected_offset) = self.resolve(args[1], count, align, false)?;
                 let count = usize::try_from(count).map_err(|_| UbKind::OutOfBounds)?;
-                let equal = self.objects[object].cells[object_offset..object_offset + count]
-                    .iter()
-                    .zip(&self.objects[expected].cells[expected_offset..expected_offset + count])
-                    .all(|(a, b)| a.byte == b.byte);
+                let equal = self.objects[object].bytes[object_offset..object_offset + count]
+                    == self.objects[expected].bytes[expected_offset..expected_offset + count];
                 if equal {
                     copy(self, args[0], args[2])?;
                 } else {
@@ -618,7 +655,7 @@ impl<'a> Memory<'a> {
 impl Memory<'_> {
     #[cfg(test)]
     pub(super) fn backing_cells(&self) -> usize {
-        self.objects.iter().map(|object| object.cells.len()).sum()
+        self.objects.iter().map(|object| object.bytes.len()).sum()
     }
 
     /// Allocates an object of `size` poison bytes and returns a pointer to
@@ -666,23 +703,23 @@ impl Memory<'_> {
             object.kind = kind;
             object.size = len;
             object.next_free = None;
-            object.cells.fill(Cell::POISON);
+            object.bytes.fill(0);
+            object.tags.fill(Tag::POISON);
             index
         } else {
             if self.objects.len() >= u32::MAX as usize - 1 {
                 return Err(Fault::Unsupported(Unsupported::AddressSpace));
             }
-            let mut cells = ArenaVec::new_in(self.arena);
-            cells
-                .try_reserve_exact(capacity)
-                .map_err(|_| Fault::Unsupported(Unsupported::ObjectSize))?;
-            cells.resize(capacity, Cell::POISON);
+            let bytes = filled(self.arena, capacity, 0)?;
+            let tags = filled(self.arena, capacity, Tag::POISON)?;
             self.objects.push(Object {
                 base,
                 generation: 0,
                 kind,
                 size: len,
-                cells: cells.leak(),
+                bytes,
+                tags,
+                provenance: &mut [],
                 next_free: None,
                 cursor: VaCursor::default(),
             });
@@ -717,7 +754,7 @@ impl Memory<'_> {
         );
         object.generation = object.generation.wrapping_add(1);
         object.kind = ObjectKind::Free;
-        let len = object.cells.len();
+        let len = object.bytes.len();
         let base = object.base;
         #[expect(
             clippy::cast_possible_truncation,
@@ -813,31 +850,44 @@ impl Memory<'_> {
     /// as a global's initializer does.
     pub(crate) fn initialize(&mut self, pointer: Pointer, bytes: &[u8]) {
         let index = pointer.provenance.expect("a fresh object").index();
-        let mut bytes = bytes.iter().copied();
         let object = &mut self.objects[index];
-        for cell in &mut object.cells[..object.size] {
-            *cell = Cell::data(bytes.next().unwrap_or(0));
-        }
+        let size = object.size;
+        let written = bytes.len().min(size);
+        object.bytes[..written].copy_from_slice(&bytes[..written]);
+        object.bytes[written..size].fill(0);
+        object.tags[..size].fill(Tag::DATA);
     }
 
     /// Writes a pointer into a fresh object at `offset`, as a relocation
     /// does, ignoring alignment and constness.
-    pub(crate) fn relocate(&mut self, object: Pointer, offset: u64, value: Pointer) {
+    pub(crate) fn relocate(
+        &mut self,
+        object: Pointer,
+        offset: u64,
+        value: Pointer,
+    ) -> Result<(), Fault> {
         let index = object.provenance.expect("a fresh object").index();
+        let arena = self.arena;
         let object = &mut self.objects[index];
-        let cells = &mut object.cells[..object.size];
-        for position in 0..8 {
-            let cell = usize::try_from(offset + position)
+        let size = object.size;
+        let place = |position: u64| {
+            usize::try_from(offset + position)
                 .ok()
-                .and_then(|cell| cells.get_mut(cell));
-            if let Some(cell) = cell {
-                *cell = Cell {
-                    provenance: value.provenance,
-                    byte:       truncate_u8(u128::from(value.address >> (8 * position))),
-                    tag:        Cell::FRAGMENT_TAG + truncate_u8(u128::from(position)),
-                };
+                .filter(|&place| place < size)
+        };
+        if value.provenance.is_some() || !object.provenance.is_empty() {
+            let provenance = object.provenance_mut(arena)?;
+            for place in (0..8).filter_map(place) {
+                provenance[place] = value.provenance;
             }
         }
+        for position in 0..8 {
+            if let Some(place) = place(position) {
+                object.bytes[place] = truncate_u8(u128::from(value.address >> (8 * position)));
+                object.tags[place] = Tag::FRAGMENT + truncate_u8(u128::from(position));
+            }
+        }
+        Ok(())
     }
 
     /// Writes defined bytes into a fresh object at `offset`, as a label
@@ -845,13 +895,13 @@ impl Memory<'_> {
     pub(crate) fn initialize_bytes(&mut self, object: Pointer, offset: u64, bytes: &[u8]) {
         let index = object.provenance.expect("a fresh object").index();
         let object = &mut self.objects[index];
-        let cells = &mut object.cells[..object.size];
         for (position, &byte) in bytes.iter().enumerate() {
-            let cell = usize::try_from(offset + position as u64)
+            if let Some(place) = usize::try_from(offset + position as u64)
                 .ok()
-                .and_then(|cell| cells.get_mut(cell));
-            if let Some(cell) = cell {
-                *cell = Cell::data(byte);
+                .filter(|&place| place < object.size)
+            {
+                object.bytes[place] = byte;
+                object.tags[place] = Tag::DATA;
             }
         }
     }
@@ -867,14 +917,15 @@ impl Memory<'_> {
     ) -> Result<(), Fault> {
         let (index, offset) = self.resolve(pointer, 0, Align::BYTE, false)?;
         let object = &self.objects[index];
-        for cell in &object.cells[offset..object.size] {
-            if cell.tag == Cell::POISON_TAG {
+        for place in offset..object.size {
+            if object.tags[place] == Tag::POISON {
                 return Err(UbKind::PoisonInHostCall.into());
             }
-            if cell.byte == 0 {
+            let byte = object.bytes[place];
+            if byte == 0 {
                 return Ok(());
             }
-            out.push(cell.byte);
+            out.push(byte);
         }
         Err(UbKind::OutOfBounds.into())
     }

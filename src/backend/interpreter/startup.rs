@@ -144,7 +144,8 @@ impl Machine<'_, '_, '_> {
                         provenance: address.provenance,
                     };
                     self.memory
-                        .relocate(relocation.object, relocation.offset, value);
+                        .relocate(relocation.object, relocation.offset, value)
+                        .map_err(|fault| self.trap(fault, location))?;
                 }
             }
         }

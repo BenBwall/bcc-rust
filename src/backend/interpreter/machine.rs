@@ -1137,7 +1137,9 @@ impl<'m, 'ir, 'a> Machine<'m, 'ir, 'a> {
                     address:    target.address.wrapping_add_signed(relocation.addend),
                     provenance: target.provenance,
                 };
-                memory.relocate(pointer, relocation.offset, value);
+                memory
+                    .relocate(pointer, relocation.offset, value)
+                    .map_err(|_| Trap::BadEntry(EntryError::GlobalTooLarge))?;
             }
         }
         Ok(Self {
