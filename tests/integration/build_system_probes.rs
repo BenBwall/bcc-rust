@@ -482,7 +482,7 @@ mod tests {
         let unused = |option: &str| {
             format!(
                 "clang: warning: argument unused during compilation: '{option}' \
-                 [-Wunused-command-line-argument]\n"
+                 [-Wunused-command-line-argument]"
             )
         };
         for (args, warned) in [
@@ -505,12 +505,11 @@ mod tests {
                 stderr(&output)
             );
             let text = stderr(&output);
-            let warnings: String = text
+            let warnings: Vec<&str> = text
                 .lines()
                 .filter(|line| line.contains("warning:"))
-                .map(|line| format!("{line}\n"))
                 .collect();
-            let expected: String = warned.iter().map(|option| unused(option)).collect();
+            let expected: Vec<String> = warned.iter().map(|option| unused(option)).collect();
             assert_eq!(warnings, expected, "{args:?}");
             // The command bcc runs keeps `-pie` only where Clang's link
             // reads it.
@@ -617,12 +616,15 @@ mod tests {
                 );
             }
         }
-        use std::os::unix::fs::FileTypeExt as _;
-        assert!(
-            std::fs::metadata("/dev/null")
-                .unwrap()
-                .file_type()
-                .is_char_device()
-        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::FileTypeExt as _;
+            assert!(
+                std::fs::metadata("/dev/null")
+                    .unwrap()
+                    .file_type()
+                    .is_char_device()
+            );
+        }
     }
 }
