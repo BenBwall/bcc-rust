@@ -618,3 +618,17 @@ their group is on (`-Wcast-qual`, `-Wstrict-prototypes`,
 `-Wmissing-prototypes` are off unless named), save Clang's
 `-Wstring-plus-int`, a test of the operand's expression kind on each `+`,
 and the record of each file-scope function declaration's prototype.
+
+Measured on the dev-profile binaries of `main` and this branch, five
+interleaved runs each, `--clang-mode -fsyntax-only -Wall -Wextra`, median
+user CPU and peak resident set: `sqlite3.c` 4.01 s and 374 MB on `main`,
+3.99 s and 376 MB here; the memory audit's `funcs50k.c` (50,000 external
+definitions without prototypes) 11.61 s and 910 MB, 11.58 s and 913 MB. A
+first measurement found Clang's missing-prototype words prepared for every
+such definition whether or not the warning was on (+20% CPU on
+`funcs50k.c`); they are now prepared only where it is. `--gcc-mode` and the
+audit's `onefunc100k.c` and `nest14.c` showed no change beyond noise in the
+first, contended, round. The assembly (`-S`) of the 289 units of
+`tests/fixtures/programs`, zlib, cJSON and lz4 that compile without a
+diagnostic under either identity is byte for byte the same from both
+binaries.
