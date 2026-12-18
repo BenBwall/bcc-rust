@@ -95,7 +95,10 @@ impl Analyzer<'_, '_, '_> {
         if unsupported
             || self.tainted
             || self.context.configuration.compiler_identity().rules() != RuleSet::Clang
-            || self.context.error_count() != 0
+            // Clang leaves the analysis out after an error read by the end of
+            // the function that is no promoted warning
+            // (`hasUncompilableErrorOccurred`), not after a later one.
+            || self.uncompilable_error()
             || !GROUPS.iter().any(|&group| {
                 self.context
                     .group_severity(group, function.syntax.source_vectors)

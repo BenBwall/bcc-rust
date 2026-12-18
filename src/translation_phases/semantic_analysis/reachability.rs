@@ -491,7 +491,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Whether an error that is not a promoted warning has been reported
     /// before the current function's end, which keeps Clang from asking its
     /// graph which warnings are reachable.
-    fn uncompilable_error(&mut self) -> bool {
+    pub(super) fn uncompilable_error(&mut self) -> bool {
         // An error by default, a warning group's included, as GCC counts
         // them.
         self.hard_errors != 0 || self.unused.gcc_errors != 0 || self.prior_error_read()
