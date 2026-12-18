@@ -25,7 +25,9 @@
 //! `extern inline`), as GCC and Clang leave it: such a body is never the
 //! function's own, so it reports nothing where it is expanded and adds no
 //! reference to the external symbol. A static function is instrumented
-//! wherever its body is expanded, with its own address. An interrupt
+//! wherever its body is expanded, with its own address, except, under
+//! GCC's rules, the `always_inline` functions of bcc's resource headers,
+//! whose GCC counterparts are GNU `extern inline`. An interrupt
 //! handler, and any
 //! function on WebAssembly, whose code has no return addresses, are refused
 //! by name. The routines are the program's: the unit may define them, with
@@ -116,7 +118,8 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
         let attributes = self.unit.sema.entity_attributes(binding);
         let excluded = inline_only
             || attributes.is_some_and(|attributes| attributes.no_instrument)
-            || self.weak_inline_gcc_leaves(binding);
+            || self.weak_inline_gcc_leaves(binding)
+            || self.gcc_header_intrinsic(binding, source);
         let entry = self.unit.module.function(func).entry;
         if excluded || entry == EntryConvention::Naked {
             return Ok(());
@@ -186,6 +189,35 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                 definition.binding == binding && definition.kind == DefinitionKind::Inline
             })
             && (attributes.inlining == Inlining::Always || self.record.gnu_inline)
+    }
+
+    /// Under GCC's rules, whether `binding`, defined at `source`, is an
+    /// `always_inline` function of one of bcc's resource headers, which
+    /// GCC leaves without calls: bcc's intrinsic headers stand in for GCC's,
+    /// whose functions are all GNU `extern inline` (`__gnu_inline__`,
+    /// `__always_inline__`, `__artificial__`), and GCC instruments no such
+    /// definition, inlined or not. bcc's are `static`, as Clang's are, and
+    /// Clang instruments them as any other. A user's `always_inline`
+    /// function, in a system header or not, is instrumented under both.
+    /// GNU extension: GCC manual, "Instrumentation Options",
+    /// `-finstrument-functions`.
+    fn gcc_header_intrinsic(&self, binding: usize, source: SourceVectors) -> bool {
+        let context = &self.unit.context;
+        context.configuration.compiler_identity().rules() == RuleSet::Gcc
+            && self
+                .unit
+                .sema
+                .entity_attributes(binding)
+                .is_some_and(|attributes| attributes.inlining == Inlining::Always)
+            && context
+                .get_source_vectors(source)
+                .first()
+                .is_some_and(|vector| {
+                    let file = context.physical_source_file(vector.source_file_index);
+                    context
+                        .get_source_file(file)
+                        .starts_with(crate::headers::DIRECTORY)
+                })
     }
 
     /// Calls the exit routine where the function is about to return, or to

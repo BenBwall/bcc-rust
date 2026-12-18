@@ -227,6 +227,43 @@ mod tests {
         }
     }
 
+    /// The `always_inline` functions of bcc's intrinsic headers get no calls
+    /// under GCC's rules, as GCC's own headers' GNU `extern inline` ones get
+    /// none from GCC 13.3, and calls under Clang's, as Clang 23 gives its
+    /// headers' `static` ones; a user's `static` `always_inline` function
+    /// gets them under both, as in both compilers.
+    #[test]
+    fn intrinsic_header_functions_follow_each_identity() {
+        let source = "#include <xmmintrin.h>\nstatic inline __attribute__((always_inline)) int \
+                      g(int x) { return x + 1; }\nint f(float *p) { _mm_storeu_ps(p, \
+                      _mm_add_ps(_mm_loadu_ps(p), _mm_set1_ps(1.0f))); return g(1); }\n";
+        for (identity, intrinsics) in [
+            ("--compiler-identity=gcc", false),
+            ("--compiler-identity=clang", true),
+        ] {
+            // Freestanding: `<mm_malloc.h>` needs a C library otherwise.
+            let output = bcc(&[
+                TARGET,
+                "-ffreestanding",
+                "-nostdlibinc",
+                identity,
+                "-finstrument-functions",
+                "--emit=ir",
+                "--input",
+                source,
+            ]);
+            assert!(output.status.success(), "{}", text(&output.stderr));
+            let ir = text(&output.stdout);
+            assert!(ir.contains("func_addr @f"), "{identity}: {ir}");
+            assert!(ir.contains("func_addr @g"), "{identity}: {ir}");
+            assert_eq!(
+                ir.contains("func_addr @_mm_add_ps"),
+                intrinsics,
+                "{identity}: {ir}"
+            );
+        }
+    }
+
     /// The variants of the option bcc does not implement are refused by
     /// name, not as an unknown `-f`.
     #[test]
