@@ -137,6 +137,7 @@ mod inspection;
 use std::cell::Cell;
 
 pub(crate) use attributes::{
+    AttributeGroups,
     clang_attribute_version,
     gcc_attribute_version,
 };
