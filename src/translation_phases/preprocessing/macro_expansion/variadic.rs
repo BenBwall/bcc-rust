@@ -552,13 +552,7 @@ impl<'x> Expander<'_, '_, '_, 'x> {
                 // which `#` spells (GCC's `PREV_WHITE` on their first
                 // token): `#` of `f(a, ## __VA_ARGS__)` for `(a, 1)` is
                 // `"f(a, 1)"`.
-                let mut written = argument.tokenizer.clone();
-                if let Some(white) = written
-                    .next_item(self.context)
-                    .filter(|t| t.kind == T::Whitespace)
-                    && std::iter::from_fn(|| written.next_item(self.context))
-                        .any(|t| !matches!(t.kind, T::Whitespace | T::Newline))
-                {
+                if let Some(white) = self.white_before_argument(argument) {
                     output.push(white);
                 }
                 let mut parameter = tokens[next];
@@ -578,6 +572,54 @@ impl<'x> Expander<'_, '_, '_, 'x> {
             return Some(next + 1);
         }
         None
+    }
+
+    /// The white space written before the first token of `argument`, the
+    /// variable arguments after a GNU comma paste, which `#` spells: none
+    /// for an argument of white space alone (its replay ends with the
+    /// parenthesis that closes the call, which is no part of it). Under
+    /// GCC's rules the space is the first token's own (`PREV_WHITE`), so an
+    /// argument that begins with another macro's expansion, as `NEST(E, a,
+    /// ALIAS)` passes `1` for `ALIAS`, has none: GCC drops the padding that
+    /// leads an argument (`collect_args` in `libcpp/macro.cc`), where Clang
+    /// keeps the space. GNU extension: GCC preprocessor manual, "Variadic
+    /// Macros"; C99: §6.10.3.2 paragraph 2, p. 153; PDF p. 165.
+    fn white_before_argument(
+        &mut self,
+        argument: &'x FunctionLikeMacroArgument<'x>,
+    ) -> Option<PreprocessorToken> {
+        use PreprocessorTokenType as T;
+        let mut written = argument.tokenizer.clone();
+        let white = written
+            .next_item(self.context)
+            .filter(|t| t.kind == T::Whitespace)?;
+        let mut depth = 0_usize;
+        let first = std::iter::from_fn(|| written.next_item(self.context))
+            .take_while(|t| match t.kind {
+                | T::OpeningParenthesis => {
+                    depth += 1;
+                    true
+                },
+                | T::ClosingParenthesis if depth == 0 => false,
+                | T::ClosingParenthesis => {
+                    depth -= 1;
+                    true
+                },
+                | _ => true,
+            })
+            .find(|t| !matches!(t.kind, T::Whitespace | T::Newline))?;
+        if self.context.configuration.compiler_identity().rules() == RuleSet::Gcc {
+            if white.source_vectors.length() == 0 || first.source_vectors.length() == 0 {
+                return None;
+            }
+            let space = self.context.first_source_vector(white.source_vectors);
+            let (file, end) = (space.source_file_index, space.end());
+            let token = self.context.first_source_vector(first.source_vectors);
+            if file != token.source_file_index || end != token.index as usize {
+                return None;
+            }
+        }
+        Some(white)
     }
 
     #[cold]

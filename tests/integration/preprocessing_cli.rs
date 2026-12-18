@@ -227,11 +227,42 @@ mod tests {
                 "#define CALL(m) m\n",
                 "E(a) N(a) CALL(E(a)) XS(E(a)) XS(N(a)) XS(E(a, 1))\n",
                 "XS(E(a,1)) XS(S(a, 1)) XS(S(a,1)) XS(S(a,  1 ,  2)) E(a,1) S(a, 1)\n",
+                // An argument of white space alone keeps none: the
+                // parenthesis that closes the call is no part of it.
+                "#define N(fmt, args...) f(fmt, ## args)\n",
+                "XS(S(a, )) XS(S(a,)) XS(E(a, )) XS(N(a, )) XS(S(a, (b))) XS(S(a, ( ))) S(a, ) \
+                 E(a, )\n",
             ),
             concat!(
                 "f(a) f(a) f(a) \"f(a)\" \"f(a)\" \"f(a , 1)\"\n",
                 "\"f(a ,1)\" \"f(a, 1)\" \"f(a,1)\" \"f(a, 1 , 2)\" f(a ,1) f(a, 1)\n",
+                "\"f(a,)\" \"f(a,)\" \"f(a ,)\" \"f(a,)\" \"f(a, (b))\" \"f(a, ( ))\" f(a,) f(a ,)\n",
             ),
+        );
+    }
+
+    /// Variable arguments that begin with another macro's expansion, passed
+    /// on by a macro that forwards them: GCC drops the padding that leads
+    /// an argument, so only white space written before the token itself
+    /// counts, where Clang keeps the space (GCC 14.2, Clang 23).
+    #[test]
+    fn forwarded_arguments_keep_their_space_as_each_compiler_does() {
+        let source = concat!(
+            "#define E(fmt, ...) f(fmt, ##__VA_ARGS__)\n",
+            "#define S0(x) #x\n",
+            "#define S(x) S0(x)\n",
+            "#define NEST(F, ...) F(__VA_ARGS__)\n",
+            "#define ALIAS 1\n",
+            "#define EMPTY\n",
+            "S(NEST(E,a, ALIAS)) S(NEST(E,a, 1)) S(NEST(E,a, EMPTY 1)) S(E(a, ALIAS))\n",
+        );
+        assert_eq!(
+            preprocessed("--gcc-mode", source),
+            "\"f(a,1)\" \"f(a, 1)\" \"f(a, 1)\" \"f(a, 1)\"\n"
+        );
+        assert_eq!(
+            preprocessed("--clang-mode", source),
+            "\"f(a, 1)\" \"f(a, 1)\" \"f(a, 1)\" \"f(a, 1)\"\n"
         );
     }
 
