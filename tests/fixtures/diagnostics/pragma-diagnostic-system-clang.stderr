@@ -1,4 +1,4 @@
-pragma-diagnostic-system-clang.c:12:5: warning: `LOUD` is not defined; it evaluates to 0
+pragma-diagnostic-system-clang.c:12:5: warning: 'LOUD' is not defined, evaluates to 0 [-Wundef]
    12 | #if LOUD
-      |     ^~~~
+      |     ^
 1 warning generated.

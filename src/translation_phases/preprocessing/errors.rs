@@ -562,6 +562,11 @@ pub(crate) enum PreprocessorErrorType<'tu> {
     STDCPragmaDirectiveWithoutOnOffSwitch,
     MissingOnOffSwitchInSTDCPragma(&'tu str),
     PragmaOnceInNonHeader,
+    /// GCC: a directive it keeps only for compatibility (`#assert`,
+    /// `#unassert`, `#import`), which `-Wdeprecated` reports unless
+    /// `-pedantic` reports it as an extension (`directive_diagnostics` in
+    /// GCC 14's `libcpp/directives.cc`).
+    DeprecatedDirective(&'static str),
     /// `#pragma GCC system_header` in the primary source file, which is never
     /// a system header; the pragma is ignored, as in GCC and Clang. An
     /// implementation-defined pragma, C99 §6.10.6 paragraph 1, p. 159; PDF
@@ -1574,6 +1579,9 @@ impl PreprocessorErrorType<'_> {
             },
             | Self::PragmaOnceInNonHeader =>
                 new("`#pragma once` in main file").label("only affects files that are included"),
+            | Self::DeprecatedDirective(name) =>
+                new(format_in!(arena, "#{name} is a deprecated GCC extension"))
+                    .label("kept for compatibility"),
             | Self::StringizedTrailingBackslash =>
                 new("invalid string literal, ignoring final '\\'")
                     .label("this `\\` would escape the closing quote"),
@@ -1976,6 +1984,32 @@ impl PreprocessorError<'_> {
             | _ => format_in!(arena, "-W{name}"),
         };
         let (message, suffixed) = match (format, &self.error_type) {
+            // `-Wundef` (GCC 14's `libcpp/expr.cc` and Clang 23's
+            // `warn_pp_undef_identifier`).
+            | (F::Gcc, PreprocessorErrorType::UndefinedIdentifierInPreprocessorExpression(name)) => (
+                format_in!(
+                    arena,
+                    "\"{name}\" is not defined, evaluates to 0 [{}]",
+                    option("undef")
+                ),
+                true,
+            ),
+            | (F::Clang, PreprocessorErrorType::UndefinedIdentifierInPreprocessorExpression(name)) => (
+                format_in!(
+                    arena,
+                    "'{name}' is not defined, evaluates to 0 [{}]",
+                    option("undef")
+                ),
+                true,
+            ),
+            | (_, PreprocessorErrorType::DeprecatedDirective(name)) => (
+                format_in!(
+                    arena,
+                    "#{name} is a deprecated GCC extension [{}]",
+                    option("deprecated")
+                ),
+                true,
+            ),
             | (F::Gcc, PreprocessorErrorType::WarningDirective(message)) => (
                 format_in!(arena, "#warning {} [{}]", message.trim(), option("cpp")),
                 true,
@@ -2318,6 +2352,7 @@ impl GetSeverity for PreprocessorError<'_> {
             | PreprocessorErrorType::DeprecatedMacro(..)
             | PreprocessorErrorType::PragmaMessage { error: false, .. }
             | PreprocessorErrorType::PragmaOnceInNonHeader
+            | PreprocessorErrorType::DeprecatedDirective(_)
             | PreprocessorErrorType::SystemHeaderPragmaInMainFile
             | PreprocessorErrorType::StringizedTrailingBackslash
             | PreprocessorErrorType::StorageOrderPragmaOperand { .. }

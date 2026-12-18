@@ -176,6 +176,12 @@ impl<'tu, 'x> Expander<'_, 'tu, '_, 'x> {
         let Some((header_source_index, include_search_index)) = header_source_index else {
             return;
         };
+        // `#import` reads a header once (GNU extension: GCC manual,
+        // "Alternatives to Wrapper #ifndef").
+        if self.context.string_cache.at(directive.contents) == "import" {
+            let identity = self.context.file_identity(header_source_index);
+            _ = self.state.once_set.insert(identity);
+        }
         // The main source contributes one frame. Macro frames and headers
         // whose processing has finished do not consume the nesting limit
         // (C99 §6.10.2p6).
