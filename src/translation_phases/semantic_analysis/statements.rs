@@ -793,9 +793,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             // (`JumpScopeChecker`); GCC a jump into a scope once it has read
             // both the `goto` and its label.
             let read = match label.definition {
-                | Some(definition) => self
-                    .context
-                    .later_parser_token(jump.source.source_vectors, definition.source_vectors),
+                | Some(definition) => crate::translation_phases::Context::later_parser_token(
+                    jump.source.source_vectors,
+                    definition.source_vectors,
+                ),
                 | None => jump.source.source_vectors,
             };
             let order = self.function_end_report(label.closing, read);

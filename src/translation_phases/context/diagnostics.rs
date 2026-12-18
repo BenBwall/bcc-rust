@@ -138,11 +138,7 @@ impl<'tu> Context<'tu> {
     }
 
     /// Of two parser tokens' vectors, the one read later.
-    pub(crate) fn later_parser_token(
-        &self,
-        left: SourceVectors,
-        right: SourceVectors,
-    ) -> SourceVectors {
+    pub(crate) fn later_parser_token(left: SourceVectors, right: SourceVectors) -> SourceVectors {
         let start = |source: SourceVectors| {
             (source.length() != 0)
                 .then(|| SourceArena::decode(source))

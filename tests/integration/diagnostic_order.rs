@@ -425,17 +425,13 @@ mod tests {
         let scope_warning = format!("{scope}#warning after function\nint next;\n");
         let tentative = "struct S;\nstruct S tentative;\n#warning read-before-end-of-unit\n";
         let label = "void f(void) { unused_label: ; }\n#include \"missing-inner.h\"\n";
+        // A label's warning comes where its function ends, before the
+        // later functions' errors, whether or not the limit cuts them.
+        let inv_min = "int x = ;\nvoid lab0(void) { l0: ; }\nint y1 = ;\nint y2 = ;\nint y3 = \
+                       ;\nint y4 = ;\nint y5 = ;\nint y6 = ;\nint a = missing;\n";
         // Clang reads a token a macro wrote after the brace with the whole
         // invocation, `#error` inside it included, before it decides about
         // `-Wreturn-type`.
-        // A label's warning comes where its function ends, before the
-        // later functions' errors, whether or not the limit cuts them.
-        let inv_min = format!(
-            "int x = ;\nvoid lab0(void) {{ l0: ; }}\n{}int a = missing;\n",
-            (1..=6)
-                .map(|n| format!("int y{n} = ;\n"))
-                .collect::<String>()
-        );
         let return_macro =
             "#define DECL(...) int next;\nint f(void) {}\nDECL(\n#error inside invocation\n)\n";
         let cases: [(&str, &[&str], bool, &[&str]); 30] = [
@@ -579,13 +575,13 @@ mod tests {
                 &["2:fatal-error"],
             ),
             (
-                &inv_min,
+                inv_min,
                 &["--clang-mode", "-Wall", "-ferror-limit=1"],
                 false,
                 &["1:error", "2:warning"],
             ),
             (
-                &inv_min,
+                inv_min,
                 &["--clang-mode", "-Wall", "-ferror-limit=0"],
                 false,
                 &[

@@ -778,7 +778,7 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
                 continue;
             }
             let sortable = next.is_some_and(|(_, sortable, _)| sortable);
-            if !(sortable && next.map(|(_, _, phase)| phase) == run_phase) && !run.is_empty() {
+            if (!sortable || next.map(|(_, _, phase)| phase) != run_phase) && !run.is_empty() {
                 self.close_run(&mut run, &mut reached);
             }
             let Some((_, _, phase)) = next else {
