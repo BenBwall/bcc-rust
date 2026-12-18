@@ -24,7 +24,8 @@
 //! the vectors of a unit built with `-mavx2` in every place the psABI
 //! gives them. `x86_wide_immediates.c` passes immediates that change value
 //! when they convert to their builtin's parameter type. `x86_random.c`
-//! draws numbers from RDRAND and RDSEED.
+//! draws numbers from RDRAND and RDSEED, and `x86_cpu_queries.c` asks which
+//! features the processor has in every way a program can.
 
 #[cfg(test)]
 #[expect(
@@ -986,6 +987,71 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
             text(&stepped.stderr)
         );
     }
+
+    /// `__builtin_cpu_supports`, `<cpuid.h>` and `_xgetbv` agree on every
+    /// arm, and a program that checks for RDRAND before it draws takes its
+    /// fallback where the processor lacks it, as the pinned Clang's build
+    /// does. The interpreter answers from its modeled processor
+    /// (`backend/interpreter/processor.rs`), and prints those answers.
+    #[test]
+    fn processor_queries_agree_on_every_arm() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let source = fixture("x86_cpu_queries.c");
+        let expected = build_and_run("target/llvm/bin/clang", &source, &[]);
+        assert!(expected.contains("queries agree: yes"), "{expected}");
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            for (defines, flags) in arms(&["-DINTERPRETED"]) {
+                let context = format!("{identity} {flags:?}");
+                let stdout = run_arm(identity, &source, defines, flags, &context);
+                let wanted = if flags[0] == "--interpret" {
+                    INTERPRETED_QUERIES
+                } else {
+                    expected.as_str()
+                };
+                assert_eq!(stdout, wanted, "{context}");
+            }
+        }
+    }
+
+    /// What `x86_cpu_queries.c` prints in the interpreter.
+    const INTERPRETED_QUERIES: &str = "\
+sse3: 1
+pclmul: 1
+ssse3: 1
+fma: 1
+sse4.1: 1
+sse4.2: 1
+movbe: 1
+popcnt: 1
+aes: 1
+xsave: 1
+f16c: 1
+rdrnd: 0
+cmov: 1
+mmx: 1
+sse: 1
+sse2: 1
+bmi: 1
+avx2: 1
+bmi2: 1
+rdseed: 0
+adx: 1
+avx512f: 0
+sha: 1
+lzcnt: 1
+xcr0: 7
+vendor: BccInterpret, max leaf 13
+intel: 0, amd: 0, x86-64-v3: 1, x86-64-v4: 0
+queries agree: yes
+random: ok
+_mm_malloc: aligned
+";
 
     /// The instructions' own effects on the processor's state, which the
     /// intrinsics leave to them, through LLVM and the native back end, as

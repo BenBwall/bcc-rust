@@ -487,9 +487,13 @@ impl Machine<'_, '_, '_> {
             // semantics; skipping it could silently change the program.
             // An empty template with no outputs runs no instruction: it is
             // a compiler barrier (`asm volatile("" ::: "memory")`), which
-            // the interpreter's exact memory needs no help keeping.
-            | InstData::InlineAsm { asm, .. } => {
+            // the interpreter's exact memory needs no help keeping. CPUID
+            // and `xgetbv` run on the modeled processor (`processor.rs`).
+            | InstData::InlineAsm { asm, args } => {
                 let asm = self.module.inline_asm(asm);
+                if self.modeled_asm(&asm, body.value_list(args))? {
+                    return Ok(None);
+                }
                 if !asm.template.trim().is_empty() || asm.output_count() != 0 {
                     return Err(Fault::Unsupported(Unsupported::InlineAsm));
                 }
