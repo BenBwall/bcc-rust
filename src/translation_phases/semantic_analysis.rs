@@ -400,7 +400,7 @@ pub(crate) fn analyze<'tu>(
             statements: analyzer.assembly,
         },
         expressions: analyzer.expressions.leak(),
-        expression_indices: index.expressions,
+        expression_indices: analyzer.expression_indices,
         flexible_arrays: analyzer.flexible_arrays,
         initializers: analyzer.initializers,
         conversions: index.conversions,
@@ -2594,7 +2594,7 @@ struct Analyzer<'a, 'tu, 's> {
     binding_bounds:           ArenaMap<'tu, usize, &'tu [usize]>,
     next_parameter:           usize,
     function_controls:        ArenaMap<'s, usize, (FunctionControl, Option<RegionId>)>,
-    expression_indices:       ArenaMap<'s, usize, usize>,
+    expression_indices:       ArenaMap<'tu, usize, usize>,
     flexible_arrays:          ArenaMap<'tu, usize, FlexibleArray>,
     initializers:             InitializerFacts<'tu>,
     /// The initializer checker's working storage between initializers.

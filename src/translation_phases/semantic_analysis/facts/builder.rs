@@ -473,6 +473,12 @@ impl<'tu, 's> Builder<'tu, 's> {
             result.extend(source);
             result
         };
+        // Each scratch table is dropped as soon as its copy exists, so
+        // that only one table is held twice at a time: a table of a
+        // mebibyte or more returns its memory as it is dropped.
+        fn copy<'tu, T: Copy>(tu: &'tu Bump, source: ArenaVec<'_, T>) -> &'tu [T] {
+            tu.alloc_slice_copy(&source)
+        }
         let mut expressions = ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tu);
         expressions.extend(self.expression_points);
         let mut vlas = ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tu);
@@ -488,12 +494,12 @@ impl<'tu, 's> Builder<'tu, 's> {
         let mut label_differences = ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tu);
         label_differences.extend(self.label_differences);
         ControlFacts {
-            regions: tu.alloc_slice_copy(&self.regions),
-            statements: tu.alloc_slice_copy(&self.statements),
-            labels: tu.alloc_slice_copy(&self.labels),
-            jumps: tu.alloc_slice_copy(&self.jumps),
-            loops: tu.alloc_slice_copy(&self.loops),
-            switches: tu.alloc_slice_copy(&self.switches),
+            regions: copy(tu, self.regions),
+            statements: copy(tu, self.statements),
+            labels: copy(tu, self.labels),
+            jumps: copy(tu, self.jumps),
+            loops: copy(tu, self.loops),
+            switches: copy(tu, self.switches),
             statement_indices: copy_map(self.statement_indices),
             expression_points: expressions,
             vla_regions: vlas,
