@@ -1,0 +1,4 @@
+sema-return-type-lookahead-missing-include-clang.c:4:10: fatal error: 'missing-header.h' file not found
+    4 | #include "missing-header.h"
+      |          ^~~~~~~~~~~~~~~~~~
+1 error generated.

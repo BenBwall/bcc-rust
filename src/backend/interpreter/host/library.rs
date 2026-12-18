@@ -152,6 +152,7 @@ pub(super) fn signature(name: &str) -> Option<Signature> {
         | "strtold" => fixed(LongDouble, &[Ptr, Ptr]),
         | "atof" => fixed(Double, &[Ptr]),
         | "realloc" => fixed(Ptr, &[Ptr, Wide64]),
+        | "posix_memalign" => fixed(Int, &[Ptr, Wide64, Wide64]),
         | "__errno_location" => fixed(Ptr, &[]),
         | "strerror" => fixed(Ptr, &[Int]),
         | "strerror_r" => fixed(Ptr, &[Int, Ptr, Wide64]),

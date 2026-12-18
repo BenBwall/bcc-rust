@@ -90,7 +90,11 @@ use super::{
 use crate::{
     translation_phases::{
         SourceVector,
-        preprocessor_tokenizer::LexedFiles,
+        pragma_target::TargetRegions,
+        preprocessor_tokenizer::{
+            LexedFiles,
+            TokenSource,
+        },
     },
     util::{
         bump::{
@@ -159,4 +163,9 @@ pub(super) struct PreprocessorState<'pp> {
     pub(super) trace:               Option<Trace<'pp>>,
     /// Where each `#include` read its header name, when a caller asked.
     pub(super) header_names:        Option<ArenaVec<'pp, SourceVector>>,
+    /// GCC's target pragmas in force, for the feature macros
+    /// (`directives/pragma/target.rs`).
+    pub(super) target_regions:      TargetRegions<'pp, 'pp>,
+    /// The replacement list `1` of the feature macros those pragmas define.
+    pub(super) feature_macro_value: Option<TokenSource<'pp>>,
 }

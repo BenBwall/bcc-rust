@@ -1,0 +1,16 @@
+sema-return-type-werror-clang.c:14:1: error: 'label at end of compound statement' is a C23 extension [-Werror,-Wc23-extensions]
+   14 | }
+      | ^
+sema-return-type-werror-clang.c:4:13: error: implicit conversion from `double` to `int` changes value to 1 [-Werror,-Wliteral-conversion]
+    4 |     int x = 1.5;
+      |             ^~~
+sema-return-type-werror-clang.c:10:1: error: non-void function does not return a value in all control paths [-Werror,-Wreturn-type]
+   10 | }
+      | ^
+sema-return-type-werror-clang.c:14:1: error: non-void function does not return a value [-Werror,-Wreturn-type]
+   14 | }
+      | ^
+sema-return-type-werror-clang.c:16:1: error: non-void function does not return a value [-Werror,-Wreturn-type]
+   16 | }
+      | ^
+5 errors generated.

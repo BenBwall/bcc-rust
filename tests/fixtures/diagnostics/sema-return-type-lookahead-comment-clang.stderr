@@ -1,0 +1,4 @@
+sema-return-type-lookahead-comment-clang.c:4:1: error: unterminated block comment
+    4 | /* open
+      | ^~~~~~~
+1 error generated.

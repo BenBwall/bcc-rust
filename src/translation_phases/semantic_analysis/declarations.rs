@@ -231,6 +231,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.tag_discard(tag, s.attributes);
                 let ty = self.types.intern(TypeKind::Tag(tag));
                 self.values.push(ty);
+                let clang =
+                    self.context.configuration.compiler_identity().rules() == RuleSet::Clang;
+                if !define && clang && !self.types.tags[tag].complete.get() {
+                    self.note_forward_alignment(tag, s.attributes);
+                }
                 if define {
                     let attributes = self.layout_attribute_chain(s.attributes);
                     // GCC's `-fpack-struct` packs every structure and union
@@ -238,7 +243,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     self.types.tags[tag]
                         .packed
                         .set(attributes.packed || self.context.configuration.pack_structures());
-                    self.types.tags[tag].alignment.set(attributes.alignment);
+                    // Under Clang's rules an alignment an earlier declaration
+                    // of the tag asked for stays (`note_forward_alignment`).
+                    let earlier = if clang {
+                        self.types.tags[tag].alignment.get()
+                    } else {
+                        0
+                    };
+                    self.types.tags[tag]
+                        .alignment
+                        .set(attributes.alignment.max(earlier));
                     self.record_layout(tag, s.attributes, true);
                     // A record that names no layout takes the one
                     // `-m[no-]ms-bitfields` gives, TCC's option pragma in
@@ -2271,6 +2285,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             for &member in members {
                 self.hardbool_bit_field(member, member.source_vectors);
             }
+        }
+        // A record whose definition asks for an alignment (`aligned`,
+        // `__declspec(align)`) requires its whole alignment of a record that
+        // contains it, even a request below what its members need: Clang's
+        // `MicrosoftRecordLayoutBuilder::getAdjustedElementInfo` takes the
+        // type's alignment when `ASTContext::isAlignmentRequired` says it
+        // carries one, as `cl` does.
+        // C11: §6.7.5 paragraph 6, p. 127; PDF p. 145; MSVC extension.
+        if tag.alignment.get() != 0 {
+            required = required.max(alignment.max(u64::from(tag.alignment.get())));
         }
         tag.required_alignment
             .set(u32::try_from(required).unwrap_or(u32::MAX));

@@ -1,0 +1,4 @@
+sema-return-type-lookahead-error-clang.c:4:2: error: #error late
+    4 | #error late
+      |  ^~~~~
+1 error generated.

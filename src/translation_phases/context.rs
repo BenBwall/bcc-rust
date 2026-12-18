@@ -291,6 +291,9 @@ pub(crate) struct Context<'tu> {
     /// GCC identity only.
     pub(crate) storage_order_pragmas:
         ArenaVec<'tu, super::pragma_storage_order::StorageOrderPragma>,
+    /// The pragmas that give functions a `target` attribute, in order: GCC's
+    /// under the GCC identity, Clang's under Clang's rules.
+    pub(crate) target_pragmas: ArenaVec<'tu, super::pragma_target::TargetPragma<'tu>>,
     /// The bit-field layouts TCC's `#pragma comment(option, "...")` sets,
     /// in order, under the TCC identity only.
     pub(crate) layout_pragmas: ArenaVec<'tu, super::pragma_comment::LayoutPragma>,
@@ -356,6 +359,9 @@ pub(crate) struct Context<'tu> {
     /// Presumed filename identities introduced by `#line`, mapped to the
     /// physical source file whose bytes their vectors still index.
     presumed_files: ArenaMap<'tu, u32, u32>,
+    /// The source files that are bcc's embedded headers, marked where
+    /// header search interns one, whatever a user file's path spells.
+    builtin_headers: ArenaMap<'tu, u32, ()>,
     /// Every configured header search entry in order, the resource
     /// directory included; the first `quote_include_count` are `-iquote`
     /// entries. An entry's index is its identity for `#include_next`.

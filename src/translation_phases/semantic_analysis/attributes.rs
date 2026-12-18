@@ -88,6 +88,7 @@ pub(super) use entities::{
     FormatHolder,
     Subject,
 };
+pub(super) use function_target::TargetReplay;
 pub(super) use written::{
     FallthroughForm,
     MustTailForm,
@@ -402,11 +403,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             chain = item.next;
         }
         let lists = self.declaration_attribute_lists(specifiers, declarator);
+        self.pragma_target_attribute(subject, true);
         for &specifier in &lists {
             if !specifier.recovered {
                 self.entity_attribute_list(subject, specifier);
             }
         }
+        self.pragma_target_attribute(subject, false);
         if let (Subject::Function { binding, .. }, Some(declarator)) = (subject, declarator) {
             self.keep_parameter_nonnull(binding, declarator);
         }

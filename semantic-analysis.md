@@ -325,7 +325,15 @@ natively (`pipeline::tests::middle_end::record_layout`), and
   alignment, or such a member inside a nested record or array of records is a
   requirement `#pragma pack` cannot lower: the containing record is aligned to
   it and so is every record containing that one (`Tag::required_alignment`).
-  MinGW does not propagate it.
+  A record whose own definition asks for an alignment (`aligned`,
+  `__declspec(align)`) requires all of its alignment, even when it asks for
+  less than its members need (Clang's `ASTContext::isAlignmentRequired`):
+  `struct __declspec(align(4)) F { long long x; }` stays 8-aligned inside a
+  `#pragma pack(1)` record. Under Clang's rules a request on a declaration
+  of the record before its definition (`struct __declspec(align(4)) F;`)
+  counts as one on the definition, the largest winning, on every target;
+  GCC ignores attributes on such a declaration. MinGW does not propagate
+  the required alignment.
 - **System V aligned bit-fields.** Without a pack, a bit-field that would
   straddle a unit of its alignment starts the next unit; otherwise an `aligned`
   request no larger than the pack aligns its start. `#pragma pack` overrides
@@ -1708,9 +1716,13 @@ typedef has it too; bcc keeps the attribute only on what declares it.
   the analyzed function as `reachability.rs` does for the warnings above. A
   `void` function is not examined, hosted `main` is exempt under Clang's
   rules, and the analysis is skipped when the warning options disable its
-  reports. `-Wimplicit-fallthrough` reports a `case` that control falls
-  into: under Clang's rules from the same walk, and under GCC's from the
-  statement sequence GCC lowers the body to (see
+  reports. Under Clang's rules it stops, as Clang's analysis-based warnings
+  do, once an error that is no promoted warning has been read
+  (`hasUncompilableErrorOccurred`): a warning `-Werror`, `-Werror=`,
+  `-pedantic-errors` or a pragma made an error, an extension diagnostic
+  included, does not stop it. `-Wimplicit-fallthrough` reports a `case`
+  that control falls into: under Clang's rules from the same walk, and
+  under GCC's from the statement sequence GCC lowers the body to (see
   [Implicit fallthrough](#implicit-fallthrough)).
 - Lowering builds the executable control-flow graph from the retained
   statement and control facts: labels and branch targets, switch dispatch,

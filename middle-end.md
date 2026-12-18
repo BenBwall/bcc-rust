@@ -5072,7 +5072,19 @@ address, as in both compilers. A weak inline definition, which bcc emits
 as a weak definition, is instrumented as Clang instruments it, except
 under GCC's rules when it is GNU `extern inline` or `always_inline`, which
 GCC 13.3 and 14.2 leave without calls (GCC instruments only a plain C99
-weak inline definition). One limit both compilers share: the hooks make a
+weak inline definition). The `always_inline` functions of bcc's embedded
+headers (the intrinsic headers, `<ia32intrin.h>` and the like, and
+`<tgmath.h>`'s overloads) get no calls under GCC's rules: the intrinsic
+headers stand in for GCC's, which declare every such function GNU `extern
+inline` (`__gnu_inline__, __always_inline__, __artificial__`), so GCC 13.3
+calls no routine for `_mm_add_ps`, and GCC's `<tgmath.h>` (the C
+library's) has no such functions. The source manager marks the files
+header search takes from the embedded set, so a user file whose path only
+looks like one keeps its calls; bcc
+declares them `static`, as Clang's headers do, and under Clang's rules they
+are instrumented as Clang instruments its own. A user's `always_inline`
+function, in a system header or not, is instrumented under both, as GCC
+does. One limit both compilers share: the hooks make a
 static function's address observable, so its body is kept even where
 every call is expanded, and a call in that body to a function no unit
 defines, which inlining would have proved dead (`return x ? missing () :

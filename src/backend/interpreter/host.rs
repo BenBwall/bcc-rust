@@ -292,6 +292,7 @@ impl Host for DefaultHost<'_> {
     fn provides(&self, name: &str) -> bool {
         let name = self.locking_name(name);
         HOST_FUNCTIONS.contains(&name)
+            || name == "__cpu_indicator_init"
             || complex::provides(name)
             || complex::basic_provides(name)
             || powi::provides(name)
@@ -679,6 +680,15 @@ impl DefaultHost<'_> {
                 memory.free_heap(arg(0))?;
                 return Ok(HostReturn::Value(None));
             },
+            // libgcc's and compiler-rt's constructor of `__cpu_model`, which
+            // `__builtin_cpu_init` calls: the interpreter fills the object
+            // when it loads the module (`processor.rs`), so there is
+            // nothing left to do. libgcc's returns 0, compiler-rt's
+            // nothing.
+            | "__cpu_indicator_init" =>
+                return Ok(HostReturn::Value(
+                    call.result.map(|ty| RuntimeValue::int(ty, 0)),
+                )),
             | "memcpy" => {
                 memory.copy(arg(0), arg(1), arg(2), Align::BYTE, false)?;
                 arg(0)
@@ -785,6 +795,35 @@ impl DefaultHost<'_> {
                     }
                     pointer
                 }
+            },
+            // POSIX `posix_memalign`: stores an allocation aligned as asked
+            // and returns 0; an alignment that is no power of two multiple of
+            // `sizeof (void *)` is EINVAL, and one the allocation cannot
+            // have, beyond what the interpreter's objects can be aligned to
+            // as glibc's beyond its address space, ENOMEM; the pointer is
+            // then left alone. `<mm_malloc.h>`'s `_mm_malloc` calls it.
+            // POSIX.1-2008, `posix_memalign`.
+            | "posix_memalign" => {
+                let requested = integer(arg(1))?;
+                let status = if !requested.is_power_of_two() || requested % 8 != 0 {
+                    errno::EINVAL
+                } else {
+                    let alignment = u64::try_from(requested)
+                        .ok()
+                        .and_then(|alignment| Align::from_bytes(alignment.max(16)));
+                    let pointer = match alignment {
+                        | Some(alignment) =>
+                            allocate_aligned(memory, integer(arg(2))?, false, alignment)?,
+                        | None => RuntimeValue::NULL,
+                    };
+                    if pointer == RuntimeValue::NULL {
+                        errno::ENOMEM
+                    } else {
+                        memory.store(Type::Ptr, pointer, arg(0), Align::BYTE)?;
+                        0
+                    }
+                };
+                RuntimeValue::int(Type::I32, u128::from(status.cast_unsigned()))
             },
             // libatomic's answer on x86-64 (`libat_is_lock_free`): the
             // object is lock free when it lies within one aligned 8-byte

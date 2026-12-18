@@ -76,8 +76,16 @@ void __addfsbyte(unsigned long, unsigned char);
 void __addfsdword(unsigned long, unsigned long);
 void __addfsword(unsigned long, unsigned short);
 void __code_seg(const char *);
+#if defined(__i386__) || (defined(__x86_64__) && !defined(__arm64ec__))
+/* bcc: Clang 23 makes these two builtins; bcc defines them below with the
+   instruction, as Clang's header once did, which every back end and the
+   interpreter run. */
+static __inline__ void __cpuid(int[4], int);
+static __inline__ void __cpuidex(int[4], int, int);
+#else
 void __cpuid(int[4], int);
 void __cpuidex(int[4], int, int);
+#endif
 __int64 __emul(int, int);
 unsigned __int64 __emulu(unsigned int, unsigned int);
 unsigned int __getcallerseflags(void);
@@ -342,6 +350,22 @@ static __inline__ void __DEFAULT_FN_ATTRS __stosq(unsigned __int64 *__dst,
 |* Misc
 \*----------------------------------------------------------------------------*/
 #if defined(__i386__) || (defined(__x86_64__) && !defined(__arm64ec__))
+/* MSVC: CPUID with the leaf in EAX and the subleaf in ECX, its results in
+   `__info` as EAX, EBX, ECX and EDX; `__cpuid` clears ECX. */
+static __inline__ void __DEFAULT_FN_ATTRS __cpuid(int __info[4], int __level) {
+  __asm__ __volatile__("cpuid"
+                       : "=a"(__info[0]), "=b"(__info[1]), "=c"(__info[2]),
+                         "=d"(__info[3])
+                       : "a"(__level), "c"(0));
+}
+static __inline__ void __DEFAULT_FN_ATTRS __cpuidex(int __info[4], int __level,
+                                                    int __ecx) {
+  __asm__ __volatile__("cpuid"
+                       : "=a"(__info[0]), "=b"(__info[1]), "=c"(__info[2]),
+                         "=d"(__info[3])
+                       : "a"(__level), "c"(__ecx));
+}
+
 static __inline__ void __DEFAULT_FN_ATTRS __halt(void) {
   __asm__ volatile("hlt");
 }

@@ -171,26 +171,29 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let sysroot = root.join("target/sysroots/glibc-x86_64-linux");
         if !sysroot.join("usr/include/tgmath.h").exists() {
+            eprintln!(
+                "skipping: no glibc sysroot at {} (scripts/fetch_libc_sysroots.py fetches it)",
+                sysroot.display()
+            );
             return;
         }
         let multiarch = sysroot.join("usr/include/x86_64-linux-gnu");
+        // Both compilers search the sysroot's directories ahead of their
+        // resource directories, so both read glibc's `<tgmath.h>`; with the
+        // default search each reads its own (Clang's and bcc's reject
+        // `sqrt(1.0q)` alike).
         for standard in ["c17", "gnu17"] {
             for binary in [clang(), env!("CARGO_BIN_EXE_bcc-rust").into()] {
-                let mut command = Command::new(&binary);
-                _ = command.args([
-                    "--target=x86_64-unknown-linux-gnu",
-                    &format!("-std={standard}"),
-                    &format!("--sysroot={}", sysroot.display()),
-                ]);
-                if binary == clang() {
-                    _ = command
-                        .args(["-fsyntax-only", "-isystem"])
-                        .arg(sysroot.join("usr/include"))
-                        .arg("-isystem");
-                } else {
-                    _ = command.arg("--idirafter");
-                }
-                let output = command
+                let output = Command::new(&binary)
+                    .args([
+                        "--target=x86_64-unknown-linux-gnu",
+                        &format!("-std={standard}"),
+                        &format!("--sysroot={}", sysroot.display()),
+                        "-fsyntax-only",
+                        "-isystem",
+                    ])
+                    .arg(sysroot.join("usr/include"))
+                    .arg("-isystem")
                     .arg(&multiarch)
                     .arg("tests/fixtures/targets/glibc-tgmath.c")
                     .output()
@@ -255,6 +258,40 @@ mod tests {
                 "{diagnostics}"
             );
             assert!(diagnostics.contains("size=4 align=4"), "{diagnostics}");
+        }
+    }
+
+    /// `<tgmath.h>` is the resource directory's under Clang's identity, as
+    /// Clang's own comes ahead of the C library's, and the C library's
+    /// under GCC's, as GCC ships none (bcc's then reads the next one).
+    #[test]
+    fn tgmath_header_follows_each_identity() {
+        for (identity, library) in [("clang", "0"), ("gcc", "1")] {
+            let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .args([
+                    "--target=x86_64-unknown-linux-gnu",
+                    &format!("--compiler-identity={identity}"),
+                    "-nostdlibinc",
+                    "-idirafter",
+                    "tests/fixtures/targets/libc-tgmath",
+                    "-E",
+                    "-P",
+                    "--input",
+                    "#include <tgmath.h>\n#ifdef LIBC_TGMATH\nlibrary 1\n#else\nlibrary \
+                     0\n#endif\n",
+                ])
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success(),
+                "{identity}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(
+                text.contains(&format!("library {library}")),
+                "{identity}: {text}"
+            );
         }
     }
 

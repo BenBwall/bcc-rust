@@ -23,9 +23,9 @@
 //!   `semantic_analysis.rs` and its directory resolve types and enforce
 //!   semantic constraints.
 //! - Shared storage: `context.rs`, `context/`, `provenance.rs`;
-//!   `pragma_pack.rs`, `pragma_storage_order.rs`, `pragma_comment.rs` and
-//!   `pragma_fenv.rs` retain directive operands and order across the batch
-//!   boundary.
+//!   `pragma_pack.rs`, `pragma_storage_order.rs`, `pragma_comment.rs`,
+//!   `pragma_fenv.rs` and `pragma_target.rs` retain directive operands and
+//!   order across the batch boundary.
 //! - Shared interfaces and diagnostics: `interface.rs`, `errors.rs`,
 //!   `extension.rs`.
 //!
@@ -50,6 +50,7 @@ pub(crate) mod pragma_comment;
 pub(crate) mod pragma_fenv;
 pub(crate) mod pragma_pack;
 pub(crate) mod pragma_storage_order;
+pub(crate) mod pragma_target;
 mod provenance;
 
 // Interfaces and diagnostics

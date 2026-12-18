@@ -167,10 +167,12 @@ impl<'tu> Parser<'_, 'tu, '_> {
         while let Some(root) = self.drive() {
             self.emitted_roots.push(root);
             self.root_ends.push(self.cursor.consumed);
+            self.root_starts.push(self.root_start);
         }
         ParsedTranslationUnit {
-            roots: self.emitted_roots,
-            ends:  self.root_ends.leak(),
+            roots:  self.emitted_roots,
+            ends:   self.root_ends.leak(),
+            starts: self.root_starts.leak(),
         }
     }
 
@@ -187,6 +189,7 @@ impl<'tu> Parser<'_, 'tu, '_> {
         let root = self.drive()?;
         self.emitted_roots.push(root);
         self.root_ends.push(self.cursor.consumed);
+        self.root_starts.push(self.root_start);
         Some(root)
     }
 
@@ -249,6 +252,7 @@ impl<'tu> Parser<'_, 'tu, '_> {
             self.has_external_declaration = true;
             self.cursor.consume();
         }
+        self.root_start = self.cursor.consumed;
         if self.external_declaration_count >= self.limits.external_declarations {
             return self.resource_failure(
                 ParserResource::ExternalDeclarations,
@@ -336,6 +340,12 @@ pub(crate) struct Parser<'c, 'tu, 'p> {
     /// translation-unit arena: a region of its own would exceed a small
     /// compilation's region budget.
     root_ends: ArenaVec<'tu, usize>,
+    /// The tokens consumed before each emitted root's first one, past the
+    /// semicolons that declare nothing, so that a pragma between them and
+    /// the root comes before the root.
+    root_starts: ArenaVec<'tu, usize>,
+    /// The tokens consumed before the root being parsed.
+    root_start: usize,
     /// Parser-visible ordinary-name classification used for typedef ambiguity.
     ///
     /// C99: scopes are §6.2.1, pp. 29-30; PDF pp. 41-42; typedef-name is

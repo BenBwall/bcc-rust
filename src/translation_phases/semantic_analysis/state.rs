@@ -45,13 +45,14 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             && ["hardbool", "__hardbool__"]
                 .iter()
                 .any(|name| context.string_cache.get_id_from_string(name).is_some());
+        let clang_rules =
+            configuration.compiler_identity().rules() == crate::configuration::RuleSet::Clang;
         let prior_error = (matches!(
             configuration.compiler_identity(),
             crate::configuration::CompilerIdentity::Gcc
                 | crate::configuration::CompilerIdentity::Msvc
-        ) || configuration.compiler_identity().rules()
-            == crate::configuration::RuleSet::Clang)
-            .then(|| context.first_default_error())
+        ) || clang_rules)
+            .then(|| context.first_default_error(clang_rules))
             .flatten();
         let mut analyzer = Self {
             references: ArenaVec::new_in(tu),
@@ -105,6 +106,7 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             translation_nans: 0,
             runtime_floor: None,
             fenv_access: false,
+            pragma_target: None,
             object_size_queries,
             hardbool_written,
             static_rounding: None,

@@ -92,6 +92,7 @@ mod stdbit;
 mod stdckdint;
 mod survey_wrong_code;
 mod target_attribute;
+mod target_pragmas;
 mod target_resource_headers;
 mod target_selection;
 mod thread_local_linkage_cli;

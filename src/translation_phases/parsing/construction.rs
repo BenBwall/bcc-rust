@@ -150,6 +150,8 @@ impl<'c, 'tu, 'p> Parser<'c, 'tu, 'p> {
             syntax_nodes: 0,
             emitted_roots: RegionVec::new(),
             root_ends: ArenaVec::new_in(tree),
+            root_starts: ArenaVec::new_in(tree),
+            root_start: 0,
             scopes,
             label_scopes: LabelScopes::new_in(arena),
             func_name: None,

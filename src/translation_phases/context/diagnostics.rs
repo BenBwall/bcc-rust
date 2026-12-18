@@ -526,9 +526,13 @@ impl<'tu> Context<'tu> {
     /// these, leaving out what `-Werror` promotes (`DK_WERROR` in GCC's
     /// `diagnostic.cc`), once it reads that far. A parser error at no place
     /// is taken to be at the end of the input, and any other error at no
-    /// place to come first.
+    /// place to come first. Under Clang's rules (`clang`) an extension
+    /// diagnostic is never one: Clang's are warnings or ignored by default,
+    /// and one that `-pedantic-errors`, `-Werror=` or a pragma makes an error
+    /// is not an uncompilable error (`DiagnosticIDs::ProcessDiag` sets
+    /// `UncompilableErrorOccurred` only for an error by default).
     /// C99: §5.1.1.3 paragraph 1, p. 11; PDF p. 23.
-    pub(crate) fn first_default_error(&mut self) -> Option<ReadingPosition> {
+    pub(crate) fn first_default_error(&mut self, clang: bool) -> Option<ReadingPosition> {
         let tu = self.tu_arena();
         let errors = std::mem::replace(&mut self.pending_errors, ArenaQueue::new_in(tu));
         let mut first = None;
@@ -542,6 +546,7 @@ impl<'tu> Context<'tu> {
             if error.is_suppressed()
                 || error.configured_severity(self) != ErrorSeverity::Error
                 || error.unclassified().severity() != ErrorSeverity::Error
+                || (clang && matches!(error.unclassified(), TranslationError::Extension(_)))
             {
                 continue;
             }
