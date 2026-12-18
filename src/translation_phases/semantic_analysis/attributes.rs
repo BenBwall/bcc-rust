@@ -83,12 +83,12 @@ pub(crate) use catalog::{
     clang_attribute_version,
     gcc_attribute_version,
 };
-pub(super) use function_target::TargetReplay;
 pub(super) use entities::{
     AttributeState,
     FormatHolder,
     Subject,
 };
+pub(super) use function_target::TargetReplay;
 pub(super) use written::{
     FallthroughForm,
     MustTailForm,

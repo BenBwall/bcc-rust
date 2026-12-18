@@ -491,7 +491,7 @@ impl Machine<'_, '_, '_> {
             // and `xgetbv` run on the modeled processor (`processor.rs`).
             | InstData::InlineAsm { asm, args } => {
                 let asm = self.module.inline_asm(asm);
-                if self.modeled_asm(&asm, body.value_list(args))? {
+                if self.modeled_asm(asm, body.value_list(args))? {
                     return Ok(None);
                 }
                 if !asm.template.trim().is_empty() || asm.output_count() != 0 {

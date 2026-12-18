@@ -2396,7 +2396,8 @@ impl TargetPragmaProblem<'_> {
             | Self::NoFinalParenthesis =>
                 "'#pragma GCC target (string [,string]...)' does not have a final ')' [-Wpragmas]",
             | Self::BadlyFormed => "'#pragma GCC target' string is badly formed",
-            | Self::Junk(pragma) => format_in!(arena, "junk at end of '#pragma {pragma}' [-Wpragmas]"),
+            | Self::Junk(pragma) =>
+                format_in!(arena, "junk at end of '#pragma {pragma}' [-Wpragmas]"),
             | Self::PopWithoutPush =>
                 "'#pragma GCC pop_options' without a corresponding '#pragma GCC push_options' \
                  [-Wpragmas]",

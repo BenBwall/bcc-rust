@@ -58,34 +58,34 @@ enum Register {
 /// The features: the name `__builtin_cpu_supports` gives one, if it gives
 /// one, and where CPUID reports it, as leaf, register and bit.
 const FEATURES: &[(Option<&str>, u32, Register, u8)] = &[
-    (None, 1, Register::Edx, 0),                  // FPU
-    (None, 1, Register::Edx, 4),                  // TSC
-    (Some("cmpxchg8b"), 1, Register::Edx, 8),     // CX8
-    (Some("cmov"), 1, Register::Edx, 15),         // CMOV
-    (None, 1, Register::Edx, 19),                 // CLFSH
-    (Some("mmx"), 1, Register::Edx, 23),          // MMX
-    (Some("fxsave"), 1, Register::Edx, 24),       // FXSR
-    (Some("sse"), 1, Register::Edx, 25),          // SSE
-    (Some("sse2"), 1, Register::Edx, 26),         // SSE2
-    (Some("sse3"), 1, Register::Ecx, 0),          // SSE3
-    (Some("pclmul"), 1, Register::Ecx, 1),        // PCLMULQDQ
-    (Some("ssse3"), 1, Register::Ecx, 9),         // SSSE3
-    (Some("fma"), 1, Register::Ecx, 12),          // FMA
-    (Some("cmpxchg16b"), 1, Register::Ecx, 13),   // CMPXCHG16B
-    (Some("sse4.1"), 1, Register::Ecx, 19),       // SSE4.1
-    (Some("sse4.2"), 1, Register::Ecx, 20),       // SSE4.2
-    (Some("movbe"), 1, Register::Ecx, 22),        // MOVBE
-    (Some("popcnt"), 1, Register::Ecx, 23),       // POPCNT
-    (Some("aes"), 1, Register::Ecx, 25),          // AES
-    (Some("xsave"), 1, Register::Ecx, 26),        // XSAVE
-    (Some("osxsave"), 1, Register::Ecx, 27),      // OSXSAVE
-    (Some("avx"), 1, Register::Ecx, 28),          // AVX
-    (Some("f16c"), 1, Register::Ecx, 29),         // F16C
-    (Some("bmi"), 7, Register::Ebx, 3),           // BMI1
-    (Some("avx2"), 7, Register::Ebx, 5),          // AVX2
-    (Some("bmi2"), 7, Register::Ebx, 8),          // BMI2
-    (Some("adx"), 7, Register::Ebx, 19),          // ADX
-    (Some("sha"), 7, Register::Ebx, 29),          // SHA
+    (None, 1, Register::Edx, 0),                       // FPU
+    (None, 1, Register::Edx, 4),                       // TSC
+    (Some("cmpxchg8b"), 1, Register::Edx, 8),          // CX8
+    (Some("cmov"), 1, Register::Edx, 15),              // CMOV
+    (None, 1, Register::Edx, 19),                      // CLFSH
+    (Some("mmx"), 1, Register::Edx, 23),               // MMX
+    (Some("fxsave"), 1, Register::Edx, 24),            // FXSR
+    (Some("sse"), 1, Register::Edx, 25),               // SSE
+    (Some("sse2"), 1, Register::Edx, 26),              // SSE2
+    (Some("sse3"), 1, Register::Ecx, 0),               // SSE3
+    (Some("pclmul"), 1, Register::Ecx, 1),             // PCLMULQDQ
+    (Some("ssse3"), 1, Register::Ecx, 9),              // SSSE3
+    (Some("fma"), 1, Register::Ecx, 12),               // FMA
+    (Some("cmpxchg16b"), 1, Register::Ecx, 13),        // CMPXCHG16B
+    (Some("sse4.1"), 1, Register::Ecx, 19),            // SSE4.1
+    (Some("sse4.2"), 1, Register::Ecx, 20),            // SSE4.2
+    (Some("movbe"), 1, Register::Ecx, 22),             // MOVBE
+    (Some("popcnt"), 1, Register::Ecx, 23),            // POPCNT
+    (Some("aes"), 1, Register::Ecx, 25),               // AES
+    (Some("xsave"), 1, Register::Ecx, 26),             // XSAVE
+    (Some("osxsave"), 1, Register::Ecx, 27),           // OSXSAVE
+    (Some("avx"), 1, Register::Ecx, 28),               // AVX
+    (Some("f16c"), 1, Register::Ecx, 29),              // F16C
+    (Some("bmi"), 7, Register::Ebx, 3),                // BMI1
+    (Some("avx2"), 7, Register::Ebx, 5),               // AVX2
+    (Some("bmi2"), 7, Register::Ebx, 8),               // BMI2
+    (Some("adx"), 7, Register::Ebx, 19),               // ADX
+    (Some("sha"), 7, Register::Ebx, 29),               // SHA
     (Some("lahf_lm"), EXTENDED + 1, Register::Ecx, 0), // LAHF-SAHF
     (Some("lzcnt"), EXTENDED + 1, Register::Ecx, 5),   // LZCNT
     (Some("lm"), EXTENDED + 1, Register::Edx, 29),     // Intel 64
@@ -105,7 +105,7 @@ const VENDOR: &[u8; 12] = b"BccInterpret";
 const BRAND: &[u8; 48] = b"bcc interpreter's modeled x86-64 processor\0\0\0\0\0\0";
 
 /// The highest basic and extended leaves.
-const MAX_LEAF: u32 = 0xd;
+const MAX_LEAF: u32 = 0xD;
 const MAX_EXTENDED_LEAF: u32 = EXTENDED + 4;
 
 /// The bytes of the XSAVE area of the x87 and SSE state (the legacy region
@@ -143,11 +143,11 @@ pub(super) fn cpuid(leaf: u32, subleaf: u32) -> [u32; 4] {
         | 7 if subleaf == 0 => features(7),
         // The XSAVE area: the state components XCR0 may enable, and the size
         // of the area for those enabled, which is all of them.
-        | 0xd if subleaf == 0 => {
+        | 0xD if subleaf == 0 => {
             let size = XSAVE_LEGACY + XSAVE_AVX;
             [low_word(XCR0, 0), size, size, 0]
         },
-        | 0xd if subleaf == 2 => [XSAVE_AVX, XSAVE_LEGACY, 0, 0],
+        | 0xD if subleaf == 2 => [XSAVE_AVX, XSAVE_LEGACY, 0, 0],
         | EXTENDED => [MAX_EXTENDED_LEAF, 0, 0, 0],
         | 0x8000_0001 => features(leaf),
         | 0x8000_0002..=0x8000_0004 => {
@@ -213,7 +213,11 @@ impl Machine<'_, '_, '_> {
     /// EAX and ECX and writes EAX, EBX, ECX and EDX, zero-extended; `xgetbv`
     /// reads ECX, whose only register here is XCR0, and writes EDX:EAX.
     /// Intel SDM Vol. 2A, "CPUID"; Vol. 2C, "XGETBV".
-    pub(super) fn modeled_asm(&mut self, asm: &InlineAsm<'_>, args: &[Value]) -> Result<bool, Fault> {
+    pub(super) fn modeled_asm(
+        &mut self,
+        asm: &InlineAsm<'_>,
+        args: &[Value],
+    ) -> Result<bool, Fault> {
         let Some((instruction, ebx_operand)) = recognize(asm.template) else {
             return Ok(false);
         };
@@ -298,9 +302,8 @@ fn swapped_operand(line: &str) -> Option<usize> {
         .or_else(|| line.strip_prefix("xchg"))?;
     let (left, right) = operands.split_once(',')?;
     let (left, right) = (left.trim(), right.trim());
-    let other = match (left, right) {
-        | ("%rbx", other) | (other, "%rbx") => other,
-        | _ => return None,
+    let (("%rbx", other) | (other, "%rbx")) = (left, right) else {
+        return None;
     };
     let number = other
         .strip_prefix("${")
@@ -314,7 +317,8 @@ fn swapped_operand(line: &str) -> Option<usize> {
 /// `None` for any other place.
 fn operand_register(asm: &InlineAsm<'_>, index: usize) -> Option<usize> {
     let constraint = match asm.operands.get(index)?.constraint {
-        | AsmConstraint::Tied(output) => asm.operands.get(usize::try_from(output).ok()?)?.constraint,
+        | AsmConstraint::Tied(output) =>
+            asm.operands.get(usize::try_from(output).ok()?)?.constraint,
         | constraint => constraint,
     };
     // The mask's bits are hardware encodings: `%rax` 0, `%rcx` 1, `%rdx` 2
@@ -395,7 +399,10 @@ mod tests {
             Instruction,
             recognize,
         };
-        assert!(matches!(recognize("cpuid"), Some((Instruction::Cpuid, None))));
+        assert!(matches!(
+            recognize("cpuid"),
+            Some((Instruction::Cpuid, None))
+        ));
         assert!(matches!(
             recognize("  xchgq  %rbx,${1:q}\n  cpuid\n  xchgq  %rbx,${1:q}"),
             Some((Instruction::Cpuid, Some(1)))
@@ -404,7 +411,10 @@ mod tests {
             recognize("xchg %rbx, $2; cpuid; xchg %rbx, $2"),
             Some((Instruction::Cpuid, Some(2)))
         ));
-        assert!(matches!(recognize(" xgetbv "), Some((Instruction::Xgetbv, None))));
+        assert!(matches!(
+            recognize(" xgetbv "),
+            Some((Instruction::Xgetbv, None))
+        ));
         assert!(recognize("cpuid\nnop").is_none());
         assert!(recognize("xchgq %rbx,${1:q}\ncpuid\nxchgq %rbx,${2:q}").is_none());
     }
@@ -417,7 +427,7 @@ mod tests {
         vendor[4..8].copy_from_slice(&edx.to_le_bytes());
         vendor[8..12].copy_from_slice(&ecx.to_le_bytes());
         assert_eq!(&vendor, b"BccInterpret");
-        assert_eq!(max, 0xd);
+        assert_eq!(max, 0xD);
         assert_eq!(cpuid(0x8000_0000, 0)[0], 0x8000_0004);
     }
 }

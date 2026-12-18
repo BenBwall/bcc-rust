@@ -25,7 +25,6 @@ use super::{
 };
 use crate::{
     configuration::DiagnosticGroup,
-    util::bump::Bump,
     diagnostics::format_in,
     target::target_attribute_faults,
     translation_phases::{
@@ -49,6 +48,7 @@ use crate::{
             UnsupportedAttribute,
         },
     },
+    util::bump::Bump,
 };
 
 /// The target pragmas replayed root by root (`pragma_target.rs`): those in
@@ -179,9 +179,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     | TargetOperation::ResetOptions
             );
             if gcc
-                && replay.function.is_some_and(|(start, end)| {
-                    start < pragma.position && pragma.position < end
-                })
+                && replay
+                    .function
+                    .is_some_and(|(start, end)| start < pragma.position && pragma.position < end)
             {
                 self.target_refusal(
                     "'#pragma GCC option' is not allowed inside functions",
@@ -193,8 +193,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | Err(TargetMisuse::PopWithoutPush) if !gcc =>
                     "'#pragma clang attribute pop' with no matching '#pragma clang attribute push'",
                 | Err(TargetMisuse::AttributeWithoutPush) =>
-                    "'#pragma clang attribute' attribute with no matching '#pragma clang \
-                     attribute push'",
+                    "'#pragma clang attribute' attribute with no matching '#pragma clang attribute \
+                     push'",
                 | _ => continue,
             };
             self.target_refusal(misuse, pragma.source);

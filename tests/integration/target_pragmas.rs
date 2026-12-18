@@ -75,18 +75,18 @@ unsigned call_defined(unsigned a, unsigned b) { return defined(a, b); }
 
     fn gcc_program(extra: &str) -> String {
         format!(
-            "unsigned before(unsigned a, unsigned b);\n#ifdef __RDRND__\nint rdrnd_before;\n#endif\n\
-             #pragma GCC push_options\n#pragma GCC target(\"rdrnd\")\n#ifdef __RDRND__\nint \
-             rdrnd_inside;\n#endif\n{REGION_BODY}#pragma GCC pop_options\n#ifdef __RDRND__\nint \
-             rdrnd_after;\n#endif\n{AFTER_REGION}{extra}"
+            "unsigned before(unsigned a, unsigned b);\n#ifdef __RDRND__\nint \
+             rdrnd_before;\n#endif\n#pragma GCC push_options\n#pragma GCC \
+             target(\"rdrnd\")\n#ifdef __RDRND__\nint rdrnd_inside;\n#endif\n{REGION_BODY}#pragma \
+             GCC pop_options\n#ifdef __RDRND__\nint rdrnd_after;\n#endif\n{AFTER_REGION}{extra}"
         )
     }
 
     fn clang_program(extra: &str) -> String {
         format!(
             "#ifdef __RDRND__\nint rdrnd_before;\n#endif\n#pragma clang attribute \
-             push(__attribute__((target(\"rdrnd\"))), apply_to = function)\n#ifdef \
-             __RDRND__\nint rdrnd_inside;\n#endif\n{REGION_BODY}#pragma clang attribute \
+             push(__attribute__((target(\"rdrnd\"))), apply_to = function)\n#ifdef __RDRND__\nint \
+             rdrnd_inside;\n#endif\n{REGION_BODY}#pragma clang attribute \
              pop\n{AFTER_REGION}{extra}"
         )
     }
@@ -119,7 +119,10 @@ unsigned call_defined(unsigned a, unsigned b) { return defined(a, b); }
             "unsigned after(unsigned a, unsigned b) { return __builtin_ia32_rdrand32_step(&a); \
              }\nunsigned call_forced(unsigned a, unsigned b) { return forced(a, b); }\n",
         );
-        let output = bcc(&["--compiler-identity=gcc", "-O0", "-c", "-o", "-"], &program);
+        let output = bcc(
+            &["--compiler-identity=gcc", "-O0", "-c", "-o", "-"],
+            &program,
+        );
         assert!(!output.status.success());
         let text = stderr(&output);
         assert!(
@@ -141,7 +144,10 @@ unsigned call_defined(unsigned a, unsigned b) { return defined(a, b); }
     #[test]
     fn clang_regions_give_their_functions_the_features_and_no_macros() {
         let program = clang_program("");
-        let output = bcc(&["--compiler-identity=clang", "--emit=llvm", "-O0"], &program);
+        let output = bcc(
+            &["--compiler-identity=clang", "--emit=llvm", "-O0"],
+            &program,
+        );
         assert!(output.status.success(), "{}", stderr(&output));
         let text = stdout(&output);
         assert!(!text.contains("@rdrnd_inside") && !text.contains("@rdrnd_before"));
@@ -150,7 +156,10 @@ unsigned call_defined(unsigned a, unsigned b) { return defined(a, b); }
             "unsigned after(unsigned a, unsigned b) { return __builtin_ia32_rdrand32_step(&a); \
              }\nunsigned call_forced(unsigned a, unsigned b) { return forced(a, b); }\n",
         );
-        let output = bcc(&["--compiler-identity=clang", "-O0", "-c", "-o", "-"], &refused);
+        let output = bcc(
+            &["--compiler-identity=clang", "-O0", "-c", "-o", "-"],
+            &refused,
+        );
         let text = stderr(&output);
         assert!(
             text.contains("error: '__builtin_ia32_rdrand32_step' needs target feature rdrnd"),
@@ -171,9 +180,13 @@ unsigned call_defined(unsigned a, unsigned b) { return defined(a, b); }
     /// region of the other compiler lacks the feature.
     #[test]
     fn each_compiler_ignores_the_others_pragma() {
-        let body = "unsigned f(unsigned a, unsigned b) { return __builtin_ia32_rdrand32_step(&a); }\n";
+        let body =
+            "unsigned f(unsigned a, unsigned b) { return __builtin_ia32_rdrand32_step(&a); }\n";
         let gcc_region = format!("#pragma GCC target(\"rdrnd\")\n{body}");
-        let output = bcc(&["--compiler-identity=clang", "-O0", "-c", "-o", "-"], &gcc_region);
+        let output = bcc(
+            &["--compiler-identity=clang", "-O0", "-c", "-o", "-"],
+            &gcc_region,
+        );
         assert!(
             stderr(&output).contains("needs target feature rdrnd"),
             "{}",
@@ -183,7 +196,10 @@ unsigned call_defined(unsigned a, unsigned b) { return defined(a, b); }
             "#pragma clang attribute push(__attribute__((target(\"rdrnd\"))), apply_to = \
              function)\n{body}#pragma clang attribute pop\n"
         );
-        let output = bcc(&["--compiler-identity=gcc", "-O0", "-c", "-o", "-"], &clang_region);
+        let output = bcc(
+            &["--compiler-identity=gcc", "-O0", "-c", "-o", "-"],
+            &clang_region,
+        );
         assert!(
             stderr(&output).contains("needs isa option -mrdrnd"),
             "{}",
@@ -214,9 +230,9 @@ unsigned call_defined(unsigned a, unsigned b) { return defined(a, b); }
     fn gcc_pragma_faults_are_reported_in_gccs_words() {
         let program = "#pragma GCC pop_options\n#pragma GCC target(bmi2)\n#pragma GCC \
                        target(\"rdrnd\") junk\n#pragma GCC target(\"nosuch\")\n#pragma GCC \
-                       target(\"rdrnd\"\n#pragma GCC push_options extra\nint \
-                       f(void) {\n#pragma GCC target(\"rdrnd\")\n  return 0;\n}\n#ifdef \
-                       __RDRND__\n#error the pragmas set nothing\n#endif\n";
+                       target(\"rdrnd\"\n#pragma GCC push_options extra\nint f(void) {\n#pragma \
+                       GCC target(\"rdrnd\")\n  return 0;\n}\n#ifdef __RDRND__\n#error the \
+                       pragmas set nothing\n#endif\n";
         let output = bcc(&["--compiler-identity=gcc", "-fsyntax-only"], program);
         let text = stderr(&output);
         for expected in [
@@ -262,18 +278,21 @@ unsigned call_defined(unsigned a, unsigned b) { return defined(a, b); }
     #[test]
     fn clang_attribute_forms_apply_as_in_clang() {
         let program = "#define TARGET __attribute__((target(\"rd\" \"rnd\")))\n#pragma clang \
-                       attribute push(TARGET, apply_to = any(function))\n#pragma clang \
-                       attribute push(__attribute__((target(\"rdseed\"))), apply_to = \
-                       function)\nunsigned nested(unsigned a, unsigned b) { return \
-                       __builtin_ia32_rdrand32_step(&a); }\n#pragma clang attribute pop\n#pragma \
-                       clang attribute pop\n#pragma clang attribute push\n#pragma clang \
-                       attribute (__attribute__((target(\"rdrnd\"))), apply_to = \
-                       function)\nunsigned grouped(unsigned a, unsigned b) { return \
-                       __builtin_ia32_rdrand32_step(&a); }\n#pragma clang attribute pop\n#pragma \
-                       clang attribute ns.push(__attribute__((target(\"rdrnd\"))), apply_to = \
-                       function)\nunsigned named(unsigned a, unsigned b) { return \
-                       __builtin_ia32_rdrand32_step(&a); }\n#pragma clang attribute ns.pop\n";
-        let output = bcc(&["--compiler-identity=clang", "-O0", "-c", "-o", "-"], program);
+                       attribute push(TARGET, apply_to = any(function))\n#pragma clang attribute \
+                       push(__attribute__((target(\"rdseed\"))), apply_to = function)\nunsigned \
+                       nested(unsigned a, unsigned b) { return __builtin_ia32_rdrand32_step(&a); \
+                       }\n#pragma clang attribute pop\n#pragma clang attribute pop\n#pragma clang \
+                       attribute push\n#pragma clang attribute \
+                       (__attribute__((target(\"rdrnd\"))), apply_to = function)\nunsigned \
+                       grouped(unsigned a, unsigned b) { return __builtin_ia32_rdrand32_step(&a); \
+                       }\n#pragma clang attribute pop\n#pragma clang attribute \
+                       ns.push(__attribute__((target(\"rdrnd\"))), apply_to = function)\nunsigned \
+                       named(unsigned a, unsigned b) { return __builtin_ia32_rdrand32_step(&a); \
+                       }\n#pragma clang attribute ns.pop\n";
+        let output = bcc(
+            &["--compiler-identity=clang", "-O0", "-c", "-o", "-"],
+            program,
+        );
         assert!(output.status.success(), "{}", stderr(&output));
     }
 }

@@ -998,9 +998,9 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
         std::fs::write(
             &source,
             "typedef float v4sf __attribute__((vector_size(16)));\ntypedef short v8hi \
-             __attribute__((vector_size(16)));\n__attribute__((target(\"f16c\"))) v8hi a(v4sf \
-             x) { return __builtin_ia32_vcvtps2ph(x, 2.7); }\n#ifdef NEGATIVE\n\
-             __attribute__((target(\"f16c\"))) v8hi b(v4sf x) { return \
+             __attribute__((vector_size(16)));\n__attribute__((target(\"f16c\"))) v8hi a(v4sf x) \
+             { return __builtin_ia32_vcvtps2ph(x, 2.7); }\n#ifdef \
+             NEGATIVE\n__attribute__((target(\"f16c\"))) v8hi b(v4sf x) { return \
              __builtin_ia32_vcvtps2ph(x, -1.0f); }\n#endif\n",
         )
         .unwrap();
@@ -1025,10 +1025,11 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
     }
 
     /// `__builtin_cpu_supports`, `<cpuid.h>` and `_xgetbv` agree on every
-    /// arm but the direct object writer, and a program that checks for RDRAND before it draws takes its
-    /// fallback where the processor lacks it, as the pinned Clang's build
-    /// does. The interpreter answers from its modeled processor
-    /// (`backend/interpreter/processor.rs`), and prints those answers.
+    /// arm but the direct object writer, and a program that checks for RDRAND
+    /// before it draws takes its fallback where the processor lacks it, as the
+    /// pinned Clang's build does. The interpreter answers from its modeled
+    /// processor (`backend/interpreter/processor.rs`), and prints those
+    /// answers.
     #[test]
     fn processor_queries_agree_on_every_arm() {
         if !cfg!(all(

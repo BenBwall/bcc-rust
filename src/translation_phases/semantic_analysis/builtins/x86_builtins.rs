@@ -269,4 +269,3 @@ pub(crate) fn gcc_floating_immediate(value: Floating) -> Option<i128> {
     let value = if negative { -magnitude } else { magnitude };
     Some(value.clamp(i128::from(i32::MIN), i128::from(i32::MAX)))
 }
-

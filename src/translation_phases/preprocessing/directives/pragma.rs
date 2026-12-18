@@ -419,7 +419,8 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                                         consumed_newline = true;
                                         break 'base;
                                     },
-                                    | "target" | "push_options" | "pop_options" | "reset_options"
+                                    | "target" | "push_options" | "pop_options"
+                                    | "reset_options"
                                         if self.context.configuration.compiler_identity()
                                             == CompilerIdentity::Gcc
                                             && !self.context.configuration.target().is_wasm() =>
@@ -434,11 +435,10 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                                     // and its parser's handlers): it
                                     // ignores `target`, `push_options` and
                                     // their kin with `-Wunknown-pragmas`.
-                                    | name
-                                        if matches!(
-                                            self.context.configuration.compiler_identity(),
-                                            CompilerIdentity::Clang | CompilerIdentity::ClangCl
-                                        ) && !clang_knows_gcc_pragma(name) =>
+                                    | name if matches!(
+                                        self.context.configuration.compiler_identity(),
+                                        CompilerIdentity::Clang | CompilerIdentity::ClangCl
+                                    ) && !clang_knows_gcc_pragma(name) =>
                                         if self
                                             .context
                                             .group_severity(

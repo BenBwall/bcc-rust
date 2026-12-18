@@ -185,9 +185,7 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
     /// features, as GCC does where a pragma changes the target.
     fn redefine_feature_macros(&mut self, before: Option<&str>, after: Option<&str>) {
         let command_line = self.context.configuration.code_options().x86_features;
-        let features = |text: Option<&str>| {
-            text.map(|text| command_line.target_attribute(text))
-        };
+        let features = |text: Option<&str>| text.map(|text| command_line.target_attribute(text));
         let (old, new) = (features(before), features(after));
         let macros = |target: &Option<crate::target::FunctionTarget>| {
             let mut names = ArenaVec::new_in(self.scratch);
@@ -231,7 +229,7 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
     /// Reports `problem` of a target pragma at `source`.
     fn target_pragma_problem(&mut self, problem: TargetPragmaProblem<'tu>, source: SourceVectors) {
         self.context.preprocessor_error(PreprocessorError {
-            error_type: PreprocessorErrorType::TargetPragma(problem),
+            error_type:     PreprocessorErrorType::TargetPragma(problem),
             source_vectors: source,
         });
     }
@@ -307,7 +305,9 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
     /// or in `any(...)`.
     fn clang_pragma_target(&self, tokens: &[PreprocessorToken]) -> Option<TargetText<'tu>> {
         let spelling = |token: &PreprocessorToken| self.context.string_cache.at(token.contents);
-        let apply = tokens.iter().position(|token| spelling(token) == "apply_to")?;
+        let apply = tokens
+            .iter()
+            .position(|token| spelling(token) == "apply_to")?;
         let functions = tokens[apply..].iter().enumerate().any(|(at, token)| {
             spelling(token) == "function"
                 && tokens
@@ -318,8 +318,7 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
             return None;
         }
         let name = tokens[..apply].iter().position(|token| {
-            matches!(spelling(token), "target" | "__target__")
-                && token.kind.is_identifier()
+            matches!(spelling(token), "target" | "__target__") && token.kind.is_identifier()
         })?;
         if tokens.get(name + 1).map(spelling) != Some("(") {
             return None;
@@ -343,7 +342,11 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
 }
 
 /// The spelling of `tokens[index]`, or nothing past the end.
-fn spelling_at<'c>(context: &'c Context<'_>, tokens: &[PreprocessorToken], index: usize) -> &'c str {
+fn spelling_at<'c>(
+    context: &'c Context<'_>,
+    tokens: &[PreprocessorToken],
+    index: usize,
+) -> &'c str {
     tokens
         .get(index)
         .map_or("", |token| context.string_cache.at(token.contents))

@@ -140,8 +140,8 @@ pub(crate) use attributes::{
     clang_attribute_version,
     gcc_attribute_version,
 };
-use collection::Collection;
 pub(crate) use builtins::gcc_floating_immediate;
+use collection::Collection;
 pub(crate) use constants::Floating;
 pub(crate) use decimal::{
     decimal_constant,

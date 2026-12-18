@@ -97,9 +97,11 @@ pub(crate) struct TargetRegions<'a, 'tu> {
 /// One attribute of a `#pragma clang attribute` group.
 #[derive(Debug, Clone, Copy)]
 struct ClangEntry<'tu> {
-    /// The namespace of the group it opens; `None` for one it joins.
-    opens:  Option<Option<&'tu str>>,
-    target: Option<TargetText<'tu>>,
+    /// Whether it opens a group, which a `pop` of `namespace` closes, or
+    /// joins the latest one.
+    opens:     bool,
+    namespace: Option<&'tu str>,
+    target:    Option<TargetText<'tu>>,
 }
 
 impl<'a, 'tu> TargetRegions<'a, 'tu> {
@@ -133,7 +135,8 @@ impl<'a, 'tu> TargetRegions<'a, 'tu> {
                 self.gcc = self.saved.pop().ok_or(TargetMisuse::PopWithoutPush)?,
             | TargetOperation::ResetOptions => self.gcc = None,
             | TargetOperation::ClangPush { namespace, target } => self.clang.push(ClangEntry {
-                opens: Some(namespace),
+                opens: true,
+                namespace,
                 target,
             }),
             | TargetOperation::ClangAttribute(target) => {
@@ -141,7 +144,8 @@ impl<'a, 'tu> TargetRegions<'a, 'tu> {
                     return Err(TargetMisuse::AttributeWithoutPush);
                 }
                 self.clang.push(ClangEntry {
-                    opens: None,
+                    opens: false,
+                    namespace: None,
                     target,
                 });
             },
@@ -149,7 +153,7 @@ impl<'a, 'tu> TargetRegions<'a, 'tu> {
                 let group = self
                     .clang
                     .iter()
-                    .rposition(|entry| entry.opens == Some(namespace))
+                    .rposition(|entry| entry.opens && entry.namespace == namespace)
                     .ok_or(TargetMisuse::PopWithoutPush)?;
                 self.clang.truncate(group);
             },
@@ -170,6 +174,6 @@ impl<'a, 'tu> TargetRegions<'a, 'tu> {
 
     /// Whether a Clang group is still open.
     pub(crate) fn clang_open(&self) -> bool {
-        self.clang.iter().any(|entry| entry.opens.is_some())
+        self.clang.iter().any(|entry| entry.opens)
     }
 }
