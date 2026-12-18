@@ -69,6 +69,8 @@ mod tgmath;
 // Target immediates and overloaded operands
 mod x86_builtins;
 
+pub(crate) use x86_builtins::gcc_floating_immediate;
+
 pub(super) use floating::{
     half_payload,
     nan_payload,

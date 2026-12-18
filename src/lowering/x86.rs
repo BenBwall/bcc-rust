@@ -215,7 +215,8 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
     /// GCC's identity semantic analysis checks the value as GCC's `int`
     /// parameter receives it instead, which has the same low byte, the only
     /// one an immediate encodes, because no immediate's parameter type is
-    /// narrower than a byte (C99 §6.3.1.3p2-3, p. 43; PDF p. 55).
+    /// narrower than a byte (C99 §6.3.1.3p2-3, p. 43; PDF p. 55), and the
+    /// value of a floating constant, which GCC takes as an immediate.
     fn converted_constant(
         &self,
         argument: &'tu Expression<'tu>,
@@ -224,7 +225,14 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
     ) -> Result<Option<i128>, LoweringError> {
         let info = self.info(argument)?;
         let Some(integer) = info.integer.filter(|_| info.ice) else {
-            return Ok(None);
+            // GCC takes a floating constant too, converted to its `int`
+            // parameter; semantic analysis checked that value.
+            let gcc = self.unit.context.configuration.compiler_identity()
+                == crate::configuration::CompilerIdentity::Gcc;
+            return Ok(info
+                .floating()
+                .filter(|_| gcc)
+                .and_then(crate::translation_phases::semantic_analysis::gcc_floating_immediate));
         };
         Ok(match self.repr(ty.unqualified(), source)? {
             | Repr::Int { signed, width, .. } => Some(integer.cast(u32::from(width), signed).value),

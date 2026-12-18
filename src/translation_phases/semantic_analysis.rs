@@ -141,6 +141,7 @@ pub(crate) use attributes::{
     gcc_attribute_version,
 };
 use collection::Collection;
+pub(crate) use builtins::gcc_floating_immediate;
 pub(crate) use constants::Floating;
 pub(crate) use decimal::{
     decimal_constant,
