@@ -1,0 +1,1 @@
+-std=gnu23 -pedantic --target=x86_64-unknown-linux-gnu -nostdlibinc -Wno-unused-value

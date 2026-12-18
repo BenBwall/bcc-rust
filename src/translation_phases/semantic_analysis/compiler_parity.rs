@@ -9,7 +9,6 @@
 use super::{
     Analyzer,
     SemanticErrorKind,
-    TypeId,
     expressions::ExpressionInfo,
 };
 use crate::{
@@ -74,16 +73,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
-    /// What `-pedantic` says of `++` or `--` on a complex operand before
-    /// C2y, which adds one to its real part: GCC and Clang have taken it as
-    /// an extension, each in its own words, and C2y takes it (WG14 N3259,
-    /// <https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3259.pdf>), where
-    /// Clang 23 is silent, as bcc's GCC identity is for C2y's other
-    /// features.
+    /// What `-pedantic` says of `++` (`increment`) or `--` on a complex
+    /// operand before C2y, which adds one to its real part: GCC has taken it
+    /// as an extension, which its `-pedantic` reports in its words, and C2y
+    /// takes it (WG14 N3259,
+    /// <https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3259.pdf>), which
+    /// Clang 23 reports before C2y as it reports C2y's other syntax, under
+    /// `-Wc2y-extensions` (`ext_c2y_increment_complex`). C2y is silent, as
+    /// Clang 23 is, and bcc's GCC identity for C2y's other features.
     /// GNU extension: GCC manual, "Complex Numbers"; extends C99 §6.5.2.4
     /// paragraph 1, p. 75; PDF p. 87 and §6.5.3.1 paragraph 1, p. 78; PDF
     /// p. 90.
-    pub(super) fn report_complex_step(&mut self, e: &'tu Expression<'tu>, ty: TypeId) {
+    pub(super) fn report_complex_step(&mut self, e: &'tu Expression<'tu>, increment: bool) {
         if self.context.configuration.standard() >= CStandard::C2y {
             return;
         }
@@ -95,14 +96,24 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             );
             return;
         }
-        let spelled = self
-            .type_spelling(ty.unqualified(), false)
-            .unwrap_or("_Complex");
+        if self.under_extension() {
+            return;
+        }
+        let operator = if increment { "++" } else { "--" };
         let text = format_in!(
             self.scratch,
-            "ISO C does not support '++'/'--' on complex integer type '{spelled}'"
+            "'{operator}' on an object of complex type is a C2y extension"
         );
-        self.report_pedantic_extension(text, site);
+        let text = self.context.string_cache.intern(text);
+        // The options reach it as they reach `_Countof`, Clang's other C2y
+        // extension diagnostic of an accepted syntax.
+        self.extension_error(
+            crate::configuration::Feature::Countof,
+            super::DiagnosticPolicy::Extension,
+            SemanticErrorKind::C2yExtension(text),
+            site,
+            None,
+        );
     }
 
     /// What GCC's `-pedantic` says of each use of `__FUNCTION__` and

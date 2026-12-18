@@ -149,17 +149,8 @@ pub(super) fn thread_jumps<'a>(func: &mut MFunction<'a>, arena: &'a Bump) {
         }
     }
     // Follow chains; a cycle of such blocks is an endless loop and stays.
-    let destination = |block: MBlock| {
-        let mut current = block;
-        for _ in 0..blocks {
-            let next = forward[current.index()];
-            if next == current {
-                return current;
-            }
-            current = next;
-        }
-        block
-    };
+    let ends = chain_ends(&forward, arena);
+    let destination = |block: MBlock| ends[block.index()].unwrap_or(block);
     for data in &mut func.blocks {
         let Some(last) = data.insts.last_mut() else {
             continue;
@@ -215,6 +206,54 @@ pub(super) fn thread_jumps<'a>(func: &mut MFunction<'a>, arena: &'a Bump) {
     let mut order = ArenaVec::with_capacity_in(blocks, arena);
     order.extend((0..blocks).filter(|&block| reached[block]));
     func.relayout(&order, arena);
+}
+
+/// Where the chain of `forward` links from each block ends: the first block
+/// that links to itself, or `None` when the chain runs into a cycle. Each
+/// block is walked once, and a walk stops at a block already resolved, so
+/// `n` jump-only blocks in a row (as many `case` labels on one statement
+/// make) cost `n` steps rather than `n` per branch to them.
+fn chain_ends<'a>(forward: &[MBlock], arena: &'a Bump) -> ArenaVec<'a, Option<MBlock>> {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum State {
+        Unvisited,
+        OnPath,
+        Resolved(Option<MBlock>),
+    }
+    let mut state = ArenaVec::with_capacity_in(forward.len(), arena);
+    state.resize(forward.len(), State::Unvisited);
+    let mut path = ArenaVec::new_in(arena);
+    for start in 0..forward.len() {
+        let mut current = start;
+        let end = loop {
+            match state[current] {
+                | State::Resolved(end) => break end,
+                // Back on the walk's own path: a cycle.
+                | State::OnPath => break None,
+                | State::Unvisited => {},
+            }
+            let next = forward[current].index();
+            if next == current {
+                break Some(MBlock::new(current));
+            }
+            state[current] = State::OnPath;
+            path.push(current);
+            current = next;
+        };
+        // The block the chain ends at links to itself.
+        if state[current] == State::Unvisited {
+            state[current] = State::Resolved(end);
+        }
+        for block in path.drain(..) {
+            state[block] = State::Resolved(end);
+        }
+    }
+    let mut ends = ArenaVec::with_capacity_in(forward.len(), arena);
+    ends.extend(state.iter().map(|&state| match state {
+        | State::Resolved(end) => end,
+        | State::Unvisited | State::OnPath => unreachable!("every block is resolved"),
+    }));
+    ends
 }
 
 /// The most instructions a block may have to be copied over a `jmp` to it.

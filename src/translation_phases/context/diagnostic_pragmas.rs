@@ -712,12 +712,16 @@ impl<'tu> Context<'tu> {
         let Some(state) = self.pragma_state_at(source) else {
             return GroupPragma::Elsewhere;
         };
-        // A pragma naming `-Wc2y-extensions` maps only the diagnostics that
-        // group holds.
+        // A pragma naming `-Wc2y-extensions` or `-Wpre-c2y-compat` maps only
+        // the diagnostics that group holds; one naming `-Weverything` maps a
+        // compatibility warning too, which no other option bcc models holds.
+        let named = |index: usize| state.clang_groups[index].is_some() && groups.holds(index);
         if state.clang_groups[ClangGroups::C11_INDEX].is_none()
             && state.clang_groups[ClangGroups::C23_INDEX].is_none()
-            && (state.clang_groups[ClangGroups::C2Y_INDEX].is_none()
-                || !groups.holds(ClangGroups::C2Y_INDEX))
+            && !named(ClangGroups::C2Y_INDEX)
+            && !named(ClangGroups::PRE_C2Y_COMPAT_INDEX)
+            && !(groups.holds(ClangGroups::PRE_C2Y_COMPAT_INDEX)
+                && named(ClangGroups::EVERYTHING_INDEX))
         {
             return GroupPragma::Elsewhere;
         }

@@ -61,13 +61,75 @@ impl<'tu> Context<'tu> {
         spelling: &str,
         source: SourceVectors,
     ) {
+        if self.report_pre_c2y_compat(Some(feature), spelling, source) {
+            return;
+        }
         if !self.configuration.silent_extension(feature) {
-            let reach = ExtensionReach {
+            let mut reach = ExtensionReach {
                 clang_groups: self.clang_groups(Some(feature), spelling),
                 ..self.reach(feature.origin(), Some(feature), ExtensionOption::Pedantic)
             };
+            // Clang 23 files an imaginary constant, which C2y adopts, among
+            // C2y's syntax (`ext_c2y_imaginary_constant`), though not a
+            // complex integer type, which bcc gates with it.
+            if feature == Feature::ImaginaryConstants
+                && spelling == "imaginary constant"
+                && self.configuration.compiler_identity().rules() == RuleSet::Clang
+            {
+                reach.clang = ExtensionClass::C2y;
+                reach.group = ExtensionGroup::C2yExtensions;
+            }
             self.report_extension_in(spelling, feature.origin(), source, reach);
         }
+    }
+
+    /// Clang's `-Wpre-c2y-compat` report of C2y syntax in C2y, which only
+    /// that option or `-Weverything` turns on, and which `-pedantic` does
+    /// not: `feature` (or a keyword, without one) written as `spelling`, in
+    /// Clang 23's words (`warn_c2y_compat_*`). Returns whether the syntax is
+    /// one Clang reports there, under its rules in C2y, so that nothing else
+    /// does. Pragmas naming the group do not reach it.
+    /// C99: §5.1.1.3 paragraph 1, p. 11; PDF p. 23.
+    pub(crate) fn report_pre_c2y_compat(
+        &mut self,
+        feature: Option<Feature>,
+        spelling: &str,
+        source: SourceVectors,
+    ) -> bool {
+        if self.configuration.compiler_identity().rules() != RuleSet::Clang
+            || self.configuration.standard() < crate::configuration::CStandard::C2y
+            || clang_pre_c2y_words(feature, spelling).is_none()
+        {
+            return false;
+        }
+        let origin = FeatureOrigin::Standard(crate::configuration::CStandard::C2y);
+        let reach = ExtensionReach {
+            clang: ExtensionClass::PreC2yCompat,
+            group: ExtensionGroup::PreC2yCompat,
+            clang_groups: Some(ClangGroups::pre_c2y_compat()),
+            ..self.reach(origin, feature, ExtensionOption::None)
+        };
+        // `-w` silences it whatever maps it, since it is a warning; then the
+        // latest pragma naming a group that holds it maps it, as it maps an
+        // extension diagnostic, and a system header withholds what is not
+        // an error by default.
+        if self.configuration.suppress_warnings() {
+            return true;
+        }
+        let severity = match self.clang_group_pragma_at(ClangGroups::pre_c2y_compat(), source) {
+            | GroupPragma::Mapped(PragmaClass::Ignored, _) => None,
+            | GroupPragma::Mapped(PragmaClass::Warning, _) => Some(ErrorSeverity::Warning),
+            | GroupPragma::Mapped(PragmaClass::Error, _) => Some(ErrorSeverity::Error),
+            | GroupPragma::Elsewhere | GroupPragma::Unnamed => self
+                .configuration
+                .clang_extension_severity(ExtensionClass::PreC2yCompat),
+        };
+        if let Some(severity) = severity
+            && !self.withholds(severity, true, source)
+        {
+            self.emit_extension(spelling, origin, severity, source, reach);
+        }
+        true
     }
 
     /// [`Self::report_extension`] for syntax Clang warns of by default (an
@@ -187,6 +249,9 @@ impl<'tu> Context<'tu> {
         origin: FeatureOrigin,
         source_vectors: SourceVectors,
     ) {
+        if self.report_pre_c2y_compat(None, spelling, source_vectors) {
+            return;
+        }
         let reach = ExtensionReach {
             gcc: GccFiling::Pedantic,
             clang_groups: self.clang_groups(None, spelling),
@@ -896,9 +961,13 @@ impl Display for ExtensionDiagnostic<'_> {
                     "ISO C does not support '{}' statement with an identifier operand before C2Y",
                     self.spelling
                 ),
-            // Clang's words (`ext_c2y_alignof_incomplete_array`), the one
-            // diagnostic bcc files under `-Wc2y-extensions`.
-            | FeatureOrigin::Standard(standard) if self.group == ExtensionGroup::C2yExtensions =>
+            // Clang's words (`ext_c2y_alignof_incomplete_array`), for
+            // `Context::report_alignof_incomplete_array`, the one diagnostic
+            // under `-Wc2y-extensions` that names no feature.
+            | FeatureOrigin::Standard(standard)
+                if self.group == ExtensionGroup::C2yExtensions
+                    && self.feature.is_none()
+                    && self.spelling == "alignof" =>
                 write!(
                     f,
                     "'{}' on an incomplete array type is a {} extension",
@@ -918,6 +987,43 @@ impl Display for ExtensionDiagnostic<'_> {
             | FeatureOrigin::Msvc(_) => write!(f, "'{}' is an MSVC extension", self.spelling),
         }
     }
+}
+
+/// Clang 23's words for the C2y syntax it reports before C2y in words of
+/// its own (`ext_c2y_generic_with_type_arg`, `ext_c2y_case_range`,
+/// `ext_c2y_octal_literal`, `ext_c2y_imaginary_constant`, `ext_counter`),
+/// where `'SPELLING' is a C2y extension` is not them.
+fn clang_c2y_words(feature: Option<Feature>) -> Option<&'static str> {
+    Some(match feature? {
+        | Feature::GenericTypeOperand =>
+            "passing a type argument as the first operand to '_Generic' is a C2y extension",
+        | Feature::CaseRanges => "case ranges are a C2y extension",
+        | Feature::OctalPrefix => "octal integer literals are a C2y extension",
+        | Feature::ImaginaryConstants => "imaginary constants are a C2y extension",
+        | Feature::Counter => "'__COUNTER__' is a C2y extension",
+        | _ => return None,
+    })
+}
+
+/// Clang 23's `-Wpre-c2y-compat` words for C2y syntax in C2y: `feature`, or
+/// the keyword `spelling` without one.
+fn clang_pre_c2y_words(feature: Option<Feature>, spelling: &str) -> Option<&'static str> {
+    Some(match (feature, spelling) {
+        | (None, "_Countof") => "'_Countof' is incompatible with C standards before C2y",
+        | (Some(Feature::GenericTypeOperand), _) =>
+            "passing a type argument as the first operand to '_Generic' is incompatible with C \
+             standards before C2y",
+        | (Some(Feature::CaseRanges), _) =>
+            "case ranges are incompatible with C standards before C2y",
+        | (Some(Feature::OctalPrefix), _) =>
+            "octal integer literals are incompatible with standards before C2y",
+        | (Some(Feature::DelimitedEscapes), _) =>
+            "delimited escape sequences are incompatible with C standards before C2y",
+        | (Some(Feature::ImaginaryConstants), "imaginary constant") =>
+            "imaginary constants are incompatible with C standards before C2y",
+        | (Some(Feature::Counter), _) => "'__COUNTER__' is incompatible with standards before C2y",
+        | _ => return None,
+    })
 }
 
 impl std::error::Error for ExtensionDiagnostic<'_> {}
@@ -981,6 +1087,17 @@ impl ToDiagnostic for ExtensionDiagnostic<'_> {
                 arena,
                 "'_BitInt' suffix for literals is a C23 extension [{option}]"
             ),
+            | (_, ExtensionGroup::PreC2yCompat, _) => format_in!(
+                arena,
+                "{} [{option}]",
+                clang_pre_c2y_words(self.feature, self.spelling).unwrap_or_default()
+            ),
+            | (_, ExtensionGroup::C2yExtensions, _) if clang_c2y_words(self.feature).is_some() =>
+                format_in!(
+                    arena,
+                    "{} [{option}]",
+                    clang_c2y_words(self.feature).unwrap_or_default()
+                ),
             | _ => format_in!(arena, "{self} [{option}]"),
         };
         let explanation = Explanation::new(arena, message).option_suffix();

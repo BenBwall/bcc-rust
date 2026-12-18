@@ -247,7 +247,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 return self.invalid_expression(e, SemanticErrorKind::InvalidUnaryOperand);
             }
             if complex {
-                self.report_complex_step(e, ty);
+                self.report_complex_step(e, matches!(op, U::PreIncrement | U::PostIncrement));
             }
             if let Some(target) = self.pointer_target(ty) {
                 self.report_void_arithmetic(e, target);

@@ -182,6 +182,100 @@ mod tests {
         }
     }
 
+    /// GCC 14 knows no `musttail` (GCC 15 added it), so under its identity
+    /// the standard spellings are unknown attributes: GCC 14 warns of each
+    /// under `-Wattributes`, a statement's by the attribute's name
+    /// (`c_warn_unused_attributes`), and calls as it would without them.
+    #[test]
+    fn musttail_is_an_unknown_attribute_to_gcc_14() {
+        let source = "int g (int);\nint f (int x) { [[clang::musttail]] return g (x); }\nint h \
+                      (int x) { [[gnu::musttail]] return g (x); }\nint k (int x) { \
+                      [[clang::musttail]]; return g (x); }\n[[clang::musttail]] int m (int);\n";
+        let output = bcc(&[
+            LINUX,
+            "--compiler-identity=gcc",
+            "--diagnostic-format=gcc",
+            "--std=c23",
+            "--emit=ir",
+            "--input",
+            source,
+        ]);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        let ir = text(&output.stdout);
+        assert!(!ir.contains("musttail"), "{ir}");
+        assert_eq!(ir.matches("= call @g(").count(), 3, "{ir}");
+        let warnings = text(&output.stderr);
+        assert_eq!(
+            warnings
+                .matches("warning: 'musttail' attribute ignored [-Wattributes]")
+                .count(),
+            3,
+            "{warnings}"
+        );
+        assert!(
+            warnings.contains(
+                "warning: 'clang::musttail' scoped attribute directive ignored [-Wattributes]"
+            ),
+            "{warnings}"
+        );
+        // GCC 14 knows no `clang::` attribute: each is ignored as GCC
+        // ignores it.
+        let others = bcc(&[
+            LINUX,
+            "--compiler-identity=gcc",
+            "--diagnostic-format=gcc",
+            "--std=c23",
+            "-fsyntax-only",
+            "--input",
+            "[[clang::nodiscard]] int d (void);\nint s (int x) { switch (x) { case 0: x++; \
+             [[clang::fallthrough]]; case 1: [[clang::likely]] return x; } return 0; }\n",
+        ]);
+        let warnings = text(&others.stderr);
+        for expected in [
+            "'clang::nodiscard' scoped attribute directive ignored [-Wattributes]",
+            "'fallthrough' attribute ignored [-Wattributes]",
+            "'likely' attribute ignored [-Wattributes]",
+        ] {
+            assert!(warnings.contains(expected), "{expected}: {warnings}");
+        }
+    }
+
+    /// Under Clang's identity an unknown statement attribute stays in
+    /// `-Wunknown-attributes` in every diagnostic format, as it is on main:
+    /// the identity, not the format, decides GCC's statement wording.
+    #[test]
+    fn unknown_statement_attributes_keep_clang_groups_in_every_format() {
+        let source = "void f (void) { [[clang::unrecognized_example]]; }\n";
+        for format in ["--diagnostic-format=gcc", "--diagnostic-format=clang"] {
+            let promoted = bcc(&[
+                LINUX,
+                "--compiler-identity=clang",
+                format,
+                "--std=c23",
+                "-Werror=unknown-attributes",
+                "-fsyntax-only",
+                "--input",
+                source,
+            ]);
+            assert!(
+                !promoted.status.success(),
+                "{format}: {}",
+                text(&promoted.stderr)
+            );
+            let other = bcc(&[
+                LINUX,
+                "--compiler-identity=clang",
+                format,
+                "--std=c23",
+                "-Werror=ignored-attributes",
+                "-fsyntax-only",
+                "--input",
+                source,
+            ]);
+            assert!(other.status.success(), "{format}: {}", text(&other.stderr));
+        }
+    }
+
     /// A structure or union call that a `return` returns as it is fills
     /// the caller's own result object, as GCC and Clang pass it on, so
     /// the call is in tail position and a sibling call where the optimizer

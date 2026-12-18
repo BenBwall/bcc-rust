@@ -1,0 +1,361 @@
+#body int c1[3];\nint c2 = _Countof c1;\nint c3 = _Generic(int, int: 1, default: 0);\n_Complex double c4 = 1.0i;\nint c5 = __COUNTER__;\nint c6(int v) { switch (v) { case 1 ... 3: return 1; } return 0; }\nvoid c7(_Complex float w) { w++; }\n
+gnu23||plain|ignored:c2y-extensions|
+gnu23||plain|ignored:pre-c2y-compat|
+gnu23||plain|ignored:pedantic|
+gnu23||plain|ignored:everything|
+gnu23||plain|warning:c2y-extensions|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23||plain|warning:pre-c2y-compat|
+gnu23||plain|warning:pedantic|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23||plain|warning:everything|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23||plain|error:c2y-extensions|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23||plain|error:pre-c2y-compat|
+gnu23||plain|error:pedantic|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23||plain|error:everything|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23||pushed-and-popped|ignored:c2y-extensions|
+gnu23||pushed-and-popped|ignored:pre-c2y-compat|
+gnu23||pushed-and-popped|ignored:pedantic|
+gnu23||pushed-and-popped|ignored:everything|
+gnu23||pushed-and-popped|warning:c2y-extensions|
+gnu23||pushed-and-popped|warning:pre-c2y-compat|
+gnu23||pushed-and-popped|warning:pedantic|
+gnu23||pushed-and-popped|warning:everything|
+gnu23||pushed-and-popped|error:c2y-extensions|
+gnu23||pushed-and-popped|error:pre-c2y-compat|
+gnu23||pushed-and-popped|error:pedantic|
+gnu23||pushed-and-popped|error:everything|
+gnu23||inside-push|ignored:c2y-extensions|
+gnu23||inside-push|ignored:pre-c2y-compat|
+gnu23||inside-push|ignored:pedantic|
+gnu23||inside-push|ignored:everything|
+gnu23||inside-push|warning:c2y-extensions|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23||inside-push|warning:pre-c2y-compat|
+gnu23||inside-push|warning:pedantic|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23||inside-push|warning:everything|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23||inside-push|error:c2y-extensions|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23||inside-push|error:pre-c2y-compat|
+gnu23||inside-push|error:pedantic|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23||inside-push|error:everything|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-pedantic|plain|ignored:c2y-extensions|
+gnu23|-pedantic|plain|ignored:pre-c2y-compat|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-pedantic|plain|ignored:pedantic|
+gnu23|-pedantic|plain|ignored:everything|
+gnu23|-pedantic|plain|warning:c2y-extensions|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-pedantic|plain|warning:pre-c2y-compat|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-pedantic|plain|warning:pedantic|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-pedantic|plain|warning:everything|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-pedantic|plain|error:c2y-extensions|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-pedantic|plain|error:pre-c2y-compat|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-pedantic|plain|error:pedantic|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-pedantic|plain|error:everything|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-pedantic|pushed-and-popped|ignored:c2y-extensions|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+gnu23|-pedantic|pushed-and-popped|ignored:pre-c2y-compat|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+gnu23|-pedantic|pushed-and-popped|ignored:pedantic|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+gnu23|-pedantic|pushed-and-popped|ignored:everything|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+gnu23|-pedantic|pushed-and-popped|warning:c2y-extensions|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+gnu23|-pedantic|pushed-and-popped|warning:pre-c2y-compat|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+gnu23|-pedantic|pushed-and-popped|warning:pedantic|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+gnu23|-pedantic|pushed-and-popped|warning:everything|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+gnu23|-pedantic|pushed-and-popped|error:c2y-extensions|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+gnu23|-pedantic|pushed-and-popped|error:pre-c2y-compat|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+gnu23|-pedantic|pushed-and-popped|error:pedantic|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+gnu23|-pedantic|pushed-and-popped|error:everything|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+gnu23|-pedantic|inside-push|ignored:c2y-extensions|
+gnu23|-pedantic|inside-push|ignored:pre-c2y-compat|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-pedantic|inside-push|ignored:pedantic|
+gnu23|-pedantic|inside-push|ignored:everything|
+gnu23|-pedantic|inside-push|warning:c2y-extensions|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-pedantic|inside-push|warning:pre-c2y-compat|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-pedantic|inside-push|warning:pedantic|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-pedantic|inside-push|warning:everything|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-pedantic|inside-push|error:c2y-extensions|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-pedantic|inside-push|error:pre-c2y-compat|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-pedantic|inside-push|error:pedantic|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-pedantic|inside-push|error:everything|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-pedantic-errors|plain|ignored:c2y-extensions|
+gnu23|-pedantic-errors|plain|ignored:pre-c2y-compat|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-pedantic-errors|plain|ignored:pedantic|
+gnu23|-pedantic-errors|plain|ignored:everything|
+gnu23|-pedantic-errors|plain|warning:c2y-extensions|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-pedantic-errors|plain|warning:pre-c2y-compat|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-pedantic-errors|plain|warning:pedantic|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-pedantic-errors|plain|warning:everything|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-pedantic-errors|plain|error:c2y-extensions|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-pedantic-errors|plain|error:pre-c2y-compat|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-pedantic-errors|plain|error:pedantic|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-pedantic-errors|plain|error:everything|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-pedantic-errors|pushed-and-popped|ignored:c2y-extensions|5:error 6:error 7:error 8:error 9:error 10:error
+gnu23|-pedantic-errors|pushed-and-popped|ignored:pre-c2y-compat|5:error 6:error 7:error 8:error 9:error 10:error
+gnu23|-pedantic-errors|pushed-and-popped|ignored:pedantic|5:error 6:error 7:error 8:error 9:error 10:error
+gnu23|-pedantic-errors|pushed-and-popped|ignored:everything|5:error 6:error 7:error 8:error 9:error 10:error
+gnu23|-pedantic-errors|pushed-and-popped|warning:c2y-extensions|5:error 6:error 7:error 8:error 9:error 10:error
+gnu23|-pedantic-errors|pushed-and-popped|warning:pre-c2y-compat|5:error 6:error 7:error 8:error 9:error 10:error
+gnu23|-pedantic-errors|pushed-and-popped|warning:pedantic|5:error 6:error 7:error 8:error 9:error 10:error
+gnu23|-pedantic-errors|pushed-and-popped|warning:everything|5:error 6:error 7:error 8:error 9:error 10:error
+gnu23|-pedantic-errors|pushed-and-popped|error:c2y-extensions|5:error 6:error 7:error 8:error 9:error 10:error
+gnu23|-pedantic-errors|pushed-and-popped|error:pre-c2y-compat|5:error 6:error 7:error 8:error 9:error 10:error
+gnu23|-pedantic-errors|pushed-and-popped|error:pedantic|5:error 6:error 7:error 8:error 9:error 10:error
+gnu23|-pedantic-errors|pushed-and-popped|error:everything|5:error 6:error 7:error 8:error 9:error 10:error
+gnu23|-pedantic-errors|inside-push|ignored:c2y-extensions|
+gnu23|-pedantic-errors|inside-push|ignored:pre-c2y-compat|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-pedantic-errors|inside-push|ignored:pedantic|
+gnu23|-pedantic-errors|inside-push|ignored:everything|
+gnu23|-pedantic-errors|inside-push|warning:c2y-extensions|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-pedantic-errors|inside-push|warning:pre-c2y-compat|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-pedantic-errors|inside-push|warning:pedantic|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-pedantic-errors|inside-push|warning:everything|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-pedantic-errors|inside-push|error:c2y-extensions|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-pedantic-errors|inside-push|error:pre-c2y-compat|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-pedantic-errors|inside-push|error:pedantic|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-pedantic-errors|inside-push|error:everything|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-Werror|plain|ignored:c2y-extensions|
+gnu23|-Werror|plain|ignored:pre-c2y-compat|
+gnu23|-Werror|plain|ignored:pedantic|
+gnu23|-Werror|plain|ignored:everything|
+gnu23|-Werror|plain|warning:c2y-extensions|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-Werror|plain|warning:pre-c2y-compat|
+gnu23|-Werror|plain|warning:pedantic|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-Werror|plain|warning:everything|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-Werror|plain|error:c2y-extensions|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-Werror|plain|error:pre-c2y-compat|
+gnu23|-Werror|plain|error:pedantic|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-Werror|plain|error:everything|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-Werror|pushed-and-popped|ignored:c2y-extensions|
+gnu23|-Werror|pushed-and-popped|ignored:pre-c2y-compat|
+gnu23|-Werror|pushed-and-popped|ignored:pedantic|
+gnu23|-Werror|pushed-and-popped|ignored:everything|
+gnu23|-Werror|pushed-and-popped|warning:c2y-extensions|
+gnu23|-Werror|pushed-and-popped|warning:pre-c2y-compat|
+gnu23|-Werror|pushed-and-popped|warning:pedantic|
+gnu23|-Werror|pushed-and-popped|warning:everything|
+gnu23|-Werror|pushed-and-popped|error:c2y-extensions|
+gnu23|-Werror|pushed-and-popped|error:pre-c2y-compat|
+gnu23|-Werror|pushed-and-popped|error:pedantic|
+gnu23|-Werror|pushed-and-popped|error:everything|
+gnu23|-Werror|inside-push|ignored:c2y-extensions|
+gnu23|-Werror|inside-push|ignored:pre-c2y-compat|
+gnu23|-Werror|inside-push|ignored:pedantic|
+gnu23|-Werror|inside-push|ignored:everything|
+gnu23|-Werror|inside-push|warning:c2y-extensions|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-Werror|inside-push|warning:pre-c2y-compat|
+gnu23|-Werror|inside-push|warning:pedantic|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-Werror|inside-push|warning:everything|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-Werror|inside-push|error:c2y-extensions|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-Werror|inside-push|error:pre-c2y-compat|
+gnu23|-Werror|inside-push|error:pedantic|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-Werror|inside-push|error:everything|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-Wc2y-extensions|plain|ignored:c2y-extensions|
+gnu23|-Wc2y-extensions|plain|ignored:pre-c2y-compat|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-Wc2y-extensions|plain|ignored:pedantic|
+gnu23|-Wc2y-extensions|plain|ignored:everything|
+gnu23|-Wc2y-extensions|plain|warning:c2y-extensions|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-Wc2y-extensions|plain|warning:pre-c2y-compat|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-Wc2y-extensions|plain|warning:pedantic|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-Wc2y-extensions|plain|warning:everything|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-Wc2y-extensions|plain|error:c2y-extensions|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-Wc2y-extensions|plain|error:pre-c2y-compat|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-Wc2y-extensions|plain|error:pedantic|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-Wc2y-extensions|plain|error:everything|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-Wc2y-extensions|pushed-and-popped|ignored:c2y-extensions|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+gnu23|-Wc2y-extensions|pushed-and-popped|ignored:pre-c2y-compat|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+gnu23|-Wc2y-extensions|pushed-and-popped|ignored:pedantic|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+gnu23|-Wc2y-extensions|pushed-and-popped|ignored:everything|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+gnu23|-Wc2y-extensions|pushed-and-popped|warning:c2y-extensions|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+gnu23|-Wc2y-extensions|pushed-and-popped|warning:pre-c2y-compat|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+gnu23|-Wc2y-extensions|pushed-and-popped|warning:pedantic|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+gnu23|-Wc2y-extensions|pushed-and-popped|warning:everything|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+gnu23|-Wc2y-extensions|pushed-and-popped|error:c2y-extensions|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+gnu23|-Wc2y-extensions|pushed-and-popped|error:pre-c2y-compat|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+gnu23|-Wc2y-extensions|pushed-and-popped|error:pedantic|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+gnu23|-Wc2y-extensions|pushed-and-popped|error:everything|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+gnu23|-Wc2y-extensions|inside-push|ignored:c2y-extensions|
+gnu23|-Wc2y-extensions|inside-push|ignored:pre-c2y-compat|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-Wc2y-extensions|inside-push|ignored:pedantic|
+gnu23|-Wc2y-extensions|inside-push|ignored:everything|
+gnu23|-Wc2y-extensions|inside-push|warning:c2y-extensions|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-Wc2y-extensions|inside-push|warning:pre-c2y-compat|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-Wc2y-extensions|inside-push|warning:pedantic|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-Wc2y-extensions|inside-push|warning:everything|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-Wc2y-extensions|inside-push|error:c2y-extensions|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-Wc2y-extensions|inside-push|error:pre-c2y-compat|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-Wc2y-extensions|inside-push|error:pedantic|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-Wc2y-extensions|inside-push|error:everything|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-Wno-c2y-extensions|plain|ignored:c2y-extensions|
+gnu23|-Wno-c2y-extensions|plain|ignored:pre-c2y-compat|
+gnu23|-Wno-c2y-extensions|plain|ignored:pedantic|
+gnu23|-Wno-c2y-extensions|plain|ignored:everything|
+gnu23|-Wno-c2y-extensions|plain|warning:c2y-extensions|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-Wno-c2y-extensions|plain|warning:pre-c2y-compat|
+gnu23|-Wno-c2y-extensions|plain|warning:pedantic|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-Wno-c2y-extensions|plain|warning:everything|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-Wno-c2y-extensions|plain|error:c2y-extensions|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-Wno-c2y-extensions|plain|error:pre-c2y-compat|
+gnu23|-Wno-c2y-extensions|plain|error:pedantic|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-Wno-c2y-extensions|plain|error:everything|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-Wno-c2y-extensions|pushed-and-popped|ignored:c2y-extensions|
+gnu23|-Wno-c2y-extensions|pushed-and-popped|ignored:pre-c2y-compat|
+gnu23|-Wno-c2y-extensions|pushed-and-popped|ignored:pedantic|
+gnu23|-Wno-c2y-extensions|pushed-and-popped|ignored:everything|
+gnu23|-Wno-c2y-extensions|pushed-and-popped|warning:c2y-extensions|
+gnu23|-Wno-c2y-extensions|pushed-and-popped|warning:pre-c2y-compat|
+gnu23|-Wno-c2y-extensions|pushed-and-popped|warning:pedantic|
+gnu23|-Wno-c2y-extensions|pushed-and-popped|warning:everything|
+gnu23|-Wno-c2y-extensions|pushed-and-popped|error:c2y-extensions|
+gnu23|-Wno-c2y-extensions|pushed-and-popped|error:pre-c2y-compat|
+gnu23|-Wno-c2y-extensions|pushed-and-popped|error:pedantic|
+gnu23|-Wno-c2y-extensions|pushed-and-popped|error:everything|
+gnu23|-Wno-c2y-extensions|inside-push|ignored:c2y-extensions|
+gnu23|-Wno-c2y-extensions|inside-push|ignored:pre-c2y-compat|
+gnu23|-Wno-c2y-extensions|inside-push|ignored:pedantic|
+gnu23|-Wno-c2y-extensions|inside-push|ignored:everything|
+gnu23|-Wno-c2y-extensions|inside-push|warning:c2y-extensions|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-Wno-c2y-extensions|inside-push|warning:pre-c2y-compat|
+gnu23|-Wno-c2y-extensions|inside-push|warning:pedantic|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-Wno-c2y-extensions|inside-push|warning:everything|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-Wno-c2y-extensions|inside-push|error:c2y-extensions|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-Wno-c2y-extensions|inside-push|error:pre-c2y-compat|
+gnu23|-Wno-c2y-extensions|inside-push|error:pedantic|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-Wno-c2y-extensions|inside-push|error:everything|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-Wpre-c2y-compat|plain|ignored:c2y-extensions|
+gnu23|-Wpre-c2y-compat|plain|ignored:pre-c2y-compat|
+gnu23|-Wpre-c2y-compat|plain|ignored:pedantic|
+gnu23|-Wpre-c2y-compat|plain|ignored:everything|
+gnu23|-Wpre-c2y-compat|plain|warning:c2y-extensions|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-Wpre-c2y-compat|plain|warning:pre-c2y-compat|
+gnu23|-Wpre-c2y-compat|plain|warning:pedantic|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-Wpre-c2y-compat|plain|warning:everything|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-Wpre-c2y-compat|plain|error:c2y-extensions|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-Wpre-c2y-compat|plain|error:pre-c2y-compat|
+gnu23|-Wpre-c2y-compat|plain|error:pedantic|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-Wpre-c2y-compat|plain|error:everything|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-Wpre-c2y-compat|pushed-and-popped|ignored:c2y-extensions|
+gnu23|-Wpre-c2y-compat|pushed-and-popped|ignored:pre-c2y-compat|
+gnu23|-Wpre-c2y-compat|pushed-and-popped|ignored:pedantic|
+gnu23|-Wpre-c2y-compat|pushed-and-popped|ignored:everything|
+gnu23|-Wpre-c2y-compat|pushed-and-popped|warning:c2y-extensions|
+gnu23|-Wpre-c2y-compat|pushed-and-popped|warning:pre-c2y-compat|
+gnu23|-Wpre-c2y-compat|pushed-and-popped|warning:pedantic|
+gnu23|-Wpre-c2y-compat|pushed-and-popped|warning:everything|
+gnu23|-Wpre-c2y-compat|pushed-and-popped|error:c2y-extensions|
+gnu23|-Wpre-c2y-compat|pushed-and-popped|error:pre-c2y-compat|
+gnu23|-Wpre-c2y-compat|pushed-and-popped|error:pedantic|
+gnu23|-Wpre-c2y-compat|pushed-and-popped|error:everything|
+gnu23|-Wpre-c2y-compat|inside-push|ignored:c2y-extensions|
+gnu23|-Wpre-c2y-compat|inside-push|ignored:pre-c2y-compat|
+gnu23|-Wpre-c2y-compat|inside-push|ignored:pedantic|
+gnu23|-Wpre-c2y-compat|inside-push|ignored:everything|
+gnu23|-Wpre-c2y-compat|inside-push|warning:c2y-extensions|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-Wpre-c2y-compat|inside-push|warning:pre-c2y-compat|
+gnu23|-Wpre-c2y-compat|inside-push|warning:pedantic|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-Wpre-c2y-compat|inside-push|warning:everything|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-Wpre-c2y-compat|inside-push|error:c2y-extensions|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-Wpre-c2y-compat|inside-push|error:pre-c2y-compat|
+gnu23|-Wpre-c2y-compat|inside-push|error:pedantic|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-Wpre-c2y-compat|inside-push|error:everything|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-Werror=pre-c2y-compat|plain|ignored:c2y-extensions|
+gnu23|-Werror=pre-c2y-compat|plain|ignored:pre-c2y-compat|
+gnu23|-Werror=pre-c2y-compat|plain|ignored:pedantic|
+gnu23|-Werror=pre-c2y-compat|plain|ignored:everything|
+gnu23|-Werror=pre-c2y-compat|plain|warning:c2y-extensions|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-Werror=pre-c2y-compat|plain|warning:pre-c2y-compat|
+gnu23|-Werror=pre-c2y-compat|plain|warning:pedantic|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-Werror=pre-c2y-compat|plain|warning:everything|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-Werror=pre-c2y-compat|plain|error:c2y-extensions|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-Werror=pre-c2y-compat|plain|error:pre-c2y-compat|
+gnu23|-Werror=pre-c2y-compat|plain|error:pedantic|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-Werror=pre-c2y-compat|plain|error:everything|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-Werror=pre-c2y-compat|pushed-and-popped|ignored:c2y-extensions|
+gnu23|-Werror=pre-c2y-compat|pushed-and-popped|ignored:pre-c2y-compat|
+gnu23|-Werror=pre-c2y-compat|pushed-and-popped|ignored:pedantic|
+gnu23|-Werror=pre-c2y-compat|pushed-and-popped|ignored:everything|
+gnu23|-Werror=pre-c2y-compat|pushed-and-popped|warning:c2y-extensions|
+gnu23|-Werror=pre-c2y-compat|pushed-and-popped|warning:pre-c2y-compat|
+gnu23|-Werror=pre-c2y-compat|pushed-and-popped|warning:pedantic|
+gnu23|-Werror=pre-c2y-compat|pushed-and-popped|warning:everything|
+gnu23|-Werror=pre-c2y-compat|pushed-and-popped|error:c2y-extensions|
+gnu23|-Werror=pre-c2y-compat|pushed-and-popped|error:pre-c2y-compat|
+gnu23|-Werror=pre-c2y-compat|pushed-and-popped|error:pedantic|
+gnu23|-Werror=pre-c2y-compat|pushed-and-popped|error:everything|
+gnu23|-Werror=pre-c2y-compat|inside-push|ignored:c2y-extensions|
+gnu23|-Werror=pre-c2y-compat|inside-push|ignored:pre-c2y-compat|
+gnu23|-Werror=pre-c2y-compat|inside-push|ignored:pedantic|
+gnu23|-Werror=pre-c2y-compat|inside-push|ignored:everything|
+gnu23|-Werror=pre-c2y-compat|inside-push|warning:c2y-extensions|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-Werror=pre-c2y-compat|inside-push|warning:pre-c2y-compat|
+gnu23|-Werror=pre-c2y-compat|inside-push|warning:pedantic|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-Werror=pre-c2y-compat|inside-push|warning:everything|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-Werror=pre-c2y-compat|inside-push|error:c2y-extensions|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-Werror=pre-c2y-compat|inside-push|error:pre-c2y-compat|
+gnu23|-Werror=pre-c2y-compat|inside-push|error:pedantic|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-Werror=pre-c2y-compat|inside-push|error:everything|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-Wno-pre-c2y-compat|plain|ignored:c2y-extensions|
+gnu23|-Wno-pre-c2y-compat|plain|ignored:pre-c2y-compat|
+gnu23|-Wno-pre-c2y-compat|plain|ignored:pedantic|
+gnu23|-Wno-pre-c2y-compat|plain|ignored:everything|
+gnu23|-Wno-pre-c2y-compat|plain|warning:c2y-extensions|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-Wno-pre-c2y-compat|plain|warning:pre-c2y-compat|
+gnu23|-Wno-pre-c2y-compat|plain|warning:pedantic|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-Wno-pre-c2y-compat|plain|warning:everything|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+gnu23|-Wno-pre-c2y-compat|plain|error:c2y-extensions|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-Wno-pre-c2y-compat|plain|error:pre-c2y-compat|
+gnu23|-Wno-pre-c2y-compat|plain|error:pedantic|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-Wno-pre-c2y-compat|plain|error:everything|3:error 4:error 5:error 6:error 7:error 8:error
+gnu23|-Wno-pre-c2y-compat|pushed-and-popped|ignored:c2y-extensions|
+gnu23|-Wno-pre-c2y-compat|pushed-and-popped|ignored:pre-c2y-compat|
+gnu23|-Wno-pre-c2y-compat|pushed-and-popped|ignored:pedantic|
+gnu23|-Wno-pre-c2y-compat|pushed-and-popped|ignored:everything|
+gnu23|-Wno-pre-c2y-compat|pushed-and-popped|warning:c2y-extensions|
+gnu23|-Wno-pre-c2y-compat|pushed-and-popped|warning:pre-c2y-compat|
+gnu23|-Wno-pre-c2y-compat|pushed-and-popped|warning:pedantic|
+gnu23|-Wno-pre-c2y-compat|pushed-and-popped|warning:everything|
+gnu23|-Wno-pre-c2y-compat|pushed-and-popped|error:c2y-extensions|
+gnu23|-Wno-pre-c2y-compat|pushed-and-popped|error:pre-c2y-compat|
+gnu23|-Wno-pre-c2y-compat|pushed-and-popped|error:pedantic|
+gnu23|-Wno-pre-c2y-compat|pushed-and-popped|error:everything|
+gnu23|-Wno-pre-c2y-compat|inside-push|ignored:c2y-extensions|
+gnu23|-Wno-pre-c2y-compat|inside-push|ignored:pre-c2y-compat|
+gnu23|-Wno-pre-c2y-compat|inside-push|ignored:pedantic|
+gnu23|-Wno-pre-c2y-compat|inside-push|ignored:everything|
+gnu23|-Wno-pre-c2y-compat|inside-push|warning:c2y-extensions|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-Wno-pre-c2y-compat|inside-push|warning:pre-c2y-compat|
+gnu23|-Wno-pre-c2y-compat|inside-push|warning:pedantic|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-Wno-pre-c2y-compat|inside-push|warning:everything|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+gnu23|-Wno-pre-c2y-compat|inside-push|error:c2y-extensions|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-Wno-pre-c2y-compat|inside-push|error:pre-c2y-compat|
+gnu23|-Wno-pre-c2y-compat|inside-push|error:pedantic|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-Wno-pre-c2y-compat|inside-push|error:everything|4:error 5:error 6:error 7:error 8:error 9:error
+gnu23|-w|plain|ignored:c2y-extensions|
+gnu23|-w|plain|ignored:pre-c2y-compat|
+gnu23|-w|plain|ignored:pedantic|
+gnu23|-w|plain|ignored:everything|
+gnu23|-w|plain|warning:c2y-extensions|
+gnu23|-w|plain|warning:pre-c2y-compat|
+gnu23|-w|plain|warning:pedantic|
+gnu23|-w|plain|warning:everything|
+gnu23|-w|plain|error:c2y-extensions|
+gnu23|-w|plain|error:pre-c2y-compat|
+gnu23|-w|plain|error:pedantic|
+gnu23|-w|plain|error:everything|
+gnu23|-w|pushed-and-popped|ignored:c2y-extensions|
+gnu23|-w|pushed-and-popped|ignored:pre-c2y-compat|
+gnu23|-w|pushed-and-popped|ignored:pedantic|
+gnu23|-w|pushed-and-popped|ignored:everything|
+gnu23|-w|pushed-and-popped|warning:c2y-extensions|
+gnu23|-w|pushed-and-popped|warning:pre-c2y-compat|
+gnu23|-w|pushed-and-popped|warning:pedantic|
+gnu23|-w|pushed-and-popped|warning:everything|
+gnu23|-w|pushed-and-popped|error:c2y-extensions|
+gnu23|-w|pushed-and-popped|error:pre-c2y-compat|
+gnu23|-w|pushed-and-popped|error:pedantic|
+gnu23|-w|pushed-and-popped|error:everything|
+gnu23|-w|inside-push|ignored:c2y-extensions|
+gnu23|-w|inside-push|ignored:pre-c2y-compat|
+gnu23|-w|inside-push|ignored:pedantic|
+gnu23|-w|inside-push|ignored:everything|
+gnu23|-w|inside-push|warning:c2y-extensions|
+gnu23|-w|inside-push|warning:pre-c2y-compat|
+gnu23|-w|inside-push|warning:pedantic|
+gnu23|-w|inside-push|warning:everything|
+gnu23|-w|inside-push|error:c2y-extensions|
+gnu23|-w|inside-push|error:pre-c2y-compat|
+gnu23|-w|inside-push|error:pedantic|
+gnu23|-w|inside-push|error:everything|

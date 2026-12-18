@@ -621,6 +621,9 @@ pub(crate) enum SemanticErrorKind {
     /// GCC's `-pedantic` report of a folded value where a constant
     /// expression is required, in its words.
     PedanticConstant(StringCacheId),
+    /// Clang 23's report of syntax C2y adds used before C2y, in its words,
+    /// under `-Wc2y-extensions`: `++` or `--` on a complex operand.
+    C2yExtension(StringCacheId),
     /// GCC's pedantic "overflow in constant expression": a static
     /// initializer's floating value converted out of an integer type's
     /// range, by a cast too, or arithmetic on one.
@@ -1228,6 +1231,10 @@ pub(crate) enum SemanticErrorKind {
     /// C23: §6.7.13.2p2, p. 143; PDF p. 156 (unrecognized attributes are
     /// ignored). GNU extension: GCC manual, "Attribute Syntax".
     UnknownAttribute,
+    /// [`Self::UnknownAttribute`] on a statement under GCC's identity, which
+    /// GCC 14 words by the attribute's name alone, as every attribute it
+    /// leaves on a statement (`c_warn_unused_attributes` in `c-parser.cc`).
+    UnknownStatementAttribute,
     /// Clang `-Wignored-attributes`: an attribute that does not apply to
     /// this declaration, or whose effect bcc drops.
     /// Clang extension: Clang Attributes Reference.
@@ -1385,7 +1392,8 @@ impl SemanticErrorKind {
             | Self::FoldedArrayBound | Self::FoldedIntegerConstant =>
                 Some(DiagnosticGroup::GnuFoldingConstant),
             | Self::NullPointerArithmetic => Some(DiagnosticGroup::GnuNullPointerArithmetic),
-            | Self::UnknownAttribute => Some(DiagnosticGroup::UnknownAttributes),
+            | Self::UnknownAttribute | Self::UnknownStatementAttribute =>
+                Some(DiagnosticGroup::UnknownAttributes),
             | Self::ExcessiveRegsave(_) => Some(DiagnosticGroup::ExcessiveRegsave),
             | Self::IgnoredAttribute
             | Self::WeakrefWithoutAlias
@@ -1490,7 +1498,7 @@ impl SemanticErrorKind {
             | Self::DiscardedResult(_) => "value discarded here",
             | Self::NoViableOverload => "no viable overload",
             | Self::AmbiguousOverload => "ambiguous overload",
-            | Self::UnknownAttribute => "unknown attribute",
+            | Self::UnknownAttribute | Self::UnknownStatementAttribute => "unknown attribute",
             | Self::IgnoredAttribute
             | Self::TargetAttribute(_)
             | Self::AllocSizeAttribute(_)
@@ -1561,6 +1569,7 @@ impl SemanticErrorKind {
                 "the value is not the integer's",
             | Self::ExceptionalConstant(..) => "this operation has no defined value",
             | Self::PedanticConstant(_) => "folded, but not a constant expression",
+            | Self::C2yExtension(_) => "C2y syntax before C2y",
             | Self::CompilerRefusal(_) => "the selected compiler refuses this",
             | Self::CompilerWarning(_) => "this value is replaced",
             | Self::ExcessString => "characters past the array's end are dropped",
@@ -1811,6 +1820,7 @@ impl SemanticErrorKind {
             | Self::NoViableOverload
             | Self::AmbiguousOverload
             | Self::UnknownAttribute
+            | Self::UnknownStatementAttribute
             | Self::IgnoredAttribute
             | Self::IgnoredConvention
             | Self::AttributeArguments
@@ -2111,6 +2121,11 @@ impl SemanticErrorKind {
             | Self::CompilerWarning(_) => (
                 "an invalid argument is replaced",
                 "GNU extension: GCC replaces this constant argument and warns",
+            ),
+            | Self::C2yExtension(_) => (
+                "syntax C2y adds, used before C2y",
+                "Clang -Wc2y-extensions: C2y (WG14 N3259) adds '++' and '--' on complex operands, \
+                 which earlier revisions take as an extension",
             ),
             | Self::PedanticConstant(_) => (
                 "a value folded where a constant expression is required",
@@ -3478,7 +3493,7 @@ impl SemanticErrorKind {
                 "call to overloaded function is ambiguous",
                 "Clang overloadable: no unique best viable candidate",
             ),
-            | Self::UnknownAttribute => (
+            | Self::UnknownAttribute | Self::UnknownStatementAttribute => (
                 "unknown attribute ignored",
                 "Clang -Wunknown-attributes: bcc does not know this attribute and ignores it",
             ),
@@ -3941,8 +3956,24 @@ impl SemanticError {
                     format_in!(arena, "'{name}' attribute ignored"),
                     Some("attributes"),
                 )),
+            // GCC 14 names a scope it does not know as such on a
+            // declaration (`decl_attributes` in `attribs.cc`); Clang's
+            // identity keeps bcc's words.
             | (F::Gcc, SemanticErrorKind::UnknownAttribute) => {
-                let message = format_in!(arena, "'{name}' attribute directive ignored");
+                let scoped = if name.contains("::")
+                    && context.configuration.compiler_identity()
+                        == crate::configuration::CompilerIdentity::Gcc
+                {
+                    "scoped "
+                } else {
+                    ""
+                };
+                let message = format_in!(arena, "'{name}' {scoped}attribute directive ignored");
+                return Some((message, Some("attributes")));
+            },
+            | (F::Gcc, SemanticErrorKind::UnknownStatementAttribute) => {
+                let name = name.rsplit("::").next().unwrap_or(name);
+                let message = format_in!(arena, "'{name}' attribute ignored");
                 return Some((message, Some("attributes")));
             },
             // An error by default, which `-Wno-parentheses` controls.
@@ -4332,7 +4363,9 @@ fn gcc_attributes(context: &Context<'_>, kind: SemanticErrorKind) -> bool {
     context.configuration.diagnostic_format() == crate::configuration::DiagnosticFormat::Gcc
         && matches!(
             kind,
-            SemanticErrorKind::IgnoredAttribute | SemanticErrorKind::UnknownAttribute
+            SemanticErrorKind::IgnoredAttribute
+                | SemanticErrorKind::UnknownAttribute
+                | SemanticErrorKind::UnknownStatementAttribute
         )
 }
 
@@ -4388,6 +4421,15 @@ impl ToDiagnostic for SemanticError {
                     "non-zero bytes"
                 }
             )
+        } else if let SemanticErrorKind::C2yExtension(text) = self.kind {
+            // Clang names `-Werror` before the group on every extension
+            // diagnostic that is an error (`printDiagnosticOptions`).
+            let option = if self.severity() == ErrorSeverity::Error {
+                "-Werror,-Wc2y-extensions"
+            } else {
+                "-Wc2y-extensions"
+            };
+            format_in!(arena, "{} [{option}]", context.string_cache.at(text))
         } else if let SemanticErrorKind::PedanticConstant(text) = self.kind {
             let option = if gcc_werror {
                 "-Werror=pedantic"
@@ -4791,6 +4833,7 @@ impl GetSeverity for SemanticError {
                 | SemanticErrorKind::InvalidAtomicOrder
                 | SemanticErrorKind::InvalidAtomicFailureOrder
                 | SemanticErrorKind::UnknownAttribute
+                | SemanticErrorKind::UnknownStatementAttribute
                 | SemanticErrorKind::IgnoredAttribute
                 | SemanticErrorKind::WeakrefWithoutAlias
                 | SemanticErrorKind::CpuFeatureUnknown

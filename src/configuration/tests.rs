@@ -717,7 +717,9 @@ fn extensions_take_the_groups_their_compilers_file_them_under() {
         C::VariadicMacros
     );
     assert_eq!(class(Feature::StaticAssert, false), C::C11);
-    assert_eq!(class(Feature::CaseRanges, false), C::Pedantic);
+    // Clang 23 files case ranges and `__COUNTER__` under `-Wc2y-extensions`.
+    assert_eq!(class(Feature::CaseRanges, false), C::C2y);
+    assert_eq!(class(Feature::Counter, false), C::C2y);
     for (class, group) in [
         (C::Pedantic, "pedantic"),
         (C::C11, "c11-extensions"),

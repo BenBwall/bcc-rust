@@ -28,7 +28,8 @@ impl CompilerConfiguration {
             | None if class.by_default() || self.everything => Level::Warning,
             | None => Level::Ignored,
         };
-        if mapping != Some(Level::Ignored) {
+        // `-pedantic` raises extensions, not compatibility warnings.
+        if mapping != Some(Level::Ignored) && class != ExtensionClass::PreC2yCompat {
             // A configuration whose policy no option set, as the explorer and
             // the library's callers build one, reads it as `-pedantic` or
             // `-pedantic-errors`; on the command line it says no more than
@@ -233,9 +234,10 @@ pub(crate) enum ExtensionClass {
     C11,
     /// In `-Wpedantic` and `-Wc23-extensions`.
     C23,
-    /// In `-Wpedantic` and `-Wc2y-extensions`: bcc files only `alignof` of
-    /// an incomplete array type there
-    /// (`Context::report_alignof_incomplete_array`).
+    /// In `-Wpedantic` and `-Wc2y-extensions`: syntax C2y adds (`_Countof`,
+    /// a type operand of `_Generic`, a declaration in an `if` or `switch`,
+    /// case ranges, `0o` prefixes) and the GNU syntax Clang 23 files there
+    /// as C2y's (imaginary constants, `__COUNTER__`).
     C2y,
     /// An omitted variadic argument before C23 (`ext_c_missing_varargs_arg`):
     /// in `-Wpedantic` and `-Wvariadic-macro-arguments-omitted`, which
@@ -255,10 +257,14 @@ pub(crate) enum ExtensionClass {
     TypedefRedefinition,
     /// A warning by default, in no group bcc models.
     ByDefault,
+    /// Off by default and in `-Wpre-c2y-compat` alone, which `-pedantic`
+    /// does not reach: C2y syntax in C2y, which earlier revisions lack
+    /// (`warn_c2y_compat_*`, plain warnings rather than extensions).
+    PreC2yCompat,
 }
 
 impl ExtensionClass {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Pedantic,
         Self::C11,
         Self::C23,
@@ -269,6 +275,7 @@ impl ExtensionClass {
         Self::C23ByDefault,
         Self::TypedefRedefinition,
         Self::ByDefault,
+        Self::PreC2yCompat,
     ];
 
     /// Whether Clang warns of the class's diagnostics by default.
@@ -295,6 +302,7 @@ impl ExtensionClass {
             | Self::VariadicMacros | Self::VariadicMacrosByDefault =>
                 ExtensionGroup::VariadicMacros,
             | Self::TypedefRedefinition => ExtensionGroup::TypedefRedefinition,
+            | Self::PreC2yCompat => ExtensionGroup::PreC2yCompat,
             | Self::Pedantic | Self::ByDefault => ExtensionGroup::Pedantic,
         }
     }
@@ -322,12 +330,18 @@ impl ExtensionClass {
             // `ext_pp_warning_directive`, in no group.
             | Some(super::Feature::WarningDirective) if by_default => return Self::ByDefault,
             | Some(super::Feature::WarningDirective) => return Self::Pedantic,
+            // GNU syntax C2y adopted, which Clang 23 files as C2y's
+            // (`ext_counter`; an imaginary constant is too, which
+            // `Context::report_extension` tells from the complex integer
+            // types bcc gates with it).
+            | Some(super::Feature::Counter) if !by_default => return Self::C2y,
             | _ => {},
         }
         match origin {
             | FeatureOrigin::Standard(CStandard::C23) if by_default => Self::C23ByDefault,
             | _ if by_default => Self::ByDefault,
             | FeatureOrigin::Standard(CStandard::C23) => Self::C23,
+            | FeatureOrigin::Standard(CStandard::C2y) => Self::C2y,
             | FeatureOrigin::Standard(CStandard::C11) => Self::C11,
             | _ => Self::Pedantic,
         }
@@ -362,10 +376,12 @@ pub(crate) enum ExtensionGroup {
     C23C2yCompat,
     /// Clang's `-Wc2y-extensions`.
     C2yExtensions,
+    /// Clang's `-Wpre-c2y-compat`.
+    PreC2yCompat,
 }
 
 impl ExtensionGroup {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::Pedantic,
         Self::C11Extensions,
         Self::C23Extensions,
@@ -378,6 +394,7 @@ impl ExtensionGroup {
         Self::VariadicMacroArgumentsOmitted,
         Self::C23C2yCompat,
         Self::C2yExtensions,
+        Self::PreC2yCompat,
     ];
     const COUNT: usize = Self::ALL.len();
 
@@ -423,6 +440,7 @@ impl ExtensionGroup {
             | Self::VariadicMacroArgumentsOmitted => "variadic-macro-arguments-omitted",
             | Self::C23C2yCompat => "c23-c2y-compat",
             | Self::C2yExtensions => "c2y-extensions",
+            | Self::PreC2yCompat => "pre-c2y-compat",
         }
     }
 }
@@ -434,8 +452,10 @@ pub(crate) enum ExtensionOptionName {
     Pedantic,
     C11Extensions,
     C23Extensions,
-    /// Clang's `-Wc2y-extensions`, of which bcc models one diagnostic.
+    /// Clang's `-Wc2y-extensions`.
     C2yExtensions,
+    /// Clang's `-Wpre-c2y-compat`.
+    PreC2yCompat,
     TypedefRedefinition,
     /// The groups that hold `-Wvariadic-macro-arguments-omitted` and
     /// nothing else bcc models: itself, `-Wgnu`,
@@ -465,6 +485,7 @@ impl ExtensionOptionName {
         Some(match name {
             | "typedef-redefinition" => (Self::TypedefRedefinition, true),
             | "c2y-extensions" => (Self::C2yExtensions, false),
+            | "pre-c2y-compat" => (Self::PreC2yCompat, false),
             | "variadic-macro-arguments-omitted" => (Self::VariadicMacroArgumentsOmitted, true),
             // Groups that hold diagnostics bcc reports under `-Wpedantic`
             // alone, such as the comma `, ## __VA_ARGS__` pastes.
@@ -524,6 +545,7 @@ impl ExtensionOptionName {
             ),
             | Self::C11Extensions => matches!(class, ExtensionClass::C11),
             | Self::C2yExtensions => matches!(class, ExtensionClass::C2y),
+            | Self::PreC2yCompat => matches!(class, ExtensionClass::PreC2yCompat),
             | Self::C23Extensions => matches!(
                 class,
                 ExtensionClass::C23
@@ -725,7 +747,7 @@ impl ExtensionMappings {
 /// GROUP, which `scripts/generate_extension_pragma_matrix.py` (its
 /// `--membership` table) records. `-Weverything` holds every diagnostic.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct ClangGroups(u8);
+pub(crate) struct ClangGroups(u16);
 
 impl ClangGroups {
     pub(crate) const C11: Self = Self(1 << 0);
@@ -733,19 +755,30 @@ impl ClangGroups {
     pub(crate) const C11_INDEX: usize = 0;
     pub(crate) const C23: Self = Self(1 << 1);
     pub(crate) const C23_INDEX: usize = 1;
-    /// `-Wc2y-extensions`, which holds bcc's one C2y diagnostic in it.
+    /// `-Wc2y-extensions`.
     pub(crate) const C2Y: Self = Self(1 << 7);
     pub(crate) const C2Y_INDEX: usize = 7;
     /// How many groups there are, the bits above.
-    pub(crate) const COUNT: usize = 8;
+    pub(crate) const COUNT: usize = 9;
     pub(crate) const EVERYTHING: Self = Self(1 << 6);
+    pub(crate) const EVERYTHING_INDEX: usize = 6;
     pub(crate) const GNU: Self = Self(1 << 3);
     pub(crate) const GNU_ZERO_VARIADIC: Self = Self(1 << 4);
     pub(crate) const PEDANTIC: Self = Self(1 << 2);
+    /// `-Wpre-c2y-compat`, which holds no extension: C2y syntax in C2y
+    /// (`Context::report_pre_c2y_compat`).
+    pub(crate) const PRE_C2Y_COMPAT: Self = Self(1 << 8);
+    pub(crate) const PRE_C2Y_COMPAT_INDEX: usize = 8;
     pub(crate) const VARIADIC_OMITTED: Self = Self(1 << 5);
 
     const fn with(self, other: Self) -> Self {
         Self(self.0 | other.0)
+    }
+
+    /// The groups that hold a `-Wpre-c2y-compat` diagnostic: that one and
+    /// `-Weverything`.
+    pub(crate) const fn pre_c2y_compat() -> Self {
+        Self::PRE_C2Y_COMPAT.with(Self::EVERYTHING)
     }
 
     /// Whether the group of bit `index` is among these.
@@ -765,6 +798,7 @@ impl ClangGroups {
             | "variadic-macro-arguments-omitted" => 5,
             | "everything" => 6,
             | "c2y-extensions" => 7,
+            | "pre-c2y-compat" => 8,
             | _ => return None,
         })
     }
@@ -773,8 +807,8 @@ impl ClangGroups {
 /// The Clang groups that hold the extension diagnostic bcc reports for
 /// `feature` (if it names one) with the words `spelling`, for the
 /// diagnostics Clang 23 files under `-Wc11-extensions` or `-Wc23-extensions`
-/// (with `-Weverything`), and `alignof` of an incomplete array type, which it
-/// files under `-Wc2y-extensions`; `None` for every other one, whose
+/// (with `-Weverything`), and those of C2y syntax, which it files under
+/// `-Wc2y-extensions`; `None` for every other one, whose
 /// classification under a pragma stays the extension policy's. Each entry was
 /// read from Clang 23 by compiling the construct before the revision that adds
 /// it and promoting the warning with `-Werror=GROUP` for each group a pragma
@@ -809,11 +843,26 @@ pub(crate) fn clang_extension_groups(
         | (Some(F::EmptyInitializers), "empty initializer")
         | (Some(F::EnumUnderlyingType), "fixed enum underlying type")
         | (Some(F::BinaryConstants), "binary integer constant") => c23_pedantic,
+        // Clang 23's C2y extensions (`ext_c2y_*`, `ext_c2y_imaginary_constant`,
+        // `ext_counter`; `ext_c2y_alignof_incomplete_array` for
+        // `Context::report_alignof_incomplete_array`), under `-Wpedantic` and
+        // `-Wc2y-extensions`.
+        | (
+            Some(
+                F::Countof
+                | F::GenericTypeOperand
+                | F::IfSwitchDeclarations
+                | F::CaseRanges
+                | F::OctalPrefix
+                | F::Counter,
+            ),
+            _,
+        )
+        | (None, "_Countof" | "alignof")
+        | (Some(F::ImaginaryConstants), "imaginary constant") =>
+            ClangGroups::C2Y.with(ClangGroups::PEDANTIC),
         // `ext_pp_missing_variadic_argument`, in the GNU subgroup of
         // `-Wc23-extensions` its tag names.
-        // `ext_c2y_alignof_incomplete_array`
-        // (`Context::report_alignof_incomplete_array`).
-        | (None, "alignof") => ClangGroups::C2Y.with(ClangGroups::PEDANTIC),
         | (Some(F::OmittedVariadicArguments), _) => c23_pedantic
             .with(ClangGroups::GNU)
             .with(ClangGroups::GNU_ZERO_VARIADIC)
