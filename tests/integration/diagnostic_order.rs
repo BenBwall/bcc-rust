@@ -59,6 +59,12 @@ mod tests {
     /// in order, as `scripts/generate_diagnostic_order_corpus.py` records
     /// them; notes are left out.
     fn sequence(stderr: &str) -> Vec<String> {
+        sequence_with(stderr, false)
+    }
+
+    /// [`sequence`] with the class of each message ([`message_class`]) when
+    /// `classes`.
+    fn sequence_with(stderr: &str, classes: bool) -> Vec<String> {
         stderr
             .lines()
             .filter(|line| !line.starts_with(' '))
@@ -74,9 +80,57 @@ mod tests {
                 let severity = ["fatal error", "error", "warning"]
                     .into_iter()
                     .find(|severity| rest.starts_with(&format!("{severity}:")))?;
-                Some(format!("{file}:{number}:{}", severity.replace(' ', "-")))
+                let key = format!("{file}:{number}:{}", severity.replace(' ', "-"));
+                Some(if classes {
+                    let message = rest[severity.len() + 1..].trim_start_matches(' ');
+                    format!("{key}:{}", message_class(message))
+                } else {
+                    key
+                })
             })
             .collect()
+    }
+
+    /// A diagnostic's words without its option tag, each quoted span and
+    /// number replaced, as the generator classes them: GCC's words and bcc's
+    /// under GCC's identity compare.
+    fn message_class(message: &str) -> String {
+        let mut message = message.trim_end();
+        if message.ends_with(']')
+            && let Some(at) = message.rfind(" [")
+        {
+            message = &message[..at];
+        }
+        let characters: Vec<char> = message.chars().collect();
+        let mut out = String::new();
+        let mut index = 0;
+        while index < characters.len() {
+            let character = characters[index];
+            let closing = match character {
+                | '\'' | '"' | '`' => Some(character),
+                | '\u{2018}' => Some('\u{2019}'),
+                | _ => None,
+            };
+            if let Some(closing) = closing
+                && let Some(end) = characters[index + 1..]
+                    .iter()
+                    .position(|&other| other == closing)
+            {
+                out.push('Q');
+                index += end + 2;
+                continue;
+            }
+            if character.is_ascii_digit() {
+                while index < characters.len() && characters[index].is_ascii_digit() {
+                    index += 1;
+                }
+                out.push('N');
+                continue;
+            }
+            out.push(if character == ' ' { '_' } else { character });
+            index += 1;
+        }
+        out
     }
 
     fn decode(text: &str) -> String {
@@ -124,7 +178,10 @@ mod tests {
     /// the cases `phase_order.known` pins with the reason: those differ in
     /// which diagnostics are reported, not in their order. GCC recovers from
     /// syntax errors its own way and so reports other errors than bcc after
-    /// some; the diagnostics both report come in the same order.
+    /// some: under its identity bcc's whole sequence, with the class of each
+    /// message, is pinned as recorded, so that what only bcc reports keeps
+    /// its place, and the diagnostics both report, by line and class, come
+    /// in GCC's order.
     #[test]
     fn phase_order_matches_the_recorded_compilers() {
         let corpus = include_str!("../fixtures/diagnostics/phase_order.corpus");
@@ -144,7 +201,7 @@ mod tests {
         let mut cases = 0;
         for line in corpus.lines().filter(|line| !line.starts_with('#')) {
             let fields: Vec<&str> = line.split('|').collect();
-            let [index, main, header, clang, gcc] = fields[..] else {
+            let [index, main, header, clang, gcc, bcc_as_gcc] = fields[..] else {
                 panic!("malformed case {line}");
             };
             let number: usize = index.parse().unwrap();
@@ -175,12 +232,20 @@ mod tests {
                     found.join(" ")
                 ));
             }
-            let found = sequence(&run(&root, &[&common[..], &["--gcc-mode"]].concat(), &file));
+            // Under GCC's identity bcc's whole sequence is pinned, which
+            // fixes the order of what only bcc reports, and what both report
+            // comes in GCC's order, by line and class of message.
+            let found = sequence_with(
+                &run(&root, &[&common[..], &["--gcc-mode"]].concat(), &file),
+                true,
+            );
             let wanted = words(gcc);
-            if shared(&found, &wanted) != shared(&wanted, &found) {
+            let pinned_gcc = words(bcc_as_gcc);
+            if found != pinned_gcc || shared(&found, &wanted) != shared(&wanted, &found) {
                 failures.push(format!(
-                    "case {index} (GCC): expected\n  {}\nbcc\n  {}",
+                    "case {index} (GCC): GCC\n  {}\nrecorded bcc\n  {}\nbcc\n  {}",
                     wanted.join(" "),
+                    pinned_gcc.join(" "),
                     found.join(" ")
                 ));
             }
@@ -290,5 +355,149 @@ mod tests {
         assert_eq!(clang.get(1).map(String::as_str), Some("input.c:2:error"));
         assert_eq!(clang.len(), 19, "{clang:?}");
         drop(fs::remove_dir_all(&root));
+    }
+
+    /// `line[:column]:severity` of each diagnostic of `input.c` in Clang's
+    /// or GCC's format, in order, with the column when `columns`.
+    fn places(stderr: &str, columns: bool) -> Vec<String> {
+        stderr
+            .lines()
+            .filter_map(|line| {
+                let rest = line.strip_prefix("input.c:")?;
+                let mut fields = rest.splitn(3, ':');
+                let number: u32 = fields.next()?.parse().ok()?;
+                let column: u32 = fields.next()?.parse().ok()?;
+                let rest = fields.next()?.trim_start();
+                let severity = ["fatal error", "error", "warning"]
+                    .into_iter()
+                    .find(|severity| rest.starts_with(&format!("{severity}:")))?;
+                let severity = severity.replace(' ', "-");
+                Some(if columns {
+                    format!("{number}:{column}:{severity}")
+                } else {
+                    format!("{number}:{severity}")
+                })
+            })
+            .collect()
+    }
+
+    /// Where the error limit or a fatal error meets the merged order, each
+    /// unit reports what Clang 23 or GCC 14 reports for it, in that order
+    /// (`line:severity`, or `line:column:severity` where the order within a
+    /// line matters; recorded from the pinned compilers).
+    ///
+    /// - The error limit's early stop changes nothing shown: an undeclared name
+    ///   in a function still comes before the 40 `#error` lines inside it,
+    ///   under Clang's default limit and GCC's `-fmax-errors=19`.
+    /// - A report Clang makes on leaving a scope is delayed alone: the
+    ///   deprecation before it is reported before a later directive, and before
+    ///   a missing header.
+    /// - What is found at the end of a file or of the unit comes there: an
+    ///   unclosed `#if` after a later `#error`, a tentative definition never
+    ///   completed after a later `#warning`, and an unused label not before a
+    ///   missing header that follows its function.
+    /// - Two diagnostics of one directive keep their order: the missing `>`
+    ///   before the failed search.
+    /// - GCC names `-Wfatal-errors` when it ends the compilation.
+    /// - A literal's fault comes before the conversion it causes.
+    #[test]
+    fn the_limit_and_fatal_errors_stop_where_the_compilers_do() {
+        let errors: String = (0..40).map(|_| "#error stop\n").collect();
+        let cut = format!("void f(void) {{\n  (void)missing;\n{errors}}}\n");
+        let cut_wanted: Vec<String> = std::iter::once("2:error".to_owned())
+            .chain((3..=20).map(|line| format!("{line}:error")))
+            .collect();
+        let cut_wanted: Vec<&str> = cut_wanted.iter().map(String::as_str).collect();
+        let scope = "__attribute__((deprecated)) int old;\nvoid f(void) {\n    int unused;\n    \
+                     (void)old;\n}\n";
+        let scope_fatal = format!("{scope}#include \"missing-inner.h\"\nint next;\n");
+        let scope_warning = format!("{scope}#warning after function\nint next;\n");
+        let tentative = "struct S;\nstruct S tentative;\n#warning read-before-end-of-unit\n";
+        let label = "void f(void) { unused_label: ; }\n#include \"missing-inner.h\"\n";
+        let cases: [(&str, &[&str], bool, &[&str]); 14] = [
+            (&cut, &["--clang-mode"], false, &cut_wanted),
+            (&cut, &["--gcc-mode", "-fmax-errors=19"], false, &cut_wanted),
+            (
+                &scope_fatal,
+                &["--clang-mode", "-Wall"],
+                false,
+                &["4:warning", "6:fatal-error"],
+            ),
+            (
+                &scope_warning,
+                &["--clang-mode", "-Wall"],
+                false,
+                &["4:warning", "6:warning", "3:warning"],
+            ),
+            (
+                "#if 1\n#error stop\n",
+                &["--clang-mode", "-Wfatal-errors"],
+                false,
+                &["2:fatal-error"],
+            ),
+            (
+                "#if 1\n#error stop\n",
+                &["--gcc-mode", "-Wfatal-errors"],
+                false,
+                &["2:error"],
+            ),
+            (
+                tentative,
+                &["--clang-mode"],
+                false,
+                &["3:warning", "2:error"],
+            ),
+            (
+                tentative,
+                &["--clang-mode", "-Wfatal-errors"],
+                false,
+                &["3:warning", "2:fatal-error"],
+            ),
+            (tentative, &["--gcc-mode"], false, &["3:warning", "2:error"]),
+            (label, &["--clang-mode", "-Wall"], false, &["2:fatal-error"]),
+            (
+                "#include <absent-never.h\n",
+                &["--gcc-mode"],
+                true,
+                &["1:25:error", "1:10:fatal-error"],
+            ),
+            // Clang searches no further; bcc's search follows the fault.
+            (
+                "#include <absent-never.h\n",
+                &["--clang-mode"],
+                true,
+                &["1:25:error", "1:10:fatal-error"],
+            ),
+            (
+                "int x = ;\n#include \"absent-gcc.h\"\n",
+                &["--gcc-mode", "-Wfatal-errors"],
+                false,
+                &["1:error"],
+            ),
+            // Clang reports only the fault; bcc's conversion follows it.
+            (
+                "char *a = u\"a\" U\"b\";\n",
+                &["--clang-mode", "-std=c23"],
+                true,
+                &["1:16:error", "1:7:error"],
+            ),
+        ];
+        let root = directory("review");
+        let mut failures = Vec::new();
+        for (source, arguments, columns, wanted) in cases {
+            fs::write(root.join("input.c"), source).unwrap();
+            let stderr = run(&root, arguments, "input.c");
+            if places(&stderr, columns) != wanted {
+                failures.push(format!("{arguments:?} {source:?}:\n{stderr}"));
+            }
+            if arguments.contains(&"-Wfatal-errors") && arguments.contains(&"--gcc-mode") {
+                let last = stderr.lines().last().unwrap_or_default();
+                if last != "compilation terminated due to -Wfatal-errors." {
+                    failures.push(format!("{arguments:?} {source:?} ends with {last:?}"));
+                }
+            }
+        }
+        drop(fs::remove_dir_all(&root));
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 }
