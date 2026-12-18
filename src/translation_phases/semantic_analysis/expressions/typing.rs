@@ -7,8 +7,6 @@
 
 use std::num::NonZeroU8;
 
-use rustc_hash::FxBuildHasher;
-
 use super::{
     ConstantClass,
     ConstantFolding,
@@ -62,10 +60,7 @@ use crate::{
     },
     util::{
         arena_list::ArenaList,
-        bump::{
-            ArenaMap,
-            ArenaVec,
-        },
+        bump::ArenaVec,
     },
 };
 
@@ -2093,21 +2088,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             )
     }
 
-    /// Copies the identity map into the translation-unit arena at its final
-    /// size and groups the conversion records by expression with a stable
-    /// counting sort, so each expression owns one contiguous run in the
-    /// order its conversions were applied. Records whose operand has no
+    /// Groups the conversion records by expression with a stable counting
+    /// sort into the translation-unit arena, so each expression owns one
+    /// contiguous run in the order its conversions were applied, and
+    /// releases the unsorted records. Records whose operand has no
     /// retained result, which only recovered syntax produces, follow every
-    /// run.
+    /// run. The identity map is built in the translation-unit arena and
+    /// retained as it is.
     /// C99: §6.3, pp. 42-48; PDF pp. 54-60 (conversions applied in order).
     pub(in crate::translation_phases::semantic_analysis) fn retain_expression_index(
-        &self,
+        &mut self,
     ) -> ExpressionIndex<'tu> {
         let tu = self.context.tu_arena();
         let count = self.expressions.len();
-        let mut expressions =
-            ArenaMap::with_capacity_and_hasher_in(self.expression_indices.len(), FxBuildHasher, tu);
-        expressions.extend(self.expression_indices.iter().map(|(&k, &v)| (k, v)));
         let owner = |conversion: &Conversion<'tu>| {
             self.expression_indices
                 .get(&std::ptr::from_ref(conversion.expression).addr())
@@ -2133,8 +2126,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         let conversions =
             tu.alloc_slice_fill_iter(order.iter().map(|&record| self.conversions[record]));
+        // Nothing reads the records after this; a table of a mebibyte or
+        // more returns its memory as it is dropped.
+        self.conversions = ArenaVec::new_in(self.scratch);
         ExpressionIndex {
-            expressions,
             conversions,
             conversion_starts,
         }
@@ -3938,7 +3933,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 /// The retained lookup from expression syntax to its record and its run of
 /// conversion records.
 pub(in crate::translation_phases::semantic_analysis) struct ExpressionIndex<'tu> {
-    pub(in crate::translation_phases::semantic_analysis) expressions: ArenaMap<'tu, usize, usize>,
     pub(in crate::translation_phases::semantic_analysis) conversions: &'tu [Conversion<'tu>],
     pub(in crate::translation_phases::semantic_analysis) conversion_starts: &'tu [usize],
 }

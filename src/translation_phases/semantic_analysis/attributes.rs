@@ -91,6 +91,7 @@ pub(super) use entities::{
     Subject,
 };
 pub(super) use function_target::TargetReplay;
+pub(crate) use written::AttributeGroups;
 pub(super) use written::{
     FallthroughForm,
     MustTailForm,
@@ -117,7 +118,10 @@ use crate::{
     translation_phases::{
         SourceVectors,
         parsing::AttributeSyntax,
-        preprocessing::KeywordTokenType,
+        preprocessing::{
+            KeywordTokenType,
+            Token,
+        },
     },
     util::bump::ArenaVec,
 };
@@ -243,7 +247,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// diagnostics can be reported while visiting them.
     fn written_attributes(
         &self,
-        specifier: &AttributeSpecifier<'_>,
+        specifier: &AttributeSpecifier<'tu>,
     ) -> ArenaVec<'s, written::WrittenAttribute<'s>> {
         self.copy_written_attributes(specifier, |_| true)
     }
@@ -255,20 +259,25 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// otherwise copy again.
     fn written_attributes_named(
         &self,
-        specifier: &AttributeSpecifier<'_>,
+        specifier: &AttributeSpecifier<'tu>,
         names: &[&str],
     ) -> ArenaVec<'s, written::WrittenAttribute<'s>> {
         self.copy_written_attributes(specifier, |name| names.contains(&name))
     }
 
-    /// The entries of `specifier` whose name `wanted` accepts, copied to
-    /// semantic scratch.
+    /// The entries of `specifier` whose name `wanted` accepts, their names
+    /// copied to semantic scratch. Their arguments stay the specifier's
+    /// own tokens, which live as long as the syntax tree: an attribute
+    /// nested in another's arguments lies inside every enclosing list, so
+    /// copying each list's arguments would copy the innermost tokens once
+    /// per level.
     fn copy_written_attributes(
         &self,
-        specifier: &AttributeSpecifier<'_>,
+        specifier: &AttributeSpecifier<'tu>,
         wanted: impl Fn(&str) -> bool,
     ) -> ArenaVec<'s, written::WrittenAttribute<'s>> {
         let scratch = self.scratch;
+        let tokens: &'tu [Token] = specifier.tokens;
         let mut list = ArenaVec::new_in(scratch);
         for attribute in
             written::written(specifier, self.context).filter(|attribute| wanted(attribute.name))
@@ -277,9 +286,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 namespace: attribute.namespace.map(|n| &*scratch.alloc_str(n)),
                 name:      scratch.alloc_str(attribute.name),
                 index:     attribute.index,
+                // The arguments follow the name and its opening parenthesis.
                 arguments: attribute
                     .arguments
-                    .map(|tokens| &*scratch.alloc_slice_copy(tokens)),
+                    .map(|arguments| &tokens[attribute.index + 2..][..arguments.len()]),
                 source:    attribute.source,
             });
         }

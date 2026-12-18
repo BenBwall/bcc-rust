@@ -408,7 +408,8 @@ Measured potential, SQLite at `-O0` on the branch unless noted:
   are those tables' working copies and the analysis's own tables. Building the retained tables in
   place at their final size, or dropping each scratch table as soon as its
   retained copy exists, would lower the peak by up to that amount. It is a
-  change to many analysis passes, not a local one.
+  change to many analysis passes, not a local one. (The local part was
+  done on 2026-12-18; see "Follow-up 2026-12-18".)
 - **The syntax tree and facts during the back end** (190 MiB in the
   translation-unit arena, while lowering and the back ends add 80 MiB and
   LLVM 43-68 MiB). Splitting `'tu` into a long-lived part (source, strings,
@@ -416,7 +417,8 @@ Measured potential, SQLite at `-O0` on the branch unless noted:
   make the back half's resident set about 120 MiB smaller than the 307 MiB
   (native) and 398 MiB (LLVM) it reaches now; the LLVM peak would then fall
   below the analysis's. A phase-boundary change,
-  out of scope.
+  out of scope. (Investigated again on 2026-12-18, below: no narrow form
+  is clearly safe.)
 - **Per-function middle and back end.** The module is lowered whole before
   the optimizer and the back ends run; streaming functions would keep one
   function's IR instead of 40-75 MiB of module. Out of scope.
@@ -429,7 +431,8 @@ Measured potential, SQLite at `-O0` on the branch unless noted:
   `main`), most of the rest the analysis's per-element tables.
 - **The interpreter**: 12 bytes per byte of program data; keeping pointer
   provenance in a side table keyed by the stored pointer's first byte would
-  make it 2 bytes per byte (about 160 MiB less for 16 MiB of data).
+  make it 2 bytes per byte (about 160 MiB less for 16 MiB of data). (Done
+  on 2026-12-18, below.)
 - **Nested attributes in semantic analysis** (found by the review of this
   branch): `written()` (`semantic_analysis/attributes/written.rs`) walks
   each specifier's whole token list, and an attribute nested in another's
@@ -442,7 +445,8 @@ Measured potential, SQLite at `-O0` on the branch unless noted:
   of the depth; 4,096 levels exceeds 3 GiB. Making it linear needs the
   specifiers' argument ranges indexed once (or the nested specifiers
   skipped by their extent) and the passes to borrow argument tokens rather
-  than copy them; it changes every attribute pass, so it is left.
+  than copy them; it changes every attribute pass, so it is left. (Done on
+  2026-12-18, below.)
 - **CPU findings recorded in passing**: the native back end takes 174 s of
   processor time on one function of 100,000 statements and 144 s on
   `limits-caselabels.c`, against 8-10 s for their analysis; neither is
@@ -473,3 +477,356 @@ ones), `identity.sh` (byte identity of two compilers on one source) and
 `arenas.py` (per-arena tables from a trace). Build the trace with
 `cargo build --features memory-trace` and run the compiler with
 `BCC_MEMORY_TRACE=1` (`=types` adds types, abandoned bytes and call sites).
+
+## Follow-up 2026-12-18
+
+The leftovers above, measured again on `main` at `cafcd1db3` and fixed
+where the fix is local. Every figure is a dev-profile build (no release
+build is allowed on the shared machine), x86-64 Linux,
+`--target=x86_64-unknown-linux-gnu` for the synthetic inputs. Each
+compilation runs alone in a scope capped at 3 GiB with swap off, with
+transparent huge pages disabled for the compiler (`prctl`, as
+`tests/integration/compile_resources.rs` does), under `/usr/bin/time`,
+whose `%M` is the compiler's own `VmHWM` because the scope and the
+`prctl` wrapper exec it. Peaks are MiB (`%M` / 1024); processor time is
+user plus system seconds. A byte-identical copy of the `main` binary ran
+as a third arm (A/A): its peaks stayed within 0.9 MiB of `main`'s and its
+median processor time within 2.5%.
+
+### Nested and listed attributes
+
+All figures reproduced. Three things made nesting quadratic, not two:
+semantic analysis's `written()` read each attribute list's arguments to
+their closing parenthesis, and an outer list holds every list nested in
+it; `copy_written_attributes` copied every argument list into the
+scratch arena for each pass that asks (192 MiB of copied tokens at 1,024
+levels, in one pass); and the parser's test of `( type-name )` for a
+compound literal (`type_name_is_compound_literal`) scanned each nested
+`sizeof (type-name)` to its end, once per enclosing level. Measuring the
+other shapes found a fourth: `attribute_operands` looked each parsed
+operand's attribute up from the start of its list, quadratic in the
+number of attributes in one list. The fixes:
+
+- The passes borrow the argument tokens from the syntax tree instead of
+  copying them (they live as long as the tree).
+- The context records where each long (more than 32 tokens) parenthesized
+  group of attribute tokens closes, by the addresses of its parentheses,
+  so finding the end of an argument list skips the groups inside it that
+  an earlier scan read (`AttributeGroups` in
+  `semantic_analysis/attributes/written.rs`). Attribute tokens are never
+  freed while the context lives, so an address names one token.
+- The parser's type-name scan records where each long *plain* group
+  closes (only properly nested parentheses and brackets inside, no `;`,
+  and braces that close again inside it; see the review round below), and
+  a later scan skips such a group whole
+  (`TokenCursor::type_name_close`). A test compares it with the old scan
+  from every position of random runs of brackets, braces and semicolons,
+  scanning forwards and backwards (`type_name_scans_skip_recorded_groups_exactly`).
+- `attribute_operands` reads its list once into a table by name
+  position.
+
+`-fsyntax-only -w`, `main` → branch:
+
+| Shape | Size | `main` s | `main` MiB | branch s | branch MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| nested `aligned(sizeof(int __attribute__((aligned(...)))))` | 256 levels | 0.26 | 35.1 | 0.02 | 25.2 |
+| | 1,024 | 3.46 | 219.7 | 0.05 | 29.9 |
+| | 2,048 | 13.73 | 800.1 | 0.08 | 41.1 |
+| | 4,096 | 24.69 | 3,081 (at the cap) | 0.17 | 64.3 |
+| attributes on separate declarations | 25,000 | 1.24 | 114.5 | 1.42 | 112.8 |
+| | 100,000 | 4.87 | 342.7 | 5.45 | 335.6 |
+| the same from a macro (`aligned(n), unused`) | 25,000 | 1.92 | 139.0 | 2.08 | 137.2 |
+| | 100,000 | 7.38 | 437.4 | 8.73 | 430.0 |
+| one attribute of `n` argument tokens | 250,000 | 0.97 | 76.7 | 0.65 | 74.4 |
+| | 1,000,000 | 3.90 | 244.2 | 2.76 | 241.8 |
+| one `aligned(8+0+...)` operand of `n` terms | 250,000 | 2.99 | 431.5 | 2.51 | 383.6 |
+| | 1,000,000 | 11.90 | 1,642 | 10.63 | 1,451 |
+| `n` attributes in one list | 2,500 | 2.38 | 24.8 | 0.05 | 25.0 |
+| | 10,000 | 35.57 | 31.6 | 0.25 | 31.3 |
+
+The separate-declaration and macro shapes were linear before and after;
+their processor-time differences were single runs taken beside the
+identity sweep and are within the machine's noise (the interleaved
+measurement is below). The operand shape's lower peak is the end of
+semantic analysis (next section). Diagnostics for malformed nested
+attributes are byte-identical to `main`: 24 inputs at 3 and 40 levels
+(missing and extra closers, braces, semicolons and mismatched brackets
+inside, unknown attributes, `__declspec`, `[[gnu::aligned]]`, compound
+literals and casts nested in operands, invalid alignments, long lists
+with `nonnull`, `format` and `enable_if`) under both identities, the
+Linux and MSVC targets and the default and `-std=c23` modes: 192 runs.
+
+`compile_resources::tests::nested_and_listed_attributes_stay_linear`
+pins both shapes at 4,096 levels and 10,000 attributes against a
+quarter: at most eight times the processor time and peak growth (the
+branch: 3.5 and 3.6 times nested, 4.5 and 2.6 times listed; `main` fails
+both).
+
+### The end of semantic analysis
+
+Trace checkpoints added for the measurement (not committed) between the
+steps after the analysis's root loop show where SQLite's
+`-fsyntax-only` peak forms (trace build, MiB of `VmRSS`; the peak column
+is `VmHWM` so far):
+
+| Point | `main` rss | `main` peak | branch rss | branch peak |
+| --- | ---: | ---: | ---: | ---: |
+| roots analyzed | 315.7 | 315.7 | 315.3 | 315.3 |
+| expression index retained | 344.6 | 348.2 | 328.5 | 339.4 |
+| result built | 331.9 | 349.3 | 315.9 | 339.4 |
+| scratch arena dropped | 232.2 | 349.3 | 232.8 | 339.4 |
+
+The peak formed while the retained tables were copied out of the scratch
+arena, when both copies of each existed. Three tables were held twice
+for no reason, and now are not:
+
+- The expression index (expression address to result) was built in the
+  scratch arena and copied into the translation-unit arena at its final
+  size. It is now built in the translation-unit arena and retained as it
+  is.
+- The conversion records, sorted by expression into the translation-unit
+  arena, stayed in the scratch arena; they are dropped after the sort.
+- The control-flow builder's six tables stayed until its `retain`
+  returned, after all of them had been copied; each is dropped as soon as
+  its copy exists.
+
+A table of a mebibyte or more has a region of its own, so dropping it
+returns its memory. `-fsyntax-only` peaks, the smaller of two
+interleaved runs:
+
+| Input | `main` | A/A | branch | change |
+| --- | ---: | ---: | ---: | ---: |
+| sqlite3 | 347.5 | 347.4 | 338.8 | -2.5% |
+| sqlite3.i | 334.6 | 334.2 | 325.1 | -2.8% |
+| quickjs | 230.7 | 230.5 | 223.8 | -3.0% |
+| onelua | 147.9 | 147.6 | 144.4 | -2.4% |
+| shell | 122.5 | 122.5 | 120.5 | -1.6% |
+
+Output is byte-identical. What is left at the analysis's end is mostly
+not local: of the scratch arena's 100 MiB at that point on SQLite, about
+49 MiB are copies of tables that outgrew themselves below the 1 MiB
+large-block threshold and the per-statement vectors of earlier
+functions, which a bump arena cannot free one by one; only a scratch
+arena per function, or building more of the retained tables directly in
+the translation-unit arena, would remove them. The transient that is
+left at the index (13 MiB above the resident set before it) is the
+sorted copy of the conversion records next to the unsorted ones, with
+the counting sort's two index arrays.
+
+### The debug-only allocation checker
+
+Reproduced: the native record's `locals` shape (`n` locals live at once,
+`--emit=asm --backend=native`) took 3.55, 13.84 and 52.12 s at 4,000,
+8,000 and 16,000 locals on `main` (3.9 times per doubling). The checker
+kept its state as one sorted list of facts and filtered all of it at
+every instruction. Its state within a block is now kept by location and
+by the program registers each value is computed from: for each location
+the values it holds, and for each register the facts whose value is, or
+is computed from, its value, both lists indexed by a dense number
+(`State` in `regalloc/checker.rs`), so an instruction touches only the
+facts it changes. Between blocks the state is the sorted list the joins
+intersect, as before. The facts, and with them every verdict, are the
+same.
+
+| Locals | `main` s | branch s | `main` MiB | branch MiB |
+| ---: | ---: | ---: | ---: | ---: |
+| 4,000 | 3.60 | 0.92 | 74.0 | 78.8 |
+| 16,000 | 52.63 | 3.86 | 195.6 | 206.2 |
+
+The assembly is identical. A first version kept the facts in hash
+tables: linear, but it made ordinary functions, whose states hold a few
+dozen facts, 35-50% slower to compile with the native back end in a
+debug build; the dense lists cost no more than the sorted list there
+(below). The checker's tests inject every kind of error it reports:
+values missing from a clobbered register, two live values in one
+register or one spill slot, a slot overwritten while a copy of it lives,
+an address of the wrong values or with a changed base (`Missing`); a
+value in the wrong class, a memory-to-memory copy (`Shape`); a `lea` with
+a displacement (`NotAMove`); a missing copy (`Order`); and, added here, a
+function of another number of blocks (`Blocks`) and a value live into a
+landing pad kept across its guarded call in a register the call
+clobbers. `the_checker_takes_linear_time_in_the_values_live_at_once`
+pins the checker alone at 16,384 live values against 4,096: 3.1 times
+the processor time (bound 8); the sorted list took 14.6 to 15.7 times.
+
+### The interpreter's memory
+
+Reproduced: `--interpret` of a program with 16 MiB of static data peaked
+192 MiB above an empty program on `main`, 12.0 bytes per byte (64 MiB of
+`.bss`: 11.98). An object's bytes are now two arrays, the bytes and
+their tags, and an object gets its third array, the provenance of each
+pointer fragment, only once it holds a pointer with provenance; a byte
+of data costs two bytes.
+
+| Program | `main` MiB | branch MiB |
+| --- | ---: | ---: |
+| empty | 27.2 | 27.5 |
+| 1 MiB static data, `memset` | 39.0 | 29.3 |
+| 4 MiB | 75.2 | 35.2 |
+| 16 MiB | 219.2 | 59.0 |
+| 64 MiB `.bss`, read | 793.2 | 153.1 |
+| 16 MiB `malloc`, written | 219.7 | 59.7 |
+| 16 MiB `calloc` of structures | 219.6 | 59.7 |
+| 200,000 `malloc`ed list nodes | 81.5 | 82.0 |
+
+(The smaller of two interleaved runs.) A list of small heap nodes that
+each hold a pointer costs 0.6% more: each object needs a provenance array
+and its record grew by two slices. The
+results are byte-identical (the sweep below runs every program fixture
+and every fourth `execute` test under the interpreter). Not done:
+materializing `.bss` lazily. Zeroed pages would stay untouched if the
+arena handed out memory it knows to be zero, but its regions start
+uninitialized on purpose (Miri then reports a read of an unwritten
+byte), and a global's initializer writes every tag, so the 64 MiB
+`.bss` above still costs its tags.
+`compile_resources::tests::interpreted_data_costs_few_bytes_per_byte`
+bounds the peak at four bytes per byte of data (the branch: 2.0; `main`
+fails).
+
+### The syntax tree through the back end
+
+Not changed: no narrow form is clearly safe. The token array is already
+freed when parsing ends, and provenance (15 MiB for SQLite) is read by
+every diagnostic reported after code generation (`report_late` with a
+source). What stays is the syntax tree and the semantic facts in the
+translation-unit arena (about 190 MiB for SQLite, about 113 MiB of it in
+large blocks with regions of their own, which could be returned one by
+one). But lowering and the back end run inside one retry
+(`with_optional_retention`: a refused attempt lowers the unit again
+without the optional roots), so the facts are needed until the back end
+has finished, and `--interpret` reads them again afterwards
+(`hosted_main_arguments`). Returning the large blocks after that point
+would need an unsafe release of `&'tu` slices that the type system cannot
+prove unshared (the IR and the diagnostics may hold `'tu` references),
+which is the arena split this record already judged out of scope. The
+measured potential is unchanged: about 113 MiB during code generation
+for SQLite, none of it before the back end has finished.
+
+### Processor time and output identity
+
+Median user plus system seconds of five interleaved runs of `main`, the
+A/A copy and the branch, with the minimum of each and the peaks (MiB,
+`main` / branch); the machine's load was that of two other agents'
+builds and test runs throughout:
+
+| Input and mode | `main` | A/A | branch | branch / `main` | A/A / `main` | minimum (`main` / A/A / branch) | peak |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| sqlite3 `-fsyntax-only` | 4.72 | 4.91 | 4.63 | -1.9% | +4.0% | 3.67 / 3.74 / 3.91 | 347.8 / 338.0 |
+| sqlite3 `-c --backend=native` | 9.52 | 9.69 | 9.33 | -2.0% | +1.8% | 8.45 / 8.30 / 8.29 | 347.7 / 337.8 |
+| quickjs `-c` (LLVM) | 5.29 | 5.60 | 5.38 | +1.7% | +5.9% | 4.62 / 4.75 / 4.62 | 388.2 / 389.2 |
+| onelua `-c --backend=native` | 3.31 | 3.15 | 3.22 | -2.7% | -4.8% | 2.87 / 2.80 / 2.73 | 148.1 / 144.2 |
+| shell `-fsyntax-only` (7 runs) | 1.63 | 1.59 | 1.64 | +0.6% | -2.5% | 1.36 / 1.33 / 1.54 | 123.3 / 120.1 |
+
+The branch is within the A/A spread. Processor time on this machine
+resolves nothing finer, so the compile-time audit's exact instruction
+counter (`compile-time-audit-data/icount.c`, single-stepping, address
+randomization off) counted `benches/c/bytecode.c`: with
+`--syntax-only` 45,834,022 instructions on `main` and 45,578,216 on
+the branch (-0.56%); with `--emit=asm --backend=native --opt=bcc` 112,771,667
+and 113,139,733 (+0.33%; the dense lists are sorted into the list
+the joins read at the end of each block, which the sorted list did not
+need). The hash-table checker had counted 123,398,707
+there (+9.4%), which is why it was replaced.
+
+Byte identity against `main` (standard output, standard error, exit
+status and object files): every fourth `gcc.c-torture/compile` source
+(GCC 15.2) with `-fsyntax-only` under both identities, `--emit=ir`,
+`--emit=asm --backend=native` with and without `--opt=bcc`, direct native
+and LLVM objects and `-E`; every fourth `execute` source with the same
+code-generation modes and `--interpret`; the 747 diagnostics fixtures
+with their `.args` under both identities, with `-fsyntax-only` and with
+`-E`; and the 223 program fixtures with `--emit=ir`, both assembly modes,
+both objects, `-fsyntax-only` and `--interpret` under both identities:
+11,440 comparisons, all identical, of which 3,054 failed alike (an
+`execute` test the interpreter refuses, a fixture that expects an
+error). The native modes (3,327 comparisons) were run again with the
+final checker: all identical.
+
+### Tests
+
+- `compile_resources::tests::nested_and_listed_attributes_stay_linear`
+  and `interpreted_data_costs_few_bytes_per_byte` (above);
+- `parsing::tests::expressions::type_name_scans_skip_recorded_groups_exactly`
+  (the parser's scan against the old one);
+- `backend::native::tests::allocation::the_checker_takes_linear_time_in_the_values_live_at_once`,
+  `the_checker_rejects_a_function_of_other_blocks` and
+  `landing_pads::the_checker_rejects_a_pad_value_the_call_clobbers`.
+
+The scratch files of this follow-up (inputs, binaries, logs and the
+measurement scripts `m.sh`, `ident.sh` and `sample.py`, a ptrace stack
+sampler used because `perf` is not permitted here) are in
+`build/scratch.perf2` on the measuring machine.
+
+### Review round
+
+An independent review of the branch confirmed the identity and the
+figures above and found the following, each fixed with a test that fails
+without the fix:
+
+- **A `realloc` that could not copy a pointer stopped the interpreter.**
+  The new object's provenance array was made during the copy, after the
+  allocation had succeeded, so failing to get it stopped the program
+  (status 70) where `main` returns null with the old object intact. The
+  allocators that copy (`realloc`, `strdup`) now get the array before
+  they copy and fail as a failed allocation does without it
+  (`realloc_that_cannot_copy_a_pointer_returns_null`, with the failure
+  injected by a test-only switch). Every other allocation a program can
+  see fails as on `main`; a store or copy that needs an array it cannot
+  get, with no C-visible failure, still stops the program by name.
+- **A failed allocation kept its bytes** when its tags could not be had;
+  it now drops them
+  (`an_allocation_that_fails_part_way_returns_what_it_got`).
+- **Copying one plain byte from an object that held a pointer elsewhere**
+  gave the destination a provenance array for all of it (16 MiB
+  destination: 188.4 MiB peak, 60.4 MiB without the pointer). The array
+  is now made only when the bytes copied hold a pointer with provenance:
+  61.4 MiB, and 61.3 MiB without the pointer; `main` 220.3 MiB for both
+  (`copying_plain_bytes_makes_no_provenance_array`).
+- **A compound literal at the bottom of nested attributes**
+  (`sizeof((int){8})`) kept the parser's scan quadratic, because a brace
+  kept every enclosing group from being recorded (0.21, 0.67 and 2.67 s
+  at 2,048, 4,096 and 8,192 levels). A group holding braces that close
+  again inside it, none while a group opened after the brace is still
+  open, cannot end the scan or change what is open around it, so it is
+  now recorded: 0.12, 0.25 and 0.40 s (`main`: 19.3 s at 2,048 levels and
+  the 3 GiB cap beyond). The test's random inputs now hold balanced
+  braces, and at least a hundred of the recorded groups in them hold a
+  brace; the resource test has the shape too.
+- **The interpreter's resource test passed when interpretation failed**
+  (a program the interpreter refuses peaks low): both of its runs must now
+  exit with status 0, and the attribute test compiles its reference run
+  as well.
+- **The checker listed a location once per refill**, so the facts listed
+  at the end of a block could be one location's values many times over
+  before they were deduplicated (2,048 additions to one location: a
+  2,097,152-slot buffer). Each location is now listed once
+  (`a_refilled_location_is_listed_once`).
+- **Two checker tests did not isolate their checks.** The landing-pad test
+  still passed with the pad started from the block's end state, and the
+  wrong-class test with `placed` bypassed. Two tests taken from the review
+  isolate them (`the_checker_starts_a_pad_from_the_state_after_its_call`,
+  `the_checker_rejects_an_instruction_writing_a_register_of_the_wrong_class`),
+  and a third covers the comparison of an instruction with its rewritten
+  form, which no test did
+  (`the_checker_rejects_an_instruction_changed_beyond_its_registers`).
+
+Each of the checker's checks was disabled in turn and the tests run:
+`Blocks` fails `the_checker_rejects_a_function_of_other_blocks`; `Order`
+(both of its checks) `the_checker_rejects_a_copy_within_the_wrong_spill_slot`;
+`NotAMove` `an_inserted_lea_with_a_displacement_is_not_a_move`; `placed`
+the wrong-class test above; the comparison the test above it; `Missing`
+(`holds`) ten tests; the pad's state only
+`the_checker_starts_a_pad_from_the_state_after_its_call`; the single
+listing `a_refilled_location_is_listed_once`. The same was done for the
+interpreter's three fixes and the parser's two brace rules, each failing
+its test.
+
+The branch was then merged with `main` (diagnostics in reading order,
+#542; `target_clones` multiversioning, #546). On the merged tree, against
+a binary of the merged `main`: `--interpret` of every `gcc.c-torture`
+`execute` source and every program fixture under both identities, and
+the 24 malformed-attribute inputs, are byte-identical (4,212
+comparisons); the `target_clones` tests pass; and
+`scripts/multiversion_differential.py` at seeds 1 to 30 gives the same
+counts for the branch as for `main` (every arm passing on all 30, the
+four interlinking checks agreeing on 28).
