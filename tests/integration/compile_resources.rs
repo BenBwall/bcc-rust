@@ -114,13 +114,10 @@ mod tests {
         // on a CI runner and 226 on a loaded development machine). Without
         // them the peak counts 4 KiB pages and repeats to within a byte per
         // source byte.
-        // SAFETY: `prctl` is async-signal-safe and touches no memory of the
-        // forked child; the setting carries across `execve`.
+        // SAFETY: the hook calls only `prctl`, which is async-signal-safe
+        // and touches no memory of the forked child.
         unsafe {
-            _ = command.pre_exec(|| {
-                _ = libc::prctl(libc::PR_SET_THP_DISABLE, 1, 0, 0, 0);
-                Ok(())
-            });
+            _ = command.pre_exec(disable_huge_pages);
         }
         if compile {
             _ = command
@@ -283,6 +280,19 @@ mod tests {
             "{args:?}: {size} against a quarter took (time, time, MiB, MiB) {tries:?}; the bound \
              is eight times each"
         );
+    }
+
+    /// Turns transparent huge pages off for this process and what it
+    /// executes ([`run_child`]); a kernel that refuses fails the spawn
+    /// rather than measure with them.
+    fn disable_huge_pages() -> std::io::Result<()> {
+        // SAFETY: `PR_SET_THP_DISABLE` takes integer arguments only; the
+        // setting carries across `execve`.
+        if unsafe { libc::prctl(libc::PR_SET_THP_DISABLE, 1, 0, 0, 0) } == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
     }
 
     /// The child's current resident set and its peak since it executed
