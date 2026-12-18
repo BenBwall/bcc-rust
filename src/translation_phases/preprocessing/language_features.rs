@@ -31,6 +31,7 @@ use crate::{
         CompilerIdentity,
         Feature,
         FeatureOrigin,
+        clang_has_warning_group,
     },
     translation_phases::{
         Context,
@@ -193,7 +194,9 @@ impl<'pp: 'x, 'x> Expander<'_, '_, 'pp, 'x> {
                     self.tokenizer = old;
                     return None;
                 }
-                if matches!(name, "__has_include" | "__has_include_next" | "__has_embed") {
+                if name == "__has_warning" {
+                    self.has_warning(tokens, token.source_vectors)
+                } else if matches!(name, "__has_include" | "__has_include_next" | "__has_embed") {
                     let embed = name == "__has_embed";
                     // GNU `__has_include_next` answers whether
                     // `#include_next` would find the header, with its
@@ -484,6 +487,40 @@ impl<'tu, 'pp: 'x, 'x> Expander<'_, 'tu, 'pp, 'x> {
             error_type: PreprocessorErrorType::LanguageConstraint(message),
             source_vectors,
         });
+    }
+
+    /// Clang's `__has_warning("-Wgroup")`: whether its front end has the
+    /// warning group the option names. The operand is one or more ordinary
+    /// string literals, concatenated and not macro-expanded; anything else
+    /// is Clang's error. An option that is not `-W` and a group is 0, which
+    /// Clang also warns of (`-Wmalformed-warning-check`, not reported here).
+    /// Clang extension: Clang Language Extensions, "`__has_warning`".
+    /// <https://clang.llvm.org/docs/LanguageExtensions.html#has-warning>
+    #[inline(never)]
+    fn has_warning(&mut self, tokens: &[PreprocessorToken], source: SourceVectors) -> u64 {
+        let mut option = ArenaString::new_in(self.scratch);
+        let mut literals = 0;
+        for t in tokens.iter().filter(|t| t.kind != T::Whitespace) {
+            let spelling = self.context.string_cache.at(t.contents);
+            let body = (t.kind == T::String)
+                .then(|| spelling.strip_prefix('"')?.strip_suffix('"'))
+                .flatten();
+            let Some(body) = body else {
+                literals = 0;
+                break;
+            };
+            option.push_str(body);
+            literals += 1;
+        }
+        if literals == 0 {
+            self.language_error("expected string literal in '__has_warning'", source);
+            return 0;
+        }
+        u64::from(
+            option
+                .strip_prefix("-W")
+                .is_some_and(|name| !name.is_empty() && clang_has_warning_group(name)),
+        )
     }
 
     fn integer_pp_token(&mut self, value: u64, source_vectors: SourceVectors) -> PreprocessorToken {
@@ -1060,7 +1097,7 @@ pub(super) fn language_builtin_defined(
     (configuration.accepts(feature) || configuration.always_tests_feature(feature))
         && (name != "__has_cpp_attribute"
             || configuration.compiler_identity() == CompilerIdentity::Gcc)
-        && (!name.starts_with("__is_target_")
+        && (!(name.starts_with("__is_target_") || name == "__has_warning")
             || matches!(
                 configuration.compiler_identity(),
                 CompilerIdentity::Clang | CompilerIdentity::ClangCl
@@ -1133,6 +1170,9 @@ pub(super) const LANGUAGE_BUILTINS: &[(&str, Feature)] = &[
     ("__is_target_vendor", Feature::HasAttribute),
     ("__is_target_os", Feature::HasAttribute),
     ("__is_target_environment", Feature::HasAttribute),
+    // Clang's warning query, which only Clang's identities have
+    // ([`language_builtin_defined`], [`Expander::has_warning`]).
+    ("__has_warning", Feature::HasAttribute),
     ("__pragma", Feature::MsPragma),
     ("__STDC_EMBED_NOT_FOUND__", Feature::Embed),
     ("__STDC_EMBED_FOUND__", Feature::Embed),

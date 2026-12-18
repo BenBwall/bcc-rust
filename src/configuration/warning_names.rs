@@ -8,6 +8,29 @@
 const GCC_WARNINGS: &str = include_str!("../cli/personality/options/gcc-warnings.list");
 const GCC_FLAGS: &str = include_str!("../cli/personality/options/gcc-flags.list");
 const CLANG_WARNINGS: &str = include_str!("../cli/personality/options/clang-warnings.list");
+/// Clang's warning groups, in its table's order, one to a line after the
+/// header: `~` before a group it knows but never suggests, one with no
+/// warnings in it.
+const CLANG_GROUPS: &str = include_str!("../cli/personality/options/clang-warning-groups.list");
+
+/// Each warning group Clang's front end knows, with whether it may suggest
+/// it for a misspelled one.
+pub(crate) fn clang_warning_groups() -> impl Iterator<Item = (&'static str, bool)> {
+    CLANG_GROUPS
+        .lines()
+        .skip(1)
+        .map(|line| match line.strip_prefix('~') {
+            | Some(name) => (name, false),
+            | None => (line, true),
+        })
+}
+
+/// Whether Clang's front end has the warning group `name` (`unused`, not
+/// `-Wunused`), as `__has_warning` asks: every group in its table, those
+/// with no warnings in them too, answers yes.
+pub(crate) fn clang_has_warning_group(name: &str) -> bool {
+    clang_warning_groups().any(|(group, _)| group == name)
+}
 
 /// Whether GCC knows the `-W` option `option`, spelled in full and positive:
 /// `-Wformat=2` when it lists `-Wformat=`.
