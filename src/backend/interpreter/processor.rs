@@ -145,7 +145,7 @@ pub(super) fn cpuid(leaf: u32, subleaf: u32) -> [u32; 4] {
         // of the area for those enabled, which is all of them.
         | 0xd if subleaf == 0 => {
             let size = XSAVE_LEGACY + XSAVE_AVX;
-            [u32::try_from(XCR0).unwrap_or(0), size, size, 0]
+            [low_word(XCR0, 0), size, size, 0]
         },
         | 0xd if subleaf == 2 => [XSAVE_AVX, XSAVE_LEGACY, 0, 0],
         | EXTENDED => [MAX_EXTENDED_LEAF, 0, 0, 0],
@@ -234,17 +234,14 @@ impl Machine<'_, '_, '_> {
                 continue;
             }
             match self.value(arg) {
-                | RuntimeValue::Int(bits) => inputs[register] = bits as u32,
+                | RuntimeValue::Int(bits) => inputs[register] = low_word(bits, 0),
                 | _ => poison = true,
             }
         }
         let [eax, _, ecx, _] = inputs;
         let results = match instruction {
             | Instruction::Cpuid => cpuid(eax, ecx),
-            | Instruction::Xgetbv if ecx == 0 => {
-                let xcr0 = XCR0 as u64;
-                [xcr0 as u32, 0, 0, (xcr0 >> 32) as u32]
-            },
+            | Instruction::Xgetbv if ecx == 0 => [low_word(XCR0, 0), 0, 0, low_word(XCR0, 1)],
             | Instruction::Xgetbv => return Err(Fault::Unsupported(Unsupported::InlineAsm)),
         };
         for (register, operand) in registers.into_iter().enumerate() {
@@ -262,6 +259,16 @@ impl Machine<'_, '_, '_> {
         }
         Ok(true)
     }
+}
+
+/// Word `index` (of 32 bits, from the least significant) of `bits`.
+fn low_word(bits: u128, index: usize) -> u32 {
+    let bytes = bits.to_le_bytes();
+    u32::from_le_bytes(
+        bytes[4 * index..4 * index + 4]
+            .try_into()
+            .expect("four bytes"),
+    )
 }
 
 /// The instruction `template` runs, and for CPUID written as `<cpuid.h>`
