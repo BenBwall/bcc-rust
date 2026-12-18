@@ -1419,8 +1419,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// ([`Self::uncompilable_error`]), so the directives before that token
     /// (`#error`, a missing include, a bad directive) and the errors of
     /// lexing it (an unterminated comment or literal, the end of the input
-    /// inside a conditional) count; a function that ends the input has read
-    /// it all.
+    /// inside a conditional) count, and a token a macro wrote is read with
+    /// its whole invocation; a function that ends the input has read it all.
     /// C99: §5.1.1.3 paragraph 1, p. 11; PDF p. 23.
     pub(super) fn prior_error_read(&mut self) -> bool {
         let Some(first) = self.unused.prior_error else {
@@ -1436,14 +1436,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if close.length() == 0 {
             return true;
         }
-        let close = if self.context.configuration.compiler_identity().rules() == RuleSet::Clang {
-            match self.context.following_token_vector(close) {
-                | Some(next) => next,
-                | None => return true,
-            }
-        } else {
-            close
-        };
+        // Where Clang read the token after the brace: a token a macro wrote
+        // is read once the invocation's closing parenthesis is, after any
+        // directive inside the invocation (`Context::position_after`, which
+        // the reporter places Clang's reports at the function's end by).
+        if self.context.configuration.compiler_identity().rules() == RuleSet::Clang {
+            return self
+                .context
+                .position_after(close)
+                .is_none_or(|end| first <= end);
+        }
         let vector = self.context.file_vector(close);
         let end = self.context.reading_position(
             close,

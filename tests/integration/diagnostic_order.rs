@@ -392,6 +392,9 @@ mod tests {
     /// - A report Clang makes on leaving a scope is delayed alone: the
     ///   deprecation before it is reported before a later directive, and before
     ///   a missing header.
+    /// - Clang's `-Wreturn-type` comes once it has read the token after the
+    ///   brace, before a later `#error`, and says nothing when that token's
+    ///   macro invocation holds one.
     /// - What is found at the end of a file or of the unit comes there: an
     ///   unclosed `#if` after a later `#error`, a tentative definition never
     ///   completed after a later `#warning`, and an unused label not before a
@@ -414,7 +417,12 @@ mod tests {
         let scope_warning = format!("{scope}#warning after function\nint next;\n");
         let tentative = "struct S;\nstruct S tentative;\n#warning read-before-end-of-unit\n";
         let label = "void f(void) { unused_label: ; }\n#include \"missing-inner.h\"\n";
-        let cases: [(&str, &[&str], bool, &[&str]); 14] = [
+        // Clang reads a token a macro wrote after the brace with the whole
+        // invocation, `#error` inside it included, before it decides about
+        // `-Wreturn-type`.
+        let return_macro =
+            "#define DECL(...) int next;\nint f(void) {}\nDECL(\n#error inside invocation\n)\n";
+        let cases: [(&str, &[&str], bool, &[&str]); 16] = [
             (&cut, &["--clang-mode"], false, &cut_wanted),
             (&cut, &["--gcc-mode", "-fmax-errors=19"], false, &cut_wanted),
             (
@@ -455,6 +463,13 @@ mod tests {
             ),
             (tentative, &["--gcc-mode"], false, &["3:warning", "2:error"]),
             (label, &["--clang-mode", "-Wall"], false, &["2:fatal-error"]),
+            (return_macro, &["--clang-mode"], false, &["4:error"]),
+            (
+                "int f(void) {}\nint x;\n#error late\n",
+                &["--clang-mode"],
+                false,
+                &["1:warning", "3:error"],
+            ),
             (
                 "#include <absent-never.h\n",
                 &["--gcc-mode"],
