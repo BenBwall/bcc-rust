@@ -687,25 +687,31 @@ generated units that mix every phase's diagnostics, in headers and through
 macros, against Clang 23 and GCC 14 (`phase_order.corpus`, from
 `scripts/generate_diagnostic_order_corpus.py`): under the Clang identity the
 sequences are equal but for the cases `phase_order.known` pins, which differ
-in which diagnostics are reported, not their order; under GCC's the
-diagnostics both report come in the same order. Checked 17 December 2026,
-when the merge moved 24 golden snapshots, each to the same diagnostics in
-another order: 16 now match the order of the reference compiler their
-arguments name where they did not, and the other 8 changed only among
-diagnostics the reference does not give. Seven of those follow the model
-(`language-integration-policy`, `pp-invalid-character-in-header-name`,
-`pp-unterminated-header-name` and the four `tokenizer-*-header-*`
-snapshots: a lexical error made when the file was opened now comes at its
-place, and a macro's token-conversion warning at the macro's use); in
-`lexpp-c23-constraints` the conversion error Clang does not give (see
-below) now comes first, at its declarator, which is all its range covers. The two
-`-pedantic-errors` snapshots under `language/` moved too: GNU's now matches
-GCC 14's order, and MSVC's places `__asm` before `_asm` and the ignored
-`dllexport` at its declaration, by the model (Clang reports other errors
-there for SEH on this target).
-`clang_extension_pragmas.known`, whose 80 cases stopped at a later fatal
-error than Clang, is gone, and `extension_pragmas_main.matrix` was
-regenerated: 68 of its units print the same diagnostics in Clang's order.
+in which diagnostics are reported, not their order; under GCC's, bcc's
+whole sequence with the class of each message is pinned, and the
+diagnostics both report, by line and class, come in GCC's order.
+`diagnostic_order::the_limit_and_fatal_errors_stop_where_the_compilers_do`
+holds the review's cases where the limit or a fatal error meets the merge,
+and `error_limit_corpus` 360 units whose stopping error falls in each phase,
+inside open functions and initializers. Checked 18 December 2026: against
+`main` the merge moves 20 golden snapshots, each to the same diagnostics in
+another order (in eight GCC-format snapshots the `In function`/`At top
+level:` headings follow the new order, as GCC 14 prints them). 16 now match
+the order of the reference compiler their arguments name where they did
+not; the other four change only among diagnostics the reference does not
+give, by the model: a macro's token-conversion warning at the macro's use
+(`language-integration-policy`), a literal's fault before the conversion it
+causes (`lexpp-c23-constraints`), the diagnostics of one directive or
+expansion in the order it made them (`lexpp-gnu89-extensions`, where Clang
+also reports the empty argument before the binary constant), and Clang's
+unused values at the end of their function (`sema-builtin-designators`).
+The two `-pedantic-errors` snapshots under `language/` moved too: GNU's now
+matches GCC 14's order, and MSVC's places `__asm` before `_asm` and the
+ignored `dllexport` at its declaration, by the model (Clang reports other
+errors there for SEH on this target). `clang_extension_pragmas.known`, whose
+80 cases stopped at a later fatal error than Clang, is gone, and
+`extension_pragmas_main.matrix` was regenerated: 76 of its units print the
+same diagnostics as `main` in Clang's order.
 What remains is listed in the design note.
 
 ### Remaining output issues
