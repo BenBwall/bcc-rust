@@ -377,6 +377,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             assembly: false,
             va_arg_pack: false,
             builtin_setjmp: false,
+            static_label: false,
             gnu_inline: self.context.configuration.gnu89_inline()
                 || binding.is_some_and(|binding| {
                     self.functions

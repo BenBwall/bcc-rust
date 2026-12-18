@@ -1404,6 +1404,12 @@ diagnostic_groups! {
     UnknownAttributes => Some("unknown-attributes"), Warning, false;
     /// A recognized attribute whose effect bcc drops.
     IgnoredAttributes => Some("ignored-attributes"), Warning, false;
+    /// Clang's warnings about multiversioned functions, such as a repeated
+    /// `target_clones` entry.
+    FunctionMultiversion => Some("function-multiversion"), Warning, false;
+    /// Clang's warning where `target_clones` mixes several strings with
+    /// commas inside them.
+    TargetClonesMixedSpecifiers => Some("target-clones-mixed-specifiers"), Warning, false;
     /// A handler calls a function that may change registers it must save.
     ExcessiveRegsave => Some("excessive-regsave"), Warning, false;
     /// A surviving direct call carries a GNU `warning` attribute.

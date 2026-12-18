@@ -132,6 +132,13 @@ pub(in crate::translation_phases::semantic_analysis) enum Rule {
     /// x86 `target`: the features a function's code may use
     /// (`function_target.rs`).
     Target,
+    /// GNU `target_clones`: versions of a function for several sets of
+    /// features, chosen when the program loads (`target_clones.rs`).
+    TargetClones,
+    /// GCC `optimize`: the options its function is compiled with, of which
+    /// bcc honors those that only change how fast or small code is by
+    /// leaving them alone and refuses the rest (`configuration::optimize`).
+    Optimize,
     /// `ms_struct` or `gcc_struct`: the record's own bit-field layout,
     /// which record completion takes over the target's.
     RecordLayout,
@@ -206,6 +213,10 @@ fn clang_rule(
         | Rule::Naked if !linux => Rule::Unsupported(UnsupportedAttribute::Naked),
         // WebAssembly's `target` names its own features, which bcc drops.
         | Rule::Target if target.is_wasm() => Rule::Ignored,
+        // Versions are made where both compilers dispatch through a GNU
+        // indirect function bcc's back ends carry; elsewhere the default
+        // version runs, a correct translation, with the warning.
+        | Rule::TargetClones if target != Target::LinuxGnu => Rule::Ignored,
         | rule => rule,
     });
     // A name Clang lists in this spelling takes bcc's rule for it, or has
@@ -444,7 +455,9 @@ fn gnu(name: &str) -> Option<Rule> {
         | "target" => Rule::Target,
         // Dropped with a warning: link-time or multi-version effects that a
         // single executable's behavior does not depend on.
-        | "target_clones" | "weak_import" | "copy" => Rule::Ignored,
+        | "weak_import" | "copy" => Rule::Ignored,
+        | "target_clones" => Rule::TargetClones,
+        | "optimize" => Rule::Optimize,
         | "overloadable"
         | "pass_object_size"
         | "pass_dynamic_object_size"
@@ -544,7 +557,6 @@ fn gnu(name: &str) -> Option<Rule> {
         | "not_tail_called"
         | "nouwtable"
         | "null_terminated_string_arg"
-        | "optimize"
         | "optnone"
         | "patchable_function_entry"
         | "preserve_access_index"

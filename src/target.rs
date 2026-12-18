@@ -58,6 +58,7 @@ pub(crate) use code_options::{
     TlsModel,
 };
 pub(crate) use cpu_model::{
+    clone_priority,
     cpu_feature_bit,
     cpu_processor,
     cpu_query_name,

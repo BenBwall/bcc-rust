@@ -495,6 +495,11 @@ check, and none of the sweep's findings is in the code it changed.
   amplification the malformed-input record lists.
 - **`fetch_libc_sysroots.py`'s musl pin** points at a package Alpine
   replaced (`musl-dev-1.2.5-r3` → `-r4`); re-pinning needs a reviewed hash.
+  (Fixed the same day: pinned to `-r4`, its hash checked against the
+  control segment's SHA-1 in Alpine's APKINDEX. The survey of the musl
+  sysroot then accepted every header Clang accepts: 105 units in `gnu17`
+  and 29 in `c17`, and with `--all-headers` 1,143 of 1,171, the 28 others
+  being headers Clang rejects.)
 - **`<tgmath.h>` under each identity (review round, fixed).**
   `glibc_float128_math_and_stdlib_paths_match_clang` runs only when
   `target/sysroots/glibc-x86_64-linux` exists, which CI never fetches. It

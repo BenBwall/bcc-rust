@@ -509,6 +509,90 @@ pub(crate) fn cpu_processor(name: &str, clang: bool) -> Comparison {
     if clang { clang_value } else { gcc_value }
 }
 
+/// The features GNU `target_clones` makes a version for, by the compiler's
+/// priority, highest first: the order in which the resolver tests them,
+/// whatever order the attribute lists them in. Measured from GCC 14.2's and
+/// Clang 23's resolvers at `-O0` for every name each accepts, listed
+/// forwards and backwards (GCC's `feature_priority` in
+/// `config/i386/i386-builtins.cc`; Clang's `X86TargetParser.def`
+/// priorities). Every other feature is refused, Clang ignoring the attribute
+/// with a warning and GCC with an error.
+const GCC_CLONE_PRIORITY: &[&str] = &[
+    "avx10.1-512",
+    "avx10.1-256",
+    "avx512f",
+    "avx2",
+    "bmi2",
+    "fma",
+    "xop",
+    "fma4",
+    "bmi",
+    "avx",
+    "pclmul",
+    "aes",
+    "popcnt",
+    "sse4.2",
+    "sse4.1",
+    "sse4a",
+    "ssse3",
+    "sse3",
+    "sse2",
+    "sse",
+    "mmx",
+];
+
+/// Clang's order of [`GCC_CLONE_PRIORITY`].
+const CLANG_CLONE_PRIORITY: &[&str] = &[
+    "apxf",
+    "avx10.2",
+    "avx10.1",
+    "avx512vp2intersect",
+    "avx512bf16",
+    "avx512bitalg",
+    "avx512vnni",
+    "vpclmulqdq",
+    "gfni",
+    "avx512vbmi2",
+    "avx512vpopcntdq",
+    "avx512ifma",
+    "avx512vbmi",
+    "avx512cd",
+    "avx512dq",
+    "avx512bw",
+    "avx512vl",
+    "avx512f",
+    "avx2",
+    "bmi2",
+    "fma",
+    "xop",
+    "fma4",
+    "bmi",
+    "avx",
+    "pclmul",
+    "aes",
+    "popcnt",
+    "sse4.2",
+    "sse4.1",
+    "sse4a",
+    "ssse3",
+    "sse3",
+    "sse2",
+    "sse",
+    "mmx",
+];
+
+/// Where a `target_clones` version of the feature `name` stands in the
+/// compiler's resolver, 0 testing first, if the compiler makes such a
+/// version.
+pub(crate) fn clone_priority(name: &str, clang: bool) -> Option<usize> {
+    let table = if clang {
+        CLANG_CLONE_PRIORITY
+    } else {
+        GCC_CLONE_PRIORITY
+    };
+    table.iter().position(|&feature| feature == name)
+}
+
 fn find<'t, T>(table: &'t [(&str, T, T)], name: &str) -> Option<&'t (&'t str, T, T)> {
     table
         .binary_search_by_key(&name, |row| row.0)
@@ -530,6 +614,34 @@ mod tests {
             assert!(gcc.is_some() || clang.is_some(), "{name}");
             assert!(gcc.max(clang).is_some_and(|bit| bit < 128), "{name}");
         }
+    }
+
+    /// Every feature a clone can be made for has a bit to test, and the two
+    /// compilers order their common features alike.
+    #[test]
+    fn clone_features_have_bits() {
+        for clang in [false, true] {
+            let table = if clang {
+                CLANG_CLONE_PRIORITY
+            } else {
+                GCC_CLONE_PRIORITY
+            };
+            for &name in table {
+                assert!(cpu_feature_bit(name, clang).is_some(), "{name}");
+            }
+        }
+        let common = |table: &'static [&'static str], other: &'static [&'static str]| {
+            table
+                .iter()
+                .copied()
+                .filter(move |name| other.contains(name))
+        };
+        assert!(
+            common(GCC_CLONE_PRIORITY, CLANG_CLONE_PRIORITY)
+                .eq(common(CLANG_CLONE_PRIORITY, GCC_CLONE_PRIORITY))
+        );
+        assert_eq!(clone_priority("avx2", true), Some(18));
+        assert_eq!(clone_priority("f16c", false), None);
     }
 
     /// The common features are the same bits in both, in GCC's `i386-cpuinfo.h`

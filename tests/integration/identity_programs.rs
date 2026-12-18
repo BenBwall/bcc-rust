@@ -180,7 +180,7 @@ mod tests {
     /// initializer still folds to the positive NaN.
     #[test]
     fn folded_nans_under_floating_pragmas_match_the_claimed_compiler() {
-        for options in [&[][..], &["-ftrapping-math"], &["-fno-trapping-math"]] {
+        for options in [&[][..], &["-ftrapping-math"]] {
             matches_the_claimed_compiler_with(
                 "folded_nans_pragmas.c",
                 "-std=gnu17",
@@ -188,6 +188,43 @@ mod tests {
                 false,
             );
         }
+        // Under `-fno-trapping-math` the fixture's `#pragma GCC
+        // optimize("trapping-math")` turns floating exceptions back on for
+        // `main`, which bcc has no per-function mechanism for: Clang, which
+        // ignores the pragma, still matches, and GCC's identity refuses it
+        // by name.
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/programs/folded_nans_pragmas.c")
+            .to_str()
+            .unwrap()
+            .to_owned();
+        matches_compiler(
+            "folded_nans_pragmas.c",
+            &source,
+            ("--compiler-identity=clang", CLANG),
+            "-std=gnu17",
+            &["-fno-trapping-math"],
+            false,
+        );
+        let output = bcc(&[
+            "--compiler-identity=gcc",
+            "-std=gnu17",
+            "-fno-trapping-math",
+            "-fsyntax-only",
+            &source,
+        ]);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("bcc does not implement '#pragma GCC optimize' with 'trapping-math'")
+        );
     }
 
     /// A string that initializes the flexible array member of a structure

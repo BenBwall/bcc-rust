@@ -26,6 +26,11 @@ use super::super::super::{
     },
 };
 use crate::{
+    configuration::{
+        OptimizeLevel,
+        optimize_list_level,
+        refused_optimize_option,
+    },
     diagnostics::format_in,
     target::target_attribute_faults,
     translation_phases::{
@@ -114,9 +119,94 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
             return;
         }
         self.retain_target_pragma(operation, name.source_vectors);
+        // The options GCC saves and restores hold its optimization level.
+        match operation {
+            | TargetOperation::PushOptions => {
+                let level = self.state.optimize_level;
+                self.state.optimize_levels.push(level);
+            },
+            | TargetOperation::PopOptions => {
+                let level = self.state.optimize_levels.pop().flatten();
+                self.set_optimize_level(level);
+            },
+            | TargetOperation::ResetOptions => self.set_optimize_level(None),
+            | _ => {},
+        }
         let after = self.state.target_regions.gcc().map(|text| text.text);
         if before != after {
-            self.redefine_feature_macros(before, after);
+            self.redefine_feature_macros(before, after, name.source_vectors);
+        }
+    }
+
+    /// Reads `#pragma GCC optimize`, whose `optimize` was just read, up to
+    /// and including its new-line, under GCC's identity. GCC compiles the
+    /// functions after it with its options; bcc has no per-function
+    /// options, so an option that would change what the program means
+    /// (`configuration/optimize.rs`) is refused by name, and the others,
+    /// levels included, change only how fast its code is. A level is the
+    /// list's last, and GCC 14 then defines `__OPTIMIZE__` and
+    /// `__OPTIMIZE_SIZE__` as it says, until `pop_options` or
+    /// `reset_options`, as bcc does (GCC's `-E` alone leaves them).
+    /// GNU extension: GCC manual, "Function Specific Option Pragmas".
+    pub(in crate::translation_phases::preprocessing::directives) fn pragma_gcc_optimize(&mut self) {
+        let mut strings = ArenaVec::new_in(self.scratch);
+        while let Some(token) = Self::next_ignore_whitespace(&mut self.tokenizer, self.context) {
+            if token.kind == PreprocessorTokenType::Newline {
+                break;
+            }
+            if let Some(string) = self.gcc_string(token) {
+                strings.push((string, token.source_vectors));
+            }
+        }
+        let configuration = self.context.configuration;
+        let mut level = None;
+        for (text, source) in strings {
+            if let Some(option) = refused_optimize_option(text, configuration) {
+                let message = format_in!(
+                    self.context.tu_arena(),
+                    "bcc does not implement '#pragma GCC optimize' with '{}': it changes what the \
+                     functions after it mean",
+                    option.trim()
+                );
+                self.context.preprocessor_error(PreprocessorError {
+                    error_type:     PreprocessorErrorType::LanguageConstraint(message),
+                    source_vectors: source,
+                });
+                return;
+            }
+            level = optimize_list_level(text).or(level);
+        }
+        if level.is_some() {
+            self.set_optimize_level(level);
+        }
+    }
+
+    /// Makes `level` (`None` for the command line's) the optimization level
+    /// in force, defining `__OPTIMIZE__` and `__OPTIMIZE_SIZE__` as it says,
+    /// as GCC 14's `c_cpp_builtins_optimize_pragma` does.
+    fn set_optimize_level(&mut self, level: Option<OptimizeLevel>) {
+        let (optimize, size) = self.context.configuration.optimization();
+        let command_line = OptimizeLevel { optimize, size };
+        let before = self.state.optimize_level.unwrap_or(command_line);
+        let after = level.unwrap_or(command_line);
+        self.state.optimize_level = level;
+        for (name, was, is) in [
+            ("__OPTIMIZE__", before.optimize, after.optimize),
+            ("__OPTIMIZE_SIZE__", before.size, after.size),
+        ] {
+            if was == is {
+                continue;
+            }
+            let id = self.context.string_cache.intern(name);
+            if is {
+                let value = self.feature_macro_value();
+                _ = self
+                    .state
+                    .macro_definitions
+                    .insert(id, MacroDefinition::ObjectLike { tokenizer: value });
+            } else {
+                _ = self.state.macro_definitions.remove(&id);
+            }
         }
     }
 
@@ -212,8 +302,15 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
 
     /// Defines the feature macros of GCC's list `after` and removes those of
     /// `before` that it does not have, each over the command line's
-    /// features, as GCC does where a pragma changes the target.
-    fn redefine_feature_macros(&mut self, before: Option<&str>, after: Option<&str>) {
+    /// features, as GCC does where a pragma changes the target. A macro the
+    /// program defined otherwise than `1` is redefined with GCC's warning,
+    /// reported at the pragma (`source`) where GCC names `<built-in>`.
+    fn redefine_feature_macros(
+        &mut self,
+        before: Option<&str>,
+        after: Option<&str>,
+        source: SourceVectors,
+    ) {
         let command_line = self.context.configuration.code_options().x86_features;
         let features = |text: Option<&str>| text.map(|text| command_line.target_attribute(text));
         let (old, new) = (features(before), features(after));
@@ -233,11 +330,41 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
         for name in new.iter().filter(|name| !old.contains(name)) {
             let value = self.feature_macro_value();
             let id = self.context.string_cache.intern(name);
+            if let Some(previous) = self.state.macro_definitions.get(&id)
+                && !self.is_feature_macro_value(previous)
+            {
+                self.context.preprocessor_error(PreprocessorError {
+                    error_type:     PreprocessorErrorType::MacroRedefinedWithDifferentDefinition(
+                        self.context.diagnostic_text(name),
+                        self.context.configuration.extension_policy(),
+                    ),
+                    source_vectors: source,
+                });
+            }
             _ = self
                 .state
                 .macro_definitions
                 .insert(id, MacroDefinition::ObjectLike { tokenizer: value });
         }
+    }
+
+    /// Whether `definition` is an object-like macro whose replacement list
+    /// is `1`, as a pragma defines a feature macro: redefining it so is no
+    /// change (C99 §6.10.3p2, p. 151; PDF p. 163).
+    fn is_feature_macro_value(&self, definition: &MacroDefinition<'_>) -> bool {
+        let MacroDefinition::ObjectLike { tokenizer } = definition else {
+            return false;
+        };
+        let mut tokens = tokenizer.spellings().filter(|(kind, _)| {
+            !matches!(
+                kind,
+                PreprocessorTokenType::Newline | PreprocessorTokenType::Whitespace
+            )
+        });
+        tokens
+            .next()
+            .is_some_and(|(_, spelling)| self.context.string_cache.at(spelling) == "1")
+            && tokens.next().is_none()
     }
 
     /// The replacement list `1` of a feature macro a pragma defines, read

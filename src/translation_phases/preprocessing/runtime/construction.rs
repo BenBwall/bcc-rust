@@ -172,6 +172,8 @@ impl<'tu, 'pp> Preprocessor<'tu, 'pp> {
                         pp,
                     ),
                     feature_macro_value: None,
+                    optimize_level: None,
+                    optimize_levels: ArenaVec::new_in(pp),
                 },
                 tokenizer,
                 last_was_newline: true,
