@@ -1270,4 +1270,63 @@ void f(int x, unsigned v)                  {{
             }
         }
     }
+
+    /// Attributes nested in each other's operands, as in
+    /// `__attribute__((aligned(sizeof(int __attribute__((aligned(...)))))))`,
+    /// cost the square of their depth three times over: semantic analysis
+    /// read each attribute list's tokens, which hold every list nested in
+    /// it, once per pass, and copied each list's arguments into its scratch
+    /// arena; and the parser read each `sizeof (type-name)` to its end to
+    /// tell it from a compound literal. In a debug build 1,024 levels took
+    /// 3.4 s and 220 MiB against 0.24 s and 35 MiB for 256, and 4,096 levels
+    /// more than 3 GiB. Many attributes in one list cost the square of
+    /// their number too: each operand looked for its attribute from the
+    /// start of the list (35 s for 10,000 attributes against 2.4 s for
+    /// 2,500). Four times the size may cost four times the processor time
+    /// and peak, and the bound is eight times each.
+    #[test]
+    fn nested_and_listed_attributes_stay_linear() {
+        let budget = Budget {
+            megabytes: 1500,
+            seconds:   HANG_GUARD,
+        };
+        let args = [
+            "--target=x86_64-unknown-linux-gnu",
+            "-nostdlibinc",
+            "-fsyntax-only",
+        ];
+        let nested = |depth: usize| {
+            let mut source = String::from("int value __attribute__((aligned(");
+            source.push_str(&"sizeof(int __attribute__((aligned(".repeat(depth));
+            source.push('8');
+            source.push_str(&"))))".repeat(depth));
+            source.push_str("))); int following;\n");
+            source
+        };
+        let listed = |count: usize| {
+            let mut source = String::from("int value __attribute__((");
+            for index in 0..count {
+                if index > 0 {
+                    source.push_str(", ");
+                }
+                source.push_str(if index % 2 == 0 {
+                    "aligned(8)"
+                } else {
+                    "unused"
+                });
+            }
+            source.push_str("));\n");
+            source
+        };
+        let shapes: [(&str, usize, Shape<'_>); 2] =
+            [("nested", 4096, &nested), ("listed", 10_000, &listed)];
+        for (name, size, shape) in shapes {
+            eprintln!("{name}:");
+            let (status, messages) = assert_growth_linear(size, shape, &args, budget);
+            assert!(
+                libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0 && messages.is_empty(),
+                "{name}: status {status:#x}\n{messages}"
+            );
+        }
+    }
 }
