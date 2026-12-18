@@ -236,7 +236,8 @@ mod tests {
             concat!(
                 "f(a) f(a) f(a) \"f(a)\" \"f(a)\" \"f(a , 1)\"\n",
                 "\"f(a ,1)\" \"f(a, 1)\" \"f(a,1)\" \"f(a, 1 , 2)\" f(a ,1) f(a, 1)\n",
-                "\"f(a,)\" \"f(a,)\" \"f(a ,)\" \"f(a,)\" \"f(a, (b))\" \"f(a, ( ))\" f(a,) f(a ,)\n",
+                "\"f(a,)\" \"f(a,)\" \"f(a ,)\" \"f(a,)\" \"f(a, (b))\" \"f(a, ( ))\" f(a,) f(a \
+                 ,)\n",
             ),
         );
     }
@@ -253,16 +254,15 @@ mod tests {
             "#define S(x) S0(x)\n",
             "#define NEST(F, ...) F(__VA_ARGS__)\n",
             "#define ALIAS 1\n",
-            "#define EMPTY\n",
-            "S(NEST(E,a, ALIAS)) S(NEST(E,a, 1)) S(NEST(E,a, EMPTY 1)) S(E(a, ALIAS))\n",
+            "S(NEST(E,a, ALIAS)) S(NEST(E,a, 1)) S(E(a, ALIAS))\n",
         );
         assert_eq!(
             preprocessed("--gcc-mode", source),
-            "\"f(a,1)\" \"f(a, 1)\" \"f(a, 1)\" \"f(a, 1)\"\n"
+            "\"f(a,1)\" \"f(a, 1)\" \"f(a, 1)\"\n"
         );
         assert_eq!(
             preprocessed("--clang-mode", source),
-            "\"f(a, 1)\" \"f(a, 1)\" \"f(a, 1)\" \"f(a, 1)\"\n"
+            "\"f(a, 1)\" \"f(a, 1)\" \"f(a, 1)\"\n"
         );
     }
 

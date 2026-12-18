@@ -353,11 +353,14 @@ int d[0];
     /// sorted: those whose tag names `-Wc11-extensions`, `-Wc23-extensions`
     /// or `-Wvariadic-macro-arguments-omitted`.
     fn table_diagnostics(stderr: &str) -> Vec<String> {
-        tagged_diagnostics(stderr, &[
-            "-Wc11-extensions",
-            "-Wc23-extensions",
-            "-Wvariadic-macro-arguments-omitted",
-        ])
+        tagged_diagnostics(
+            stderr,
+            &[
+                "-Wc11-extensions",
+                "-Wc23-extensions",
+                "-Wvariadic-macro-arguments-omitted",
+            ],
+        )
     }
 
     /// The diagnostics in `stderr` whose tag names one of `flags`, each
@@ -503,13 +506,16 @@ int d[0];
             "#include \"system.h\"\nint f(void) { return value + 0o1; }\n",
         )
         .unwrap();
-        let output = run(&root, &[
-            "--clang-mode",
-            "-std=c2y",
-            "-Werror=pre-c2y-compat",
-            "-fsyntax-only",
-            "input.c",
-        ]);
+        let output = run(
+            &root,
+            &[
+                "--clang-mode",
+                "-std=c2y",
+                "-Werror=pre-c2y-compat",
+                "-fsyntax-only",
+                "input.c",
+            ],
+        );
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!stderr.contains("system.h:"), "{stderr}");
         assert!(

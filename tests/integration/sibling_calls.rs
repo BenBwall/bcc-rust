@@ -257,7 +257,11 @@ mod tests {
                 "--input",
                 source,
             ]);
-            assert!(!promoted.status.success(), "{format}: {}", text(&promoted.stderr));
+            assert!(
+                !promoted.status.success(),
+                "{format}: {}",
+                text(&promoted.stderr)
+            );
             let other = bcc(&[
                 LINUX,
                 "--compiler-identity=clang",
