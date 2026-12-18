@@ -2272,6 +2272,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.hardbool_bit_field(member, member.source_vectors);
             }
         }
+        // A record whose definition asks for an alignment (`aligned`,
+        // `__declspec(align)`) requires its whole alignment of a record that
+        // contains it, even a request below what its members need: Clang's
+        // `MicrosoftRecordLayoutBuilder::getAdjustedElementInfo` takes the
+        // type's alignment when `ASTContext::isAlignmentRequired` says it
+        // carries one, as `cl` does.
+        // C11: §6.7.5 paragraph 6, p. 127; PDF p. 145; MSVC extension.
+        if tag.alignment.get() != 0 {
+            required = required.max(alignment.max(u64::from(tag.alignment.get())));
+        }
         tag.required_alignment
             .set(u32::try_from(required).unwrap_or(u32::MAX));
         // TCC's Microsoft layout rounds the size of a record whose members

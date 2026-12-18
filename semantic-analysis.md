@@ -325,7 +325,11 @@ natively (`pipeline::tests::middle_end::record_layout`), and
   alignment, or such a member inside a nested record or array of records is a
   requirement `#pragma pack` cannot lower: the containing record is aligned to
   it and so is every record containing that one (`Tag::required_alignment`).
-  MinGW does not propagate it.
+  A record whose own definition asks for an alignment (`aligned`,
+  `__declspec(align)`) requires all of its alignment, even when it asks for
+  less than its members need (Clang's `ASTContext::isAlignmentRequired`):
+  `struct __declspec(align(4)) F { long long x; }` stays 8-aligned inside a
+  `#pragma pack(1)` record. MinGW does not propagate it.
 - **System V aligned bit-fields.** Without a pack, a bit-field that would
   straddle a unit of its alignment starts the next unit; otherwise an `aligned`
   request no larger than the pack aligns its start. `#pragma pack` overrides
