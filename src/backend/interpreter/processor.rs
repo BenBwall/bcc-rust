@@ -316,12 +316,14 @@ fn tokens(template: &str) -> Option<([Token<'_>; MOST_TOKENS], usize)> {
     let (mut alternative, mut line_comment, mut block_comment) = (0, false, false);
     for piece in asm_template_pieces(template) {
         match piece.ok()? {
-            | AsmTemplatePiece::DialectOpen => alternative = 0,
+            | AsmTemplatePiece::DialectOpen | AsmTemplatePiece::DialectClose => alternative = 0,
             | AsmTemplatePiece::DialectNext => alternative += 1,
-            | AsmTemplatePiece::DialectClose => alternative = 0,
             | _ if alternative != 0 || line_comment || block_comment => {},
-            | AsmTemplatePiece::Operand { operand, .. } =>
-                push(&mut tokens, &mut count, Token::Operand(usize::try_from(operand).ok()?))?,
+            | AsmTemplatePiece::Operand { operand, .. } => push(
+                &mut tokens,
+                &mut count,
+                Token::Operand(usize::try_from(operand).ok()?),
+            )?,
             | AsmTemplatePiece::UniqueId => return None,
             | AsmTemplatePiece::Text(text) => {
                 let mut rest = text;
@@ -355,9 +357,7 @@ fn tokens(template: &str) -> Option<([Token<'_>; MOST_TOKENS], usize)> {
                         rest = &rest[first.len_utf8()..];
                     } else {
                         let end = rest
-                            .find(|c: char| {
-                                c.is_whitespace() || matches!(c, ',' | ';' | '#' | '/')
-                            })
+                            .find(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '#' | '/'))
                             .unwrap_or(rest.len())
                             .max(first.len_utf8());
                         push(&mut tokens, &mut count, Token::Word(&rest[..end]))?;
@@ -520,8 +520,14 @@ mod tests {
             recognize,
         };
         assert_eq!(recognize("cpuid"), Some(Instruction::Cpuid(None)));
-        assert_eq!(recognize("cpuid # identify"), Some(Instruction::Cpuid(None)));
-        assert_eq!(recognize("/* leaf */ CPUID\n\t"), Some(Instruction::Cpuid(None)));
+        assert_eq!(
+            recognize("cpuid # identify"),
+            Some(Instruction::Cpuid(None))
+        );
+        assert_eq!(
+            recognize("/* leaf */ CPUID\n\t"),
+            Some(Instruction::Cpuid(None))
+        );
         assert_eq!(
             recognize("  xchgq  %rbx,${1:q}\n  cpuid\n  xchgq  %rbx,${1:q}"),
             Some(Instruction::Cpuid(Some(1)))
@@ -534,7 +540,10 @@ mod tests {
         assert_eq!(recognize("clflush $0"), Some(Instruction::Clflush(0)));
         assert_eq!(recognize("cpuid\nnop"), None);
         assert_eq!(recognize("nop # cpuid"), None);
-        assert_eq!(recognize("xchgq %rbx,${1:q}\ncpuid\nxchgq %rbx,${2:q}"), None);
+        assert_eq!(
+            recognize("xchgq %rbx,${1:q}\ncpuid\nxchgq %rbx,${2:q}"),
+            None
+        );
     }
 
     #[test]

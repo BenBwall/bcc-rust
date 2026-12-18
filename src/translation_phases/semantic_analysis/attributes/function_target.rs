@@ -300,7 +300,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             // declaration then keeps the earlier one's
             // (`merge_decls` in `c/c-decl.cc`): `no-rdrnd` on a
             // redeclaration of an `rdrnd` function changes nothing.
-            | Some(_) if command_line.target_attribute(text).is_command_line(command_line) =>
+            | Some(_)
+                if command_line
+                    .target_attribute(text)
+                    .is_command_line(command_line) =>
                 return,
             | _ => command_line.target_attribute(text),
         };

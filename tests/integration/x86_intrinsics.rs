@@ -1028,9 +1028,10 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
         let source = temporary("nan-immediates.c");
         std::fs::write(
             &source,
-            "typedef float V __attribute__((vector_size(16)));\n__attribute__((target(\"sse4.1\"\
-             ))) V r(V x) { return __builtin_ia32_roundps(x, __builtin_nan(\"\")); }\nV s(V x) { \
-             return __builtin_ia32_shufps(x, x, __builtin_inf()); }\n",
+            "typedef float V \
+             __attribute__((vector_size(16)));\n__attribute__((target(\"sse4.1\"))) V r(V x) { \
+             return __builtin_ia32_roundps(x, __builtin_nan(\"\")); }\nV s(V x) { return \
+             __builtin_ia32_shufps(x, x, __builtin_inf()); }\n",
         )
         .unwrap();
         let path = source.to_str().unwrap();
@@ -1118,10 +1119,12 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
             let stdout = text(&output.stdout);
             for line in stdout.lines() {
                 let (name, state) = line.split_once(": ").unwrap();
-                let absent = [
-                    "rdrnd", "rdseed", "xsave", "fxsr",
-                ];
-                let wanted = if absent.contains(&name) { "absent" } else { "ran" };
+                let absent = ["rdrnd", "rdseed", "xsave", "fxsr"];
+                let wanted = if absent.contains(&name) {
+                    "absent"
+                } else {
+                    "ran"
+                };
                 assert_eq!(state, wanted, "{identity}: {name}\n{stdout}");
             }
             let movbe = identity.ends_with("clang");

@@ -306,12 +306,41 @@ unsigned call_defined(unsigned a, unsigned b) { return defined(a, b); }
     #[test]
     fn gcc_pragma_macros_follow_gccs_matrix() {
         const MACROS: [&str; 35] = [
-            "__SSE3__", "__SSSE3__", "__SSE4_1__", "__SSE4_2__", "__POPCNT__", "__CRC32__",
-            "__AVX__", "__AVX2__", "__FMA__", "__F16C__", "__BMI__", "__BMI2__", "__LZCNT__",
-            "__MOVBE__", "__AES__", "__PCLMUL__", "__XSAVE__", "__LAHF_SAHF__", "__RDRND__",
-            "__RDSEED__", "__SHA__", "__ADX__", "__FSGSBASE__", "__XSAVEOPT__", "__XSAVEC__",
-            "__XSAVES__", "__CLFLUSHOPT__", "__CLWB__", "__RDPID__", "__MMX__", "__FXSR__",
-            "__SSE__", "__SSE_MATH__", "__SSE2__", "__SSE2_MATH__",
+            "__SSE3__",
+            "__SSSE3__",
+            "__SSE4_1__",
+            "__SSE4_2__",
+            "__POPCNT__",
+            "__CRC32__",
+            "__AVX__",
+            "__AVX2__",
+            "__FMA__",
+            "__F16C__",
+            "__BMI__",
+            "__BMI2__",
+            "__LZCNT__",
+            "__MOVBE__",
+            "__AES__",
+            "__PCLMUL__",
+            "__XSAVE__",
+            "__LAHF_SAHF__",
+            "__RDRND__",
+            "__RDSEED__",
+            "__SHA__",
+            "__ADX__",
+            "__FSGSBASE__",
+            "__XSAVEOPT__",
+            "__XSAVEC__",
+            "__XSAVES__",
+            "__CLFLUSHOPT__",
+            "__CLWB__",
+            "__RDPID__",
+            "__MMX__",
+            "__FXSR__",
+            "__SSE__",
+            "__SSE_MATH__",
+            "__SSE2__",
+            "__SSE2_MATH__",
         ];
         let expected = fs::read_to_string(
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -380,9 +409,12 @@ unsigned call_defined(unsigned a, unsigned b) { return defined(a, b); }
     fn clang_regions_never_change_an_earlier_definition() {
         let vector = "typedef int V __attribute__((vector_size(32))); void add(V *p, V *a, V *b) \
                       { *p = *a + *b; }\n#pragma clang attribute \
-                      push(__attribute__((target(\"avx2\"))), apply_to = function)\nvoid add(V \
-                      *, V *, V *);\n#pragma clang attribute pop\n";
-        let output = bcc(&["--compiler-identity=clang", "-O2", "-S", "-o", "-"], vector);
+                      push(__attribute__((target(\"avx2\"))), apply_to = function)\nvoid add(V *, \
+                      V *, V *);\n#pragma clang attribute pop\n";
+        let output = bcc(
+            &["--compiler-identity=clang", "-O2", "-S", "-o", "-"],
+            vector,
+        );
         assert!(output.status.success(), "{}", stderr(&output));
         assert!(
             stderr(&output).contains("warning: attribute declaration must precede definition"),
@@ -396,7 +428,10 @@ unsigned call_defined(unsigned a, unsigned b) { return defined(a, b); }
             "__attribute__((target(\"rdrnd\"))) int f(void);\n",
         ] {
             let program = format!("int f(void) {RDRAND_BODY}\n{later}");
-            let output = bcc(&["--compiler-identity=clang", "-O0", "-S", "-o", "-"], &program);
+            let output = bcc(
+                &["--compiler-identity=clang", "-O0", "-S", "-o", "-"],
+                &program,
+            );
             assert!(
                 stderr(&output).contains("needs target feature rdrnd"),
                 "{later}: {}",
@@ -413,23 +448,29 @@ unsigned call_defined(unsigned a, unsigned b) { return defined(a, b); }
     fn gcc_redeclarations_keep_or_replace_options_as_gcc_does() {
         for program in [
             format!(
-                "#pragma GCC target(\"rdrnd\")\nint f(void);\n#pragma GCC \
-                 reset_options\n#pragma GCC target(\"no-rdrnd\")\nint f(void) {RDRAND_BODY}\n"
+                "#pragma GCC target(\"rdrnd\")\nint f(void);\n#pragma GCC reset_options\n#pragma \
+                 GCC target(\"no-rdrnd\")\nint f(void) {RDRAND_BODY}\n"
             ),
             format!(
                 "#pragma GCC target(\"rdrnd\")\nint f(void) {RDRAND_BODY}\n#pragma GCC \
                  reset_options\n#pragma GCC target(\"no-rdrnd\")\nint f(void);\n"
             ),
         ] {
-            let output = bcc(&["--compiler-identity=gcc", "-O0", "-S", "-o", "-"], &program);
+            let output = bcc(
+                &["--compiler-identity=gcc", "-O0", "-S", "-o", "-"],
+                &program,
+            );
             assert!(output.status.success(), "{program}: {}", stderr(&output));
             assert!(stdout(&output).contains("rdrand"), "{program}");
         }
         let replaced = format!(
-            "__attribute__((target(\"rdrnd\"))) int f(void) {RDRAND_BODY}\n\
-             __attribute__((target(\"rdseed\"))) int f(void);\n"
+            "__attribute__((target(\"rdrnd\"))) int f(void) \
+             {RDRAND_BODY}\n__attribute__((target(\"rdseed\"))) int f(void);\n"
         );
-        let output = bcc(&["--compiler-identity=gcc", "-O0", "-S", "-o", "-"], &replaced);
+        let output = bcc(
+            &["--compiler-identity=gcc", "-O0", "-S", "-o", "-"],
+            &replaced,
+        );
         assert!(
             stderr(&output).contains("needs isa option -mrdrnd"),
             "{}",
@@ -446,7 +487,10 @@ unsigned call_defined(unsigned a, unsigned b) { return defined(a, b); }
              apply_to = function)\n#pragma clang attribute first.pop\nint f(void) \
              {RDRAND_BODY}\n#pragma clang attribute second.pop\n"
         );
-        let output = bcc(&["--compiler-identity=clang", "-O0", "-S", "-o", "-"], &program);
+        let output = bcc(
+            &["--compiler-identity=clang", "-O0", "-S", "-o", "-"],
+            &program,
+        );
         assert!(output.status.success(), "{}", stderr(&output));
         assert!(stdout(&output).contains("rdrand"), "{}", stdout(&output));
     }
@@ -495,20 +539,24 @@ unsigned call_defined(unsigned a, unsigned b) { return defined(a, b); }
                 stderr(&output)
             );
         }
-        let inside = "int g(void) {\n#pragma clang attribute push(__attribute__((target(\"rdrnd\"\
-                      ))), apply_to = function)\n  extern int h(void);\n#pragma clang attribute \
-                      pop\n  return 0;\n}\n";
+        let inside = "int g(void) {\n#pragma clang attribute \
+                      push(__attribute__((target(\"rdrnd\"))), apply_to = function)\n  extern int \
+                      h(void);\n#pragma clang attribute pop\n  return 0;\n}\n";
         let output = bcc(&["--compiler-identity=clang", "-fsyntax-only"], inside);
         assert!(
-            stderr(&output)
-                .contains("error: bcc does not implement '#pragma clang attribute' inside a function"),
+            stderr(&output).contains(
+                "error: bcc does not implement '#pragma clang attribute' inside a function"
+            ),
             "{}",
             stderr(&output)
         );
         let member = "#pragma clang attribute push(__attribute__((target(\"rdrnd\"))), apply_to = \
                       function(is_member))\nint f(void) { unsigned x; return \
                       __builtin_ia32_rdrand32_step(&x); }\n#pragma clang attribute pop\n";
-        let output = bcc(&["--compiler-identity=clang", "-O0", "-S", "-o", "-"], member);
+        let output = bcc(
+            &["--compiler-identity=clang", "-O0", "-S", "-o", "-"],
+            member,
+        );
         assert!(
             stderr(&output).contains("needs target feature rdrnd"),
             "{}",
@@ -520,9 +568,11 @@ unsigned call_defined(unsigned a, unsigned b) { return defined(a, b); }
     #[test]
     fn gcc_pragma_strings_are_decoded() {
         let program = format!("#pragma GCC target(\"rd\\162nd\")\nint f(void) {RDRAND_BODY}\n");
-        let output = bcc(&["--compiler-identity=gcc", "-O0", "-S", "-o", "-"], &program);
+        let output = bcc(
+            &["--compiler-identity=gcc", "-O0", "-S", "-o", "-"],
+            &program,
+        );
         assert!(output.status.success(), "{}", stderr(&output));
         assert!(stdout(&output).contains("rdrand"));
     }
 }
-
