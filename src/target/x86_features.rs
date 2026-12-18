@@ -59,6 +59,7 @@ use table::{
     CLFLUSHOPT,
     CLWB,
     CRC32,
+    CX16,
     F16C,
     FEATURES,
     FMA,
@@ -758,10 +759,24 @@ impl FunctionTarget {
 
     /// What the back ends read.
     pub(crate) const fn code(&self) -> CodeFeatures {
-        let enabled = self.features.enabled();
+        let mut enabled = self.features.enabled();
+        let mut disabled = self.features.decided & !enabled;
+        // The command line's `-mcx16` or `-mno-cx16` holds in every
+        // function whose attribute does not decide `cx16` itself, as in
+        // both compilers.
+        if self.features.decided & CX16 == 0 {
+            match self.features.cx16 {
+                | Some(true) => enabled |= CX16,
+                | Some(false) => {
+                    enabled &= !CX16;
+                    disabled |= CX16;
+                },
+                | None => {},
+            }
+        }
         CodeFeatures {
             enabled,
-            disabled: self.features.decided & !enabled,
+            disabled,
             cpu: match self.features.cpu {
                 | Some(Cpu::Named(row)) => Some(row),
                 | _ => None,
