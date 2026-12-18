@@ -208,7 +208,11 @@ impl Expander<'_, '_, '_, '_> {
                         == crate::configuration::RuleSet::Gcc =>
             {
                 self.gcc_deprecated_directive(
-                    if name == "assert" { "assert" } else { "unassert" },
+                    if name == "assert" {
+                        "assert"
+                    } else {
+                        "unassert"
+                    },
                     directive.source_vectors,
                 );
                 self.skip_until_newline();

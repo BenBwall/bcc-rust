@@ -117,10 +117,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     ..
                 }
             );
-            _ = self.prototype_warnings.file_scope.insert(name, Earlier {
-                prototype,
-                name: self.bindings[index].name.source_vectors,
-            });
+            _ = self.prototype_warnings.file_scope.insert(
+                name,
+                Earlier {
+                    prototype,
+                    name: self.bindings[index].name.source_vectors,
+                },
+            );
         }
     }
 
@@ -135,7 +138,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let earlier = self.prototype_warnings.earlier.take().flatten();
         self.prototype_warnings.definition_declarator = None;
         let configuration = self.context.configuration;
-        if configuration.standard() >= CStandard::C23 && configuration.compiler_identity() != CompilerIdentity::Gcc {
+        if configuration.standard() >= CStandard::C23
+            && configuration.compiler_identity() != CompilerIdentity::Gcc
+        {
             return;
         }
         let binding = self.bindings[index];
@@ -154,12 +159,29 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         );
         let site = binding.name.source_vectors;
         if configuration.compiler_identity().rules() == RuleSet::Gcc {
-            let (group, words) = if !prototype && missing && configuration.standard() < CStandard::C23 && self.enabled(DiagnosticGroup::StrictPrototypes, site) {
-                (DiagnosticGroup::StrictPrototypes, "function declaration isn't a prototype")
-            } else if candidate && missing && self.enabled(DiagnosticGroup::MissingPrototypes, site) {
-                (DiagnosticGroup::MissingPrototypes, "no previous prototype for")
-            } else if candidate && earlier.is_none() && self.enabled(DiagnosticGroup::MissingDeclarations, site) {
-                (DiagnosticGroup::MissingDeclarations, "no previous declaration for")
+            let (group, words) = if !prototype
+                && missing
+                && configuration.standard() < CStandard::C23
+                && self.enabled(DiagnosticGroup::StrictPrototypes, site)
+            {
+                (
+                    DiagnosticGroup::StrictPrototypes,
+                    "function declaration isn't a prototype",
+                )
+            } else if candidate && missing && self.enabled(DiagnosticGroup::MissingPrototypes, site)
+            {
+                (
+                    DiagnosticGroup::MissingPrototypes,
+                    "no previous prototype for",
+                )
+            } else if candidate
+                && earlier.is_none()
+                && self.enabled(DiagnosticGroup::MissingDeclarations, site)
+            {
+                (
+                    DiagnosticGroup::MissingDeclarations,
+                    "no previous declaration for",
+                )
             } else {
                 return;
             };
@@ -171,7 +193,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.prototype_warning(group, site, words, PrototypeNote::None, None);
             return;
         }
-        if !candidate || !missing {
+        if !candidate || !missing || !self.enabled(DiagnosticGroup::MissingPrototypes, site) {
             return;
         }
         let (note, place) = match earlier {
@@ -202,10 +224,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             site,
             note,
             place,
-            words: self.context.string_cache.intern(crate::diagnostics::format_in!(
-                self.scratch,
-                "no previous prototype for function '{spelling}'"
-            )),
+            words: self
+                .context
+                .string_cache
+                .intern(crate::diagnostics::format_in!(
+                    self.scratch,
+                    "no previous prototype for function '{spelling}'"
+                )),
         });
     }
 
@@ -335,16 +360,16 @@ impl PrototypeNote {
 /// The declarations the prototype warnings compare.
 pub(super) struct State<'s> {
     /// The latest file-scope declaration of each function name.
-    file_scope:                       ArenaMap<'s, StringCacheId, Earlier>,
+    file_scope: ArenaMap<'s, StringCacheId, Earlier>,
     /// The function declarator of the definition being declared, by
     /// address, which GCC words in `start_function` rather than
     /// `grokparms`.
     pub(super) definition_declarator: Option<usize>,
     /// What [`Analyzer::function_declared`] found before the definition
     /// being declared.
-    earlier:                          Option<Option<Earlier>>,
+    earlier: Option<Option<Earlier>>,
     /// Clang's missing prototype, reported once the body is finished.
-    finishing:                        Option<Finishing>,
+    finishing: Option<Finishing>,
 }
 
 impl<'s> State<'s> {

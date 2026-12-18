@@ -35,6 +35,11 @@ use crate::{
 };
 
 impl<'tu, 's> Analyzer<'_, 'tu, 's> {
+    /// The qualifiers a cast can drop: `const`, `volatile` and `restrict`.
+    const CAST_QUALIFIERS: TypeQualifiers = TypeQualifiers::CONST
+        .union(TypeQualifiers::VOLATILE)
+        .union(TypeQualifiers::RESTRICT);
+
     /// Assignment, scalar initialization, prototype arguments, return and
     /// atomic builtin value operands share this adapter. Other
     /// intrinsic-specific contracts keep `assignment_compatible`.
@@ -480,9 +485,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     ) {
         let group = DiagnosticGroup::CastQual;
         let site = crate::translation_phases::Context::first_token_vector(cast.source_vectors);
-        if self.context.group_severity(group, site).is_none()
-            || self.pointer_target(target).is_none()
+        if self.pointer_target(target).is_none()
             || self.pointer_target(from).is_none()
+            || self.context.group_severity(group, site).is_none()
         {
             return;
         }
@@ -497,7 +502,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             let Some(text) = self.clang_cast_qual(target, from) else {
                 return;
             };
-            (text, crate::translation_phases::Context::first_token_vector(operand.source_vectors))
+            (
+                text,
+                crate::translation_phases::Context::first_token_vector(operand.source_vectors),
+            )
         };
         if site.length() != 0
             && self
@@ -535,7 +543,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let mut discarded = TypeQualifiers::empty();
         let mut added = TypeQualifiers::empty();
         loop {
-            let (Some(inner_to), Some(inner_of)) = (self.pointer_target(to), self.pointer_target(of))
+            let (Some(inner_to), Some(inner_of)) =
+                (self.pointer_target(to), self.pointer_target(of))
             else {
                 break;
             };
@@ -644,8 +653,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         | (false, false) => {
                             return Some(crate::diagnostics::format_in!(
                                 arena,
-                                "cast from '{}' to '{}' must have all intermediate pointers \
-                                 const qualified to be safe",
+                                "cast from '{}' to '{}' must have all intermediate pointers const \
+                                 qualified to be safe",
                                 self.type_spelling(from, false)?,
                                 self.type_spelling(target, false)?
                             ));
@@ -664,11 +673,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         None
     }
-
-    /// The qualifiers a cast can drop: `const`, `volatile` and `restrict`.
-    const CAST_QUALIFIERS: TypeQualifiers = TypeQualifiers::CONST
-        .union(TypeQualifiers::VOLATILE)
-        .union(TypeQualifiers::RESTRICT);
 
     /// GCC's `%v` for `qualifiers`, in the order of its words for a
     /// conversion that discards some.

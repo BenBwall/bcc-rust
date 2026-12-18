@@ -1115,13 +1115,19 @@ fn annotation_takes_wide_string_literals() {
             assert_eq!(kinds(source, configuration), [], "{target:?}: {source}");
         }
         assert_eq!(
-            kinds("void f(void) { __annotation(L\"a\", \"narrow\"); }", configuration),
+            kinds(
+                "void f(void) { __annotation(L\"a\", \"narrow\"); }",
+                configuration
+            ),
             [SemanticErrorKind::AnnotationArgument],
             "{target:?}: a narrow string"
         );
         // Clang also warns of the string plus an integer.
         assert_eq!(
-            kinds("void f(void) { __annotation((L\"a\" + 0)); }", configuration),
+            kinds(
+                "void f(void) { __annotation((L\"a\" + 0)); }",
+                configuration
+            ),
             [
                 SemanticErrorKind::StringPlusInt,
                 SemanticErrorKind::AnnotationArgument

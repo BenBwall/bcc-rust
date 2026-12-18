@@ -1986,7 +1986,10 @@ impl PreprocessorError<'_> {
         let (message, suffixed) = match (format, &self.error_type) {
             // `-Wundef` (GCC 14's `libcpp/expr.cc` and Clang 23's
             // `warn_pp_undef_identifier`).
-            | (F::Gcc, PreprocessorErrorType::UndefinedIdentifierInPreprocessorExpression(name)) => (
+            | (
+                F::Gcc,
+                PreprocessorErrorType::UndefinedIdentifierInPreprocessorExpression(name),
+            ) => (
                 format_in!(
                     arena,
                     "\"{name}\" is not defined, evaluates to 0 [{}]",
@@ -1994,7 +1997,10 @@ impl PreprocessorError<'_> {
                 ),
                 true,
             ),
-            | (F::Clang, PreprocessorErrorType::UndefinedIdentifierInPreprocessorExpression(name)) => (
+            | (
+                F::Clang,
+                PreprocessorErrorType::UndefinedIdentifierInPreprocessorExpression(name),
+            ) => (
                 format_in!(
                     arena,
                     "'{name}' is not defined, evaluates to 0 [{}]",
