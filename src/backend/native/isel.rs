@@ -141,6 +141,7 @@ pub(crate) fn select<'a>(
     selector.pic = options.pic;
     selector.indirect_returns_twice = options.indirect_returns_twice;
     selector.avx = options.avx;
+    selector.fma = options.fma;
     selector.jump_tables = options.jump_tables;
     selector.func.tracks_sources = options.track_sources;
     for (_, slot) in body.stack_slots() {
@@ -387,6 +388,9 @@ pub(crate) struct SelectOptions {
     /// Whether the function's features include AVX, so that its 16-byte
     /// vector instructions take their VEX forms (`isel/vector.rs`).
     pub(crate) avx:                    bool,
+    /// Whether they include FMA, so that a fused multiply-add is one
+    /// instruction rather than a call of `fmaf` or `fma`.
+    pub(crate) fma:                    bool,
     /// Whether a dense `switch` may jump through a table
     /// (`isel/switch.rs`); `-fno-jump-tables` clears it. GCC manual, "Code
     /// Gen Options".
@@ -481,6 +485,8 @@ pub(super) struct Selector<'a, 'm, 'ir> {
     pub(super) bases:                  ArenaVec<'a, (Symbol, Reg)>,
     /// [`SelectOptions::avx`].
     pub(super) avx:                    bool,
+    /// [`SelectOptions::fma`].
+    pub(super) fma:                    bool,
     /// [`SelectOptions::jump_tables`].
     pub(super) jump_tables:            bool,
     /// While a `switch` is selected, for each IR block the number of the
@@ -541,6 +547,7 @@ impl<'a, 'm, 'ir> Selector<'a, 'm, 'ir> {
             apply_args: None,
             bases: ArenaVec::new_in(arena),
             avx: false,
+            fma: false,
             jump_tables: true,
             switch_edges: ArenaVec::new_in(arena),
             table_targets: ArenaVec::new_in(arena),
@@ -1108,6 +1115,26 @@ impl<'a, 'm, 'ir> Selector<'a, 'm, 'ir> {
             } => {
                 let dst = self.result_reg(result);
                 self.save_rounding(dst);
+            },
+            // `rdtsc` writes the counter's halves to `%edx:%eax`, whose
+            // 32-bit writes clear the upper halves. Intel SDM Vol. 2B,
+            // "RDTSC".
+            | InstData::Nullary {
+                opcode: Opcode::ReadTimestamp,
+                ..
+            } => {
+                self.emit(MInst::Rdtsc);
+                let high = self.vreg();
+                self.copy(high, Reg::Phys(PReg::Rdx));
+                let dst = self.result_reg(result);
+                self.copy(dst, Reg::Phys(PReg::Rax));
+                self.shift_imm(ShiftOp::Shl, Width::B64, high, 32);
+                self.emit(MInst::Alu {
+                    op: AluOp::Or,
+                    width: Width::B64,
+                    dst,
+                    src: Operand::Reg(high),
+                });
             },
             // GNU extension: GCC manual, "Getting the Return or Frame
             // Address of a Function", level 0.

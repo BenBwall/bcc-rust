@@ -48,6 +48,7 @@ pub(super) const fn expands(id: BuiltinId) -> bool {
         id,
         BuiltinId::ElementwiseAbs
             | BuiltinId::ElementwiseSqrt
+            | BuiltinId::ElementwiseFma
             | BuiltinId::ElementwiseAddSat
             | BuiltinId::ElementwiseSubSat
             | BuiltinId::ElementwiseMin
@@ -97,12 +98,12 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                 });
             }
             let object = self.vector_object(shape, source)?;
-            let mut bases = [object; 2];
+            let mut bases = [object; 3];
             for (base, &item) in bases.iter_mut().zip(items) {
                 *base = vector_address(item, source)?;
             }
             for lane in 0..shape.count {
-                let mut values = [object; 2];
+                let mut values = [object; 3];
                 for (value, (&base, &item)) in values.iter_mut().zip(bases.iter().zip(items)) {
                     let operand = self.vector(item.ty).unwrap_or(shape);
                     *value = self.load_lane(base, operand, lane);
@@ -227,6 +228,22 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                     let zero = self.iconst(ty, 0);
                     self.choose(below, zero, difference)
                 }
+            },
+            // The product and sum rounded once.
+            | BuiltinId::ElementwiseFma => {
+                let intrinsic = match ty {
+                    | Type::F32 => Intrinsic::FmaF32,
+                    | Type::F64 => Intrinsic::FmaF64,
+                    | _ =>
+                        return Err(LoweringError::unsupported(
+                            super::Construct::Builtin,
+                            source,
+                        )),
+                };
+                let args = self.scratch.alloc_slice_copy(values);
+                self.draft
+                    .push(Op::Intrinsic(intrinsic, 0, args), Some(ty))
+                    .expect("a fused multiply-add has a result")
             },
             // The correctly rounded square root.
             | BuiltinId::ElementwiseSqrt => {

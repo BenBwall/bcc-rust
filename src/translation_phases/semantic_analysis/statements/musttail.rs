@@ -19,6 +19,12 @@
 //! declaration; bcc's point at its name.
 //! Clang extension: Clang Attributes Reference, `musttail`.
 //! <https://clang.llvm.org/docs/AttributeReference.html#musttail>
+//!
+//! GCC 14 has no `musttail` (GCC 15 added it), and under its identity no
+//! spelling requires a tail call: `[[gnu::musttail]]` is ignored with a
+//! warning, and a GNU attribute list that opens a block item belongs to a
+//! declaration, so a `return` after `__attribute__((musttail))` is GCC's
+//! syntax error ([`Analyzer::check_gcc_statement_attributes`]).
 
 use super::super::{
     Analyzer,
@@ -33,15 +39,20 @@ use super::super::{
     },
 };
 use crate::{
+    configuration::CompilerIdentity,
     diagnostics::format_in,
     translation_phases::{
         SourceVectors,
-        parsing::syntax::{
-            AttributedStatement,
-            Expression,
-            ExpressionSlot,
-            ExpressionType,
-            StatementType as S,
+        parsing::{
+            AttributeSyntax,
+            syntax::{
+                AttributedStatement,
+                BlockItem,
+                Expression,
+                ExpressionSlot,
+                ExpressionType,
+                StatementType as S,
+            },
         },
     },
 };
@@ -56,6 +67,41 @@ pub(super) struct PendingMustTail {
 }
 
 impl<'tu> Analyzer<'_, 'tu, '_> {
+    /// Under GCC's identity, refuses a `return` that a block item opens
+    /// with GNU attributes, as GCC 14 does: it parses the attributes as a
+    /// declaration's specifiers and then finds the keyword where it wants a
+    /// declarator ("expected identifier or '(' before 'return'"). Clang
+    /// applies them to the statement, `musttail` among them.
+    /// GNU extension: GCC manual, "Statement Attributes", "Attribute
+    /// Syntax".
+    pub(in crate::translation_phases::semantic_analysis) fn check_gcc_statement_attributes(
+        &mut self,
+        items: &'tu [BlockItem<'tu>],
+    ) {
+        if self.context.configuration.compiler_identity() != CompilerIdentity::Gcc {
+            return;
+        }
+        for item in items {
+            let BlockItem::Statement(statement) = item else {
+                continue;
+            };
+            let S::Attributed(attributed) = statement.kind else {
+                continue;
+            };
+            if attributed.attributes.syntax == AttributeSyntax::Gnu
+                && matches!(attributed.statement.kind, S::Return(_))
+            {
+                let text = "expected identifier or '(' before 'return'";
+                let name = self.context.string_cache.intern(text);
+                self.error_with_notes(
+                    SemanticErrorKind::GccStatementAttributes,
+                    attributed.statement.source_vectors,
+                    Some(name),
+                );
+            }
+        }
+    }
+
     /// Checks where a `musttail` attribute of `attributed` stands: it takes
     /// no arguments and applies to `return` statements alone. A `return`
     /// waits for its operand ([`Self::finish_musttail`]).

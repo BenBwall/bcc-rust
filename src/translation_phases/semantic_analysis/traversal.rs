@@ -457,6 +457,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | S::Compound { items } => {
                 self.enter_fenv_block(s);
                 self.check_empty_loop_bodies(items.as_slice());
+                self.check_gcc_statement_attributes(items.as_slice());
                 if !new_scope {
                     self.work.push(Work::StatementWork(W::FinishStatement(s)));
                 }

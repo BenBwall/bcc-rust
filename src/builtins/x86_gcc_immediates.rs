@@ -122,6 +122,8 @@ const GCC_IMMEDIATES: &[(Id, u8, i32, i32, u16, &str)] = &[
     (Id::X86Vinsertf128Pd256, 2, 0, 1, 0, "the last argument must be a 1-bit immediate"),
     (Id::X86Vinsertf128Ps256, 2, 0, 1, 0, "the last argument must be a 1-bit immediate"),
     (Id::X86Vinsertf128Si256, 2, 0, 1, 0, "the last argument must be a 1-bit immediate"),
+    (Id::X86Vcvtps2ph, 1, 0, 255, 0, "the last argument must be an 8-bit immediate"),
+    (Id::X86Vcvtps2ph256, 1, 0, 255, 0, "the last argument must be an 8-bit immediate"),
     (Id::X86Vperm2f128Pd256, 2, 0, 255, 0, "the last argument must be an 8-bit immediate"),
     (Id::X86Vperm2f128Ps256, 2, 0, 255, 0, "the last argument must be an 8-bit immediate"),
     (Id::X86Vperm2f128Si256, 2, 0, 255, 0, "the last argument must be an 8-bit immediate"),

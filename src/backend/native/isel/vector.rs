@@ -16,11 +16,13 @@
 //! The scalar square roots compute on the values' own registers, the scalar
 //! conversions (`cvtss2si`) read lane 0 of the loaded vector into an integer
 //! register, and `xgetbv` reads its index from `%ecx` and its result from
-//! `%edx:%eax`. `powi` calls the runtime, as LLVM's code generator does.
+//! `%edx:%eax`; `rdrand` and `rdseed` write a general register, which is
+//! stored through their operand, and their carry flag is the result.
+//! `powi` calls the runtime, as LLVM's code generator does.
 //!
 //! Intel SDM Vol. 2A and 2B name each instruction ("AESENC", "PCLMULQDQ",
 //! "ROUNDPS", "CVTPS2DQ", "CVTSS2SI", "RCPPS", "SQRTPS", "SQRTSS",
-//! "PCMPISTRI", "VZEROUPPER", "XGETBV").
+//! "PCMPISTRI", "VZEROUPPER", "XGETBV", "RDRAND", "RDSEED").
 
 use super::{
     Selector,
@@ -134,6 +136,13 @@ impl Selector<'_, '_, '_> {
                 all: intrinsic == Intrinsic::Vzeroall,
             }),
             | Intrinsic::Xgetbv => self.xgetbv(operands[0], result),
+            | Intrinsic::FmaF32 | Intrinsic::FmaF64 => self.fma(intrinsic, operands, result),
+            | Intrinsic::Rdrand16
+            | Intrinsic::Rdrand32
+            | Intrinsic::Rdrand64
+            | Intrinsic::Rdseed16
+            | Intrinsic::Rdseed32
+            | Intrinsic::Rdseed64 => self.random(intrinsic, operands[0], result),
             | Intrinsic::CvtSs2si
             | Intrinsic::CvtSs2si64
             | Intrinsic::CvtSd2si
@@ -202,7 +211,19 @@ impl Selector<'_, '_, '_> {
     ) {
         let first = Reg::Phys(PReg::Xmm0);
         let second = Reg::Phys(PReg::Xmm1);
-        self.load_vector(form, first, operands[0]);
+        // F16C's instructions have only VEX forms, which its features
+        // (AVX among them) allow.
+        let form = if op.vex_only() && form == VectorForm::Sse {
+            VectorForm::Vex128
+        } else {
+            form
+        };
+        let source = if op.widens() && form == VectorForm::Vex256 {
+            VectorForm::Vex128
+        } else {
+            form
+        };
+        self.load_vector(source, first, operands[0]);
         let src = if op.reads_destination() {
             self.load_vector(form, second, operands[1]);
             second
@@ -371,6 +392,50 @@ impl Selector<'_, '_, '_> {
         });
     }
 
+    /// `x * y + z` rounded once: `vfmadd213ss` where the function has FMA,
+    /// else a call of the C library's `fmaf` or `fma`, as LLVM's code
+    /// generator calls it there.
+    fn fma(&mut self, intrinsic: Intrinsic, operands: &[Value], result: Option<Value>) {
+        let double = intrinsic == Intrinsic::FmaF64;
+        let dst = self.result_reg(result);
+        if self.fma {
+            let x = self.reg(operands[0]);
+            let a = self.reg(operands[1]);
+            let b = self.reg(operands[2]);
+            self.copy(dst, x);
+            self.emit(MInst::Fma { double, dst, a, b });
+        } else {
+            let args = [0, 1, 2].map(|index| LibArg::Xmm(self.reg(operands[index])));
+            let name = if double { "fma" } else { "fmaf" };
+            self.libcall(name, &args, LibResult::Xmm(dst));
+        }
+    }
+
+    /// `rdrand` or `rdseed` into a register, stored at `address`; the
+    /// result is the carry flag, set when the number is valid.
+    fn random(&mut self, intrinsic: Intrinsic, address: Value, result: Option<Value>) {
+        let (bits, seed) = intrinsic.random().expect("a random-number intrinsic");
+        let width = match bits {
+            | 16 => Width::B16,
+            | 32 => Width::B32,
+            | _ => Width::B64,
+        };
+        let mem = self.address(address);
+        let number = self.vreg();
+        self.emit(MInst::Random {
+            seed,
+            width,
+            dst: number,
+        });
+        let dst = self.result_reg(result);
+        self.set_condition(Cond::B, dst);
+        self.emit(MInst::Store {
+            width,
+            dst: mem,
+            src: Operand::Reg(number),
+        });
+    }
+
     /// `reg ←` the vector `address` points to.
     fn load_vector(&mut self, form: VectorForm, reg: Reg, address: Value) {
         let mem = self.address(address);
@@ -418,6 +483,8 @@ fn vector_op(intrinsic: Intrinsic) -> VectorOp {
         | Intrinsic::SqrtPd | Intrinsic::SqrtPd256 | Intrinsic::SqrtPdStrict => VectorOp::SqrtPd,
         | Intrinsic::SqrtSsStrict => VectorOp::SqrtSs,
         | Intrinsic::SqrtSdStrict => VectorOp::SqrtSd,
+        | Intrinsic::Vcvtps2ph | Intrinsic::Vcvtps2ph256 => VectorOp::CvtPs2Ph,
+        | Intrinsic::Vcvtph2ps | Intrinsic::Vcvtph2ps256 => VectorOp::CvtPh2Ps,
         | other => unreachable!("{other} is no vector operation"),
     }
 }

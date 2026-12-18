@@ -1435,7 +1435,10 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             | MInst::Vector { .. }
             | MInst::VZero { .. }
             | MInst::StringCompare { .. }
-            | MInst::Xgetbv => vector_instruction(out, *inst, None),
+            | MInst::Xgetbv
+            | MInst::Fma { .. }
+            | MInst::Rdtsc
+            | MInst::Random { .. } => vector_instruction(out, *inst, None),
             | MInst::VectorMove { mem, .. } =>
                 vector_instruction(out, *inst, Some(&at(Operand::Mem(mem), Width::B64))),
             | MInst::XStore { width, dst, src } => writeln!(
@@ -2330,8 +2333,9 @@ impl fmt::Display for RegName {
     }
 }
 
-/// A vector instruction of the x86 intrinsics, with the text of its memory
-/// operand when it has one.
+/// A vector instruction of the x86 intrinsics, or one of their named
+/// general-register instructions (`xgetbv`, `rdtsc`, `rdrand`, `rdseed`),
+/// with the text of its memory operand when it has one.
 fn vector_instruction(
     out: &mut dyn Write,
     inst: MInst,
@@ -2357,7 +2361,14 @@ fn vector_instruction(
             } else {
                 form
             };
-            write!(out, "{}, {}", vector(src, form), vector(dst, to))?;
+            // `vcvtph2ps` widens eight halves in an XMM register to eight
+            // `float`s in a YMM one.
+            let from = if op.widens() && form == VectorForm::Vex256 {
+                VectorForm::Vex128
+            } else {
+                form
+            };
+            write!(out, "{}, {}", vector(src, from), vector(dst, to))?;
             if form.vex() && op.reads_destination() {
                 write!(out, ", {}", vector(dst, to))?;
             }
@@ -2390,6 +2401,21 @@ fn vector_instruction(
             vector(lhs, form)
         ),
         | MInst::Xgetbv => writeln!(out, "\txgetbv"),
+        | MInst::Fma { double, dst, a, b } => writeln!(
+            out,
+            "\tvfmadd213s{}\t{}, {}, {}",
+            if double { 'd' } else { 's' },
+            vector(b, VectorForm::Vex128),
+            vector(a, VectorForm::Vex128),
+            vector(dst, VectorForm::Vex128)
+        ),
+        | MInst::Rdtsc => writeln!(out, "\trdtsc"),
+        | MInst::Random { seed, width, dst } => writeln!(
+            out,
+            "\t{}\t{}",
+            if seed { "rdseed" } else { "rdrand" },
+            RegName(dst.phys(), width)
+        ),
         | _ => Err(fmt::Error),
     }
 }

@@ -233,6 +233,10 @@ pub(crate) enum ExtensionClass {
     C11,
     /// In `-Wpedantic` and `-Wc23-extensions`.
     C23,
+    /// In `-Wpedantic` and `-Wc2y-extensions`: bcc files only `alignof` of
+    /// an incomplete array type there
+    /// (`Context::report_alignof_incomplete_array`).
+    C2y,
     /// An omitted variadic argument before C23 (`ext_c_missing_varargs_arg`):
     /// in `-Wpedantic` and `-Wvariadic-macro-arguments-omitted`, which
     /// `-Wc23-extensions`, `-Wgnu-zero-variadic-macro-arguments` (and so
@@ -254,10 +258,11 @@ pub(crate) enum ExtensionClass {
 }
 
 impl ExtensionClass {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Pedantic,
         Self::C11,
         Self::C23,
+        Self::C2y,
         Self::OmittedVariadicArguments,
         Self::VariadicMacros,
         Self::VariadicMacrosByDefault,
@@ -285,6 +290,7 @@ impl ExtensionClass {
         match self {
             | Self::C11 => ExtensionGroup::C11Extensions,
             | Self::C23 | Self::C23ByDefault => ExtensionGroup::C23Extensions,
+            | Self::C2y => ExtensionGroup::C2yExtensions,
             | Self::OmittedVariadicArguments => ExtensionGroup::VariadicMacroArgumentsOmitted,
             | Self::VariadicMacros | Self::VariadicMacrosByDefault =>
                 ExtensionGroup::VariadicMacros,
@@ -354,10 +360,12 @@ pub(crate) enum ExtensionGroup {
     /// `break` and `continue` under (`pedwarn_c23` in GCC 15's
     /// `c-errors.cc`); GCC files other C2y syntax there too.
     C23C2yCompat,
+    /// Clang's `-Wc2y-extensions`.
+    C2yExtensions,
 }
 
 impl ExtensionGroup {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Pedantic,
         Self::C11Extensions,
         Self::C23Extensions,
@@ -369,6 +377,7 @@ impl ExtensionGroup {
         Self::VariadicMacros,
         Self::VariadicMacroArgumentsOmitted,
         Self::C23C2yCompat,
+        Self::C2yExtensions,
     ];
     const COUNT: usize = Self::ALL.len();
 
@@ -413,6 +422,7 @@ impl ExtensionGroup {
             | Self::VariadicMacros => "variadic-macros",
             | Self::VariadicMacroArgumentsOmitted => "variadic-macro-arguments-omitted",
             | Self::C23C2yCompat => "c23-c2y-compat",
+            | Self::C2yExtensions => "c2y-extensions",
         }
     }
 }
@@ -424,6 +434,8 @@ pub(crate) enum ExtensionOptionName {
     Pedantic,
     C11Extensions,
     C23Extensions,
+    /// Clang's `-Wc2y-extensions`, of which bcc models one diagnostic.
+    C2yExtensions,
     TypedefRedefinition,
     /// The groups that hold `-Wvariadic-macro-arguments-omitted` and
     /// nothing else bcc models: itself, `-Wgnu`,
@@ -452,6 +464,7 @@ impl ExtensionOptionName {
     pub(crate) fn parse(name: &str) -> Option<(Self, bool)> {
         Some(match name {
             | "typedef-redefinition" => (Self::TypedefRedefinition, true),
+            | "c2y-extensions" => (Self::C2yExtensions, false),
             | "variadic-macro-arguments-omitted" => (Self::VariadicMacroArgumentsOmitted, true),
             // Groups that hold diagnostics bcc reports under `-Wpedantic`
             // alone, such as the comma `, ## __VA_ARGS__` pastes.
@@ -505,10 +518,12 @@ impl ExtensionOptionName {
                 ExtensionClass::Pedantic
                     | ExtensionClass::C11
                     | ExtensionClass::C23
+                    | ExtensionClass::C2y
                     | ExtensionClass::OmittedVariadicArguments
                     | ExtensionClass::VariadicMacros
             ),
             | Self::C11Extensions => matches!(class, ExtensionClass::C11),
+            | Self::C2yExtensions => matches!(class, ExtensionClass::C2y),
             | Self::C23Extensions => matches!(
                 class,
                 ExtensionClass::C23
@@ -718,8 +733,11 @@ impl ClangGroups {
     pub(crate) const C11_INDEX: usize = 0;
     pub(crate) const C23: Self = Self(1 << 1);
     pub(crate) const C23_INDEX: usize = 1;
+    /// `-Wc2y-extensions`, which holds bcc's one C2y diagnostic in it.
+    pub(crate) const C2Y: Self = Self(1 << 7);
+    pub(crate) const C2Y_INDEX: usize = 7;
     /// How many groups there are, the bits above.
-    pub(crate) const COUNT: usize = 7;
+    pub(crate) const COUNT: usize = 8;
     pub(crate) const EVERYTHING: Self = Self(1 << 6);
     pub(crate) const GNU: Self = Self(1 << 3);
     pub(crate) const GNU_ZERO_VARIADIC: Self = Self(1 << 4);
@@ -746,6 +764,7 @@ impl ClangGroups {
             | "gnu-zero-variadic-macro-arguments" => 4,
             | "variadic-macro-arguments-omitted" => 5,
             | "everything" => 6,
+            | "c2y-extensions" => 7,
             | _ => return None,
         })
     }
@@ -754,11 +773,12 @@ impl ClangGroups {
 /// The Clang groups that hold the extension diagnostic bcc reports for
 /// `feature` (if it names one) with the words `spelling`, for the
 /// diagnostics Clang 23 files under `-Wc11-extensions` or `-Wc23-extensions`
-/// (with `-Weverything`); `None` for every other one, whose classification
-/// under a pragma stays the extension policy's. Each entry was read from
-/// Clang 23 by compiling the construct before the revision that adds it and
-/// promoting the warning with `-Werror=GROUP` for each group a pragma can
-/// name. Clang files `_BitInt` itself under `-Wbit-int-extension`, a
+/// (with `-Weverything`), and `alignof` of an incomplete array type, which it
+/// files under `-Wc2y-extensions`; `None` for every other one, whose
+/// classification under a pragma stays the extension policy's. Each entry was
+/// read from Clang 23 by compiling the construct before the revision that adds
+/// it and promoting the warning with `-Werror=GROUP` for each group a pragma
+/// can name. Clang files `_BitInt` itself under `-Wbit-int-extension`, a
 /// variadic function without a named parameter as an error of no group, and
 /// `#warning` under `-Wpedantic` alone, so they are not here.
 pub(crate) fn clang_extension_groups(
@@ -791,6 +811,9 @@ pub(crate) fn clang_extension_groups(
         | (Some(F::BinaryConstants), "binary integer constant") => c23_pedantic,
         // `ext_pp_missing_variadic_argument`, in the GNU subgroup of
         // `-Wc23-extensions` its tag names.
+        // `ext_c2y_alignof_incomplete_array`
+        // (`Context::report_alignof_incomplete_array`).
+        | (None, "alignof") => ClangGroups::C2Y.with(ClangGroups::PEDANTIC),
         | (Some(F::OmittedVariadicArguments), _) => c23_pedantic
             .with(ClangGroups::GNU)
             .with(ClangGroups::GNU_ZERO_VARIADIC)

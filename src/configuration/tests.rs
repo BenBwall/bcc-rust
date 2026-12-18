@@ -717,11 +717,13 @@ fn extensions_take_the_groups_their_compilers_file_them_under() {
         C::VariadicMacros
     );
     assert_eq!(class(Feature::StaticAssert, false), C::C11);
+    assert_eq!(class(Feature::CaseRanges, false), C::Pedantic);
     for (class, group) in [
         (C::Pedantic, "pedantic"),
         (C::C11, "c11-extensions"),
         (C::C23, "c23-extensions"),
         (C::C23ByDefault, "c23-extensions"),
+        (C::C2y, "c2y-extensions"),
         (
             C::OmittedVariadicArguments,
             "variadic-macro-arguments-omitted",

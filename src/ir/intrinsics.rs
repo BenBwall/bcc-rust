@@ -75,6 +75,20 @@ pub(crate) struct IntrinsicSignature {
 }
 
 impl Intrinsic {
+    /// The width in bits of the number a `rdrand` or `rdseed` stores, and
+    /// whether it is `rdseed`.
+    pub(crate) const fn random(self) -> Option<(u8, bool)> {
+        match self {
+            | Self::Rdrand16 => Some((16, false)),
+            | Self::Rdrand32 => Some((32, false)),
+            | Self::Rdrand64 => Some((64, false)),
+            | Self::Rdseed16 => Some((16, true)),
+            | Self::Rdseed32 => Some((32, true)),
+            | Self::Rdseed64 => Some((64, true)),
+            | _ => None,
+        }
+    }
+
     /// The runtime routine that computes a `powi`, and its base's type.
     pub(crate) const fn powi_routine(self) -> Option<(&'static str, Type)> {
         match self {
@@ -116,6 +130,7 @@ use IntrinsicOperand::{
 };
 
 const I8X16: IntrinsicOperand = V(Type::I8, 16);
+const I16X8: IntrinsicOperand = V(Type::I16, 8);
 const I32X4: IntrinsicOperand = V(Type::I32, 4);
 const I32X8: IntrinsicOperand = V(Type::I32, 8);
 const I64X2: IntrinsicOperand = V(Type::I64, 2);
@@ -125,6 +140,7 @@ const F64X2: IntrinsicOperand = V(Type::F64, 2);
 const F64X4: IntrinsicOperand = V(Type::F64, 4);
 const I32: IntrinsicOperand = S(Type::I32);
 const I64: IntrinsicOperand = S(Type::I64);
+const PTR: IntrinsicOperand = S(Type::Ptr);
 
 const fn sig(
     result: Option<IntrinsicOperand>,
@@ -197,6 +213,22 @@ intrinsics! {
         => overloaded(sig(Some(S(Type::F32)), &[S(Type::F32)], None, "llvm.sqrt")),
     SqrtF64 = "x86.sqrtsd"
         => overloaded(sig(Some(S(Type::F64)), &[S(Type::F64)], None, "llvm.sqrt")),
+    /// `x * y + z` rounded once (`vfmadd213ss`, `vfmadd213sd`), lane by lane
+    /// for Clang's `__builtin_elementwise_fma`, as C's `fma` computes it.
+    /// Intel SDM Vol. 2A, "VFMADD132SS/VFMADD213SS/VFMADD231SS"; C99
+    /// §7.12.13.1, p. 239; PDF p. 251.
+    FmaF32 = "fma.f32" => overloaded(sig(
+        Some(S(Type::F32)),
+        &[S(Type::F32), S(Type::F32), S(Type::F32)],
+        None,
+        "llvm.fma",
+    )),
+    FmaF64 = "fma.f64" => overloaded(sig(
+        Some(S(Type::F64)),
+        &[S(Type::F64), S(Type::F64), S(Type::F64)],
+        None,
+        "llvm.fma",
+    )),
     /// The correctly rounded square root of each lane (`sqrtps`,
     /// `sqrtpd`), for `__builtin_elementwise_sqrt` on a whole SSE or AVX
     /// vector: a negative lane gives the default NaN and leaves `errno`
@@ -322,6 +354,35 @@ intrinsics! {
     /// Intel SDM Vol. 2C, "XGETBV"; Clang `BuiltinsX86.td`,
     /// `__builtin_ia32_xgetbv`.
     Xgetbv = "x86.xgetbv" => sig(Some(I64), &[I32], None, "llvm.x86.xgetbv"),
+    /// Each `float` lane narrowed to half precision in the rounding mode of
+    /// the immediate's bits 1:0, or MXCSR's when its bit 2 is set; the
+    /// 16-byte form writes four halves and zeroes the upper eight bytes
+    /// (`vcvtps2ph`). Intel SDM Vol. 2C, "VCVTPS2PH".
+    Vcvtps2ph = "x86.vcvtps2ph"
+        => sig(Some(I16X8), &[F32X4], Some(Type::I32), "llvm.x86.vcvtps2ph.128"),
+    Vcvtps2ph256 = "x86.vcvtps2ph256"
+        => sig(Some(I16X8), &[F32X8], Some(Type::I32), "llvm.x86.vcvtps2ph.256"),
+    /// The low four (eight) half-precision lanes widened exactly to `float`,
+    /// a signaling NaN quieted (`vcvtph2ps`). Intel SDM Vol. 2A,
+    /// "VCVTPH2PS". LLVM has no intrinsic for it: the back end extends
+    /// `half` lanes, which LLVM selects as the instruction.
+    Vcvtph2ps = "x86.vcvtph2ps" => sig(Some(F32X4), &[I16X8], None, "fpext"),
+    Vcvtph2ps256 = "x86.vcvtph2ps256" => sig(Some(F32X8), &[I16X8], None, "fpext"),
+    /// A random number from the processor's generator (`rdrand`), of 16,
+    /// 32 or 64 bits, stored through the operand; the result is the carry
+    /// flag, 1 when the number is valid. When the generator had none ready
+    /// the instruction clears the carry flag and the destination, and so 0 is
+    /// stored. Intel SDM Vol. 2B, "RDRAND"; Clang `BuiltinsX86.td`,
+    /// `__builtin_ia32_rdrand32_step`, which stores the number and returns
+    /// the flag, as LLVM's `llvm.x86.rdrand.32` returns both.
+    Rdrand16 = "x86.rdrand16" => sig(Some(I32), &[PTR], None, "llvm.x86.rdrand.16"),
+    Rdrand32 = "x86.rdrand32" => sig(Some(I32), &[PTR], None, "llvm.x86.rdrand.32"),
+    Rdrand64 = "x86.rdrand64" => sig(Some(I32), &[PTR], None, "llvm.x86.rdrand.64"),
+    /// A seed from the processor's entropy source (`rdseed`), stored and
+    /// flagged as `rdrand`'s number is. Intel SDM Vol. 2B, "RDSEED".
+    Rdseed16 = "x86.rdseed16" => sig(Some(I32), &[PTR], None, "llvm.x86.rdseed.16"),
+    Rdseed32 = "x86.rdseed32" => sig(Some(I32), &[PTR], None, "llvm.x86.rdseed.32"),
+    Rdseed64 = "x86.rdseed64" => sig(Some(I32), &[PTR], None, "llvm.x86.rdseed.64"),
     /// SSE4.2 string comparisons of implicit length, which end at the first
     /// zero element (`pcmpistri`, `pcmpistrm`): the immediate selects the
     /// element type, the aggregation and the polarity, and each builtin

@@ -61,6 +61,7 @@ const P_INT: T = T::Pointer(S::Int, false);
 const P_LLONG: T = T::Pointer(S::LongLong, false);
 const P_UINT: T = T::Pointer(S::UnsignedInt, false);
 const P_ULLONG: T = T::Pointer(S::UnsignedLongLong, false);
+const P_USHORT: T = T::Pointer(S::UnsignedShort, false);
 const P_V2_DOUBLE: T = T::VectorPointer(S::Double, 2, false);
 const P_V2_LLONG: T = T::VectorPointer(S::LongLong, 2, false);
 const P_V4_DOUBLE: T = T::VectorPointer(S::Double, 4, false);
@@ -401,6 +402,12 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
     x86(Id::X86Rcpps, "__builtin_ia32_rcpps", V4_FLOAT, &[V4_FLOAT], &[P]),
     x86(Id::X86Rcpps256, "__builtin_ia32_rcpps256", V8_FLOAT, &[V8_FLOAT], &[P]),
     x86(Id::X86Rcpss, "__builtin_ia32_rcpss", V4_FLOAT, &[V4_FLOAT], &[P]),
+    x86(Id::X86Rdrand16Step, "__builtin_ia32_rdrand16_step", UINT, &[P_USHORT], &[P]),
+    x86(Id::X86Rdrand32Step, "__builtin_ia32_rdrand32_step", UINT, &[P_UINT], &[P]),
+    x86(Id::X86Rdrand64Step, "__builtin_ia32_rdrand64_step", UINT, &[P_ULLONG], &[P]),
+    clang_x86(Id::X86Rdseed16Step, "__builtin_ia32_rdseed16_step", UINT, &[P_USHORT], &[P]),
+    clang_x86(Id::X86Rdseed32Step, "__builtin_ia32_rdseed32_step", UINT, &[P_UINT], &[P]),
+    clang_x86(Id::X86Rdseed64Step, "__builtin_ia32_rdseed64_step", UINT, &[P_ULLONG], &[P]),
     x86(Id::X86Roundpd, "__builtin_ia32_roundpd", V2_DOUBLE, &[V2_DOUBLE, INT], &[P, imm(0, 15, 0)]),
     x86(Id::X86Roundpd256, "__builtin_ia32_roundpd256", V4_DOUBLE, &[V4_DOUBLE, INT], &[P, imm(0, 15, 0)]),
     x86(Id::X86Roundps, "__builtin_ia32_roundps", V4_FLOAT, &[V4_FLOAT, INT], &[P, imm(0, 15, 0)]),
@@ -455,6 +462,8 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
     x86(Id::X86Vinsertf128Pd256, "__builtin_ia32_vinsertf128_pd256", V4_DOUBLE, &[V4_DOUBLE, V2_DOUBLE, INT], &[P, P, imm(0, 1, 0)]),
     x86(Id::X86Vinsertf128Ps256, "__builtin_ia32_vinsertf128_ps256", V8_FLOAT, &[V8_FLOAT, V4_FLOAT, INT], &[P, P, imm(0, 1, 0)]),
     x86(Id::X86Vinsertf128Si256, "__builtin_ia32_vinsertf128_si256", V8_INT, &[V8_INT, V4_INT, INT], &[P, P, imm(0, 1, 0)]),
+    x86(Id::X86Vcvtps2ph, "__builtin_ia32_vcvtps2ph", V8_SHORT, &[V4_FLOAT, INT], &[P, imm(0, 255, 0)]),
+    x86(Id::X86Vcvtps2ph256, "__builtin_ia32_vcvtps2ph256", V8_SHORT, &[V8_FLOAT, INT], &[P, imm(0, 255, 0)]),
     x86(Id::X86Vperm2f128Pd256, "__builtin_ia32_vperm2f128_pd256", V4_DOUBLE, &[V4_DOUBLE, V4_DOUBLE, INT], &[P, P, imm(0, 255, 0)]),
     x86(Id::X86Vperm2f128Ps256, "__builtin_ia32_vperm2f128_ps256", V8_FLOAT, &[V8_FLOAT, V8_FLOAT, INT], &[P, P, imm(0, 255, 0)]),
     x86(Id::X86Vperm2f128Si256, "__builtin_ia32_vperm2f128_si256", V8_INT, &[V8_INT, V8_INT, INT], &[P, P, imm(0, 255, 0)]),
@@ -491,6 +500,18 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
     header_x86(Id::X86BccSqrtps, "__bcc_builtin_ia32_sqrtps", V4_FLOAT, &[V4_FLOAT], &[P]),
     header_x86(Id::X86BccSqrtsd, "__bcc_builtin_ia32_sqrtsd", V2_DOUBLE, &[V2_DOUBLE], &[P]),
     header_x86(Id::X86BccSqrtss, "__bcc_builtin_ia32_sqrtss", V4_FLOAT, &[V4_FLOAT], &[P]),
+    // GCC's RDSEED steps, which Clang spells `__builtin_ia32_rdseed16_step`
+    // and its kin (Clang-only above), with GCC 14's signatures.
+    gcc_x86(Id::X86RdseedHiStep, "__builtin_ia32_rdseed_hi_step", INT, &[P_USHORT], &[P]),
+    gcc_x86(Id::X86RdseedSiStep, "__builtin_ia32_rdseed_si_step", INT, &[P_UINT], &[P]),
+    gcc_x86(Id::X86RdseedDiStep, "__builtin_ia32_rdseed_di_step", INT, &[P_ULLONG], &[P]),
+    // The spellings bcc's own headers call for SHA1RNDS4's immediate check
+    // and F16C's widening, which no compiler advertises: `<shaintrin.h>`
+    // computes the rounds in C, and Clang widens through
+    // `__builtin_convertvector` of half-precision lanes.
+    header_x86(Id::X86BccSha1rnds4, "__bcc_builtin_ia32_sha1rnds4", V4_INT, &[V4_INT, V4_INT, CHAR], &[P, P, imm(0, 3, 0)]),
+    header_x86(Id::X86BccVcvtph2ps, "__bcc_builtin_ia32_vcvtph2ps", V4_FLOAT, &[V8_SHORT], &[P]),
+    header_x86(Id::X86BccVcvtph2ps256, "__bcc_builtin_ia32_vcvtph2ps256", V8_FLOAT, &[V8_SHORT], &[P]),
     // GCC's SSE and SSE2 bitwise operations, which Clang 23 lacks and bcc's
     // headers do not call (`GCC_ONLY_UNCALLED` in the generator).
     gcc_x86(Id::X86Andnpd, "__builtin_ia32_andnpd", V2_DOUBLE, &[V2_DOUBLE, V2_DOUBLE], &[P, P]),
@@ -562,6 +583,21 @@ const fn gcc_x86(
 ) -> BuiltinDescriptor {
     let mut descriptor = x86(id, spelling, result, parameters, arguments);
     descriptor.availability.feature = Some(Feature::GccOnlyBuiltins);
+    descriptor
+}
+
+/// One of Clang's own x86 builtins, which GCC 14 spells otherwise: only the
+/// Clang identities have it, as GCC 14's `__has_builtin` and Clang 23's
+/// answer.
+const fn clang_x86(
+    id: Id,
+    spelling: &'static str,
+    result: T,
+    parameters: &'static [T],
+    arguments: &'static [A],
+) -> BuiltinDescriptor {
+    let mut descriptor = x86(id, spelling, result, parameters, arguments);
+    descriptor.availability.clang_only = true;
     descriptor
 }
 

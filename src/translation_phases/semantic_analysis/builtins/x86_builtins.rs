@@ -144,7 +144,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         use VectorOverload as O;
         let arity = operation.arity();
         let integer = matches!(operation, O::AddSat | O::SubSat);
-        let floating = operation == O::Sqrt;
+        let floating = matches!(operation, O::Sqrt | O::Fma);
         let load = operation == O::NontemporalLoad;
         let store = operation == O::NontemporalStore;
         let absolute = operation == O::Abs;
