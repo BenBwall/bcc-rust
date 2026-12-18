@@ -46,6 +46,24 @@ branch, each with a check that fails on `main`:
   --check` reported its committed fixture stale on `main`, because its runs
   met the new error limit, which the test replaying them lifts.
 
+The branch's review then found two defects in the first versions of F1
+and F2, a gap in F3 and a wrong cause in this record, all fixed in the
+review round (each section below says how): F1 recognized embedded
+headers by a path prefix; F2's cutoff was the closing brace, where Clang
+has read one token more; F3 missed a request on a declaration before the
+definition; and the `sqrt(1.0q)` failure this record had put down to
+glibc's header was the test giving Clang and bcc different header
+searches, which also showed that bcc's GCC identity read its own
+`<tgmath.h>` where GCC reads the C library's (now fixed). With the
+review round's binary (`9bfd9322d`), the four top-level torture runs and
+the three `gcc.dg` countings give `main`'s class in every arm and every
+failing arm `main`'s message (the `gcc.dg` tests that include
+`<tgmath.h>` under the GCC identity now read glibc's and pass as before);
+outputs of the byte-identity corpus are identical to the reviewed head's
+(4,477 of 4,477); the review's 48 instrumentation probes give the reviewed
+head's results; and over 2,000 records per target the layout comparison
+shows no record newly different from Clang (below, F3).
+
 Unless a line says otherwise, everything was measured on the dev-profile
 (`cargo build`) binary of `main` at `ea6fac64d` (#541's merge). #543
 (native back-end scaling, script tests in CI, C2y diagnostic groups,
@@ -266,9 +284,19 @@ rule); bcc's headers declare them `static`, as Clang's do, so under the GCC
 identity they were instrumented, and each got an out-of-line copy for its
 address. GCC does instrument a `static` `always_inline` function, also in a
 system header (`sa`/`si`/`saa` in `x/sh.c`: 2 calls each with GCC), so the
-rule is not "system header" but "bcc's resource header": under GCC's rules
-an `always_inline` function defined in `<built-in>/...` now gets no calls
-(`lowering/instrumentation.rs`, `gcc_header_intrinsic`). Introduced by #538
+rule is not "system header" but "bcc's embedded header": under GCC's rules
+an `always_inline` function defined in one of bcc's embedded headers gets
+no calls (`lowering/instrumentation.rs`, `gcc_header_intrinsic`). The
+headers that define such functions are the intrinsic headers (GCC's are
+`extern inline`) and `<tgmath.h>`, whose overloaded wrappers GCC's
+`<tgmath.h>` (the C library's) does not have, so GCC calls no hook there
+either. The review found that the first version recognized those headers
+by their path prefix (`<built-in>/`), so a user file at the relative path
+`<built-in>/local.c` lost its own `always_inline` function's calls; the
+source manager now marks each file header search takes from the embedded
+set (`Context::is_builtin_header`), whatever a user file's path spells
+(test `user_files_named_like_embedded_headers_keep_their_calls`, which
+fails on the reviewed head). Introduced by #538
 (the option), widened by #540 (29 headers now). Test:
 `intrinsic_header_functions_follow_each_identity`, which counts the
 `func_addr` of `_mm_add_ps` in the IR under each identity; it fails on
@@ -302,6 +330,37 @@ three missing returns), whose three `-Wreturn-type` errors `main` does not
 print; the 346 tests of the diagnostic, pragma, error-limit and personality
 suites pass with it.
 
+The review found where the first version's cutoff was wrong: `int f(void)
+{}` followed by `#error late` gave the missing-return warning, which Clang
+does not give, while with `int x;` between them Clang gives it too. Clang
+has one token of lookahead: `ConsumeBrace` lexes the token after the
+closing brace, running every directive before it, before
+`ActOnFinishFunctionBody` asks its question, so an error read on the way to
+that token (an `#error`, a missing include, the end of the input inside
+`#if`, an unterminated comment) stops the function's flow warnings, and a
+function that ends the input has read everything. Under Clang's rules
+`prior_error_read` now compares the first error by default with the
+position of the parser token after the brace (`following_token_vector`),
+or takes every error when there is none; GCC's cutoff stays the brace.
+Goldens `sema-return-type-lookahead-*-clang` (six shapes; four fail on the
+reviewed head). Over the review's 128-case flow matrix (eight effects,
+early and late, times eight subjects) the sets of flow-sensitive warnings
+equal Clang's in 111 cases (107 on the reviewed head, 83 on `main`); the
+four that changed are the late `#error` cases, now as in Clang, and the
+other 17 are `main`'s gaps in unreachable-code and uninitialized-variable
+warnings; the GCC identity's 128 are unchanged. bcc's `#bogus` (an unknown
+directive) is a warning where Clang and GCC make it an error, so after
+`#bogus` bcc still gives the warning Clang does not: recorded, not changed
+here.
+
+For #542 (diagnostics merged in reading order across phases): the rule is
+"an error by default whose reading position is at or before the reading
+position of the first parser token after the function's closing brace"
+(`Context::reading_position` of `Context::following_token_vector`), the
+same `ReadingPosition` comparison `first_default_error` and
+`prior_error_read` already make, so a reading order #542 defines across
+phases can replace the comparison without changing the rule.
+
 ### F3: Microsoft layout of a record that asks for less than it needs
 
 ```c
@@ -333,7 +392,30 @@ throughout) on Linux. Over the Part 4 comparison's 4,000 random records
 per target, the fixed binary against `main`: on `x86_64-pc-windows-msvc`
 10 more records match Clang and none fewer (412 → 402 different), and with
 member attributes and zero-width fields left out 12 → 0 of 2,000 in sizes
-and offsets and 0 in bit positions; on MinGW nothing moves (221).
+and offsets and 0 in bit positions; on MinGW nothing moves (221). (The
+unit test checks GNU `aligned`, which the default configuration takes on
+every target; `__declspec(align)` needs `-fms-extensions` in bcc, which
+Clang's driver turns on for MSVC targets by itself, as
+`language-standards.md` records, and lays out the same.)
+
+The review found that a request on a declaration before the definition
+was lost: `struct __declspec(align(4)) F; struct F { long long x; };`
+inside `#pragma pack(1)` was 9 bytes, aligned to 1, where Clang lays it
+out in 16. Clang merges an alignment request from every declaration of a
+record before its definition into the type (the largest wins; one after
+the definition changes nothing), with either spelling and on every
+target, so `struct __attribute__((aligned(16))) B;` before `struct B {
+long long x; }` makes `B` 16-aligned on Linux too; GCC 13.3 ignores
+attributes on such a declaration. Under Clang's rules bcc now records the
+request on the declaration (`note_forward_alignment`) and the definition
+keeps the larger (test
+`clang_keeps_alignment_requested_before_the_definition`, Clang on MSVC and
+Linux, GCC on Linux). Over the comparison's generator with such
+declarations added to 30% of records (2,000 records per target): records
+that differ from Clang fall from 610 to 112 on MSVC (with
+`-fms-extensions`), 658 to 101 on MinGW and 604 to 0 on Linux, none
+newly different, and without forward declarations nothing moves on any of
+the three targets.
 
 ### F4: the pragma matrix's main runs met the error limit
 
@@ -394,13 +476,16 @@ check, and none of the sweep's findings is in the code it changed.
 
 ## Not fixed, recorded
 
-- **Clang's `-Wgnu-*` subgroups** (`-Wgnu-statement-expression` and the
-  like) are not modelled: bcc warns that the command-line option is unknown,
-  as for any group it lacks, but a `#pragma clang diagnostic` naming one is
-  dropped silently, so `#pragma clang diagnostic error "-Wpedantic"` followed
-  by `ignored "-Wgnu-statement-expression"` still gives an error per
-  statement expression where Clang gives none. The same on the 2026-12-17
-  binary; modelling Clang's GNU groups is a feature, not a fix.
+- **Clang's `-Wgnu-statement-expression`** (and the other `-Wgnu-*`
+  subgroups bcc does not model) is unknown on the command line, and a
+  `#pragma clang diagnostic` naming it is dropped silently, so `#pragma
+  clang diagnostic error "-Wpedantic"` followed by `ignored
+  "-Wgnu-statement-expression"` still gives an error per statement
+  expression where Clang gives none. The subgroup bcc does model,
+  `-Wgnu-zero-variadic-macro-arguments` (and `-Wgnu` through it), reaches
+  the omitted variadic arguments (`ExtensionOptionName::parse`); the
+  review confirmed a pragma naming it maps them. The same on the 2026-12-17
+  binary; modelling the rest of Clang's GNU groups is a feature, not a fix.
 - **`-Wfatal-errors` with pragma-mapped errors** matches Clang (a
   pragma-mapped error is not fatal); with F2 fixed, the warnings Clang prints
   between them now appear too.
@@ -410,14 +495,36 @@ check, and none of the sweep's findings is in the code it changed.
   amplification the malformed-input record lists.
 - **`fetch_libc_sysroots.py`'s musl pin** points at a package Alpine
   replaced (`musl-dev-1.2.5-r3` → `-r4`); re-pinning needs a reviewed hash.
-- **`glibc_float128_math_and_stdlib_paths_match_clang`** runs only when
-  `target/sysroots/glibc-x86_64-linux` exists, which CI never fetches; with
-  the sysroot this sweep fetched for the header survey it fails on `main`
-  (`ea6fac64d`), on the 2026-12-17 binary and on the merged branch alike:
-  `sqrt(1.0q)` through glibc 2.41's `<tgmath.h>` is "call to overloaded
-  function is ambiguous: `__tg_promote`" (9 errors in
-  `tests/fixtures/targets/glibc-tgmath.c`). Older than these pull requests;
-  not investigated further here.
+- **`<tgmath.h>` under each identity (review round, fixed).**
+  `glibc_float128_math_and_stdlib_paths_match_clang` runs only when
+  `target/sysroots/glibc-x86_64-linux` exists, which CI never fetches. It
+  failed when the sweep fetched the sysroot, and the first version of this
+  record blamed glibc 2.41's header. The review traced it to the test: it
+  put the sysroot ahead of Clang's resource directory (`-isystem`) but
+  behind bcc's (`--idirafter`), so Clang read glibc's `<tgmath.h>` and bcc
+  its own; with the same search both read the same header and agree (both
+  accept glibc's, both reject `sqrt(1.0q)` through their resource
+  headers). The test now gives both compilers the same search and says
+  when it skips. Comparing every bundled header a C library also provides
+  (`float.h`, `iso646.h`, `limits.h`, `stdalign.h`, `stdarg.h`,
+  `stdatomic.h`, `stdbit.h`, `stdbool.h`, `stdckdint.h`, `stddef.h`,
+  `stdint.h`, `stdnoreturn.h`, `tgmath.h`; hosted and `-ffreestanding`)
+  against Clang 23 and GCC 13.3 by the files each reads: under the Clang
+  identity bcc reads the header Clang reads in every case (Clang's own
+  wrap `#include_next` for `limits.h` and `stdint.h` when hosted, as bcc's
+  do). Under the GCC identity one differed: GCC ships no `<tgmath.h>` and
+  reads the C library's (glibc's selects with `__builtin_tgmath`), while
+  bcc gave its own, Clang's overloaded one. Under the GCC identity bcc's
+  `<tgmath.h>` now reads the next one in the search with `#include_next`
+  when there is one, so a GCC-identity program gets the C library's header
+  as with GCC, and bcc's own (which follows GCC's results, `conj`'s `-0`
+  and the `_FloatN` types) serves only where no C library has one
+  (`-nostdlibinc`, a bare sysroot); test
+  `tgmath_header_follows_each_identity`. The other GCC-identity
+  differences are in files GCC reads around the same selection
+  (`limits.h` through `syslimits.h`, `stdint.h` through `stdint-gcc.h`
+  when freestanding), not in which header a program gets; `stdbit.h` and
+  `stdckdint.h` are GCC 14's, which bcc's GCC identity follows.
 - **Diagnostic order** (a parser-phase extension diagnostic before an
   earlier semantic warning) differs from Clang's in F2's golden; the
   diagnostic-ordering branch owns it.
