@@ -79,7 +79,11 @@ pub(crate) use language::{
     PreprocessingOption,
     RelaxedFloatingPoint,
 };
-pub(crate) use optimize::refuses_optimize_option;
+pub(crate) use optimize::{
+    OptimizeLevel,
+    optimize_list_level,
+    refused_optimize_option,
+};
 pub(crate) use warning_names::{
     CL_CODED_WARNINGS,
     ClWarningState,

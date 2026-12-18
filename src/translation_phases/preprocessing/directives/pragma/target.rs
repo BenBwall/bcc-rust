@@ -26,7 +26,11 @@ use super::super::super::{
     },
 };
 use crate::{
-    configuration::refuses_optimize_option,
+    configuration::{
+        OptimizeLevel,
+        optimize_list_level,
+        refused_optimize_option,
+    },
     diagnostics::format_in,
     target::target_attribute_faults,
     translation_phases::{
@@ -115,6 +119,19 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
             return;
         }
         self.retain_target_pragma(operation, name.source_vectors);
+        // The options GCC saves and restores hold its optimization level.
+        match operation {
+            | TargetOperation::PushOptions => {
+                let level = self.state.optimize_level;
+                self.state.optimize_levels.push(level);
+            },
+            | TargetOperation::PopOptions => {
+                let level = self.state.optimize_levels.pop().flatten();
+                self.set_optimize_level(level);
+            },
+            | TargetOperation::ResetOptions => self.set_optimize_level(None),
+            | _ => {},
+        }
         let after = self.state.target_regions.gcc().map(|text| text.text);
         if before != after {
             self.redefine_feature_macros(before, after, name.source_vectors);
@@ -123,12 +140,13 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
 
     /// Reads `#pragma GCC optimize`, whose `optimize` was just read, up to
     /// and including its new-line, under GCC's identity. GCC compiles the
-    /// functions after it with its options and redefines `__OPTIMIZE__`,
-    /// `__OPTIMIZE_SIZE__` and `__NO_INLINE__` for its level; bcc has no
-    /// per-function options, so an option that changes what the program
-    /// means (`configuration::optimize`), or a level the command line does
-    /// not have, is refused by name. The others change only how fast the
-    /// code is, and nothing here.
+    /// functions after it with its options; bcc has no per-function
+    /// options, so an option that would change what the program means
+    /// (`configuration/optimize.rs`) is refused by name, and the others,
+    /// levels included, change only how fast its code is. A level is the
+    /// list's last, and GCC 14 then defines `__OPTIMIZE__` and
+    /// `__OPTIMIZE_SIZE__` as it says, until `pop_options` or
+    /// `reset_options`, as bcc does (GCC's `-E` alone leaves them).
     /// GNU extension: GCC manual, "Function Specific Option Pragmas".
     pub(in crate::translation_phases::preprocessing::directives) fn pragma_gcc_optimize(&mut self) {
         let mut strings = ArenaVec::new_in(self.scratch);
@@ -141,21 +159,53 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
             }
         }
         let configuration = self.context.configuration;
+        let mut level = None;
         for (text, source) in strings {
-            for option in text.split(',') {
-                if refuses_optimize_option(option, true, configuration) {
-                    let message = format_in!(
-                        self.context.tu_arena(),
-                        "bcc does not implement '#pragma GCC optimize' with '{}': it changes what \
-                         the functions after it mean, or the optimization macros",
-                        option.trim()
-                    );
-                    self.context.preprocessor_error(PreprocessorError {
-                        error_type:     PreprocessorErrorType::LanguageConstraint(message),
-                        source_vectors: source,
-                    });
-                    return;
-                }
+            if let Some(option) = refused_optimize_option(text, configuration) {
+                let message = format_in!(
+                    self.context.tu_arena(),
+                    "bcc does not implement '#pragma GCC optimize' with '{}': it changes what the \
+                     functions after it mean",
+                    option.trim()
+                );
+                self.context.preprocessor_error(PreprocessorError {
+                    error_type:     PreprocessorErrorType::LanguageConstraint(message),
+                    source_vectors: source,
+                });
+                return;
+            }
+            level = optimize_list_level(text).or(level);
+        }
+        if level.is_some() {
+            self.set_optimize_level(level);
+        }
+    }
+
+    /// Makes `level` (`None` for the command line's) the optimization level
+    /// in force, defining `__OPTIMIZE__` and `__OPTIMIZE_SIZE__` as it says,
+    /// as GCC 14's `c_cpp_builtins_optimize_pragma` does.
+    fn set_optimize_level(&mut self, level: Option<OptimizeLevel>) {
+        let (optimize, size) = self.context.configuration.optimization();
+        let command_line = OptimizeLevel { optimize, size };
+        let before = self.state.optimize_level.unwrap_or(command_line);
+        let after = level.unwrap_or(command_line);
+        self.state.optimize_level = level;
+        for (name, was, is) in [
+            ("__OPTIMIZE__", before.optimize, after.optimize),
+            ("__OPTIMIZE_SIZE__", before.size, after.size),
+        ] {
+            if was == is {
+                continue;
+            }
+            let id = self.context.string_cache.intern(name);
+            if is {
+                let value = self.feature_macro_value();
+                _ = self
+                    .state
+                    .macro_definitions
+                    .insert(id, MacroDefinition::ObjectLike { tokenizer: value });
+            } else {
+                _ = self.state.macro_definitions.remove(&id);
             }
         }
     }

@@ -9,7 +9,7 @@ use super::{
     written::WrittenAttribute,
 };
 use crate::{
-    configuration::refuses_optimize_option,
+    configuration::refused_optimize_option,
     translation_phases::{
         preprocessing::{
             StringTokenType,
@@ -43,11 +43,7 @@ impl Analyzer<'_, '_, '_> {
             let Some(text) = text else {
                 continue;
             };
-            let configuration = self.context.configuration;
-            if text
-                .split(',')
-                .any(|option| refuses_optimize_option(option, false, configuration))
-            {
+            if refused_optimize_option(text, self.context.configuration).is_some() {
                 self.refuse(UnsupportedAttribute::OptimizeMeaning, attribute.source);
                 return;
             }
