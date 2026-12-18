@@ -988,6 +988,42 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
         );
     }
 
+    /// GCC 14 converts a floating constant where an immediate is expected to
+    /// its `int` parameter, truncating, and checks the result as it checks
+    /// an integer (`_mm_cvtps_ph(x, 2.7)` rounds toward zero, 2; -1.0 is
+    /// no 8-bit immediate); Clang 23 wants an integer constant.
+    #[test]
+    fn floating_immediates_follow_each_identity() {
+        let source = temporary("floating-immediates.c");
+        std::fs::write(
+            &source,
+            "typedef float v4sf __attribute__((vector_size(16)));\ntypedef short v8hi \
+             __attribute__((vector_size(16)));\n__attribute__((target(\"f16c\"))) v8hi a(v4sf \
+             x) { return __builtin_ia32_vcvtps2ph(x, 2.7); }\n#ifdef NEGATIVE\n\
+             __attribute__((target(\"f16c\"))) v8hi b(v4sf x) { return \
+             __builtin_ia32_vcvtps2ph(x, -1.0f); }\n#endif\n",
+        )
+        .unwrap();
+        let path = source.to_str().unwrap();
+        let common = ["--target=x86_64-unknown-linux-gnu", "-S", "-o", "-", path];
+        let gcc = bcc(&[&["--compiler-identity=gcc"][..], &common].concat());
+        assert!(gcc.status.success(), "{}", text(&gcc.stderr));
+        assert!(
+            text(&gcc.stdout).contains("vcvtps2ph\t$2,"),
+            "{}",
+            text(&gcc.stdout)
+        );
+        let negative = bcc(&[&["--compiler-identity=gcc", "-DNEGATIVE"][..], &common].concat());
+        assert!(
+            text(&negative.stderr).contains("error: the last argument must be an 8-bit immediate"),
+            "{}",
+            text(&negative.stderr)
+        );
+        let clang = bcc(&[&["--compiler-identity=clang"][..], &common].concat());
+        assert!(!clang.status.success(), "{}", text(&clang.stderr));
+        std::fs::remove_file(source).unwrap();
+    }
+
     /// `__builtin_cpu_supports`, `<cpuid.h>` and `_xgetbv` agree on every
     /// arm, and a program that checks for RDRAND before it draws takes its
     /// fallback where the processor lacks it, as the pinned Clang's build

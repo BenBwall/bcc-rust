@@ -82,14 +82,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 if self.types.unanalyzed(info.ty) {
                     continue;
                 }
-                let value = info.integer.filter(|_| info.ice).and_then(|value| {
-                    let (bits, signed) = if gcc.is_some() {
-                        (32, true)
-                    } else {
-                        self.integer_type(*parameters.get(index)?)?
-                    };
-                    self.wide.convert(value, bits, signed).to_i128()
-                });
+                let value = info
+                    .integer
+                    .filter(|_| info.ice)
+                    .and_then(|value| {
+                        let (bits, signed) = if gcc.is_some() {
+                            (32, true)
+                        } else {
+                            self.integer_type(*parameters.get(index)?)?
+                        };
+                        self.wide.convert(value, bits, signed).to_i128()
+                    })
+                    .or_else(|| gcc.and_then(|_| self.gcc_floating_immediate(info)));
                 if !value.is_some_and(|v| {
                     v >= i128::from(low)
                         && v <= i128::from(high)
@@ -128,6 +132,27 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
             }
         }
+    }
+
+    /// The `int` GCC's parameter receives from a floating constant
+    /// argument, which GCC takes as an immediate where Clang wants an
+    /// integer constant: truncated toward zero, and a value outside `int`
+    /// saturated, as GCC folds the conversion (with `-Woverflow`). `None`
+    /// for anything else, a NaN included.
+    /// C99: §6.3.1.4 paragraph 1, p. 43; PDF p. 55; §6.5.2.2 paragraph 7,
+    /// p. 72; PDF p. 84.
+    fn gcc_floating_immediate(&self, info: ExpressionInfo<'tu>) -> Option<i128> {
+        let value = info.floating()?;
+        if let Some(integer) = super::super::emission::floating_integer(&self.wide, value, 32, true)
+        {
+            return integer.to_i128();
+        }
+        let (negative, exponent, _) = value.real.x87_parts()?;
+        (exponent != 0x7FFF).then_some(if negative {
+            i128::from(i32::MIN)
+        } else {
+            i128::from(i32::MAX)
+        })
     }
 
     /// Clang overloads these builtins by their operands; they cannot be given
