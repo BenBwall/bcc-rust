@@ -1708,9 +1708,13 @@ typedef has it too; bcc keeps the attribute only on what declares it.
   the analyzed function as `reachability.rs` does for the warnings above. A
   `void` function is not examined, hosted `main` is exempt under Clang's
   rules, and the analysis is skipped when the warning options disable its
-  reports. `-Wimplicit-fallthrough` reports a `case` that control falls
-  into: under Clang's rules from the same walk, and under GCC's from the
-  statement sequence GCC lowers the body to (see
+  reports. Under Clang's rules it stops, as Clang's analysis-based warnings
+  do, once an error that is no promoted warning has been read
+  (`hasUncompilableErrorOccurred`): a warning `-Werror`, `-Werror=`,
+  `-pedantic-errors` or a pragma made an error, an extension diagnostic
+  included, does not stop it. `-Wimplicit-fallthrough` reports a `case`
+  that control falls into: under Clang's rules from the same walk, and
+  under GCC's from the statement sequence GCC lowers the body to (see
   [Implicit fallthrough](#implicit-fallthrough)).
 - Lowering builds the executable control-flow graph from the retained
   statement and control facts: labels and branch targets, switch dispatch,
