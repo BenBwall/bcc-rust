@@ -16,6 +16,7 @@
 )]
 mod tests {
     use std::{
+        fmt::Write as _,
         fs,
         path::PathBuf,
         process::{
@@ -353,14 +354,14 @@ unsigned call_defined(unsigned a, unsigned b) { return defined(a, b); }
             let (enable, disable) = label.split_once(",no-").unwrap();
             source.push_str("#pragma GCC push_options\n");
             if !enable.is_empty() {
-                source.push_str(&format!("#pragma GCC target(\"{enable}\")\n"));
+                writeln!(source, "#pragma GCC target(\"{enable}\")").unwrap();
             }
             if !disable.is_empty() {
-                source.push_str(&format!("#pragma GCC target(\"no-{disable}\")\n"));
+                writeln!(source, "#pragma GCC target(\"no-{disable}\")").unwrap();
             }
-            source.push_str(&format!("REGION \"{label}\"\n"));
+            writeln!(source, "REGION \"{label}\"").unwrap();
             for name in MACROS {
-                source.push_str(&format!("#ifdef {name}\n\"{name}\"\n#endif\n"));
+                writeln!(source, "#ifdef {name}\n\"{name}\"\n#endif").unwrap();
             }
             source.push_str("#pragma GCC pop_options\n");
         }
@@ -377,14 +378,12 @@ unsigned call_defined(unsigned a, unsigned b) { return defined(a, b); }
                 row.push(line.trim_matches('"').to_owned());
             }
         }
-        let actual: String = rows
-            .into_iter()
-            .map(|mut row| {
-                let label = row.remove(0);
-                row.sort();
-                format!("{label}: {}\n", row.join(" "))
-            })
-            .collect();
+        let mut actual = String::new();
+        for mut row in rows {
+            let label = row.remove(0);
+            row.sort();
+            writeln!(actual, "{label}: {}", row.join(" ")).unwrap();
+        }
         let differences: Vec<_> = expected
             .lines()
             .zip(actual.lines())
