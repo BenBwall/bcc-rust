@@ -758,10 +758,6 @@ impl ClangGroups {
     /// `-Wc2y-extensions`.
     pub(crate) const C2Y: Self = Self(1 << 7);
     pub(crate) const C2Y_INDEX: usize = 7;
-    /// `-Wpre-c2y-compat`, which holds no extension: C2y syntax in C2y
-    /// (`Context::report_pre_c2y_compat`).
-    pub(crate) const PRE_C2Y_COMPAT: Self = Self(1 << 8);
-    pub(crate) const PRE_C2Y_COMPAT_INDEX: usize = 8;
     /// How many groups there are, the bits above.
     pub(crate) const COUNT: usize = 9;
     pub(crate) const EVERYTHING: Self = Self(1 << 6);
@@ -769,6 +765,10 @@ impl ClangGroups {
     pub(crate) const GNU: Self = Self(1 << 3);
     pub(crate) const GNU_ZERO_VARIADIC: Self = Self(1 << 4);
     pub(crate) const PEDANTIC: Self = Self(1 << 2);
+    /// `-Wpre-c2y-compat`, which holds no extension: C2y syntax in C2y
+    /// (`Context::report_pre_c2y_compat`).
+    pub(crate) const PRE_C2Y_COMPAT: Self = Self(1 << 8);
+    pub(crate) const PRE_C2Y_COMPAT_INDEX: usize = 8;
     pub(crate) const VARIADIC_OMITTED: Self = Self(1 << 5);
 
     const fn with(self, other: Self) -> Self {
@@ -844,7 +844,9 @@ pub(crate) fn clang_extension_groups(
         | (Some(F::EnumUnderlyingType), "fixed enum underlying type")
         | (Some(F::BinaryConstants), "binary integer constant") => c23_pedantic,
         // Clang 23's C2y extensions (`ext_c2y_*`, `ext_c2y_imaginary_constant`,
-        // `ext_counter`), under `-Wpedantic` and `-Wc2y-extensions`.
+        // `ext_counter`; `ext_c2y_alignof_incomplete_array` for
+        // `Context::report_alignof_incomplete_array`), under `-Wpedantic` and
+        // `-Wc2y-extensions`.
         | (
             Some(
                 F::Countof
@@ -856,14 +858,11 @@ pub(crate) fn clang_extension_groups(
             ),
             _,
         )
-        | (None, "_Countof")
+        | (None, "_Countof" | "alignof")
         | (Some(F::ImaginaryConstants), "imaginary constant") =>
             ClangGroups::C2Y.with(ClangGroups::PEDANTIC),
         // `ext_pp_missing_variadic_argument`, in the GNU subgroup of
         // `-Wc23-extensions` its tag names.
-        // `ext_c2y_alignof_incomplete_array`
-        // (`Context::report_alignof_incomplete_array`).
-        | (None, "alignof") => ClangGroups::C2Y.with(ClangGroups::PEDANTIC),
         | (Some(F::OmittedVariadicArguments), _) => c23_pedantic
             .with(ClangGroups::GNU)
             .with(ClangGroups::GNU_ZERO_VARIADIC)
