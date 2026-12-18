@@ -1383,3 +1383,94 @@ fn unterminated_initializer_lists_stop_at_caller_boundaries_and_eof() {
         )));
     });
 }
+
+/// The scan for the `)` that ends a parenthesized type name skips the long
+/// plain groups an earlier scan recorded (`TokenCursor::type_name_close`).
+/// Against the scan as it was before it recorded anything, from every
+/// position of random runs of brackets, braces, semicolons and names, with
+/// the scans made from the first position to the last, which records the
+/// outer groups before the inner ones are scanned, and from the last to the
+/// first.
+#[test]
+fn type_name_scans_skip_recorded_groups_exactly() {
+    use crate::translation_phases::preprocessing::{
+        OperatorTokenType as Op,
+        Token,
+        TokenType,
+    };
+
+    /// The scan of `type_name_is_compound_literal` before groups were
+    /// recorded, from `start`.
+    fn reference(tokens: &[Token], start: usize) -> Option<usize> {
+        let (mut groups, mut braces) = (0usize, 0usize);
+        for (index, token) in tokens.iter().enumerate().skip(start) {
+            let TokenType::Operator(operator) = token.kind else {
+                continue;
+            };
+            match operator {
+                | Op::OpeningParenthesis | Op::OpeningSquareBracket => groups += 1,
+                | Op::ClosingParenthesis if groups == 0 && braces == 0 => return Some(index),
+                | Op::ClosingParenthesis | Op::ClosingSquareBracket =>
+                    groups = groups.saturating_sub(1),
+                | Op::OpeningCurlyBrace => braces += 1,
+                | Op::ClosingCurlyBrace if braces != 0 => braces -= 1,
+                | Op::Semicolon | Op::ClosingCurlyBrace if braces == 0 => return None,
+                | _ => {},
+            }
+        }
+        None
+    }
+
+    let mut state = 0x2545_F491_4F6C_DD1D_u64;
+    let mut next = move |bound: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % bound
+    };
+    let mut recorded = 0;
+    for _ in 0..300 {
+        // Nested groups long enough to be recorded, with a stray closer,
+        // brace or semicolon now and then.
+        let mut source = String::from("int f(void) { return sizeof ( ");
+        let mut open = Vec::new();
+        for _ in 0..400 {
+            match next(100) {
+                | 0..=14 => {
+                    let opener = if next(4) == 0 { '[' } else { '(' };
+                    source.push(opener);
+                    open.push(opener);
+                },
+                | 15..=27 => match open.pop() {
+                    | Some('[') => source.push(']'),
+                    | Some(_) => source.push(')'),
+                    | None => {},
+                },
+                | 28 => source.push(['{', '}', ';', ')', ']'][usize::try_from(next(5)).unwrap()]),
+                | _ => source.push('x'),
+            }
+            source.push(' ');
+        }
+        source.push_str(") { 0 }; }\n");
+        for backward in [false, true] {
+            with_parse(&source, |parsed| {
+                let tokens = parsed.parser.cursor.tokens().to_vec();
+                let mut positions: Vec<usize> = (0..tokens.len()).collect();
+                if backward {
+                    positions.reverse();
+                }
+                let arena = parsed.parser.arena;
+                for start in positions {
+                    parsed.parser.cursor.seek(start);
+                    assert_eq!(
+                        parsed.parser.cursor.type_name_close(arena),
+                        reference(&tokens, start),
+                        "from token {start} of {source}"
+                    );
+                }
+                recorded += parsed.parser.cursor.recorded_type_name_groups();
+            });
+        }
+    }
+    assert!(recorded > 1000, "only {recorded} groups were recorded");
+}
