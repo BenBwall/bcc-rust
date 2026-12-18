@@ -213,10 +213,63 @@ mod tests {
             "{warnings}"
         );
         assert!(
-            warnings
-                .contains("warning: 'clang::musttail' attribute directive ignored [-Wattributes]"),
+            warnings.contains(
+                "warning: 'clang::musttail' scoped attribute directive ignored [-Wattributes]"
+            ),
             "{warnings}"
         );
+        // GCC 14 knows no `clang::` attribute: each is ignored as GCC
+        // ignores it.
+        let others = bcc(&[
+            LINUX,
+            "--compiler-identity=gcc",
+            "--diagnostic-format=gcc",
+            "--std=c23",
+            "-fsyntax-only",
+            "--input",
+            "[[clang::nodiscard]] int d (void);\nint s (int x) { switch (x) { case 0: x++; \
+             [[clang::fallthrough]]; case 1: [[clang::likely]] return x; } return 0; }\n",
+        ]);
+        let warnings = text(&others.stderr);
+        for expected in [
+            "'clang::nodiscard' scoped attribute directive ignored [-Wattributes]",
+            "'fallthrough' attribute ignored [-Wattributes]",
+            "'likely' attribute ignored [-Wattributes]",
+        ] {
+            assert!(warnings.contains(expected), "{expected}: {warnings}");
+        }
+    }
+
+    /// Under Clang's identity an unknown statement attribute stays in
+    /// `-Wunknown-attributes` in every diagnostic format, as it is on main:
+    /// the identity, not the format, decides GCC's statement wording.
+    #[test]
+    fn unknown_statement_attributes_keep_clang_groups_in_every_format() {
+        let source = "void f (void) { [[clang::unrecognized_example]]; }\n";
+        for format in ["--diagnostic-format=gcc", "--diagnostic-format=clang"] {
+            let promoted = bcc(&[
+                LINUX,
+                "--compiler-identity=clang",
+                format,
+                "--std=c23",
+                "-Werror=unknown-attributes",
+                "-fsyntax-only",
+                "--input",
+                source,
+            ]);
+            assert!(!promoted.status.success(), "{format}: {}", text(&promoted.stderr));
+            let other = bcc(&[
+                LINUX,
+                "--compiler-identity=clang",
+                format,
+                "--std=c23",
+                "-Werror=ignored-attributes",
+                "-fsyntax-only",
+                "--input",
+                source,
+            ]);
+            assert!(other.status.success(), "{format}: {}", text(&other.stderr));
+        }
     }
 
     /// A structure or union call that a `return` returns as it is fills

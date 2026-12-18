@@ -162,12 +162,13 @@ pub(in crate::translation_phases::semantic_analysis) fn rule(
     configuration: CompilerConfiguration,
 ) -> Option<Rule> {
     let target = configuration.target();
-    // GCC 14 knows no `musttail` (GCC 15 added it): under its identity the
-    // standard spellings `[[clang::musttail]]` and `[[gnu::musttail]]` are
-    // unknown, which GCC 14 warns of, and require no tail call.
+    // GCC 14 knows no attribute in the `clang::` namespace, and no
+    // `musttail` (GCC 15 added it): under its identity those standard
+    // spellings are unknown, which GCC 14 warns of, and mean nothing (no tail
+    // call, no fall-through).
     if configuration.compiler_identity() == CompilerIdentity::Gcc
         && syntax == AttributeSyntax::Standard
-        && name.trim_matches('_') == "musttail"
+        && (namespace == Some("clang") || name.trim_matches('_') == "musttail")
     {
         return None;
     }

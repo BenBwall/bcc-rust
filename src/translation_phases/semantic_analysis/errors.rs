@@ -1231,6 +1231,10 @@ pub(crate) enum SemanticErrorKind {
     /// C23: §6.7.13.2p2, p. 143; PDF p. 156 (unrecognized attributes are
     /// ignored). GNU extension: GCC manual, "Attribute Syntax".
     UnknownAttribute,
+    /// [`Self::UnknownAttribute`] on a statement under GCC's identity, which
+    /// GCC 14 words by the attribute's name alone, as every attribute it
+    /// leaves on a statement (`c_warn_unused_attributes` in `c-parser.cc`).
+    UnknownStatementAttribute,
     /// Clang `-Wignored-attributes`: an attribute that does not apply to
     /// this declaration, or whose effect bcc drops.
     /// Clang extension: Clang Attributes Reference.
@@ -1388,7 +1392,8 @@ impl SemanticErrorKind {
             | Self::FoldedArrayBound | Self::FoldedIntegerConstant =>
                 Some(DiagnosticGroup::GnuFoldingConstant),
             | Self::NullPointerArithmetic => Some(DiagnosticGroup::GnuNullPointerArithmetic),
-            | Self::UnknownAttribute => Some(DiagnosticGroup::UnknownAttributes),
+            | Self::UnknownAttribute | Self::UnknownStatementAttribute =>
+                Some(DiagnosticGroup::UnknownAttributes),
             | Self::ExcessiveRegsave(_) => Some(DiagnosticGroup::ExcessiveRegsave),
             | Self::IgnoredAttribute
             | Self::WeakrefWithoutAlias
@@ -1493,7 +1498,7 @@ impl SemanticErrorKind {
             | Self::DiscardedResult(_) => "value discarded here",
             | Self::NoViableOverload => "no viable overload",
             | Self::AmbiguousOverload => "ambiguous overload",
-            | Self::UnknownAttribute => "unknown attribute",
+            | Self::UnknownAttribute | Self::UnknownStatementAttribute => "unknown attribute",
             | Self::IgnoredAttribute
             | Self::TargetAttribute(_)
             | Self::AllocSizeAttribute(_)
@@ -1815,6 +1820,7 @@ impl SemanticErrorKind {
             | Self::NoViableOverload
             | Self::AmbiguousOverload
             | Self::UnknownAttribute
+            | Self::UnknownStatementAttribute
             | Self::IgnoredAttribute
             | Self::IgnoredConvention
             | Self::AttributeArguments
@@ -3487,7 +3493,7 @@ impl SemanticErrorKind {
                 "call to overloaded function is ambiguous",
                 "Clang overloadable: no unique best viable candidate",
             ),
-            | Self::UnknownAttribute => (
+            | Self::UnknownAttribute | Self::UnknownStatementAttribute => (
                 "unknown attribute ignored",
                 "Clang -Wunknown-attributes: bcc does not know this attribute and ignores it",
             ),
@@ -3950,8 +3956,24 @@ impl SemanticError {
                     format_in!(arena, "'{name}' attribute ignored"),
                     Some("attributes"),
                 )),
+            // GCC 14 names a scope it does not know as such on a
+            // declaration (`decl_attributes` in `attribs.cc`); Clang's
+            // identity keeps bcc's words.
             | (F::Gcc, SemanticErrorKind::UnknownAttribute) => {
-                let message = format_in!(arena, "'{name}' attribute directive ignored");
+                let scoped = if name.contains("::")
+                    && context.configuration.compiler_identity()
+                        == crate::configuration::CompilerIdentity::Gcc
+                {
+                    "scoped "
+                } else {
+                    ""
+                };
+                let message = format_in!(arena, "'{name}' {scoped}attribute directive ignored");
+                return Some((message, Some("attributes")));
+            },
+            | (F::Gcc, SemanticErrorKind::UnknownStatementAttribute) => {
+                let name = name.rsplit("::").next().unwrap_or(name);
+                let message = format_in!(arena, "'{name}' attribute ignored");
                 return Some((message, Some("attributes")));
             },
             // An error by default, which `-Wno-parentheses` controls.
@@ -4341,7 +4363,9 @@ fn gcc_attributes(context: &Context<'_>, kind: SemanticErrorKind) -> bool {
     context.configuration.diagnostic_format() == crate::configuration::DiagnosticFormat::Gcc
         && matches!(
             kind,
-            SemanticErrorKind::IgnoredAttribute | SemanticErrorKind::UnknownAttribute
+            SemanticErrorKind::IgnoredAttribute
+                | SemanticErrorKind::UnknownAttribute
+                | SemanticErrorKind::UnknownStatementAttribute
         )
 }
 
@@ -4809,6 +4833,7 @@ impl GetSeverity for SemanticError {
                 | SemanticErrorKind::InvalidAtomicOrder
                 | SemanticErrorKind::InvalidAtomicFailureOrder
                 | SemanticErrorKind::UnknownAttribute
+                | SemanticErrorKind::UnknownStatementAttribute
                 | SemanticErrorKind::IgnoredAttribute
                 | SemanticErrorKind::WeakrefWithoutAlias
                 | SemanticErrorKind::CpuFeatureUnknown

@@ -167,17 +167,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 // Clang reports every unknown `__declspec` name, wrapped
                 // GNU spellings included, as unsupported in that spelling.
                 // GCC 14 words every attribute it leaves on a statement by
-                // its name alone, under `-Wattributes`
-                // (`c_warn_unused_attributes` in `c-parser.cc`).
-                let (kind, spelling) = if specifier.syntax == AttributeSyntax::Msvc {
-                    (SemanticErrorKind::UnsupportedDeclspec, spelling)
-                } else if self.attributes.on_statement
-                    && self.context.configuration.diagnostic_format()
-                        == crate::configuration::DiagnosticFormat::Gcc
-                {
-                    (SemanticErrorKind::IgnoredAttribute, attribute.name)
+                // its name alone (`c_warn_unused_attributes` in
+                // `c-parser.cc`), in the group of the unknown ones.
+                let kind = if specifier.syntax == AttributeSyntax::Msvc {
+                    SemanticErrorKind::UnsupportedDeclspec
+                } else if self.attributes.on_statement && self.gcc_identity() {
+                    SemanticErrorKind::UnknownStatementAttribute
                 } else {
-                    (SemanticErrorKind::UnknownAttribute, spelling)
+                    SemanticErrorKind::UnknownAttribute
                 };
                 let name = self.context.string_cache.intern(spelling);
                 self.error(kind, attribute.source, Some(name), None);
