@@ -665,12 +665,27 @@ impl DefaultHost<'_> {
                     } else {
                         memory.heap_size(old)?
                     };
-                    let pointer = allocate(memory, size, false)?;
+                    let mut pointer = allocate(memory, size, false)?;
+                    let count = kept.min(u64::try_from(size).unwrap_or(u64::MAX));
+                    // The copy's provenance array is part of the new
+                    // allocation: without it the allocation fails.
+                    if pointer != RuntimeValue::NULL
+                        && old != RuntimeValue::NULL
+                        && !memory.reserve_copy(pointer, old, count)?
+                    {
+                        memory.free_heap(pointer)?;
+                        pointer = RuntimeValue::NULL;
+                    }
                     if pointer == RuntimeValue::NULL {
                         self.set_errno(memory, errno::ENOMEM)?;
                     } else if old != RuntimeValue::NULL {
-                        let count = u128::from(kept).min(size);
-                        memory.copy(pointer, old, RuntimeValue::Int(count), Align::BYTE, false)?;
+                        memory.copy(
+                            pointer,
+                            old,
+                            RuntimeValue::Int(u128::from(count)),
+                            Align::BYTE,
+                            false,
+                        )?;
                         memory.free_heap(old)?;
                     }
                     pointer

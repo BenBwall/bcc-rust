@@ -8,6 +8,7 @@
 use super::{
     assembly,
     assembly_with,
+    check_corrupted,
     function_text,
     object::equivalent,
     programs::PROGRAMS,
@@ -150,6 +151,63 @@ fn every_allocation_of_a_pad_live_value_survives_the_call() {
     let f = function_text(&text, "f");
     let pad = &f[f.find(".LBB").expect("blocks")..];
     assert!(!pad.contains("%rcx\n\tcallq\tcleanup"), "{f}");
+}
+
+/// The allocation checker starts a pad from the state right after its
+/// guarded call: a value the pad reads, kept across the call in a register
+/// the call clobbers, is missing there, even when no other path reads it.
+#[test]
+fn the_checker_rejects_a_pad_value_the_call_clobbers() {
+    use crate::{
+        backend::native::{
+            mir::{
+                MInst,
+                PReg,
+                Reg,
+            },
+            regalloc::{
+                ErrorKind,
+                Location,
+            },
+        },
+        ir::Entity as _,
+    };
+    let mut pad = None;
+    let error = check_corrupted(GUARDED, "f", Target::LinuxGnu, |func, allocation| {
+        let unwind = func
+            .blocks
+            .iter()
+            .find_map(|block| match block.insts.last() {
+                | Some(&MInst::Try { unwind, .. }) => Some(unwind),
+                | _ => None,
+            })
+            .expect("a guarded call");
+        // The first virtual register the pad reads before writing it.
+        let (mut written, mut live_in) = (Vec::new(), None);
+        for inst in &func.blocks[unwind.index()].insts {
+            let mut inst = *inst;
+            inst.visit_registers(|reg, role| {
+                if let Reg::Virt(vreg) = *reg {
+                    if role.reads() && live_in.is_none() && !written.contains(&vreg) {
+                        live_in = Some(vreg);
+                    }
+                    if role.writes() {
+                        written.push(vreg);
+                    }
+                }
+            });
+        }
+        pad = Some(unwind);
+        allocation.force(
+            live_in.expect("a value live into the pad"),
+            Location::Reg(PReg::Rcx),
+        );
+    })
+    .expect_err("the call clobbers %rcx");
+    assert!(
+        matches!(error.kind, ErrorKind::Missing { .. }) && Some(error.block) == pad,
+        "{error}"
+    );
 }
 
 /// A landing block with parameters gets a pad of its own for each unwind

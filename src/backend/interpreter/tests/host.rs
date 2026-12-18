@@ -590,3 +590,34 @@ block0:
     assert_eq!(host.output(), b"[7]");
     assert_eq!(host.errors(), b"[3]");
 }
+
+/// A `realloc` whose new object cannot get the provenance array its copy
+/// needs fails as a failed allocation does: it returns null, sets
+/// `ENOMEM` and leaves the old object as it was, pointer included.
+/// C99: §7.20.3.4 paragraph 4, p. 314; PDF p. 326.
+#[test]
+fn realloc_that_cannot_copy_a_pointer_returns_null() {
+    use crate::backend::interpreter::memory::failures::PROVENANCE_LIMIT;
+    let globals = "function @realloc(ptr, i64) -> ptr external\nglobal @value internal size 4, \
+                   align 4 = bytes \"2a000000\"\n";
+    let body = "\
+    v0 = iconst.i64 8
+    v1 = call @malloc(v0)
+    v2 = global_addr @value
+    store.ptr v2, v1, align 8
+    v3 = iconst.i64 16777216
+    v4 = call @realloc(v1, v3)
+    v5 = ptrtoint.i32 v4
+    v6 = load.ptr v1, align 8
+    v7 = load.i32 v6, align 4
+    v8 = iadd.i32 v7, v5
+    return v8
+";
+    PROVENANCE_LIMIT.set(1 << 20);
+    let run = run_main(globals, body);
+    PROVENANCE_LIMIT.set(usize::MAX);
+    assert_eq!(
+        run.result.unwrap().termination,
+        Termination::Returned(Some(int(42)))
+    );
+}

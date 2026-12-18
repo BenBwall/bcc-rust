@@ -488,12 +488,12 @@ impl<'tu, 's> Builder<'tu, 's> {
         let mut label_differences = ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tu);
         label_differences.extend(self.label_differences);
         ControlFacts {
-            regions: tu.alloc_slice_copy(&self.regions),
-            statements: tu.alloc_slice_copy(&self.statements),
-            labels: tu.alloc_slice_copy(&self.labels),
-            jumps: tu.alloc_slice_copy(&self.jumps),
-            loops: tu.alloc_slice_copy(&self.loops),
-            switches: tu.alloc_slice_copy(&self.switches),
+            regions: retained_copy(tu, self.regions),
+            statements: retained_copy(tu, self.statements),
+            labels: retained_copy(tu, self.labels),
+            jumps: retained_copy(tu, self.jumps),
+            loops: retained_copy(tu, self.loops),
+            switches: retained_copy(tu, self.switches),
             statement_indices: copy_map(self.statement_indices),
             expression_points: expressions,
             vla_regions: vlas,
@@ -534,4 +534,14 @@ impl<'tu, 's> Builder<'tu, 's> {
             label_differences: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
         }
     }
+}
+
+/// A copy of `source` in `tu`, dropping `source` as soon as the copy
+/// exists, so that a builder retaining several tables holds only one of
+/// them twice at a time: a table of a mebibyte or more returns its memory
+/// as it is dropped.
+fn retained_copy<'tu, T: Copy>(tu: &'tu Bump, source: ArenaVec<'_, T>) -> &'tu [T] {
+    let retained = tu.alloc_slice_copy(&source);
+    drop(source);
+    retained
 }

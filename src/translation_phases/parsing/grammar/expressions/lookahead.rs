@@ -224,40 +224,19 @@ const PARENTHESIZED_BRACE_GROUP_LOOKAHEAD: usize = 4096;
 /// C23: compound-literal storage, §6.5.3.6 paragraph 1,
 /// p. 78; PDF p. 91.
 pub(in crate::translation_phases::parsing) fn type_name_is_compound_literal(
-    parser: &Parser<'_, '_, '_>,
+    parser: &mut Parser<'_, '_, '_>,
 ) -> bool {
-    let mut groups = 0usize;
-    let mut braces = 0usize;
-    let mut offset = 0usize;
-    let mut token = parser.cursor.current();
-    while let Some(current) = token {
-        match current.kind {
-            | TokenType::Operator(
-                OperatorTokenType::OpeningParenthesis | OperatorTokenType::OpeningSquareBracket,
-            ) => groups += 1,
-            | TokenType::Operator(OperatorTokenType::ClosingParenthesis)
-                if groups == 0 && braces == 0 =>
-                return parser.cursor.lookahead(offset).is_some_and(|x| {
-                    matches!(
-                        x.kind,
-                        TokenType::Operator(OperatorTokenType::OpeningCurlyBrace)
-                    )
-                }),
-            | TokenType::Operator(
-                OperatorTokenType::ClosingParenthesis | OperatorTokenType::ClosingSquareBracket,
-            ) => groups = groups.saturating_sub(1),
-            | TokenType::Operator(OperatorTokenType::OpeningCurlyBrace) => braces += 1,
-            | TokenType::Operator(OperatorTokenType::ClosingCurlyBrace) if braces != 0 =>
-                braces -= 1,
-            | TokenType::Operator(
-                OperatorTokenType::Semicolon | OperatorTokenType::ClosingCurlyBrace,
-            ) if braces == 0 => return false,
-            | _ => {},
-        }
-        token = parser.cursor.lookahead(offset);
-        offset += 1;
-    }
-    false
+    let arena = parser.arena;
+    parser
+        .cursor
+        .type_name_close(arena)
+        .and_then(|close| parser.cursor.token_at(close + 1))
+        .is_some_and(|token| {
+            matches!(
+                token.kind,
+                TokenType::Operator(OperatorTokenType::OpeningCurlyBrace)
+            )
+        })
 }
 
 /// Returns whether the current `(` opens a type name, or the storage

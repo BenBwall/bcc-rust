@@ -709,9 +709,12 @@ times, where a square would be sixteen) or another of the same size
 reads the child's processor time from `wait4` instead
 (`tests/integration/compile_resources.rs`). A wall-clock limit stays only to
 stop a run that never ends. How each stage of the native back end grows on
-one huge function, and the debug-only allocation checker that still grows with
-the number of values live at once, is recorded in
-[`docs/research/native-backend-scaling-2026-12-17.md`](docs/research/native-backend-scaling-2026-12-17.md).
+one huge function is recorded in
+[`docs/research/native-backend-scaling-2026-12-17.md`](docs/research/native-backend-scaling-2026-12-17.md);
+the debug-only allocation checker, which grew with the square of the number of
+values live at once, nested attributes, the end of semantic analysis and the
+interpreter's memory are followed up in the
+[compile-memory audit](docs/research/compile-memory-audit-2026-12-17.md#follow-up-2026-12-18).
 
 `bcc-rust` is the normal CLI in every feature set. For causal profiling, the
 `coz_preprocessing` example (`--features benchmarking-internals`) repeats a

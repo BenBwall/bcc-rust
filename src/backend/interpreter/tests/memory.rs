@@ -461,3 +461,85 @@ fn objects_never_reach_the_return_site_addresses() {
     assert!(small.address + (1 << 61) < ADDRESS_LIMIT);
     assert!(memory.next_address() < ADDRESS_LIMIT);
 }
+
+/// An object whose tags cannot be had returns the bytes it already got, so
+/// a failed `malloc` holds no memory.
+#[test]
+fn an_allocation_that_fails_part_way_returns_what_it_got() {
+    use crate::backend::interpreter::memory::failures::FILLS_LEFT;
+    let arena = Bump::new();
+    let mut memory = Memory::new(&arena, 1 << 20);
+    let used = arena.used();
+    FILLS_LEFT.set(Some(1));
+    let refused = memory.allocate(ObjectKind::Heap, 4096, Align::BYTE);
+    FILLS_LEFT.set(None);
+    assert!(matches!(refused, Err(Fault::Unsupported(_))), "{refused:?}");
+    assert_eq!(
+        arena.used(),
+        used,
+        "the refused object's bytes stay allocated"
+    );
+}
+
+/// Copying bytes that hold no pointer with provenance gives the
+/// destination no provenance array, even when the source holds a pointer
+/// elsewhere.
+#[test]
+fn copying_plain_bytes_makes_no_provenance_array() {
+    let arena = Bump::new();
+    let mut memory = Memory::new(&arena, 1 << 20);
+    let source = memory.allocate(ObjectKind::Heap, 16, Align::BYTE).unwrap();
+    memory
+        .store(
+            Type::Ptr,
+            RuntimeValue::Ptr(source),
+            RuntimeValue::Ptr(source),
+            Align::BYTE,
+        )
+        .unwrap();
+    memory
+        .store(
+            Type::I8,
+            int(1),
+            RuntimeValue::Ptr(Pointer {
+                address: source.address + 8,
+                ..source
+            }),
+            Align::BYTE,
+        )
+        .unwrap();
+    let destination = memory
+        .allocate(ObjectKind::Heap, 4096, Align::BYTE)
+        .unwrap();
+    let used = arena.used();
+    memory
+        .copy(
+            RuntimeValue::Ptr(destination),
+            RuntimeValue::Ptr(Pointer {
+                address: source.address + 8,
+                ..source
+            }),
+            int(1),
+            Align::BYTE,
+            false,
+        )
+        .unwrap();
+    assert_eq!(
+        arena.used(),
+        used,
+        "a plain byte's copy made a provenance array"
+    );
+    memory
+        .copy(
+            RuntimeValue::Ptr(destination),
+            RuntimeValue::Ptr(source),
+            int(8),
+            Align::BYTE,
+            false,
+        )
+        .unwrap();
+    assert!(
+        arena.used() > used,
+        "a pointer's copy needs the provenance array"
+    );
+}
