@@ -197,34 +197,30 @@ fn table_entry(index: u32, rules: RuleSet) -> Option<TableEntry> {
     let entry = match (rules, index) {
         | (_, 0..8) => TableEntry::General(GENERAL[index as usize]),
         | (_, 8..16) => TableEntry::X87(index - 8),
-        | (_, 16) => TableEntry::Unnamed,
-        | (_, 17) => TableEntry::Flags,
-        // GCC: `fpsr`, `frame`, then `xmm0`-`xmm7`, `mm0`-`mm7`, `r8`-`r15`,
-        // `xmm8`-`xmm31`, `k0`-`k7` and the APX registers.
-        | (RuleSet::Gcc, 18) => TableEntry::Flags,
-        | (RuleSet::Gcc, 19) => TableEntry::Unnamed,
+        // `argp`; GCC's `frame` and APX registers; Clang's `frame` and its
+        // control, debug, bound, tile and APX registers.
+        | (_, 16) | (RuleSet::Gcc, 19 | 76..92) | (RuleSet::Clang, 21 | 142..181) =>
+            TableEntry::Unnamed,
+        // `flags`; GCC's `fpsr`; Clang's `fpcr`, `fpsr` and `dirflag`.
+        | (_, 17) | (RuleSet::Gcc, 18) | (RuleSet::Clang, 18..21) => TableEntry::Flags,
+        // GCC: `xmm0`-`xmm7`, `mm0`-`mm7`, `r8`-`r15`, `xmm8`-`xmm31`,
+        // `k0`-`k7`.
         | (RuleSet::Gcc, 20..28) => TableEntry::Sse(index - 20),
         | (RuleSet::Gcc, 28..36) => TableEntry::Mmx(index - 28),
         | (RuleSet::Gcc, 36..44) => TableEntry::General(index - 28),
         | (RuleSet::Gcc, 44..68) => TableEntry::Sse(index - 36),
         | (RuleSet::Gcc, 68..76) => TableEntry::Mask(index - 68),
-        | (RuleSet::Gcc, 76..92) => TableEntry::Unnamed,
-        // Clang: `fpcr`, `fpsr`, `dirflag`, `frame`, then `xmm0`-`xmm7`,
-        // `mm0`-`mm7`, `r8`-`r15`, `xmm8`-`xmm15`, `ymm0`-`ymm15`,
-        // `xmm16`-`xmm31`, `ymm16`-`ymm31`, `zmm0`-`zmm31`, `k0`-`k7`, and
-        // the control, debug, bound, tile and APX registers.
-        | (RuleSet::Clang, 18..21) => TableEntry::Flags,
-        | (RuleSet::Clang, 21) => TableEntry::Unnamed,
+        // Clang: `xmm0`-`xmm7`, `mm0`-`mm7`, `r8`-`r15`, `xmm8`-`xmm15`,
+        // `ymm0`-`ymm15` and `xmm16`-`xmm31`, `ymm16`-`ymm31`,
+        // `zmm0`-`zmm31`, `k0`-`k7`.
         | (RuleSet::Clang, 22..30) => TableEntry::Sse(index - 22),
         | (RuleSet::Clang, 30..38) => TableEntry::Mmx(index - 30),
         | (RuleSet::Clang, 38..46) => TableEntry::General(index - 30),
         | (RuleSet::Clang, 46..54) => TableEntry::Sse(index - 38),
-        | (RuleSet::Clang, 54..70) => TableEntry::Sse(index - 54),
-        | (RuleSet::Clang, 70..86) => TableEntry::Sse(index - 54),
+        | (RuleSet::Clang, 54..86) => TableEntry::Sse(index - 54),
         | (RuleSet::Clang, 86..102) => TableEntry::Sse(index - 70),
         | (RuleSet::Clang, 102..134) => TableEntry::Sse(index - 102),
         | (RuleSet::Clang, 134..142) => TableEntry::Mask(index - 134),
-        | (RuleSet::Clang, 142..181) => TableEntry::Unnamed,
         | _ => return None,
     };
     Some(entry)
