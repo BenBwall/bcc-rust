@@ -97,11 +97,11 @@ pub(crate) fn refused_optimize_option(
 /// The level an `optimize` list `text` leaves: its last, if it names one.
 pub(crate) fn optimize_list_level(text: &str) -> Option<OptimizeLevel> {
     text.split(',')
-        .filter_map(|option| match optimize_option(option) {
+        .rev()
+        .find_map(|option| match optimize_option(option) {
             | OptimizeOption::Level(level) => Some(level),
             | _ => None,
         })
-        .last()
 }
 
 /// What GCC reads `text`, one option of an `optimize` list, as.
