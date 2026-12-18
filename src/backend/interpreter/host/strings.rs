@@ -334,7 +334,12 @@ impl DefaultHost<'_> {
                     u64::MAX
                 };
                 let length = string_length(memory, arg(0), limit)?;
-                let copy = super::allocate(memory, u128::from(length) + 1, false)?;
+                let mut copy = super::allocate(memory, u128::from(length) + 1, false)?;
+                // The copy's provenance array is part of the allocation.
+                if copy != RuntimeValue::NULL && !memory.reserve_copy(copy, arg(0), length)? {
+                    memory.free_heap(copy)?;
+                    copy = RuntimeValue::NULL;
+                }
                 if copy != RuntimeValue::NULL {
                     memory.copy(
                         copy,

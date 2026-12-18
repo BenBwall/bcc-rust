@@ -304,6 +304,9 @@ pub(crate) struct Context<'tu> {
     parser_token_vectors: RegionVec<SourceVector>,
     retained_vectors: RegionVec<SourceVector>,
     pub(crate) string_cache: StringCache<'tu>,
+    /// Where the long parenthesized groups of attribute tokens close, which
+    /// semantic analysis records as it reads attribute specifiers.
+    pub(crate) attribute_groups: super::semantic_analysis::AttributeGroups<'tu>,
     pub(crate) canonical_identifiers: ArenaMap<'tu, StringCacheId, StringCacheId>,
     /// Where `-Wdangling-else` reports about each statement that can hold a
     /// nested `if`, by the statement's address.

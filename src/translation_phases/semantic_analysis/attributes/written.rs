@@ -6,14 +6,25 @@
 //! C23: §6.7.13.2p1, pp. 142-143; PDF pp. 155-156 (standard attribute
 //! syntax and prefixed names).
 
-use crate::translation_phases::{
-    Context,
-    SourceVectors,
-    parsing::{
-        AttributeSpecifier,
-        AttributeSyntax,
+use std::cell::RefCell;
+
+use rustc_hash::FxBuildHasher;
+
+use crate::{
+    translation_phases::{
+        Context,
+        SourceVectors,
+        parsing::{
+            AttributeSpecifier,
+            AttributeSyntax,
+        },
+        preprocessing::Token,
     },
-    preprocessing::Token,
+    util::bump::{
+        ArenaMap,
+        ArenaVec,
+        Bump,
+    },
 };
 
 /// One attribute of a specifier list.
@@ -254,23 +265,8 @@ pub(super) fn written<'a>(
                     }
                     let mut arguments = None;
                     if spelling(index) == "(" {
-                        let start = index + 1;
-                        let mut inner = 1usize;
-                        let mut end = start;
-                        while end < tokens.len() {
-                            match spelling(end) {
-                                | "(" => inner += 1,
-                                | ")" => {
-                                    inner -= 1;
-                                    if inner == 0 {
-                                        break;
-                                    }
-                                },
-                                | _ => {},
-                            }
-                            end += 1;
-                        }
-                        arguments = Some(&tokens[start..end.min(tokens.len())]);
+                        let end = context.attribute_groups.close(tokens, index, spelling);
+                        arguments = Some(&tokens[index + 1..end]);
                         index = (end + 1).min(tokens.len());
                     }
                     return Some(WrittenAttribute {
@@ -290,4 +286,88 @@ pub(super) fn written<'a>(
         }
         None
     })
+}
+
+/// Where the long parenthesized groups of attribute tokens close, so that
+/// finding the end of an attribute's arguments skips the groups nested in
+/// them instead of reading their tokens again.
+///
+/// An attribute nested in another's arguments, as in
+/// `__attribute__((aligned(sizeof(int __attribute__((aligned(8)))))))`, lies
+/// inside every enclosing specifier's tokens, so each pass over the
+/// specifiers of `n` nested levels would otherwise read `n` squared tokens.
+/// A group is recorded by the addresses of its parentheses, which hold for
+/// every specifier whose tokens are a range of the same retained copy
+/// (`TokenCursor::retain_since`): the parser retains the tokens of an
+/// attribute for the whole translation unit and never frees them, so an
+/// address names one token for as long as the context lives. Groups of
+/// fewer than [`Self::LONG`] tokens are not recorded: reading them again
+/// costs little, and leaving them out keeps the table empty for ordinary
+/// attributes.
+pub(crate) struct AttributeGroups<'tu> {
+    /// The address of each recorded group's `)`, by the address of its `(`.
+    closes:  RefCell<ArenaMap<'tu, usize, usize>>,
+    /// The positions of the `(`s of the groups being read, reused.
+    pending: RefCell<ArenaVec<'tu, usize>>,
+}
+
+impl<'tu> AttributeGroups<'tu> {
+    /// The fewest tokens between the parentheses of a recorded group.
+    const LONG: usize = 32;
+
+    pub(crate) fn new(arena: &'tu Bump) -> Self {
+        Self {
+            closes:  RefCell::new(ArenaMap::with_hasher_in(FxBuildHasher, arena)),
+            pending: RefCell::new(ArenaVec::new_in(arena)),
+        }
+    }
+
+    /// The position in `tokens` of the `)` that closes the `(` at `open`, or
+    /// `tokens.len()` if none does: the first position after `open` where as
+    /// many `)` as `(` have been read, as `spelling` spells the tokens. A
+    /// recorded group inside is skipped whole; one that closes past the end
+    /// of `tokens` cannot close in them, and neither can any group around
+    /// it.
+    fn close<'a>(
+        &self,
+        tokens: &[Token],
+        open: usize,
+        spelling: impl Fn(usize) -> &'a str,
+    ) -> usize {
+        let address = |index: usize| std::ptr::from_ref(&tokens[index]).addr();
+        let mut closes = self.closes.borrow_mut();
+        let mut pending = self.pending.borrow_mut();
+        pending.clear();
+        let mut index = open;
+        while index < tokens.len() {
+            match spelling(index) {
+                | "(" =>
+                    if let Some(&close) = closes.get(&address(index)) {
+                        let close = (close - address(0)) / size_of::<Token>();
+                        if close >= tokens.len() {
+                            return tokens.len();
+                        }
+                        debug_assert_eq!(spelling(close), ")", "a recorded group closes");
+                        if pending.is_empty() {
+                            return close;
+                        }
+                        index = close;
+                    } else {
+                        pending.push(index);
+                    },
+                | ")" => {
+                    let start = pending.pop().expect("the group at `open` is pending");
+                    if index - start > Self::LONG {
+                        _ = closes.insert(address(start), address(index));
+                    }
+                    if pending.is_empty() {
+                        return index;
+                    }
+                },
+                | _ => {},
+            }
+            index += 1;
+        }
+        tokens.len()
+    }
 }

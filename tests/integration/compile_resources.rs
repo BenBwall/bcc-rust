@@ -1295,4 +1295,132 @@ void f(int x, unsigned v)                  {{
             }
         }
     }
+
+    /// Attributes nested in each other's operands, as in
+    /// `__attribute__((aligned(sizeof(int __attribute__((aligned(...)))))))`,
+    /// cost the square of their depth three times over: semantic analysis
+    /// read each attribute list's tokens, which hold every list nested in
+    /// it, once per pass, and copied each list's arguments into its scratch
+    /// arena; and the parser read each `sizeof (type-name)` to its end to
+    /// tell it from a compound literal. In a debug build 1,024 levels took
+    /// 3.4 s and 220 MiB against 0.24 s and 35 MiB for 256, and 4,096 levels
+    /// more than 3 GiB. Many attributes in one list cost the square of
+    /// their number too: each operand looked for its attribute from the
+    /// start of the list (35 s for 10,000 attributes against 2.4 s for
+    /// 2,500). Four times the size may cost four times the processor time
+    /// and peak, and the bound is eight times each.
+    #[test]
+    fn nested_and_listed_attributes_stay_linear() {
+        let budget = Budget {
+            megabytes: 1500,
+            seconds:   HANG_GUARD,
+        };
+        let args = [
+            "--target=x86_64-unknown-linux-gnu",
+            "-nostdlibinc",
+            "-fsyntax-only",
+        ];
+        let nested_around = |leaf: &'static str| {
+            move |depth: usize| {
+                let mut source = String::from("int value __attribute__((aligned(");
+                source.push_str(&"sizeof(int __attribute__((aligned(".repeat(depth));
+                source.push_str(leaf);
+                source.push_str(&"))))".repeat(depth));
+                source.push_str("))); int following;\n");
+                source
+            }
+        };
+        let nested = nested_around("8");
+        // The parser's scan for the end of each type name once read the
+        // whole of a group holding a brace again at every level.
+        let compound = nested_around("sizeof((int){8})");
+        let listed = |count: usize| {
+            let mut source = String::from("int value __attribute__((");
+            for index in 0..count {
+                if index > 0 {
+                    source.push_str(", ");
+                }
+                source.push_str(if index % 2 == 0 {
+                    "aligned(8)"
+                } else {
+                    "unused"
+                });
+            }
+            source.push_str("));\n");
+            source
+        };
+        let shapes: [(&str, usize, Shape<'_>); 3] = [
+            ("nested", 4096, &nested),
+            ("nested around a compound literal", 4096, &compound),
+            ("listed", 10_000, &listed),
+        ];
+        for (name, size, shape) in shapes {
+            eprintln!("{name}:");
+            // The quarter is the reference: it must compile too.
+            _ = run_within(&shape(size / 4), &args, false, budget);
+            let (status, messages) = assert_growth_linear(size, shape, &args, budget);
+            assert!(
+                libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0 && messages.is_empty(),
+                "{name}: status {status:#x}\n{messages}"
+            );
+        }
+    }
+
+    /// The interpreter kept each byte of a program's data as a 12-byte
+    /// cell (the byte, its tag and an 8-byte pointer provenance), so 16 MiB
+    /// of static data peaked 192 MiB above a program with none, 12.0 bytes
+    /// per byte in a debug build. The byte and its tag are now arrays of
+    /// their own and an object gets a provenance array only once it holds
+    /// a pointer, so the same data costs about two bytes per byte. The
+    /// bound is four, the smaller of two runs; a ratio to the data's size
+    /// holds on any host, and [`run_child`] keeps the host's huge pages out
+    /// of the peak.
+    #[test]
+    fn interpreted_data_costs_few_bytes_per_byte() {
+        let budget = Budget {
+            megabytes: 1500,
+            seconds:   HANG_GUARD,
+        };
+        let program = |bytes: u64| {
+            format!(
+                "static unsigned char buffer[{bytes}u];\nint main(void) {{\n  unsigned long sum = \
+                 0;\n  for (unsigned long i = 0; i < sizeof buffer; i += 4096) {{\n    buffer[i] \
+                 = (unsigned char)i;\n    sum += buffer[i];\n  }}\n  return sum != 0;\n}}\n"
+            )
+        };
+        let args = [
+            "--target=x86_64-unknown-linux-gnu",
+            "-nostdlibinc",
+            "--interpret",
+        ];
+        let data = 16_u64 << 20;
+        let mut per_byte = u64::MAX;
+        for _ in 0..2 {
+            // A program the interpreter refuses would peak low too, so
+            // both must run to their end.
+            let (status, messages, _, empty) = run_child(&program(4096), &args, false, budget);
+            assert!(
+                libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
+                "status {status:#x}\n{messages}"
+            );
+            let (status, messages, _, peak) = run_child(&program(data), &args, false, budget);
+            assert!(
+                libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
+                "status {status:#x}\n{messages}"
+            );
+            let bytes = peak.saturating_sub(empty) * 100 / data;
+            eprintln!(
+                "{}.{:02} bytes of peak per byte of data",
+                bytes / 100,
+                bytes % 100
+            );
+            per_byte = per_byte.min(bytes);
+        }
+        assert!(
+            per_byte <= 400,
+            "the interpreter peaked {}.{:02} bytes above an empty program per byte of data",
+            per_byte / 100,
+            per_byte % 100
+        );
+    }
 }

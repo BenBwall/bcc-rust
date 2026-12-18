@@ -251,19 +251,33 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         &mut self,
         attribute: &AttributeSpecifier<'tu>,
     ) {
+        if attribute.arguments.is_empty() {
+            return;
+        }
+        // Whether each written attribute's operand is evaluated, by the
+        // position of its name, read in one pass: a list of many
+        // attributes is read once, not once per operand.
+        let configuration = self.context.configuration;
+        let mut evaluated = ArenaVec::new_in(self.scratch);
+        for written in super::written::written(attribute, self.context) {
+            let known = super::catalog::rule(
+                attribute.syntax,
+                written.namespace,
+                written.name,
+                configuration,
+            )
+            .is_some();
+            evaluated.push((
+                written.index,
+                (known || self.is_hardbool(attribute.syntax, written))
+                    && !matches!(written.name, "diagnose_if" | "enable_if"),
+            ));
+        }
         for argument in attribute.arguments.iter().rev() {
-            if !super::known_names(attribute, self.context)
-                .any(|(index, _)| index == argument.index)
-                && !super::written::written(attribute, self.context).any(|written| {
-                    written.index == argument.index && self.is_hardbool(attribute.syntax, written)
-                })
+            if !evaluated
+                .binary_search_by_key(&argument.index, |&(index, _)| index)
+                .is_ok_and(|found| evaluated[found].1)
             {
-                continue;
-            }
-            if super::written::written(attribute, self.context).any(|written| {
-                written.index == argument.index
-                    && matches!(written.name, "diagnose_if" | "enable_if")
-            }) {
                 continue;
             }
             self.note_attribute_argument(argument.expression);

@@ -90,6 +90,9 @@ impl<'tu> Context<'tu> {
             parser_token_vectors: RegionVec::new(),
             retained_vectors: RegionVec::new(),
             string_cache,
+            attribute_groups: crate::translation_phases::semantic_analysis::AttributeGroups::new(
+                tu,
+            ),
             canonical_identifiers: ArenaMap::with_hasher_in(FxBuildHasher, tu),
             dangling_else_sites: ArenaMap::with_hasher_in(FxBuildHasher, tu),
             literal_values: DedupArena::new(tu),

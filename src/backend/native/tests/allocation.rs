@@ -312,6 +312,57 @@ fn the_checker_s_state_does_not_grow_with_the_function() {
     }
 }
 
+/// A function that loads `values` integers, all of which stay live until
+/// a chain of additions sums them at the end: more values live at once
+/// than there are registers, so most are spilled, each to its own slot.
+fn values_live_at_once(values: usize) -> String {
+    let mut ir = String::from(
+        "abi lowered
+global @a external size 8, align 8 = zero
+function @main() -> i64 external {
+block0:
+    v0 = global_addr @a
+",
+    );
+    for value in 1..=values {
+        writeln!(ir, "    v{value} = load.i64 volatile v0, align 8").unwrap();
+    }
+    let mut sum = 1;
+    for value in 2..=values {
+        let total = values + value - 1;
+        writeln!(ir, "    v{total} = iadd.i64 v{sum}, v{value}").unwrap();
+        sum = total;
+    }
+    writeln!(ir, "    return v{sum}\n}}").unwrap();
+    ir
+}
+
+#[test]
+fn the_checker_takes_linear_time_in_the_values_live_at_once() {
+    use crate::test_support::processor_time::{
+        assert_linear_cost,
+        processor_time,
+    };
+    // The checker's state holds a fact per live value; each instruction
+    // once filtered the whole state, so `n` values live at once cost `n`
+    // per instruction and the check took time quadratic in `n`.
+    assert_linear_cost("checking values live at once", 16_384, |values| {
+        let ir = values_live_at_once(values);
+        with_selection(&ir, "main", Target::LinuxGnu, |_, mut func, scratch| {
+            let allocation = regalloc::allocate(&mut func, CallConv::of(Target::LinuxGnu), scratch);
+            let (result, time) = processor_time(format_args!("{values} live values"), || {
+                regalloc::rewrite_checked(&mut func, &allocation, scratch)
+            });
+            let largest = result.unwrap();
+            assert!(
+                largest >= values / 2,
+                "{largest} facts for {values} live values"
+            );
+            time
+        })
+    });
+}
+
 /// `statements` copies of `if (x > i) s += h(s, i); else t = h(t, i);` as
 /// a function of three blocks per statement, in each of which only `x`,
 /// `s` and `t` are live, while the function's registers grow with its
@@ -1193,6 +1244,137 @@ fn the_checker_rejects_a_copy_within_the_wrong_spill_slot() {
     })
     .expect_err("the copy is missing");
     assert!(matches!(error.kind, ErrorKind::Order), "{error}");
+}
+
+#[test]
+fn the_checker_rejects_a_function_of_other_blocks() {
+    let arena = Bump::new();
+    let mut func = MFunction::new_in(&arena);
+    let _block = func.block(&arena);
+    let error = check(&func, &[], &[], &arena).expect_err("one block against none");
+    assert!(matches!(error.kind, ErrorKind::Blocks), "{error}");
+}
+
+/// A landing pad starts from the state right after its guarded call, not
+/// from the end of the block: a move between the call and the `Try` that
+/// the pad's value depends on reaches the normal successor only.
+#[test]
+fn the_checker_starts_a_pad_from_the_state_after_its_call() {
+    use crate::backend::native::mir::Callee;
+    let arena = Bump::new();
+    let mut func = MFunction::new_in(&arena);
+    let entry = func.block(&arena);
+    let normal = func.block(&arena);
+    let unwind = func.block(&arena);
+    let v = func.vreg();
+    let phys = Reg::Phys;
+    let mov = |dst, src| MInst::Mov {
+        width: Width::B64,
+        dst,
+        src: Operand::Reg(src),
+    };
+    let call = MInst::Call {
+        callee:        Callee::Reg(phys(PReg::Rdi)),
+        uses:          PRegSet::EMPTY,
+        clobbers:      PRegSet::EMPTY,
+        returns_twice: false,
+        guarded:       true,
+    };
+    let finish = MInst::Try { normal, unwind };
+    let ret = MInst::Ret {
+        uses: PRegSet::EMPTY,
+    };
+    // v0 is defined in %rbx, moved to %r12, and read from %r12 in the pad.
+    let define = mov(phys(PReg::Rbx), phys(PReg::Rdi));
+    let transport = mov(phys(PReg::R12), phys(PReg::Rbx));
+    let use_value = mov(phys(PReg::Rax), phys(PReg::R12));
+    let original_entry = [mov(Reg::Virt(v), phys(PReg::Rdi)), call, finish];
+    let original_unwind = [mov(phys(PReg::Rax), Reg::Virt(v)), ret];
+    let original: &[&[MInst]] = &[&original_entry, &[ret], &original_unwind];
+    func.blocks[normal.index()].insts.push(ret);
+    func.blocks[unwind.index()].insts.extend([use_value, ret]);
+    func.blocks[entry.index()]
+        .insts
+        .extend([define, transport, call, finish]);
+    _ = check(
+        &func,
+        original,
+        &[&[0, INSERTED, 1, 2], &[0], &[0, 1]],
+        &arena,
+    )
+    .expect("the move precedes the call");
+    // With the move after the call, the normal edge still finds v0 in
+    // %r12, but the pad does not.
+    func.blocks[entry.index()].insts.clear();
+    func.blocks[entry.index()]
+        .insts
+        .extend([define, call, transport, finish]);
+    let error = check(
+        &func,
+        original,
+        &[&[0, 1, INSERTED, 2], &[0], &[0, 1]],
+        &arena,
+    )
+    .expect_err("the unwind edge bypasses the move");
+    assert_eq!(error.block, unwind);
+    assert!(
+        matches!(
+            error.kind,
+            ErrorKind::Missing {
+                value: Value::Virt(found),
+                loc:   Loc::Reg(PReg::R12),
+            } if found == v
+        ),
+        "{error}"
+    );
+}
+
+/// A program instruction other than a copy may write a virtual register
+/// only to a register of its class (`placed`).
+#[test]
+fn the_checker_rejects_an_instruction_writing_a_register_of_the_wrong_class() {
+    let arena = Bump::new();
+    let mut func = MFunction::new_in(&arena);
+    let entry = func.block(&arena);
+    let v = func.vreg();
+    let write = |dst| MInst::Mov {
+        width: Width::B64,
+        dst,
+        src: Operand::Imm(3),
+    };
+    let ret = MInst::Ret {
+        uses: PRegSet::EMPTY,
+    };
+    let original = [write(Reg::Virt(v)), ret];
+    func.blocks[entry.index()]
+        .insts
+        .extend([write(Reg::Phys(PReg::Xmm9)), ret]);
+    let error = check(&func, &[&original], &[&[0, 1]], &arena).expect_err("an SSE register");
+    assert_eq!(error.kind, ErrorKind::Shape, "{error}");
+}
+
+/// A program instruction must stay itself with its registers replaced: a
+/// rewrite that changes anything else is rejected.
+#[test]
+fn the_checker_rejects_an_instruction_changed_beyond_its_registers() {
+    let arena = Bump::new();
+    let mut func = MFunction::new_in(&arena);
+    let entry = func.block(&arena);
+    let v = func.vreg();
+    let write = |dst, value| MInst::Mov {
+        width: Width::B64,
+        dst,
+        src: Operand::Imm(value),
+    };
+    let ret = MInst::Ret {
+        uses: PRegSet::EMPTY,
+    };
+    let original = [write(Reg::Virt(v), 3), ret];
+    func.blocks[entry.index()]
+        .insts
+        .extend([write(Reg::Phys(PReg::Rax), 4), ret]);
+    let error = check(&func, &[&original], &[&[0, 1]], &arena).expect_err("another constant");
+    assert_eq!(error.kind, ErrorKind::Shape, "{error}");
 }
 
 #[test]
