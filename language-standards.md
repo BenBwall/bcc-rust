@@ -3640,7 +3640,9 @@ x86-64 Linux with glibc:
   unknown`) and a `target` feature it makes no version for (`ISA 'f16c' is
   not supported in 'target' attribute, use 'arch=' syntax`), and its
   warnings for a list of one version and for `target` on the same function,
-  either of which it then ignores. The differential generator
+  either of which it then ignores. With `always_inline` Clang refuses the
+  function (`noinline` too), and GCC ignores whichever of the two comes
+  second, with its warning. The differential generator
   `scripts/multiversion_differential.py` compares generated programs on
   every arm against GCC and Clang, the version each runs on the host, the
   symbol tables, and objects linked across compilers.

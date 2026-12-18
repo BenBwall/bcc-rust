@@ -698,6 +698,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             return;
         };
         let entity = self.entity_of(binding);
+        if self.attributes.entity(entity).clones.is_some()
+            && self.inlining_conflicts_with_clones(inlining, attribute.name, attribute.source)
+        {
+            return;
+        }
         let attributes = self.attributes.entity(entity);
         if attributes.inlining != Inlining::Never {
             attributes.inlining = inlining;

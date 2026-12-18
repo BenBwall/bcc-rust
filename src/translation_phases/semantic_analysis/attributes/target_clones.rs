@@ -42,6 +42,7 @@ use crate::{
         semantic_analysis::{
             Analyzer,
             CloneVersion,
+            Inlining,
             UnsupportedAttribute,
         },
     },
@@ -83,12 +84,68 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.clone_conflict(attribute.source);
             return;
         }
+        let inlining = self.attributes.entity(entity).inlining;
+        if inlining != Inlining::Default {
+            let name = if inlining == Inlining::Always {
+                "always_inline"
+            } else {
+                "noinline"
+            };
+            if gcc && inlining == Inlining::Always {
+                self.target_warning(
+                    DiagnosticGroup::GccAttributes,
+                    "ignoring attribute 'target_clones' because it conflicts with attribute \
+                     'always_inline'",
+                    attribute.source,
+                );
+                return;
+            }
+            if !gcc {
+                let message = format_in!(
+                    self.scratch,
+                    "attribute 'target_clones' multiversioning cannot be combined with attribute \
+                     '{name}'"
+                );
+                self.target_refusal(message, attribute.source);
+                return;
+            }
+        }
         match self.attributes.entity(entity).clones {
             | Some(previous) if !same_versions(previous, versions) =>
                 self.refuse(UnsupportedAttribute::Multiversioning, attribute.source),
             | Some(_) => {},
             | None => self.attributes.entity(entity).clones = Some(versions),
         }
+    }
+
+    /// What each compiler does with `always_inline` or `noinline`, named
+    /// `name`, on a function `target_clones` makes versions of: Clang
+    /// refuses both, and GCC ignores `always_inline`. Returns whether the
+    /// attribute is to be dropped.
+    pub(super) fn inlining_conflicts_with_clones(
+        &mut self,
+        inlining: Inlining,
+        name: &str,
+        source: SourceVectors,
+    ) -> bool {
+        if self.gcc_identity() {
+            if inlining != Inlining::Always {
+                return false;
+            }
+            let message = format_in!(
+                self.scratch,
+                "ignoring attribute '{name}' because it conflicts with attribute 'target_clones'"
+            );
+            self.target_warning(DiagnosticGroup::GccAttributes, message, source);
+        } else {
+            let message = format_in!(
+                self.scratch,
+                "attribute 'target_clones' multiversioning cannot be combined with attribute \
+                 '{name}'"
+            );
+            self.target_refusal(message, source);
+        }
+        true
     }
 
     /// What each compiler does with `target_clones` and `target` on one

@@ -186,6 +186,37 @@ mod tests {
             ),
             "{stderr}"
         );
+        // `always_inline` (and under Clang `noinline`) with `target_clones`.
+        let inlined = "__attribute__((always_inline, target_clones(\"avx2\", \"default\"))) \
+                       static inline int f(int x) { return x; }\nint g(int x) { return f(x); }\n";
+        let stderr = text(&compile(&["--compiler-identity=clang"], inlined).stderr);
+        assert!(
+            stderr.contains(
+                "attribute 'target_clones' multiversioning cannot be combined with attribute \
+                 'always_inline'"
+            ),
+            "{stderr}"
+        );
+        let stderr = text(&compile(&["--compiler-identity=gcc"], inlined).stderr);
+        assert!(
+            stderr.contains(
+                "ignoring attribute 'target_clones' because it conflicts with attribute \
+                 'always_inline'"
+            ),
+            "{stderr}"
+        );
+        let later = "__attribute__((target_clones(\"avx2\", \"default\"), always_inline)) static \
+                     inline int f(int x) { return x; }\nint g(int x) { return f(x); }\n";
+        let output = compile(&["--compiler-identity=gcc"], later);
+        let stderr = text(&output.stderr);
+        assert!(
+            stderr.contains(
+                "ignoring attribute 'always_inline' because it conflicts with attribute \
+                 'target_clones'"
+            ),
+            "{stderr}"
+        );
+        assert!(text(&output.stdout).contains("f.resolver"), "{stderr}");
         let reversed = "__attribute__((target_clones(\"avx2\", \"default\"), target(\"sse4.2\"))) \
                         int f(int x) { return x; }\n";
         let stderr = text(&compile(&["--compiler-identity=clang"], reversed).stderr);
