@@ -217,6 +217,50 @@ fn msvc_record_alignment_requests_require_the_whole_alignment() {
 }
 
 #[test]
+fn clang_keeps_alignment_requested_before_the_definition() {
+    // Clang 23 merges an alignment request on a declaration of the record
+    // before its definition into the type, on every target (one after the
+    // definition changes nothing); GCC 13.3 ignores it.
+    let source = "struct __attribute__((aligned(4))) F;
+                  struct F { long long x; };
+                  struct __attribute__((aligned(16))) B;
+                  struct B { long long x; };
+                  struct E { long long x; };
+                  struct __attribute__((aligned(16))) E;
+                  #pragma pack(push, 1)
+                  struct PF { char c; struct F m; };
+                  struct PB { char c; struct B m; };
+                  struct PE { char c; struct E m; };
+                  #pragma pack(pop)";
+    check(
+        Target::WindowsMsvc,
+        source,
+        &[
+            ("B", (16, 16, &[])),
+            ("PF", (16, 8, &[("m", 64)])),
+            ("PB", (32, 16, &[("m", 128)])),
+            ("PE", (9, 1, &[("m", 8)])),
+        ],
+    );
+    check(
+        Target::LinuxGnu,
+        source,
+        &[
+            ("B", (16, 16, &[])),
+            ("PF", (9, 1, &[("m", 8)])),
+            ("PB", (17, 1, &[("m", 8)])),
+            ("PE", (9, 1, &[("m", 8)])),
+        ],
+    );
+    check_as(
+        CompilerIdentity::Gcc,
+        Target::LinuxGnu,
+        source,
+        &[("B", (8, 8, &[])), ("PB", (9, 1, &[("m", 8)]))],
+    );
+}
+
+#[test]
 fn system_v_aligned_bit_fields_follow_gcc_and_clang() {
     // GCC and Clang agree: an `aligned` request no larger than the pack
     // aligns the field's start; without a pack an unstraddled field is

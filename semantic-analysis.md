@@ -329,7 +329,11 @@ natively (`pipeline::tests::middle_end::record_layout`), and
   `__declspec(align)`) requires all of its alignment, even when it asks for
   less than its members need (Clang's `ASTContext::isAlignmentRequired`):
   `struct __declspec(align(4)) F { long long x; }` stays 8-aligned inside a
-  `#pragma pack(1)` record. MinGW does not propagate it.
+  `#pragma pack(1)` record. Under Clang's rules a request on a declaration
+  of the record before its definition (`struct __declspec(align(4)) F;`)
+  counts as one on the definition, the largest winning, on every target;
+  GCC ignores attributes on such a declaration. MinGW does not propagate
+  the required alignment.
 - **System V aligned bit-fields.** Without a pack, a bit-field that would
   straddle a unit of its alignment starts the next unit; otherwise an `aligned`
   request no larger than the pack aligns its start. `#pragma pack` overrides
