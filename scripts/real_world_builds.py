@@ -166,6 +166,8 @@ def run_project(manifest, args):
     result = {
         "project": args.project, "version": project["version"], "arm": args.arm,
         "personality": args.personality, "compiler": str(Path(compiler).resolve()),
+        # Which build of the compiler ran, for a campaign that rebuilds it.
+        "compiler_sha256": sha256_file(Path(compiler).resolve()),
         "flags": flags, "label": label, "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "steps": [], "status": "pass",
     }
