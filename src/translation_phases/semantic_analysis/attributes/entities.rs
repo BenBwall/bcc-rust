@@ -212,6 +212,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 let entity = self.entity_of(binding);
                 self.attributes.entity(entity).pure = true;
             }
+            if let Subject::Function { binding, .. } = subject
+                && !self.gcc_identity()
+            {
+                self.note_clone_blocker(binding, rule, attribute);
+            }
             match rule {
                 | Rule::CallDiagnostic => self.apply_call_diagnostic(subject, specifier, attribute),
                 | Rule::Aligned => match subject {
@@ -1582,6 +1587,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         &mut self,
     ) -> SymbolFacts<'tu> {
         let tu = self.types.tu;
+        self.finish_clones();
         self.finish_call_diagnostics();
         self.external_returns_twice();
         self.check_machine_entries();
@@ -1821,6 +1827,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
             let clang = self.context.configuration.compiler_identity().rules() == RuleSet::Clang;
             let (target, indirect) = match names.resolve(request.target) {
+                // Clang's multiversioned function is an indirect function,
+                // which no alias may name.
+                | Ok((target, _)) if clang && self.has_clones(target) => {
+                    self.error(SemanticErrorKind::AliasTarget, request.source, None, None);
+                    continue;
+                },
                 | Ok(resolved) => resolved,
                 | Err(SemanticErrorKind::AliasTarget) if request.ifunc && clang => {
                     self.error(SemanticErrorKind::IfuncTarget, request.source, None, None);
@@ -2160,6 +2172,10 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// The declaration that last wrote each entity's `target`
     /// (`function_target.rs`).
     pub(super) targets: ArenaMap<'s, EntityId, super::function_target::TargetWriter<'s>>,
+    /// Under Clang's identity, the first attribute each function entity was
+    /// given that Clang refuses beside `target_clones`, and where
+    /// (`target_clones.rs`).
+    pub(super) clone_blockers: ArenaMap<'s, EntityId, (&'s str, SourceVectors)>,
     /// Each entity's DLL storage so far.
     pub(super) dll: ArenaMap<'s, EntityId, DllState>,
     /// Where the declaration whose attributes apply begins, which GCC
@@ -2238,6 +2254,7 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             initializing_jumps:  ArenaVec::new_in(scratch),
             pending_dll:         ArenaVec::new_in(scratch),
             targets:             ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            clone_blockers:      ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             dll:                 ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             declaration_start:   None,
             declaration_static:  false,

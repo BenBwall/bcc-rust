@@ -55,6 +55,7 @@ use crate::{
         Signature,
         Symbol,
         Type,
+        Visibility as IrVisibility,
     },
     target::FunctionTarget,
     translation_phases::{
@@ -64,7 +65,6 @@ use crate::{
             CloneVersion,
             Linkage,
             TypeKind,
-            UnsupportedAttribute,
         },
     },
     util::bump::ArenaVec,
@@ -95,10 +95,11 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
         func: FuncId,
         versions: &'tu [CloneVersion<'tu>],
     ) -> Result<(), LoweringErrorKind> {
-        let refuse = |attribute| LoweringErrorKind::Unsupported(Construct::Attribute(attribute));
         let internal = self.sema.bindings[binding].linkage == Linkage::Internal;
-        // An external inline definition: GCC's resolver names versions
-        // nothing defines, and Clang's are discardable.
+        // Semantic analysis warned of an external inline definition, whose
+        // versions GCC never emits, and of a vector of 32 bytes or more,
+        // which travels in the registers each version's features give it:
+        // the function stays one, whose default body runs.
         if !internal
             && self.sema.function_policy(binding).is_some_and(|policy| {
                 matches!(
@@ -107,17 +108,15 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
                 )
             })
         {
-            return Err(refuse(UnsupportedAttribute::TargetClonesInline));
+            return Ok(());
         }
-        // A vector of 32 bytes or more travels in the registers each
-        // version's features give it, which differ between versions.
         if let TypeKind::Function {
             result, parameters, ..
         } = self.sema.types.kind(self.sema.bindings[binding].ty)
         {
             for ty in parameters.iter().copied().chain([result]) {
                 if super::wide_vectors::widest_vector(&self.sema.types, ty)? >= 32 {
-                    return Err(refuse(UnsupportedAttribute::TargetClonesFeature));
+                    return Ok(());
                 }
             }
         }
@@ -151,6 +150,18 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
             };
             let clone = self.module.declare_function(clone_name, signature, linkage);
             self.symbol_attributes(binding, Symbol::Function(clone));
+            // A local version has the default visibility, which GCC gives
+            // every one of its symbols, and GCC leaves the default version
+            // in `.text` where the others keep the function's section.
+            let mut attributes = self.module.symbol_attributes(Symbol::Function(clone));
+            if linkage == IrLinkage::Internal {
+                attributes.visibility = IrVisibility::Default;
+            }
+            if gcc && version.test.is_none() {
+                attributes.section = None;
+            }
+            self.module
+                .set_symbol_attributes(Symbol::Function(clone), attributes);
             let target = version.target.or_else(|| {
                 self.sema
                     .entity_attributes(binding)
@@ -195,6 +206,17 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
         self.module.function_mut(func).linkage = linkage;
         let mut attributes = self.module.symbol_attributes(Symbol::Function(func));
         attributes.ifunc = Some(Symbol::Function(resolver));
+        // GCC gives the indirect function and the resolver the default
+        // visibility whatever the function's own or `-fvisibility=` says;
+        // Clang's are definitions `-fvisibility=` reaches.
+        if gcc {
+            attributes.visibility = IrVisibility::Default;
+            for symbol in [Symbol::Function(func), Symbol::Function(resolver)] {
+                _ = self.explicit_visibility.insert(symbol);
+            }
+        } else {
+            _ = self.indirect_definitions.insert(Symbol::Function(func));
+        }
         self.module
             .set_symbol_attributes(Symbol::Function(func), attributes);
         if !gcc {
@@ -207,6 +229,7 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
             let alias = self.module.declare_function(alias_name, signature, linkage);
             self.module
                 .set_symbol_attributes(Symbol::Function(alias), attributes);
+            _ = self.indirect_definitions.insert(Symbol::Function(alias));
         }
         let source = self.sema.bindings[binding].name.source_vectors;
         self.define_resolver(resolver, versions, &clones, gcc, source)?;
@@ -331,6 +354,17 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
         builder.finish();
         self.defines_symbol(Symbol::Function(resolver));
         Ok(())
+    }
+
+    /// The default version of `func`, which `binding` declares, if
+    /// `target_clones` made it an indirect function.
+    pub(super) fn default_version(&self, binding: usize, func: FuncId) -> Option<FuncId> {
+        let clones = self.clones_of(func)?;
+        let index = self
+            .clone_versions(binding)?
+            .iter()
+            .position(|version| version.test.is_none())?;
+        clones.get(index).copied()
     }
 
     /// The versions of the indirect function `func`, if `target_clones`

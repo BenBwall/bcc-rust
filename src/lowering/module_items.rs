@@ -261,6 +261,9 @@ pub(super) struct Unit<'a, 'tu, 'ir> {
     pub(super) clone_bodies: ArenaMap<'a, FuncId, super::multiversion::CloneBody<'tu>>,
     /// The version whose body is being lowered, if one is.
     pub(super) current_clone: Option<(FuncId, super::multiversion::CloneBody<'tu>)>,
+    /// The indirect functions Clang makes of a function `target_clones`
+    /// gives versions, which `-fvisibility=` reaches as definitions.
+    pub(super) indirect_definitions: ArenaSet<'a, Symbol>,
 }
 
 impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
@@ -3428,6 +3431,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             clones: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tables),
             clone_bodies: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tables),
             current_clone: None,
+            indirect_definitions: ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, tables),
         })
     }
 }

@@ -233,12 +233,13 @@ mod tests {
         );
     }
 
-    /// What bcc does not make is refused by name: other targets, processor
-    /// versions, GCC's repeated entries, external inline definitions and
-    /// Clang's `target("default")`; GCC reads `target("default")` as no
-    /// options in C.
+    /// Where bcc makes no versions but the compiler would, the default
+    /// version runs, a correct translation, with a warning that names why,
+    /// as on `main`: other targets, processor versions, GCC's repeated
+    /// entries, external inline definitions, wide vectors, a label address
+    /// in a static object under Clang, and Clang's lone `target("default")`.
     #[test]
-    fn what_bcc_does_not_make_is_refused_by_name() {
+    fn what_bcc_does_not_make_runs_its_default_version() {
         let plain =
             "__attribute__((target_clones(\"avx2\", \"default\"))) int f(int x) { return x; }\n";
         for target in [
@@ -247,42 +248,58 @@ mod tests {
             "x86_64-unknown-linux-musl",
         ] {
             let output = run(&format!("--target={target}"), &[], plain);
+            assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
             let stderr = text(&output.stderr);
-            assert!(
-                stderr.contains("`target_clones` off x86-64 Linux with glibc"),
-                "{target}: {stderr}"
-            );
+            assert!(stderr.contains("attribute ignored"), "{target}: {stderr}");
+            assert!(!text(&output.stdout).contains("resolver"), "{target}");
         }
         let cases = [
             (
                 "clang",
                 "__attribute__((target_clones(\"arch=haswell\", \"default\"))) int f(int x) { \
                  return x; }\n",
-                "`target_clones` versions for a processor (`arch=`)",
+                "for a processor (`arch=`)",
             ),
             (
                 "gcc",
                 "__attribute__((target_clones(\"avx2\", \"avx2\", \"default\"))) int f(int x) { \
                  return x; }\n",
-                "a repeated `target_clones` entry",
+                "whose list repeats a feature",
             ),
             (
                 "gcc",
                 "__attribute__((target_clones(\"avx2\", \"default\"))) inline int f(int x) { \
                  return x; }\nint h(int x) { return f(x); }\n",
-                "`target_clones` on an inline definition with external linkage",
+                "whose definition is an inline definition",
+            ),
+            (
+                "clang",
+                "typedef int v8 \
+                 __attribute__((vector_size(32)));\n__attribute__((target_clones(\"avx2\", \
+                 \"default\"))) v8 f(v8 x) { return x; }\n",
+                "passing or returning a vector of 32 bytes or more",
+            ),
+            (
+                "clang",
+                JUMP_TABLE,
+                "that saves a label's address in a static object",
             ),
             (
                 "clang",
                 "__attribute__((target(\"default\"))) int f(int x) { return x; }\n",
-                "function multiversioning other than `target_clones`",
+                "attribute ignored",
             ),
         ];
         for (identity, source, wanted) in cases {
             let output = compile(&[&format!("--compiler-identity={identity}")], source);
-            assert_eq!(output.status.code(), Some(1), "{source}");
             let stderr = text(&output.stderr);
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{identity} {source}: {stderr}"
+            );
             assert!(stderr.contains(wanted), "{identity} {source}: {stderr}");
+            assert!(!text(&output.stdout).contains("resolver"), "{source}");
         }
         let output = compile(
             &["--compiler-identity=gcc"],
@@ -290,6 +307,83 @@ mod tests {
         );
         assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
         assert!(text(&output.stderr).is_empty(), "{}", text(&output.stderr));
+    }
+
+    /// A function whose static table holds its labels' addresses: GCC
+    /// cannot copy it, and Clang's versions would share the default's
+    /// table.
+    const JUMP_TABLE: &str = "__attribute__((target_clones(\"xop\", \"default\"))) int f(int x) \
+                              {\n  static void *const t[] = { &&zero, &&one };\n  goto *t[x != \
+                              0];\nzero:\n  return 1;\none:\n  return 2;\n}\n";
+
+    /// What each compiler refuses, and what GCC's identity makes, beside
+    /// other attributes: GCC refuses to copy a body whose static object
+    /// holds a label's address; Clang refuses `target_clones` beside
+    /// `visibility`, `weak`, `constructor`, `section` and most other
+    /// declaration attributes, and an alias of the function; GCC gives every
+    /// symbol the default visibility, makes an alias one more indirect
+    /// function and registers the default version as the constructor.
+    #[test]
+    fn other_attributes_get_each_compilers_answer() {
+        let stderr = text(&compile(&["--compiler-identity=gcc"], JUMP_TABLE).stderr);
+        assert!(
+            stderr.contains("clones for 'target_clones' attribute cannot be created"),
+            "{stderr}"
+        );
+        for attribute in [
+            "visibility(\"hidden\")",
+            "weak",
+            "constructor",
+            "section(\"sx\")",
+            "cold",
+            "used",
+        ] {
+            let source = format!(
+                "__attribute__((target_clones(\"avx2\", \"default\"), {attribute})) void f(void) \
+                 {{}}\n"
+            );
+            let output = compile(&["--compiler-identity=clang"], &source);
+            let stderr = text(&output.stderr);
+            assert!(
+                stderr
+                    .contains("attribute 'target_clones' multiversioning cannot be combined with"),
+                "{attribute}: {stderr}"
+            );
+        }
+        let alias = "__attribute__((target_clones(\"avx2\", \"default\"))) int f(void) { return \
+                     7; }\nextern __typeof__(f) g __attribute__((alias(\"f\")));\n";
+        let stderr = text(&compile(&["--compiler-identity=clang"], alias).stderr);
+        assert!(stderr.contains("alias must point to a defined"), "{stderr}");
+        let ir = emit_ir(&["--compiler-identity=gcc"], alias);
+        assert!(
+            ir.contains("function @g() -> i32 external ifunc @f.resolver"),
+            "{ir}"
+        );
+        let hidden = "__attribute__((target_clones(\"avx2\", \"default\"), \
+                      visibility(\"hidden\"))) int f(void) { return 7; }\n";
+        let ir = emit_ir(&["--compiler-identity=gcc"], hidden);
+        assert!(!ir.contains("hidden"), "{ir}");
+        let ir = emit_ir(
+            &["--compiler-identity=gcc", "-fvisibility=hidden"],
+            plain_clone(),
+        );
+        assert!(!ir.contains("hidden"), "{ir}");
+        let ir = emit_ir(
+            &["--compiler-identity=clang", "-fvisibility=hidden"],
+            plain_clone(),
+        );
+        for symbol in ["@f(", "@f.ifunc(", "@f.resolver(", "@f.avx2.0("] {
+            let line = ir.lines().find(|line| line.contains(symbol)).unwrap();
+            assert!(line.contains("hidden"), "{line}");
+        }
+        let constructor = "static int count;\n__attribute__((constructor, target_clones(\"avx2\", \
+                           \"default\"))) static void tick(void) { ++count; }\n";
+        let ir = emit_ir(&["--compiler-identity=gcc"], constructor);
+        assert!(ir.contains("constructor @tick.default"), "{ir}");
+    }
+
+    fn plain_clone() -> &'static str {
+        "__attribute__((target_clones(\"avx2\", \"default\"))) int f(void) { return 7; }\n"
     }
 
     /// The program runs the version the processor's features select, on

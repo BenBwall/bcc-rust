@@ -353,20 +353,6 @@ pub(crate) enum UnsupportedAttribute {
     /// Clang `cpu_dispatch`/`cpu_specific`/`target_version` multiversioning,
     /// and Clang's versions of a function by its `target` attributes.
     Multiversioning,
-    /// GNU `target_clones` off x86-64 Linux with glibc.
-    TargetClonesTarget,
-    /// A `target_clones` version for a feature bcc's `target` does not
-    /// implement, or on a function passing or returning a vector of 32
-    /// bytes or more, whose registers differ between versions.
-    TargetClonesFeature,
-    /// A `target_clones` version for a processor (`arch=`).
-    TargetClonesProcessor,
-    /// A `target_clones` entry repeated under GCC's identity, which GCC
-    /// compiles into two definitions of one symbol.
-    TargetClonesRepeated,
-    /// `target_clones` on an inline definition with external linkage, whose
-    /// versions GCC never emits.
-    TargetClonesInline,
     /// A GCC `optimize` option that changes what the program means
     /// (`wrapv`, `fast-math`, `no-builtin`, `Ofast` and the like) or one bcc
     /// does not know to change nothing, under GCC's identity.
@@ -407,20 +393,9 @@ impl UnsupportedAttribute {
             | Self::Multiversioning =>
                 "function multiversioning other than `target_clones` (`target(\"default\")`, \
                  `target` on several definitions, `cpu_dispatch`, `cpu_specific`, `target_version`)",
-            | Self::TargetClonesTarget => "`target_clones` off x86-64 Linux with glibc",
-            | Self::TargetClonesFeature =>
-                "`target_clones` with a feature bcc's `target` does not implement, or on a \
-                 function passing or returning a vector of 32 bytes or more",
-            | Self::TargetClonesProcessor => "`target_clones` versions for a processor (`arch=`)",
-            | Self::TargetClonesRepeated =>
-                "a repeated `target_clones` entry, which GCC compiles into two definitions of one \
-                 symbol",
             | Self::OptimizeMeaning =>
-                "an `optimize` attribute option that changes what the program means, such as \
-                 `wrapv`, `fast-math` or `no-builtin`, or that bcc does not know to change only \
-                 how fast code is",
-            | Self::TargetClonesInline =>
-                "`target_clones` on an inline definition with external linkage",
+                "an `optimize` attribute option that would change what the program means, such as \
+                 `wrapv`, `fast-math` or `no-builtin`",
             | Self::InitFunctionParameters => "constructors and destructors with parameters",
             | Self::SectionName => "this section name",
             | Self::AliasThreadLocal => "aliases between thread-local and other objects",

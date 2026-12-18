@@ -891,6 +891,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         bits: Option<BitRange>,
         site: CommaSite,
     ) {
+        if let Some(function) = self.functions.current
+            && mentions_label_address(e)
+        {
+            self.function_records[function.id].static_label = true;
+        }
         if self.named_constant_initializer(target, info, e) {
             return;
         }
@@ -3216,4 +3221,29 @@ struct FloatingFormat {
     digits:       u32,
     max_exponent: u32,
     bits:         u32,
+}
+
+/// Whether the static initializer value `e` holds a label's address, alone
+/// or in the arithmetic of an address constant (a label difference too).
+/// GNU extension: GCC manual, "Labels as Values".
+fn mentions_label_address(e: &Expression<'_>) -> bool {
+    match e.kind {
+        | ExpressionType::LabelAddress(_) => true,
+        | ExpressionType::Parenthesized { expression } => mentions_label_address(expression),
+        | ExpressionType::Cast {
+            operand_expression, ..
+        }
+        | ExpressionType::Unary {
+            operand_expression, ..
+        } => mentions_label_address(operand_expression),
+        | ExpressionType::Binary {
+            left_expression,
+            right_expression,
+            ..
+        } => mentions_label_address(left_expression) || mentions_label_address(right_expression),
+        | ExpressionType::Conditional(conditional) =>
+            mentions_label_address(conditional.then_expression)
+                || mentions_label_address(conditional.else_expression),
+        | _ => false,
+    }
 }

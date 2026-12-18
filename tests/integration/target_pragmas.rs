@@ -75,6 +75,79 @@ mod tests {
         assert!(!text.contains("still"), "{text}");
     }
 
+    /// GCC 14: `#pragma GCC optimize` reads its list as GCC does, the last
+    /// level winning, and redefines `__OPTIMIZE__` and `__OPTIMIZE_SIZE__`
+    /// for it until `pop_options` or `reset_options`; an option that would
+    /// change what the program means is refused by name.
+    #[test]
+    fn gcc_optimize_pragmas_follow_the_level() {
+        let program = "#pragma GCC push_options\n#pragma GCC optimize(\"O0\")\n#ifdef \
+                       __OPTIMIZE__\nint a2;\n#endif\n#pragma GCC pop_options\n#ifdef \
+                       __OPTIMIZE__\nint a4;\n#endif\n#pragma GCC optimize(\"Os\")\n#ifdef \
+                       __OPTIMIZE_SIZE__\nint a5;\n#endif\n#pragma GCC reset_options\n#ifdef \
+                       __OPTIMIZE_SIZE__\nint a6;\n#endif\n#pragma GCC \
+                       optimize(\"O0,O3\")\n#ifdef __OPTIMIZE__\nint \
+                       a7;\n#endif\n__attribute__((optimize(\"3\"), optimize(\"unroll-loops\"))) \
+                       int f(void) { return 7; }\n";
+        let output = bcc(&["--compiler-identity=gcc", "-O2", "-E"], program);
+        assert!(output.status.success(), "{}", stderr(&output));
+        let text = stdout(&output);
+        for (name, wanted) in [
+            ("a2", false),
+            ("a4", true),
+            ("a5", true),
+            ("a6", false),
+            ("a7", true),
+        ] {
+            assert_eq!(
+                text.contains(&format!("int {name};")),
+                wanted,
+                "{name}\n{text}"
+            );
+        }
+        let output = bcc(
+            &["--compiler-identity=gcc", "-O2", "--emit=ir"],
+            "#pragma GCC optimize(\"wrapv\")\nint f(int x) { return x + 1 > x; }\n",
+        );
+        assert!(
+            stderr(&output).contains("bcc does not implement '#pragma GCC optimize' with 'wrapv'"),
+            "{}",
+            stderr(&output)
+        );
+        let output = bcc(
+            &["--compiler-identity=gcc", "--emit=ir"],
+            "__attribute__((optimize(\"fast-math\"))) double f(double x) { return x; }\n",
+        );
+        assert!(
+            stderr(&output).contains("an `optimize` attribute option that would change"),
+            "{}",
+            stderr(&output)
+        );
+    }
+
+    /// Clang takes 16 bytes as always lock free where `cmpxchg16b` is
+    /// there; GCC leaves them to libatomic whatever the processor.
+    #[test]
+    fn cx16_decides_sixteen_byte_lock_freedom_under_clang() {
+        let program = "_Static_assert(__atomic_always_lock_free(16, 0) == WANT, \"16\");\n";
+        for (args, want) in [
+            (&["--compiler-identity=clang", "-mcx16"][..], "1"),
+            (&["--compiler-identity=clang", "-march=x86-64-v2"][..], "1"),
+            (
+                &["--compiler-identity=clang", "-march=x86-64-v2", "-mno-cx16"][..],
+                "0",
+            ),
+            (&["--compiler-identity=clang"][..], "0"),
+            (&["--compiler-identity=gcc", "-mcx16"][..], "0"),
+        ] {
+            let define = format!("-DWANT={want}");
+            let mut all = args.to_vec();
+            all.extend_from_slice(&[define.as_str(), "-fsyntax-only"]);
+            let output = bcc(&all, program);
+            assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        }
+    }
+
     /// The functions of a region: one declared in it and defined after it,
     /// a static one defined in it and called after it, and an
     /// `always_inline` one defined in it, which `call_inline` calls after it.

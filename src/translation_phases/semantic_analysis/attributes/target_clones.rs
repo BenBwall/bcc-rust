@@ -22,6 +22,7 @@
 //! C99: §6.7, p. 97; PDF p. 109 (declarations, extended by GNU attributes).
 
 use super::{
+    catalog::Rule,
     entities::Subject,
     written::WrittenAttribute,
 };
@@ -31,6 +32,7 @@ use crate::{
     target::{
         clone_priority,
         cpu_feature_bit,
+        cpu_processor,
         target_attribute_faults,
     },
     translation_phases::{
@@ -42,7 +44,10 @@ use crate::{
         semantic_analysis::{
             Analyzer,
             CloneVersion,
+            DefinitionKind,
             Inlining,
+            Linkage,
+            TypeKind,
             UnsupportedAttribute,
         },
     },
@@ -110,12 +115,163 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 return;
             }
         }
+        if !gcc && let Some(&(blocker, source)) = self.attributes.clone_blockers.get(&entity) {
+            self.clone_blocked(blocker, source);
+            return;
+        }
         match self.attributes.entity(entity).clones {
             | Some(previous) if !same_versions(previous, versions) =>
                 self.refuse(UnsupportedAttribute::Multiversioning, attribute.source),
             | Some(_) => {},
             | None => self.attributes.entity(entity).clones = Some(versions),
         }
+    }
+
+    /// Notes, under Clang's identity, that function `binding` was given
+    /// `attribute`, whose rule is `rule`: Clang refuses `target_clones`
+    /// beside any attribute but a few that change nothing about the
+    /// versions (measured from Clang 23), whichever comes first. `target`,
+    /// `always_inline` and `noinline` have their own words.
+    pub(super) fn note_clone_blocker(
+        &mut self,
+        binding: usize,
+        rule: Rule,
+        attribute: WrittenAttribute<'_>,
+    ) {
+        let name = attribute.name.trim_matches('_');
+        if matches!(
+            rule,
+            Rule::TargetClones
+                | Rule::Target
+                | Rule::NoInline
+                | Rule::AlwaysInline
+                | Rule::Convention(_)
+                | Rule::Ignored
+        ) || CLANG_CLONE_COMPANIONS.contains(&name)
+        {
+            return;
+        }
+        let entity = self.entity_of(binding);
+        if self.attributes.entity(entity).clones.is_some() {
+            self.clone_blocked(name, attribute.source);
+            return;
+        }
+        let name = self.scratch.alloc_str(name);
+        _ = self
+            .attributes
+            .clone_blockers
+            .entry(entity)
+            .or_insert((name, attribute.source));
+    }
+
+    /// Clang's refusal of `target_clones` beside the attribute `name`.
+    fn clone_blocked(&mut self, name: &str, source: SourceVectors) {
+        let message = format_in!(
+            self.scratch,
+            "attribute 'target_clones' multiversioning cannot be combined with attribute '{name}'"
+        );
+        self.target_refusal(message, source);
+    }
+
+    /// Whether the function `binding` declares has `target_clones` versions.
+    pub(in crate::translation_phases::semantic_analysis) fn has_clones(
+        &mut self,
+        binding: usize,
+    ) -> bool {
+        let entity = self.entity_of(binding);
+        self.attributes
+            .entities
+            .get(&entity)
+            .is_some_and(|attributes| attributes.clones.is_some())
+    }
+
+    /// Settles the versions of each function defined in the unit, once its
+    /// body and types are known: one whose body saves a label's address in
+    /// a static object cannot be copied, which GCC refuses and for which bcc
+    /// runs Clang's default version alone (Clang shares the table, whose
+    /// addresses are the default version's); one passing or returning a
+    /// vector of 32 bytes or more (whose registers would differ between
+    /// versions) and an external inline definition (whose versions GCC
+    /// never emits) run their default version alone, with the warning.
+    pub(in crate::translation_phases::semantic_analysis) fn finish_clones(&mut self) {
+        let gcc = self.gcc_identity();
+        for index in 0..self.function_records.len() {
+            let record = &self.function_records[index];
+            let (Some(binding), static_label) = (record.binding, record.static_label) else {
+                continue;
+            };
+            let entity = self.entity_of(binding);
+            if self
+                .attributes
+                .entities
+                .get(&entity)
+                .is_none_or(|attributes| attributes.clones.is_none())
+            {
+                continue;
+            }
+            let name = self.bindings[binding].name.source_vectors;
+            let reason = if static_label {
+                if gcc {
+                    self.target_refusal(
+                        "clones for 'target_clones' attribute cannot be created",
+                        name,
+                    );
+                }
+                "that saves a label's address in a static object"
+            } else if self.passes_wide_vector(binding) {
+                "passing or returning a vector of 32 bytes or more"
+            } else if self.bindings[binding].linkage == Linkage::External
+                && !self.attributes.entity(entity).weak
+                && self.definitions.iter().any(|definition| {
+                    definition.binding == binding && definition.kind == DefinitionKind::Inline
+                })
+            {
+                "whose definition is an inline definition"
+            } else {
+                continue;
+            };
+            if !(gcc && static_label) {
+                self.clone_fallback(reason, name);
+            }
+            self.attributes.entity(entity).clones = None;
+        }
+    }
+
+    /// Whether function `binding` passes or returns a vector of 32 bytes or
+    /// more, alone or in an array.
+    fn passes_wide_vector(&self, binding: usize) -> bool {
+        let TypeKind::Function {
+            result, parameters, ..
+        } = self.types.nodes[self.bindings[binding].ty.index]
+        else {
+            return false;
+        };
+        parameters.iter().copied().chain([result]).any(|mut ty| {
+            while let TypeKind::Array(element, _) = self.types.nodes[ty.index] {
+                ty = element;
+            }
+            matches!(self.types.nodes[ty.index], TypeKind::Vector { .. })
+                && self
+                    .types
+                    .layout(ty)
+                    .is_some_and(|layout| layout.size >= 32)
+        })
+    }
+
+    /// Warns that bcc makes no versions of a function, for `reason`, and
+    /// compiles its default version alone: every version computes the same
+    /// function, so that is a correct translation of the program.
+    pub(in crate::translation_phases::semantic_analysis) fn clone_fallback(
+        &mut self,
+        reason: &str,
+        source: SourceVectors,
+    ) {
+        let message = format_in!(
+            self.scratch,
+            "'target_clones' attribute ignored: bcc makes no versions of a function {reason}; its \
+             default version runs"
+        );
+        self.target_warning(DiagnosticGroup::IgnoredAttributes, message, source);
     }
 
     /// What each compiler does with `always_inline` or `noinline`, named
@@ -249,6 +405,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let command_line = self.context.configuration.code_options().x86_features;
         let mut versions: ArenaVec<'tu, CloneVersion<'tu>> = ArenaVec::new_in(self.types.tu);
         let mut defaults = 0;
+        let mut fallback = None::<&str>;
         for (index, &(entry, literal)) in entries.iter().enumerate() {
             let index = u32::try_from(index).unwrap_or(u32::MAX);
             if versions.iter().any(|version| version.name == entry) {
@@ -257,8 +414,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     return None;
                 }
                 if gcc {
-                    self.refuse(UnsupportedAttribute::TargetClonesRepeated, source);
-                    return None;
+                    // GCC compiles both into one symbol; bcc runs the default.
+                    _ = fallback.get_or_insert("whose list repeats a feature");
+                    continue;
                 }
                 self.target_warning(
                     DiagnosticGroup::FunctionMultiversion,
@@ -277,9 +435,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 });
                 continue;
             }
-            if entry.starts_with("arch=") {
-                self.refuse(UnsupportedAttribute::TargetClonesProcessor, source);
-                return None;
+            if let Some(processor) = entry.strip_prefix("arch=")
+                && cpu_processor(processor, !gcc).is_some()
+            {
+                _ = fallback.get_or_insert("for a processor (`arch=`)");
+                continue;
             }
             let test = clone_priority(entry, !gcc)
                 .and_then(|priority| Some((cpu_feature_bit(entry, !gcc)?, priority)));
@@ -291,8 +451,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             // A feature bcc's `target` does not implement, which it refuses
             // with that attribute's words.
             if target_attribute_faults(entry, !gcc).next().is_some() {
-                self.refuse(UnsupportedAttribute::TargetClonesFeature, source);
-                return None;
+                _ = fallback.get_or_insert("for a feature bcc's `target` does not implement");
+                continue;
             }
             versions.push(CloneVersion {
                 name: entry,
@@ -330,6 +490,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     source,
                 );
             }
+            return None;
+        }
+        if let Some(reason) = fallback {
+            self.clone_fallback(reason, source);
             return None;
         }
         Some(self.types.tu.alloc_slice_copy(&versions))
@@ -372,6 +536,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 }
+
+/// The attributes Clang 23 takes beside `target_clones` (measured: each
+/// other declaration attribute it refuses).
+const CLANG_CLONE_COMPANIONS: &[&str] =
+    &["nothrow", "nonnull", "noreturn", "artificial", "gnu_inline"];
 
 /// Whether two declarations list the same versions.
 fn same_versions(left: &[CloneVersion<'_>], right: &[CloneVersion<'_>]) -> bool {

@@ -187,6 +187,7 @@ impl Unit<'_, '_, '_> {
         for symbol in symbols {
             let mut attributes = self.module.symbol_attributes(symbol);
             let defined = attributes.alias.is_some()
+                || self.indirect_definitions.contains(&symbol)
                 || match symbol {
                     | Symbol::Function(func) => self.module.function(func).body.is_some(),
                     | Symbol::Global(global) => self.module.global(global).init.is_some(),
@@ -313,8 +314,18 @@ impl Unit<'_, '_, '_> {
             match result {
                 | Ok((from, to)) => {
                     let mut attributes = self.module.symbol_attributes(from);
+                    // GCC's alias of a function `target_clones` made an
+                    // indirect function is one more indirect function on
+                    // its resolver, as the object's symbol says.
+                    let resolver = match to {
+                        | Symbol::Function(func) if self.clones_of(func).is_some() =>
+                            self.module.symbol_attributes(to).ifunc,
+                        | _ => None,
+                    };
                     if alias.ifunc {
                         attributes.ifunc = Some(to);
+                    } else if let Some(resolver) = resolver {
+                        attributes.ifunc = Some(resolver);
                     } else {
                         attributes.alias = Some(to);
                     }
@@ -325,7 +336,12 @@ impl Unit<'_, '_, '_> {
         }
         for init in self.sema.symbols.init_functions {
             let source = self.sema.bindings[init.binding].name.source_vectors;
-            match self.function(init.binding) {
+            // GCC runs the default version of a constructor `target_clones`
+            // gives versions.
+            match self
+                .function(init.binding)
+                .map(|func| self.default_version(init.binding, func).unwrap_or(func))
+            {
                 | Ok(func) => self.module.add_init_function(InitFunction {
                     kind: match init.kind {
                         | InitFunctionKind::Constructor => InitKind::Constructor,

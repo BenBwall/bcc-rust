@@ -214,9 +214,9 @@ fn clang_rule(
         // WebAssembly's `target` names its own features, which bcc drops.
         | Rule::Target if target.is_wasm() => Rule::Ignored,
         // Versions are made where both compilers dispatch through a GNU
-        // indirect function bcc's back ends carry.
-        | Rule::TargetClones if target != Target::LinuxGnu =>
-            Rule::Unsupported(UnsupportedAttribute::TargetClonesTarget),
+        // indirect function bcc's back ends carry; elsewhere the default
+        // version runs, a correct translation, with the warning.
+        | Rule::TargetClones if target != Target::LinuxGnu => Rule::Ignored,
         | rule => rule,
     });
     // A name Clang lists in this spelling takes bcc's rule for it, or has

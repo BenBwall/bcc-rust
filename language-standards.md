@@ -3657,16 +3657,37 @@ x86-64 Linux with glibc:
   each compiler's symbols on both back ends (800 comparisons), and 708
   links of bcc's definitions with the other compiler's callers, and the
   other way round, run alike.
-- Refused by name: the attribute off x86-64 Linux with glibc (Clang calls
-  a resolver directly on Windows; musl has no indirect functions; bcc's
-  wasm back end none), a version for a processor (`arch=`), a feature
-  bcc's `target` does not implement, a function passing or returning a
-  vector of 32 bytes or more (whose registers would differ between
-  versions), under GCC's identity a repeated feature (which GCC compiles
-  into two definitions of one symbol), and an external inline definition
-  (whose versions GCC never emits). Clang's other multiversioning (`target`
-  on several definitions, `target("default")`, `cpu_dispatch`,
-  `cpu_specific`; `target_version` is AArch64's) stays refused by name.
+- Where bcc makes no versions the compiler would, the default version
+  runs, which is a correct translation (every version computes the same
+  function), with a warning that names why, as before multiversioning:
+  off x86-64 Linux with glibc (`attribute ignored`: Clang calls a resolver
+  directly on Windows; musl has no indirect functions), a version for a
+  processor (`arch=`), a feature bcc's `target` does not implement, a
+  function passing or returning a vector of 32 bytes or more (whose
+  registers would differ between versions), under GCC's identity a
+  repeated feature (which GCC compiles into two definitions of one
+  symbol), an external inline definition (whose versions GCC never
+  emits), and under Clang's identity a body whose static object holds a
+  label's address (Clang's versions share that table, which points into
+  the default version). Clang's lone `target("default")` is ignored with
+  the warning; Clang's `target` on several definitions, `cpu_dispatch`
+  and `cpu_specific` stay refused by name.
+- Other attributes: GCC refuses to copy a body whose static object holds a
+  label's address (`clones for 'target_clones' attribute cannot be
+  created`). Clang refuses `target_clones` beside any declaration
+  attribute but `nothrow`, `nonnull`, `noreturn`, `artificial`,
+  `gnu_inline` and calling conventions (measured: `weak`, `visibility`,
+  `section`, `used`, `constructor`, `destructor`, `cold`, `format` and the
+  rest), on any declaration of the function, in its words, and an alias of
+  the function (`alias must point to a defined variable or function`).
+  Under GCC's identity every symbol of the function has the default
+  visibility, whatever `visibility` or `-fvisibility=` says (Clang's are
+  definitions `-fvisibility=` reaches); the default version stays in
+  `.text` where the others keep a `section`; an alias of the function is
+  one more indirect function on its resolver; and a constructor or
+  destructor registers its default version, as GCC 14 emits them. Static
+  objects of the body are one object shared by every version, as in both
+  compilers, and so are `__func__` and nested functions' statics.
 
 ### Target pragmas (2026-12-18)
 
@@ -3709,18 +3730,20 @@ Clang 23:
   GCC refuses as it refuses the attribute's, and a pragma inside a
   function) are reported in its words; the pragma is then ignored.
   `#pragma GCC optimize` and the `optimize` attribute, under GCC's identity,
-  are refused by name where an option changes what the program means
-  (`wrapv`, `trapv`, `fast-math` and its parts, `no-builtin`, `Ofast`, any
-  `-m` option, and every option not known to change only how fast or small
-  the code is; `configuration/optimize.rs`), or turns floating exceptions on
-  where `-fno-trapping-math` dropped them; bcc has no per-function options.
-  The pragma is also refused for an optimization level other than the
-  command line's, since GCC redefines `__OPTIMIZE__`, `__OPTIMIZE_SIZE__`
-  and `__NO_INLINE__` after it when it compiles (not under GCC 13's `-E`);
-  the attribute's levels leave the macros alone and change nothing bcc must
-  honor. The options that change only speed or size (`unroll-loops`,
+  read their lists as GCC does (a number is `-O` of it, the last level
+  wins) and are refused by name where an option would change what the
+  program means if honored (`wrapv`, `trapv`, the `fast-math` family,
+  `no-builtin`, `Ofast`, any `-m` option and the other options of
+  `configuration/optimize.rs`), or turns floating exceptions on where
+  `-fno-trapping-math` dropped them; bcc has no per-function options. A
+  level changes only speed, and is accepted; after the pragma, as GCC 14
+  compiles it, `__OPTIMIZE__` and `__OPTIMIZE_SIZE__` say what the level
+  says, until `pop_options` restores or `reset_options` returns to the
+  command line's (GCC's `-E` leaves them, bcc's `-E` does not; GCC leaves
+  `__NO_INLINE__` alone). The attribute's levels leave the macros alone.
+  Every other option changes only speed or size (`unroll-loops`,
   `no-inline`, `strict-aliasing`, which bcc's absent type-based alias
-  analysis makes the same as `no-strict-aliasing`, and their kin) are
+  analysis makes the same as `no-strict-aliasing`, and their kin) and is
   accepted and ignored, which no program can tell. Clang knows neither the
   attribute nor GCC's pragma: its identity ignores both (bcc does not give
   Clang's `-Wunknown-attributes` warning for the attribute), and `#pragma

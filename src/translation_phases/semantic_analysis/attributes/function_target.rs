@@ -7,8 +7,9 @@
 //! the attribute over an entity's declarations its own way too: Clang keeps a
 //! declaration's first `target`, which every later declaration inherits, and
 //! takes another text on a redeclaration for multiversioning, which bcc
-//! refuses, as it refuses Clang's `target("default")`; GCC, which knows
-//! no such multiversioning in C, reads `default` as no options at all. GCC
+//! refuses (Clang's `target("default")` alone it ignores with a warning,
+//! as the default version is the plain function); GCC, which knows no such
+//! multiversioning in C, reads `default` as no options at all. GCC
 //! reads every `target` of a declaration in order, and a later declaration's
 //! replace an earlier one's, even after the definition. Lowering carries the
 //! result to the IR function, the back ends to the code, and calls of
@@ -126,13 +127,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             );
             return;
         };
-        // The default version of a multiversioned function, which Clang
-        // makes of a function whose only `target` says `default`. GCC knows
+        // The default version of a multiversioned function. GCC knows
         // such versions in C++ only, and in C reads the text as no options
         // at all.
         if text == "default" {
+            // Clang's lone default version runs as the plain function does.
             if !gcc {
-                self.refuse(UnsupportedAttribute::Multiversioning, attribute.source);
+                self.ignored(attribute);
             }
             return;
         }
