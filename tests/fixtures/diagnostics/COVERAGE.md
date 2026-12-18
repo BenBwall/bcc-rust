@@ -711,7 +711,12 @@ ignored `dllexport` at its declaration, by the model (Clang reports other
 errors there for SEH on this target). `clang_extension_pragmas.known`, whose
 80 cases stopped at a later fatal error than Clang, is gone, and
 `extension_pragmas_main.matrix` was regenerated: 76 of its units print the
-same diagnostics as `main` in Clang's order.
+same diagnostics as `main` in Clang's order. On 18 December 2026 what analysis
+checks before or after reading a place (`#pragma pack`, labels, jumps,
+what is checked once the unit is analyzed) got report points of its own,
+which moved `sema-type-generic-recovery` to Clang's order, and
+`error_limit_corpus::mixed_units_are_cut_where_the_unlimited_output_is`
+replays 240 units of the review's generator under both identities.
 What remains is listed in the design note.
 
 ### Remaining output issues
