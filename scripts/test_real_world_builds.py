@@ -345,6 +345,18 @@ class ResultTests(unittest.TestCase):
             self.assertEqual(result["status"], "test-unreported")
 
 
+class VolatileAnswerTests(unittest.TestCase):
+    def test_a_projects_volatile_answers_are_not_compared(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "p-bcc.json"
+            path.write_text(json.dumps({
+                "project": "p", "arm": "bcc", "label": "p-bcc", "status": "pass", "steps": [],
+                "configure": {"autoconf.h:STAMP": "\"12:00\"", "autoconf.h:HAVE_X": "1"}}))
+            manifest = {"p": {"steps": [], "volatile_answers": ["autoconf.h:STAMP"]}}
+            result = rwb.load_result(path, manifest)
+            self.assertEqual(result["configure"], {"autoconf.h:HAVE_X": "1"})
+
+
 class AggregateTests(unittest.TestCase):
     def test_a_recounted_result_takes_its_steps_status(self):
         # An older result said test-fail for a step a newer manifest

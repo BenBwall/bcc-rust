@@ -628,7 +628,12 @@ def load_result(path, manifest=None):
     if (logs / "compiles.jsonl").is_file():
         result["compiles"] = summarize_compiles(read_compile_log(logs / "compiles.jsonl"))
     manifest = load_manifest() if manifest is None else manifest
-    steps = {step["name"]: step for step in manifest.get(result["project"], {}).get("steps", [])}
+    project = manifest.get(result["project"], {})
+    # Answers that change from run to run whatever the compiler (a time
+    # stamp a configure step writes) are not compared.
+    for key in project.get("volatile_answers", ()):
+        result.get("configure", {}).pop(key, None)
+    steps = {step["name"]: step for step in project.get("steps", [])}
     for outcome in result["steps"]:
         step, log = steps.get(outcome["name"]), logs / f"{outcome['name']}.log"
         if step is None or not log.is_file():
