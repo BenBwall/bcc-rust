@@ -1247,6 +1247,15 @@ fn the_checker_rejects_a_copy_within_the_wrong_spill_slot() {
 }
 
 #[test]
+fn the_checker_rejects_a_function_of_other_blocks() {
+    let arena = Bump::new();
+    let mut func = MFunction::new_in(&arena);
+    let _block = func.block(&arena);
+    let error = check(&func, &[], &[], &arena).expect_err("one block against none");
+    assert!(matches!(error.kind, ErrorKind::Blocks), "{error}");
+}
+
+#[test]
 fn the_checker_rejects_a_slot_overwritten_while_a_copy_of_it_lives() {
     // The program sets v0 again before reading v1. Both live in slot 0, so
     // the new v0 overwrites the v1 the slot held: the slot cannot hold the
