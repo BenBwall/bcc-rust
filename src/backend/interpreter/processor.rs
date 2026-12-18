@@ -46,13 +46,13 @@ use crate::ir::{
 /// XSAVE-Enabled Features".
 pub(super) const XCR0: u128 = 0b111;
 
-/// A register of CPUID's result.
+/// A register of CPUID's result that reports features, by its place in
+/// the result (EAX, which reports none, is 0).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Register {
-    Eax,
-    Ebx,
-    Ecx,
-    Edx,
+    Ebx = 1,
+    Ecx = 2,
+    Edx = 3,
 }
 
 /// The features: the name `__builtin_cpu_supports` gives one, if it gives
