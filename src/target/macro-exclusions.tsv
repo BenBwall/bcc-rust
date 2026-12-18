@@ -18,7 +18,6 @@ __FPCLASS_POSSUBNORMAL	The masks of __builtin_isfpclass follow the compiler iden
 __FPCLASS_POSZERO	The masks of __builtin_isfpclass follow the compiler identity; defined beside the identity macros.
 __FPCLASS_QNAN	The masks of __builtin_isfpclass follow the compiler identity; defined beside the identity macros.
 __FPCLASS_SNAN	The masks of __builtin_isfpclass follow the compiler identity; defined beside the identity macros.
-__FXSR__	Vector/CPU intrinsics, inline assembly and address-space semantics are not implemented.
 __GCC_CONSTRUCTIVE_SIZE	Vector/CPU intrinsics, inline assembly and address-space semantics are not implemented.
 __GCC_DESTRUCTIVE_SIZE	Vector/CPU intrinsics, inline assembly and address-space semantics are not implemented.
 __GCC_HAVE_DWARF2_CFI_ASM	Follows the unwind tables and -g on ELF targets; defined beside the identity macros.

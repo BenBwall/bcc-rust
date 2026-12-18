@@ -2540,7 +2540,6 @@ backend work before they can be enabled.
 | `__FPCLASS_POSZERO` | The masks of __builtin_isfpclass follow the compiler identity; defined beside the identity macros. |
 | `__FPCLASS_QNAN` | The masks of __builtin_isfpclass follow the compiler identity; defined beside the identity macros. |
 | `__FPCLASS_SNAN` | The masks of __builtin_isfpclass follow the compiler identity; defined beside the identity macros. |
-| `__FXSR__` | Vector/CPU intrinsics, inline assembly and address-space semantics are not implemented. |
 | `__GCC_CONSTRUCTIVE_SIZE` | Vector/CPU intrinsics, inline assembly and address-space semantics are not implemented. |
 | `__GCC_DESTRUCTIVE_SIZE` | Vector/CPU intrinsics, inline assembly and address-space semantics are not implemented. |
 | `__GCC_HAVE_DWARF2_CFI_ASM` | Follows the unwind tables and -g on ELF targets; defined beside the identity macros. |
@@ -2641,7 +2640,7 @@ frozen listing too.
 | `__DBL_IS_IEC_60559__`, `__FLT_IS_IEC_60559__`, `__LDBL_IS_IEC_60559__`, `__VERSION__` | Part of the GCC identity claim, written beside the identity macros. |
 | `__DEC128_*`, `__DEC32_*`, `__DEC64_*`, `__DECIMAL_BID_FORMAT__`, `__DEC_EVAL_METHOD__` | Decimal floating characteristics follow the targets that have the types (target/interchange_floats.rs). |
 | `__FLT_EVAL_METHOD__`, `__GCC_IEC_559`, `__GCC_IEC_559_COMPLEX`, `__LONG_LONG_WIDTH__`, `__NO_INLINE__`, `__SCHAR_WIDTH__`, `__STDC_UTF_16__`, `__STDC_UTF_32__` | Follows the options and language mode; written by the GCC identity's macros. |
-| `__FXSR__`, `__GCC_CONSTRUCTIVE_SIZE`, `__GCC_DESTRUCTIVE_SIZE`, `__SEG_FS`, `__SEG_GS` | Vector/CPU intrinsics, inline assembly and address-space semantics are not implemented. |
+| `__GCC_CONSTRUCTIVE_SIZE`, `__GCC_DESTRUCTIVE_SIZE`, `__SEG_FS`, `__SEG_GS` | Vector/CPU intrinsics, inline assembly and address-space semantics are not implemented. |
 | `__GCC_HAVE_DWARF2_CFI_ASM` | Follows the unwind tables and -g on ELF targets; defined beside the identity macros. |
 | `__GNUC_EXECUTION_CHARSET_NAME`, `__GNUC_MINOR__`, `__GNUC_PATCHLEVEL__`, `__GNUC_STDC_INLINE__`, `__GNUC_WIDE_EXECUTION_CHARSET_NAME`, `__GNUC__`, `__STDC_HOSTED__` | Compiler identity/version or hosted-mode contract owned separately. |
 | `__GXX_ABI_VERSION` | C++ ABI and type-info semantics are not implemented. |
