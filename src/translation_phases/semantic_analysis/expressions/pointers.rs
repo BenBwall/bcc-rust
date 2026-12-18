@@ -542,12 +542,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let (mut to, mut of) = (target, from);
         let mut discarded = TypeQualifiers::empty();
         let mut added = TypeQualifiers::empty();
-        loop {
-            let (Some(inner_to), Some(inner_of)) =
-                (self.pointer_target(to), self.pointer_target(of))
-            else {
-                break;
-            };
+        while let (Some(inner_to), Some(inner_of)) =
+            (self.pointer_target(to), self.pointer_target(of))
+        {
             (to, of) = (inner_to, inner_of);
             let functions = matches!(self.types.nodes[to.index], TypeKind::Function { .. })
                 && matches!(self.types.nodes[of.index], TypeKind::Function { .. });
@@ -704,11 +701,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     pub(in crate::translation_phases::semantic_analysis) fn string_plus_int(
         &mut self,
         e: &'tu Expression<'tu>,
+        operator: crate::translation_phases::parsing::syntax::BinaryOperator,
         left: ExpressionInfo<'tu>,
         right: ExpressionInfo<'tu>,
     ) {
-        if self.context.configuration.compiler_identity().rules()
-            != crate::configuration::RuleSet::Clang
+        if operator != crate::translation_phases::parsing::syntax::BinaryOperator::Addition
+            || self.context.configuration.compiler_identity().rules()
+                != crate::configuration::RuleSet::Clang
         {
             return;
         }

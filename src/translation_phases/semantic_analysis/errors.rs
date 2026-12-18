@@ -1754,7 +1754,6 @@ impl SemanticErrorKind {
             | Self::CastQual => "the cast drops a qualifier",
             | Self::IncompatibleImplicitBuiltin => "implicitly declared here",
             | Self::StringPlusInt => "a pointer into the string",
-            | Self::Prototype(..) => "no prototype",
             | Self::ClDivideByZero => "the divisor is zero",
             | Self::ClError(_) => "here",
             | Self::ClReturnFlow { .. } => "control reaches the end of the function",
@@ -1768,7 +1767,7 @@ impl SemanticErrorKind {
             | Self::ShadowOrBody(_) => "this may not be what it looks like",
             | Self::Parentheses(_) => "this may not group as written",
             | Self::KnrPromotedParameter => "the prototype gives it another type",
-            | Self::DeprecatedNonPrototype => "no prototype",
+            | Self::DeprecatedNonPrototype | Self::Prototype(..) => "no prototype",
             | Self::Nonnull(crate::configuration::DiagnosticGroup::Nonnull, _) =>
                 "this argument is null",
             | Self::Nonnull(..) => "this is never null",
@@ -3904,6 +3903,7 @@ impl SemanticErrorKind {
             | Self::SwitchCases(group)
             | Self::ReturnFlow(group)
             | Self::Fallthrough(group)
+            | Self::Prototype(group, _)
             | Self::Nonnull(group, _) => Some(group),
             | Self::UndefinedInternal(group) => group,
             | Self::Unused(rule) => Some(rule.group()),
@@ -3913,7 +3913,6 @@ impl SemanticErrorKind {
             | Self::CastQual => Some(G::CastQual),
             | Self::IncompatibleImplicitBuiltin => Some(G::BuiltinDeclarationMismatch),
             | Self::StringPlusInt => Some(G::StringPlusInt),
-            | Self::Prototype(group, _) => Some(group),
             | Self::KnrPromotedParameter => Some(G::KnrPromotedParameter),
             | Self::DeprecatedNonPrototype => Some(G::DeprecatedNonPrototype),
             | Self::CallArgumentCount => Some(G::CallArgumentCount),

@@ -107,7 +107,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let name = self.bindings[index].name.name;
         let earlier = self.prototype_warnings.file_scope.get(&name).copied();
         if definition {
-            self.prototype_warnings.earlier = Some(earlier);
+            self.prototype_warnings.earlier = earlier;
         }
         if self.scope == 0 {
             let prototype = matches!(
@@ -135,7 +135,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         f: &'tu FunctionDefinition<'tu>,
         index: usize,
     ) {
-        let earlier = self.prototype_warnings.earlier.take().flatten();
+        let earlier = self.prototype_warnings.earlier.take();
         self.prototype_warnings.definition_declarator = None;
         let configuration = self.context.configuration;
         if configuration.standard() >= CStandard::C23
@@ -367,7 +367,7 @@ pub(super) struct State<'s> {
     pub(super) definition_declarator: Option<usize>,
     /// What [`Analyzer::function_declared`] found before the definition
     /// being declared.
-    earlier: Option<Option<Earlier>>,
+    earlier: Option<Earlier>,
     /// Clang's missing prototype, reported once the body is finished.
     finishing: Option<Finishing>,
 }

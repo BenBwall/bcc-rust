@@ -563,9 +563,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 return result;
             }
         }
-        if compound.is_none() && op == B::Addition {
-            self.string_plus_int(e, left, right);
-        }
         let op = compound.unwrap_or(op);
         // GCC subscripts a register array without taking its address
         // ("ISO C forbids subscripting 'register' array" under -pedantic);

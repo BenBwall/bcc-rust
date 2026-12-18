@@ -986,7 +986,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 let parameter = analyzer.bindings[entry.binding].kind == BindingKind::Parameter;
                 if parameter && clang {
                     analyzer.report_unused_parameter(entry.binding, entry.name, true);
-                } else if !(trapped && !parameter) {
+                } else if !trapped || parameter {
                     analyzer.report_unused_variable(entry.binding, entry.name);
                 }
             }
