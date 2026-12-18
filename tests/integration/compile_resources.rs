@@ -1329,4 +1329,53 @@ void f(int x, unsigned v)                  {{
             );
         }
     }
+
+    /// The interpreter kept each byte of a program's data as a 12-byte
+    /// cell (the byte, its tag and an 8-byte pointer provenance), so 16 MiB
+    /// of static data peaked 192 MiB above a program with none, 12.0 bytes
+    /// per byte in a debug build. The byte and its tag are now arrays of
+    /// their own and an object gets a provenance array only once it holds
+    /// a pointer, so the same data costs about two bytes per byte. The
+    /// bound is four, the smaller of two runs; a ratio to the data's size
+    /// holds on any host, and [`run_child`] keeps the host's huge pages out
+    /// of the peak.
+    #[test]
+    fn interpreted_data_costs_few_bytes_per_byte() {
+        let budget = Budget {
+            megabytes: 1500,
+            seconds:   HANG_GUARD,
+        };
+        let program = |bytes: u64| {
+            format!(
+                "static unsigned char buffer[{bytes}u];\nint main(void) {{\n  unsigned long sum = \
+                 0;\n  for (unsigned long i = 0; i < sizeof buffer; i += 4096) {{\n    buffer[i] \
+                 = (unsigned char)i;\n    sum += buffer[i];\n  }}\n  return (int)(sum & 1);\n}}\n"
+            )
+        };
+        let args = [
+            "--target=x86_64-unknown-linux-gnu",
+            "-nostdlibinc",
+            "--interpret",
+        ];
+        let data = 16_u64 << 20;
+        let mut per_byte = u64::MAX;
+        for _ in 0..2 {
+            let (_, _, _, empty) = run_child(&program(4096), &args, false, budget);
+            let (status, messages, _, peak) = run_child(&program(data), &args, false, budget);
+            assert!(libc::WIFEXITED(status), "status {status:#x}\n{messages}");
+            let bytes = peak.saturating_sub(empty) * 100 / data;
+            eprintln!(
+                "{}.{:02} bytes of peak per byte of data",
+                bytes / 100,
+                bytes % 100
+            );
+            per_byte = per_byte.min(bytes);
+        }
+        assert!(
+            per_byte <= 400,
+            "the interpreter peaked {}.{:02} bytes above an empty program per byte of data",
+            per_byte / 100,
+            per_byte % 100
+        );
+    }
 }
