@@ -28,6 +28,7 @@ mod compile_resources;
 mod complex_integers;
 mod debug_info;
 mod decimal_float;
+mod diagnostic_order;
 mod diagnostic_parity;
 mod diagnostic_pragmas;
 mod diagnostics_golden;

@@ -6,6 +6,16 @@ error: identifier has no visible declaration: `missing`
   |
   = note: C99 §6.5.1p2: an identifier expression designates a declared object, function or enumeration constant
 
+error: goto enters the scope of a variably modified identifier: `L`
+ --> sema-type-generic-recovery.c:2:25
+  |
+2 | void jump(int n) { goto L; _Atomic(int (*)[n]) p; L: ; int following; }
+  |                         ^                      - variably modified identifier is declared here
+  |                         |
+  |                         jumps into a variably modified scope
+  |
+  = note: C99 §6.8.6.1p1: a goto cannot jump from outside the scope of a variably modified identifier to inside that scope
+
 error: generic selection requires unique eligible associations and a matching type or default
  --> sema-type-generic-recovery.c:5:11
   |
@@ -53,15 +63,5 @@ error: an integer constant expression is required: `imaginary_ice`
    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not an integer constant expression
    |
    = note: C99 §6.6p3 and p6: integer constant expressions restrict operators and operands
-
-error: goto enters the scope of a variably modified identifier: `L`
- --> sema-type-generic-recovery.c:2:25
-  |
-2 | void jump(int n) { goto L; _Atomic(int (*)[n]) p; L: ; int following; }
-  |                         ^                      - variably modified identifier is declared here
-  |                         |
-  |                         jumps into a variably modified scope
-  |
-  = note: C99 §6.8.6.1p1: a goto cannot jump from outside the scope of a variably modified identifier to inside that scope
 
 8 errors generated.

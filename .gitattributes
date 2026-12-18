@@ -14,6 +14,10 @@ docs/research/compiler-personalities-data/**/*.txt whitespace=-trailing-space,-b
 # the golden that ends with one ends with a blank line.
 tests/fixtures/diagnostics/sema-tcc-mode-attribute.stderr whitespace=-blank-at-eof
 
+# A golden that quotes an empty last line keeps the space bcc prints after
+# its line number.
+tests/fixtures/diagnostics/sema-auto-type-later-declarators-gcc.stderr whitespace=-trailing-space
+
 # PDFs are binary, even linearized ones that Git would detect as text: never
 # convert their line endings or diff them as text.
 *.pdf binary

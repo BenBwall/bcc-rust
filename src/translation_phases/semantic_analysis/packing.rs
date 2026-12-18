@@ -95,15 +95,31 @@ pub(super) fn states<'s>(context: &mut Context<'_>, scratch: &'s Bump) -> &'s [(
         states.push((pragma.position, current));
     }
     for &(_, _, source) in &stack {
-        warn(context, SemanticErrorKind::PragmaPackUnterminated, source);
+        warn_at(
+            context,
+            SemanticErrorKind::PragmaPackUnterminated,
+            source,
+            super::ReportOrder::AtMainFileEnd,
+        );
     }
     states.leak()
 }
 
+/// A warning about a `#pragma pack`, which is read before analysis starts
+/// and reported at its own place.
 fn warn(
     context: &mut Context<'_>,
     kind: SemanticErrorKind,
     source: crate::translation_phases::SourceVectors,
+) {
+    warn_at(context, kind, source, super::ReportOrder::AtOwnPlace);
+}
+
+fn warn_at(
+    context: &mut Context<'_>,
+    kind: SemanticErrorKind,
+    source: crate::translation_phases::SourceVectors,
+    order: super::ReportOrder,
 ) {
     if context.withholds(
         crate::translation_phases::ErrorSeverity::Warning,
@@ -121,7 +137,7 @@ fn warn(
         previous: None,
         highlights: Default::default(),
         origin: crate::translation_phases::SourceVectors::default(),
-        order: super::ReportOrder::AtSite,
+        order,
         parameter: None,
         related: super::RelatedNotes::default(),
         fix_it: None,

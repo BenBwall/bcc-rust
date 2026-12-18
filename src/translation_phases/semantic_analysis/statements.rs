@@ -283,9 +283,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 ControlTarget::IndirectGoto(point.function),
                 point,
             );
+            let closing = self.function_closing();
             self.statements.indirect_jumps.push(IndirectJump {
                 point,
                 source: statement.source_vectors,
+                closing,
             });
         }
     }
@@ -536,6 +538,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 point: None,
                 local: true,
                 function: self.functions.current.map_or(usize::MAX, |f| f.id),
+                closing: self.function_closing(),
                 scope: self.label_scope(true),
                 bound: self.entries.len(),
                 name,
@@ -566,6 +569,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             point: None,
             local: false,
             function,
+            closing: self.function_closing(),
             scope: self.label_scope(false),
             bound: self.entries.len(),
             name,
@@ -711,11 +715,49 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// GNU extension: GCC manual, "Local Labels".
     /// <https://gcc.gnu.org/onlinedocs/gcc/Local-Labels.html>
     /// C99: §6.8.6.1 paragraph 1, p. 137; PDF p. 149.
+    /// Where a check of a function's labels made once the unit is analyzed
+    /// is reported: under Clang's rules once the token after `closing`, the
+    /// function's closing brace, is read; under GCC's once `read` is; and
+    /// otherwise at its own place.
+    fn function_end_report(
+        &self,
+        closing: SourceVectors,
+        read: SourceVectors,
+    ) -> super::ReportOrder {
+        let identity = self.context.configuration.compiler_identity();
+        if identity == crate::configuration::CompilerIdentity::Gcc && read.length() != 0 {
+            super::ReportOrder::ReadAt(read)
+        } else if identity.rules() == crate::configuration::RuleSet::Clang && closing.length() != 0
+        {
+            super::ReportOrder::Reached(closing)
+        } else {
+            super::ReportOrder::AtOwnPlace
+        }
+    }
+
+    /// The last token of the function being analyzed, or no place outside
+    /// one.
+    fn function_closing(&self) -> SourceVectors {
+        self.functions
+            .current
+            .map_or(SourceVectors::default(), |function| {
+                crate::translation_phases::Context::last_source_vector(
+                    function.syntax.body.source_vectors,
+                )
+            })
+    }
+
     pub(super) fn finish_labels(&mut self) {
         let gcc = self.context.configuration.compiler_identity()
             == crate::configuration::CompilerIdentity::Gcc;
         for i in 0..self.statements.labels.len() {
             let label = self.statements.labels[i];
+            // Clang reports a function's labels as it finishes the function
+            // (`Sema::ActOnFinishFunctionBody`), once it has read past its
+            // closing brace; GCC an undefined one as it reads that brace
+            // (`c_end_compound_stmt`, through `pop_scope`).
+            let order = self.function_end_report(label.closing, label.closing);
+            let outer = std::mem::replace(&mut self.report_order, order);
             if label.definition.is_none()
                 && let Some(usage) = label.used.or_else(|| label.local.then_some(label.name))
             {
@@ -742,10 +784,23 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     label.scope,
                 );
             }
+            self.report_order = outer;
         }
         for i in 0..self.statements.jumps.len() {
             let jump = self.statements.jumps[i];
             let label = self.statements.labels[jump.label];
+            // Clang checks the jumps as it finishes the function
+            // (`JumpScopeChecker`); GCC a jump into a scope once it has read
+            // both the `goto` and its label.
+            let read = match label.definition {
+                | Some(definition) => crate::translation_phases::Context::later_parser_token(
+                    jump.source.source_vectors,
+                    definition.source_vectors,
+                ),
+                | None => jump.source.source_vectors,
+            };
+            let order = self.function_end_report(label.closing, read);
+            let outer = std::mem::replace(&mut self.report_order, order);
             #[cfg(test)]
             {
                 self.statements
@@ -801,6 +856,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     jump.point.zip(label.point),
                 );
             }
+            self.report_order = outer;
         }
         self.finish_indirect_jumps();
     }
@@ -864,11 +920,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 let order = if cl {
                     super::ReportOrder::AtSite
                 } else {
-                    super::ReportOrder::After(self.context.file_location(
-                        crate::translation_phases::Context::last_source_vector(
-                            self.function_records[function].syntax.body.source_vectors,
-                        ),
-                    ))
+                    self.analysis_end_order(
+                        self.function_records[function].syntax.body.source_vectors,
+                    )
                 };
                 let site = if cl {
                     definition.source_vectors
@@ -902,12 +956,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// Variable Attributes", cleanup.
     /// C99: §6.8.6.1p1, p. 137; PDF p. 149.
     fn finish_indirect_jumps(&mut self) {
+        let outer = self.report_order;
         // Each function's protected labels: a run of `protected`, found once,
         // with its first and last address-taken label in region preorder.
         let mut runs = ArenaMap::with_hasher_in(FxBuildHasher, self.scratch);
         let mut protected = ArenaVec::new_in(self.scratch);
         for i in 0..self.statements.indirect_jumps.len() {
             let jump = self.statements.indirect_jumps[i];
+            // Checked as its function ends, as the direct jumps are.
+            self.report_order = self.function_end_report(jump.closing, jump.source);
             let function = jump.point.function;
             let (run, span) = runs
                 .entry(function)
@@ -1029,6 +1086,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
             }
         }
+        self.report_order = outer;
     }
 
     /// The first or last address-taken label of `span` when it lies outside
@@ -1429,6 +1487,9 @@ struct Label {
     point:      Option<ControlPoint>,
     local:      bool,
     function:   usize,
+    /// The last token of the function it belongs to, after which Clang
+    /// reports it ([`super::ReportOrder::Reached`]).
+    closing:    SourceVectors,
     /// The scope it belongs to, as far as GCC's warning about it cares.
     scope:      usize,
     /// The scope entries installed before it was first named, which places
@@ -1459,8 +1520,10 @@ struct Jump<'tu> {
 /// label of its function. GNU extension: GCC "Labels as Values".
 #[derive(Clone, Copy)]
 struct IndirectJump {
-    point:  ControlPoint,
-    source: SourceVectors,
+    point:   ControlPoint,
+    source:  SourceVectors,
+    /// The last token of its function, after which Clang checks it.
+    closing: SourceVectors,
 }
 
 /// A converted switch case value or inclusive GNU case interval.

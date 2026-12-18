@@ -169,6 +169,46 @@ pub(crate) enum ReportOrder {
     /// (`c_parse_final_cleanups` in `c-decl.cc`, `analyze_functions` in
     /// `cgraphunit.cc`).
     UnitEnd,
+    /// At the place it names among semantic analysis's own diagnostics, but
+    /// reported once the token after this closing brace was read, as Clang
+    /// reports a scope's unused declarations on leaving it
+    /// (`Sema::ActOnPopScope`) and a function's end
+    /// (`Sema::ActOnFinishFunctionBody`) after its parser consumed the
+    /// brace: a directive between the brace and the next token is reported
+    /// first.
+    Reached(SourceVectors),
+    /// At `place`, the closing brace of a function, among semantic
+    /// analysis's own diagnostics, and reported once the token after
+    /// `closing`, that brace as the parser read it, was read: Clang's
+    /// warnings that wait for the end of their function
+    /// (`AnalysisBasedWarnings::IssueWarnings`).
+    FunctionEnd {
+        place:   SourceVectors,
+        closing: SourceVectors,
+    },
+    /// At the place it names among semantic analysis's own diagnostics, but
+    /// reported after the whole unit (`Sema::ActOnEndOfTranslationUnit`).
+    SiteAtUnitEnd,
+    /// Reported at the place it names, though analysis found it before or
+    /// after the diagnostics around that place: a `#pragma pack` read before
+    /// analysis starts, a check made once the unit is analyzed.
+    AtOwnPlace,
+    /// Reported where the main file ends, though it names an earlier place:
+    /// a `#pragma pack(push)` never popped
+    /// (`Sema::DiagnoseUnterminatedPragmaAlignPack`).
+    AtMainFileEnd,
+    /// At the place it names among semantic analysis's own diagnostics, but
+    /// reported once this token was read: GCC places a deprecated name's use
+    /// at the first token of its line (`input_location`), and reports it
+    /// after whatever the lexer reported up to the name.
+    ReadAt(SourceVectors),
+    /// At the place it names, but reported once this token, the end of the
+    /// value it converts, was read, as the compilers check an assignment's
+    /// or initializer's conversion after parsing the value: what the
+    /// preprocessor reported within the value, such as a string
+    /// concatenation's fault, comes first. The diagnostics found after it
+    /// come no earlier.
+    AfterRead(SourceVectors),
 }
 
 /// What an excess initializer element lies beyond, as GCC and Clang word it.
