@@ -1353,6 +1353,30 @@ fn the_checker_rejects_an_instruction_writing_a_register_of_the_wrong_class() {
     assert_eq!(error.kind, ErrorKind::Shape, "{error}");
 }
 
+/// A program instruction must stay itself with its registers replaced: a
+/// rewrite that changes anything else is rejected.
+#[test]
+fn the_checker_rejects_an_instruction_changed_beyond_its_registers() {
+    let arena = Bump::new();
+    let mut func = MFunction::new_in(&arena);
+    let entry = func.block(&arena);
+    let v = func.vreg();
+    let write = |dst, value| MInst::Mov {
+        width: Width::B64,
+        dst,
+        src: Operand::Imm(value),
+    };
+    let ret = MInst::Ret {
+        uses: PRegSet::EMPTY,
+    };
+    let original = [write(Reg::Virt(v), 3), ret];
+    func.blocks[entry.index()]
+        .insts
+        .extend([write(Reg::Phys(PReg::Rax), 4), ret]);
+    let error = check(&func, &[&original], &[&[0, 1]], &arena).expect_err("another constant");
+    assert_eq!(error.kind, ErrorKind::Shape, "{error}");
+}
+
 #[test]
 fn the_checker_rejects_a_slot_overwritten_while_a_copy_of_it_lives() {
     // The program sets v0 again before reading v1. Both live in slot 0, so
