@@ -261,6 +261,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | Rule::DllExport => self.dll_attribute(subject, attribute, DllStorage::Export),
                 | Rule::Target => self.target_attribute(subject, attribute),
                 | Rule::TargetClones => self.target_clones_attribute(subject, attribute),
+                | Rule::Optimize => self.optimize_attribute(subject, attribute),
                 | Rule::NoInline => self.inline_attribute(subject, attribute, Inlining::Never),
                 | Rule::AlwaysInline => self.inline_attribute(subject, attribute, Inlining::Always),
                 | Rule::NoStackProtector => self.no_stack_protector(subject, attribute),

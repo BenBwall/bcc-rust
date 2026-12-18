@@ -12,9 +12,9 @@
 //!
 //! bcc makes the versions on x86-64 Linux with glibc, the one target where
 //! both compilers dispatch through a GNU indirect function that bcc's back
-//! ends carry, and refuses the attribute by name elsewhere. It refuses a
-//! version that names a processor (`arch=`), and under GCC's identity a
-//! repeated entry, which GCC compiles into two definitions of one symbol.
+//! ends carry, and refuses the attribute by name elsewhere (`catalog.rs`). It
+//! refuses a version that names a processor (`arch=`), and under GCC's identity
+//! a repeated entry, which GCC compiles into two definitions of one symbol.
 //! GNU extension: GCC manual, "Common Function Attributes", `target_clones`.
 //! <https://gcc.gnu.org/onlinedocs/gcc/Common-Function-Attributes.html>
 //! Clang extension: Clang Attributes Reference, "target_clones".
@@ -29,7 +29,6 @@ use crate::{
     configuration::DiagnosticGroup,
     diagnostics::format_in,
     target::{
-        Target,
         clone_priority,
         cpu_feature_bit,
         target_attribute_faults,
@@ -82,10 +81,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let entity = self.entity_of(binding);
         if self.attributes.entity(entity).target.is_some() {
             self.clone_conflict(attribute.source);
-            return;
-        }
-        if self.context.configuration.target() != Target::LinuxGnu {
-            self.refuse(UnsupportedAttribute::TargetClonesTarget, attribute.source);
             return;
         }
         match self.attributes.entity(entity).clones {
@@ -239,7 +234,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             // A feature bcc's `target` does not implement, which it refuses
             // with that attribute's words.
             if target_attribute_faults(entry, !gcc).next().is_some() {
-                self.refuse(UnsupportedAttribute::TargetClonesTarget, source);
+                self.refuse(UnsupportedAttribute::TargetClonesFeature, source);
                 return None;
             }
             versions.push(CloneVersion {

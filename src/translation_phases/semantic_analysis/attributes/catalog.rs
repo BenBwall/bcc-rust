@@ -135,6 +135,10 @@ pub(in crate::translation_phases::semantic_analysis) enum Rule {
     /// GNU `target_clones`: versions of a function for several sets of
     /// features, chosen when the program loads (`target_clones.rs`).
     TargetClones,
+    /// GCC `optimize`: the options its function is compiled with, of which
+    /// bcc honors those that only change how fast or small code is by
+    /// leaving them alone and refuses the rest (`configuration::optimize`).
+    Optimize,
     /// `ms_struct` or `gcc_struct`: the record's own bit-field layout,
     /// which record completion takes over the target's.
     RecordLayout,
@@ -209,7 +213,9 @@ fn clang_rule(
         | Rule::Naked if !linux => Rule::Unsupported(UnsupportedAttribute::Naked),
         // WebAssembly's `target` names its own features, which bcc drops.
         | Rule::Target if target.is_wasm() => Rule::Ignored,
-        | Rule::TargetClones if target.is_wasm() =>
+        // Versions are made where both compilers dispatch through a GNU
+        // indirect function bcc's back ends carry.
+        | Rule::TargetClones if target != Target::LinuxGnu =>
             Rule::Unsupported(UnsupportedAttribute::TargetClonesTarget),
         | rule => rule,
     });
@@ -451,6 +457,7 @@ fn gnu(name: &str) -> Option<Rule> {
         // single executable's behavior does not depend on.
         | "weak_import" | "copy" => Rule::Ignored,
         | "target_clones" => Rule::TargetClones,
+        | "optimize" => Rule::Optimize,
         | "overloadable"
         | "pass_object_size"
         | "pass_dynamic_object_size"
@@ -550,7 +557,6 @@ fn gnu(name: &str) -> Option<Rule> {
         | "not_tail_called"
         | "nouwtable"
         | "null_terminated_string_arg"
-        | "optimize"
         | "optnone"
         | "patchable_function_entry"
         | "preserve_access_index"

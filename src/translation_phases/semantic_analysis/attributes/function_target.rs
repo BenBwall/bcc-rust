@@ -281,9 +281,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // A `target` on a function `target_clones` makes versions of.
         if self.attributes.entity(entity).clones.is_some() {
             if gcc {
-                self.refuse(UnsupportedAttribute::TargetClonesTarget, source);
+                self.target_warning(
+                    DiagnosticGroup::GccAttributes,
+                    "ignoring attribute 'target' because it conflicts with attribute \
+                     'target_clones'",
+                    source,
+                );
             } else {
-                self.clone_conflict(source);
+                self.target_refusal(
+                    "'target' and 'target_clones' attributes are not compatible",
+                    source,
+                );
             }
             return;
         }

@@ -117,7 +117,7 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
         {
             for ty in parameters.iter().copied().chain([result]) {
                 if super::wide_vectors::widest_vector(&self.sema.types, ty)? >= 32 {
-                    return Err(refuse(UnsupportedAttribute::TargetClonesTarget));
+                    return Err(refuse(UnsupportedAttribute::TargetClonesFeature));
                 }
             }
         }

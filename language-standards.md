@@ -1965,9 +1965,9 @@ when bcc refuses, drops or ignores it, so these names GCC 14.2 knows answer
 `sysv_abi` on Windows), `no_callee_saved_registers`,
 `nodirect_extern_access`, `noinit`, `objc_nullability`, `persistent`,
 `signed_bool_precision`, `sseregparm`, `strub`, `symver`, `tainted_args`,
-`target_clones`, `target_version`, the seven `transaction_*` attributes,
-`vector_mask`, `volatile`, and `ifunc` on musl, which bcc refuses or does not
-know; and these, which bcc accepts without GCC's effect: `retain` (no
+`target_version`, the seven `transaction_*` attributes,
+`vector_mask`, `volatile`, and `ifunc` and `target_clones` off Linux with
+glibc, which bcc refuses or does not know; and these, which bcc accepts without GCC's effect: `retain` (no
 `SHF_GNU_RETAIN` section), `simd`, `patchable_function_entry`,
 `zero_call_used_regs`, `function_return`, `indirect_branch`,
 `indirect_return`, `cf_check`, `nocf_check`, `stack_protect`,
@@ -3588,6 +3588,73 @@ Clang does. `#pragma GCC target` and Clang's `#pragma clang attribute` with
 `target` give the functions of their regions the features
 ([target pragmas](#target-pragmas-2026-12-18)).
 
+### Function multiversioning (2026-12-18)
+
+GNU `target_clones` (`semantic_analysis/attributes/target_clones.rs`,
+`lowering/multiversion.rs`), measured against GCC 14.2 and Clang 23 on
+x86-64 Linux with glibc:
+
+- Each listed feature gets a version of the function, lowered with that
+  feature as a `target` attribute would give it, and `default` one with the
+  command line's features. A resolver calls the runtime's
+  `__cpu_indicator_init`, reads `__cpu_model` and `__cpu_features2`, and
+  returns the first version whose feature the processor has, in the
+  compiler's priority order (`target::clone_priority`: GCC's 21 features,
+  Clang's 36, measured from each compiler's resolver with the list
+  forwards and backwards), not the list's, else the default. The function
+  itself becomes a GNU indirect function on the resolver, so every back end
+  (LLVM, native assembly and direct objects, with and without `--opt=bcc`)
+  and the interpreter, which runs the resolver against its modeled processor
+  (`backend/interpreter/processor.rs`), carry it as they carry `ifunc`.
+- Symbols are each compiler's, so that objects from bcc and from the
+  imitated compiler link together whichever defines the function: Clang's
+  `f.avx2.0` (the feature as written and its number in the list leaving
+  `default` out, which takes the number after the last), external unless
+  the function is `static`; the resolver `f.resolver`, a COMDAT
+  `weak_odr` definition; `f` and its alias `f.ifunc` weak indirect
+  functions (Clang's `weak_odr`; bcc writes `f.ifunc` as another indirect
+  function on the resolver, the same symbol in the object). GCC's `f.avx2`,
+  `f.sse4_2` (`.` and `-` made `_`) and `f.default`, local to the unit that
+  defines them, the resolver weak in a COMDAT group and `f` a global indirect
+  function; a `static` function's are all local. A unit that only declares
+  the function makes the resolver too, over versions another unit defines,
+  as both compilers do (GCC's then links only when the defining object comes
+  first, as with GCC itself). Under GCC's identity a call of the function
+  in one of its own versions calls that version, as GCC does; under Clang's
+  it goes through the indirect function.
+- A call, and the address (which both compilers' executables make a PLT
+  entry), reach the indirect function. A version is reached only through
+  the resolver, so no inliner copies one into a caller without its
+  features. Each version gets `-finstrument-functions`' hooks and the
+  stack protector; the resolver, which bcc writes, gets neither, and
+  `-fsplit-stack` exempts it as it exempts every resolver.
+- Diagnostics in each compiler's words: Clang's warning for a feature it
+  makes no version for (`unsupported 'f16c' in the 'target_clones'
+  attribute string; 'target_clones' attribute ignored`), after which the
+  function is ordinary, for a repeated entry (`-Wfunction-multiversion`,
+  which drops it) and for strings mixed with commas
+  (`-Wtarget-clones-mixed-specifiers`), and its errors for a list without
+  `default`, an argument that is no string and `target` on the same
+  function; GCC's errors for a missing or repeated `default`, an empty
+  entry, an unknown feature (`attribute 'target_clone' argument 'bogus' is
+  unknown`) and a `target` feature it makes no version for (`ISA 'f16c' is
+  not supported in 'target' attribute, use 'arch=' syntax`), and its
+  warnings for a list of one version and for `target` on the same function,
+  either of which it then ignores. The differential generator
+  `scripts/multiversion_differential.py` compares generated programs on
+  every arm against GCC and Clang, the version each runs on the host, the
+  symbol tables, and objects linked across compilers.
+- Refused by name: the attribute off x86-64 Linux with glibc (Clang calls
+  a resolver directly on Windows; musl has no indirect functions; bcc's
+  wasm back end none), a version for a processor (`arch=`), a feature
+  bcc's `target` does not implement, a function passing or returning a
+  vector of 32 bytes or more (whose registers would differ between
+  versions), under GCC's identity a repeated feature (which GCC compiles
+  into two definitions of one symbol), and an external inline definition
+  (whose versions GCC never emits). Clang's other multiversioning (`target`
+  on several definitions, `target("default")`, `cpu_dispatch`,
+  `cpu_specific`; `target_version` is AArch64's) stays refused by name.
+
 ### Target pragmas (2026-12-18)
 
 The pragmas that give a region's functions a `target` attribute
@@ -3619,15 +3686,32 @@ Clang 23:
   measured from GCC 14 by `scripts/generate_x86_gcc_pragma_matrix.py`
   (checked in CI), pins them for every feature turned on and then every
   feature turned off. The processor macros an `arch=` or `tune=` brings
-  (`__haswell__`, `__tune_znver3__`) are not changed, and GCC's warning
-  where a pragma replaces a program's own definition of a feature macro is
-  not given. GCC's warnings (`'#pragma GCC option' is not a string`, a
+  (`__haswell__`, `__tune_znver3__`) are not changed. Where a pragma
+  defines a feature macro the program defined otherwise than `1`, GCC 14's
+  warning that the macro is redefined is given, at the pragma (GCC names
+  `<built-in>`); one the pragma turns off is removed silently, as in GCC.
+  GCC's warnings (`'#pragma GCC option' is not a string`, a
   missing `)`, junk after the option pragmas, `pop_options` without
   `push_options`, all `-Wpragmas`) and errors (a badly formed line, a text
   GCC refuses as it refuses the attribute's, and a pragma inside a
   function) are reported in its words; the pragma is then ignored.
-  `#pragma GCC optimize` is read and ignored, as the `optimize` attribute
-  is.
+  `#pragma GCC optimize` and the `optimize` attribute, under GCC's identity,
+  are refused by name where an option changes what the program means
+  (`wrapv`, `trapv`, `fast-math` and its parts, `no-builtin`, `Ofast`, any
+  `-m` option, and every option not known to change only how fast or small
+  the code is; `configuration/optimize.rs`), or turns floating exceptions on
+  where `-fno-trapping-math` dropped them; bcc has no per-function options.
+  The pragma is also refused for an optimization level other than the
+  command line's, since GCC redefines `__OPTIMIZE__`, `__OPTIMIZE_SIZE__`
+  and `__NO_INLINE__` after it when it compiles (not under GCC 13's `-E`);
+  the attribute's levels leave the macros alone and change nothing bcc must
+  honor. The options that change only speed or size (`unroll-loops`,
+  `no-inline`, `strict-aliasing`, which bcc's absent type-based alias
+  analysis makes the same as `no-strict-aliasing`, and their kin) are
+  accepted and ignored, which no program can tell. Clang knows neither the
+  attribute nor GCC's pragma: its identity ignores both (bcc does not give
+  Clang's `-Wunknown-attributes` warning for the attribute), and `#pragma
+  clang optimize off`, which changes only speed, is accepted and ignored.
 - Under Clang's rules, `#pragma clang attribute push(attributes, apply_to =
   subjects)`, a bare `push` followed by `#pragma clang attribute
   (attributes, apply_to = subjects)`, `pop`, and their `namespace.` forms
@@ -3938,9 +4022,10 @@ Implemented meanings, with Clang's applicability diagnostics:
 | Machine entries (Linux targets; refused by lowering on the others) | `interrupt` (handlers, below), `no_caller_saved_registers`, and under GCC's identity `naked` |
 | Implemented (GNU indirect functions, glibc targets) | `ifunc("resolver")` on a function declaration: the LLVM back end emits an LLVM `ifunc`; the native back end writes the symbol as its resolver with the type `@gnu_indirect_function` (`STT_GNU_IFUNC`) in the listing and the direct ELF encoder, keeps every reference to it a relocation against that symbol and reaches it through the GOT and PLT in `-fpic`/`-fPIC` code, for executables and shared libraries; the interpreter runs each resolver once before the constructors and binds the function to its result as GNU ld links an executable: a pointer to the function in initialized data takes the chosen function's address, while code that takes its address gets one of the function's own, and a null result traps only when the function is called. An alias of an indirect function, directly or through other aliases, weak or not, is another indirect function on the same resolver, as GCC and Clang emit it. An `ifunc` whose resolver is itself an indirect function is an error under Clang's identity (`ifunc must point to a defined function`); under GCC's that function is the resolver, so its type must return a pointer. Known differences: the interpreter runs a resolver once per indirect function, where an executable GNU ld links runs it once per data relocation too (`int (*p)(void) = f, (*q)(void) = f;` calls it three times there); and an alias `g` of an indirect function `f` is a symbol of its own, so `f == g` is 0 in the interpreter and native code, as with Clang, where GCC (and bcc's LLVM arm) give 1. The native back end refuses it by name on COFF and the WebAssembly back end on wasm, where the attribute is unknown anyway |
 | Refused by lowering (dropping would change behavior) | `weakref`, `naked` under Clang's identity, `cpu_dispatch`, `cpu_specific`, `target_version`, `address_space`, Swift ABI parameter attributes, `internal_linkage` |
-| Dropped with a warning | `common` (bcc emits ordinary definitions), `target("default")` (the multiversioning default), `target_clones` (the default version runs), `weak_import` (still weak where the dead-code model folds), `copy` |
+| Implemented (function multiversioning, x86-64 Linux with glibc) | `target_clones("avx2", "sse4.2", "default")`: see [Function multiversioning](#function-multiversioning-2026-12-18) |
+| Dropped with a warning | `common` (bcc emits ordinary definitions), `weak_import` (still weak where the dead-code model folds), `copy` |
 | Supported | `dllimport` and `dllexport`: Clang's diagnostics, `__imp_name` references, export directives, and inline-body retention with COMDAT linkage |
-| Accepted, nothing to honor | hints, diagnostics and optimization promises: `access` (no diagnostics, and object sizes do not read it: its size bounds the access, not the object), `alloc_align`, `artificial`, `assume`, `assume_aligned`, `cold`, `const`, `counted_by`, `designated_init`, `fallthrough`, `flag_enum`, `flatten`, `format`, `format_arg`, `hot`, `leaf`, `malloc`, `maybe_unused`, `may_alias` (no type-based alias analysis), `no_*` instrumentation and sanitizer controls (`no_sanitize` and its spellings keep a function out of the sanitizers bcc has), `noclone`, `nocommon`, `nonstring`, `noreturn` (its only effect is on which code counts as emitted; see `semantic-analysis.md`), `nothrow`, `optimize`, `pure`, `retain`, `returns_nonnull` (which `-fsanitize=returns-nonnull-attribute` checks), `sentinel`, `simd`, `tls_model`, `unused`, the thread-safety capability attributes, and the C23 standard attributes; see the catalog for the full list |
+| Accepted, nothing to honor | hints, diagnostics and optimization promises: `access` (no diagnostics, and object sizes do not read it: its size bounds the access, not the object), `alloc_align`, `artificial`, `assume`, `assume_aligned`, `cold`, `const`, `counted_by`, `designated_init`, `fallthrough`, `flag_enum`, `flatten`, `format`, `format_arg`, `hot`, `leaf`, `malloc`, `maybe_unused`, `may_alias` (no type-based alias analysis), `no_*` instrumentation and sanitizer controls (`no_sanitize` and its spellings keep a function out of the sanitizers bcc has), `noclone`, `nocommon`, `nonstring`, `noreturn` (its only effect is on which code counts as emitted; see `semantic-analysis.md`), `nothrow`, `optimize` (options that change only speed or size; the others are refused under GCC's identity, see [target pragmas](#target-pragmas-2026-12-18)), `pure`, `retain`, `returns_nonnull` (which `-fsanitize=returns-nonnull-attribute` checks), `sentinel`, `simd`, `tls_model`, `unused`, the thread-safety capability attributes, and the C23 standard attributes; see the catalog for the full list |
 | Implemented (statement) | `musttail` (`__attribute__((musttail))`, `[[clang::musttail]]`) on a `return` of a call, under Clang's identity: Clang's checks (a `return` whose value is a call, a callee with a prototype, neither function variadic, the same result and parameter types up to qualifiers at every pointer level); the call is marked `musttail` in the IR, its structure or complex result goes straight to the caller's own result object, a variable length array's storage goes with the frame, and a `cleanup` it would skip is refused as Clang refuses it. Every back end makes it a sibling call or refuses it by name; never an ordinary call (`middle-end.md`, "Sibling calls"). Not checked: `not_tail_called` and calling-convention mismatches. GCC 14 has no `musttail` (GCC 15 added it): `__has_attribute (musttail)` is 0, `[[gnu::musttail]]` and `[[clang::musttail]]` are ignored with a warning and `__attribute__((musttail)) return` is a syntax error, so under GCC's identity no spelling requires a tail call and the call is an ordinary one (which `-foptimize-sibling-calls` may still make a sibling call). Under GCC's identity bcc gives GCC's error for a `return` after a GNU attribute list that opens a block item ("expected identifier or '(' before 'return'"), `musttail` or any other, as GCC 14 parses those attributes as a declaration's; GCC 14 knows no attribute in the `clang::` namespace either, so under GCC's identity bcc takes both standard spellings of `musttail`, and every `clang::` attribute, as unknown, and warns as GCC 14 does: in GCC's format, on a statement by the attribute's name alone, as GCC words every attribute it leaves on one (`'musttail' attribute ignored [-Wattributes]`, `c_warn_unused_attributes`), and on a declaration with its scope (`'clang::musttail' scoped attribute directive ignored`). Clang's identity keeps its words and groups in every format |
 
 | GCC identity only | `scalar_storage_order` on a structure or union definition, with `#pragma scalar_storage_order` and `-fsso-struct`: implemented ("Scalar storage order" below); a typedef that changes a record's order is refused; ignored with a warning elsewhere; unknown under the other identities |
@@ -3991,8 +4076,10 @@ Clang 23 (`scripts/measure_x86_target_attribute.py` writes
   command line's too, so `"avx2,arch=core2"` has no AVX2 there.
 - Over an entity's declarations, Clang keeps a declaration's first `target`, which
   later declarations inherit; another text on a redeclaration declares a
-  multiversioned function, which is refused, and an attribute after the definition is
-  ignored with Clang's warning. GCC reads each `target` of a declaration in turn, and a
+  multiversioned function, which is refused, as is Clang's `target("default")`, and
+  an attribute after the definition is ignored with Clang's warning. GCC knows
+  `target` multiversioning in C++ only and reads `target("default")` in C as no
+  options, silently, as bcc does under its identity. GCC reads each `target` of a declaration in turn, and a
   later declaration's replace an earlier one's, even after the definition.
 - A direct call of an `always_inline` function whose features the caller lacks, when
   either has a `target`, is an error in each compiler's words in emitted code, at every
@@ -4018,9 +4105,12 @@ Clang 23 (`scripts/measure_x86_target_attribute.py` writes
   function whose attribute turns AVX off or AVX-512 on under the command line's AVX
   while it passes a vector of 32 bytes or more by value; an external one keeps the
   refusal of `docs/design/driver-modes.md`.
-- `target("default")` and `target_clones` keep being ignored with a warning: bcc has
-  no multiversioning. `#pragma GCC target` and `#pragma clang attribute` give the
-  functions of their regions a `target` ([target pragmas](#target-pragmas-2026-12-18)).
+- `target_clones` makes versions of a function ([Function
+  multiversioning](#function-multiversioning-2026-12-18)). `#pragma GCC target` and
+  `#pragma clang attribute` give the functions of their regions a `target` ([target
+  pragmas](#target-pragmas-2026-12-18)); a region around a `target_clones` function
+  is that function's `target`, which GCC's identity ignores `target_clones` for and
+  Clang's refuses, as each compiler does.
 
 A `naked` function has no prologue or epilogue, and falls off its end into a
 trap, as GCC's does. GCC documents only basic `asm` in one; a C body also compiles,

@@ -85,7 +85,7 @@ nothrow | 1 | 1 | Nothrow
 null_terminated_string_arg | 1 | 0 | not implemented: no -Wstringop-overread diagnostics
 objc_nullability | 1 | 0 | unknown to bcc
 objc_root_class | 1 | 0 | not implemented: an Objective-C attribute
-optimize | 1 | 1 | accepted: an optimization-level hint
+optimize | 1 | 1 | Optimize
 packed | 1 | 1 | Representation
 patchable_function_entry | 1 | 0 | not implemented: no patchable entry padding
 persistent | 1 | 0 | unknown to bcc
@@ -108,7 +108,7 @@ symver | 1 | 0 | unknown to bcc
 sysv_abi | 1 | 1 | Convention(SystemV)
 tainted_args | 1 | 0 | unknown to bcc
 target | 1 | 1 | Target
-target_clones | 1 | 0 | Ignored
+target_clones | 1 | 1 | TargetClones
 target_version | 1 | 0 | Unsupported(Multiversioning)
 thiscall | 1 | 1 | Convention(X86)
 tls_model | 1 | 1 | accepted: the general model bcc uses is correct for every model

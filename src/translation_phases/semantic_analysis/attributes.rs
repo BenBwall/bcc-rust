@@ -68,6 +68,7 @@ mod machine_entry;
 mod mangling;
 mod msvc_mangling;
 mod nonnull;
+mod optimize;
 mod overloads;
 mod predicates;
 mod storage_order;

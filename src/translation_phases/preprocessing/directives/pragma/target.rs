@@ -26,6 +26,7 @@ use super::super::super::{
     },
 };
 use crate::{
+    configuration::refuses_optimize_option,
     diagnostics::format_in,
     target::target_attribute_faults,
     translation_phases::{
@@ -117,6 +118,45 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
         let after = self.state.target_regions.gcc().map(|text| text.text);
         if before != after {
             self.redefine_feature_macros(before, after, name.source_vectors);
+        }
+    }
+
+    /// Reads `#pragma GCC optimize`, whose `optimize` was just read, up to
+    /// and including its new-line, under GCC's identity. GCC compiles the
+    /// functions after it with its options and redefines `__OPTIMIZE__`,
+    /// `__OPTIMIZE_SIZE__` and `__NO_INLINE__` for its level; bcc has no
+    /// per-function options, so an option that changes what the program
+    /// means (`configuration::optimize`), or a level the command line does
+    /// not have, is refused by name. The others change only how fast the
+    /// code is, and nothing here.
+    /// GNU extension: GCC manual, "Function Specific Option Pragmas".
+    pub(in crate::translation_phases::preprocessing::directives) fn pragma_gcc_optimize(&mut self) {
+        let mut strings = ArenaVec::new_in(self.scratch);
+        while let Some(token) = Self::next_ignore_whitespace(&mut self.tokenizer, self.context) {
+            if token.kind == PreprocessorTokenType::Newline {
+                break;
+            }
+            if let Some(string) = self.gcc_string(token) {
+                strings.push((string, token.source_vectors));
+            }
+        }
+        let configuration = self.context.configuration;
+        for (text, source) in strings {
+            for option in text.split(',') {
+                if refuses_optimize_option(option, true, configuration) {
+                    let message = format_in!(
+                        self.context.tu_arena(),
+                        "bcc does not implement '#pragma GCC optimize' with '{}': it changes what \
+                         the functions after it mean, or the optimization macros",
+                        option.trim()
+                    );
+                    self.context.preprocessor_error(PreprocessorError {
+                        error_type:     PreprocessorErrorType::LanguageConstraint(message),
+                        source_vectors: source,
+                    });
+                    return;
+                }
+            }
         }
     }
 
