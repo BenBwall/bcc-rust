@@ -120,7 +120,11 @@ mod tests {
         );
         let output = run(&["-std=c17", "-pedantic-errors"], reserved);
         let diagnostics = String::from_utf8_lossy(&output.stderr);
-        assert!(diagnostics.contains("is a GNU extension"), "{diagnostics}");
+        // Clang 23 files an imaginary constant as C2y syntax.
+        assert!(
+            diagnostics.contains("error: imaginary constants are a C2y extension"),
+            "{diagnostics}"
+        );
     }
 
     #[test]
