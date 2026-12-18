@@ -406,4 +406,333 @@ mod tests {
         let cut = cut.into_inner();
         assert!(cut >= 20, "only {cut} inputs reached the limit");
     }
+
+    /// Headers the units of [`mixed_unit`] include: a lexer batch with an
+    /// error, an `#if` left open, `#line` in a header, macros defined late
+    /// and a pragma that makes `#warning` an error.
+    const MIXED_HEADERS: [(&str, &str); 5] = [
+        (
+            "hl.h",
+            "#warning hdr-warn\nint hv = ` ;\nchar hc = '\\q';\n#error hdr-error\nchar *hs = \
+             \"unterminated\n",
+        ),
+        (
+            "hopen.h",
+            "#if 1\n#warning in-open-header\nint hop = missing_hop;\n",
+        ),
+        (
+            "hline.h",
+            "#line 900 \"presumed-hline.c\"\n#error after-line-in-header\nint hl1 = ;\n",
+        ),
+        (
+            "hmac.h",
+            "#define LATE_BAD(x) x ## ## x\n#define LATE_OPEN 2 +\n#warning hmac\n",
+        ),
+        (
+            "hprag.h",
+            "#pragma clang diagnostic push\n#pragma clang diagnostic error \
+             \"-W#warnings\"\n#warning promoted-in-header\n#pragma clang diagnostic pop\n",
+        ),
+    ];
+
+    /// A unit of the review's invariant generator: diagnostics of every
+    /// phase and every report point (labels, jumps into a variable length
+    /// array's scope, `#pragma pack`, `_Pragma`, headers, `#line`,
+    /// directives in macro arguments, unused and late entities), at file
+    /// scope or in a function or initializer left open across them, with a
+    /// fatal or late tail. The same `seed` gives the same unit.
+    fn mixed_unit(seed: u64) -> String {
+        const BOILER: &str = "#define ID(x) x\n#define CAT(a,b) a##b\n#define BADPASTE(a) a ## \
+                              +\n#define OPENEXPR 1 +\n#define PE(s) \
+                              _Pragma(#s)\n__attribute__((deprecated)) int old(void);\n";
+        const TOP: &[&str] = &[
+            "#error e{n}",
+            "#warning w{n}",
+            "#include \"hl.h\"",
+            "#include \"hopen.h\"\n#endif",
+            "#include \"hline.h\"",
+            "#line {k} \"moved{n}.c\"",
+            "#line {k}",
+            "int pa{n} = BADPASTE(1);",
+            "int oe{n} = OPENEXPR;",
+            "int ma{n} = ID(\n#error inside-args-{n}\nmissing{n});",
+            "int mw{n} = ID(\n#warning warn-in-args-{n}\n1);",
+            "PE(GCC warning \"pragma-op-{n}\") int po{n};",
+            "#pragma clang diagnostic push\n#pragma clang diagnostic ignored \"-Wunused-variable\"",
+            "#pragma clang diagnostic pop",
+            "#pragma clang diagnostic error \"-W#warnings\"",
+            "#pragma GCC diagnostic error \"-Wcpp\"",
+            "#pragma GCC diagnostic warning \"-Wcpp\"",
+            "#pragma pack(push, 1)",
+            "#pragma pack(pop)",
+            "struct P{n} { char c; int i; }; _Static_assert(sizeof(struct P{n}) == 8, \
+             \"pack{n}\");",
+            "static int us{n};",
+            "static void uf{n}(void) { }",
+            "struct Inc{n} ti{n};",
+            "int f{n}(void) { int unused{n}; return missing{n}; }",
+            "int r{n}(int x) { if (x) return 1; }",
+            "int d{n} = old();",
+            "int bad{n} = ;",
+            "int q{n}[2+];",
+            "char cc{n} = '\\q';",
+            "int z{n} = `;",
+            "#include \"hmac.h\"",
+            "int lb{n} = LATE_BAD(1);",
+            "int lo{n} = LATE_OPEN;",
+            "#include \"hprag.h\"",
+            "#define REDEF 1\n#define REDEF 2",
+            "#if 1 +\n#endif",
+            "unsigned long long bi{n} = 1wb;",
+            "void lab{n}(void) { l{n}: ; }",
+            "int arr{n}[] = { missing{n}, 1 };",
+            "void k{n}(void) { goto nowhere{n}; }",
+            "void vla{n}(int m) { goto skip{n}; int v[m]; skip{n}: ; (void)v; }",
+        ];
+        const BODY: &[&str] = &[
+            "int a{n} = ;",
+            "missing{n};",
+            "#error body-{n}",
+            "#warning body-w{n}",
+            "l{n}: ;",
+            "int u{n};",
+            "if (arg) { int v{n}; }",
+            "int dd{n} = old();",
+            "(void)ID(\n#error body-args-{n}\nmissing{n});",
+            "int pp{n} = BADPASTE(2);",
+            "goto nowhere{n};",
+            "char c{n} = '\\q';",
+            "arg + 1;",
+            "#include \"hl.h\"",
+            "int x{n} = OPENEXPR;",
+            "unsigned uu{n} = 1; if (arg < uu{n}) (void)0;",
+            "_Static_assert(0, \"sa{n}\");",
+        ];
+        const INIT: &[&str] = &[
+            "ID(\n#error init-arg-{n}\n{k}),",
+            "missing{n},",
+            "{k},",
+            "#error init-{n}",
+            "#warning initw-{n}",
+            "BADPASTE(3),",
+        ];
+        const TAILS: &[&str] = &[
+            "",
+            "#if 1\n#warning open-at-eof",
+            "#error tail-error",
+            "#include <surely-missing-hdr.h>",
+            "int trailing = missing_trailing;",
+            "#pragma clang diagnostic fatal \"-W#warnings\"\n#warning fatal-tail",
+            "#pragma pack(push, 2)",
+        ];
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut next = |bound: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            usize::try_from(state % u64::try_from(bound).unwrap()).unwrap()
+        };
+        let fill = |text: &str, n: usize, k: usize| {
+            text.replace("{n}", &n.to_string())
+                .replace("{k}", &(k + 1).to_string())
+        };
+        let mut out = vec![BOILER.to_owned()];
+        let shape = seed % 6;
+        let count = 4 + next(57);
+        let open_function = matches!(shape, 1 | 2);
+        let open_initializer = shape == 3;
+        if open_function {
+            out.push("int g(int arg) {".to_owned());
+        }
+        if open_initializer {
+            out.push("int big[] = { missing_first,".to_owned());
+        }
+        for n in 0..count {
+            if open_initializer && next(2) == 0 {
+                let fragment = INIT[next(INIT.len())];
+                let k = next(99);
+                out.push(fill(fragment, n, k));
+                continue;
+            }
+            let body = open_function && next(10) < 7;
+            let mut fragment = if body {
+                BODY[next(BODY.len())]
+            } else {
+                TOP[next(TOP.len())]
+            };
+            if open_function && !body && !fragment.starts_with('#') {
+                fragment = BODY[next(BODY.len())];
+            }
+            let k = next(500);
+            out.push(fill(fragment, n, k));
+        }
+        if open_function {
+            out.push(if shape == 1 { "}" } else { "return 0; }" }.to_owned());
+        }
+        if open_initializer {
+            out.push("0 };".to_owned());
+        }
+        if shape == 4 {
+            let early = "#error early\n".repeat(1 + next(40));
+            out.insert(1, early);
+        }
+        if shape == 5 {
+            let early = "int early_bad = ;\n".repeat(1 + next(40));
+            out.insert(1, early);
+        }
+        out.push(TAILS[next(TAILS.len())].to_owned());
+        out.join("\n") + "\n"
+    }
+
+    /// The diagnostics' first lines in Clang's or GCC's format, each with
+    /// its severity, in order; Clang's `too many errors` line is left out,
+    /// and a fatal error reads as an error.
+    fn severity_lines(stderr: &str) -> Vec<(&'static str, String)> {
+        stderr
+            .lines()
+            .filter(|line| !line.contains("too many errors emitted"))
+            .filter_map(|line| {
+                let severity = severity(line)?;
+                Some((severity, line.replacen("fatal error:", "error:", 1)))
+            })
+            .collect()
+    }
+
+    /// What the limited run must print: the unlimited output's diagnostics
+    /// cut where Clang's limit of `limit` errors (`gcc` false), GCC's
+    /// `-fmax-errors=` (`gcc`) or `-Wfatal-errors` (`fatal`) cuts them, as
+    /// the review's `inv.py` reads them. Under Clang a pragma's error
+    /// (`[-Werror,`) does not become fatal.
+    fn cut_at_limit(
+        unlimited: &[(&'static str, String)],
+        limit: usize,
+        gcc: bool,
+        fatal: bool,
+    ) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut errors = 0;
+        for (severity, line) in unlimited {
+            let error = *severity != "warning";
+            if fatal && !gcc && *severity == "error" && line.contains("[-Werror,") {
+                out.push(line.clone());
+                continue;
+            }
+            if *severity == "error" && !gcc && !fatal && errors == limit {
+                break;
+            }
+            if error {
+                errors += 1;
+            }
+            out.push(line.clone());
+            if error && (gcc || fatal) && errors == limit {
+                break;
+            }
+            if *severity == "fatal error" {
+                break;
+            }
+        }
+        out
+    }
+
+    /// The error limit and `-Wfatal-errors` only cut the output: for units
+    /// of every shape the review's generator makes ([`mixed_unit`]), under
+    /// both identities, the limited output is the unlimited output cut
+    /// where the limit or the first error cuts it.
+    #[test]
+    fn mixed_units_are_cut_where_the_unlimited_output_is() {
+        let directory =
+            std::env::temp_dir().join(format!("bcc-mixed-units-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        for (name, text) in MIXED_HEADERS {
+            fs::write(directory.join(name), text).unwrap();
+        }
+        let seeds = 0..240_u64;
+        for seed in seeds.clone() {
+            fs::write(directory.join(format!("mixed-{seed}.c")), mixed_unit(seed)).unwrap();
+        }
+        let run = |arguments: &[&str], file: &str| -> String {
+            let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .args(arguments)
+                .args([
+                    "--target=x86_64-unknown-linux-gnu",
+                    "-nostdlibinc",
+                    "-fsyntax-only",
+                    "-Wall",
+                    "-Wextra",
+                    file,
+                ])
+                .current_dir(&directory)
+                .env("NO_COLOR", "1")
+                .env("RUST_BACKTRACE", "0")
+                .env_remove("CPATH")
+                .env_remove("C_INCLUDE_PATH")
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&output.stderr).replace("\r\n", "\n")
+        };
+        let next = AtomicUsize::new(0);
+        let failures = Mutex::new(Vec::new());
+        let seeds: Vec<u64> = seeds.collect();
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                drop(scope.spawn(|| {
+                    while let Some(&seed) = seeds.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        let file = format!("mixed-{seed}.c");
+                        for gcc in [false, true] {
+                            let mode = if gcc { "--gcc-mode" } else { "--clang-mode" };
+                            let unlimited_flag = if gcc {
+                                "-fmax-errors=0"
+                            } else {
+                                "-ferror-limit=0"
+                            };
+                            let unlimited = severity_lines(&run(&[mode, unlimited_flag], &file));
+                            let limits: [(String, usize, bool); 3] = [
+                                (
+                                    if gcc {
+                                        "-fmax-errors=1"
+                                    } else {
+                                        "-ferror-limit=1"
+                                    }
+                                    .to_owned(),
+                                    1,
+                                    false,
+                                ),
+                                (
+                                    if gcc {
+                                        "-fmax-errors=5"
+                                    } else {
+                                        "-ferror-limit=5"
+                                    }
+                                    .to_owned(),
+                                    5,
+                                    false,
+                                ),
+                                ("-Wfatal-errors".to_owned(), 1, true),
+                            ];
+                            for (flag, limit, fatal) in limits {
+                                let mut arguments = vec![mode, flag.as_str()];
+                                if fatal {
+                                    arguments.push(unlimited_flag);
+                                }
+                                let found: Vec<String> = severity_lines(&run(&arguments, &file))
+                                    .into_iter()
+                                    .map(|(_, line)| line)
+                                    .collect();
+                                let wanted = cut_at_limit(&unlimited, limit, gcc, fatal);
+                                if found != wanted {
+                                    failures.lock().unwrap().push(format!(
+                                        "seed {seed} {mode} {flag}:\nfound {found:#?}\nwanted \
+                                         {wanted:#?}"
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }));
+            }
+        });
+        drop(fs::remove_dir_all(&directory));
+        let failures = failures.into_inner().unwrap();
+        assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    }
 }

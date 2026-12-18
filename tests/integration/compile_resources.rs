@@ -419,9 +419,11 @@ mod tests {
     /// of 100,000 bad statements, 50,000 `#error` directives or a function
     /// with 50,000 undeclared names, cost a small part of what they cost
     /// with the limit lifted, and so do the directives after a declaration,
-    /// which the preprocessor reads on through without queueing them. Each
-    /// file is still lexed whole when it is opened, and a unit is parsed
-    /// whole before analysis starts.
+    /// which the preprocessor reads on through without queueing them, and
+    /// 30 `#error` lines before 100,000 valid functions, which stop at the
+    /// stopping error since no token precedes them. Each file is still lexed
+    /// whole when it is opened, and a unit is parsed whole before analysis
+    /// starts.
     #[test]
     fn error_limit_stops_the_phases() {
         let budget = Budget {
@@ -447,7 +449,18 @@ mod tests {
         // A token before the directives: the preprocessor reads on, so that
         // the parser sees the whole unit, but queues nothing more.
         let after_token = format!("int x;\n{directives}");
+        // Fewer errors than twice the limit, before a large valid unit:
+        // before any token the preprocessor stops at the stopping error.
+        let mut early = "#error early\n".repeat(30);
+        for index in 0..100_000 {
+            writeln!(
+                early,
+                "static int v{index}(int a) {{ return a + {index}; }}"
+            )
+            .unwrap();
+        }
         for source in [
+            early,
             declarations,
             statements,
             directives,
