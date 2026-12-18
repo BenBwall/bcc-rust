@@ -1963,7 +1963,7 @@
     "record_output": "all",
     "summary": {
      "kind": "regex",
-     "pass": "^(sorted|format|strtod|strtol|math|heap|regex|threads|setjmp|wide|time|snprintf) ",
+     "pass": "^(sorted|format|strtod|strtol|math|heap|regex|threads|setjmp|wide|time|snprintf)[ |]",
      "expect": 13
     }
    }
