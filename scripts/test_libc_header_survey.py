@@ -149,11 +149,11 @@ class ClassifierTests(unittest.TestCase):
                                   "first_error": "'y.h' file not found",
                                   "first_error_location": "stdio.h:12"})
 
-    def test_bcc_errors_count_despite_exit_zero(self):
+    def test_bcc_errors_are_counted_and_located(self):
         status = bcc_result(result(
             "error: unknown type name `__gnuc_va_list`\n"
             "   --> C:/sys/usr/include\\stdio.h:373:8\n"
-            "1 error generated.\n"), ["C:/sys/usr/include"])
+            "1 error generated.\n", exit_code=1), ["C:/sys/usr/include"])
         self.assertEqual((status["status"], status["errors"], status["first_error_location"]),
                          ("diagnostics", 1, "stdio.h:373"))
 

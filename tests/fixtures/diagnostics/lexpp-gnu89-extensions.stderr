@@ -52,7 +52,7 @@ warning: '#ident/#sccs' is a GNU extension [-Wpedantic]
 5 | #ident "metadata"
   |  ^^^^^
 
-warning: '__COUNTER__' is a GNU extension [-Wpedantic]
+warning: '__COUNTER__' is a C2y extension [-Wc2y-extensions]
  --> lexpp-gnu89-extensions.c:6:13
   |
 6 | int count = __COUNTER__;
