@@ -119,8 +119,23 @@ under eight times that at a quarter of the size, which the base exceeds
 ## Identity
 
 The back end's output is unchanged: base and branch give byte-identical
-assembly, objects (direct writer), IR and `-E` text, with and without
-`--opt=bcc`, for every fourth file of `gcc.c-torture/compile` and
-`gcc.c-torture/execute` (GCC 15.2) and every `tests/fixtures/programs` file,
-1,102 files and 6,612 compilations, and for the seven shapes above at 4,000
-statements.
+assembly and objects (direct writer) with and without `--opt=bcc`, IR with
+`--opt=bcc` and `-E` text, for every fourth file of
+`gcc.c-torture/compile` and `gcc.c-torture/execute` (GCC 15.2) and every
+`tests/fixtures/programs` file: 1,102 files and 6,612 compilations, of which
+892 per assembly mode and 855 per object mode emitted output (the rest
+failed alike, with the same diagnostics). The seven shapes above at 4,000
+statements match too. An independent review compared all of the torture
+suite and the program fixtures (13,438 artifact pairs) and 2,400 generated
+programs (10,560 ELF and COFF pairs): every pair that emitted output matched.
+
+## The checker on many live values
+
+`locals` grows 2.9 to 3.4 times per doubling on the branch, as on `main`.
+The allocation checker accounts for it: the inclusive share of
+`regalloc::checker::check` in a DWARF call-graph profile (`perf record -F 25
+--call-graph dwarf`, `-S`) is 77%, 84% and 90% at 4,000, 8,000 and 16,000
+locals. Without it the compilation takes 0.64, 1.55 and 3.53 s (2.4 and 2.3
+times per doubling), against 2.72, 9.52 and 36.58 s with it. The checker
+runs only with `debug_assertions` and has no switch of its own; these
+figures subtract its share from the debug build's time.
