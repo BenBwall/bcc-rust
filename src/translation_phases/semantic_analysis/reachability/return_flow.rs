@@ -33,6 +33,7 @@ use crate::{
         CStandard,
         CompilerIdentity,
         DiagnosticGroup as G,
+        RuleSet,
     },
     translation_phases::{
         SourceVectors,
@@ -59,13 +60,19 @@ impl Analyzer<'_, '_, '_> {
             return;
         }
         let identity = self.context.configuration.compiler_identity();
-        // Clang's analysis stops at the unit's first error. TCC's stops at
-        // the first error before it, which the reporter leaves for TCC's
-        // format: an error the parser reported later in the unit, as a
-        // warning `-Werror` makes one, is no reason to say nothing.
-        if !matches!(identity, CompilerIdentity::Gcc | CompilerIdentity::Tcc)
-            && self.context.error_count() != 0
-        {
+        // Clang's analysis stops once an error has been reported that is
+        // not a promoted warning (`hasUncompilableErrorOccurred`): a warning
+        // `-Werror`, `-Werror=` or a pragma made an error does not stop it.
+        // TCC's stops at the first error before it, which the reporter
+        // leaves for TCC's format: an error the parser reported later in
+        // the unit, as a warning `-Werror` makes one, is no reason to say
+        // nothing.
+        let stopped = match identity {
+            | CompilerIdentity::Gcc | CompilerIdentity::Tcc => false,
+            | _ if identity.rules() == RuleSet::Clang => self.uncompilable_error(),
+            | _ => self.context.error_count() != 0,
+        };
+        if stopped {
             return;
         }
         let Some(binding) = function.binding else {

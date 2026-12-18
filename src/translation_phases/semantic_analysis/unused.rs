@@ -1385,13 +1385,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
-    /// Whether GCC has counted an error from before semantic analysis by the
-    /// end of the current function: one read at or before its closing brace,
-    /// which GCC has read and no further, or any when the input ends in it.
-    /// GCC: `c_parser_declaration_or_fndef` in `c-parser.cc`, which calls
+    /// Whether the compiler has counted an error from before semantic
+    /// analysis by the end of the current function, or any when the input
+    /// ends in it. GCC has read the function's closing brace and no further:
+    /// `c_parser_declaration_or_fndef` in `c-parser.cc` calls
     /// `finish_function` once `c_parser_compound_statement` has consumed the
-    /// closing brace, before it reads the next token.
-    /// Clang's question is the same ([`Self::uncompilable_error`]).
+    /// brace, before it reads the next token. Clang has also read the token
+    /// after the brace, its one token of lookahead: `ConsumeBrace` lexes it
+    /// before `ActOnFinishFunctionBody` asks its question
+    /// ([`Self::uncompilable_error`]), so the directives before that token
+    /// (`#error`, a missing include, a bad directive) and the errors of
+    /// lexing it (an unterminated comment or literal, the end of the input
+    /// inside a conditional) count; a function that ends the input has read
+    /// it all.
     /// C99: §5.1.1.3 paragraph 1, p. 11; PDF p. 23.
     pub(super) fn prior_error_read(&mut self) -> bool {
         let Some(first) = self.unused.prior_error else {
@@ -1407,6 +1413,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if close.length() == 0 {
             return true;
         }
+        let close = if self.context.configuration.compiler_identity().rules() == RuleSet::Clang {
+            match self.context.following_token_vector(close) {
+                | Some(next) => next,
+                | None => return true,
+            }
+        } else {
+            close
+        };
         let vector = self.context.file_vector(close);
         let end = self.context.reading_position(
             close,

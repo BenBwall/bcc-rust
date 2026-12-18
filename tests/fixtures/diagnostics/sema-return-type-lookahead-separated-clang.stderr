@@ -1,0 +1,7 @@
+sema-return-type-lookahead-separated-clang.c:5:2: error: #error late
+    5 | #error late
+      |  ^~~~~
+sema-return-type-lookahead-separated-clang.c:3:14: warning: non-void function does not return a value [-Wreturn-type]
+    3 | int f(void) {}
+      |              ^
+1 warning and 1 error generated.

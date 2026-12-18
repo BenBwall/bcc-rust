@@ -183,6 +183,84 @@ fn msvc_required_alignment_survives_pragma_pack() {
 }
 
 #[test]
+fn msvc_record_alignment_requests_require_the_whole_alignment() {
+    // Clang 23 for `x86_64-pc-windows-msvc`: a record that asks for an
+    // alignment below what its members need still requires all of it
+    // under `#pragma pack` (GNU `aligned` and `__declspec(align)` alike);
+    // one that asks for none is packed. Linux GCC and Clang pack all three.
+    let source = "struct __attribute__((aligned(4))) F { long long x; };
+                  struct __attribute__((aligned(2))) A { long long x; int y; };
+                  struct N { long long x; };
+                  #pragma pack(push, 1)
+                  struct PF { char c; struct F m; };
+                  struct PA { char c; struct A m[2]; };
+                  struct PN { char c; struct N m; };
+                  #pragma pack(pop)";
+    check(
+        Target::WindowsMsvc,
+        source,
+        &[
+            ("PF", (16, 8, &[("m", 64)])),
+            ("PA", (40, 8, &[("m", 64)])),
+            ("PN", (9, 1, &[("m", 8)])),
+        ],
+    );
+    check(
+        Target::LinuxGnu,
+        source,
+        &[
+            ("PF", (9, 1, &[("m", 8)])),
+            ("PA", (33, 1, &[("m", 8)])),
+            ("PN", (9, 1, &[("m", 8)])),
+        ],
+    );
+}
+
+#[test]
+fn clang_keeps_alignment_requested_before_the_definition() {
+    // Clang 23 merges an alignment request on a declaration of the record
+    // before its definition into the type, on every target (one after the
+    // definition changes nothing); GCC 13.3 ignores it.
+    let source = "struct __attribute__((aligned(4))) F;
+                  struct F { long long x; };
+                  struct __attribute__((aligned(16))) B;
+                  struct B { long long x; };
+                  struct E { long long x; };
+                  struct __attribute__((aligned(16))) E;
+                  #pragma pack(push, 1)
+                  struct PF { char c; struct F m; };
+                  struct PB { char c; struct B m; };
+                  struct PE { char c; struct E m; };
+                  #pragma pack(pop)";
+    check(
+        Target::WindowsMsvc,
+        source,
+        &[
+            ("B", (16, 16, &[])),
+            ("PF", (16, 8, &[("m", 64)])),
+            ("PB", (32, 16, &[("m", 128)])),
+            ("PE", (9, 1, &[("m", 8)])),
+        ],
+    );
+    check(
+        Target::LinuxGnu,
+        source,
+        &[
+            ("B", (16, 16, &[])),
+            ("PF", (9, 1, &[("m", 8)])),
+            ("PB", (17, 1, &[("m", 8)])),
+            ("PE", (9, 1, &[("m", 8)])),
+        ],
+    );
+    check_as(
+        CompilerIdentity::Gcc,
+        Target::LinuxGnu,
+        source,
+        &[("B", (8, 8, &[])), ("PB", (9, 1, &[("m", 8)]))],
+    );
+}
+
+#[test]
 fn system_v_aligned_bit_fields_follow_gcc_and_clang() {
     // GCC and Clang agree: an `aligned` request no larger than the pack
     // aligns the field's start; without a pack an unstraddled field is

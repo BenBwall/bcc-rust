@@ -331,6 +331,9 @@ pub(crate) struct Context<'tu> {
     /// Presumed filename identities introduced by `#line`, mapped to the
     /// physical source file whose bytes their vectors still index.
     presumed_files: ArenaMap<'tu, u32, u32>,
+    /// The source files that are bcc's embedded headers, marked where
+    /// header search interns one, whatever a user file's path spells.
+    builtin_headers: ArenaMap<'tu, u32, ()>,
     /// Every configured header search entry in order, the resource
     /// directory included; the first `quote_include_count` are `-iquote`
     /// entries. An entry's index is its identity for `#include_next`.

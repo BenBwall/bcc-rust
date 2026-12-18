@@ -1647,3 +1647,60 @@ fixes of that round). The counts above are unchanged by them: no `gcc.dg`
 run test uses `mode` on an enumeration or a weak inline definition with
 the option.
 
+
+## Rerun on `main` at `ea6fac64d` (2026-12-18)
+
+Run as the 2026-12-17 rerun, with the tracked runner, GCC identity, three
+workers and a 60-second deadline, on the dev-profile binary of `main` after
+#538, #537, #539, #540 and #541 (`build/scratch.sweep1218/runs.sh`, part of
+the [regression sweep](regression-sweep-2026-12-18.md), which also reran
+the torture, `dfp` and WebAssembly surveys:
+[2026-12-18 torture record](gcc-torture-execute-linux-2026-12-18.md)). #543
+merged (`ffb9eb053`) after them. The baseline is the 2026-12-17
+branch binary (#538's final head) under the same runners:
+
+| Binary | Runner flags | A0 pass | B0 pass | A1 pass | B1 pass | Pass in every arm run |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 2026-12-17 branch (#538) | none | 1,988 | 1,990 | | | 1,988 |
+| `main` at `ea6fac64d` | none | 1,988 | 1,990 | | | 1,988 |
+| 2026-12-17 branch (#538) | all three | 2,010 | 2,012 | 2,017 | 2,019 | 2,007 |
+| `main` at `ea6fac64d` | all three | 2,010 | 2,012 | 2,017 | 2,019 | 2,007 |
+| 2026-12-17 branch (#538) | all three, `--implemented-options` | 2,019 | 2,025 | 2,026 | 2,032 | 2,016 |
+| `main` at `ea6fac64d` | all three, `--implemented-options` | 2,019 | 2,025 | 2,026 | 2,032 | 2,016 |
+
+**No change.** Every test has its 2026-12-17 class in every arm, and every
+arm failing in both runs fails with the same message (256, 410 and 366
+such arms; `count4.py` and `dgmsgdiff2.py` from
+`build/scratch.survey1217/tools/`). What the five pull requests could have
+changed here and did not:
+
+- **The error limit (#537).** The GCC identity has none by default, as GCC
+  has none, and the option list keeps `-fmax-errors=` out of what the
+  runners pass; no run test failing at the front end stops earlier.
+- **`-ffp-contract=`, `-m<feature>` and `-fuse-ld=` (#537, #540, #539).**
+  #537 added the three `-ffp-contract=` values to the option list
+  `--implemented-options` passes, but no run test the runners select names
+  one (only `vect/vect-cond-arith-7` and `tree-ssa/pr40921` do, outside the
+  survey's directories), and none names `-fuse-ld=`; the `-m` options #540
+  made known change no test's class.
+- **The x86 intrinsics (#540).** The `gcc.dg` run tests that include
+  `<x86intrin.h>` or `<immintrin.h>` have the class they had; the new
+  headers add declarations none of the failing tests reached.
+- **Memory (#541).** No run reached its deadline or the scope's memory cap.
+
+The per-test table of failures above ("Review round (2026-12-17)") holds
+test for test, so its clusters, causes and the one wrong-code entry
+(`torture/bfloat16-builtin-issignaling-1` on A0) are unchanged. The sweep's
+own fixes touch none of these tests: `-finstrument-functions` with the
+intrinsic headers (`20001117-1` includes none), Clang's `-Wreturn-type`
+(the GCC identity, and warnings the runner does not read), and the
+Microsoft layout of an aligned record under `#pragma pack` (another target).
+
+The branch's binary before the merge (`3132ae704`) gives `main`'s class in
+every arm and `main`'s message in every failing arm in all three countings.
+After #543 merged, the branch merged it (`95cc64dca`) and its binary ran
+the three countings again, since #543 changes diagnostics (C2y groups,
+Clang's attribute namespace under the GCC identity) a `-Werror` or
+`dg-warning` test could meet: 1,988 / 1,990; 2,010 / 2,012 / 2,017 / 2,019
+and 2,007 in all four; 2,019 / 2,025 / 2,026 / 2,032 and 2,016 in all four,
+every test and failing message as on `ea6fac64d`.

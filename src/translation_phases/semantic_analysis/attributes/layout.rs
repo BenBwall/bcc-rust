@@ -347,6 +347,39 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 
     /// Combine separate attribute lists without interpreting argument names
     /// as attributes. GCC Common Attributes: packed and aligned compose.
+    /// Under Clang's rules, records the alignment `aligned` or
+    /// `__declspec(align(N))` asks for on a declaration of the record `tag`
+    /// before its definition (`struct __declspec(align(4)) F;`): Clang
+    /// merges every declaration's request into the type, the largest
+    /// winning, while GCC ignores attributes on such a declaration. A value
+    /// that is no valid alignment is left to the definition's diagnostics,
+    /// and a request after the definition changes nothing, in both.
+    /// GNU extension: GCC manual, "Common Type Attributes"; MSVC extension:
+    /// Microsoft Learn, "align (C++)".
+    pub(in crate::translation_phases::semantic_analysis) fn note_forward_alignment(
+        &mut self,
+        tag: usize,
+        mut chain: Option<&'tu SpecifierExtension<'tu>>,
+    ) {
+        let mut requested = 0_u32;
+        while let Some(item) = chain {
+            if let SpecifierExtensionKind::Attributes(a) = item.kind {
+                for (index, name) in super::known_names(a, self.context) {
+                    if name == "aligned"
+                        && let Some(value) = self
+                            .requested_attribute_alignment(a, index)
+                            .filter(|value| value.is_power_of_two() && *value <= MAXIMUM_ALIGNMENT)
+                    {
+                        requested = requested.max(u32::try_from(value).unwrap_or(0));
+                    }
+                }
+            }
+            chain = item.next;
+        }
+        let record = &self.types.tags[tag];
+        record.alignment.set(record.alignment.get().max(requested));
+    }
+
     pub(in crate::translation_phases::semantic_analysis) fn layout_attribute_chain(
         &mut self,
         mut chain: Option<&'tu SpecifierExtension<'tu>>,

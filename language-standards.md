@@ -162,7 +162,7 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
   Preprocessing diagnostics precede parser diagnostics by pipeline design.
 - GCC features GCC's own run tests still find missing or different under
   the GCC identity (the
-  [2026-12-17 survey](docs/research/gcc-torture-execute-linux-2026-12-17.md)
+  [2026-12-18 survey](docs/research/gcc-torture-execute-linux-2026-12-18.md)
   and the [`gcc.dg` failure record](docs/research/gcc-dg-failures-2026-12-12.md)
   have the tests and the rest of the triage):
   - `-fexceptions` runs cleanups
