@@ -3645,7 +3645,18 @@ x86-64 Linux with glibc:
   second, with its warning. The differential generator
   `scripts/multiversion_differential.py` compares generated programs on
   every arm against GCC and Clang, the version each runs on the host, the
-  symbol tables, and objects linked across compilers.
+  symbol tables, and objects linked across compilers. Evidence
+  (2026-12-18, seeds 1-200 on a host with AVX2 and AVX-512 but no SSE4A,
+  XOP or FMA4): 488 multiversioned functions, 150 of them static; all 16
+  arms (LLVM at three levels, both identities, `-finstrument-functions`;
+  native assembly and direct objects with and without `--opt=bcc`, the
+  stack protector, `-fPIC`, GCC's identity; the interpreter three ways)
+  print what GCC 13.3 at `-O0` prints, every executable arm runs the
+  version the host's features select under its identity's names, GCC at
+  `-O2` and the pinned Clang at `-O0` and `-O2` agree, bcc's objects have
+  each compiler's symbols on both back ends (800 comparisons), and 708
+  links of bcc's definitions with the other compiler's callers, and the
+  other way round, run alike.
 - Refused by name: the attribute off x86-64 Linux with glibc (Clang calls
   a resolver directly on Windows; musl has no indirect functions; bcc's
   wasm back end none), a version for a processor (`arch=`), a feature
