@@ -274,7 +274,8 @@ Not bugs, but recorded:
 
 - Feature macros: `-march=x86-64`, `-v2` and `-v3` define the same feature
   macros as Clang 23 but `__FXSR__`, which bcc leaves out (`language-
-  standards.md` records it with the other macros of unimplemented features);
+  standards.md` records it with the other macros of unimplemented features;
+  defined since the follow-up below);
   `-march=x86-64-v4`, `haswell`, `skylake` and `znver3` define none, being
   processors bcc ignores (`docs/design/driver-modes.md`), and `-march=native`
   defines what the native detection above finds.
@@ -387,3 +388,74 @@ Programs that do not include the intrinsic headers, and programs that
 include them but use only the intrinsics bcc had, compile byte-identically
 (IR, LLVM IR, assembly from both back ends); their `-E` output grows by the
 new headers' text.
+
+## Follow-up (2026-12-18)
+
+The gaps this audit left in target-feature plumbing, each measured against
+GCC 14.2 and the pinned Clang 23 on this host:
+
+- **Target pragmas.** `#pragma GCC target` with `push_options`,
+  `pop_options` and `reset_options` (GCC identity) and `#pragma clang
+  attribute push(__attribute__((target(...))), apply_to = function)` (Clang's
+  rules) now give the functions of their regions the features, at the
+  region's edges as each compiler does: a function declared in a region and
+  defined after it keeps them, one defined in it and called after it is
+  compiled with them, an `always_inline` one defined in it and called from
+  outside is refused in each compiler's words, and a builtin used after
+  `pop` is refused. GCC's pragma redefines the feature macros from the pragma
+  on (GCC 14 does so in `-E` too; GCC 13 did not); Clang's does not, and
+  Clang ignores `#pragma GCC target` with `-Wunknown-pragmas`, which bcc now
+  reports under Clang for the `#pragma GCC` names Clang does not know.
+  `language-standards.md`, "Target pragmas", has the details and what is
+  left (Clang's other attributes in a region, `arch=`'s processor macros).
+- **Feature queries at run time.** The interpreter answers CPUID
+  (`<cpuid.h>`, MSVC's `__cpuid`/`__cpuidex`, a program's own `asm`),
+  `xgetbv` and libgcc's or compiler-rt's `__cpu_model` from one modeled
+  processor (`src/backend/interpreter/processor.rs`), so that a program that
+  checks first takes its fallback; RDRAND and the other instructions the
+  model lacks still stop the run by name. `tests/fixtures/programs/
+  x86_cpu_queries.c` checks that the queries agree on every arm.
+  `_mm_malloc` runs in the interpreter (`posix_memalign`). On the compiled
+  arms `__cpu_model` comes from libgcc (the GCC personality) or
+  compiler-rt's builtins (the bundled Clang's link line), as before.
+- **Small ones.** `__FXSR__` is predefined on x86-64 as both compilers
+  define it; `-march=native` reads CPUID leaf 7 for FSGSBASE, CLFLUSHOPT,
+  CLWB and RDPID; GCC takes a floating constant where an immediate is
+  expected, converted to its `int` parameter, and so does bcc's GCC
+  identity. The `-mno-` forms of the features #540 added are honoured under
+  both identities, and those of the baseline refused by name, as before.
+
+`scripts/x86_intrinsics_differential.py audit --families
+cpuid,mm_malloc,xsave` (Clang identity, the dev-profile build of this
+follow-up; the other families' code is unchanged), per arm, before (the
+table above) and after:
+
+| Family | Intrinsics | I0 before | I0 after | A0, A3, B0 | B1 |
+| --- | ---: | --- | --- | --- | --- |
+| cpuid | 5 | 0 (5 refused) | 5 | 5 | 0 (5 refused) |
+| mm_malloc | 2 | 0 (1 compiled, 1 error) | 1 (1 compiled) | 1 (1 compiled) | 1 (1 compiled) |
+| xsave | 6 | 1 (5 compiled) | 1 (5 compiled) | 1 (5 compiled) | 1 (5 refused) |
+
+The direct object writer (B1) still refuses `<cpuid.h>`'s inline
+assembly by name, and `_mm_free` and the XSAVE areas stay compiled, not
+run, as the method above says.
+
+Not done:
+
+- `__has_builtin(__builtin_ia32_*)` under the GCC identity still answers 1
+  for every builtin bcc knows. GCC 14 declares a target builtin only once
+  something enables its ISA (the command line, a `target` pragma, or a
+  `target` attribute the parser has seen, and its own headers through their
+  pragmas), and keeps it declared after `pop_options`; a call of one never
+  declared is GCC's `implicit declaration` error. Measured over the 412
+  builtins of bcc's registry: 153 are declared by default, 224 gated by one
+  option (`-mavx` 77, `-mavx2` 75, `-msse4.1` 23, `-msse4.2` 14, `-mssse3`
+  13, `-msse3` 9, `-mcrc32` 4, `-mrdrnd` 3, `-mrdseed` 3, `-mf16c` 2,
+  `-mxsave` 1), and 35 are Clang's names GCC lacks. Doing it faithfully
+  needs bcc's headers to declare builtins as GCC's do (pragma regions under
+  the GCC identity), which this follow-up leaves for later.
+- Clang words a floating immediate `argument to '...' must be a constant
+  integer`; bcc's Clang identity refuses it with its own words.
+- `-mno-cx16` with `-march=x86-64-v2` or later is ignored, where GCC drops
+  CMPXCHG16B and `__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16`.
+
