@@ -587,10 +587,15 @@ struct State<'a> {
     of:        ArenaVec<'a, ArenaVec<'a, Fact>>,
     /// The number of facts.
     len:       usize,
-    /// The locations and registers whose lists may be non-empty, so that
-    /// emptying the state visits those alone.
+    /// The locations and registers whose lists may be non-empty, each
+    /// once, so that emptying the state or listing its facts visits those
+    /// alone.
     locations: ArenaVec<'a, usize>,
     registers: ArenaVec<'a, usize>,
+    /// Whether each location and register is in `locations` and
+    /// `registers`.
+    listed:    ArenaVec<'a, bool>,
+    tracked:   ArenaVec<'a, bool>,
 }
 
 /// A location's number in [`State::at`]: the physical registers, then the
@@ -632,6 +637,14 @@ fn list<'l, 'a, T>(
     &mut lists[index]
 }
 
+/// Sets `flags[index]`; whether it was clear.
+fn mark(flags: &mut ArenaVec<'_, bool>, index: usize) -> bool {
+    if index >= flags.len() {
+        flags.resize(index + 1, false);
+    }
+    !std::mem::replace(&mut flags[index], true)
+}
+
 impl<'a> State<'a> {
     fn new(arena: &'a Bump) -> Self {
         Self {
@@ -641,6 +654,8 @@ impl<'a> State<'a> {
             len: 0,
             locations: ArenaVec::new_in(arena),
             registers: ArenaVec::new_in(arena),
+            listed: ArenaVec::new_in(arena),
+            tracked: ArenaVec::new_in(arena),
         }
     }
 
@@ -669,20 +684,18 @@ impl<'a> State<'a> {
         let (loc, value) = fact;
         let arena = self.arena;
         let location = location_index(loc);
-        let values = list(&mut self.at, location, arena);
-        if values.is_empty() {
+        list(&mut self.at, location, arena).push(value);
+        if mark(&mut self.listed, location) {
             self.locations.push(location);
         }
-        values.push(value);
         self.len += 1;
         let (first, second) = registers_of(value);
         for register in [Some(first), second].into_iter().flatten() {
             let index = register_index(register);
-            let facts = list(&mut self.of, index, arena);
-            if facts.is_empty() {
+            list(&mut self.of, index, arena).push(fact);
+            if mark(&mut self.tracked, index) {
                 self.registers.push(index);
             }
-            facts.push(fact);
         }
     }
 
@@ -733,17 +746,17 @@ impl<'a> State<'a> {
             }
         }
         out.sort_unstable();
-        // A location emptied and filled again is listed twice.
-        out.dedup();
     }
 
     /// Forgets every fact.
     fn clear(&mut self) {
         for &location in &self.locations {
             self.at[location].clear();
+            self.listed[location] = false;
         }
         for &register in &self.registers {
             self.of[register].clear();
+            self.tracked[register] = false;
         }
         self.locations.clear();
         self.registers.clear();
@@ -955,5 +968,51 @@ impl fmt::Display for CheckError {
             write!(f, "; rewritten: {rewritten:?}")?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Loc,
+        State,
+        Value,
+    };
+    use crate::{
+        backend::native::mir::{
+            PReg,
+            VReg,
+        },
+        ir::Entity as _,
+        util::bump::{
+            ArenaVec,
+            Bump,
+        },
+    };
+
+    /// A location emptied and filled again many times is listed once, so
+    /// the facts listed at the end of a block are not its values once per
+    /// refill.
+    #[test]
+    fn a_refilled_location_is_listed_once() {
+        let arena = Bump::new();
+        let mut state = State::new(&arena);
+        let rax = Loc::Reg(PReg::Rax);
+        for value in 0..1024 {
+            state.remove_at(rax);
+            state.add((rax, Value::Virt(VReg::new(value))));
+        }
+        for value in 1024..2048 {
+            state.add((rax, Value::Virt(VReg::new(value))));
+        }
+        let mut facts = ArenaVec::new_in(&arena);
+        state.sorted_into(&mut facts);
+        assert_eq!(facts.len(), 1025);
+        assert!(
+            facts.capacity() < 4 * facts.len(),
+            "{} slots for {} facts",
+            facts.capacity(),
+            facts.len()
+        );
     }
 }

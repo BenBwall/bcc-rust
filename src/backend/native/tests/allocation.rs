@@ -1255,6 +1255,104 @@ fn the_checker_rejects_a_function_of_other_blocks() {
     assert!(matches!(error.kind, ErrorKind::Blocks), "{error}");
 }
 
+/// A landing pad starts from the state right after its guarded call, not
+/// from the end of the block: a move between the call and the `Try` that
+/// the pad's value depends on reaches the normal successor only.
+#[test]
+fn the_checker_starts_a_pad_from_the_state_after_its_call() {
+    use crate::backend::native::mir::Callee;
+    let arena = Bump::new();
+    let mut func = MFunction::new_in(&arena);
+    let entry = func.block(&arena);
+    let normal = func.block(&arena);
+    let unwind = func.block(&arena);
+    let v = func.vreg();
+    let phys = Reg::Phys;
+    let mov = |dst, src| MInst::Mov {
+        width: Width::B64,
+        dst,
+        src: Operand::Reg(src),
+    };
+    let call = MInst::Call {
+        callee:        Callee::Reg(phys(PReg::Rdi)),
+        uses:          PRegSet::EMPTY,
+        clobbers:      PRegSet::EMPTY,
+        returns_twice: false,
+        guarded:       true,
+    };
+    let finish = MInst::Try { normal, unwind };
+    let ret = MInst::Ret {
+        uses: PRegSet::EMPTY,
+    };
+    // v0 is defined in %rbx, moved to %r12, and read from %r12 in the pad.
+    let define = mov(phys(PReg::Rbx), phys(PReg::Rdi));
+    let transport = mov(phys(PReg::R12), phys(PReg::Rbx));
+    let use_value = mov(phys(PReg::Rax), phys(PReg::R12));
+    let original_entry = [mov(Reg::Virt(v), phys(PReg::Rdi)), call, finish];
+    let original_unwind = [mov(phys(PReg::Rax), Reg::Virt(v)), ret];
+    let original: &[&[MInst]] = &[&original_entry, &[ret], &original_unwind];
+    func.blocks[normal.index()].insts.push(ret);
+    func.blocks[unwind.index()].insts.extend([use_value, ret]);
+    func.blocks[entry.index()]
+        .insts
+        .extend([define, transport, call, finish]);
+    _ = check(
+        &func,
+        original,
+        &[&[0, INSERTED, 1, 2], &[0], &[0, 1]],
+        &arena,
+    )
+    .expect("the move precedes the call");
+    // With the move after the call, the normal edge still finds v0 in
+    // %r12, but the pad does not.
+    func.blocks[entry.index()].insts.clear();
+    func.blocks[entry.index()]
+        .insts
+        .extend([define, call, transport, finish]);
+    let error = check(
+        &func,
+        original,
+        &[&[0, 1, INSERTED, 2], &[0], &[0, 1]],
+        &arena,
+    )
+    .expect_err("the unwind edge bypasses the move");
+    assert_eq!(error.block, unwind);
+    assert!(
+        matches!(
+            error.kind,
+            ErrorKind::Missing {
+                value: Value::Virt(found),
+                loc:   Loc::Reg(PReg::R12),
+            } if found == v
+        ),
+        "{error}"
+    );
+}
+
+/// A program instruction other than a copy may write a virtual register
+/// only to a register of its class (`placed`).
+#[test]
+fn the_checker_rejects_an_instruction_writing_a_register_of_the_wrong_class() {
+    let arena = Bump::new();
+    let mut func = MFunction::new_in(&arena);
+    let entry = func.block(&arena);
+    let v = func.vreg();
+    let write = |dst| MInst::Mov {
+        width: Width::B64,
+        dst,
+        src: Operand::Imm(3),
+    };
+    let ret = MInst::Ret {
+        uses: PRegSet::EMPTY,
+    };
+    let original = [write(Reg::Virt(v)), ret];
+    func.blocks[entry.index()]
+        .insts
+        .extend([write(Reg::Phys(PReg::Xmm9)), ret]);
+    let error = check(&func, &[&original], &[&[0, 1]], &arena).expect_err("an SSE register");
+    assert_eq!(error.kind, ErrorKind::Shape, "{error}");
+}
+
 #[test]
 fn the_checker_rejects_a_slot_overwritten_while_a_copy_of_it_lives() {
     // The program sets v0 again before reading v1. Both live in slot 0, so
