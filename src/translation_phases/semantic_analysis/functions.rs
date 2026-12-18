@@ -937,7 +937,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// Translation-unit completion is deterministic in declaration order.
     /// C99: §6.9p3,p5, p. 140; PDF p. 152; §6.9.2p2-3, p. 143;
     /// PDF p. 155; inline definitions §6.7.4p3,p6, p. 112; PDF p. 124.
+    /// What it finds is reported at its own place, though found once the
+    /// unit is analyzed, unless a check says where its compiler reports it
+    /// (`ReportOrder::AtOwnPlace`).
     pub(super) fn finish_translation_unit(&mut self) {
+        self.with_report_order(super::ReportOrder::AtOwnPlace, Self::finish_unit_checks);
+    }
+
+    fn finish_unit_checks(&mut self) {
         self.control.finalize(self.scratch, self.types.tu);
         for i in 0..self.control.deferred_vm_labels.len() {
             let (diagnostic, from, to) = self.control.deferred_vm_labels[i];
@@ -1012,12 +1019,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
                 if !self.types.unanalyzed(ty) && !self.complete_object(ty) {
                     if !refused {
-                        self.error(
-                            SemanticErrorKind::IncompleteTentativeDefinition,
-                            b.name.source_vectors,
-                            Some(b.name.name),
-                            None,
-                        );
+                        self.incomplete_tentative_definition(b.name);
                     }
                 } else {
                     entity.definition = Some(b.name.source_vectors);
@@ -1198,13 +1200,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             && self.context.error_count() != 0;
         let gcc = self.context.configuration.compiler_identity()
             == crate::configuration::CompilerIdentity::Gcc;
-        // GCC reports what follows once it has parsed the unit: undefined
-        // functions as `c_parse_final_cleanups` meets them, then the ends of
-        // functions its middle end reaches, then what nothing used.
+        // Both compilers report what follows once they have read the unit:
+        // GCC undefined functions as `c_parse_final_cleanups` meets them,
+        // then the ends of functions its middle end reaches, then what
+        // nothing used; Clang at the end of the unit
+        // (`Sema::ActOnEndOfTranslationUnit`).
         let order = if gcc {
             super::ReportOrder::UnitEnd
         } else {
-            super::ReportOrder::AtSite
+            super::ReportOrder::SiteAtUnitEnd
         };
         let outer_order = std::mem::replace(&mut self.report_order, order);
         let mut defined = ArenaVec::new_in(self.scratch);
@@ -2105,6 +2109,29 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
+    /// A tentative definition whose type the unit never completes, which
+    /// both compilers find once they have read the whole unit
+    /// (`Sema::ActOnEndOfTranslationUnit`, `c_parse_final_cleanups`), after
+    /// what was read up to its end.
+    /// C99: §6.9.2 paragraph 2, p. 143; PDF p. 155.
+    fn incomplete_tentative_definition(&mut self, name: Identifier) {
+        let order = if self.context.configuration.compiler_identity()
+            == crate::configuration::CompilerIdentity::Gcc
+        {
+            super::ReportOrder::UnitEnd
+        } else {
+            super::ReportOrder::SiteAtUnitEnd
+        };
+        self.with_report_order(order, |analyzer| {
+            analyzer.error(
+                SemanticErrorKind::IncompleteTentativeDefinition,
+                name.source_vectors,
+                Some(name.name),
+                None,
+            );
+        });
+    }
+
     fn internal_tentative_is_refused(&self, ty: TypeId) -> bool {
         let array = matches!(
             self.types.nodes[ty.index],
@@ -2133,12 +2160,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return;
         }
         if !self.types.unanalyzed(b.ty) && !self.complete_object(b.ty) {
-            self.error(
-                SemanticErrorKind::IncompleteTentativeDefinition,
-                b.name.source_vectors,
-                Some(b.name.name),
-                None,
-            );
+            self.incomplete_tentative_definition(b.name);
             return;
         }
         let defined = entity.definition.is_some();

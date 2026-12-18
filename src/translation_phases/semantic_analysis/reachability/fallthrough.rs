@@ -54,7 +54,6 @@ use super::{
     Flow,
     ForInitializer,
     ReachabilityState,
-    ReportOrder,
     S,
 };
 use crate::{
@@ -193,10 +192,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             statements,
             ..
         } = scan;
-        let order = ReportOrder::After(
-            self.context
-                .file_location(Context::last_source_vector(body.source_vectors)),
-        );
+        let order = self.analysis_end_order(body.source_vectors);
         self.with_report_order(order, |analyzer| {
             for report in &reports {
                 analyzer.report_clang_fallthrough(report, full);

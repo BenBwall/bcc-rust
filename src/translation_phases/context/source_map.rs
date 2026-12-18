@@ -65,6 +65,39 @@ impl Context<'_> {
             .filter(|&segment| self.source_map.holds(segment, file, offset))
     }
 
+    /// Where a diagnostic the preprocessor queued about `source` is, at
+    /// byte `offset` of file `file`: in the stretch it was reading then,
+    /// when that stretch reads `file` from no later than `offset`. A
+    /// directive's place can lie past the end an `#include` it holds gave
+    /// that stretch.
+    pub(crate) fn queued_reading_position(
+        &self,
+        source: SourceVectors,
+        file: u32,
+        offset: u32,
+    ) -> Option<ReadingPosition> {
+        if source.length() == 0 {
+            return None;
+        }
+        let (arena, _) = SourceArena::decode(source);
+        if arena == SourceArena::ParserTokens {
+            return None;
+        }
+        let segment = self.error_readings[arena as usize].get(&source)?.segment;
+        let file = self.physical_source_file(file);
+        self.source_map
+            .reads_from(segment, file, offset)
+            .then_some((segment, offset))
+    }
+
+    /// Where the main source file ends as it was read: its last stretch, at
+    /// the end of its text.
+    pub(crate) fn main_file_end(&self) -> Option<ReadingPosition> {
+        let (segment, file) = self.source_map.last_main_segment()?;
+        let length = u32::try_from(self.source_text(file)?.len()).ok()?;
+        Some((segment, length))
+    }
+
     /// Whether two diagnostic ranges can be one mistake: not when they were
     /// read in different readings of a file.
     pub(crate) fn same_reading(&self, left: SourceVectors, right: SourceVectors) -> bool {
@@ -86,7 +119,9 @@ impl Context<'_> {
         }
         match SourceArena::decode(source) {
             | (SourceArena::ParserTokens, start) => self.source_map.segment_of_token(start),
-            | (arena, _) => self.error_readings[arena as usize].get(&source).copied(),
+            | (arena, _) => self.error_readings[arena as usize]
+                .get(&source)
+                .map(|reading| reading.segment),
         }
     }
 
@@ -181,6 +216,16 @@ impl<'tu> SourceMap<'tu> {
             .map(|index| u32::try_from(index).expect("segments are counted in u32"))
     }
 
+    /// The last stretch of the main source file, with the file.
+    fn last_main_segment(&self) -> Option<(u32, u32)> {
+        let index = self
+            .segments
+            .iter()
+            .rposition(|segment| segment.opening == 0)?;
+        let file = self.openings.first()?.file;
+        Some((u32::try_from(index).ok()?, file))
+    }
+
     /// The stretch being read now, the last to begin.
     pub(crate) fn reading(&self) -> Option<u32> {
         u32::try_from(self.segments.len().checked_sub(1)?).ok()
@@ -194,6 +239,13 @@ impl<'tu> SourceMap<'tu> {
             .partition_point(|segment| segment.first_token <= token)
             .checked_sub(1)?;
         u32::try_from(index).ok()
+    }
+
+    /// Whether stretch `segment` reads physical file `file` from no later
+    /// than byte `offset`.
+    fn reads_from(&self, segment: u32, file: u32, offset: u32) -> bool {
+        let segment = &self.segments[segment as usize];
+        self.openings[segment.opening as usize].file == file && segment.start <= offset
     }
 
     /// Whether stretch `segment` holds byte `offset` of physical file `file`.

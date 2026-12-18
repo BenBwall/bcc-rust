@@ -1,11 +1,3 @@
-error: `__thread` is not allowed here
-  --> sema-thread-local.c:14:12
-   |
-14 | struct S { __thread int member; };
-   |            ^^^^^^^^ only type specifiers and qualifiers may appear here
-   |
-   = note: C99 §6.7.2.1 and §6.7.6: member declarations and type names use a specifier-qualifier list, which excludes storage classes and `inline`
-
 error: thread-local declaration follows a non-thread-local declaration: `plain`
  --> sema-thread-local.c:3:19
   |
@@ -57,5 +49,13 @@ error: static-storage initializer requires a constant expression
    |                       ^^^^^^^^ not a constant expression
    |
    = note: C99 §6.7.8p4: every expression in an initializer for an object of static storage duration is constant or a string literal
+
+error: `__thread` is not allowed here
+  --> sema-thread-local.c:14:12
+   |
+14 | struct S { __thread int member; };
+   |            ^^^^^^^^ only type specifiers and qualifiers may appear here
+   |
+   = note: C99 §6.7.2.1 and §6.7.6: member declarations and type names use a specifier-qualifier list, which excludes storage classes and `inline`
 
 7 errors generated.

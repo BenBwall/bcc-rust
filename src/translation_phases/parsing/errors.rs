@@ -265,7 +265,9 @@ impl<'tu> Parser<'_, 'tu, '_> {
         // Parsing stops at the next block item or external declaration
         // once the errors reach the error limit (`Parser::drive`).
         if !self.context.stopped_at_error_limit {
-            _ = self.context.stop_at_error_limit();
+            _ = self
+                .context
+                .stop_at_error_limit(crate::translation_phases::StoppingPhase::Parsing);
         }
     }
 

@@ -7,6 +7,15 @@ pragma-diagnostic-gcc.c:11:5: error: `PROMOTED` is not defined; it evaluates to 
 pragma-diagnostic-gcc.c:14:5: warning: `RESTORED` is not defined; it evaluates to 0
    14 | #if RESTORED
       |     ^~~~~~~~
+pragma-diagnostic-gcc.c:22:45: warning: initialization of 'char *' from 'int' makes pointer from integer without a cast [-Wint-conversion]
+   22 | #define DEFINED_QUIET char *defined_quiet = 2;
+      |                                             ^
+pragma-diagnostic-gcc.c:24:1: note: in expansion of macro 'DEFINED_QUIET'
+   24 | DEFINED_QUIET
+      | ^~~~~~~~~~~~~
+pragma-diagnostic-gcc.c:32:23: warning: initialization of 'char *' from 'int' makes pointer from integer without a cast [-Wint-conversion]
+   32 | char *after_wrapped = 4;
+      |                       ^
 pragma-diagnostic-gcc.c:36:32: warning: unknown option after `#pragma GCC diagnostic` kind [-Wpragmas]
    36 | #pragma GCC diagnostic ignored "-Wunknown-escape-sequence"
       |                                ^~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -22,15 +31,6 @@ pragma-diagnostic-gcc.c:39:28: warning: unknown escape sequence `\q` [-Wunknown-
 pragma-diagnostic-gcc.c:43:2: error: #warning promoted [-Werror=cpp]
    43 | #warning promoted
       |  ^~~~~~~
-pragma-diagnostic-gcc.c:22:45: warning: initialization of 'char *' from 'int' makes pointer from integer without a cast [-Wint-conversion]
-   22 | #define DEFINED_QUIET char *defined_quiet = 2;
-      |                                             ^
-pragma-diagnostic-gcc.c:24:1: note: in expansion of macro 'DEFINED_QUIET'
-   24 | DEFINED_QUIET
-      | ^~~~~~~~~~~~~
-pragma-diagnostic-gcc.c:32:23: warning: initialization of 'char *' from 'int' makes pointer from integer without a cast [-Wint-conversion]
-   32 | char *after_wrapped = 4;
-      |                       ^
 In file included from pragma-diagnostic-gcc.c:53:
 pragma-diagnostic-twice.h:1:15: warning: initialization of 'char *' from 'int' makes pointer from integer without a cast [-Wint-conversion]
     1 | char *twice = 1;

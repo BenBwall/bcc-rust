@@ -1,15 +1,3 @@
-error: expected `)` to close the declarator, found `,`
-  --> sema-auto-type-later-declarators-gcc.c:11:14
-   |
-11 | __auto_type(x, y
-   |              ^ expected `)`
-
-error: expected `,`, `=`, or `;` after the declarator, found end of file
-  --> sema-auto-type-later-declarators-gcc.c:12:1
-   |
-12 | 
-   | ^ expected one of `,`, `=`, or `;`
-
 error: an inferred type may only be used with a single declarator: `b`
  --> sema-auto-type-later-declarators-gcc.c:7:22
   |
@@ -25,5 +13,17 @@ error: a declaration with an inferred type requires an initializer: `p`
   |               ^^^ no initializer
   |
   = note: C23 §6.7.10p2: an inferred object definition has the form `direct-declarator = assignment-expression`
+
+error: expected `)` to close the declarator, found `,`
+  --> sema-auto-type-later-declarators-gcc.c:11:14
+   |
+11 | __auto_type(x, y
+   |              ^ expected `)`
+
+error: expected `,`, `=`, or `;` after the declarator, found end of file
+  --> sema-auto-type-later-declarators-gcc.c:12:1
+   |
+12 | 
+   | ^ expected one of `,`, `=`, or `;`
 
 4 errors generated.

@@ -121,6 +121,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         site: ConversionSite,
         braced: bool,
     ) -> bool {
+        // The compilers check the conversion once they have read the value
+        // (`errors::ReportOrder::AfterRead`).
+        if self.report_order == super::super::errors::ReportOrder::AtSite
+            && source.expression.source_vectors.length() != 0
+        {
+            let value = crate::translation_phases::Context::last_source_vector(
+                source.expression.source_vectors,
+            );
+            return self.with_report_order(
+                super::super::errors::ReportOrder::AfterRead(value),
+                |analyzer| {
+                    analyzer.assignment_conversion_at(target, source, diagnostic_site, site, braced)
+                },
+            );
+        }
         let source = self.resolve_function_value(source, Some(target));
         // GCC points at an initializer, and elsewhere where it reports the
         // conversion.

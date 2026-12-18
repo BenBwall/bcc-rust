@@ -194,6 +194,10 @@ pub(super) struct UnusedState<'s> {
     /// Where each scope that can hold a variable ends, kept only under GCC's
     /// rules: see [`Analyzer::note_scope_end`].
     scope_ends: Option<ArenaMap<'s, usize, SourceVectors>>,
+    /// Where each scope that can hold a variable ends, under Clang's rules,
+    /// whose reports on leaving it come once the token after it is read
+    /// ([`ReportOrder::Reached`]).
+    scope_closings: Option<ArenaMap<'s, usize, SourceVectors>>,
     /// GCC's semantic errors so far that a warning group reports, which
     /// leave out the warnings `-Werror` makes errors (other semantic errors
     /// count in `Analyzer::hard_errors`).
@@ -359,6 +363,9 @@ impl<'s> UnusedState<'s> {
             separators: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             unused_tags: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             scope_ends: (tracking && configuration.compiler_identity() == CompilerIdentity::Gcc)
+                .then(|| ArenaMap::with_hasher_in(FxBuildHasher, scratch)),
+            scope_closings: (tracking
+                && configuration.compiler_identity().rules() == RuleSet::Clang)
                 .then(|| ArenaMap::with_hasher_in(FxBuildHasher, scratch)),
             gcc_errors: 0,
             prior_error,
@@ -945,16 +952,36 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         let trapped = self.context.configuration.compiler_identity().rules() == RuleSet::Clang
             && self.hard_errors != self.scope_hard_errors[self.scope];
-        let mut next = self.scope_entries[self.scope].head.get();
-        while let Some(link) = next {
-            next = link.next;
-            let entry = self.entries[link.value];
-            if entry.namespace == Namespace::Ordinary
-                && !(trapped && self.bindings[entry.binding].kind != BindingKind::Parameter)
-            {
-                self.report_unused_variable(entry.binding, entry.name);
+        let order = self
+            .unused
+            .scope_closings
+            .as_ref()
+            .and_then(|closings| closings.get(&self.scope))
+            .map_or(self.report_order, |&end| {
+                ReportOrder::Reached(Context::last_source_vector(end))
+            });
+        // Clang reports a scope's declarations in the order they were
+        // declared (`Sema::ActOnPopScope`); the scope lists them latest
+        // first.
+        let clang = self.context.configuration.compiler_identity().rules() == RuleSet::Clang;
+        self.with_report_order(order, |analyzer| {
+            let mut entries = ArenaVec::new_in(analyzer.scratch);
+            let mut next = analyzer.scope_entries[analyzer.scope].head.get();
+            while let Some(link) = next {
+                next = link.next;
+                entries.push(analyzer.entries[link.value]);
             }
-        }
+            if clang {
+                entries.reverse();
+            }
+            for entry in entries {
+                if entry.namespace == Namespace::Ordinary
+                    && !(trapped && analyzer.bindings[entry.binding].kind != BindingKind::Parameter)
+                {
+                    analyzer.report_unused_variable(entry.binding, entry.name);
+                }
+            }
+        });
     }
 
     /// `cl`'s report of a function's unreferenced parameters and local
@@ -1213,7 +1240,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     /// Where GCC's reports at the end of the current function fall among the
-    /// others: at its closing brace.
+    /// others: at its closing brace; Clang's are placed at what they name,
+    /// but reported once the token after the brace is read.
     pub(super) fn function_end_order(&mut self) -> ReportOrder {
         match self.functions.current {
             | Some(function)
@@ -1221,6 +1249,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 ReportOrder::After(self.context.file_location(Context::last_source_vector(
                     function.syntax.body.source_vectors,
                 ))),
+            | Some(function)
+                if self.context.configuration.compiler_identity().rules() == RuleSet::Clang =>
+                ReportOrder::Reached(Context::last_source_vector(
+                    function.syntax.body.source_vectors,
+                )),
             | _ => ReportOrder::AtSite,
         }
     }
@@ -1396,8 +1429,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// ([`Self::uncompilable_error`]), so the directives before that token
     /// (`#error`, a missing include, a bad directive) and the errors of
     /// lexing it (an unterminated comment or literal, the end of the input
-    /// inside a conditional) count; a function that ends the input has read
-    /// it all.
+    /// inside a conditional) count, and a token a macro wrote is read with
+    /// its whole invocation; a function that ends the input has read it all.
     /// C99: §5.1.1.3 paragraph 1, p. 11; PDF p. 23.
     pub(super) fn prior_error_read(&mut self) -> bool {
         let Some(first) = self.unused.prior_error else {
@@ -1413,14 +1446,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if close.length() == 0 {
             return true;
         }
-        let close = if self.context.configuration.compiler_identity().rules() == RuleSet::Clang {
-            match self.context.following_token_vector(close) {
-                | Some(next) => next,
-                | None => return true,
-            }
-        } else {
-            close
-        };
+        // Where Clang read the token after the brace: a token a macro wrote
+        // is read once the invocation's closing parenthesis is, after any
+        // directive inside the invocation (`Context::position_after`, which
+        // the reporter places Clang's reports at the function's end by).
+        if self.context.configuration.compiler_identity().rules() == RuleSet::Clang {
+            return self
+                .context
+                .position_after(close)
+                .is_none_or(|end| first <= end);
+        }
         let vector = self.context.file_vector(close);
         let end = self.context.reading_position(
             close,
@@ -1581,6 +1616,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let scope = self.scope;
         if let Some(ends) = &mut self.unused.scope_ends {
             _ = ends.insert(scope, source);
+        }
+        if let Some(closings) = &mut self.unused.scope_closings {
+            _ = closings.insert(scope, source);
         }
     }
 

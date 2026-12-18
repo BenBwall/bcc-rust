@@ -414,11 +414,16 @@ mod tests {
     }
 
     /// The error limit ends the compilation promptly: once the errors reach
-    /// it no phase reads further, so 100,000 bad declarations, or a function
+    /// it the parser and analysis read no further, nor does the preprocessor
+    /// before any token, so 100,000 bad declarations, or a function
     /// of 100,000 bad statements, 50,000 `#error` directives or a function
     /// with 50,000 undeclared names, cost a small part of what they cost
-    /// with the limit lifted. Each file is still lexed whole when it is
-    /// opened, and a unit is parsed whole before analysis starts.
+    /// with the limit lifted, and so do the directives after a declaration,
+    /// which the preprocessor reads on through without queueing them, and
+    /// 30 `#error` lines before 100,000 valid functions, which stop at the
+    /// stopping error since no token precedes them. Each file is still lexed
+    /// whole when it is opened, and a unit is parsed whole before analysis
+    /// starts.
     #[test]
     fn error_limit_stops_the_phases() {
         let budget = Budget {
@@ -441,7 +446,27 @@ mod tests {
         }
         statements.push_str("}\n");
         undeclared.push_str("  return 0;\n}\n");
-        for source in [declarations, statements, directives, undeclared] {
+        // A token before the directives: the preprocessor reads on, so that
+        // the parser sees the whole unit, but queues nothing more.
+        let after_token = format!("int x;\n{directives}");
+        // Fewer errors than twice the limit, before a large valid unit:
+        // before any token the preprocessor stops at the stopping error.
+        let mut early = "#error early\n".repeat(30);
+        for index in 0..100_000 {
+            writeln!(
+                early,
+                "static int v{index}(int a) {{ return a + {index}; }}"
+            )
+            .unwrap();
+        }
+        for source in [
+            early,
+            declarations,
+            statements,
+            directives,
+            after_token,
+            undeclared,
+        ] {
             let mut ratios = Vec::new();
             for _ in 0..2 {
                 let unlimited = run_child(&source, &["-ferror-limit=0"], false, budget).2;

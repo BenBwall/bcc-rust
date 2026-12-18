@@ -95,8 +95,8 @@ void f(double x) {
 #pragma STDC FENV_ROUND FE_TONEARESTFROMZERO
 ";
         // Clang 23.1.5 (`clang -std=c23 -fsyntax-only`) gives these, at
-        // these places, and the misplaced pragma's error; bcc refuses
-        // `FE_TONEARESTFROMZERO`, which Clang takes.
+        // these places and in this order, and the misplaced pragma's error;
+        // bcc refuses `FE_TONEARESTFROMZERO`, which Clang takes.
         let unsupported = "warning: pragma STDC FENV_ROUND is not supported [-Wunknown-pragmas]";
         let identifier =
             "warning: expected identifier in '#pragma FENV_ROUND' - ignored [-Wignored-pragmas]";
@@ -118,11 +118,13 @@ void f(double x) {
                 format!("{unsupported} @ 11:34"),
                 format!("{unsupported} @ 12:38"),
                 format!("{unsupported} @ 15:34"),
-                format!("{unsupported} @ 17:45"),
-                "error: rounding to nearest with ties away from zero is not supported @ 17:25"
-                    .to_owned(),
                 "error: '#pragma STDC FENV_ROUND' can only appear at file scope or at the start \
                  of a compound statement @ 15:34"
+                    .to_owned(),
+                // One pragma's two diagnostics, in the order it reported
+                // them.
+                format!("{unsupported} @ 17:45"),
+                "error: rounding to nearest with ties away from zero is not supported @ 17:25"
                     .to_owned(),
             ]
         );

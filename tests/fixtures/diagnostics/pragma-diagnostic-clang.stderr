@@ -7,12 +7,6 @@ pragma-diagnostic-clang.c:11:5: error: `PROMOTED` is not defined; it evaluates t
 pragma-diagnostic-clang.c:14:5: warning: `RESTORED` is not defined; it evaluates to 0
    14 | #if RESTORED
       |     ^~~~~~~~
-pragma-diagnostic-clang.c:39:28: warning: unknown escape sequence `\q` [-Wunknown-escape-sequence]
-   39 | const char loud_escape[] = "\q";
-      |                            ^~~~
-pragma-diagnostic-clang.c:43:2: error: promoted [-Werror,-W#warnings]
-   43 | #warning promoted
-      |  ^
 pragma-diagnostic-clang.c:24:1: warning: incompatible integer to pointer conversion initializing 'char *' with an expression of type 'int' [-Wint-conversion]
    24 | DEFINED_QUIET
       | ^~~~~~~~~~~~~
@@ -22,6 +16,12 @@ pragma-diagnostic-clang.c:22:29: note: expanded from macro 'DEFINED_QUIET'
 pragma-diagnostic-clang.c:32:7: warning: incompatible integer to pointer conversion initializing 'char *' with an expression of type 'int' [-Wint-conversion]
    32 | char *after_wrapped = 4;
       |       ^               ~
+pragma-diagnostic-clang.c:39:28: warning: unknown escape sequence `\q` [-Wunknown-escape-sequence]
+   39 | const char loud_escape[] = "\q";
+      |                            ^~~~
+pragma-diagnostic-clang.c:43:2: error: promoted [-Werror,-W#warnings]
+   43 | #warning promoted
+      |  ^
 In file included from pragma-diagnostic-clang.c:53:
 ./pragma-diagnostic-twice.h:1:7: warning: incompatible integer to pointer conversion initializing 'char *' with an expression of type 'int' [-Wint-conversion]
     1 | char *twice = 1;

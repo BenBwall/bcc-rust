@@ -114,6 +114,7 @@ use crate::{
         Context,
         GetSourceFileIndex,
         SourcePosition,
+        StoppingPhase,
         TranslationError,
         preprocessor_tokenizer::{
             PreprocessorToken,
@@ -160,6 +161,9 @@ impl<'tu, 'pp> Preprocessor<'tu, 'pp> {
                 return ControlFlow::Break(None);
             };
             let context = &mut *preprocessor.context;
+            // What producing the token queued arose before it was handed on
+            // ([`Context::output_position`]).
+            context.record_readings();
             token.source_vectors = context.retain_token_source(token.source_vectors);
             push(token);
             if context.source_segment_count() > source_segment_limit {
@@ -169,7 +173,9 @@ impl<'tu, 'pp> Preprocessor<'tu, 'pp> {
                 context.append_pending_errors(preprocessor.pending_parser_errors.drain(..));
                 return ControlFlow::Break(Some(limit_token));
             }
-            if context.error_limit_check_due() && context.stop_at_error_limit() {
+            if context.error_limit_check_due()
+                && context.stop_at_error_limit(StoppingPhase::Preprocessing)
+            {
                 context.append_pending_errors(preprocessor.pending_parser_errors.drain(..));
                 return ControlFlow::Break(None);
             }

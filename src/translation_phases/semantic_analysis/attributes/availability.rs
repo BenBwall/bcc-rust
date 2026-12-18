@@ -1044,6 +1044,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             SourceVectors::default()
         };
         let outer = std::mem::replace(&mut self.function_anchor, function);
+        // GCC's place, at the line's first token, comes before the use it
+        // reports once read.
+        let order = if gcc
+            && anchor.length() != 0
+            && self.report_order == super::super::errors::ReportOrder::AtSite
+        {
+            super::super::errors::ReportOrder::ReadAt(anchor)
+        } else {
+            self.report_order
+        };
+        let outer_order = std::mem::replace(&mut self.report_order, order);
         self.with_related_notes(related, |analyzer| {
             if unavailable {
                 analyzer.error_with_notes(SemanticErrorKind::Unavailable, site, Some(text));
@@ -1061,6 +1072,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 );
             }
         });
+        self.report_order = outer_order;
         self.function_anchor = outer;
     }
 
