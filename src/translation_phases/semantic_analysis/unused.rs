@@ -960,11 +960,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             .map_or(self.report_order, |&end| {
                 ReportOrder::Reached(Context::last_source_vector(end))
             });
+        // Clang reports a scope's declarations in the order they were
+        // declared (`Sema::ActOnPopScope`); the scope lists them latest
+        // first.
+        let clang = self.context.configuration.compiler_identity().rules() == RuleSet::Clang;
         self.with_report_order(order, |analyzer| {
+            let mut entries = ArenaVec::new_in(analyzer.scratch);
             let mut next = analyzer.scope_entries[analyzer.scope].head.get();
             while let Some(link) = next {
                 next = link.next;
-                let entry = analyzer.entries[link.value];
+                entries.push(analyzer.entries[link.value]);
+            }
+            if clang {
+                entries.reverse();
+            }
+            for entry in entries {
                 if entry.namespace == Namespace::Ordinary
                     && !(trapped && analyzer.bindings[entry.binding].kind != BindingKind::Parameter)
                 {

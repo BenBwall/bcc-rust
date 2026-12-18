@@ -122,7 +122,8 @@ pub(in crate::translation_phases::semantic_analysis) fn check<'tu>(
             previous: None,
             highlights: Default::default(),
             origin: initializer.source_vectors,
-            order: ReportOrder::AtSite,
+            // Checked once the unit is analyzed.
+            order: ReportOrder::AtOwnPlace,
             parameter: None,
             related: super::super::RelatedNotes::default(),
             fix_it: None,

@@ -401,6 +401,14 @@ mod tests {
     ///   missing header that follows its function.
     /// - Two diagnostics of one directive keep their order: the missing `>`
     ///   before the failed search.
+    /// - What analysis finds before or after reading the unit comes at its
+    ///   report point: a `#pragma pack`'s warning at the pragma, one never
+    ///   popped at the main file's end, labels and jumps into a variable length
+    ///   array's scope where their function ends (GCC's undefined label at the
+    ///   closing brace), and Clang's failed `_Static_assert` after the token
+    ///   following its `;`.
+    /// - Clang's `-Wuninitialized` is left out only after an error read by its
+    ///   function's end, not after a later function's.
     /// - GCC names `-Wfatal-errors` when it ends the compilation.
     /// - A literal's fault comes before the conversion it causes.
     #[test]
@@ -420,9 +428,17 @@ mod tests {
         // Clang reads a token a macro wrote after the brace with the whole
         // invocation, `#error` inside it included, before it decides about
         // `-Wreturn-type`.
+        // A label's warning comes where its function ends, before the
+        // later functions' errors, whether or not the limit cuts them.
+        let inv_min = format!(
+            "int x = ;\nvoid lab0(void) {{ l0: ; }}\n{}int a = missing;\n",
+            (1..=6)
+                .map(|n| format!("int y{n} = ;\n"))
+                .collect::<String>()
+        );
         let return_macro =
             "#define DECL(...) int next;\nint f(void) {}\nDECL(\n#error inside invocation\n)\n";
-        let cases: [(&str, &[&str], bool, &[&str]); 16] = [
+        let cases: [(&str, &[&str], bool, &[&str]); 30] = [
             (&cut, &["--clang-mode"], false, &cut_wanted),
             (&cut, &["--gcc-mode", "-fmax-errors=19"], false, &cut_wanted),
             (
@@ -495,6 +511,100 @@ mod tests {
                 &["--clang-mode", "-std=c23"],
                 true,
                 &["1:16:error", "1:7:error"],
+            ),
+            (
+                "int a = missing;\n#warning mid\n#pragma pack(pop)\nint b = missing2;\n",
+                &["--clang-mode"],
+                false,
+                &["1:error", "2:warning", "3:warning", "4:error"],
+            ),
+            (
+                "int a = missing;\n#warning mid\n#pragma pack(pop)\nint b = missing2;\n",
+                &["--gcc-mode"],
+                false,
+                &["1:error", "2:warning", "3:warning", "4:error"],
+            ),
+            (
+                "int a = missing;\n#warning mid\n#pragma pack(push, 1)\nint b;\n",
+                &["--clang-mode"],
+                false,
+                &["1:error", "2:warning", "3:warning"],
+            ),
+            (
+                "void k(void) { goto nowhere; }\nint a = missing;\nvoid g(void) { l2: ; }\n",
+                &["--clang-mode", "-Wall"],
+                false,
+                &["1:error", "2:error", "3:warning"],
+            ),
+            (
+                "void k(void) { goto nowhere; }\nint a = missing;\nvoid g(void) { l2: ; }\n",
+                &["--gcc-mode", "-fmax-errors=1"],
+                false,
+                &["1:error"],
+            ),
+            (
+                "void vla(int n) { goto skip; int v[n]; skip: ; (void)v; }\nint a = missing;\n",
+                &["--clang-mode"],
+                false,
+                &["1:error", "2:error"],
+            ),
+            (
+                "void vla(int n) { goto skip; int v[n]; skip: ; (void)v; }\nint a = missing;\n",
+                &["--gcc-mode"],
+                false,
+                &["1:error", "2:error"],
+            ),
+            (
+                "_Static_assert(0, \"s\");\n#warning w\n",
+                &["--clang-mode"],
+                false,
+                &["2:warning", "1:error"],
+            ),
+            (
+                "_Static_assert(0, \"s\");\n#warning w\n",
+                &["--gcc-mode"],
+                false,
+                &["1:error", "2:warning"],
+            ),
+            (
+                "void k(void) { goto nowhere;\n#warning follow\n }\n",
+                &["--gcc-mode"],
+                false,
+                &["2:warning", "1:error"],
+            ),
+            (
+                "void k(void) { goto nowhere;\n#include \"no-such-follow.h\"\n }\n",
+                &["--gcc-mode"],
+                false,
+                &["2:fatal-error"],
+            ),
+            (
+                &inv_min,
+                &["--clang-mode", "-Wall", "-ferror-limit=1"],
+                false,
+                &["1:error", "2:warning"],
+            ),
+            (
+                &inv_min,
+                &["--clang-mode", "-Wall", "-ferror-limit=0"],
+                false,
+                &[
+                    "1:error",
+                    "2:warning",
+                    "3:error",
+                    "4:error",
+                    "5:error",
+                    "6:error",
+                    "7:error",
+                    "8:error",
+                    "9:error",
+                ],
+            ),
+            (
+                "int k(void) { int x; return x; }\nvoid next(void) {\n#error follow\n}\n",
+                &["--clang-mode", "-Wall"],
+                false,
+                &["1:warning", "3:error"],
             ),
         ];
         let root = directory("review");

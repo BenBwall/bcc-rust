@@ -937,7 +937,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// Translation-unit completion is deterministic in declaration order.
     /// C99: §6.9p3,p5, p. 140; PDF p. 152; §6.9.2p2-3, p. 143;
     /// PDF p. 155; inline definitions §6.7.4p3,p6, p. 112; PDF p. 124.
+    /// What it finds is reported at its own place, though found once the
+    /// unit is analyzed, unless a check says where its compiler reports it
+    /// (`ReportOrder::AtOwnPlace`).
     pub(super) fn finish_translation_unit(&mut self) {
+        self.with_report_order(super::ReportOrder::AtOwnPlace, Self::finish_unit_checks);
+    }
+
+    fn finish_unit_checks(&mut self) {
         self.control.finalize(self.scratch, self.types.tu);
         for i in 0..self.control.deferred_vm_labels.len() {
             let (diagnostic, from, to) = self.control.deferred_vm_labels[i];

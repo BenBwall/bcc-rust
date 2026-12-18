@@ -90,6 +90,14 @@ impl Context<'_> {
             .then_some((segment, offset))
     }
 
+    /// Where the main source file ends as it was read: its last stretch, at
+    /// the end of its text.
+    pub(crate) fn main_file_end(&self) -> Option<ReadingPosition> {
+        let (segment, file) = self.source_map.last_main_segment()?;
+        let length = u32::try_from(self.source_text(file)?.len()).ok()?;
+        Some((segment, length))
+    }
+
     /// Whether two diagnostic ranges can be one mistake: not when they were
     /// read in different readings of a file.
     pub(crate) fn same_reading(&self, left: SourceVectors, right: SourceVectors) -> bool {
@@ -206,6 +214,16 @@ impl<'tu> SourceMap<'tu> {
             .or_else(|| (hint..self.segments.len()).find(holds))
             .or_else(|| (0..hint).rev().find(holds))
             .map(|index| u32::try_from(index).expect("segments are counted in u32"))
+    }
+
+    /// The last stretch of the main source file, with the file.
+    fn last_main_segment(&self) -> Option<(u32, u32)> {
+        let index = self
+            .segments
+            .iter()
+            .rposition(|segment| segment.opening == 0)?;
+        let file = self.openings.first()?.file;
+        Some((u32::try_from(index).ok()?, file))
     }
 
     /// The stretch being read now, the last to begin.

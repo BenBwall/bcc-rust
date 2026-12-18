@@ -136,7 +136,9 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
                 | ReportOrder::Reached(_)
                 | ReportOrder::ReadAt(_)
                 | ReportOrder::AfterRead(_)
-                | ReportOrder::SiteAtUnitEnd => location
+                | ReportOrder::SiteAtUnitEnd
+                | ReportOrder::AtOwnPlace
+                | ReportOrder::AtMainFileEnd => location
                     .first()
                     .map(|source| (source.source_file_index, source.index)),
                 | ReportOrder::After(token) | ReportOrder::FunctionEnd { place: token, .. } =>
@@ -254,6 +256,8 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
                 // limit cut short come after everything it reports.
                 kind: if lexical {
                     PendingKind::Lexical
+                } else if report_order(error) == ReportOrder::AtOwnPlace {
+                    PendingKind::OwnPlace
                 } else if context.input_cut_at_error_limit
                     && matches!(error, TranslationError::Parsing(error) if error.found.is_none())
                 {
@@ -279,10 +283,17 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
                     | ReportOrder::Reached(closing) | ReportOrder::FunctionEnd { closing, .. } =>
                         Some(context.position_after(closing).unwrap_or(UNIT_END)),
                     | ReportOrder::ReadAt(token) => context.token_position(token),
-                    | ReportOrder::SiteAtUnitEnd => Some(UNIT_END),
+                    | ReportOrder::SiteAtUnitEnd | ReportOrder::UnitEnd => Some(UNIT_END),
+                    | ReportOrder::AtMainFileEnd =>
+                        Some(context.main_file_end().unwrap_or(UNIT_END)),
                     | _ => None,
                 },
                 position: None,
+                merged: (0, 0),
+                rank: (0, 0),
+                // Clang's reports after the unit come in the order of
+                // their places.
+                ties_by_place: report_order(error) == ReportOrder::SiteAtUnitEnd,
                 tcc_line,
                 sequence: self.pending.len(),
                 foldable,
@@ -321,6 +332,9 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
             after: None,
             report_at: None,
             position: None,
+            merged: (0, 0),
+            rank: (0, 0),
+            ties_by_place: false,
             tcc_line: None,
             sequence: self.pending.len(),
             foldable: false,
@@ -359,6 +373,9 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
                         after: None,
                         report_at: None,
                         position: None,
+                        merged: (0, 0),
+                        rank: (0, 0),
+                        ties_by_place: false,
                         tcc_line: None,
                         sequence: 0,
                         foldable: false,
@@ -665,7 +682,6 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
             }
         }
         self.place_in_unit(context);
-        self.order_phase_runs();
         self.merge_phases();
     }
 
@@ -690,14 +706,20 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
                 {
                     return Some(position);
                 }
+                // One placed by its own report point takes no hint from the
+                // diagnostics queued before it.
                 let hint = if preprocessing {
                     pending.after.or(last[phase])
+                } else if pending.independent() {
+                    None
                 } else {
                     last[phase]
                 };
                 context.reading_position(reading, file, offset, hint)
             });
-            if let Some(position) = position.filter(|&position| position != UNIT_END) {
+            if let Some(position) = position.filter(|&position| position != UNIT_END)
+                && (preprocessing || !pending.independent())
+            {
                 last[phase] = Some(position);
             }
             pending.position = if pending.kind == PendingKind::AtCutEnd {
@@ -712,54 +734,103 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
             } else {
                 position
             };
-        }
-    }
-
-    /// Orders each run of one phase's diagnostics that have a place by their
-    /// places, those at one place in the order they were reported. An
-    /// unstable sort with that tiebreak needs no buffer.
-    fn order_phase_runs(&mut self) {
-        for run in self.pending.chunk_by_mut(|left, right| {
-            left.phase == right.phase
-                && left.ordering_location.is_some()
-                && right.ordering_location.is_some()
-                && left.position.is_some()
-                && right.position.is_some()
-        }) {
-            if run.len() > 1 && run[0].ordering_location.is_some() && run[0].position.is_some() {
-                run.sort_unstable_by_key(|diagnostic| (diagnostic.position, diagnostic.sequence));
+            if pending.kind == PendingKind::OwnPlace {
+                pending.report_at = pending.position;
             }
         }
     }
 
-    /// Merges the phases' diagnostics by place, keeping each phase's order:
-    /// a diagnostic counts as placed no earlier than the phase's diagnostics
-    /// before it, and one without a place sits with the one before it. The
-    /// lexer's are placed by their own places, and one reported later than
-    /// its phase's others alone at the point it was reported.
+    /// Merges the phases' diagnostics by place, keeping each phase's order.
+    ///
+    /// The rule: walking each phase's diagnostics in the order it queued
+    /// them, a diagnostic placed by its own report point (the lexer's, or
+    /// one with a [`ReportOrder`] report point, or at its own place) is
+    /// merged at that point and nowhere else, and the walk skips it. Every
+    /// other diagnostic is merged no earlier than its phase's diagnostics
+    /// walked before it (a running maximum over their places, and over the
+    /// ends of what they are about), and runs of those that have a place
+    /// are ordered by place first. So where a diagnostic is merged depends
+    /// only on itself and on what its phase queued before it, outside the
+    /// independent ones: an early stop that leaves out what a phase would
+    /// have queued later changes nothing it kept, and each phase queues all
+    /// but the independent diagnostics in the order it read the unit. At one
+    /// place an earlier phase comes first, and then the phase's own order.
     fn merge_phases(&mut self) {
         let mut reached: [ReadingPosition; 3] = [(0, 0); 3];
-        for (rank, pending) in self.pending.iter_mut().enumerate() {
-            let phase = pending.phase as usize;
-            let placed = if pending.kind == PendingKind::Lexical
-                && let Some(position) = pending.position
-            {
-                position
-            } else {
-                if let Some(position) = pending.position {
-                    reached[phase] = reached[phase].max(position);
-                }
-                if let Some(after) = pending.after {
-                    reached[phase] = reached[phase].max(after);
-                }
-                reached[phase]
+        let mut run = ArenaVec::new_in(self.arena);
+        let mut run_phase = None;
+        for index in 0..=self.pending.len() {
+            // What the walk needs of the next diagnostic: whether it stands
+            // alone, whether it has a place to be ordered by in its run,
+            // and its phase.
+            let next = self.pending.get(index).map(|pending| {
+                (
+                    pending.independent(),
+                    pending.ordering_location.is_some() && pending.position.is_some(),
+                    pending.phase,
+                )
+            });
+            if let Some((true, _, phase)) = next {
+                let pending = &mut self.pending[index];
+                let own = pending.position.unwrap_or(reached[phase as usize]);
+                pending.merged = pending.report_at.map_or(own, |at| at.max(own));
+                pending.rank = (index, 0);
+                continue;
+            }
+            let sortable = next.is_some_and(|(_, sortable, _)| sortable);
+            if !(sortable && next.map(|(_, _, phase)| phase) == run_phase) && !run.is_empty() {
+                self.close_run(&mut run, &mut reached);
+            }
+            let Some((_, _, phase)) = next else {
+                break;
             };
-            pending.position = Some(pending.report_at.map_or(placed, |at| at.max(placed)));
-            pending.sequence = rank;
+            if sortable {
+                run.push(index);
+                run_phase = Some(phase);
+                continue;
+            }
+            run_phase = None;
+            let pending = &mut self.pending[index];
+            let reach = &mut reached[phase as usize];
+            if let Some(position) = pending.position {
+                *reach = (*reach).max(position);
+            }
+            if let Some(after) = pending.after {
+                *reach = (*reach).max(after);
+            }
+            pending.merged = *reach;
+            pending.rank = (index, 0);
         }
         self.pending.sort_unstable_by_key(|diagnostic| {
-            (diagnostic.position, diagnostic.phase, diagnostic.sequence)
+            (
+                diagnostic.merged,
+                diagnostic.phase,
+                diagnostic.position.filter(|_| diagnostic.ties_by_place),
+                diagnostic.rank,
+            )
         });
+    }
+
+    /// Orders a run of one phase's placed diagnostics, the pending indices
+    /// `run`, by place, those at one place in the order they were reported,
+    /// and merges each no earlier than the phase's diagnostics before it.
+    fn close_run(&mut self, run: &mut ArenaVec<'r, usize>, reached: &mut [ReadingPosition; 3]) {
+        let pending = &self.pending;
+        run.sort_unstable_by_key(|&index| (pending[index].position, pending[index].sequence));
+        let start = run.iter().copied().min().unwrap_or_default();
+        for (order, &index) in run.iter().enumerate() {
+            let pending = &mut self.pending[index];
+            let reach = &mut reached[pending.phase as usize];
+            if let Some(position) = pending.position {
+                *reach = (*reach).max(position);
+            }
+            if let Some(after) = pending.after {
+                *reach = (*reach).max(after);
+            }
+            pending.merged = *reach;
+            pending.rank = (start, order + 1);
+        }
+        run.clear();
     }
 
     pub(crate) fn new(arena: &'r Bump, diagnostics: &'tu Bump, color: RenderColor) -> Self {
@@ -887,6 +958,15 @@ struct PendingDiagnostic<'r, 'tu> {
     report_at: Option<ReadingPosition>,
     /// Its place in the unit as it was read, once ordering finds it.
     position: Option<ReadingPosition>,
+    /// The place it is merged at among the other phases'
+    /// ([`DiagnosticReporter::merge_phases`]).
+    merged: ReadingPosition,
+    /// Its order among diagnostics merged at one place: the first queue
+    /// position of its run and its place in the run.
+    rank: (usize, usize),
+    /// Among those merged at one place, ordered by its own place before the
+    /// order its phase reported it in ([`ReportOrder::SiteAtUnitEnd`]).
+    ties_by_place: bool,
     /// Under TCC's format, a warning's line, by where it starts, and whether
     /// semantic analysis reported it.
     tcc_line: Option<(u32, bool)>,
@@ -909,9 +989,20 @@ enum PendingKind {
     Lexical,
     /// A parser report of the end of an input the error limit cut short.
     AtCutEnd,
+    /// Reported at its own place, wherever its phase queued it
+    /// ([`ReportOrder::AtOwnPlace`]).
+    OwnPlace,
 }
 
 impl PendingDiagnostic<'_, '_> {
+    /// Whether it is placed by its own report point alone
+    /// ([`DiagnosticReporter::merge_phases`]).
+    fn independent(&self) -> bool {
+        self.report_at.is_some()
+            || self.kind == PendingKind::OwnPlace
+            || (self.kind == PendingKind::Lexical && self.position.is_some())
+    }
+
     fn absorbs(&self, location: &[SourceVector]) -> bool {
         self.foldable
             && self.diagnostic.severity == ErrorSeverity::Error

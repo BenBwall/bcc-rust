@@ -137,6 +137,25 @@ impl<'tu> Context<'tu> {
         self.parser_vector_position(start.checked_add(token.length())?)
     }
 
+    /// Of two parser tokens' vectors, the one read later.
+    pub(crate) fn later_parser_token(
+        &self,
+        left: SourceVectors,
+        right: SourceVectors,
+    ) -> SourceVectors {
+        let start = |source: SourceVectors| {
+            (source.length() != 0)
+                .then(|| SourceArena::decode(source))
+                .filter(|(arena, _)| *arena == SourceArena::ParserTokens)
+                .map(|(_, start)| start)
+        };
+        match (start(left), start(right)) {
+            | (Some(l), Some(r)) if r > l => right,
+            | (Some(_), _) => left,
+            | _ => right,
+        }
+    }
+
     /// Where `token`, a parser token's vectors, was read.
     pub(crate) fn token_position(&self, token: SourceVectors) -> Option<ReadingPosition> {
         let (arena, start) = SourceArena::decode(token);
@@ -427,7 +446,15 @@ impl<'tu> Context<'tu> {
             self.error_places.next_check = usize::MAX;
             return false;
         }
-        let errors = stop.queued_errors();
+        // Before any token is handed on, nothing the parser or analysis
+        // reports can come before the preprocessor's errors, so they need
+        // only reach the stopping error itself.
+        let errors =
+            if phase == StoppingPhase::Preprocessing && self.parser_token_vectors.is_empty() {
+                stop.stopping_error
+            } else {
+                stop.queued_errors()
+            };
         self.error_places.next_check = errors.max(self.pending_errors.len() + 1);
         if self.pending_errors.len() < errors || self.error_count() < errors {
             return false;

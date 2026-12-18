@@ -189,6 +189,14 @@ pub(crate) enum ReportOrder {
     /// At the place it names among semantic analysis's own diagnostics, but
     /// reported after the whole unit (`Sema::ActOnEndOfTranslationUnit`).
     SiteAtUnitEnd,
+    /// Reported at the place it names, though analysis found it before or
+    /// after the diagnostics around that place: a `#pragma pack` read before
+    /// analysis starts, a check made once the unit is analyzed.
+    AtOwnPlace,
+    /// Reported where the main file ends, though it names an earlier place:
+    /// a `#pragma pack(push)` never popped
+    /// (`Sema::DiagnoseUnterminatedPragmaAlignPack`).
+    AtMainFileEnd,
     /// At the place it names among semantic analysis's own diagnostics, but
     /// reported once this token was read: GCC places a deprecated name's use
     /// at the first token of its line (`input_location`), and reports it
