@@ -1025,7 +1025,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
     }
 
     /// `__builtin_cpu_supports`, `<cpuid.h>` and `_xgetbv` agree on every
-    /// arm, and a program that checks for RDRAND before it draws takes its
+    /// arm but the direct object writer, and a program that checks for RDRAND before it draws takes its
     /// fallback where the processor lacks it, as the pinned Clang's build
     /// does. The interpreter answers from its modeled processor
     /// (`backend/interpreter/processor.rs`), and prints those answers.
@@ -1043,6 +1043,11 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
         assert!(expected.contains("queries agree: yes"), "{expected}");
         for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
             for (defines, flags) in arms(&["-DINTERPRETED"]) {
+                // `<cpuid.h>` is inline assembly, which the direct object
+                // writer refuses by name.
+                if flags.contains(&"--native-object") {
+                    continue;
+                }
                 let context = format!("{identity} {flags:?}");
                 let stdout = run_arm(identity, &source, defines, flags, &context);
                 let wanted = if flags[0] == "--interpret" {
