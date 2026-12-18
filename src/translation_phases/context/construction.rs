@@ -104,6 +104,7 @@ impl<'tu> Context<'tu> {
             relocated_errors: 0,
             source_files: DedupArena::new(tu),
             presumed_files: ArenaMap::with_hasher_in(FxBuildHasher, tu),
+            builtin_headers: ArenaMap::with_hasher_in(FxBuildHasher, tu),
             include_directories: &[],
             quote_include_count: 0,
             system_include_start: 0,

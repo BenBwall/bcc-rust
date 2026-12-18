@@ -264,6 +264,46 @@ mod tests {
         }
     }
 
+    /// A user's file whose path only looks like one of bcc's embedded
+    /// headers (`<built-in>/local.c`, relative to the working directory)
+    /// keeps its `always_inline` functions' calls under GCC's rules, as GCC
+    /// 13.3 gives them: the exemption is for the headers header search
+    /// embeds. Windows paths cannot spell `<` or `>`.
+    #[test]
+    fn user_files_named_like_embedded_headers_keep_their_calls() {
+        if cfg!(windows) {
+            eprintln!("skipping: Windows paths cannot hold `<` and `>`");
+            return;
+        }
+        let directory = temporary("built-in-dir");
+        let nested = directory.join("<built-in>");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(
+            nested.join("local.c"),
+            "static inline __attribute__((always_inline)) int g(int x) { return x + 1; }\nint \
+             f(int x) { return g(x); }\n",
+        )
+        .unwrap();
+        let output = run_native(
+            Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .args([
+                    TARGET,
+                    "-nostdlibinc",
+                    "--compiler-identity=gcc",
+                    "-finstrument-functions",
+                    "--emit=ir",
+                    "<built-in>/local.c",
+                ])
+                .current_dir(&directory)
+                .env("NO_COLOR", "1"),
+        )
+        .unwrap();
+        drop(std::fs::remove_dir_all(&directory));
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        let ir = text(&output.stdout);
+        assert!(ir.contains("func_addr @g"), "{ir}");
+    }
+
     /// The variants of the option bcc does not implement are refused by
     /// name, not as an unknown `-f`.
     #[test]

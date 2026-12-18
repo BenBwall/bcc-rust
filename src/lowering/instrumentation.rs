@@ -192,13 +192,18 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
     }
 
     /// Under GCC's rules, whether `binding`, defined at `source`, is an
-    /// `always_inline` function of one of bcc's resource headers, which
-    /// GCC leaves without calls: bcc's intrinsic headers stand in for GCC's,
-    /// whose functions are all GNU `extern inline` (`__gnu_inline__`,
-    /// `__always_inline__`, `__artificial__`), and GCC instruments no such
-    /// definition, inlined or not. bcc's are `static`, as Clang's are, and
-    /// Clang instruments them as any other. A user's `always_inline`
-    /// function, in a system header or not, is instrumented under both.
+    /// `always_inline` function of one of bcc's embedded headers (as header
+    /// search found it, not a file whose path looks like one), which GCC
+    /// has no instrumented counterpart of. The headers that define such
+    /// functions are the intrinsic headers, which stand in for GCC's, whose
+    /// functions are all GNU `extern inline` (`__gnu_inline__`,
+    /// `__always_inline__`, `__artificial__`), a definition GCC never
+    /// instruments, inlined or not; and `<tgmath.h>`, whose overloaded
+    /// wrappers GCC's own `<tgmath.h>` does not have (it selects the
+    /// library function with `__builtin_tgmath`), so a GCC program calls
+    /// no hook there either. bcc's are `static`, as Clang's are, and Clang
+    /// instruments them as any other. A user's `always_inline` function,
+    /// in a system header or not, is instrumented under both.
     /// GNU extension: GCC manual, "Instrumentation Options",
     /// `-finstrument-functions`.
     fn gcc_header_intrinsic(&self, binding: usize, source: SourceVectors) -> bool {
@@ -213,10 +218,8 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                 .get_source_vectors(source)
                 .first()
                 .is_some_and(|vector| {
-                    let file = context.physical_source_file(vector.source_file_index);
                     context
-                        .get_source_file(file)
-                        .starts_with(crate::headers::DIRECTORY)
+                        .is_builtin_header(context.physical_source_file(vector.source_file_index))
                 })
     }
 

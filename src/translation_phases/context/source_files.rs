@@ -251,7 +251,18 @@ impl<'tu> Context<'tu> {
         use std::fmt::Write as _;
         let mut path = ArenaString::new_in(self.tu);
         write!(path, "{}/{}", directory.display(), name.display()).unwrap();
-        self.intern_source_file(Path::new(&*path))
+        let index = self.intern_source_file(Path::new(&*path));
+        _ = self.builtin_headers.insert(index, ());
+        index
+    }
+
+    /// Whether `file` (a physical source file) is one of bcc's embedded
+    /// headers, as header search found it, rather than a file on disk
+    /// whose path happens to look like one.
+    /// C99: implementation-defined headers §6.10.2p2-3, pp. 149-150;
+    /// PDF pp. 161-162.
+    pub(crate) fn is_builtin_header(&self, file: u32) -> bool {
+        self.builtin_headers.contains_key(&file)
     }
 
     /// Registers synthetic source text under a fresh identity, even when
