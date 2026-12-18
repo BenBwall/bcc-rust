@@ -161,7 +161,8 @@ impl<'tu> Context<'tu> {
     }
 
     /// Where the parser token vector at `index` was read: a token a macro
-    /// wrote, at its invocation.
+    /// wrote, once the end of its outermost invocation was, with whatever
+    /// the invocation holds.
     fn parser_vector_position(&self, index: u32) -> Option<ReadingPosition> {
         if index as usize >= self.parser_token_vectors.len() {
             return None;
@@ -169,7 +170,8 @@ impl<'tu> Context<'tu> {
         let vectors = SourceArena::ParserTokens.encode(index, index + 1);
         let starts = &self.expansion_starts[SourceArena::ParserTokens as usize];
         let place = match starts.get(index) {
-            | Some(id) => starts.ends[id as usize].clone(),
+            // The table of invocation starts keeps where each ends.
+            | Some(id) => starts.spans[id as usize].clone(),
             | None => self.get_source_vectors(vectors).first()?.clone(),
         };
         self.reading_position(vectors, place.source_file_index, place.index, None)
