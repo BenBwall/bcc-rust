@@ -54,6 +54,14 @@
 //! length. The liveness is the allocator's, whose sets hold only the live
 //! registers, so a long function of many blocks pays for its live sets
 //! rather than for blocks × virtual registers.
+//!
+//! Within a block the facts are a hash set indexed by location and by the
+//! program registers each value is computed from ([`State`]), so writing a
+//! location or a value touches only the facts about it: an instruction
+//! costs time in proportion to the facts it changes, not to the live set,
+//! and a block of `n` values live at once checks in time linear in `n`
+//! rather than its square. Between blocks the state is a sorted list, which
+//! the joins intersect.
 
 use std::fmt;
 
@@ -81,6 +89,8 @@ use crate::{
     },
     ir::Entity,
     util::bump::{
+        ArenaMap,
+        ArenaSet,
         ArenaVec,
         Bump,
     },
@@ -119,8 +129,10 @@ pub(crate) fn check<'a>(
         liveness,
         deaths,
         largest: 0,
-        state: ArenaVec::new_in(arena),
+        state: State::new(arena),
+        exit: ArenaVec::new_in(arena),
         values: ArenaVec::new_in(arena),
+        bases: ArenaVec::new_in(arena),
         operands: ArenaVec::new_in(arena),
         pairs: ArenaVec::new_in(arena),
         unwound: ArenaVec::new_in(arena),
@@ -142,14 +154,15 @@ pub(crate) fn check<'a>(
     queued[0] = true;
     while let Some(block) = work.pop() {
         queued[block.index()] = false;
-        checker.state.clear();
-        checker.state.extend_from_slice(
+        checker.unwound.clear();
+        checker.block(
+            block,
             entry[block.index()]
                 .as_ref()
                 .expect("queued blocks are reached"),
-        );
-        checker.unwound.clear();
-        checker.block(block, false)?;
+            false,
+        )?;
+        checker.state.sorted_into(&mut checker.exit);
         let pad = match func.blocks[block.index()].insts.last() {
             | Some(&MInst::Try { unwind, .. }) => Some(unwind),
             | _ => None,
@@ -158,7 +171,7 @@ pub(crate) fn check<'a>(
             let state = if pad == Some(successor) {
                 &checker.unwound
             } else {
-                &checker.state
+                &checker.exit
             };
             let changed = match &mut entry[successor.index()] {
                 | Some(facts) => meet(facts, state),
@@ -178,9 +191,7 @@ pub(crate) fn check<'a>(
     for (index, facts) in entry.iter().enumerate() {
         // A block no path reaches runs in no state; nothing can go wrong.
         let Some(facts) = facts else { continue };
-        checker.state.clear();
-        checker.state.extend_from_slice(facts);
-        checker.block(MBlock::new(index), true)?;
+        checker.block(MBlock::new(index), facts, true)?;
     }
     Ok(checker.largest)
 }
@@ -257,7 +268,7 @@ pub(crate) enum ErrorKind {
 }
 
 /// A value of the virtual-register program.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub(crate) enum Value {
     /// What the program holds in a precolored register.
     Phys(PReg),
@@ -272,7 +283,7 @@ pub(crate) enum Value {
 }
 
 /// A place the rewritten function keeps values in.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 #[expect(
     variant_size_differences,
     reason = "Facts are short-lived pairs; packing them would obscure the matches."
@@ -297,23 +308,32 @@ struct Checker<'f, 'a> {
     deaths:   ArenaVec<'a, &'a [(u32, VReg)]>,
     /// The most facts the state has held.
     largest:  usize,
-    /// The facts before the current instruction, sorted.
-    state:    ArenaVec<'a, Fact>,
+    /// The facts before the current instruction.
+    state:    State<'a>,
+    /// The facts at the end of the block just walked, sorted.
+    exit:     ArenaVec<'a, Fact>,
     /// Values copied by a move.
     values:   ArenaVec<'a, Value>,
+    /// The values an address's base holds.
+    bases:    ArenaVec<'a, Value>,
     /// The rewritten instruction's registers and roles.
     operands: ArenaVec<'a, (Reg, Role)>,
     /// Program register, rewritten register and role, per operand.
     pairs:    ArenaVec<'a, (Reg, PReg, Role)>,
-    /// The facts right after the block's guarded call, which its landing
-    /// pad starts from.
+    /// The facts right after the block's guarded call, sorted, which its
+    /// landing pad starts from.
     unwound:  ArenaVec<'a, Fact>,
 }
 
 impl<'a> Checker<'_, 'a> {
-    /// Walks `block` from the current state; with `checking`, an
+    /// Walks `block` from the sorted facts `entry`; with `checking`, an
     /// instruction reading a location without its value is an error.
-    fn block(&mut self, block: MBlock, checking: bool) -> Result<(), &'a CheckError> {
+    fn block(
+        &mut self,
+        block: MBlock,
+        entry: &[Fact],
+        checking: bool,
+    ) -> Result<(), &'a CheckError> {
         let insts = &self.func.blocks[block.index()].insts;
         let origins = self.origins[block.index()];
         let original = self.original[block.index()];
@@ -331,7 +351,12 @@ impl<'a> Checker<'_, 'a> {
             return Err(error(0, ErrorKind::Order, None));
         }
         let live_in = self.liveness.live_in(block.index());
-        self.state.retain(|&(_, value)| is_live(value, live_in));
+        self.state.clear();
+        for &fact in entry {
+            if is_live(fact.1, live_in) {
+                self.state.insert(fact);
+            }
+        }
         let mut deaths = self.deaths[block.index()];
         let mut next = 0;
         for (index, (&inst, &origin)) in insts.iter().zip(origins).enumerate() {
@@ -354,18 +379,12 @@ impl<'a> Checker<'_, 'a> {
             self.instruction(program, inst, checking)
                 .map_err(|kind| error(index, kind, Some(program)))?;
             let dying = deaths.partition_point(|&(at, _)| at <= origin);
-            if dying > 0 {
-                let dead = &deaths[..dying];
-                self.state.retain(|&(_, value)| {
-                    !dead
-                        .iter()
-                        .any(|&(_, vreg)| depends_on(value, Value::Virt(vreg)))
-                });
-                deaths = &deaths[dying..];
+            for &(_, vreg) in &deaths[..dying] {
+                self.state.remove_dependents(Reg::Virt(vreg));
             }
+            deaths = &deaths[dying..];
             if matches!(inst, MInst::Call { guarded: true, .. }) {
-                self.unwound.clear();
-                self.unwound.extend_from_slice(&self.state);
+                self.state.sorted_into(&mut self.unwound);
             }
         }
         if next != original.len() {
@@ -495,34 +514,24 @@ impl<'a> Checker<'_, 'a> {
     }
 
     fn holds(&self, loc: Loc, value: Value) -> bool {
-        self.state.binary_search(&(loc, value)).is_ok()
-    }
-
-    /// The facts about `loc`.
-    fn range(&self, loc: Loc) -> std::ops::Range<usize> {
-        let start = self.state.partition_point(|&(other, _)| other < loc);
-        let end = self.state.partition_point(|&(other, _)| other <= loc);
-        start..end
+        self.state.contains((loc, value))
     }
 
     /// `loc` now holds `value` and nothing else, and no other location
     /// holds `value` or an address computed from its old value.
     fn define(&mut self, loc: Loc, value: Value) {
-        self.state
-            .retain(|&(other_loc, other)| other_loc != loc && !depends_on(other, value));
-        let at = self.state.partition_point(|&fact| fact < (loc, value));
-        self.state.insert(at, (loc, value));
+        self.state.remove_at(loc);
+        self.state.remove_dependents(program_register(value));
+        self.state.insert((loc, value));
     }
 
     /// `dst` now holds what `src` holds, and the program value `defined`
     /// if a program copy defines one.
     fn copy(&mut self, dst: Loc, src: Loc, defined: Option<Value>) {
         self.values.clear();
-        let range = self.range(src);
-        self.values
-            .extend(self.state[range].iter().map(|&(_, value)| value));
+        self.state.values_at(src, &mut self.values);
         if let Some(value) = defined {
-            self.state.retain(|&(_, other)| !depends_on(other, value));
+            self.state.remove_dependents(program_register(value));
             self.values.retain(|&other| !depends_on(other, value));
             let at = self.values.partition_point(|&other| other < value);
             self.values.insert(at, value);
@@ -533,27 +542,171 @@ impl<'a> Checker<'_, 'a> {
     /// `dst` now holds `base + index × scale` for each pair of a value
     /// `base` holds and a value `index` holds, and nothing else.
     fn address(&mut self, dst: Loc, base: Loc, index: Loc, scale: u8) {
+        self.bases.clear();
+        self.state.values_at(base, &mut self.bases);
         self.values.clear();
-        let (bases, indexes) = (self.range(base), self.range(index));
-        for &(_, base) in &self.state[bases] {
-            for &(_, index) in &self.state[indexes.clone()] {
-                if let (Some(base), Some(index)) = (register(base), register(index)) {
+        self.state.values_at(index, &mut self.values);
+        let indexes = self.values.len();
+        for position in 0..self.bases.len() {
+            for offset in 0..indexes {
+                if let (Some(base), Some(index)) = (
+                    register(self.bases[position]),
+                    register(self.values[offset]),
+                ) {
                     self.values.push(Value::Address { base, index, scale });
                 }
             }
         }
+        drop(self.values.drain(..indexes));
         self.values.sort_unstable();
         self.replace(dst);
     }
 
-    /// `dst` now holds exactly the sorted `values`.
+    /// `dst` now holds exactly `values`.
     fn replace(&mut self, dst: Loc) {
-        let range = self.range(dst);
-        let at = range.start;
-        drop(self.state.drain(range));
-        for (offset, &value) in self.values.iter().enumerate() {
-            self.state.insert(at + offset, (dst, value));
+        self.state.remove_at(dst);
+        for &value in &self.values {
+            self.state.insert((dst, value));
         }
+    }
+}
+
+/// The abstract state within a block: a set of facts, with two indexes so
+/// that removing the facts about one location, or those whose value is or
+/// is computed from one program register, visits only those facts.
+///
+/// The indexes are lazy: a list may still name a fact the set has since
+/// lost through the other index, which a read skips. A fact is added to
+/// each of its lists once each time it enters the set, and a list is
+/// emptied whenever its facts are removed, so every list entry is visited
+/// a bounded number of times and the walk stays linear in the facts it
+/// adds.
+struct State<'a> {
+    arena:     &'a Bump,
+    facts:     ArenaSet<'a, Fact>,
+    /// The values each location may hold.
+    at:        ArenaMap<'a, Loc, ArenaVec<'a, Value>>,
+    /// The facts whose value may be, or be computed from, each program
+    /// register's.
+    of:        ArenaMap<'a, Reg, ArenaVec<'a, Fact>>,
+    /// The locations and registers whose lists may be non-empty, so that
+    /// emptying the state visits those alone.
+    locations: ArenaVec<'a, Loc>,
+    registers: ArenaVec<'a, Reg>,
+}
+
+impl<'a> State<'a> {
+    fn new(arena: &'a Bump) -> Self {
+        Self {
+            arena,
+            facts: ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, arena),
+            at: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, arena),
+            of: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, arena),
+            locations: ArenaVec::new_in(arena),
+            registers: ArenaVec::new_in(arena),
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.facts.len()
+    }
+
+    fn contains(&self, fact: Fact) -> bool {
+        self.facts.contains(&fact)
+    }
+
+    fn insert(&mut self, fact: Fact) {
+        if !self.facts.insert(fact) {
+            return;
+        }
+        let arena = self.arena;
+        let (loc, value) = fact;
+        let values = self
+            .at
+            .entry(loc)
+            .or_insert_with(|| ArenaVec::new_in(arena));
+        if values.is_empty() {
+            self.locations.push(loc);
+        }
+        values.push(value);
+        let (first, second) = match value {
+            | Value::Phys(register) => (Reg::Phys(register), None),
+            | Value::Virt(vreg) => (Reg::Virt(vreg), None),
+            | Value::Address { base, index, .. } => (base, (index != base).then_some(index)),
+        };
+        for register in [Some(first), second].into_iter().flatten() {
+            let facts = self
+                .of
+                .entry(register)
+                .or_insert_with(|| ArenaVec::new_in(arena));
+            if facts.is_empty() {
+                self.registers.push(register);
+            }
+            facts.push(fact);
+        }
+    }
+
+    /// Forgets every fact about `loc`.
+    fn remove_at(&mut self, loc: Loc) {
+        if let Some(values) = self.at.get_mut(&loc) {
+            for &value in values.iter() {
+                _ = self.facts.remove(&(loc, value));
+            }
+            values.clear();
+        }
+    }
+
+    /// Forgets every fact whose value is `register`'s, or an address
+    /// computed from it.
+    fn remove_dependents(&mut self, register: Reg) {
+        if let Some(facts) = self.of.get_mut(&register) {
+            for fact in facts.iter() {
+                _ = self.facts.remove(fact);
+            }
+            facts.clear();
+        }
+    }
+
+    /// Appends the values `loc` holds to `out`, sorted.
+    fn values_at(&mut self, loc: Loc, out: &mut ArenaVec<'_, Value>) {
+        let Some(values) = self.at.get_mut(&loc) else {
+            return;
+        };
+        let facts = &self.facts;
+        values.retain(|&value| facts.contains(&(loc, value)));
+        values.sort_unstable();
+        values.dedup();
+        out.extend_from_slice(values);
+    }
+
+    /// Replaces `out` with the facts, sorted.
+    fn sorted_into(&self, out: &mut ArenaVec<'_, Fact>) {
+        out.clear();
+        out.extend(self.facts.iter().copied());
+        out.sort_unstable();
+    }
+
+    /// Forgets every fact.
+    fn clear(&mut self) {
+        for &loc in &self.locations {
+            if let Some(values) = self.at.get_mut(&loc) {
+                for &value in values.iter() {
+                    _ = self.facts.remove(&(loc, value));
+                }
+                values.clear();
+            }
+        }
+        for &register in &self.registers {
+            if let Some(facts) = self.of.get_mut(&register) {
+                facts.clear();
+            }
+        }
+        self.locations.clear();
+        self.registers.clear();
+        debug_assert!(
+            self.facts.is_empty(),
+            "every fact is listed at its location"
+        );
     }
 }
 
@@ -582,6 +735,11 @@ const fn value(reg: Reg) -> Value {
         | Reg::Phys(register) => Value::Phys(register),
         | Reg::Virt(vreg) => Value::Virt(vreg),
     }
+}
+
+/// The program register a value defined by an instruction is.
+fn program_register(value: Value) -> Reg {
+    register(value).expect("instructions define register values, not addresses")
 }
 
 /// The program register whose value `value` is; an address is none.

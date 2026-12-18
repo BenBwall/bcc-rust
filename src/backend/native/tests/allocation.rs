@@ -312,6 +312,57 @@ fn the_checker_s_state_does_not_grow_with_the_function() {
     }
 }
 
+/// A function that loads `values` integers, all of which stay live until
+/// a chain of additions sums them at the end: more values live at once
+/// than there are registers, so most are spilled, each to its own slot.
+fn values_live_at_once(values: usize) -> String {
+    let mut ir = String::from(
+        "abi lowered
+global @a external size 8, align 8 = zero
+function @main() -> i64 external {
+block0:
+    v0 = global_addr @a
+",
+    );
+    for value in 1..=values {
+        writeln!(ir, "    v{value} = load.i64 volatile v0, align 8").unwrap();
+    }
+    let mut sum = 1;
+    for value in 2..=values {
+        let total = values + value - 1;
+        writeln!(ir, "    v{total} = iadd.i64 v{sum}, v{value}").unwrap();
+        sum = total;
+    }
+    writeln!(ir, "    return v{sum}\n}}").unwrap();
+    ir
+}
+
+#[test]
+fn the_checker_takes_linear_time_in_the_values_live_at_once() {
+    use crate::test_support::processor_time::{
+        assert_linear_cost,
+        processor_time,
+    };
+    // The checker's state holds a fact per live value; each instruction
+    // once filtered the whole state, so `n` values live at once cost `n`
+    // per instruction and the check took time quadratic in `n`.
+    assert_linear_cost("checking values live at once", 16_384, |values| {
+        let ir = values_live_at_once(values);
+        with_selection(&ir, "main", Target::LinuxGnu, |_, mut func, scratch| {
+            let allocation = regalloc::allocate(&mut func, CallConv::of(Target::LinuxGnu), scratch);
+            let (result, time) = processor_time(format_args!("{values} live values"), || {
+                regalloc::rewrite_checked(&mut func, &allocation, scratch)
+            });
+            let largest = result.unwrap();
+            assert!(
+                largest >= values / 2,
+                "{largest} facts for {values} live values"
+            );
+            time
+        })
+    });
+}
+
 /// `statements` copies of `if (x > i) s += h(s, i); else t = h(t, i);` as
 /// a function of three blocks per statement, in each of which only `x`,
 /// `s` and `t` are live, while the function's registers grow with its
