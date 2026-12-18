@@ -50,6 +50,8 @@ pub(super) fn print_parser_output<'tu>(
     let unit = parse_translation_unit(context, source_filename, input_string, search);
     let semantic = (output.semantic_types || (!output.syntax_tree && !output.raw_syntax))
         .then(|| crate::pipeline::analyze_translation_unit(context, &unit));
+    #[cfg(feature = "memory-trace")]
+    crate::util::trace::checkpoint("analyzed");
     let reporter_arena = Bump::new();
     let mut reporter = DiagnosticReporter::new(
         &reporter_arena,

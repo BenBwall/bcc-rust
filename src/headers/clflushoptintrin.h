@@ -1,0 +1,19 @@
+/* clflushoptintrin.h - CLFLUSHOPT intrinsic for bcc.
+ * Written for bcc from Intel's definition of the instruction (Intel SDM
+ * Vol. 2A, "CLFLUSHOPT"); part of bcc and under its licence. The instruction as
+ * assembly, which bcc's interpreter does not run, on the cache line that
+ * holds the byte the pointer names. Needs CLFLUSHOPT in the calling function. */
+
+#if !defined(__IMMINTRIN_H) && !defined(__X86GPRINTRIN_H)
+#error "Never use <clflushoptintrin.h> directly; include <immintrin.h> instead."
+#endif
+
+#ifndef __CLFLUSHOPTINTRIN_H
+#define __CLFLUSHOPTINTRIN_H
+
+static __inline__ void __attribute__((__always_inline__, __nodebug__, __target__("clflushopt")))
+_mm_clflushopt(void const *__p) {
+  __asm__ __volatile__("clflushopt %0" ::"m"(*(const char *)__p) : "memory");
+}
+
+#endif /* __CLFLUSHOPTINTRIN_H */

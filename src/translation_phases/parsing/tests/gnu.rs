@@ -78,6 +78,33 @@ fn nested_alignment_operands_have_linear_parser_work() {
     });
 }
 
+/// An attribute keeps its own tokens for semantic analysis. The first one
+/// used to copy the whole phase-6 array into the translation-unit arena for
+/// the rest of the compilation (21 MiB for the SQLite amalgamation, where
+/// glibc's headers put attributes on nearly every declaration); a unit
+/// whose attributes are few now copies only theirs.
+#[test]
+fn attributes_retain_only_their_own_tokens() {
+    use super::super::modern::AttributeSpecifier;
+
+    // Ten thousand tokens before the attribute.
+    let source = format!(
+        "int sum = 0{};\nint last __attribute__((unused)) = 0;\n",
+        " + 1".repeat(5_000)
+    );
+    with_parse_configuration(&source, CompilerConfiguration::default(), |p| {
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
+        let attributes: Vec<_> = p.parser.syntax.iter::<AttributeSpecifier<'_>>().collect();
+        assert_eq!(attributes.len(), 1);
+        assert_eq!(attributes[0].tokens.len(), 6);
+        assert!(
+            p.parser.cursor.alignment_work <= 6,
+            "{} tokens copied for one attribute",
+            p.parser.cursor.alignment_work
+        );
+    });
+}
+
 #[test]
 fn alignof_aliases_accept_unary_operands_and_preserve_precedence() {
     use super::super::syntax::{

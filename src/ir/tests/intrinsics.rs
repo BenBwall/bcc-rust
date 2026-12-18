@@ -12,6 +12,10 @@ block0(v0: ptr, v1: ptr, v2: ptr, v3: i32, v4: f64):
     v5 = intrinsic x86.pcmpestri128 12, v1, v3, v2, v3
     v6 = intrinsic x86.sqrtsd v4
     intrinsic x86.vzeroupper
+    v7 = intrinsic x86.rdrand64 v0
+    v8 = intrinsic x86.rdseed16 v1
+    intrinsic x86.vcvtps2ph 4, v0, v1
+    intrinsic x86.vcvtph2ps256 v0, v2
     return v5
 }
 ";

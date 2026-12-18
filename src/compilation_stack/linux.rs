@@ -99,6 +99,38 @@ where
     Ok(packet.finish())
 }
 
+/// How far below the caller's frame pages stay: the red zone, the frames of
+/// the `madvise` call itself, and a signal frame, with ample room.
+const KEPT_BELOW_CALLER: usize = 64 * 1024;
+
+/// Discards the pages of the stack in `bounds` below the caller's frame,
+/// less [`KEPT_BELOW_CALLER`]. The stack grows down from the top of
+/// `bounds`, so everything lower belongs to frames that have returned.
+#[inline(never)]
+pub(super) fn release_below_caller(bounds: Bounds) {
+    let marker = 0_u8;
+    let frame = (&raw const marker).addr();
+    // SAFETY: sysconf reads the page size and does not access caller memory.
+    let Ok(page) = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }) else {
+        return;
+    };
+    let end = frame.saturating_sub(KEPT_BELOW_CALLER) / page * page;
+    if !bounds.contains(frame) || end <= bounds.base {
+        return;
+    }
+    // SAFETY: `[base, end)` lies in the worker's private anonymous stack
+    // mapping, below every live frame (the deepest is this call's, plus the
+    // margin), so nothing refers to it; discarding it only makes the next
+    // touch fault in a zeroed page.
+    let _ = unsafe {
+        libc::madvise(
+            ptr::with_exposed_provenance_mut(bounds.base),
+            end - bounds.base,
+            libc::MADV_DONTNEED,
+        )
+    };
+}
+
 extern "C" fn start<F, R>(argument: *mut c_void) -> *mut c_void
 where
     F: FnOnce(Bounds) -> R,

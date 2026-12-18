@@ -145,6 +145,8 @@ pub(super) fn prepare<'ir>(
                 let mut text = ArenaString::new_in(arena);
                 native::emit_assembly_with(module, target, code, &mut text)
                     .map_err(|e| message(arena, format_args!("error: {e}"), FAILURE_STATUS))?;
+                #[cfg(feature = "memory-trace")]
+                crate::util::trace::checkpoint("native assembly");
                 // Preserve the driver's read-only-file policy before a tool
                 // that may unlink an unwritable output gets to open it.
                 if path.as_os_str() != "-" && path.is_file() {

@@ -247,10 +247,12 @@ impl<'r> Function<'r> {
 
     /// Whether the function may run `intrinsic`: the interpreter computes
     /// it, and a 32-byte operand needs AVX. `powi` calls the runtime, whose
-    /// routines the generated programs do not exercise here, and a register
-    /// access needs a module that fixes its register.
+    /// routines the generated programs do not exercise here, a register
+    /// access needs a module that fixes its register, F16C's conversions
+    /// need F16C, which the generated functions lack, and a random number
+    /// differs between runs.
     fn allowed(&self, intrinsic: Intrinsic) -> bool {
-        if intrinsic.powi_routine().is_some() {
+        if intrinsic.powi_routine().is_some() || intrinsic.random().is_some() {
             return false;
         }
         let signature = intrinsic.signature();
@@ -265,6 +267,12 @@ impl<'r> Function<'r> {
                 | Intrinsic::RsqrtPs256
                 | Intrinsic::SqrtF32
                 | Intrinsic::SqrtF64
+                | Intrinsic::FmaF32
+                | Intrinsic::FmaF64
+                | Intrinsic::Vcvtps2ph
+                | Intrinsic::Vcvtps2ph256
+                | Intrinsic::Vcvtph2ps
+                | Intrinsic::Vcvtph2ps256
                 | Intrinsic::Xgetbv
                 | Intrinsic::Vzeroall
                 | Intrinsic::ReadRegister

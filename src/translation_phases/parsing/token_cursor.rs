@@ -52,8 +52,11 @@ pub(super) struct TokenCursor<'tu, 'p> {
     pub(super) previous: Option<Token>,
     /// Number of tokens consumed so far.
     pub(super) consumed: usize,
-    /// One shared retained copy, allocated only when an attribute needs it.
+    /// One shared retained copy of the whole array, allocated only once
+    /// copying each attribute's own range would cost more.
     retained: Option<&'tu [Token]>,
+    /// Tokens copied so far for attributes' own ranges.
+    retained_ranges: usize,
     /// Whether each opening delimiter has a complete alignment operand.
     alignment_closures: Option<&'p [bool]>,
     #[cfg(test)]
@@ -118,6 +121,7 @@ impl<'tu, 'p> TokenCursor<'tu, 'p> {
             previous: None,
             consumed: 0,
             retained: None,
+            retained_ranges: 0,
             alignment_closures: None,
             #[cfg(test)]
             alignment_work: 0,
@@ -153,9 +157,26 @@ impl<'tu, 'p> TokenCursor<'tu, 'p> {
         &self.upstream.tokens[start..self.position]
     }
 
-    /// Share ranges of the phase-6 array rather than copying nested operands.
+    /// The tokens consumed since `start`, kept for the rest of the
+    /// translation unit. Each range is copied on its own while the copies
+    /// together hold fewer tokens than the phase-6 array, which an ordinary
+    /// unit's attributes never reach; past that, as attributes nested in
+    /// each other's operands would copy each token once per level, every
+    /// range shares one copy of the whole array. Either way the retained
+    /// tokens cost at most twice the array.
     /// C99: translation phases 6-7, §5.1.1.2p1, p. 10; PDF p. 22.
     pub(super) fn retain_since(&mut self, start: usize, arena: &'tu Bump) -> &'tu [Token] {
+        let range = &self.upstream.tokens[start..self.position];
+        if self.retained.is_none()
+            && self.retained_ranges + range.len() <= self.upstream.tokens.len()
+        {
+            self.retained_ranges += range.len();
+            #[cfg(test)]
+            {
+                self.alignment_work += range.len();
+            }
+            return arena.alloc_slice_copy(range);
+        }
         let tokens = *self.retained.get_or_insert_with(|| {
             #[cfg(test)]
             {

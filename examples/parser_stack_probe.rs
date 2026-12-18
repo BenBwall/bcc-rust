@@ -5,6 +5,10 @@
     reason = "The experiment owns arguments and output outside the compiler."
 )]
 
+#[expect(
+    dead_code,
+    reason = "The probe runs no phases, so it never returns its stack between them."
+)]
 #[path = "../src/compilation_stack.rs"]
 mod reserved_stack;
 

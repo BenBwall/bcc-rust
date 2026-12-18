@@ -1496,6 +1496,17 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
         ) {
             return self.fixed_register(immediate, args);
         }
+        if let Intrinsic::Vcvtph2ps | Intrinsic::Vcvtph2ps256 = intrinsic {
+            return self.widen_halves(intrinsic, args).map(|()| None);
+        }
+        if intrinsic.random().is_some() {
+            // `{ number, valid }`: the number is stored, the flag returned,
+            // as Clang emits `__builtin_ia32_rdrand32_step`.
+            let pair = self.intrinsic(signature.llvm, &[], &[]);
+            let store = api.store(api.extract_value(pair, 0), self.value(args[0])?);
+            api.alignment(store, 1);
+            return Ok(Some(api.extract_value(pair, 1)));
+        }
         let vector = |lane: Type, count: u8| api.vector(api.ty(lane), u32::from(count));
         let (destination, operands) = if signature.has_destination() {
             let (&destination, operands) = args.split_first().ok_or(std::fmt::Error)?;
@@ -1536,6 +1547,10 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                 square_roots::call(api, self.emitter.square_roots, intrinsic, self.avx, &values)
         {
             call
+        } else if self.emitter.strict
+            && let Intrinsic::Vcvtps2ph | Intrinsic::Vcvtps2ph256 = intrinsic
+        {
+            narrowing_asm(api, self.emitter.arena, intrinsic, immediate, values[0])
         } else if let Some(mnemonic) = self.assembled(intrinsic) {
             instruction_asm(
                 api,
@@ -1545,19 +1560,20 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                 self.avx,
                 &values,
             )
-        } else if signature.llvm == "llvm.sqrt"
-            && let Some(IntrinsicOperand::Scalar(lane) | IntrinsicOperand::Vector(lane, _)) =
-                signature.result
+        } else if let Some(constrained) = match signature.llvm {
+            | "llvm.sqrt" => Some("llvm.experimental.constrained.sqrt"),
+            | "llvm.fma" => Some("llvm.experimental.constrained.fma"),
+            | _ => None,
+        } && let Some(IntrinsicOperand::Scalar(lane) | IntrinsicOperand::Vector(lane, _)) =
+            signature.result
             && self.strict(&[lane])
         {
-            // `__builtin_elementwise_sqrt` keeps its exceptions under
-            // `-fsignaling-nans`, as every floating operation does there.
-            self.constrained(
-                "llvm.experimental.constrained.sqrt",
-                &values,
-                true,
-                &overloads,
-            )
+            // `__builtin_elementwise_sqrt` and `__builtin_elementwise_fma`
+            // keep their exceptions and round in the program's mode where
+            // the floating environment is observable, as every floating
+            // operation does there; LLVM would fold `llvm.fma` of constants
+            // to nearest even at -O0.
+            self.constrained(constrained, &values, true, &overloads)
         } else {
             self.intrinsic(signature.llvm, &values, &overloads)
         };
@@ -1570,6 +1586,39 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
             | (Some(IntrinsicOperand::Scalar(_)), _) => Ok(Some(call)),
             | _ => Ok(None),
         }
+    }
+
+    /// `vcvtph2ps`: the low half-precision lanes of the vector `args[1]`
+    /// points to, extended to `float` and stored through `args[0]`, as
+    /// Clang converts them (`__builtin_convertvector` of `half` lanes),
+    /// which LLVM selects as the instruction where the function has F16C;
+    /// a constrained extension where the floating environment is
+    /// observable.
+    fn widen_halves(&self, intrinsic: Intrinsic, args: &[Value]) -> Result<(), EmitError<'m>> {
+        let api = self.emitter.api;
+        let count = if intrinsic == Intrinsic::Vcvtph2ps {
+            4
+        } else {
+            8
+        };
+        let halves = api.load(api.vector(api.ty(Type::I16), count), self.value(args[1])?);
+        api.alignment(halves, 1);
+        let half = api.vector(api.ty(Type::F16), count);
+        let half = api.cast(LLVMOpcode::LLVMBitCast, halves, half);
+        let wide = api.vector(api.ty(Type::F32), count);
+        let widened = if self.strict(&[Type::F32]) {
+            self.constrained(
+                "llvm.experimental.constrained.fpext",
+                &[half],
+                false,
+                &[wide, api.vector(api.ty(Type::F16), count)],
+            )
+        } else {
+            api.cast(LLVMOpcode::LLVMFPExt, half, wide)
+        };
+        let store = api.store(widened, self.value(args[0])?);
+        api.alignment(store, 1);
+        Ok(())
     }
 
     /// A read (no operand) or a write of the fixed general register with
@@ -2285,6 +2334,42 @@ pub(super) fn instruction_asm<'id>(
     let call = api.call(ty, asm, operands);
     // `memory(inaccessiblemem: readwrite)`: read-write (3) for the
     // inaccessible location, LLVM's second, and no other effect.
+    let effects = [
+        api.indexed_attribute(u32::MAX, "nounwind", 0, None),
+        api.indexed_attribute(u32::MAX, "memory", 3 << 2, None),
+    ];
+    api.add_attributes(call, &effects, true);
+    call
+}
+
+/// `vcvtps2ph` with its rounding immediate, as assembly with side effects
+/// on inaccessible memory, for a function where the floating environment is
+/// observable: LLVM's `llvm.x86.vcvtps2ph` is `memory(none)`, so it would
+/// delete a conversion whose result goes unused, with its exceptions, and
+/// merge two of the same operand across a change of MXCSR's mode, which an
+/// immediate with bit 2 set reads. Intel SDM Vol. 2C, "VCVTPS2PH".
+fn narrowing_asm<'id>(
+    api: &Session<'id>,
+    arena: &Bump,
+    intrinsic: Intrinsic,
+    immediate: u8,
+    operand: Val<'id>,
+) -> Val<'id> {
+    let count = if intrinsic == Intrinsic::Vcvtps2ph {
+        4
+    } else {
+        8
+    };
+    let template = if api.intel_syntax() {
+        format_in!(arena, "vcvtps2ph $0, $1, {immediate}")
+    } else {
+        // `$$` is a literal `$` in LLVM's assembly template.
+        format_in!(arena, "vcvtps2ph $${immediate}, $1, $0")
+    };
+    let result = api.vector(api.ty(Type::I16), 8);
+    let ty = api.signature(result, &[api.vector(api.ty(Type::F32), count)], false);
+    let asm = api.inline_asm(ty, template, "=x,x", true);
+    let call = api.call(ty, asm, &[operand]);
     let effects = [
         api.indexed_attribute(u32::MAX, "nounwind", 0, None),
         api.indexed_attribute(u32::MAX, "memory", 3 << 2, None),

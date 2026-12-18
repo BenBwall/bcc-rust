@@ -70,6 +70,26 @@ where
     })
 }
 
+thread_local! {
+    /// The running worker's stack, while a callback runs on one.
+    static WORKER: std::cell::Cell<Option<Bounds>> = const { std::cell::Cell::new(None) };
+}
+
+/// Returns to the operating system the pages of the compilation worker's
+/// stack below the caller's frame, which a phase that recursed deeply left
+/// resident: the parser's recursion over a unit nested 2^16 levels deep
+/// touches hundreds of MiB that would otherwise stay resident through every
+/// later phase. Linux discards them (`MADV_DONTNEED`); the next recursion
+/// that reaches them faults in zeroed pages again. Elsewhere, and off the
+/// worker, this does nothing: Windows commits stack pages behind a moving
+/// guard page that decommitting them would break.
+pub(crate) fn release_unused() {
+    #[cfg(target_os = "linux")]
+    if let Some(bounds) = WORKER.get() {
+        linux::release_below_caller(bounds);
+    }
+}
+
 /// Usable address interval, excluding explicit Linux guards. Windows fills
 /// the interval from `VirtualQuery` on the worker's actual stack reservation.
 #[derive(Debug, Clone, Copy)]
@@ -108,7 +128,10 @@ where
                 self.bounds.contains((&raw const marker).addr()),
                 "worker must use reserved stack"
             );
-            self.callback.take().expect("one worker invocation")(self.bounds)
+            WORKER.set(Some(self.bounds));
+            let result = self.callback.take().expect("one worker invocation")(self.bounds);
+            WORKER.set(None);
+            result
         })));
     }
 

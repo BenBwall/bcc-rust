@@ -395,6 +395,11 @@ pub(crate) enum SemanticErrorKind {
     /// tail call; the words are the diagnostic's name.
     /// Clang extension: Clang Attributes Reference, `musttail`.
     MustTail,
+    /// GCC 14's syntax error at a `return` after a GNU attribute list that
+    /// opens a block item, which GCC parses as a declaration's; the words
+    /// are the diagnostic's name.
+    /// GNU extension: GCC manual, "Statement Attributes".
+    GccStatementAttributes,
     /// The words are the diagnostic's name.
     /// C99: §6.7.8p21, p. 127; PDF p. 139.
     MissingFieldInitializer,
@@ -1714,6 +1719,7 @@ impl SemanticErrorKind {
             | Self::Fallthrough(crate::configuration::DiagnosticGroup::FallthroughPlacement)
             | Self::FallthroughPlacement => "no case label follows",
             | Self::MustTail => "this call must reuse the caller's frame",
+            | Self::GccStatementAttributes => "a declaration must follow the attributes",
             | Self::Fallthrough(_) => "control can fall through here",
             | Self::MissingFieldInitializer => "later members are left zero",
             | Self::Format(group, _) => {
@@ -2701,6 +2707,11 @@ impl SemanticErrorKind {
                 "misplaced fallthrough statement",
                 "C23 §6.7.13.6p1: the next block item after a fallthrough declaration shall be \
                  a case label or default label of the enclosing switch statement",
+            ),
+            | Self::GccStatementAttributes => (
+                "attributes before a statement",
+                "GCC 14: GNU attributes at the start of a block item belong to a declaration; \
+                 only a null statement (`__attribute__((fallthrough));`) takes them",
             ),
             | Self::MustTail => (
                 "impossible tail call",
@@ -3767,6 +3778,7 @@ impl SemanticErrorKind {
             | Self::Fallthrough(_)
             | Self::FallthroughPlacement
             | Self::MustTail
+            | Self::GccStatementAttributes
             | Self::SwitchCases(_)
             | Self::DeprecatedNonPrototype
             // `DoEmitAvailabilityWarning` names the use's place alone, as
@@ -4431,6 +4443,7 @@ impl ToDiagnostic for SemanticError {
                 | SemanticErrorKind::Fallthrough(_)
                 | SemanticErrorKind::FallthroughPlacement
                 | SemanticErrorKind::MustTail
+                | SemanticErrorKind::GccStatementAttributes
                 | SemanticErrorKind::TargetAttribute(_)
                 | SemanticErrorKind::InvalidTargetAttribute
                 | SemanticErrorKind::AllocSizeAttribute(_)

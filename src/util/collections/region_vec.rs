@@ -106,8 +106,13 @@ impl<T> RegionVec<T> {
             .ok_or(AllocError)?;
         let region = match &mut self.region {
             | Some(region) => region,
-            | region @ None =>
-                region.insert(GrowingRegion::reserve(REGION_BYTES).map_err(|_| AllocError)?),
+            | region @ None => {
+                #[cfg(feature = "memory-trace")]
+                crate::util::trace::label_next(crate::util::trace::Label::Vector(
+                    std::any::type_name::<T>(),
+                ));
+                region.insert(GrowingRegion::reserve(REGION_BYTES).map_err(|_| AllocError)?)
+            },
         };
         region.ensure_committed(end).map_err(|_| AllocError)?;
         self.committed = region.committed() / size_of::<T>();

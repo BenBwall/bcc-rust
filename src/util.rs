@@ -44,6 +44,8 @@ pub(crate) use collections::{
     string_cache,
     vector_slice,
 };
+#[cfg(feature = "memory-trace")]
+pub(crate) use memory::trace;
 pub(crate) use memory::{
     arena_list,
     bump,
