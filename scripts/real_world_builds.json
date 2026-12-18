@@ -1592,8 +1592,7 @@
     "kind": "configure",
     "argv": [
      "./configure",
-     "--disable-doc",
-     "--disable-extra-programs"
+     "--disable-doc"
     ],
     "timeout": 1800
    },
@@ -1640,8 +1639,7 @@
     "kind": "configure",
     "argv": [
      "./configure",
-     "--disable-doc",
-     "--disable-extra-programs"
+     "--disable-doc"
     ],
     "timeout": 1800,
     "env": {
@@ -1692,7 +1690,6 @@
     "argv": [
      "./configure",
      "--disable-doc",
-     "--disable-extra-programs",
      "--disable-intrinsics"
     ],
     "timeout": 1800
@@ -1784,7 +1781,7 @@
  },
  "nginx": {
   "version": "1.26.2",
-  "summary": "nginx; its own configure script with its own compiler probes (objs/ngx_auto_config.h), system OpenSSL, PCRE2 and zlib; a loopback smoke test",
+  "summary": "nginx; its own configure script with its own compiler probes (objs/ngx_auto_config.h), system OpenSSL, PCRE2 and zlib, -Wno-error (Clang 23 warns of its HTTP/2 tables); a loopback smoke test",
   "archives": [
    {
     "file": "nginx-1.26.2.tar.gz",
@@ -1800,6 +1797,7 @@
     "argv": [
      "./configure",
      "--with-cc={cc}",
+     "--with-cc-opt=-Wno-error",
      "--with-threads",
      "--with-http_ssl_module",
      "--with-http_v2_module",
@@ -1841,7 +1839,7 @@
  },
  "redis": {
   "version": "7.2.6",
-  "summary": "Redis; Makefiles, bundled jemalloc (its configure), Lua and hiredis; threads, atomics; a subset of its Tcl test suite over loopback",
+  "summary": "Redis; Makefiles, bundled jemalloc (its configure), Lua and hiredis; threads, atomics; a subset of its Tcl test suite over loopback (the work tree bound at /mnt so its Unix socket paths fit)",
   "archives": [
    {
     "file": "redis-7.2.6.tar.gz",
@@ -1914,7 +1912,8 @@
      "kind": "regex",
      "pass": "^\\[ok\\]: ",
      "fail": "^\\[(?:err|exception)\\]: "
-    }
+    },
+    "short_path": true
    }
   ],
   "artifacts": [

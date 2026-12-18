@@ -235,8 +235,11 @@ def run_step(step, variables, logs, args):
         env[name] = substitute(value, variables)
     deadline = int(step.get("timeout", 1800) * args.timeout_scale)
     unit = f"rwb-{os.getpid()}-{len(os.listdir(logs))}"
+    short = None
+    if step.get("short_path"):
+        short = (variables["work"], str(Path(SHORT_ROOT) / cwd.relative_to(variables["work"])))
     command = sandbox(argv, deadline, args.memory_max, unit, args.no_sandbox,
-                      step.get("loopback", False))
+                      step.get("loopback", False), short)
     log = logs / f"{step['name']}.log"
     stdin = None
     if "stdin" in step:
@@ -279,29 +282,47 @@ def run_step(step, variables, logs, args):
     return outcome
 
 
-def sandbox(argv, deadline, memory_max, unit, disabled, loopback=False):
+def sandbox(argv, deadline, memory_max, unit, disabled, loopback=False, short=None):
     """Wrap `argv` in a memory-capped scope, a deadline and a private network.
 
     The network namespace has no interface up. A step with `loopback`
     (test suites that talk to themselves over 127.0.0.1) gets its loopback
     interface: a namespace whose root may raise it, then a nested one in
     which the step runs as the invoking user again, as every other step
-    does; nothing outside the namespace is reachable either way."""
+    does; nothing outside the namespace is reachable either way. A step
+    with `short_path` (`short`: the work tree and the directory to run in
+    below `SHORT_ROOT`) also sees the work tree at `SHORT_ROOT`, in a mount
+    namespace of its own, for suites whose Unix socket paths would pass
+    the 108-byte limit below the output directory."""
     if disabled:
         return ["timeout", "-k", "10", str(deadline)] + argv
     command = ["systemd-run", "--user", "--scope", "--quiet", f"--unit={unit}",
                "-p", f"MemoryMax={memory_max}", "-p", "MemorySwapMax=0",
                "nice", "-n", "10", "timeout", "-k", "10", str(deadline)]
-    if not loopback:
+    if not loopback and short is None:
         return command + ["unshare", "--user", "--map-current-user", "--net", "--"] + argv
-    return command + ["unshare", "--user", "--map-root-user", "--net", "--", "sh", "-c",
-                      LOOPBACK, "sh", str(os.getuid()), str(os.getgid())] + argv
+    ids = [str(os.getuid()), str(os.getgid())]
+    if short is None:
+        return command + ["unshare", "--user", "--map-root-user", "--net", "--", "sh", "-c",
+                          LOOPBACK, "sh"] + ids + argv
+    return command + ["unshare", "--user", "--map-root-user", "--net", "--mount", "--", "sh",
+                      "-c", SHORT_PATH, "sh"] + ids + list(short) + argv
 
+
+# The directory a `short_path` step sees its work tree at: one that exists
+# and is empty on any Linux system.
+SHORT_ROOT = "/mnt"
 
 # Raise the namespace's loopback interface, then run the step ("$@" after
 # the user and group) as that user and group in a nested user namespace.
 LOOPBACK = ('ip link set lo up && uid=$1 gid=$2 && shift 2 && '
             'exec unshare --user --map-user="$uid" --map-group="$gid" -- "$@"')
+
+# The same after binding the work tree ($3) at SHORT_ROOT and entering the
+# step's directory below it ($4).
+SHORT_PATH = (f'mount --bind "$3" {SHORT_ROOT} && cd "$4" && ip link set lo up && '
+              'uid=$1 gid=$2 && shift 4 && '
+              'exec unshare --user --map-user="$uid" --map-group="$gid" -- "$@"')
 
 
 def substitute(text, variables):

@@ -278,6 +278,15 @@ class SandboxTests(unittest.TestCase):
             self.skipTest("unprivileged user namespaces are unavailable")
         output = subprocess.run(inner, capture_output=True, text=True, check=True).stdout
         self.assertEqual(output.split(), [str(os.getuid()), "unknown"])
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "sub").mkdir()
+            command = rwb.sandbox(["sh", "-c", "pwd; ls; id -u"], 60, "1G", "unit", False,
+                                  short=(directory, f"{rwb.SHORT_ROOT}/sub"))
+            (Path(directory) / "sub" / "marker").write_text("")
+            output = subprocess.run(command[command.index("unshare"):], capture_output=True,
+                                    text=True, check=True).stdout
+            self.assertEqual(output.split(), [f"{rwb.SHORT_ROOT}/sub", "marker",
+                                              str(os.getuid())])
         plain = rwb.sandbox(["true"], 60, "1G", "unit", False)
         self.assertEqual(plain[plain.index("unshare"):],
                          ["unshare", "--user", "--map-current-user", "--net", "--", "true"])
