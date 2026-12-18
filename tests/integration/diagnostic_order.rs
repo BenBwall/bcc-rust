@@ -64,7 +64,10 @@ mod tests {
             .filter(|line| !line.starts_with(' '))
             .filter_map(|line| {
                 let mut fields = line.splitn(4, ':');
-                let file = fields.next()?.trim_start_matches("./");
+                let file = fields
+                    .next()?
+                    .trim_start_matches("./")
+                    .trim_start_matches(".\\");
                 let number: u32 = fields.next()?.parse().ok()?;
                 let _column: u32 = fields.next()?.parse().ok()?;
                 let rest = fields.next()?.trim_start();
@@ -220,7 +223,10 @@ mod tests {
                 .filter_map(|line| {
                     let line = line.trim_start().trim_start_matches("--> ");
                     let mut fields = line.split(':');
-                    let file = fields.next()?.trim_start_matches("./");
+                    let file = fields
+                        .next()?
+                        .trim_start_matches("./")
+                        .trim_start_matches(".\\");
                     let number: u32 = fields.next()?.parse().ok()?;
                     let column = fields.next()?;
                     // A note's place, as a header's `In file included from`
