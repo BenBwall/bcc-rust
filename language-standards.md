@@ -65,7 +65,8 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
   diagnostic pragma governs an extension diagnostic, the Clang and GCC
   identities classify it from the warning options as their compilers do
   (below); of the groups Clang files extensions under, bcc models
-  `-Wpedantic`, `-Wc11-extensions`, `-Wc23-extensions`,
+  `-Wpedantic`, `-Wc11-extensions`, `-Wc23-extensions`, `-Wc2y-extensions`
+  (in part), `-Wpre-c2y-compat` (in part),
   `-Wtypedef-redefinition`, `-Wvariadic-macros` and
   `-Wvariadic-macro-arguments-omitted` there, and `-Wgnu` and the other groups
   that hold the last only in part; of GCC's, `-Wpedantic`, `-Wpointer-arith`,
@@ -770,8 +771,9 @@ Where no diagnostic pragma governs it, an extension diagnostic's severity is
 the command line's as its compiler computes it
 (`CompilerConfiguration::clang_extension_severity` and `gcc_pedantic_severity`
 in `src/configuration/extension_mapping.rs`). Under Clang's rules, which bcc's
-own command line follows, each of `-Wpedantic`, `-Wc11-extensions` and
-`-Wc23-extensions` with its `-Wno-`, `-Werror=` and `-Wno-error=` forms, and
+own command line follows, each of `-Wpedantic`, `-Wc11-extensions`,
+`-Wc23-extensions`, `-Wc2y-extensions` and `-Wpre-c2y-compat` with its `-Wno-`,
+`-Werror=` and `-Wno-error=` forms, and
 `-Wno-everything`, sets the mapping of the diagnostics it holds in argv order:
 `-Wpedantic` holds the extensions Clang reports only on request, a revision's
 group its syntax, and Clang files `#warning` under `-Wpedantic` alone. An
@@ -821,7 +823,8 @@ array before C99 as an error without `-pedantic`, and
 C99 syntax in C99 and later, which bcc does not.
 An extension diagnostic's tag names the group its compiler files it under
 where bcc models that group (`-Wc11-extensions`, `-Wc23-extensions`,
-`-Wtypedef-redefinition` and `-Wvariadic-macros` under Clang's rules, the GCC
+`-Wc2y-extensions`, `-Wpre-c2y-compat`, `-Wtypedef-redefinition` and
+`-Wvariadic-macros` under Clang's rules, the GCC
 options above under GCC's), and `-Wpedantic` otherwise; Clang's format writes
 `-Werror,` before it on an error, and GCC's names `-Werror=` and the option, or
 `-Werror` alone for one GCC files under no option. In the GCC and Clang
@@ -1325,8 +1328,9 @@ GCC 15 implements) add or subtract one in the real part and keep the
 imaginary part, the sign of a zero included, on every back end and under
 every identity. Before C2y it is a GNU extension both compilers take, which
 `-pedantic` reports in each one's words (GCC 14: "ISO C does not support
-'++' and '--' on complex types"; Clang: "ISO C does not support '++'/'--' on
-complex integer type '_Complex float'"); in C2y it is silent, as GCC 15 and
+'++' and '--' on complex types" under `-Wpedantic`; Clang 23: "'++' on an
+object of complex type is a C2y extension" under `-Wc2y-extensions`); in C2y
+it is silent, as GCC 15 and
 Clang 23 are, under the GCC identity too, as for the other C2y features bcc
 takes there. On an `_Atomic` complex operand it is a compare-exchange loop on
 the whole object, as compound assignment is (below).
@@ -1369,6 +1373,42 @@ The rules follow each compiler:
   uninitialized-variable warnings read it as Clang's graph does.
 - Clang's emission model folds no constant `switch` around a named jump.
 - OpenMP's rules for named loops are not modelled.
+
+### C2y diagnostics under Clang's rules
+
+Clang 23 reports the C2y syntax it takes before C2y under `-Wpedantic` and
+`-Wc2y-extensions`, an extension group that `-pedantic` raises and that
+`-Wc2y-extensions` turns on alone, and in C2y under `-Wpre-c2y-compat`, a
+compatibility warning off by default that only that option or
+`-Weverything` turns on and `-pedantic` does not reach. bcc does so under
+Clang's rules, in Clang 23's words (measured with `-std=c23`,
+`-std=c23 -pedantic`, `-std=c2y` and `-std=c2y -Wpre-c2y-compat`):
+
+| Syntax | Before C2y, under `-pedantic` | In C2y, under `-Wpre-c2y-compat` |
+| --- | --- | --- |
+| `_Countof` | `'_Countof' is a C2y extension` | `'_Countof' is incompatible with C standards before C2y` |
+| `_Generic` with a type operand | `passing a type argument as the first operand to '_Generic' is a C2y extension` | `... is incompatible with C standards before C2y` |
+| case ranges (GNU modes; strict modes refuse them, above) | `case ranges are a C2y extension` | `case ranges are incompatible with C standards before C2y` |
+| imaginary constants | `imaginary constants are a C2y extension` | `imaginary constants are incompatible with C standards before C2y` |
+| `__COUNTER__` | `'__COUNTER__' is a C2y extension` | `'__COUNTER__' is incompatible with standards before C2y` |
+| `++`/`--` on a complex operand | `'++' on an object of complex type is a C2y extension` | none (Clang 23 has one; bcc does not report it) |
+| `0o17` | refused (above) | `octal integer literals are incompatible with standards before C2y` |
+| `\x{41}`, `\o{101}` | refused | `delimited escape sequences are incompatible with C standards before C2y` |
+| `if`/`switch` declarations | `'selection declaration' is a C2y extension` (Clang 23 has no such syntax) | none |
+| named `break`/`continue` | the error above | none, as in Clang 23 |
+
+A pragma naming `-Wc2y-extensions` reaches the extension diagnostics above as
+it reaches C23's, and the latest pragma naming `-Wpre-c2y-compat` or
+`-Weverything` classifies the compatibility warnings, which a system header
+withholds as it withholds every warning (both pinned by Clang 23 matrices,
+`clang_c2y_pragmas.matrix` and `clang_pre_c2y_pragmas.matrix`). Clang's own
+other C2y diagnostics are not modelled: an
+incomplete type in a `_Generic` association (bcc refuses it), `alignof` of an
+array of unknown size, octal and delimited escapes before C2y (Clang takes
+both, the latter under `-Wdelimited-escape-sequence-extension`), and the
+compatibility warning of an octal constant in `#if`. Under GCC's rules every
+one keeps GCC's `-Wpedantic` and its words: GCC 14 has no C2y mode, and
+bcc's GCC identity is silent in C2y.
 
 ## GNU syntax
 
@@ -3834,7 +3874,8 @@ Implemented meanings, with Clang's applicability diagnostics:
 | Dropped with a warning | `common` (bcc emits ordinary definitions), `target("default")` (the multiversioning default), `target_clones` (the default version runs), `weak_import` (still weak where the dead-code model folds), `copy` |
 | Supported | `dllimport` and `dllexport`: Clang's diagnostics, `__imp_name` references, export directives, and inline-body retention with COMDAT linkage |
 | Accepted, nothing to honor | hints, diagnostics and optimization promises: `access` (no diagnostics, and object sizes do not read it: its size bounds the access, not the object), `alloc_align`, `artificial`, `assume`, `assume_aligned`, `cold`, `const`, `counted_by`, `designated_init`, `fallthrough`, `flag_enum`, `flatten`, `format`, `format_arg`, `hot`, `leaf`, `malloc`, `maybe_unused`, `may_alias` (no type-based alias analysis), `no_*` instrumentation and sanitizer controls (`no_sanitize` and its spellings keep a function out of the sanitizers bcc has), `noclone`, `nocommon`, `nonstring`, `noreturn` (its only effect is on which code counts as emitted; see `semantic-analysis.md`), `nothrow`, `optimize`, `pure`, `retain`, `returns_nonnull` (which `-fsanitize=returns-nonnull-attribute` checks), `sentinel`, `simd`, `tls_model`, `unused`, the thread-safety capability attributes, and the C23 standard attributes; see the catalog for the full list |
-| Implemented (statement) | `musttail` (`__attribute__((musttail))`, `[[clang::musttail]]`) on a `return` of a call, under Clang's identity: Clang's checks (a `return` whose value is a call, a callee with a prototype, neither function variadic, the same result and parameter types up to qualifiers at every pointer level); the call is marked `musttail` in the IR, its structure or complex result goes straight to the caller's own result object, a variable length array's storage goes with the frame, and a `cleanup` it would skip is refused as Clang refuses it. Every back end makes it a sibling call or refuses it by name; never an ordinary call (`middle-end.md`, "Sibling calls"). Not checked: `not_tail_called` and calling-convention mismatches. GCC 14 has no `musttail` (GCC 15 added it): `__has_attribute (musttail)` is 0, `[[gnu::musttail]]` and `[[clang::musttail]]` are ignored with a warning and `__attribute__((musttail)) return` is a syntax error, so under GCC's identity no spelling requires a tail call and the call is an ordinary one (which `-foptimize-sibling-calls` may still make a sibling call). Under GCC's identity bcc gives GCC's error for a `return` after a GNU attribute list that opens a block item ("expected identifier or '(' before 'return'"), `musttail` or any other, as GCC 14 parses those attributes as a declaration's; `[[gnu::musttail]]` and `[[clang::musttail]]` remain silent where GCC warns |
+| Implemented (statement) | `musttail` (`__attribute__((musttail))`, `[[clang::musttail]]`) on a `return` of a call, under Clang's identity: Clang's checks (a `return` whose value is a call, a callee with a prototype, neither function variadic, the same result and parameter types up to qualifiers at every pointer level); the call is marked `musttail` in the IR, its structure or complex result goes straight to the caller's own result object, a variable length array's storage goes with the frame, and a `cleanup` it would skip is refused as Clang refuses it. Every back end makes it a sibling call or refuses it by name; never an ordinary call (`middle-end.md`, "Sibling calls"). Not checked: `not_tail_called` and calling-convention mismatches. GCC 14 has no `musttail` (GCC 15 added it): `__has_attribute (musttail)` is 0, `[[gnu::musttail]]` and `[[clang::musttail]]` are ignored with a warning and `__attribute__((musttail)) return` is a syntax error, so under GCC's identity no spelling requires a tail call and the call is an ordinary one (which `-foptimize-sibling-calls` may still make a sibling call). Under GCC's identity bcc gives GCC's error for a `return` after a GNU attribute list that opens a block item ("expected identifier or '(' before 'return'"), `musttail` or any other, as GCC 14 parses those attributes as a declaration's; GCC 14 knows no attribute in the `clang::` namespace either, so under GCC's identity bcc takes both standard spellings of `musttail`, and every `clang::` attribute, as unknown, and warns as GCC 14 does: in GCC's format, on a statement by the attribute's name alone, as GCC words every attribute it leaves on one (`'musttail' attribute ignored [-Wattributes]`, `c_warn_unused_attributes`), and on a declaration with its scope (`'clang::musttail' scoped attribute directive ignored`). Clang's identity keeps its words and groups in every format |
+
 | GCC identity only | `scalar_storage_order` on a structure or union definition, with `#pragma scalar_storage_order` and `-fsso-struct`: implemented ("Scalar storage order" below); a typedef that changes a record's order is refused; ignored with a warning elsewhere; unknown under the other identities |
 | GCC identity only | `hardbool`, `hardbool (false)`, `hardbool (false, true)` on an integer type: implemented as GCC 14 has it ("GCC hardbool types" below); `++`, `--`, compound assignment, subscripts and atomic builtins of such an object, and such a parameter of an old-style definition, are refused; unknown under the other identities |
 | Unknown (warning, as in bundled Clang) | every other name, including GCC-only `noinit`, `symver` and `persistent`, MSVC `restrict`, `uuid`, `allocate` and `align` through MinGW's `__declspec` macro, a name in the other vendor scope, and target-specific names on other targets |

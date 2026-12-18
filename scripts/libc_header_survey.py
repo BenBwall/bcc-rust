@@ -132,7 +132,7 @@ def clang_status(result, include_dirs):
 
 
 def bcc_result(result, include_dirs):
-    """Classify bcc output; bcc exits 0 after C errors, so count rendered diagnostics."""
+    """Classify bcc output (it exits 1 exactly when it reported an error) and locate the first error."""
     status = bcc_status(result)
     location = BCC_FIRST_ERROR_LOCATION.search(result["stdout"] + result["stderr"])
     status["first_error_location"] = (relative_location(location[1], location[2], include_dirs)

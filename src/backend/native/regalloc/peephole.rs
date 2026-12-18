@@ -25,29 +25,42 @@ use crate::backend::native::mir::{
 };
 
 /// Combines the copy-and-add and `lea`-and-add pairs of `func` and deletes
-/// copies back.
+/// copies back. Each block is compacted in place in one pass: the kept
+/// instructions are `insts[..kept]`, and each next one is tried against the
+/// last of them, so a long block costs its length, not a shift of its rest
+/// for every instruction removed.
 pub(super) fn combine(func: &mut MFunction<'_>) {
     for block in &mut func.blocks {
-        let mut index = 0;
-        while index + 1 < block.insts.len() {
-            if copies_back(block.insts[index], block.insts[index + 1]) {
-                block.remove_inst(index + 1);
-                continue;
-            }
-            if let Some(lea) = combined(block.insts[index], block.insts[index + 1])
-                && !flags_read_after(&block.insts[index + 2..])
-            {
-                block.insts[index] = lea;
-                // The `lea` is the addition, whatever the copy before it was
-                // for.
-                if !block.sources.is_empty() {
-                    block.sources[index] = block.sources[index + 1];
+        let tracked = !block.sources.is_empty();
+        let mut kept = 0_usize;
+        for read in 0..block.insts.len() {
+            let next = block.insts[read];
+            if let Some(last) = kept.checked_sub(1) {
+                if copies_back(block.insts[last], next) {
+                    continue;
                 }
-                block.remove_inst(index + 1);
-                // The `lea` may combine with the next addition too.
-                continue;
+                if let Some(lea) = combined(block.insts[last], next)
+                    && !flags_read_after(&block.insts[read + 1..])
+                {
+                    block.insts[last] = lea;
+                    // The `lea` is the addition, whatever the copy before it
+                    // was for.
+                    if tracked {
+                        block.sources[last] = block.sources[read];
+                    }
+                    // The `lea` may combine with the next addition too.
+                    continue;
+                }
             }
-            index += 1;
+            block.insts[kept] = next;
+            if tracked {
+                block.sources[kept] = block.sources[read];
+            }
+            kept += 1;
+        }
+        block.insts.truncate(kept);
+        if tracked {
+            block.sources.truncate(kept);
         }
     }
 }

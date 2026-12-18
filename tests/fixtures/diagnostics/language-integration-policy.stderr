@@ -1,4 +1,4 @@
-warning: 'imaginary constant' is a GNU extension [-Wpedantic]
+warning: imaginary constants are a C2y extension [-Wc2y-extensions]
  --> language-integration-policy.c:1:15
   |
 1 | #define VALUE 2j

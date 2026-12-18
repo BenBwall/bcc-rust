@@ -1,0 +1,361 @@
+#body int c1[3];\nint c2 = _Countof c1;\nint c3 = _Generic(int, int: 1, default: 0);\n_Complex double c4 = 1.0i;\nint c5 = __COUNTER__;\nint c6(int v) { switch (v) { case 1 ... 3: return 1; } return 0; }\nint c7 = 0o17;\n
+c2y||plain|ignored:c2y-extensions|
+c2y||plain|ignored:pre-c2y-compat|
+c2y||plain|ignored:pedantic|
+c2y||plain|ignored:everything|
+c2y||plain|warning:c2y-extensions|
+c2y||plain|warning:pre-c2y-compat|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+c2y||plain|warning:pedantic|
+c2y||plain|warning:everything|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+c2y||plain|error:c2y-extensions|
+c2y||plain|error:pre-c2y-compat|3:error 4:error 5:error 6:error 7:error 8:error
+c2y||plain|error:pedantic|
+c2y||plain|error:everything|3:error 4:error 5:error 6:error 7:error 8:error
+c2y||pushed-and-popped|ignored:c2y-extensions|
+c2y||pushed-and-popped|ignored:pre-c2y-compat|
+c2y||pushed-and-popped|ignored:pedantic|
+c2y||pushed-and-popped|ignored:everything|
+c2y||pushed-and-popped|warning:c2y-extensions|
+c2y||pushed-and-popped|warning:pre-c2y-compat|
+c2y||pushed-and-popped|warning:pedantic|
+c2y||pushed-and-popped|warning:everything|
+c2y||pushed-and-popped|error:c2y-extensions|
+c2y||pushed-and-popped|error:pre-c2y-compat|
+c2y||pushed-and-popped|error:pedantic|
+c2y||pushed-and-popped|error:everything|
+c2y||inside-push|ignored:c2y-extensions|
+c2y||inside-push|ignored:pre-c2y-compat|
+c2y||inside-push|ignored:pedantic|
+c2y||inside-push|ignored:everything|
+c2y||inside-push|warning:c2y-extensions|
+c2y||inside-push|warning:pre-c2y-compat|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+c2y||inside-push|warning:pedantic|
+c2y||inside-push|warning:everything|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+c2y||inside-push|error:c2y-extensions|
+c2y||inside-push|error:pre-c2y-compat|4:error 5:error 6:error 7:error 8:error 9:error
+c2y||inside-push|error:pedantic|
+c2y||inside-push|error:everything|4:error 5:error 6:error 7:error 8:error 9:error
+c2y|-pedantic|plain|ignored:c2y-extensions|
+c2y|-pedantic|plain|ignored:pre-c2y-compat|
+c2y|-pedantic|plain|ignored:pedantic|
+c2y|-pedantic|plain|ignored:everything|
+c2y|-pedantic|plain|warning:c2y-extensions|
+c2y|-pedantic|plain|warning:pre-c2y-compat|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+c2y|-pedantic|plain|warning:pedantic|
+c2y|-pedantic|plain|warning:everything|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+c2y|-pedantic|plain|error:c2y-extensions|
+c2y|-pedantic|plain|error:pre-c2y-compat|3:error 4:error 5:error 6:error 7:error 8:error
+c2y|-pedantic|plain|error:pedantic|
+c2y|-pedantic|plain|error:everything|3:error 4:error 5:error 6:error 7:error 8:error
+c2y|-pedantic|pushed-and-popped|ignored:c2y-extensions|
+c2y|-pedantic|pushed-and-popped|ignored:pre-c2y-compat|
+c2y|-pedantic|pushed-and-popped|ignored:pedantic|
+c2y|-pedantic|pushed-and-popped|ignored:everything|
+c2y|-pedantic|pushed-and-popped|warning:c2y-extensions|
+c2y|-pedantic|pushed-and-popped|warning:pre-c2y-compat|
+c2y|-pedantic|pushed-and-popped|warning:pedantic|
+c2y|-pedantic|pushed-and-popped|warning:everything|
+c2y|-pedantic|pushed-and-popped|error:c2y-extensions|
+c2y|-pedantic|pushed-and-popped|error:pre-c2y-compat|
+c2y|-pedantic|pushed-and-popped|error:pedantic|
+c2y|-pedantic|pushed-and-popped|error:everything|
+c2y|-pedantic|inside-push|ignored:c2y-extensions|
+c2y|-pedantic|inside-push|ignored:pre-c2y-compat|
+c2y|-pedantic|inside-push|ignored:pedantic|
+c2y|-pedantic|inside-push|ignored:everything|
+c2y|-pedantic|inside-push|warning:c2y-extensions|
+c2y|-pedantic|inside-push|warning:pre-c2y-compat|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+c2y|-pedantic|inside-push|warning:pedantic|
+c2y|-pedantic|inside-push|warning:everything|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+c2y|-pedantic|inside-push|error:c2y-extensions|
+c2y|-pedantic|inside-push|error:pre-c2y-compat|4:error 5:error 6:error 7:error 8:error 9:error
+c2y|-pedantic|inside-push|error:pedantic|
+c2y|-pedantic|inside-push|error:everything|4:error 5:error 6:error 7:error 8:error 9:error
+c2y|-pedantic-errors|plain|ignored:c2y-extensions|
+c2y|-pedantic-errors|plain|ignored:pre-c2y-compat|
+c2y|-pedantic-errors|plain|ignored:pedantic|
+c2y|-pedantic-errors|plain|ignored:everything|
+c2y|-pedantic-errors|plain|warning:c2y-extensions|
+c2y|-pedantic-errors|plain|warning:pre-c2y-compat|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+c2y|-pedantic-errors|plain|warning:pedantic|
+c2y|-pedantic-errors|plain|warning:everything|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+c2y|-pedantic-errors|plain|error:c2y-extensions|
+c2y|-pedantic-errors|plain|error:pre-c2y-compat|3:error 4:error 5:error 6:error 7:error 8:error
+c2y|-pedantic-errors|plain|error:pedantic|
+c2y|-pedantic-errors|plain|error:everything|3:error 4:error 5:error 6:error 7:error 8:error
+c2y|-pedantic-errors|pushed-and-popped|ignored:c2y-extensions|
+c2y|-pedantic-errors|pushed-and-popped|ignored:pre-c2y-compat|
+c2y|-pedantic-errors|pushed-and-popped|ignored:pedantic|
+c2y|-pedantic-errors|pushed-and-popped|ignored:everything|
+c2y|-pedantic-errors|pushed-and-popped|warning:c2y-extensions|
+c2y|-pedantic-errors|pushed-and-popped|warning:pre-c2y-compat|
+c2y|-pedantic-errors|pushed-and-popped|warning:pedantic|
+c2y|-pedantic-errors|pushed-and-popped|warning:everything|
+c2y|-pedantic-errors|pushed-and-popped|error:c2y-extensions|
+c2y|-pedantic-errors|pushed-and-popped|error:pre-c2y-compat|
+c2y|-pedantic-errors|pushed-and-popped|error:pedantic|
+c2y|-pedantic-errors|pushed-and-popped|error:everything|
+c2y|-pedantic-errors|inside-push|ignored:c2y-extensions|
+c2y|-pedantic-errors|inside-push|ignored:pre-c2y-compat|
+c2y|-pedantic-errors|inside-push|ignored:pedantic|
+c2y|-pedantic-errors|inside-push|ignored:everything|
+c2y|-pedantic-errors|inside-push|warning:c2y-extensions|
+c2y|-pedantic-errors|inside-push|warning:pre-c2y-compat|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+c2y|-pedantic-errors|inside-push|warning:pedantic|
+c2y|-pedantic-errors|inside-push|warning:everything|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+c2y|-pedantic-errors|inside-push|error:c2y-extensions|
+c2y|-pedantic-errors|inside-push|error:pre-c2y-compat|4:error 5:error 6:error 7:error 8:error 9:error
+c2y|-pedantic-errors|inside-push|error:pedantic|
+c2y|-pedantic-errors|inside-push|error:everything|4:error 5:error 6:error 7:error 8:error 9:error
+c2y|-Werror|plain|ignored:c2y-extensions|
+c2y|-Werror|plain|ignored:pre-c2y-compat|
+c2y|-Werror|plain|ignored:pedantic|
+c2y|-Werror|plain|ignored:everything|
+c2y|-Werror|plain|warning:c2y-extensions|
+c2y|-Werror|plain|warning:pre-c2y-compat|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+c2y|-Werror|plain|warning:pedantic|
+c2y|-Werror|plain|warning:everything|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+c2y|-Werror|plain|error:c2y-extensions|
+c2y|-Werror|plain|error:pre-c2y-compat|3:error 4:error 5:error 6:error 7:error 8:error
+c2y|-Werror|plain|error:pedantic|
+c2y|-Werror|plain|error:everything|3:error 4:error 5:error 6:error 7:error 8:error
+c2y|-Werror|pushed-and-popped|ignored:c2y-extensions|
+c2y|-Werror|pushed-and-popped|ignored:pre-c2y-compat|
+c2y|-Werror|pushed-and-popped|ignored:pedantic|
+c2y|-Werror|pushed-and-popped|ignored:everything|
+c2y|-Werror|pushed-and-popped|warning:c2y-extensions|
+c2y|-Werror|pushed-and-popped|warning:pre-c2y-compat|
+c2y|-Werror|pushed-and-popped|warning:pedantic|
+c2y|-Werror|pushed-and-popped|warning:everything|
+c2y|-Werror|pushed-and-popped|error:c2y-extensions|
+c2y|-Werror|pushed-and-popped|error:pre-c2y-compat|
+c2y|-Werror|pushed-and-popped|error:pedantic|
+c2y|-Werror|pushed-and-popped|error:everything|
+c2y|-Werror|inside-push|ignored:c2y-extensions|
+c2y|-Werror|inside-push|ignored:pre-c2y-compat|
+c2y|-Werror|inside-push|ignored:pedantic|
+c2y|-Werror|inside-push|ignored:everything|
+c2y|-Werror|inside-push|warning:c2y-extensions|
+c2y|-Werror|inside-push|warning:pre-c2y-compat|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+c2y|-Werror|inside-push|warning:pedantic|
+c2y|-Werror|inside-push|warning:everything|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+c2y|-Werror|inside-push|error:c2y-extensions|
+c2y|-Werror|inside-push|error:pre-c2y-compat|4:error 5:error 6:error 7:error 8:error 9:error
+c2y|-Werror|inside-push|error:pedantic|
+c2y|-Werror|inside-push|error:everything|4:error 5:error 6:error 7:error 8:error 9:error
+c2y|-Wc2y-extensions|plain|ignored:c2y-extensions|
+c2y|-Wc2y-extensions|plain|ignored:pre-c2y-compat|
+c2y|-Wc2y-extensions|plain|ignored:pedantic|
+c2y|-Wc2y-extensions|plain|ignored:everything|
+c2y|-Wc2y-extensions|plain|warning:c2y-extensions|
+c2y|-Wc2y-extensions|plain|warning:pre-c2y-compat|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+c2y|-Wc2y-extensions|plain|warning:pedantic|
+c2y|-Wc2y-extensions|plain|warning:everything|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+c2y|-Wc2y-extensions|plain|error:c2y-extensions|
+c2y|-Wc2y-extensions|plain|error:pre-c2y-compat|3:error 4:error 5:error 6:error 7:error 8:error
+c2y|-Wc2y-extensions|plain|error:pedantic|
+c2y|-Wc2y-extensions|plain|error:everything|3:error 4:error 5:error 6:error 7:error 8:error
+c2y|-Wc2y-extensions|pushed-and-popped|ignored:c2y-extensions|
+c2y|-Wc2y-extensions|pushed-and-popped|ignored:pre-c2y-compat|
+c2y|-Wc2y-extensions|pushed-and-popped|ignored:pedantic|
+c2y|-Wc2y-extensions|pushed-and-popped|ignored:everything|
+c2y|-Wc2y-extensions|pushed-and-popped|warning:c2y-extensions|
+c2y|-Wc2y-extensions|pushed-and-popped|warning:pre-c2y-compat|
+c2y|-Wc2y-extensions|pushed-and-popped|warning:pedantic|
+c2y|-Wc2y-extensions|pushed-and-popped|warning:everything|
+c2y|-Wc2y-extensions|pushed-and-popped|error:c2y-extensions|
+c2y|-Wc2y-extensions|pushed-and-popped|error:pre-c2y-compat|
+c2y|-Wc2y-extensions|pushed-and-popped|error:pedantic|
+c2y|-Wc2y-extensions|pushed-and-popped|error:everything|
+c2y|-Wc2y-extensions|inside-push|ignored:c2y-extensions|
+c2y|-Wc2y-extensions|inside-push|ignored:pre-c2y-compat|
+c2y|-Wc2y-extensions|inside-push|ignored:pedantic|
+c2y|-Wc2y-extensions|inside-push|ignored:everything|
+c2y|-Wc2y-extensions|inside-push|warning:c2y-extensions|
+c2y|-Wc2y-extensions|inside-push|warning:pre-c2y-compat|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+c2y|-Wc2y-extensions|inside-push|warning:pedantic|
+c2y|-Wc2y-extensions|inside-push|warning:everything|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+c2y|-Wc2y-extensions|inside-push|error:c2y-extensions|
+c2y|-Wc2y-extensions|inside-push|error:pre-c2y-compat|4:error 5:error 6:error 7:error 8:error 9:error
+c2y|-Wc2y-extensions|inside-push|error:pedantic|
+c2y|-Wc2y-extensions|inside-push|error:everything|4:error 5:error 6:error 7:error 8:error 9:error
+c2y|-Wno-c2y-extensions|plain|ignored:c2y-extensions|
+c2y|-Wno-c2y-extensions|plain|ignored:pre-c2y-compat|
+c2y|-Wno-c2y-extensions|plain|ignored:pedantic|
+c2y|-Wno-c2y-extensions|plain|ignored:everything|
+c2y|-Wno-c2y-extensions|plain|warning:c2y-extensions|
+c2y|-Wno-c2y-extensions|plain|warning:pre-c2y-compat|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+c2y|-Wno-c2y-extensions|plain|warning:pedantic|
+c2y|-Wno-c2y-extensions|plain|warning:everything|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+c2y|-Wno-c2y-extensions|plain|error:c2y-extensions|
+c2y|-Wno-c2y-extensions|plain|error:pre-c2y-compat|3:error 4:error 5:error 6:error 7:error 8:error
+c2y|-Wno-c2y-extensions|plain|error:pedantic|
+c2y|-Wno-c2y-extensions|plain|error:everything|3:error 4:error 5:error 6:error 7:error 8:error
+c2y|-Wno-c2y-extensions|pushed-and-popped|ignored:c2y-extensions|
+c2y|-Wno-c2y-extensions|pushed-and-popped|ignored:pre-c2y-compat|
+c2y|-Wno-c2y-extensions|pushed-and-popped|ignored:pedantic|
+c2y|-Wno-c2y-extensions|pushed-and-popped|ignored:everything|
+c2y|-Wno-c2y-extensions|pushed-and-popped|warning:c2y-extensions|
+c2y|-Wno-c2y-extensions|pushed-and-popped|warning:pre-c2y-compat|
+c2y|-Wno-c2y-extensions|pushed-and-popped|warning:pedantic|
+c2y|-Wno-c2y-extensions|pushed-and-popped|warning:everything|
+c2y|-Wno-c2y-extensions|pushed-and-popped|error:c2y-extensions|
+c2y|-Wno-c2y-extensions|pushed-and-popped|error:pre-c2y-compat|
+c2y|-Wno-c2y-extensions|pushed-and-popped|error:pedantic|
+c2y|-Wno-c2y-extensions|pushed-and-popped|error:everything|
+c2y|-Wno-c2y-extensions|inside-push|ignored:c2y-extensions|
+c2y|-Wno-c2y-extensions|inside-push|ignored:pre-c2y-compat|
+c2y|-Wno-c2y-extensions|inside-push|ignored:pedantic|
+c2y|-Wno-c2y-extensions|inside-push|ignored:everything|
+c2y|-Wno-c2y-extensions|inside-push|warning:c2y-extensions|
+c2y|-Wno-c2y-extensions|inside-push|warning:pre-c2y-compat|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+c2y|-Wno-c2y-extensions|inside-push|warning:pedantic|
+c2y|-Wno-c2y-extensions|inside-push|warning:everything|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+c2y|-Wno-c2y-extensions|inside-push|error:c2y-extensions|
+c2y|-Wno-c2y-extensions|inside-push|error:pre-c2y-compat|4:error 5:error 6:error 7:error 8:error 9:error
+c2y|-Wno-c2y-extensions|inside-push|error:pedantic|
+c2y|-Wno-c2y-extensions|inside-push|error:everything|4:error 5:error 6:error 7:error 8:error 9:error
+c2y|-Wpre-c2y-compat|plain|ignored:c2y-extensions|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+c2y|-Wpre-c2y-compat|plain|ignored:pre-c2y-compat|
+c2y|-Wpre-c2y-compat|plain|ignored:pedantic|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+c2y|-Wpre-c2y-compat|plain|ignored:everything|
+c2y|-Wpre-c2y-compat|plain|warning:c2y-extensions|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+c2y|-Wpre-c2y-compat|plain|warning:pre-c2y-compat|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+c2y|-Wpre-c2y-compat|plain|warning:pedantic|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+c2y|-Wpre-c2y-compat|plain|warning:everything|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+c2y|-Wpre-c2y-compat|plain|error:c2y-extensions|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+c2y|-Wpre-c2y-compat|plain|error:pre-c2y-compat|3:error 4:error 5:error 6:error 7:error 8:error
+c2y|-Wpre-c2y-compat|plain|error:pedantic|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+c2y|-Wpre-c2y-compat|plain|error:everything|3:error 4:error 5:error 6:error 7:error 8:error
+c2y|-Wpre-c2y-compat|pushed-and-popped|ignored:c2y-extensions|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+c2y|-Wpre-c2y-compat|pushed-and-popped|ignored:pre-c2y-compat|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+c2y|-Wpre-c2y-compat|pushed-and-popped|ignored:pedantic|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+c2y|-Wpre-c2y-compat|pushed-and-popped|ignored:everything|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+c2y|-Wpre-c2y-compat|pushed-and-popped|warning:c2y-extensions|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+c2y|-Wpre-c2y-compat|pushed-and-popped|warning:pre-c2y-compat|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+c2y|-Wpre-c2y-compat|pushed-and-popped|warning:pedantic|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+c2y|-Wpre-c2y-compat|pushed-and-popped|warning:everything|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+c2y|-Wpre-c2y-compat|pushed-and-popped|error:c2y-extensions|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+c2y|-Wpre-c2y-compat|pushed-and-popped|error:pre-c2y-compat|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+c2y|-Wpre-c2y-compat|pushed-and-popped|error:pedantic|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+c2y|-Wpre-c2y-compat|pushed-and-popped|error:everything|5:warning 6:warning 7:warning 8:warning 9:warning 10:warning
+c2y|-Wpre-c2y-compat|inside-push|ignored:c2y-extensions|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+c2y|-Wpre-c2y-compat|inside-push|ignored:pre-c2y-compat|
+c2y|-Wpre-c2y-compat|inside-push|ignored:pedantic|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+c2y|-Wpre-c2y-compat|inside-push|ignored:everything|
+c2y|-Wpre-c2y-compat|inside-push|warning:c2y-extensions|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+c2y|-Wpre-c2y-compat|inside-push|warning:pre-c2y-compat|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+c2y|-Wpre-c2y-compat|inside-push|warning:pedantic|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+c2y|-Wpre-c2y-compat|inside-push|warning:everything|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+c2y|-Wpre-c2y-compat|inside-push|error:c2y-extensions|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+c2y|-Wpre-c2y-compat|inside-push|error:pre-c2y-compat|4:error 5:error 6:error 7:error 8:error 9:error
+c2y|-Wpre-c2y-compat|inside-push|error:pedantic|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+c2y|-Wpre-c2y-compat|inside-push|error:everything|4:error 5:error 6:error 7:error 8:error 9:error
+c2y|-Werror=pre-c2y-compat|plain|ignored:c2y-extensions|3:error 4:error 5:error 6:error 7:error 8:error
+c2y|-Werror=pre-c2y-compat|plain|ignored:pre-c2y-compat|
+c2y|-Werror=pre-c2y-compat|plain|ignored:pedantic|3:error 4:error 5:error 6:error 7:error 8:error
+c2y|-Werror=pre-c2y-compat|plain|ignored:everything|
+c2y|-Werror=pre-c2y-compat|plain|warning:c2y-extensions|3:error 4:error 5:error 6:error 7:error 8:error
+c2y|-Werror=pre-c2y-compat|plain|warning:pre-c2y-compat|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+c2y|-Werror=pre-c2y-compat|plain|warning:pedantic|3:error 4:error 5:error 6:error 7:error 8:error
+c2y|-Werror=pre-c2y-compat|plain|warning:everything|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+c2y|-Werror=pre-c2y-compat|plain|error:c2y-extensions|3:error 4:error 5:error 6:error 7:error 8:error
+c2y|-Werror=pre-c2y-compat|plain|error:pre-c2y-compat|3:error 4:error 5:error 6:error 7:error 8:error
+c2y|-Werror=pre-c2y-compat|plain|error:pedantic|3:error 4:error 5:error 6:error 7:error 8:error
+c2y|-Werror=pre-c2y-compat|plain|error:everything|3:error 4:error 5:error 6:error 7:error 8:error
+c2y|-Werror=pre-c2y-compat|pushed-and-popped|ignored:c2y-extensions|5:error 6:error 7:error 8:error 9:error 10:error
+c2y|-Werror=pre-c2y-compat|pushed-and-popped|ignored:pre-c2y-compat|5:error 6:error 7:error 8:error 9:error 10:error
+c2y|-Werror=pre-c2y-compat|pushed-and-popped|ignored:pedantic|5:error 6:error 7:error 8:error 9:error 10:error
+c2y|-Werror=pre-c2y-compat|pushed-and-popped|ignored:everything|5:error 6:error 7:error 8:error 9:error 10:error
+c2y|-Werror=pre-c2y-compat|pushed-and-popped|warning:c2y-extensions|5:error 6:error 7:error 8:error 9:error 10:error
+c2y|-Werror=pre-c2y-compat|pushed-and-popped|warning:pre-c2y-compat|5:error 6:error 7:error 8:error 9:error 10:error
+c2y|-Werror=pre-c2y-compat|pushed-and-popped|warning:pedantic|5:error 6:error 7:error 8:error 9:error 10:error
+c2y|-Werror=pre-c2y-compat|pushed-and-popped|warning:everything|5:error 6:error 7:error 8:error 9:error 10:error
+c2y|-Werror=pre-c2y-compat|pushed-and-popped|error:c2y-extensions|5:error 6:error 7:error 8:error 9:error 10:error
+c2y|-Werror=pre-c2y-compat|pushed-and-popped|error:pre-c2y-compat|5:error 6:error 7:error 8:error 9:error 10:error
+c2y|-Werror=pre-c2y-compat|pushed-and-popped|error:pedantic|5:error 6:error 7:error 8:error 9:error 10:error
+c2y|-Werror=pre-c2y-compat|pushed-and-popped|error:everything|5:error 6:error 7:error 8:error 9:error 10:error
+c2y|-Werror=pre-c2y-compat|inside-push|ignored:c2y-extensions|4:error 5:error 6:error 7:error 8:error 9:error
+c2y|-Werror=pre-c2y-compat|inside-push|ignored:pre-c2y-compat|
+c2y|-Werror=pre-c2y-compat|inside-push|ignored:pedantic|4:error 5:error 6:error 7:error 8:error 9:error
+c2y|-Werror=pre-c2y-compat|inside-push|ignored:everything|
+c2y|-Werror=pre-c2y-compat|inside-push|warning:c2y-extensions|4:error 5:error 6:error 7:error 8:error 9:error
+c2y|-Werror=pre-c2y-compat|inside-push|warning:pre-c2y-compat|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+c2y|-Werror=pre-c2y-compat|inside-push|warning:pedantic|4:error 5:error 6:error 7:error 8:error 9:error
+c2y|-Werror=pre-c2y-compat|inside-push|warning:everything|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+c2y|-Werror=pre-c2y-compat|inside-push|error:c2y-extensions|4:error 5:error 6:error 7:error 8:error 9:error
+c2y|-Werror=pre-c2y-compat|inside-push|error:pre-c2y-compat|4:error 5:error 6:error 7:error 8:error 9:error
+c2y|-Werror=pre-c2y-compat|inside-push|error:pedantic|4:error 5:error 6:error 7:error 8:error 9:error
+c2y|-Werror=pre-c2y-compat|inside-push|error:everything|4:error 5:error 6:error 7:error 8:error 9:error
+c2y|-Wno-pre-c2y-compat|plain|ignored:c2y-extensions|
+c2y|-Wno-pre-c2y-compat|plain|ignored:pre-c2y-compat|
+c2y|-Wno-pre-c2y-compat|plain|ignored:pedantic|
+c2y|-Wno-pre-c2y-compat|plain|ignored:everything|
+c2y|-Wno-pre-c2y-compat|plain|warning:c2y-extensions|
+c2y|-Wno-pre-c2y-compat|plain|warning:pre-c2y-compat|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+c2y|-Wno-pre-c2y-compat|plain|warning:pedantic|
+c2y|-Wno-pre-c2y-compat|plain|warning:everything|3:warning 4:warning 5:warning 6:warning 7:warning 8:warning
+c2y|-Wno-pre-c2y-compat|plain|error:c2y-extensions|
+c2y|-Wno-pre-c2y-compat|plain|error:pre-c2y-compat|3:error 4:error 5:error 6:error 7:error 8:error
+c2y|-Wno-pre-c2y-compat|plain|error:pedantic|
+c2y|-Wno-pre-c2y-compat|plain|error:everything|3:error 4:error 5:error 6:error 7:error 8:error
+c2y|-Wno-pre-c2y-compat|pushed-and-popped|ignored:c2y-extensions|
+c2y|-Wno-pre-c2y-compat|pushed-and-popped|ignored:pre-c2y-compat|
+c2y|-Wno-pre-c2y-compat|pushed-and-popped|ignored:pedantic|
+c2y|-Wno-pre-c2y-compat|pushed-and-popped|ignored:everything|
+c2y|-Wno-pre-c2y-compat|pushed-and-popped|warning:c2y-extensions|
+c2y|-Wno-pre-c2y-compat|pushed-and-popped|warning:pre-c2y-compat|
+c2y|-Wno-pre-c2y-compat|pushed-and-popped|warning:pedantic|
+c2y|-Wno-pre-c2y-compat|pushed-and-popped|warning:everything|
+c2y|-Wno-pre-c2y-compat|pushed-and-popped|error:c2y-extensions|
+c2y|-Wno-pre-c2y-compat|pushed-and-popped|error:pre-c2y-compat|
+c2y|-Wno-pre-c2y-compat|pushed-and-popped|error:pedantic|
+c2y|-Wno-pre-c2y-compat|pushed-and-popped|error:everything|
+c2y|-Wno-pre-c2y-compat|inside-push|ignored:c2y-extensions|
+c2y|-Wno-pre-c2y-compat|inside-push|ignored:pre-c2y-compat|
+c2y|-Wno-pre-c2y-compat|inside-push|ignored:pedantic|
+c2y|-Wno-pre-c2y-compat|inside-push|ignored:everything|
+c2y|-Wno-pre-c2y-compat|inside-push|warning:c2y-extensions|
+c2y|-Wno-pre-c2y-compat|inside-push|warning:pre-c2y-compat|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+c2y|-Wno-pre-c2y-compat|inside-push|warning:pedantic|
+c2y|-Wno-pre-c2y-compat|inside-push|warning:everything|4:warning 5:warning 6:warning 7:warning 8:warning 9:warning
+c2y|-Wno-pre-c2y-compat|inside-push|error:c2y-extensions|
+c2y|-Wno-pre-c2y-compat|inside-push|error:pre-c2y-compat|4:error 5:error 6:error 7:error 8:error 9:error
+c2y|-Wno-pre-c2y-compat|inside-push|error:pedantic|
+c2y|-Wno-pre-c2y-compat|inside-push|error:everything|4:error 5:error 6:error 7:error 8:error 9:error
+c2y|-w|plain|ignored:c2y-extensions|
+c2y|-w|plain|ignored:pre-c2y-compat|
+c2y|-w|plain|ignored:pedantic|
+c2y|-w|plain|ignored:everything|
+c2y|-w|plain|warning:c2y-extensions|
+c2y|-w|plain|warning:pre-c2y-compat|
+c2y|-w|plain|warning:pedantic|
+c2y|-w|plain|warning:everything|
+c2y|-w|plain|error:c2y-extensions|
+c2y|-w|plain|error:pre-c2y-compat|
+c2y|-w|plain|error:pedantic|
+c2y|-w|plain|error:everything|
+c2y|-w|pushed-and-popped|ignored:c2y-extensions|
+c2y|-w|pushed-and-popped|ignored:pre-c2y-compat|
+c2y|-w|pushed-and-popped|ignored:pedantic|
+c2y|-w|pushed-and-popped|ignored:everything|
+c2y|-w|pushed-and-popped|warning:c2y-extensions|
+c2y|-w|pushed-and-popped|warning:pre-c2y-compat|
+c2y|-w|pushed-and-popped|warning:pedantic|
+c2y|-w|pushed-and-popped|warning:everything|
+c2y|-w|pushed-and-popped|error:c2y-extensions|
+c2y|-w|pushed-and-popped|error:pre-c2y-compat|
+c2y|-w|pushed-and-popped|error:pedantic|
+c2y|-w|pushed-and-popped|error:everything|
+c2y|-w|inside-push|ignored:c2y-extensions|
+c2y|-w|inside-push|ignored:pre-c2y-compat|
+c2y|-w|inside-push|ignored:pedantic|
+c2y|-w|inside-push|ignored:everything|
+c2y|-w|inside-push|warning:c2y-extensions|
+c2y|-w|inside-push|warning:pre-c2y-compat|
+c2y|-w|inside-push|warning:pedantic|
+c2y|-w|inside-push|warning:everything|
+c2y|-w|inside-push|error:c2y-extensions|
+c2y|-w|inside-push|error:pre-c2y-compat|
+c2y|-w|inside-push|error:pedantic|
+c2y|-w|inside-push|error:everything|
