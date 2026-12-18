@@ -566,4 +566,63 @@ mod tests {
             );
         }
     }
+    /// musl's configure checks each linker option by linking a shared
+    /// library to `/dev/null` (`tryldflag`: `$CC -nostdlib -shared OPTION
+    /// -o /dev/null conftest.c`); a temporary object beside `/dev/null`
+    /// cannot be created, so every check failed and musl's `libc.so` lost
+    /// `--gc-sections`, `--no-undefined` and `-lgcc`. Every back end and
+    /// personality links there, and the device is left as it was.
+    #[test]
+    fn links_to_dev_null_as_configure_scripts_do() {
+        if !LINKS {
+            return;
+        }
+        let directory = Directory::new();
+        directory.write("conftest.c", "typedef int x;\n");
+        directory.write("main.c", "int main(void) { return 0; }\n");
+        for mode in ["--clang-mode", "--gcc-mode", ""] {
+            for backend in [&[][..], &["-Xbcc", "--backend=native"][..]] {
+                let mut args: Vec<&str> = backend.to_vec();
+                if mode.is_empty() {
+                    args = backend
+                        .iter()
+                        .copied()
+                        .filter(|word| *word != "-Xbcc")
+                        .collect();
+                }
+                let mut shared = args.clone();
+                shared.extend_from_slice(&[
+                    "-nostdlib",
+                    "-shared",
+                    "-Wl,--gc-sections",
+                    "-o",
+                    "/dev/null",
+                    "conftest.c",
+                ]);
+                let output = directory.bcc(mode, &shared);
+                assert_eq!(
+                    output.status.code(),
+                    Some(0),
+                    "{mode} {backend:?}: {}",
+                    stderr(&output)
+                );
+                let mut program = args.clone();
+                program.extend_from_slice(&["-o", "/dev/null", "main.c"]);
+                let output = directory.bcc(mode, &program);
+                assert_eq!(
+                    output.status.code(),
+                    Some(0),
+                    "{mode} {backend:?}: {}",
+                    stderr(&output)
+                );
+            }
+        }
+        use std::os::unix::fs::FileTypeExt as _;
+        assert!(
+            std::fs::metadata("/dev/null")
+                .unwrap()
+                .file_type()
+                .is_char_device()
+        );
+    }
 }
