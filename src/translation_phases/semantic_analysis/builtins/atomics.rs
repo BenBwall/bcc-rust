@@ -120,7 +120,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
             result = self.types.scalar(Scalar::Bool);
             let mut info = Self::expression_result(e, result);
-            let always = size.is_some_and(|size| matches!(size, 0 | 1 | 2 | 4 | 8)) && aligned;
+            // Clang takes 16 bytes as lock free where `cmpxchg16b` is there
+            // (`-mcx16`, `-march=x86-64-v2` and later), which its code then
+            // inlines; GCC leaves them to libatomic whatever the processor.
+            let wide = self.context.configuration.compiler_identity().rules() == RuleSet::Clang
+                && self
+                    .context
+                    .configuration
+                    .code_options()
+                    .x86_features
+                    .has_compare_and_swap_16();
+            let always = size
+                .is_some_and(|size| matches!(size, 0 | 1 | 2 | 4 | 8) || (wide && size == 16))
+                && aligned;
             if size.is_some()
                 && !self.expression_info(args[0]).atomic_cast()
                 && (operation == O::AlwaysLockFree || always)

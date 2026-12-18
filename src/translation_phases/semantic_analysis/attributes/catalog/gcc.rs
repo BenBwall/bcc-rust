@@ -152,7 +152,6 @@ pub(super) const ACCEPTED: &[(&str, &str)] = &[
         "noreturn",
         "a `noreturn` function (`attributes.rs`, `emission/noreturn.rs`)",
     ),
-    ("optimize", "an optimization-level hint"),
     (
         "pure",
         "kept for Clang's purity rules (`attributes/entities.rs`); a promise",
@@ -373,7 +372,6 @@ mod tests {
         "strub",
         "symver",
         "tainted_args",
-        "target_clones",
         "target_version",
         "transaction_callable",
         "transaction_may_cancel_outer",

@@ -409,3 +409,43 @@ fn cl_and_tcc_lend_every_feature_up_to_sse4_2() {
         Ok(LentFeatures::NONE)
     );
 }
+
+/// `-mcx16` and `-mno-cx16` decide `cmpxchg16b`, the last of them winning
+/// over `-march=`, as in both compilers: the macro
+/// `__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16` and LLVM's `cx16`.
+#[test]
+fn cx16_options_decide_compare_and_swap_16() {
+    let mut buffer = [0; 256];
+    for clang in [false, true] {
+        assert!(!command_line(&[], clang).has_compare_and_swap_16());
+        assert!(command_line(&["-march=x86-64-v2"], clang).has_compare_and_swap_16());
+        let off = command_line(&["-march=x86-64-v2", "-mno-cx16"], clang);
+        assert!(!off.has_compare_and_swap_16());
+        assert!(
+            off.llvm_features(&mut buffer)
+                .to_str()
+                .unwrap()
+                .ends_with("-cx16")
+        );
+        let on = command_line(&["-mcx16"], clang);
+        assert!(on.has_compare_and_swap_16());
+        assert_eq!(on.llvm_features(&mut buffer).to_str().unwrap(), "+cx16");
+        assert!(command_line(&["-mno-cx16", "-mcx16"], clang).has_compare_and_swap_16());
+        assert!(super::is_feature_option("-mno-cx16"));
+    }
+}
+
+/// A function's `target` keeps the command line's `-mcx16` or `-mno-cx16`
+/// unless it decides `cx16` itself.
+#[test]
+fn cx16_options_reach_target_functions() {
+    for clang in [false, true] {
+        let off = command_line(&["-march=x86-64-v2", "-mno-cx16"], clang);
+        assert!(llvm(&off.target_attribute("sse4.2").code()).contains("-cx16"));
+        let on = command_line(&["-mcx16"], clang);
+        assert!(llvm(&on.target_attribute("sse4.2").code()).contains("+cx16"));
+        assert!(
+            !llvm(&command_line(&[], clang).target_attribute("sse4.2").code()).contains("cx16")
+        );
+    }
+}

@@ -1,0 +1,523 @@
+#!/usr/bin/env python3
+"""Differential test of GNU `target_clones` multiversioning.
+
+Each seed makes one C program with a few functions that `target_clones`
+makes versions of: each lists two to five features of the set both GCC and
+Clang make versions for, in random order, with `default` somewhere among
+them. Some are `static`, some recursive (a call of the function inside its
+own versions), some `inline` and `static`, and each is called directly, from
+another function, through a pointer the program stores in initialized data,
+and through one its code takes. The program prints what the calls compute,
+then one line `@ <name> <offset>` for each function: the distance from
+`main` of a label in the version that ran, whose address the body stores
+(GNU labels as values), which names that version once the executable's
+symbol table is read (`nm`). The function's own address names no version:
+both compilers make it a PLT entry in an executable. The expected version
+is the first feature of the list, in the compiler's order (bcc's
+`target::clone_priority`, measured from GCC 14.2 and Clang 23), that the
+host's `/proc/cpuinfo` lists, else `default`.
+
+The reference is the host GCC at `-O0` under GCC's names (`f.avx2`,
+`f.sse4_2`, `f.default`), and the pinned Clang at `-O0` under Clang's
+(`f.avx2.0`); GCC at `-O2` and Clang at `-O2` are oracles too. bcc's arms
+are its LLVM back end (with and without `--opt=bcc`, both identities), its
+native back end (assembly and direct objects, with and without
+`--opt=bcc`, both identities, `-fPIC`, the stack protector and
+`-finstrument-functions` with hooks the program defines) and its
+interpreter (with and without `--opt=bcc`), whose results must match; the
+interpreter has no executable to read, so its `@` lines are dropped, and it
+chooses by its modeled processor rather than the host. Each executable arm
+must also run the version the host's features select, under its identity's
+names.
+
+Besides running, each seed compares symbol tables: bcc's object under each
+identity against the reference compiler's (`nm`: each version, the
+resolver and the indirect function, with their binding), and links bcc's
+definitions with a caller the reference compiler built, and the reference
+compiler's definitions with bcc's caller, and runs both.
+
+    python3 scripts/multiversion_differential.py --bcc <bcc-rust> \\
+        --clang <clang> --output <dir> --count 200 --seed 1
+
+Linux x86-64 with glibc only: the programs run on the host.
+"""
+
+import argparse
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
+import random
+import re
+import subprocess
+import sys
+
+TARGET = "x86_64-unknown-linux-gnu"
+
+# The features both compilers make versions for, highest priority first in
+# each (bcc's `target::cpu_model`, measured from GCC 14.2 and Clang 23).
+GCC_PRIORITY = ["avx512f", "avx2", "bmi2", "fma", "xop", "fma4", "bmi", "avx", "pclmul",
+                "aes", "popcnt", "sse4.2", "sse4.1", "sse4a", "ssse3", "sse3", "sse2",
+                "sse", "mmx"]
+CLANG_PRIORITY = ["avx512f", "avx2", "bmi2", "fma", "xop", "fma4", "bmi", "avx", "pclmul",
+                  "aes", "popcnt", "sse4.2", "sse4.1", "sse4a", "ssse3", "sse3", "sse2",
+                  "sse", "mmx"]
+# The names `/proc/cpuinfo` gives those features.
+CPUINFO = {"sse3": "pni", "sse4.1": "sse4_1", "sse4.2": "sse4_2", "pclmul": "pclmulqdq",
+           "bmi": "bmi1"}
+# The features the generator lists: AVX-512 is left out, as bcc's `target`
+# does not implement it.
+FEATURES = [feature for feature in GCC_PRIORITY if feature != "avx512f"]
+
+ORACLES = {
+    "gcc-O0": ["gcc", "-O0"],
+    "gcc-O2": ["gcc", "-O2"],
+    "clang-O0": ["{clang}", "-O0"],
+    "clang-O2": ["{clang}", "-O2"],
+}
+REFERENCE = "gcc-O0"
+ARMS = {
+    "A0": ["--llvm-opt=O0"],
+    "A1": ["--opt=bcc"],
+    "A2": ["--llvm-opt=O2"],
+    "A1-gcc": ["--compiler-identity=gcc", "--opt=bcc"],
+    "A0-instr": ["--llvm-opt=O0", "-finstrument-functions", "-DHOOKS"],
+    "I0": ["--interpret"],
+    "I1": ["--interpret", "--opt=bcc"],
+    "I1-gcc": ["--interpret", "--opt=bcc", "--compiler-identity=gcc"],
+    "B0": ["--backend=native"],
+    "B1": ["--backend=native", "--opt=bcc"],
+    "B0-obj": ["--backend=native", "--native-object"],
+    "B1-obj": ["--backend=native", "--opt=bcc", "--native-object"],
+    "B1-ssp": ["--backend=native", "--opt=bcc", "-fstack-protector-all"],
+    "B1-pic": ["--backend=native", "--opt=bcc", "-fPIC"],
+    "B1-gcc": ["--backend=native", "--compiler-identity=gcc", "--opt=bcc"],
+    "B1-instr": ["--backend=native", "--opt=bcc", "-finstrument-functions", "-DHOOKS"],
+}
+
+HOOKS = """\
+#ifdef HOOKS
+static int entered;
+__attribute__((no_instrument_function)) void __cyg_profile_func_enter(void *f, void *c)
+{ (void)f; (void)c; entered++; }
+__attribute__((no_instrument_function)) void __cyg_profile_func_exit(void *f, void *c)
+{ (void)f; (void)c; }
+#endif
+"""
+
+
+def version_name(function, feature, index, gcc):
+    """The symbol of a version, as the compiler names it."""
+    if gcc:
+        return f"{function}.{feature.replace('.', '_').replace('-', '_')}"
+    return f"{function}.{feature}.{index}"
+
+
+def chosen(versions, host, gcc):
+    """The feature of the version the resolver picks on a processor with
+    the features `host`, or `default`."""
+    order = GCC_PRIORITY if gcc else CLANG_PRIORITY
+    for feature in order:
+        if feature in versions and CPUINFO.get(feature, feature) in host:
+            return feature
+    return "default"
+
+
+class Program:
+    """One generated program: its multiversioned functions and the calls
+    of them."""
+
+    def __init__(self, seed):
+        self.seed = seed
+        rng = random.Random(seed)
+        self.functions = []
+        for number in range(rng.randint(1, 4)):
+            features = rng.sample(FEATURES, rng.randint(1, 4))
+            versions = list(features)
+            versions.insert(rng.randint(0, len(versions)), "default")
+            self.functions.append({
+                "name": f"mv{number}",
+                "versions": versions,
+                "static": rng.random() < 0.3,
+                "inline": rng.random() < 0.2,
+                "recursive": rng.random() < 0.4,
+                "kind": rng.choice(["int", "long", "double"]),
+                "constant": rng.randint(1, 1000),
+            })
+        self.facts = {
+            "seed": seed,
+            "functions": [{key: function[key] for key in ("name", "versions", "static")}
+                          for function in self.functions],
+        }
+
+    def function(self, function):
+        kind = function["kind"]
+        storage = "static " if function["static"] else ""
+        if function["static"] and function["inline"]:
+            storage = "static inline "
+        versions = ", ".join(f'"{version}"' for version in function["versions"])
+        name = function["name"]
+        if function["recursive"]:
+            body = (f"    if (n <= 0)\n        return ({kind})seed;\n"
+                    f"    return {name}(n - 1, seed * 3 + n) + ({kind})n;\n")
+        else:
+            body = (f"    {kind} total = ({kind})seed;\n"
+                    f"    for (int i = 0; i < n; i++)\n"
+                    f"        total = total * 2 + ({kind})(i ^ {function['constant']});\n"
+                    f"    return total;\n")
+        return (f"static void *volatile where_{name};\n"
+                f"__attribute__((target_clones({versions})))\n"
+                f"{storage}{kind} {name}(int n, {kind} seed) {{\n"
+                f"here:\n    where_{name} = &&here;\n{body}}}\n")
+
+    def source(self):
+        parts = ["#include <stdio.h>\n", HOOKS]
+        for function in self.functions:
+            parts.append(self.function(function))
+            name, kind = function["name"], function["kind"]
+            parts.append(f"static {kind} (*const stored_{name})(int, {kind}) = {name};\n")
+            parts.append(f"static {kind} call_{name}(int n) {{ return {name}(n, 3); }}\n")
+        parts.append("int main(void) {\n")
+        for function in self.functions:
+            name, kind = function["name"], function["kind"]
+            form = "%.1f" if kind == "double" else "%ld"
+            cast = "(double)" if kind == "double" else "(long)"
+            parts.append(f"    {kind} (*volatile taken_{name})(int, {kind}) = {name};\n")
+            for call in (f"{name}(5, 2)", f"call_{name}(4)", f"stored_{name}(3, 1)",
+                         f"taken_{name}(2, 7)"):
+                parts.append(f'    printf("{name} {form}\\n", {cast}{call});\n')
+        for function in self.functions:
+            name = function["name"]
+            parts.append(f'    printf("@ {name} %ld\\n", (long)((char *)where_{name} '
+                         f'- (char *)main));\n')
+        parts.append("    return 0;\n}\n")
+        return "".join(parts)
+
+    def caller(self):
+        """A unit that declares the non-static functions and calls them,
+        for the interlink check."""
+        parts = []
+        for function in self.functions:
+            if function["static"]:
+                continue
+            name, kind = function["name"], function["kind"]
+            versions = ", ".join(f'"{version}"' for version in function["versions"])
+            parts.append(f"__attribute__((target_clones({versions})))\n"
+                         f"{kind} {name}(int n, {kind} seed);\n")
+        parts.append("double call_all(void) {\n    double total = 0;\n")
+        for function in self.functions:
+            if not function["static"]:
+                parts.append(f"    total += (double){function['name']}(3, 2);\n")
+        parts.append("    return total;\n}\n")
+        return "".join(parts)
+
+    def library(self):
+        """The non-static functions alone, defined, for the interlink check,
+        with a `main` that prints what the caller computes."""
+        parts = ['#include <stdio.h>\ndouble call_all(void);\n']
+        for function in self.functions:
+            if not function["static"]:
+                parts.append(self.function(function))
+        parts.append('int main(void) { printf("%.1f\\n", call_all()); return 0; }\n')
+        return "".join(parts)
+
+
+def run(command, timeout=120):
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+        return done.returncode, done.stdout, done.stderr
+    except subprocess.TimeoutExpired:
+        return "timeout", "", ""
+
+
+def last_line(text):
+    lines = text.strip().splitlines()
+    return lines[-1] if lines else ""
+
+
+def host_features():
+    try:
+        text = Path("/proc/cpuinfo").read_text()
+    except OSError:
+        return set()
+    match = re.search(r"^flags\s*:(.*)$", text, re.M)
+    return set(match.group(1).split()) if match else set()
+
+
+def symbols(path):
+    """The defined symbols of an object or executable: name to (address,
+    nm type letter)."""
+    code, out, _ = run(["nm", "--defined-only", str(path)])
+    table = {}
+    if code != 0:
+        return table
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 3:
+            table[parts[2]] = (int(parts[0], 16), parts[1])
+    return table
+
+
+def versions_ran(executable, output):
+    """The output without its `@` lines, and the symbol each `@` line names,
+    by function."""
+    table = symbols(executable)
+    code = sorted((address, name) for name, (address, kind) in table.items()
+                  if kind in "tT")
+    main = table.get("main", (None,))[0]
+    plain, ran = [], {}
+    for line in output.splitlines():
+        if line.startswith("@ "):
+            _, function, offset = line.split()
+            ran[function] = "?"
+            if main is None:
+                continue
+            address = main + int(offset)
+            for start, name in code:
+                if start > address:
+                    break
+                ran[function] = name
+        else:
+            plain.append(line)
+    return "\n".join(plain), ran
+
+
+def expected_versions(program, host, gcc):
+    expected = {}
+    for function in program.functions:
+        feature = chosen(function["versions"], host, gcc)
+        # Clang numbers the versions leaving `default` out, and gives
+        # `default` the number after the last.
+        features = [version for version in function["versions"] if version != "default"]
+        index = features.index(feature) if feature != "default" else len(features)
+        expected[function["name"]] = version_name(function["name"], feature, index, gcc)
+    return expected
+
+
+def multiversion_symbols(table, program):
+    """The symbols of the multiversioned functions, with their nm types."""
+    names = {function["name"] for function in program.functions}
+    return sorted((name, kind) for name, (_, kind) in table.items()
+                  if name.split(".")[0] in names)
+
+
+def check(bcc, clang, work, seed, host, arms=None):
+    program = Program(seed)
+    work.mkdir(parents=True, exist_ok=True)
+    source = work / "mv.c"
+    source.write_text(program.source())
+    row = dict(program.facts, oracles={}, arms={}, symbols={}, interlink={})
+    outputs = {}
+    for name, command in ORACLES.items():
+        if command[0] == "{clang}":
+            if not clang:
+                continue
+            command = [clang, *command[1:]]
+        executable = work / f"{name}.exe"
+        code, _, err = run([*command, "-w", str(source), "-o", str(executable)])
+        if code != 0:
+            row["oracles"][name] = "compile-error: " + last_line(err)
+            continue
+        code, out, _ = run([str(executable)], timeout=30)
+        if code != 0:
+            # A failed run is never agreement, even with a reference that
+            # failed the same way.
+            row["oracles"][name] = f"run-error: exit {code}"
+            continue
+        plain, ran = versions_ran(executable, out)
+        outputs[name] = f"exit {code}\n{plain}"
+        gcc = name.startswith("gcc")
+        if ran != expected_versions(program, host, gcc):
+            row["oracles"][name] = f"version: {ran}"
+    reference = outputs.get(REFERENCE)
+    row["reference"] = reference
+    for name, output in outputs.items():
+        row["oracles"].setdefault(name, "agree" if output == reference else "disagree")
+    for arm, options in ARMS.items():
+        if arms is not None and arm not in arms:
+            continue
+        gcc = "--compiler-identity=gcc" in options
+        if "--interpret" in options:
+            code, out, err = run([bcc, str(source), f"--target={TARGET}", *options])
+            if code != 0 and not out:
+                row["arms"][arm] = {"status": "error", "detail": last_line(err)}
+                continue
+            plain = "\n".join(line for line in out.splitlines() if not line.startswith("@ "))
+            output = f"exit {code}\n{plain}"
+            ran = None
+        else:
+            executable = work / f"{arm}.exe"
+            code, _, err = run([bcc, str(source), f"--target={TARGET}", *options, "-o",
+                                str(executable)])
+            if code != 0:
+                row["arms"][arm] = {"status": "compile-error", "detail": last_line(err)}
+                continue
+            code, out, _ = run([str(executable)], timeout=30)
+            plain, ran = versions_ran(executable, out)
+            output = f"exit {code}\n{plain}"
+        entry = {"status": "pass" if output == reference else "wrong"}
+        if entry["status"] != "pass":
+            entry["detail"] = output[:400]
+        elif ran is not None and ran != expected_versions(program, host, gcc):
+            entry = {"status": "version", "detail": json.dumps(ran)}
+        row["arms"][arm] = entry
+    compare_symbols(bcc, clang, work, program, row)
+    interlink(bcc, clang, work, program, row)
+    return row
+
+
+def compare_symbols(bcc, clang, work, program, row):
+    """bcc's object under each identity against its compiler's."""
+    source = work / "mv.c"
+    for identity, compiler in (("gcc", "gcc"), ("clang", clang)):
+        if not compiler:
+            continue
+        reference = work / f"ref-{identity}.o"
+        if run([compiler, "-O0", "-w", "-c", str(source), "-o", str(reference)])[0] != 0:
+            row["symbols"][identity] = "reference-error"
+            continue
+        expected = multiversion_symbols(symbols(reference), program)
+        for backend in ("llvm", "native"):
+            mine = work / f"bcc-{identity}-{backend}.o"
+            options = [f"--compiler-identity={identity}", "-c"]
+            if backend == "native":
+                options += ["--backend=native", "--native-object"]
+            code, _, err = run([bcc, str(source), f"--target={TARGET}", *options, "-o",
+                                str(mine)])
+            key = f"{identity}-{backend}"
+            if code != 0:
+                row["symbols"][key] = "compile-error: " + last_line(err)
+                continue
+            got = multiversion_symbols(symbols(mine), program)
+            row["symbols"][key] = "agree" if got == expected else f"differ: {got} != {expected}"
+
+
+def interlink(bcc, clang, work, program, row):
+    """bcc's definitions with the reference compiler's caller, and the other
+    way round, under each identity."""
+    if all(function["static"] for function in program.functions):
+        return
+    library, caller = work / "library.c", work / "caller.c"
+    library.write_text(program.library())
+    caller.write_text(program.caller())
+    for identity, compiler in (("gcc", "gcc"), ("clang", clang)):
+        if not compiler:
+            continue
+        outputs = {}
+        for name, (defining, calling) in {"bcc-defines": ("bcc", compiler),
+                                          "bcc-calls": (compiler, "bcc"),
+                                          "reference": (compiler, compiler)}.items():
+            objects = []
+            for unit, who in ((library, defining), (caller, calling)):
+                obj = work / f"{identity}-{name}-{unit.stem}.o"
+                if who == "bcc":
+                    command = [bcc, str(unit), f"--target={TARGET}",
+                               f"--compiler-identity={identity}", "-c", "-o", str(obj)]
+                else:
+                    command = [who, "-w", "-c", str(unit), "-o", str(obj)]
+                code, _, err = run(command)
+                if code != 0:
+                    outputs[name] = "compile-error: " + last_line(err)
+                    break
+                objects.append(str(obj))
+            else:
+                # The defining unit first: GCC's caller's resolver names
+                # versions only the defining unit's resolver replaces.
+                executable = work / f"{identity}-{name}.exe"
+                code, _, err = run([compiler, *objects, "-o", str(executable)])
+                if code != 0:
+                    outputs[name] = "link-error: " + last_line(err)
+                    continue
+                code, out, _ = run([str(executable)], timeout=30)
+                outputs[name] = f"exit {code}\n{out}"
+        reference = outputs.get("reference")
+        for name in ("bcc-defines", "bcc-calls"):
+            if name not in outputs:
+                continue
+            # Only a successful link and run agrees: the same failure on
+            # both sides is a failure.
+            if reference is None or not reference.startswith("exit 0\n"):
+                status = "reference-error: " + (reference or "missing")[:200]
+            elif outputs[name] == reference:
+                status = "agree"
+            else:
+                status = outputs[name][:200]
+            row["interlink"][f"{identity}-{name}"] = status
+
+
+def cache_key(bcc, clang, arms):
+    """What a kept row was made with: the compilers, by path, size and
+    time, and the arms; a row made otherwise is made again."""
+    def stamp(path):
+        try:
+            status = Path(path).stat()
+        except OSError:
+            return [str(path)]
+        return [str(path), status.st_size, status.st_mtime_ns]
+    return [stamp(bcc), stamp(clang) if clang else None, sorted(arms) if arms else None]
+
+
+def one(bcc, clang, directory, seed, host, arms=None):
+    work = directory / f"seed-{seed}"
+    done = work / "row.json"
+    key = cache_key(bcc, clang, arms)
+    if done.exists():
+        row = json.loads(done.read_text())
+        if row.get("key") == key:
+            return row
+    row = check(bcc, clang, work, seed, host, arms)
+    row["key"] = key
+    done.write_text(json.dumps(row) + "\n")
+    return row
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--bcc", required=True)
+    parser.add_argument("--clang", help="the pinned Clang, the reference for Clang's names")
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--count", type=int, default=100)
+    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--arms", help="comma-separated arms to run (default: all of "
+                        + ",".join(ARMS) + ")")
+    args = parser.parse_args()
+    arms = None
+    if args.arms:
+        arms = args.arms.split(",")
+        unknown = [arm for arm in arms if arm not in ARMS]
+        if unknown:
+            parser.error(f"unknown arms: {unknown}")
+    host = host_features()
+    args.output.mkdir(parents=True, exist_ok=True)
+    seeds = range(args.seed, args.seed + args.count)
+    with ThreadPoolExecutor(args.jobs) as pool:
+        rows = list(pool.map(
+            lambda seed: one(args.bcc, args.clang, args.output, seed, host, arms), seeds))
+    with open(args.output / "results.jsonl", "w") as out:
+        for row in rows:
+            out.write(json.dumps(row) + "\n")
+    counts = Counter()
+    for row in rows:
+        for group in ("arms",):
+            for arm, entry in row[group].items():
+                counts[f"{arm} {entry['status']}"] += 1
+        for group in ("oracles", "symbols", "interlink"):
+            for name, status in row[group].items():
+                counts[f"{group}:{name} {status.split(':')[0]}"] += 1
+    summary = {"programs": len(rows), "counts": dict(sorted(counts.items()))}
+    (args.output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    print(json.dumps(summary, indent=2))
+    wrong = [row["seed"] for row in rows
+             if row["reference"] is None
+             or any(entry["status"] != "pass" for entry in row["arms"].values())
+             or any(status != "agree" for group in ("oracles", "symbols", "interlink")
+                    for status in row[group].values())]
+    if wrong:
+        print("programs with a disagreement or an error:", wrong[:50])
+    return 1 if wrong else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

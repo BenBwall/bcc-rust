@@ -334,6 +334,12 @@ pub(crate) struct FunctionRecord<'tu> {
     /// across its second return, so under GCC's identity lowering keeps
     /// them in memory. GNU extension: GCC manual, "Nonlocal Gotos".
     pub(crate) builtin_setjmp:    bool,
+    /// An object with static storage duration declared in the body holds
+    /// the address of one of its labels, so no copy of the body can be
+    /// made: GCC refuses `target_clones` versions of it, and bcc makes
+    /// Clang's identity run its default version alone. GNU extension: GCC
+    /// manual, "Labels as Values".
+    pub(crate) static_label:      bool,
     /// The definition follows GNU inline rules (`gnu_inline`, or
     /// `-fgnu89-inline` and its modes), so an inline definition of it that
     /// supplies no external definition is GNU `extern inline`, which GCC

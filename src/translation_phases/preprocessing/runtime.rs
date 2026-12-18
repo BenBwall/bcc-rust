@@ -168,4 +168,8 @@ pub(super) struct PreprocessorState<'pp> {
     pub(super) target_regions:      TargetRegions<'pp, 'pp>,
     /// The replacement list `1` of the feature macros those pragmas define.
     pub(super) feature_macro_value: Option<TokenSource<'pp>>,
+    /// The optimization level GCC's `#pragma GCC optimize` set, `None` for
+    /// the command line's, and those `push_options` saved.
+    pub(super) optimize_level:      Option<crate::configuration::OptimizeLevel>,
+    pub(super) optimize_levels:     ArenaVec<'pp, Option<crate::configuration::OptimizeLevel>>,
 }

@@ -419,6 +419,14 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                                         consumed_newline = true;
                                         break 'base;
                                     },
+                                    | "optimize"
+                                        if self.context.configuration.compiler_identity()
+                                            == CompilerIdentity::Gcc =>
+                                    {
+                                        self.pragma_gcc_optimize();
+                                        consumed_newline = true;
+                                        break 'base;
+                                    },
                                     | "target" | "push_options" | "pop_options"
                                     | "reset_options"
                                         if self.context.configuration.compiler_identity()

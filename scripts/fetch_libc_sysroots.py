@@ -29,8 +29,10 @@ INCLUDE_PREFIX = "usr/include/"
 # URLs never change. The hashes match the trixie and trixie-security Packages
 # indexes. linux-libc-dev is Architecture: all from Linux 6.5 on: each
 # multiarch asm/ directory holds symlinks into usr/lib/linux/uapi/<arch>/.
-# Alpine 3.20 reached end of life on 2026-04-01, so its repository is frozen
-# and these package URLs stay fixed.
+# Alpine 3.20 reached end of life on 2026-04-01, yet its repository still
+# replaced musl-dev 1.2.5-r3 with -r4 by 2026-12 (the old file is gone), so a
+# pin here can go stale: the -r4 hash was checked against the control
+# segment's SHA-1 that the repository's APKINDEX lists (Q1zM0Ds1...).
 SYSROOTS = {
     "glibc-x86_64-linux": {
         "distribution": "Debian 13 (trixie), amd64",
@@ -55,10 +57,10 @@ SYSROOTS = {
         "distribution": "Alpine Linux 3.20, x86_64",
         "packages": [
             {
-                "name": "musl-dev", "version": "1.2.5-r3", "format": "apk",
-                "url": "https://dl-cdn.alpinelinux.org/alpine/v3.20/main/x86_64/musl-dev-1.2.5-r3.apk",
-                "size": 3437187,
-                "sha256": "36abcf8a199826080b9b2a45f86782afae4ae5c8b8331909e5113911e2bdcad1",
+                "name": "musl-dev", "version": "1.2.5-r4", "format": "apk",
+                "url": "https://dl-cdn.alpinelinux.org/alpine/v3.20/main/x86_64/musl-dev-1.2.5-r4.apk",
+                "size": 3437930,
+                "sha256": "e9cca1709f3a740976f22cc27b825261de062d97e7de2d08c41243017c389338",
             },
             {
                 "name": "linux-headers", "version": "6.6-r0", "format": "apk",

@@ -582,7 +582,7 @@ mod tests {
                         f(int);\n__attribute__((target(\"bmi2\"))) int f(int x) { return x; }\n";
         let output = bcc(&["--clang-mode", "-c", "-o", "/dev/null"], versions);
         assert!(
-            stderr(&output).contains("function multiversioning attributes"),
+            stderr(&output).contains("function multiversioning other than `target_clones`"),
             "{}",
             stderr(&output)
         );
