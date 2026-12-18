@@ -157,7 +157,16 @@ class ReportTests(unittest.TestCase):
         results = [self.result("suite", "a.c", [diagnostic(1, "x")], [diagnostic(1, "x")])]
         counts, units = parity.summary(results)
         text = parity.render_markdown(parity.tally(results), counts, units, 10, 2)
-        self.assertIn("| gcc | suite | 1 | 1 | 1 | 0 | 0 | 0 | 0 |", text)
+        self.assertIn("| gcc | suite | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 |", text)
+
+    def test_cut_and_failed_units_are_not_compared(self):
+        cut = self.result("suite", "a.c", [diagnostic(1, "x")], [])
+        cut["bcc_dropped"] = True
+        failed = self.result("suite", "b.c", [diagnostic(1, "x")], [])
+        failed["reference_status"] = "timeout"
+        counts, units = parity.summary([cut, failed])
+        self.assertEqual(counts[("gcc", "suite", "skipped")], 2)
+        self.assertEqual(parity.tally([cut, failed]), {})
 
 
 class GeneratedCorpusTests(unittest.TestCase):

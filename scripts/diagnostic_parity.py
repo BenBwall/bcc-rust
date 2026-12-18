@@ -513,8 +513,7 @@ def tally(results):
     for result in results:
         identity, corpus = result["identity"], result["corpus"]
         unit = unit_name(result)
-        if result.get("reference_status") in ("timeout", "crash") or \
-                str(result.get("reference_status", "")).startswith("failed"):
+        if not comparable(result):
             continue
         both, missed, extra, regrouped = compare(result["reference"], result["bcc"])
         if result.get("bcc_status") in ("timeout", "crash"):
@@ -532,6 +531,14 @@ def tally(results):
             name = f"{diagnostic_class(reference)} as {diagnostic_class(ours)}"
             note(row(identity, corpus, name), "regrouped", unit, reference)
     return table
+
+
+def comparable(result):
+    """Whether a unit's two runs can be compared: the reference finished, and
+    neither run's diagnostics were cut at [`KEPT_DIAGNOSTICS`]."""
+    status = str(result.get("reference_status", ""))
+    return not (status in ("timeout", "crash") or status.startswith("failed")
+                or result.get("reference_dropped") or result.get("bcc_dropped"))
 
 
 def unit_name(result):
@@ -569,6 +576,9 @@ def summary(results):
     units = collections.defaultdict(set)
     for result in results:
         key = (result["identity"], result["corpus"])
+        if not comparable(result):
+            counts[key + ("skipped",)] += 1
+            continue
         units[key].add((unit_name(result), result.get("options", "")))
         both, missed, extra, regrouped = compare(result["reference"], result["bcc"])
         counts[key + ("both",)] += len(both)
@@ -603,14 +613,14 @@ def render_markdown(table, counts, units, top, examples):
     lines = []
     keys = sorted(units)
     lines.append("| Identity | Corpus | Units | Same set | Both | bcc misses | bcc extra "
-                 "| Regrouped | bcc crashes |")
-    lines.append("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+                 "| Regrouped | bcc crashes | Not compared |")
+    lines.append("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for identity, corpus in keys:
         key = (identity, corpus)
         lines.append(f"| {identity} | {corpus} | {len(units[key])} | {counts[key + ('exact',)]} "
                      f"| {counts[key + ('both',)]} | {counts[key + ('missed',)]} "
                      f"| {counts[key + ('extra',)]} | {counts[key + ('regrouped',)]} "
-                     f"| {counts[key + ('bcc_crash',)]} |")
+                     f"| {counts[key + ('bcc_crash',)]} | {counts[key + ('skipped',)]} |")
     for identity in sorted({identity for identity, _ in keys}):
         for corpus in sorted({corpus for this, corpus in keys if this == identity},
                              key=lambda name: (name != "realworld", name)):
