@@ -849,6 +849,9 @@ pub(crate) fn clang_extension_groups(
             ClangGroups::C2Y.with(ClangGroups::PEDANTIC),
         // `ext_pp_missing_variadic_argument`, in the GNU subgroup of
         // `-Wc23-extensions` its tag names.
+        // `ext_c2y_alignof_incomplete_array`
+        // (`Context::report_alignof_incomplete_array`).
+        | (None, "alignof") => ClangGroups::C2Y.with(ClangGroups::PEDANTIC),
         | (Some(F::OmittedVariadicArguments), _) => c23_pedantic
             .with(ClangGroups::GNU)
             .with(ClangGroups::GNU_ZERO_VARIADIC)

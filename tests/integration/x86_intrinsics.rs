@@ -23,7 +23,8 @@
 //! `avx_target_variadic.c` does for a variadic one, and `avx_vector_abi.c`
 //! the vectors of a unit built with `-mavx2` in every place the psABI
 //! gives them. `x86_wide_immediates.c` passes immediates that change value
-//! when they convert to their builtin's parameter type.
+//! when they convert to their builtin's parameter type. `x86_random.c`
+//! draws numbers from RDRAND and RDSEED.
 
 #[cfg(test)]
 #[expect(
@@ -942,6 +943,380 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
         );
         std::fs::remove_file(source).unwrap();
         std::fs::remove_file(gpr).unwrap();
+    }
+
+    /// RDRAND and RDSEED give valid, varying numbers on every compiled arm
+    /// where the processor has them, as the pinned Clang's build does; the
+    /// interpreter's modeled processor has neither, and a step stops the run
+    /// by name. `__rdtsc` grows on every arm, the native back end's
+    /// included.
+    #[test]
+    fn random_numbers_run_where_the_processor_has_them() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let source = fixture("x86_random.c");
+        let expected = build_and_run("target/llvm/bin/clang", &source, &[]);
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            for (defines, flags) in arms(&["-DINTERPRETED"]) {
+                let context = format!("{identity} {flags:?}");
+                let stdout = run_arm(identity, &source, defines, flags, &context);
+                let wanted = if flags[0] == "--interpret" {
+                    "rdrand: skip\nrdseed: skip\nrdtsc: grows\n"
+                } else {
+                    expected.as_str()
+                };
+                assert_eq!(stdout, wanted, "{context}");
+            }
+        }
+        let stepped = bcc(&[
+            "--interpret",
+            "--input",
+            "#include <immintrin.h>\n__attribute__((target(\"rdrnd\"))) int main(void) { unsigned \
+             x; return !_rdrand32_step(&x); }\n",
+        ]);
+        assert!(
+            !stepped.status.success()
+                && text(&stepped.stderr).contains("the modeled processor has no random number"),
+            "{}",
+            text(&stepped.stderr)
+        );
+    }
+
+    /// The instructions' own effects on the processor's state, which the
+    /// intrinsics leave to them, through LLVM and the native back end, as
+    /// the pinned Clang's build prints them: F16C's narrowing under DAZ and
+    /// its precision flag, an alternating FMA's flags, the registers
+    /// FXRSTOR replaces (`x86_mxcsr_effects.c`), and a fused multiply-add
+    /// of constants rounding in the program's mode under `FENV_ACCESS`
+    /// (`x86_fma_rounding.c`). Their assembly keeps them from the
+    /// interpreter and the direct object writer.
+    #[test]
+    fn processor_state_follows_the_instructions() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        for name in ["x86_mxcsr_effects.c", "x86_fma_rounding.c"] {
+            let source = fixture(name);
+            let expected = build_and_run("target/llvm/bin/clang", &source, &["-lm"]);
+            for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+                for flags in [
+                    &["-O0"][..],
+                    &["-O2"],
+                    &["--opt=bcc", "--llvm-opt=O0"],
+                    &["--backend=native"],
+                    &["--backend=native", "--opt=bcc"],
+                ] {
+                    let context = format!("{name} {identity} {flags:?}");
+                    let stdout = run_arm(identity, &source, &["-lm"], flags, &context);
+                    assert_eq!(stdout, expected, "{context}");
+                }
+            }
+        }
+    }
+
+    /// Under `FENV_ACCESS` an F16C conversion is an operation on the
+    /// floating environment, through LLVM's optimizer too: a narrowing
+    /// whose result goes unused still raises its precision flag, a
+    /// widening of a signaling NaN its invalid flag, and two narrowings of
+    /// one operand on either side of a rounding change stay two
+    /// (`x86_f16c_environment.c`). The expected lines are the instructions'
+    /// own results; Clang's builtins lose the first three and merge the
+    /// pair at `-O2`, and its `-O0` drops the vector forms and the widening's
+    /// flag, so no Clang build serves as the reference.
+    #[test]
+    fn f16c_conversions_stay_under_fenv_access() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let source = fixture("x86_f16c_environment.c");
+        let hardware = "narrow: 20\nnarrow 128: 20\nnarrow 256: 20\nwiden: 01\nfesetround: 3c00 \
+                        3c01\nsetcsr: 3c00 3c01\n";
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            for flags in [
+                &["-O0"][..],
+                &["-O2"],
+                &["--opt=bcc", "--llvm-opt=O2"],
+                &["--backend=native"],
+                &["--backend=native", "--opt=bcc"],
+            ] {
+                let context = format!("{identity} {flags:?}");
+                let stdout = run_arm(identity, &source, &["-lm"], flags, &context);
+                if stdout != "f16c: skip\n" {
+                    assert_eq!(stdout, hardware, "{context}");
+                }
+            }
+        }
+    }
+
+    /// The interpreter converts exactly but does not model the flags, so a
+    /// program that reads them after an F16C conversion stops, naming the
+    /// instruction. Freestanding, with C's `fetestexcept` declared rather
+    /// than taken from a C library's `<fenv.h>` (0x3d is x86's
+    /// `FE_ALL_EXCEPT`), so it needs no hosted headers.
+    #[test]
+    fn interpreter_names_f16c_conversions_whose_flags_it_refuses() {
+        for (conversion, instruction) in [
+            ("_cvtss_sh(x, 0)", "vcvtps2ph"),
+            ("_cvtsh_ss(0x3c01)", "vcvtph2ps"),
+        ] {
+            let source = temporary("f16c-flags.c");
+            std::fs::write(
+                &source,
+                format!(
+                    "#include <immintrin.h>\nint feclearexcept(int);\nint \
+                     fetestexcept(int);\n__attribute__((target(\"f16c\"))) int main(void) \
+                     {{\n\x20 volatile float x = 1.0001f;\n\x20 feclearexcept(0x3d);\n\x20 \
+                     volatile float r = {conversion};\n\x20 return fetestexcept(0x3d) != 0;\n}}\n"
+                ),
+            )
+            .unwrap();
+            let output = bcc(&[
+                "--target=x86_64-unknown-linux-gnu",
+                "-ffreestanding",
+                "--interpret",
+                "-w",
+                source.to_str().unwrap(),
+            ]);
+            let stderr = text(&output.stderr);
+            assert!(
+                stderr.contains(&format!(
+                    "the floating exception flags after {instruction}, whose flags"
+                )),
+                "{stderr}"
+            );
+        }
+    }
+
+    /// Without `FENV_ACCESS` the conversions are LLVM's ordinary target
+    /// intrinsics, which its optimizer may drop or merge as Clang's do;
+    /// under it narrowing is an assembly statement that reads and writes
+    /// the environment and widening a constrained `fpext`.
+    #[test]
+    fn f16c_conversions_are_environment_operations_only_under_fenv_access() {
+        let body = "#include <immintrin.h>\n__attribute__((target(\"f16c\"))) float f(float x) \
+                    {\n\x20 return _cvtsh_ss(_cvtss_sh(x, 4));\n}\n";
+        for (pragma, strict) in [("", false), ("#pragma STDC FENV_ACCESS ON\n", true)] {
+            let source = temporary(if strict {
+                "f16c-strict.c"
+            } else {
+                "f16c-plain.c"
+            });
+            std::fs::write(&source, format!("{pragma}{body}")).unwrap();
+            let output = bcc(&[
+                "--target=x86_64-unknown-linux-gnu",
+                "-ffreestanding",
+                "--emit=llvm",
+                source.to_str().unwrap(),
+            ]);
+            assert!(output.status.success(), "{}", text(&output.stderr));
+            let llvm = text(&output.stdout);
+            assert_eq!(llvm.contains("@llvm.x86.vcvtps2ph.128"), !strict, "{llvm}");
+            assert_eq!(
+                llvm.contains("asm sideeffect \"vcvtps2ph $$4, $1, $0\""),
+                strict,
+                "{llvm}"
+            );
+            assert_eq!(
+                llvm.contains("@llvm.experimental.constrained.fpext"),
+                strict,
+                "{llvm}"
+            );
+        }
+    }
+
+    /// Only the builtins bcc lowers answer `__has_builtin`: a program that
+    /// asks before calling F16C's narrowing, which bcc lowers, takes it,
+    /// and one that asks for Clang's SHA-1 rounds or its elementwise
+    /// fused multiply-add, which bcc's headers reach under spellings of
+    /// their own, takes its fallback and compiles.
+    #[test]
+    fn has_builtin_answers_only_for_builtins_that_lower() {
+        let source = temporary("builtin-probe.c");
+        std::fs::write(
+            &source,
+            r#"typedef float v4sf __attribute__((vector_size(16)));
+typedef short v8hi __attribute__((vector_size(16)));
+typedef int v4si __attribute__((vector_size(16)));
+__attribute__((target("f16c"))) v8hi half(v4sf x) {
+#if __has_builtin(__builtin_ia32_vcvtps2ph)
+  return __builtin_ia32_vcvtps2ph(x, 0);
+#else
+#error "F16C's narrowing is a builtin"
+#endif
+}
+long double fused(long double a, long double b, long double c) {
+#if __has_builtin(__builtin_elementwise_fma)
+  return __builtin_elementwise_fma(a, b, c);
+#else
+  return a * b + c;
+#endif
+}
+__attribute__((target("sha"))) v4si sha(v4si x) {
+#if __has_builtin(__builtin_ia32_sha1rnds4)
+  return __builtin_ia32_sha1rnds4(x, x, 0);
+#else
+  return x;
+#endif
+}
+"#,
+        )
+        .unwrap();
+        let object = temporary("builtin-probe.o");
+        for identity in ["--compiler-identity=clang", "--compiler-identity=gcc"] {
+            for back_end in [&[][..], &["--backend=native"]] {
+                let output = bcc(&[
+                    &[
+                        identity,
+                        "--target=x86_64-unknown-linux-gnu",
+                        "-ffreestanding",
+                        "-c",
+                        source.to_str().unwrap(),
+                        "-o",
+                        object.to_str().unwrap(),
+                    ][..],
+                    back_end,
+                ]
+                .concat());
+                assert!(
+                    output.status.success(),
+                    "{identity} {back_end:?}: {}",
+                    text(&output.stderr)
+                );
+            }
+        }
+        std::fs::remove_file(object).unwrap();
+        std::fs::remove_file(source).unwrap();
+    }
+
+    /// `_rdrand*_step` and `_rdseed*_step` need RDRND and RDSEED in the
+    /// caller, refused in each identity's words; GCC's <x86gprintrin.h>
+    /// declares them too, and <rdseedintrin.h> is no header of its own.
+    /// Each identity has its compiler's builtins: GCC 14 spells the RDSEED
+    /// steps `__builtin_ia32_rdseed_{hi,si,di}_step` and returns `int` from
+    /// both families, where Clang 23 has `__builtin_ia32_rdseed{16,32,64}_step`
+    /// and `unsigned int`.
+    #[test]
+    fn random_numbers_follow_each_identity() {
+        let source = temporary("random.c");
+        std::fs::write(
+            &source,
+            r#"#include <immintrin.h>
+#ifdef __clang__
+#define SEED64 __builtin_ia32_rdseed64_step
+#define STATUS unsigned int
+#if !__has_builtin(__builtin_ia32_rdseed32_step) || __has_builtin(__builtin_ia32_rdseed_si_step)
+#error "Clang's RDSEED spellings"
+#endif
+#else
+#define SEED64 __builtin_ia32_rdseed_di_step
+#define STATUS int
+#if __has_builtin(__builtin_ia32_rdseed32_step) || !__has_builtin(__builtin_ia32_rdseed_si_step)
+#error "GCC's RDSEED spellings"
+#endif
+#endif
+#ifdef GATED
+int f(unsigned *p) { return _rdrand32_step(p); }
+int g(unsigned long long *p) { return SEED64(p); }
+#endif
+__attribute__((target("rdrnd,rdseed"))) int h(unsigned short *p, unsigned long long *q) {
+  return _rdrand16_step(p) + _rdseed64_step(q) + SEED64(q);
+}
+_Static_assert(__builtin_types_compatible_p(__typeof__(__builtin_ia32_rdrand64_step(0)),
+                                            STATUS), "");
+_Static_assert(__builtin_types_compatible_p(__typeof__(SEED64(0)), STATUS), "");
+"#,
+        )
+        .unwrap();
+        let source = source.to_str().unwrap();
+        let object = temporary("random.o");
+        let object = object.to_str().unwrap();
+        for (flags, expected) in [
+            (&["--compiler-identity=gcc"][..], &[][..]),
+            (&["--compiler-identity=clang"], &[]),
+            (
+                &["--compiler-identity=gcc", "-DGATED"],
+                &[
+                    "inlining failed in call to 'always_inline' '_rdrand32_step': target specific \
+                     option mismatch",
+                    "'__builtin_ia32_rdseed_di_step' needs isa option -mrdseed",
+                ],
+            ),
+            (
+                &["--compiler-identity=clang", "-DGATED"],
+                &[
+                    "always_inline function '_rdrand32_step' requires target feature 'rdrnd'",
+                    "'__builtin_ia32_rdseed64_step' needs target feature rdseed",
+                ],
+            ),
+        ] {
+            let output =
+                bcc(&[&["-ffreestanding", "-c", source, "-o", object][..], flags].concat());
+            let stderr = text(&output.stderr);
+            assert_eq!(
+                output.status.success(),
+                expected.is_empty(),
+                "{flags:?}: {stderr}"
+            );
+            for wanted in expected {
+                assert!(stderr.contains(wanted), "{flags:?}: {stderr}");
+            }
+        }
+        let gpr = temporary("random-gpr.c");
+        std::fs::write(
+            &gpr,
+            "#include <x86gprintrin.h>\n__attribute__((target(\"rdrnd,rdseed\"))) int h(unsigned \
+             *p) { return _rdrand32_step(p) + _rdseed32_step(p); }\n",
+        )
+        .unwrap();
+        let gpr = gpr.to_str().unwrap();
+        for (identity, builds) in [
+            ("--compiler-identity=gcc", true),
+            ("--compiler-identity=clang", false),
+        ] {
+            let output = bcc(&[identity, "-ffreestanding", "-c", gpr, "-o", object]);
+            assert_eq!(
+                output.status.success(),
+                builds,
+                "{identity}: {}",
+                text(&output.stderr)
+            );
+        }
+        let direct = temporary("random-direct.c");
+        std::fs::write(&direct, "#include <rdseedintrin.h>\n").unwrap();
+        let direct = direct.to_str().unwrap();
+        for (identity, wanted) in [
+            (
+                "--compiler-identity=gcc",
+                "include <x86gprintrin.h> instead",
+            ),
+            ("--compiler-identity=clang", "include <immintrin.h> instead"),
+        ] {
+            let output = bcc(&[identity, "-ffreestanding", "-c", direct, "-o", object]);
+            assert!(
+                !output.status.success() && text(&output.stderr).contains(wanted),
+                "{identity}: {}",
+                text(&output.stderr)
+            );
+        }
+        if Path::new(object).exists() {
+            std::fs::remove_file(object).unwrap();
+        }
+        for path in [source, gpr, direct] {
+            std::fs::remove_file(path).unwrap();
+        }
     }
 
     /// External functions whose `target` attribute turns AVX on, in units

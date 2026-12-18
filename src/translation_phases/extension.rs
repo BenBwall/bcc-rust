@@ -182,6 +182,22 @@ impl<'tu> Context<'tu> {
         self.report_extension_in(spelling, origin, source_vectors, reach);
     }
 
+    /// Clang's note that `_Alignof` or `alignof` of an array type of unknown
+    /// size, which C23 forbids (§6.5.4.4p1, p. 82; PDF p. 95), is a C2y
+    /// extension: under `-Wpedantic` and `-Wc2y-extensions`, in its words
+    /// ("'alignof' on an incomplete array type is a C2y extension"). GCC 14
+    /// refuses the operand instead.
+    pub(crate) fn report_alignof_incomplete_array(&mut self, source_vectors: SourceVectors) {
+        let origin = FeatureOrigin::Standard(crate::configuration::CStandard::C2y);
+        let mut reach = self.reach(origin, None, ExtensionOption::Pedantic);
+        reach.clang = ExtensionClass::C2y;
+        reach.group = ExtensionGroup::C2yExtensions;
+        // Clang's pragmas naming `-Wc2y-extensions`, `-Wpedantic` or
+        // `-Weverything` map it.
+        reach.clang_groups = self.clang_groups(None, "alignof");
+        self.report_extension_in("alignof", origin, source_vectors, reach);
+    }
+
     /// [`Self::report_extension_since`] for syntax GCC files under an option
     /// of its own that `-Wpedantic` does not classify, which its tag names in
     /// place of `-Wpedantic`, as GCC 14 files a variable length array before
@@ -929,6 +945,19 @@ impl Display for ExtensionDiagnostic<'_> {
                     f,
                     "ISO C does not support '{}' statement with an identifier operand before C2Y",
                     self.spelling
+                ),
+            // Clang's words (`ext_c2y_alignof_incomplete_array`), for
+            // `Context::report_alignof_incomplete_array`, the one diagnostic
+            // under `-Wc2y-extensions` that names no feature.
+            | FeatureOrigin::Standard(standard)
+                if self.group == ExtensionGroup::C2yExtensions
+                    && self.feature.is_none()
+                    && self.spelling == "alignof" =>
+                write!(
+                    f,
+                    "'{}' on an incomplete array type is a {} extension",
+                    self.spelling,
+                    standard.name()
                 ),
             | FeatureOrigin::Standard(standard) =>
                 write!(f, "'{}' is a {} extension", self.spelling, standard.name()),

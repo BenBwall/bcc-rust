@@ -40,12 +40,27 @@ pub(crate) struct OptimizerOptions<'a> {
     pub(super) injected:         Option<fn(&mut super::draft::Draft<'_, '_>) -> bool>,
 }
 
+/// Whether the memory trace asks the debug build's optimizer to verify once,
+/// as a release build does (`BCC_MEMORY_TRACE_RELEASE_VERIFY`), so that its
+/// memory can be measured without the bodies each verification writes.
+#[cfg(debug_assertions)]
+fn verify_as_release() -> bool {
+    #[cfg(all(feature = "memory-trace", unix))]
+    {
+        // SAFETY: the name is a NUL-terminated literal, and the result is
+        // only compared with null.
+        !unsafe { libc::getenv(c"BCC_MEMORY_TRACE_RELEASE_VERIFY".as_ptr()) }.is_null()
+    }
+    #[cfg(not(all(feature = "memory-trace", unix)))]
+    false
+}
+
 #[cfg(debug_assertions)]
 impl Default for OptimizerOptions<'_> {
     fn default() -> Self {
         Self {
             passes:                None,
-            verify_each:           cfg!(debug_assertions),
+            verify_each:           cfg!(debug_assertions) && !verify_as_release(),
             print_after_all:       None,
             time_passes:           None,
             bisect_limit:          None,

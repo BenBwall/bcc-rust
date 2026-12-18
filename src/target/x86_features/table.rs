@@ -396,7 +396,10 @@ pub(super) const PROCESSORS: [Processor; 120] = [
 
 /// The x86 builtins that need a feature in Clang, by name.
 #[rustfmt::skip]
-pub(super) const BUILTINS: [(&str, u128); 246] = [
+pub(super) const BUILTINS: [(&str, u128); 260] = [
+    ("__bcc_builtin_ia32_sha1rnds4", SHA),
+    ("__bcc_builtin_ia32_vcvtph2ps", F16C),
+    ("__bcc_builtin_ia32_vcvtph2ps256", F16C),
     ("__builtin_ia32_addsubpd", SSE3),
     ("__builtin_ia32_addsubpd256", AVX),
     ("__builtin_ia32_addsubps", SSE3),
@@ -590,6 +593,15 @@ pub(super) const BUILTINS: [(&str, u128); 246] = [
     ("__builtin_ia32_ptestz128", SSE4_1),
     ("__builtin_ia32_ptestz256", AVX),
     ("__builtin_ia32_rcpps256", AVX),
+    ("__builtin_ia32_rdrand16_step", RDRND),
+    ("__builtin_ia32_rdrand32_step", RDRND),
+    ("__builtin_ia32_rdrand64_step", RDRND),
+    ("__builtin_ia32_rdseed16_step", RDSEED),
+    ("__builtin_ia32_rdseed32_step", RDSEED),
+    ("__builtin_ia32_rdseed64_step", RDSEED),
+    ("__builtin_ia32_rdseed_di_step", RDSEED),
+    ("__builtin_ia32_rdseed_hi_step", RDSEED),
+    ("__builtin_ia32_rdseed_si_step", RDSEED),
     ("__builtin_ia32_roundpd", SSE4_1),
     ("__builtin_ia32_roundpd256", AVX),
     ("__builtin_ia32_roundps", SSE4_1),
@@ -599,6 +611,8 @@ pub(super) const BUILTINS: [(&str, u128); 246] = [
     ("__builtin_ia32_rsqrtps256", AVX),
     ("__builtin_ia32_shufpd256", AVX),
     ("__builtin_ia32_shufps256", AVX),
+    ("__builtin_ia32_vcvtps2ph", F16C),
+    ("__builtin_ia32_vcvtps2ph256", F16C),
     ("__builtin_ia32_vec_ext_v16hi", AVX),
     ("__builtin_ia32_vec_ext_v16qi", SSE4_1),
     ("__builtin_ia32_vec_ext_v32qi", AVX),

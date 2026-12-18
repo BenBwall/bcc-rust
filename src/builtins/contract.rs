@@ -254,6 +254,8 @@ pub(crate) enum TypeRule {
 pub(crate) enum VectorOverload {
     Abs,
     Sqrt,
+    /// `x * y + z` rounded once.
+    Fma,
     AddSat,
     SubSat,
     Min,
@@ -268,6 +270,7 @@ impl VectorOverload {
         match self {
             | Self::Abs | Self::Sqrt | Self::NondeterministicValue | Self::NontemporalLoad => 1,
             | Self::AddSat | Self::SubSat | Self::Min | Self::Max | Self::NontemporalStore => 2,
+            | Self::Fma => 3,
         }
     }
 }

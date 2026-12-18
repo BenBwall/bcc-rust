@@ -1065,6 +1065,10 @@ pub(crate) enum VectorOp {
     SqrtSd,
     SqrtPs,
     SqrtPd,
+    /// `vcvtps2ph`, VEX only: `float` lanes narrowed to half precision.
+    CvtPs2Ph,
+    /// `vcvtph2ps`, VEX only: half-precision lanes widened to `float`.
+    CvtPh2Ps,
 }
 
 impl VectorOp {
@@ -1092,7 +1096,20 @@ impl VectorOp {
             | Self::SqrtSd => "sqrtsd",
             | Self::SqrtPs => "sqrtps",
             | Self::SqrtPd => "sqrtpd",
+            | Self::CvtPs2Ph => "cvtps2ph",
+            | Self::CvtPh2Ps => "cvtph2ps",
         }
+    }
+
+    /// Whether the instruction has only a VEX form, which F16C's have.
+    pub(crate) const fn vex_only(self) -> bool {
+        matches!(self, Self::CvtPs2Ph | Self::CvtPh2Ps)
+    }
+
+    /// Whether a 32-byte result comes from a 16-byte source
+    /// (`vcvtph2ps`).
+    pub(crate) const fn widens(self) -> bool {
+        matches!(self, Self::CvtPh2Ps)
     }
 
     /// Whether the instruction combines its destination with its source
@@ -1122,13 +1139,15 @@ impl VectorOp {
                 | Self::RoundPd
                 | Self::RoundSs
                 | Self::RoundSd
+                | Self::CvtPs2Ph
         )
     }
 
-    /// Whether a 32-byte source gives a 16-byte result (`vcvtpd2dq`); the
-    /// 16-byte form writes the low half and zeroes the rest.
+    /// Whether a 32-byte source gives a 16-byte result (`vcvtpd2dq`,
+    /// `vcvtps2ph`); the 16-byte form writes the low half and zeroes the
+    /// rest.
     pub(crate) const fn narrows(self) -> bool {
-        matches!(self, Self::CvtPd2dq | Self::CvttPd2dq)
+        matches!(self, Self::CvtPd2dq | Self::CvttPd2dq | Self::CvtPs2Ph)
     }
 }
 
@@ -1586,6 +1605,23 @@ pub(crate) enum MInst {
     /// `xgetbv`: `%edx:%eax ←` the extended control register `%ecx`
     /// selects.
     Xgetbv,
+    /// `rdtsc`: `%edx:%eax ←` the time-stamp counter.
+    Rdtsc,
+    /// `vfmadd213ss` (`vfmadd213sd` for `double`): `dst ← a * dst + b`,
+    /// rounded once.
+    Fma {
+        double: bool,
+        dst:    Reg,
+        a:      Reg,
+        b:      Reg,
+    },
+    /// `rdrand dst` (`rdseed` for `seed`): a random number of `width`,
+    /// with CF set when it is valid and the other flags cleared.
+    Random {
+        seed:  bool,
+        width: Width,
+        dst:   Reg,
+    },
     /// `shld`/`shrd` of 64-bit registers: `dst` shifted, filled from `src`.
     ShiftDouble {
         left:   bool,
@@ -1725,7 +1761,8 @@ impl MInst {
             | Self::MovImm64 { dst, .. }
             | Self::Setcc { dst, .. }
             | Self::XZero { dst }
-            | Self::ThreadPointer { dst } => visit(dst, Role::Def),
+            | Self::ThreadPointer { dst }
+            | Self::Random { dst, .. } => visit(dst, Role::Def),
             | Self::TlsLea { dst, base, .. } => {
                 visit(base, Role::Use);
                 visit(dst, Role::Def);
@@ -1906,6 +1943,15 @@ impl MInst {
                 }
             },
             | Self::SjljLongjmp => phys(PReg::Rdi, Role::Use, &mut visit),
+            | Self::Rdtsc => {
+                phys(PReg::Rax, Role::Def, &mut visit);
+                phys(PReg::Rdx, Role::Def, &mut visit);
+            },
+            | Self::Fma { dst, a, b, .. } => {
+                visit(a, Role::Use);
+                visit(b, Role::Use);
+                visit(dst, Role::UseDef);
+            },
             | Self::Xgetbv => {
                 phys(PReg::Rcx, Role::Use, &mut visit);
                 phys(PReg::Rax, Role::Def, &mut visit);
@@ -2072,6 +2118,7 @@ impl MInst {
             | Self::InlineAsm { .. }
             | Self::X87Compare { .. }
             | Self::StringCompare { .. }
+            | Self::Random { .. }
             | Self::LockXadd { .. }
             | Self::LockAlu { .. }
             | Self::LockCmpxchg { .. }

@@ -77,6 +77,9 @@ The phase arena for parser scratch pools, open scopes, and recovery state. It en
 **Dedicated region**:
 Independent storage for a buffer that exists once per compilation and must grow without moving. It lasts as long as that buffer is needed; per-file temporary buffers instead belong in a phase arena.
 
+**Large block**:
+An arena allocation of at least 1 MiB, aligned to at most a page, which natively gets a region of its own instead of a place in the arena: it grows by committing further into that region and returns the region when freed, so a growing table leaves no outgrown copies behind. It is not a dedicated region: it moves to a larger region whenever it outgrows its reservation of eight times its size when reserved, and a block that reaches the size by growing in place as the arena's latest block, or a tail vector, stays in the arena. WebAssembly, Miri, and the small-region study profile keep every block in its arena.
+
 **Commit follows use**:
 The boundary between reserved address space and memory made available for use: a growing arena or buffer commits pages just ahead of written data, rather than its full reserved capacity. Its address space is itself reserved only when it is first used. On Linux, regions commit whole 2 MiB transparent huge pages, so commit may run up to one huge page ahead of written data, and a region in use commits at least one huge page.
 

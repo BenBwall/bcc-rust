@@ -688,6 +688,25 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             .map_or(queried, |alignment| queried.with_alignment(alignment))
     }
 
+    /// Clang's `-pedantic` note that `_Alignof` or `alignof` of an array
+    /// type of unknown size is a C2y extension before C2y, in its words
+    /// ("'alignof' on an incomplete array type is a C2y extension",
+    /// `-Wc2y-extensions`); GNU `__alignof__` is no ISO operator and goes
+    /// unreported; nor is it inside `__extension__`. C23 forbids it
+    /// (§6.5.4.4p1, p. 82; PDF p. 95), and C2y allows it.
+    fn alignof_incomplete_array(&mut self, e: &'tu Expression<'tu>) {
+        let Some(keyword) = e.operator_source_vectors else {
+            return;
+        };
+        if matches!(
+            self.context.source_spelling(keyword),
+            Some("_Alignof" | "alignof")
+        ) && !self.under_extension()
+        {
+            self.context.report_alignof_incomplete_array(keyword);
+        }
+    }
+
     /// The result of `sizeof` or `_Alignof` of the type name `name`.
     /// C99: §6.5.3.4, p. 80; PDF p. 92.
     fn sizeof_type_result(
@@ -708,7 +727,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | TypeKind::Array(element, ArrayBound::Incomplete)
                 if align
                     && self.context.configuration.compiler_identity().rules() == RuleSet::Clang =>
-                element.with_alignment(ty.alignment),
+            {
+                self.alignof_incomplete_array(e);
+                element.with_alignment(ty.alignment)
+            },
             | _ => ty,
         };
         let info = self.type_sizeof(e, ty, None, align);

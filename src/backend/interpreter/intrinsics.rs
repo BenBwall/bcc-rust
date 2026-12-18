@@ -3,10 +3,18 @@
 //! writes a vector result's bytes or returns a scalar one. A poison byte in
 //! an operand makes the whole result poison. `vrcpps` and `vrsqrtps` are
 //! approximations each processor computes its own way, so they stop the run
-//! as unsupported rather than give one processor's values; `xgetbv` reads
-//! the modeled processor's XCR0. The conversions round as MXCSR's default
-//! mode does, to nearest even, and no instruction records the exception
-//! flags: the interpreter models neither another mode nor the flags.
+//! as unsupported rather than give one processor's values.
+//!
+//! The modeled processor: x86-64 with the SSE to SSE4.2, AVX, AVX2, AES,
+//! PCLMULQDQ, F16C and FMA instructions this file computes, whose XCR0
+//! enables the x87, SSE and AVX state (`xgetbv` of XCR0; another register
+//! stops the run), and without RDRAND or RDSEED, which stop the run by name:
+//! a number no host can reproduce is no deterministic result. CPUID is
+//! inline assembly there, and `__builtin_cpu_supports` reads libgcc's
+//! `__cpu_model`, which the interpreter does not define; both stop by name. The
+//! conversions round as MXCSR's default mode does, to nearest even, and no
+//! instruction records the exception flags: the interpreter models neither
+//! another mode nor the flags.
 
 use super::{
     Machine,
@@ -65,6 +73,10 @@ impl Machine<'_, '_, '_> {
             },
             | _ => {},
         }
+        // The modeled processor has no random number generator.
+        if intrinsic.random().is_some() {
+            return Err(Fault::Unsupported(Unsupported::Intrinsic(intrinsic)));
+        }
         if intrinsic == Intrinsic::Xgetbv {
             return match self.value(operands[0]) {
                 | RuntimeValue::Int(bits) if low_i32(bits) == 0 =>
@@ -91,13 +103,30 @@ impl Machine<'_, '_, '_> {
                 | _ => RuntimeValue::Poison,
             }));
         }
+        // Rounded once, to nearest: the interpreter models neither another
+        // mode for it nor its flags.
+        if let Intrinsic::FmaF32 | Intrinsic::FmaF64 = intrinsic {
+            super::floating_environment::unmodelled("a fused multiply-add")?;
+            let [x, y, z] = [0, 1, 2].map(|index| self.value(operands[index]));
+            return Ok(Some(match (x, y, z) {
+                | (RuntimeValue::F32(x), RuntimeValue::F32(y), RuntimeValue::F32(z)) =>
+                    RuntimeValue::F32(x.mul_add(y, z)),
+                | (RuntimeValue::F64(x), RuntimeValue::F64(y), RuntimeValue::F64(z)) =>
+                    RuntimeValue::F64(x.mul_add(y, z)),
+                | _ => RuntimeValue::Poison,
+            }));
+        }
         // The vector instructions compute in the host's own mode, and
         // their flags are not modelled (`floating_environment.rs`).
         let lane = |operand: IntrinsicOperand| match operand {
             | IntrinsicOperand::Vector(lane, _) | IntrinsicOperand::Scalar(lane) => lane.is_float(),
         };
         if signature.operands.iter().copied().any(lane) || signature.result.is_some_and(lane) {
-            super::floating_environment::unmodelled("an SSE floating instruction")?;
+            super::floating_environment::unmodelled(match intrinsic {
+                | Intrinsic::Vcvtps2ph | Intrinsic::Vcvtps2ph256 => "vcvtps2ph",
+                | Intrinsic::Vcvtph2ps | Intrinsic::Vcvtph2ps256 => "vcvtph2ps",
+                | _ => "an SSE floating instruction",
+            })?;
         }
         let mut vectors = [[0; 32]; 2];
         let mut lengths = [0_i32; 2];
@@ -129,7 +158,15 @@ impl Machine<'_, '_, '_> {
             | Intrinsic::Vzeroupper | Intrinsic::Vzeroall => return Ok(None),
             | Intrinsic::SqrtF32
             | Intrinsic::SqrtF64
+            | Intrinsic::FmaF32
+            | Intrinsic::FmaF64
             | Intrinsic::Xgetbv
+            | Intrinsic::Rdrand16
+            | Intrinsic::Rdrand32
+            | Intrinsic::Rdrand64
+            | Intrinsic::Rdseed16
+            | Intrinsic::Rdseed32
+            | Intrinsic::Rdseed64
             | Intrinsic::ReadRegister
             | Intrinsic::WriteRegister
             | Intrinsic::PowiF32
@@ -173,6 +210,10 @@ impl Machine<'_, '_, '_> {
             | Intrinsic::CvttSd2si => Output::Scalar(convert_scalar::<8>(&a, 32, true)),
             | Intrinsic::CvtSd2si64 => Output::Scalar(convert_scalar::<8>(&a, 64, false)),
             | Intrinsic::CvttSd2si64 => Output::Scalar(convert_scalar::<8>(&a, 64, true)),
+            | Intrinsic::Vcvtps2ph => Output::Vector(narrow_halves(&a, 4, immediate)),
+            | Intrinsic::Vcvtps2ph256 => Output::Vector(narrow_halves(&a, 8, immediate)),
+            | Intrinsic::Vcvtph2ps => Output::Vector(widen_halves(&a, 4)),
+            | Intrinsic::Vcvtph2ps256 => Output::Vector(widen_halves(&a, 8)),
             | Intrinsic::CvtPs2dq256 => Output::Vector(convert::<4>(&a, 8, false)),
             | Intrinsic::CvttPs2dq256 => Output::Vector(convert::<4>(&a, 8, true)),
             | Intrinsic::CvtPd2dq256 => Output::Vector(convert::<8>(&a, 4, false)),
@@ -253,6 +294,110 @@ impl Machine<'_, '_, '_> {
         }
         Ok(())
     }
+}
+
+/// `vcvtps2ph`: `count` `float` lanes narrowed to half precision in the
+/// immediate's mode (bits 1:0: to nearest even, down, up, toward zero), or
+/// with bit 2 in MXCSR's, which the interpreter keeps at to nearest even;
+/// the rest of the 16 bytes zero. A NaN keeps its payload's top ten bits,
+/// quieted. As for the other SSE instructions, MXCSR's DAZ is clear and the
+/// flags are not recorded. Intel SDM Vol. 2C, "VCVTPS2PH".
+fn narrow_halves(a: &Bytes, count: usize, immediate: u8) -> Bytes {
+    let mode = if immediate & 4 == 0 { immediate & 3 } else { 0 };
+    let mut out = [0; 32];
+    for lane in 0..count {
+        let bits = u32::from_le_bytes(a[lane * 4..lane * 4 + 4].try_into().expect("four bytes"));
+        out[lane * 2..lane * 2 + 2].copy_from_slice(&float_to_half(bits, mode).to_le_bytes());
+    }
+    out
+}
+
+/// `float` bits rounded to half precision in `mode` (0 to nearest even, 1
+/// down, 2 up, 3 toward zero).
+fn float_to_half(bits: u32, mode: u8) -> u16 {
+    let negative = bits >> 31 != 0;
+    let sign = u16::from(negative) << 15;
+    let exponent = (bits >> 23) & 0xFF;
+    let mantissa = bits & 0x7F_FFFF;
+    if exponent == 0xFF {
+        let nan = if mantissa == 0 {
+            0
+        } else {
+            0x200 | (mantissa >> 13) as u16
+        };
+        return sign | 0x7C00 | nan;
+    }
+    if exponent == 0 && mantissa == 0 {
+        return sign;
+    }
+    // |f| = m * 2^e, with m an integer of up to 24 bits.
+    let m = u64::from(if exponent == 0 {
+        mantissa
+    } else {
+        mantissa | 0x80_0000
+    });
+    let e = i32::try_from(exponent.max(1)).expect("eight bits") - 150;
+    let leading = 63 - i32::try_from(m.leading_zeros()).expect("a count") + e;
+    let code = if leading > 15 {
+        0x7C00
+    } else {
+        // The half's unit in the last place at this magnitude.
+        let unit = leading.max(-14) - 10;
+        let shift = u32::try_from(unit - e).expect("a narrowing shifts right");
+        let (quotient, remainder, half) = if shift < 64 {
+            (m >> shift, m & ((1 << shift) - 1), 1_u64 << (shift - 1))
+        } else {
+            (0, m, u64::MAX)
+        };
+        let away = match mode {
+            | 0 => remainder > half || (remainder == half && quotient & 1 != 0),
+            | 1 => negative && remainder != 0,
+            | 2 => !negative && remainder != 0,
+            | _ => false,
+        };
+        let quotient = quotient + u64::from(away);
+        // A subnormal half encodes the multiple of 2^-24 itself; a normal
+        // one's exponent field counts from the unit, so a carry renormalizes.
+        let code = if unit == -24 {
+            quotient
+        } else {
+            u64::try_from(unit + 24).expect("a normal unit") * 0x400 + quotient
+        };
+        u16::try_from(code.min(0x7C00)).expect("at most 0x7c00")
+    };
+    if code >= 0x7C00 {
+        // Overflow: infinity, or the largest finite half where the mode
+        // rounds toward zero.
+        let finite = mode == 3 || (mode == 1 && !negative) || (mode == 2 && negative);
+        return sign | if finite { 0x7BFF } else { 0x7C00 };
+    }
+    sign | code
+}
+
+/// `vcvtph2ps`: the low `count` half-precision lanes widened exactly to
+/// `float`, a signaling NaN quieted. Intel SDM Vol. 2A, "VCVTPH2PS".
+fn widen_halves(a: &Bytes, count: usize) -> Bytes {
+    let mut out = [0; 32];
+    for lane in 0..count {
+        let half = u16::from_le_bytes([a[lane * 2], a[lane * 2 + 1]]);
+        let sign = u32::from(half >> 15) << 31;
+        let exponent = u32::from((half >> 10) & 0x1F);
+        let mantissa = u32::from(half & 0x3FF);
+        let bits = match (exponent, mantissa) {
+            | (0x1F, 0) => sign | 0x7F80_0000,
+            | (0x1F, _) => sign | 0x7FC0_0000 | mantissa << 13,
+            | (0, 0) => sign,
+            | (0, _) => {
+                // A subnormal half is a normal `float`: shift its leading
+                // one out.
+                let shift = mantissa.leading_zeros() - 21;
+                sign | (113 - shift) << 23 | ((mantissa << shift) & 0x3FF) << 13
+            },
+            | _ => sign | (exponent + 112) << 23 | mantissa << 13,
+        };
+        out[lane * 4..lane * 4 + 4].copy_from_slice(&bits.to_le_bytes());
+    }
+    out
 }
 
 /// The low 32 bits of an `i32` operand's value.

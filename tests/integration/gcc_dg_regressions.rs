@@ -2061,6 +2061,100 @@ mod tests {
                 text(&output.stderr)
             );
         }
+        // Clang's `-pedantic` note on the type name before C2y, under
+        // `-Wc2y-extensions`, for the ISO spellings alone and outside
+        // `__extension__`.
+        let source = "int a = _Alignof(int[]);\nint b = __alignof__(int[]);\nint c = \
+                      __extension__ _Alignof(int[]);\n";
+        let note = "'alignof' on an incomplete array type is a C2y extension [-Wc2y-extensions]";
+        for (flags, reported) in [
+            (&["-std=c17", "-pedantic"][..], true),
+            (&["-std=c23", "-Wc2y-extensions"], true),
+            (&["-std=c17"], false),
+            (&["-std=c17", "-pedantic", "-Wno-c2y-extensions"], false),
+            (&["-std=c2y", "-pedantic"], false),
+        ] {
+            let output = bcc(&[
+                &[
+                    "--compiler-identity=clang",
+                    "--target=x86_64-unknown-linux-gnu",
+                    "-nostdlibinc",
+                    "-fsyntax-only",
+                    "--input",
+                    source,
+                ][..],
+                flags,
+            ]
+            .concat());
+            let stderr = text(&output.stderr);
+            assert!(output.status.success(), "{flags:?}: {stderr}");
+            assert_eq!(
+                stderr.matches(note).count(),
+                usize::from(reported),
+                "{flags:?}: {stderr}"
+            );
+            if reported {
+                assert!(
+                    stderr.contains("<input>:1:9") || stderr.contains(":1:9"),
+                    "{stderr}"
+                );
+            }
+        }
+        let errors = bcc(&[
+            "--compiler-identity=clang",
+            "--target=x86_64-unknown-linux-gnu",
+            "-nostdlibinc",
+            "-fsyntax-only",
+            "-std=c17",
+            "-pedantic-errors",
+            "--input",
+            source,
+        ]);
+        assert!(!errors.status.success());
+        // Clang's pragmas naming `-Wc2y-extensions` map it, as those naming
+        // `-Wpedantic` and `-Weverything` do.
+        for (pragma, flags, wanted) in [
+            (
+                "error \"-Wc2y-extensions\"",
+                &["-std=c17"][..],
+                Some("error:"),
+            ),
+            (
+                "warning \"-Wc2y-extensions\"",
+                &["-std=c17"],
+                Some("warning:"),
+            ),
+            (
+                "ignored \"-Wc2y-extensions\"",
+                &["-std=c17", "-pedantic-errors"],
+                None,
+            ),
+            ("error \"-Wpedantic\"", &["-std=c17"], Some("error:")),
+            ("ignored \"-Weverything\"", &["-std=c17", "-pedantic"], None),
+        ] {
+            let source = format!("#pragma clang diagnostic {pragma}\nint a = _Alignof(int[]);\n");
+            let output = bcc(&[
+                &[
+                    "--compiler-identity=clang",
+                    "--target=x86_64-unknown-linux-gnu",
+                    "-nostdlibinc",
+                    "-fsyntax-only",
+                    "--input",
+                    &source,
+                ][..],
+                flags,
+            ]
+            .concat());
+            let stderr = text(&output.stderr);
+            let reported = stderr
+                .lines()
+                .find(|line| line.contains("'alignof' on an incomplete array type"));
+            assert_eq!(
+                reported.map(|line| &line[..=line.find(':').unwrap()]),
+                wanted,
+                "{pragma} {flags:?}: {stderr}"
+            );
+        }
     }
 
     /// A wide character constant of several `wchar_t` units, several

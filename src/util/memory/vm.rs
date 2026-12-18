@@ -81,6 +81,8 @@ impl GrowingRegion {
         #[cfg(any(test, feature = "benchmarking-internals"))]
         accounting::update(|usage| usage.committed += target - self.committed);
         self.committed = target;
+        #[cfg(feature = "memory-trace")]
+        super::trace::committed(self.region.base.as_ptr() as usize, target);
         #[cfg(miri)]
         {
             self.view = committed_view(self.region.as_ptr(), self.committed);
@@ -216,6 +218,8 @@ impl Region {
         #[cfg(test)]
         faults::reserve()?;
         let base = os_reserve(reserved)?;
+        #[cfg(feature = "memory-trace")]
+        super::trace::reserved(base.as_ptr() as usize);
         #[cfg(any(test, feature = "benchmarking-internals"))]
         accounting::update(|usage| {
             usage.regions += 1;
@@ -872,6 +876,8 @@ unsafe fn os_release(base: NonNull<u8>, bytes: usize) {
 
 impl Drop for Region {
     fn drop(&mut self) {
+        #[cfg(feature = "memory-trace")]
+        super::trace::released(self.base.as_ptr() as usize);
         #[cfg(any(test, feature = "benchmarking-internals"))]
         accounting::update(|usage| {
             usage.regions -= 1;

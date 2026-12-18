@@ -624,10 +624,13 @@ the syntax tree; the preprocessing arena keeps lexed files and macros until
 preprocessing ends; an expansion arena is reset between top-level macro
 expansions; and the parse arena keeps the parser's scratch pools and scopes until
 parsing ends. The token array, source provenance, string cache, parsed roots,
-and file-scope typedef set each grow in place in a region of their own, and
-so does any arena block of 16 MiB or more, such as a table with an entry
-for each expression of a large translation unit; within an arena, a table
-that grew by copying would keep each copy it outgrew. Every region reserves its address space when first used and commits memory
+and file-scope typedef set each grow in a dedicated region of their own and
+never move. An arena allocation of 1 MiB or more, such as a table with an
+entry for each expression of a large translation unit, natively gets a
+region of its own too (a large block), where it grows without leaving the
+copies it outgrew behind as it would in the arena; it moves only when it
+outgrows that region's reservation, and a block that reaches 1 MiB by
+growing in place as the arena's latest block stays in the arena. Every region reserves its address space when first used and commits memory
 only as far as it is written. Compiler code allocates from nothing else:
 the `disallowed-types`, `disallowed-macros`, and `disallowed-methods` lists
 in [`.clippy.toml`](.clippy.toml) reject global-allocator types and calls,
@@ -683,6 +686,11 @@ pipeline time from `Parser only` time; preprocessing changes can otherwise look
 like parser improvements. Track peak commit and peak working set from the
 `memory` harness, the arena high-water marks, source-vector growth, and driver
 steps per token when changing storage, provenance, or parser scheduling.
+For what each arena and region holds at each phase, build with
+`--features memory-trace` and set `BCC_MEMORY_TRACE=1` on Linux (`=types` adds the
+bytes by type and the call sites of large blocks); the
+[compile-memory audit](docs/research/compile-memory-audit-2026-12-17.md)
+describes the trace and its findings.
 
 Keep syntax trees, diagnostics, recovery, and ordered source provenance
 equivalent. Exercise macro/include locations, malformed-input continuation,
