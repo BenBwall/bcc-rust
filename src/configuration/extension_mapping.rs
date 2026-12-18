@@ -747,7 +747,7 @@ impl ExtensionMappings {
 /// GROUP, which `scripts/generate_extension_pragma_matrix.py` (its
 /// `--membership` table) records. `-Weverything` holds every diagnostic.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct ClangGroups(u8);
+pub(crate) struct ClangGroups(u16);
 
 impl ClangGroups {
     pub(crate) const C11: Self = Self(1 << 0);
@@ -758,9 +758,14 @@ impl ClangGroups {
     /// `-Wc2y-extensions`.
     pub(crate) const C2Y: Self = Self(1 << 7);
     pub(crate) const C2Y_INDEX: usize = 7;
+    /// `-Wpre-c2y-compat`, which holds no extension: C2y syntax in C2y
+    /// (`Context::report_pre_c2y_compat`).
+    pub(crate) const PRE_C2Y_COMPAT: Self = Self(1 << 8);
+    pub(crate) const PRE_C2Y_COMPAT_INDEX: usize = 8;
     /// How many groups there are, the bits above.
-    pub(crate) const COUNT: usize = 8;
+    pub(crate) const COUNT: usize = 9;
     pub(crate) const EVERYTHING: Self = Self(1 << 6);
+    pub(crate) const EVERYTHING_INDEX: usize = 6;
     pub(crate) const GNU: Self = Self(1 << 3);
     pub(crate) const GNU_ZERO_VARIADIC: Self = Self(1 << 4);
     pub(crate) const PEDANTIC: Self = Self(1 << 2);
@@ -768,6 +773,12 @@ impl ClangGroups {
 
     const fn with(self, other: Self) -> Self {
         Self(self.0 | other.0)
+    }
+
+    /// The groups that hold a `-Wpre-c2y-compat` diagnostic: that one and
+    /// `-Weverything`.
+    pub(crate) const fn pre_c2y_compat() -> Self {
+        Self::PRE_C2Y_COMPAT.with(Self::EVERYTHING)
     }
 
     /// Whether the group of bit `index` is among these.
@@ -787,6 +798,7 @@ impl ClangGroups {
             | "variadic-macro-arguments-omitted" => 5,
             | "everything" => 6,
             | "c2y-extensions" => 7,
+            | "pre-c2y-compat" => 8,
             | _ => return None,
         })
     }

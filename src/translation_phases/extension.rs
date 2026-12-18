@@ -106,11 +106,26 @@ impl<'tu> Context<'tu> {
         let reach = ExtensionReach {
             clang: ExtensionClass::PreC2yCompat,
             group: ExtensionGroup::PreC2yCompat,
+            clang_groups: Some(ClangGroups::pre_c2y_compat()),
             ..self.reach(origin, feature, ExtensionOption::None)
         };
-        if let Some(severity) = self
-            .configuration
-            .clang_extension_severity(ExtensionClass::PreC2yCompat)
+        // `-w` silences it whatever maps it, since it is a warning; then the
+        // latest pragma naming a group that holds it maps it, as it maps an
+        // extension diagnostic, and a system header withholds what is not
+        // an error by default.
+        if self.configuration.suppress_warnings() {
+            return true;
+        }
+        let severity = match self.clang_group_pragma_at(ClangGroups::pre_c2y_compat(), source) {
+            | GroupPragma::Mapped(PragmaClass::Ignored, _) => None,
+            | GroupPragma::Mapped(PragmaClass::Warning, _) => Some(ErrorSeverity::Warning),
+            | GroupPragma::Mapped(PragmaClass::Error, _) => Some(ErrorSeverity::Error),
+            | GroupPragma::Elsewhere | GroupPragma::Unnamed => self
+                .configuration
+                .clang_extension_severity(ExtensionClass::PreC2yCompat),
+        };
+        if let Some(severity) = severity
+            && !self.withholds(severity, true, source)
         {
             self.emit_extension(spelling, origin, severity, source, reach);
         }

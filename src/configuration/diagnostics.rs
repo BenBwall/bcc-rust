@@ -808,6 +808,9 @@ impl CompilerConfiguration {
         if let Some((option, whole)) = super::ExtensionOptionName::parse(name) {
             let modeled = option.coverage(whole, clang) != super::Coverage::Nothing;
             match option {
+                // A compatibility warning, which holds no extension
+                // (`Context::report_pre_c2y_compat` reads its pragmas).
+                | super::ExtensionOptionName::PreC2yCompat => return PragmaExtensionReach::Nothing,
                 | super::ExtensionOptionName::Group(group) if modeled =>
                     return PragmaExtensionReach::Group(group),
                 // Clang's groups of GCC's names, such as its `-Wvla`, hold
