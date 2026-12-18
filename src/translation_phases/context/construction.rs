@@ -75,6 +75,8 @@ impl<'tu> Context<'tu> {
             parsing_started: false,
             stopped_at_error_limit: false,
             input_cut_at_error_limit: false,
+            error_limit_queue_cut: None,
+            diagnostics_dropped_at_error_limit: false,
             error_places: super::diagnostics::ErrorPlaces::new_in(tu),
             weak_pragmas: ArenaVec::new_in(tu),
             diagnostic_pragmas: super::diagnostic_pragmas::DiagnosticPragmas::new_in(tu),

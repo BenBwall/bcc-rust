@@ -270,6 +270,12 @@ pub(crate) struct Context<'tu> {
     /// parser still reads the tokens it produced, whose diagnostics the
     /// reporter places among the preprocessor's.
     pub(crate) input_cut_at_error_limit: bool,
+    /// The queue length at which the preprocessor's errors reached the
+    /// error limit after it had handed tokens on; what it queues later is
+    /// dropped before parsing ([`Self::drop_diagnostics_past_error_limit`]).
+    error_limit_queue_cut: Option<usize>,
+    /// The preprocessor's diagnostics after the error limit were dropped.
+    pub(crate) diagnostics_dropped_at_error_limit: bool,
     /// The distinct places of the queued errors, which bound from below the
     /// errors the reporter writes ([`Self::stop_at_error_limit`]).
     error_places: diagnostics::ErrorPlaces<'tu>,

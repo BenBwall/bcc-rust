@@ -260,6 +260,94 @@ mod tests {
         cases
     }
 
+    /// Inputs whose stopping error falls in each phase in turn, after
+    /// errors of the other phases, often inside a construct still open
+    /// where the preprocessor's errors reach the limit: a function or an
+    /// initializer with an undeclared name read before `#error` lines, then
+    /// closed after them. The early stops must leave what is shown alone.
+    fn generated_across_phases(directory: &Path) -> Vec<Case> {
+        // Errors of each phase, at file scope and inside a function.
+        const FILE_SCOPE: [&[&str]; 3] = [
+            &[
+                "#error e{n}",
+                "#define R{n} 1\n#define R{n} 2\n#if 1 +\n#endif",
+            ],
+            &["int p{n} = ;", "int q{n}[] = { 1, };\nint r{n} = (;"],
+            &["int s{n} = missing{n};", "char *t{n} = 7;"],
+        ];
+        const IN_FUNCTION: [&[&str]; 3] = [
+            &["#error e{n}", "#warning w{n}"],
+            &["  v = ;", "  if (v { }"],
+            &["  (void)missing{n};", "  missing{n}();"],
+        ];
+        let mut state = 0x2545_F491_4F6C_DD1D_u64;
+        let mut next = |bound: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            usize::try_from(state % u64::try_from(bound).unwrap()).unwrap()
+        };
+        let mut cases = Vec::new();
+        for index in 0..360 {
+            let stopping = index % 3;
+            let mut lines = Vec::new();
+            let mut item = 0;
+            let mut fragment = |table: &[&str], choice: usize, lines: &mut Vec<String>| {
+                lines.push(table[choice % table.len()].replace("{n}", &format!("{index}_{item}")));
+                item += 1;
+            };
+            // Earlier errors of the other phases.
+            for _ in 0..next(6) {
+                let phase = (stopping + 1 + next(2)) % 3;
+                fragment(FILE_SCOPE[phase], next(2), &mut lines);
+            }
+            // The stopping phase's errors, past the limit, in an open
+            // construct half the time, with an earlier error of another
+            // phase inside it.
+            let open = next(3);
+            let count = 22 + next(20);
+            match open {
+                | 0 => {
+                    lines.push(format!("void f{index}(void) {{\n  int v;"));
+                    let other = (stopping + 1 + next(2)) % 3;
+                    fragment(IN_FUNCTION[other], next(2), &mut lines);
+                    for _ in 0..count {
+                        fragment(IN_FUNCTION[stopping], next(2), &mut lines);
+                    }
+                    lines.push("}".to_owned());
+                },
+                | 1 if stopping == 0 => {
+                    lines.push(format!("int a{index}[] = {{ missing{index},"));
+                    for _ in 0..count {
+                        fragment(FILE_SCOPE[0], next(2), &mut lines);
+                    }
+                    lines.push("1 };".to_owned());
+                },
+                | _ =>
+                    for _ in 0..count {
+                        fragment(FILE_SCOPE[stopping], next(2), &mut lines);
+                    },
+            }
+            // Later errors of every phase.
+            for _ in 0..next(4) {
+                let phase = next(3);
+                fragment(FILE_SCOPE[phase], next(2), &mut lines);
+            }
+            let file = format!("phases-{index:03}.c");
+            fs::write(directory.join(&file), lines.join("\n") + "\n").unwrap();
+            cases.push(Case {
+                file,
+                dir: directory.to_owned(),
+                options: vec![
+                    "--target=x86_64-unknown-linux-gnu".to_owned(),
+                    "--diagnostic-format=clang".to_owned(),
+                    "-Wall".to_owned(),
+                ],
+            });
+        }
+        cases
+    }
+
     #[test]
     fn the_limit_only_cuts_the_unlimited_output() {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/diagnostics");
@@ -281,6 +369,9 @@ mod tests {
             std::env::temp_dir().join(format!("bcc-error-limit-corpus-{}", std::process::id()));
         fs::create_dir_all(&directory).unwrap();
         cases.extend(generated(&directory));
+        let generated = cases.len();
+        cases.extend(generated_across_phases(&directory));
+        let across_phases = cases.len() - generated;
         let next = AtomicUsize::new(0);
         let failures = Mutex::new(Vec::new());
         let cut = AtomicUsize::new(0);
@@ -303,6 +394,11 @@ mod tests {
             ));
         }
         drop(fs::remove_file(directory.join("limit-header.h")));
+        for index in 0..across_phases {
+            drop(fs::remove_file(
+                directory.join(format!("phases-{index:03}.c")),
+            ));
+        }
         drop(fs::remove_dir(&directory));
         let failures = failures.into_inner().unwrap();
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));

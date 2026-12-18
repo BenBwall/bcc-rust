@@ -72,6 +72,7 @@ impl<'c, 'tu, 'p> Parser<'c, 'tu, 'p> {
     ) -> PreprocessedTranslationUnit {
         preprocessor.prepare_for_parsing();
         let upstream = Upstream::preprocess_all(preprocessor, context, source_segment_limit);
+        context.drop_diagnostics_past_error_limit();
         context.release_preprocessor_vectors();
         PreprocessedTranslationUnit { upstream }
     }

@@ -41,6 +41,11 @@ impl<'tu> Context<'tu> {
     #[cold]
     #[inline(never)]
     pub(crate) fn preprocessor_error(&mut self, error: PreprocessorError<'tu>) {
+        // Past the error limit nothing more of it is shown
+        // ([`Self::drop_diagnostics_past_error_limit`]).
+        if self.error_limit_queue_cut.is_some() {
+            return;
+        }
         // GCC and Clang emit a `#warning` message even in a system header.
         if !matches!(
             error.error_type,
@@ -403,14 +408,23 @@ impl<'tu> Context<'tu> {
     /// reported there (C99 §5.1.1.3p1 asks for one diagnostic). The lexer's
     /// diagnostics, made when a file is opened, and extension diagnostics,
     /// which `__extension__` may still suppress, are left out. The
-    /// preprocessor's stop ends the parser's input there
-    /// ([`Self::input_cut_at_error_limit`]); the parser reads what came
-    /// before, and its reports of the input's end then sort last.
+    /// preprocessor ends the parser's input only when it has handed on no
+    /// token yet ([`Self::input_cut_at_error_limit`]), so the parser loses
+    /// nothing, and its report of an empty unit sorts last. Otherwise it
+    /// reads on, so that the parser and analysis see the whole unit and
+    /// report what they would before the stop, and only its own later
+    /// diagnostics are dropped ([`Self::drop_diagnostics_past_error_limit`]):
+    /// cutting the tokens would leave the construct being read open, and
+    /// recovery from that would change what analysis reports before it.
     pub(crate) fn stop_at_error_limit(&mut self, phase: StoppingPhase) -> bool {
         let Some(stop) = self.configuration.error_stop() else {
             self.error_places.next_check = usize::MAX;
             return false;
         };
+        if phase == StoppingPhase::Preprocessing && self.error_limit_queue_cut.is_some() {
+            self.error_places.next_check = usize::MAX;
+            return false;
+        }
         let errors = stop.queued_errors();
         self.error_places.next_check = errors.max(self.pending_errors.len() + 1);
         if self.pending_errors.len() < errors || self.error_count() < errors {
@@ -420,10 +434,38 @@ impl<'tu> Context<'tu> {
             return false;
         }
         match phase {
-            | StoppingPhase::Preprocessing => self.input_cut_at_error_limit = true,
+            // Before any token, ending the input loses nothing the parser
+            // would have read before the stop.
+            | StoppingPhase::Preprocessing if self.parser_token_vectors.is_empty() =>
+                self.input_cut_at_error_limit = true,
+            // Otherwise the parser still reads all of it, so that what it and
+            // analysis report before the stop is what they would report;
+            // only what the preprocessor queues from here on is dropped
+            // before parsing ([`Self::drop_diagnostics_past_error_limit`]).
+            | StoppingPhase::Preprocessing => {
+                self.error_limit_queue_cut = Some(self.pending_errors.len());
+                self.error_places.next_check = usize::MAX;
+                return false;
+            },
             | StoppingPhase::Parsing => self.stopped_at_error_limit = true,
         }
         true
+    }
+
+    /// Drops what the preprocessor queued after its errors reached the error
+    /// limit while it went on reading ([`Self::stop_at_error_limit`]). Its
+    /// diagnostics come in the order it read the unit, merged at the places
+    /// it had reached, so every dropped one comes after the errors at
+    /// distinct places that reached twice the stopping error, and so after
+    /// the stopping error: none of them is written. The lexer's diagnostics
+    /// of a file opened later lie after them too.
+    pub(crate) fn drop_diagnostics_past_error_limit(&mut self) {
+        if let Some(cut) = self.error_limit_queue_cut.take() {
+            self.diagnostics_dropped_at_error_limit = true;
+            for dropped in self.split_off_pending_errors(cut) {
+                drop(dropped);
+            }
+        }
     }
 
     /// Whether [`Self::stop_at_error_limit`] could answer differently from
