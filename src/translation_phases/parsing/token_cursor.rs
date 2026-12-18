@@ -284,18 +284,24 @@ impl<'tu, 'p> TokenCursor<'tu, 'p> {
 
 /// What the scans for the end of a parenthesized type name have learned:
 /// where each long *plain* group closes, a `(` whose `)` follows with only
-/// properly nested parentheses and brackets between them, and no `{`, `}`
-/// or `;`. A scan that reaches such a group skips it whole, so the type
-/// names nested in each other's operands, as in `sizeof (int
+/// properly nested parentheses and brackets between them, no `;`, and
+/// braces that all close again inside it, none while a group opened after
+/// its `{` is still open. Nothing in such a group can end the scan or change
+/// what is open around it, whatever braces and groups are open outside it.
+/// A scan that reaches such a group skips it whole, so the type names
+/// nested in each other's operands, as in `sizeof (int
 /// __attribute__((aligned(sizeof (int ...)))))`, are read once rather than
-/// once per enclosing level.
+/// once per enclosing level, also with a compound literal at the bottom.
 struct TypeNameGroups<'p> {
     /// The index of the `)` of each recorded group, by the index of the
     /// token after its `(`: where a scan from there ends.
     closes: ArenaMap<'p, usize, usize>,
-    /// The groups a scan has open: the index of each `(` or `[`, and
-    /// whether it is a `(`.
-    open:   ArenaVec<'p, (usize, bool)>,
+    /// The groups a scan has open: the index of each `(` or `[`, whether
+    /// it is a `(`, and how many braces were open when it opened.
+    open:   ArenaVec<'p, (usize, bool, usize)>,
+    /// The braces a scan has open: how many groups were open when each
+    /// opened.
+    braces: ArenaVec<'p, usize>,
 }
 
 impl TypeNameGroups<'_> {
@@ -319,6 +325,7 @@ impl<'p> TokenCursor<'_, 'p> {
         let groups = self.type_name_groups.get_or_insert_with(|| TypeNameGroups {
             closes: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, arena),
             open:   ArenaVec::new_in(arena),
+            braces: ArenaVec::new_in(arena),
         });
         let tokens = &self.upstream.tokens[..self.end];
         let start = self.position;
@@ -328,10 +335,10 @@ impl<'p> TokenCursor<'_, 'p> {
             return Some(close);
         }
         groups.open.clear();
+        groups.braces.clear();
         // The open groups below this depth have read a token that makes
         // them other than plain.
         let mut plain_from = 0;
-        let mut braces = 0usize;
         let mut index = start;
         while let Some(token) = tokens.get(index) {
             let TokenType::Operator(operator) = token.kind else {
@@ -348,14 +355,15 @@ impl<'p> TokenCursor<'_, 'p> {
                         index = close + 1;
                         continue;
                     }
-                    groups.open.push((index, true));
+                    groups.open.push((index, true, groups.braces.len()));
                 },
-                | OperatorTokenType::OpeningSquareBracket => groups.open.push((index, false)),
+                | OperatorTokenType::OpeningSquareBracket =>
+                    groups.open.push((index, false, groups.braces.len())),
                 | OperatorTokenType::ClosingParenthesis
                 | OperatorTokenType::ClosingSquareBracket => {
                     let closes_parenthesis = operator == OperatorTokenType::ClosingParenthesis;
-                    let Some((opening, parenthesis)) = groups.open.pop() else {
-                        if braces == 0 && closes_parenthesis {
+                    let Some((opening, parenthesis, braces)) = groups.open.pop() else {
+                        if groups.braces.is_empty() && closes_parenthesis {
                             return Some(index);
                         }
                         index += 1;
@@ -363,8 +371,10 @@ impl<'p> TokenCursor<'_, 'p> {
                     };
                     let depth = groups.open.len();
                     if parenthesis == closes_parenthesis {
+                        // Every brace opened inside it is closed again.
                         if parenthesis
                             && depth >= plain_from
+                            && braces == groups.braces.len()
                             && index - opening > TypeNameGroups::LONG
                         {
                             _ = groups.closes.insert(opening + 1, index);
@@ -375,16 +385,18 @@ impl<'p> TokenCursor<'_, 'p> {
                         plain_from = depth;
                     }
                 },
-                | OperatorTokenType::OpeningCurlyBrace => {
-                    plain_from = groups.open.len();
-                    braces += 1;
-                },
+                // A brace pair inside a group, as a compound literal's in
+                // `sizeof ((int){8})`, leaves it plain; one that closes with
+                // a group opened inside it still open does not.
+                | OperatorTokenType::OpeningCurlyBrace => groups.braces.push(groups.open.len()),
                 | OperatorTokenType::Semicolon | OperatorTokenType::ClosingCurlyBrace
-                    if braces == 0 =>
+                    if groups.braces.is_empty() =>
                     return None,
                 | OperatorTokenType::ClosingCurlyBrace => {
-                    plain_from = groups.open.len();
-                    braces -= 1;
+                    let opened = groups.braces.pop().expect("a brace is open");
+                    if groups.open.len() > opened {
+                        plain_from = groups.open.len();
+                    }
                 },
                 | OperatorTokenType::Semicolon => plain_from = groups.open.len(),
                 | _ => {},
@@ -413,11 +425,24 @@ impl TokenCursor<'_, '_> {
         &self.upstream.tokens[..self.end]
     }
 
-    /// How many groups the type-name scans have recorded.
-    pub(super) fn recorded_type_name_groups(&self) -> usize {
-        self.type_name_groups
-            .as_ref()
-            .map_or(0, |groups| groups.closes.len())
+    /// How many groups the type-name scans have recorded, and how many of
+    /// them hold a brace.
+    pub(super) fn recorded_type_name_groups(&self) -> (usize, usize) {
+        self.type_name_groups.as_ref().map_or((0, 0), |groups| {
+            let braced = groups
+                .closes
+                .iter()
+                .filter(|&(&start, &close)| {
+                    self.upstream.tokens[start..close].iter().any(|token| {
+                        matches!(
+                            token.kind,
+                            TokenType::Operator(OperatorTokenType::OpeningCurlyBrace)
+                        )
+                    })
+                })
+                .count();
+            (groups.closes.len(), braced)
+        })
     }
 }
 

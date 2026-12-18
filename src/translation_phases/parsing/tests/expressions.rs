@@ -1428,21 +1428,27 @@ fn type_name_scans_skip_recorded_groups_exactly() {
         state ^= state << 17;
         state % bound
     };
-    let mut recorded = 0;
+    let (mut recorded, mut braced) = (0, 0);
     for _ in 0..300 {
-        // Nested groups long enough to be recorded, with a stray closer,
-        // brace or semicolon now and then.
+        // Nested groups long enough to be recorded, braces among them as
+        // a compound literal's, and a stray closer, brace or semicolon now
+        // and then.
         let mut source = String::from("int f(void) { return sizeof ( ");
         let mut open = Vec::new();
         for _ in 0..400 {
             match next(100) {
                 | 0..=14 => {
-                    let opener = if next(4) == 0 { '[' } else { '(' };
+                    let opener = match next(6) {
+                        | 0 => '[',
+                        | 1 => '{',
+                        | _ => '(',
+                    };
                     source.push(opener);
                     open.push(opener);
                 },
                 | 15..=27 => match open.pop() {
                     | Some('[') => source.push(']'),
+                    | Some('{') => source.push('}'),
                     | Some(_) => source.push(')'),
                     | None => {},
                 },
@@ -1468,9 +1474,12 @@ fn type_name_scans_skip_recorded_groups_exactly() {
                         "from token {start} of {source}"
                     );
                 }
-                recorded += parsed.parser.cursor.recorded_type_name_groups();
+                let (groups, with_braces) = parsed.parser.cursor.recorded_type_name_groups();
+                recorded += groups;
+                braced += with_braces;
             });
         }
     }
     assert!(recorded > 1000, "only {recorded} groups were recorded");
+    assert!(braced > 100, "only {braced} recorded groups hold a brace");
 }
