@@ -154,6 +154,15 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(rwb.parse_config_header(text),
                          {"HAVE_A": "1", "HAVE_B": None, "EMPTY": "", "STR": "\"x y\""})
 
+    def test_confdefs_of_a_configure_log(self):
+        text = ("configure:1: checking\n#define NOT_THIS 1\n## ----------- ##\n"
+                "## confdefs.h. ##\n## ----------- ##\n\n/* confdefs.h */\n"
+                "#define PACKAGE_NAME \"p\"\n#define HAVE_AVX512FINTRIN_H 1\n\n"
+                "configure: exit 0\n")
+        self.assertEqual(rwb.parse_confdefs(text),
+                         {"PACKAGE_NAME": '"p"', "HAVE_AVX512FINTRIN_H": "1"})
+        self.assertEqual(rwb.parse_confdefs("no section\n#define X 1\n"), {})
+
     def test_make_settings_of_a_hand_written_configure(self):
         text = ("# generated\nCFLAGS_AUTO = -O2 -pipe\nARCH = x86_64\nCFLAGS_AUTO += -fPIC\n"
                 "prefix ?= /usr/local\nCC:=cc\n\tnot = a setting\n")

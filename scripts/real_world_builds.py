@@ -534,6 +534,7 @@ def collect_artifacts(project, work, variables, logs, result):
             configure.update({f"{path.name}:{k}": v for k, v in parse_config_header(text).items()})
         elif path.name == "config.log":
             configure.update({f"cache:{k}": v for k, v in parse_config_cache(text).items()})
+            configure.update({f"confdefs:{k}": v for k, v in parse_confdefs(text).items()})
         elif path.name == "CMakeCache.txt":
             configure.update({f"cmake:{k}": v for k, v in parse_cmake_cache(text).items()})
         elif path.name.endswith(".mak"):
@@ -592,6 +593,14 @@ def parse_make_settings(text):
     return answers
 
 
+def parse_confdefs(text):
+    """The macros Autoconf defined, from config.log's final `confdefs.h`
+    section: a project without a configuration header (libsodium) passes
+    its answers as `-D` options, which no cache variable records."""
+    _, marker, defines = text.rpartition("## confdefs.h. ##")
+    return parse_config_header(defines) if marker else {}
+
+
 CMAKE_VOLATILE = re.compile(r"PATH|DIR|COMMAND|FILE|LINKER|COMPILER|_AR$|_RANLIB|_VERSION|"
                             r"^CMAKE_(?!C_)|_FLAGS|_WORKS$")
 
@@ -631,6 +640,11 @@ def load_result(path, manifest=None):
     project = manifest.get(result["project"], {})
     # Answers that change from run to run whatever the compiler (a time
     # stamp a configure step writes) are not compared.
+    # Older results lack the defines of the configure log they kept.
+    log = logs / "config.log"
+    if log.is_file() and "configure" in result:
+        for key, value in parse_confdefs(log.read_text(errors="replace")).items():
+            result["configure"].setdefault(f"confdefs:{key}", value)
     for key in project.get("volatile_answers", ()):
         result.get("configure", {}).pop(key, None)
     steps = {step["name"]: step for step in project.get("steps", [])}
