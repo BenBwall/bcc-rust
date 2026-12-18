@@ -467,6 +467,75 @@ mod tests {
         assert!(directory.0.join("src.obj").exists());
     }
 
+    /// libtool's `_LT_COMPILER_OPTION` check of the static flag links with
+    /// the project's `LDFLAGS` and `-static` and takes any warning for a
+    /// failure: libsodium's `LDFLAGS` hold `-pie`, which Clang's link reads
+    /// neither beside `-static` nor beside `-shared` or `-r`
+    /// (`argument unused during compilation: '-pie'`), so Clang answers
+    /// "no" (`lt_cv_prog_compiler_static_works`). The Clang identity warns
+    /// the same, in order, links what Clang links, and no longer refuses
+    /// `-shared -pie`; GCC's identity is unchanged. `-###` runs no link.
+    #[test]
+    fn clang_reads_no_pie_option_beside_static_shared_or_r() {
+        let directory = Directory::new();
+        directory.write("p.c", "int main(void) { return 0; }\n");
+        let unused = |option: &str| {
+            format!(
+                "clang: warning: argument unused during compilation: '{option}' \
+                 [-Wunused-command-line-argument]\n"
+            )
+        };
+        for (args, warned) in [
+            (&["-static", "-pie"][..], &["-pie"][..]),
+            (&["-pie", "-static"], &["-pie"]),
+            (&["-shared", "-pie"], &["-pie"]),
+            (&["-shared", "-no-pie"], &["-no-pie"]),
+            (&["-r", "-pie"], &["-pie"]),
+            (&["-pie", "-no-pie", "-static"], &["-pie", "-no-pie"]),
+            (&["-pie"], &[]),
+        ] {
+            let mut command = vec!["--target=x86_64-unknown-linux-gnu", "-###"];
+            command.extend_from_slice(args);
+            command.extend_from_slice(&["p.c", "-o", "p"]);
+            let output = directory.bcc("--clang-mode", &command);
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{args:?}: {}",
+                stderr(&output)
+            );
+            let text = stderr(&output);
+            let warnings: String = text
+                .lines()
+                .filter(|line| line.contains("warning:"))
+                .map(|line| format!("{line}\n"))
+                .collect();
+            let expected: String = warned.iter().map(|option| unused(option)).collect();
+            assert_eq!(warnings, expected, "{args:?}");
+            // The command bcc runs keeps `-pie` only where Clang's link
+            // reads it.
+            let keeps_pie = text.lines().any(|line| {
+                line.contains("\"--compiler-identity=clang\"")
+                    && line.split_whitespace().any(|word| word == "\"-pie\"")
+            });
+            assert_eq!(keeps_pie, warned.is_empty(), "{args:?}: {text}");
+        }
+        let gcc = directory.bcc(
+            "--gcc-mode",
+            &[
+                "--target=x86_64-unknown-linux-gnu",
+                "-###",
+                "-static",
+                "-pie",
+                "p.c",
+                "-o",
+                "p",
+            ],
+        );
+        assert_eq!(gcc.status.code(), Some(0), "{}", stderr(&gcc));
+        assert!(!stderr(&gcc).contains("warning:"), "{}", stderr(&gcc));
+    }
+
     /// Autoconf's `AC_CHECK_HEADERS([cet.h])` (libsodium) finds the header
     /// GCC and Clang ship for Control-flow Enforcement in assembly sources;
     /// it declares nothing in C. MSVC and TCC 0.9.27 ship none.
