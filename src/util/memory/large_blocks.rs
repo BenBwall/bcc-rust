@@ -31,11 +31,15 @@ use crate::util::vm::{
     REGION_BYTES,
 };
 
-/// The smallest block given its own region. Below it, outgrown copies are
-/// bounded by the threshold itself, and a compilation's regions stay few:
-/// only per-translation-unit tables reach it, as one entry per token or
-/// expression of a large input does.
-pub(super) const LARGE_BLOCK_BYTES: usize = 16 * 1024 * 1024;
+/// The smallest block given its own region. Below it, the copies a table
+/// outgrows are bounded by the threshold itself, about one threshold per
+/// table. Semantic analysis keeps a hundred-odd tables that grow with the
+/// input, so at 16 MiB their outgrown copies were most of its peak (220 MiB
+/// of the SQLite amalgamation's 500); at 1 MiB a compilation's regions
+/// still stay few (under 100 at once for that unit), and the rest of the
+/// huge page a region's block ends in costs far less than the copies did
+/// (`docs/research/compile-memory-audit-2026-12-17.md`).
+pub(super) const LARGE_BLOCK_BYTES: usize = 1024 * 1024;
 
 /// Whether large blocks get regions of their own. WebAssembly regions are
 /// real allocations of linear memory and the explorer's inputs are small,
@@ -317,6 +321,41 @@ mod tests {
         assert!(
             arena.high_water() <= capacity + 2 * LARGE + others * 16,
             "high water {} for a capacity of {capacity}",
+            arena.high_water()
+        );
+    }
+
+    /// Semantic analysis grows a hundred-odd tables side by side, each to
+    /// a few MiB on a large unit; with a 16 MiB threshold every copy each of
+    /// them outgrew stayed in the arena, most of the SQLite amalgamation's
+    /// peak. Interleaved, tables of 8 MiB may leave at most about 2 MiB each.
+    #[test]
+    #[cfg_attr(
+        any(miri, target_family = "wasm", feature = "parser-study-small-regions"),
+        ignore = "blocks have no regions of their own here"
+    )]
+    fn interleaved_tables_of_a_few_mebibytes_leave_few_copies() {
+        const TABLE_BYTES: usize = 8 << 20;
+        let arena = Bump::new();
+        let mut vectors: [ArenaVec<'_, u64>; 4] = std::array::from_fn(|_| ArenaVec::new_in(&arena));
+        let mut map = ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, &arena);
+        for value in 0..(TABLE_BYTES / size_of::<u64>()) as u64 {
+            for vector in &mut vectors {
+                vector.push(value);
+            }
+            if value < (TABLE_BYTES / 64) as u64 {
+                _ = map.insert(value, value);
+            }
+        }
+        let live = vectors
+            .iter()
+            .map(|vector| vector.capacity() * size_of::<u64>())
+            .sum::<usize>()
+            + map.allocation_size();
+        let tables = vectors.len() + 1;
+        assert!(
+            arena.high_water() <= live + tables * (2 << 20),
+            "high water {} for {live} bytes of tables",
             arena.high_water()
         );
     }

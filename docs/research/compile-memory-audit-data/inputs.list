@@ -1,0 +1,40 @@
+# Inputs of the memory audit: name|path|flags. A template: expand it with
+# `SRC=<unpacked archives> GEN=<generated inputs> TORTURE=<gcc.c-torture/compile> envsubst < inputs.list > $SCRATCH/inputs.list`.
+# GEN holds sqlite3.c, shell.c and sqlite3.h copied from the SQLite
+# amalgamation, sqlite3.i (`bcc-rust -E sqlite3.c`) and the output of inputs.py;
+# onelua.c includes every Lua source with MAKE_LUA defined; PCRE2 uses
+# config.h.generic and pcre2.h.generic, libpng scripts/pnglibconf.h.prebuilt,
+# and tcc a five-line config.h (TCC_VERSION, CONFIG_TCCDIR, GCC_MAJOR/MINOR).
+sqlite3|$GEN/sqlite3.c|
+sqlite3.i|$GEN/sqlite3.i|
+shell|$GEN/shell.c|-I$GEN
+quickjs|$SRC/quickjs-2024-01-13/quickjs.c|-D_GNU_SOURCE -DCONFIG_VERSION='"2024-01-13"' -DCONFIG_BIGNUM
+onelua|$SRC/lua-5.4.7/src/onelua.c|-DLUA_USE_LINUX
+tcc|$SRC/tcc-0.9.27/tcc.c|-DONE_SOURCE=1 -DTCC_TARGET_X86_64 -I$SRC/tcc-0.9.27
+pcre2_compile|$SRC/pcre2-10.44/src/pcre2_compile.c|-DHAVE_CONFIG_H -DPCRE2_CODE_UNIT_WIDTH=8 -I$SRC/pcre2-10.44/src
+pcre2_jit|$SRC/pcre2-10.44/src/pcre2_jit_compile.c|-DHAVE_CONFIG_H -DPCRE2_CODE_UNIT_WIDTH=8 -DSUPPORT_JIT -I$SRC/pcre2-10.44/src
+png|$SRC/libpng-1.6.44/png.c|-I$SRC/libpng-1.6.44
+funcs50k|$GEN/funcs50k.c|
+onefunc100k|$GEN/onefunc100k.c|
+array1m|$GEN/array1m.c|
+nest14|$GEN/nest14.c|
+nest16|$GEN/nest16.c|
+nest18|$GEN/nest18.c|
+limits-blockid|$TORTURE/limits-blockid.c|-w
+limits-caselabels|$TORTURE/limits-caselabels.c|-w
+limits-declparen|$TORTURE/limits-declparen.c|-w
+limits-enumconst|$TORTURE/limits-enumconst.c|-w
+limits-exprparen|$TORTURE/limits-exprparen.c|-w
+limits-externalid|$TORTURE/limits-externalid.c|-w
+limits-externdecl|$TORTURE/limits-externdecl.c|-w
+limits-fnargs|$TORTURE/limits-fnargs.c|-w
+limits-fndefn|$TORTURE/limits-fndefn.c|-w
+limits-idexternal|$TORTURE/limits-idexternal.c|-w
+limits-idinternal|$TORTURE/limits-idinternal.c|-w
+limits-pointer|$TORTURE/limits-pointer.c|-w
+limits-stringlit|$TORTURE/limits-stringlit.c|-w
+limits-structmem|$TORTURE/limits-structmem.c|-w
+limits-structnest|$TORTURE/limits-structnest.c|-w
+interp_heap|$GEN/interp_heap.c|
+interp_static|$GEN/interp_static.c|
+interp_struct|$GEN/interp_struct.c|

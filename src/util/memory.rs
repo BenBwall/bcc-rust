@@ -18,6 +18,10 @@ mod large_blocks;
 // Virtual memory
 pub(crate) mod vm;
 
+// Measurement
+#[cfg(feature = "memory-trace")]
+pub(crate) mod trace;
+
 // Immutable storage
 pub(crate) mod arena_list;
 
