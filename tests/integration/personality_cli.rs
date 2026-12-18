@@ -14465,6 +14465,17 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
         );
         succeeds(&gcc);
         assert!(!stdout(&gcc).contains("memset"), "{}", stdout(&gcc));
+        // Clang 23 knows no such option, which musl's configure probes
+        // under `-Werror=unknown-warning-option` and leaves out for Clang.
+        let clang = directory.bcc(
+            "--clang-mode",
+            &["-c", "-o", "b.o", "-fno-tree-loop-distribute-patterns", "b.c"],
+        );
+        assert_eq!(clang.status.code(), Some(1));
+        assert_eq!(
+            stderr(&clang),
+            "clang: error: unknown argument: '-fno-tree-loop-distribute-patterns'\n"
+        );
     }
 
     #[test]

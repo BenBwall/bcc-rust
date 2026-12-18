@@ -2433,8 +2433,9 @@ impl State<'_> {
         }
         // GCC's loop distribution into library calls, which LLVM's loop
         // idioms are; bcc stops them by not treating those functions as
-        // builtins.
-        if text == "-fno-tree-loop-distribute-patterns" {
+        // builtins. Clang knows no such option, and musl's configure tells
+        // the compilers apart by it.
+        if text == "-fno-tree-loop-distribute-patterns" && self.compiler == Compiler::Gcc {
             for name in ["memset", "memcpy", "memmove"] {
                 self.out.push(format!("-fno-builtin-{name}").into());
             }
