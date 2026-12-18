@@ -173,22 +173,58 @@ impl<'a> Object<'a> {
 
     /// The provenance array, made the first time it is needed.
     fn provenance_mut(&mut self, arena: &'a Bump) -> Result<&mut [Option<ObjectRef>], Fault> {
+        #[cfg(test)]
+        if self.provenance.len() != self.bytes.len()
+            && self.bytes.len() > failures::PROVENANCE_LIMIT.get()
+        {
+            return Err(Fault::Unsupported(Unsupported::ObjectSize));
+        }
         if self.provenance.len() != self.bytes.len() {
-            self.provenance = filled(arena, self.bytes.len(), None)?;
+            self.provenance = filled(arena, self.bytes.len(), None)?.leak();
         }
         Ok(self.provenance)
     }
+
+    /// Whether bytes `range` hold a fragment of a pointer with provenance,
+    /// which a copy of them must carry over.
+    fn carries_provenance(&self, range: std::ops::Range<usize>) -> bool {
+        !self.provenance.is_empty()
+            && range
+                .into_iter()
+                .any(|place| self.tags[place] >= Tag::FRAGMENT && self.provenance[place].is_some())
+    }
 }
 
-/// An arena slice of `len` copies of `value`, or a fault if the arena
-/// cannot hold it.
-fn filled<T: Copy>(arena: &Bump, len: usize, value: T) -> Result<&mut [T], Fault> {
+/// An arena vector of `len` copies of `value`, or a fault if the arena
+/// cannot hold it. Dropping it before it is leaked returns its memory.
+fn filled<T: Copy>(arena: &Bump, len: usize, value: T) -> Result<ArenaVec<'_, T>, Fault> {
+    #[cfg(test)]
+    if failures::FILLS_LEFT.get() == Some(0) {
+        return Err(Fault::Unsupported(Unsupported::ObjectSize));
+    } else if let Some(left) = failures::FILLS_LEFT.get() {
+        failures::FILLS_LEFT.set(Some(left - 1));
+    }
     let mut items = ArenaVec::new_in(arena);
     items
         .try_reserve_exact(len)
         .map_err(|_| Fault::Unsupported(Unsupported::ObjectSize))?;
     items.resize(len, value);
-    Ok(items.leak())
+    Ok(items)
+}
+
+/// Allocation failures the tests inject on their own thread.
+#[cfg(test)]
+pub(super) mod failures {
+    use std::cell::Cell;
+
+    thread_local! {
+        /// The largest object that may get a provenance array.
+        pub(in crate::backend::interpreter) static PROVENANCE_LIMIT: Cell<usize> =
+            const { Cell::new(usize::MAX) };
+        /// How many more byte or tag arrays may be had, if limited.
+        pub(in crate::backend::interpreter) static FILLS_LEFT: Cell<Option<usize>> =
+            const { Cell::new(None) };
+    }
 }
 
 /// The gap left after every object, so one object's one-past-the-end address
@@ -364,9 +400,10 @@ impl<'a> Memory<'a> {
             let (range, place) = (from_offset..from_offset + len, to_offset..to_offset + len);
             destination.bytes[place.clone()].copy_from_slice(&source.bytes[range.clone()]);
             destination.tags[place.clone()].copy_from_slice(&source.tags[range.clone()]);
-            // Without a provenance array, the source's fragments are of
-            // pointers without provenance.
-            if !source.provenance.is_empty() {
+            // Only fragments of pointers with provenance need the
+            // destination's provenance array; any other fragment copied has
+            // none.
+            if source.carries_provenance(range.clone()) {
                 destination.provenance_mut(arena)?[place]
                     .copy_from_slice(&source.provenance[range]);
             } else if !destination.provenance.is_empty() {
@@ -374,6 +411,31 @@ impl<'a> Memory<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Prepares a [`Self::copy`] of `size` bytes from `source` to the
+    /// fresh `destination` so that it cannot fail for want of memory: makes
+    /// the destination's provenance array if the bytes copied hold a
+    /// pointer with provenance. `false` if the array cannot be had, which
+    /// an allocator that copies (`realloc`, `strdup`) reports as its own
+    /// failure, as when its allocation fails.
+    pub(crate) fn reserve_copy(
+        &mut self,
+        destination: RuntimeValue,
+        source: RuntimeValue,
+        size: u64,
+    ) -> Result<bool, Fault> {
+        if size == 0 {
+            return Ok(true);
+        }
+        let (from, from_offset) = self.resolve(source, size, Align::BYTE, false)?;
+        let (to, _) = self.resolve(destination, size, Align::BYTE, true)?;
+        let len = usize::try_from(size).map_err(|_| UbKind::OutOfBounds)?;
+        if from == to || !self.objects[from].carries_provenance(from_offset..from_offset + len) {
+            return Ok(true);
+        }
+        let arena = self.arena;
+        Ok(self.objects[to].provenance_mut(arena).is_ok())
     }
 
     /// Sets `size` bytes at `destination` to `byte`, or to poison if `byte`
@@ -710,6 +772,7 @@ impl Memory<'_> {
             if self.objects.len() >= u32::MAX as usize - 1 {
                 return Err(Fault::Unsupported(Unsupported::AddressSpace));
             }
+            // A failure to get the tags drops the bytes, which returns them.
             let bytes = filled(self.arena, capacity, 0)?;
             let tags = filled(self.arena, capacity, Tag::POISON)?;
             self.objects.push(Object {
@@ -717,8 +780,8 @@ impl Memory<'_> {
                 generation: 0,
                 kind,
                 size: len,
-                bytes,
-                tags,
+                bytes: bytes.leak(),
+                tags: tags.leak(),
                 provenance: &mut [],
                 next_free: None,
                 cursor: VaCursor::default(),
