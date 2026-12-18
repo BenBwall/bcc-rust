@@ -101,6 +101,7 @@ mod half;
 mod hardbool;
 mod initializers;
 mod instrumentation;
+mod multiversion;
 mod nested;
 mod places;
 #[cfg(feature = "recursive-lowering-study")]
@@ -350,14 +351,16 @@ fn lower_unit<'tu, 'ir>(
                 unit.module.function(func).name,
                 sema.bindings[binding].name.source_vectors,
             ));
+            unit.enter_clone(Some(func));
             if let Err(error) = unit.check_function_target(binding) {
                 errors.push(error);
+                unit.enter_clone(None);
                 continue;
             }
         }
-        if let Err(error) =
-            FunctionLowerer::lower(&mut unit, record.0, func, None, scratch, options)
-        {
+        let lowered = FunctionLowerer::lower(&mut unit, record.0, func, None, scratch, options);
+        unit.enter_clone(None);
+        if let Err(error) = lowered {
             // A plain inline-only body is optional: one that lowering
             // refuses is not emitted, and calls keep reaching the external
             // definition (C99 §6.7.4p6). Its copy stays bodiless.

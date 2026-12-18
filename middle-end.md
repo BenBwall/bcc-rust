@@ -1534,7 +1534,10 @@ stores and exchanges, `lock xadd`, `lock cmpxchg` and `lock` arithmetic, a
 `lock cmpxchg` loop for the other read-modify-writes, and `mfence` only for
 sequentially consistent thread fences. Like LLVM without `cmpxchg16b`, it
 calls libatomic for `i128` and byte-buffer operations, and its driver then
-links `-latomic`. It refuses floating minimum and maximum, `i128` minimum and
+links `-latomic`. The LLVM back end inlines `cmpxchg16b` where the command
+line has it: `-march=x86-64-v2` and later or `-mcx16`, unless `-mno-cx16`
+comes last, as in GCC and Clang, which `__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16`
+follows (`target/x86_features.rs`). It refuses floating minimum and maximum, `i128` minimum and
 maximum, and an atomic access of IR from elsewhere aligned below its
 size, which lowering never gives it (`isel/atomic.rs`;
 `docs/design/native-backend.md`, "Atomic operations").

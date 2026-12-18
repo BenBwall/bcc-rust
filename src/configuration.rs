@@ -39,6 +39,9 @@ mod warning_names;
 // Construction and accessors
 mod options;
 
+// GCC's per-function optimization options
+mod optimize;
+
 pub(crate) use diagnostics::{
     DiagnosticColor,
     DiagnosticFormat,
@@ -75,6 +78,11 @@ pub(crate) use language::{
     MsvcFeature,
     PreprocessingOption,
     RelaxedFloatingPoint,
+};
+pub(crate) use optimize::{
+    OptimizeLevel,
+    optimize_list_level,
+    refused_optimize_option,
 };
 pub(crate) use warning_names::{
     CL_CODED_WARNINGS,

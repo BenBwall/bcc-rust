@@ -84,7 +84,7 @@ impl Unit<'_, '_, '_> {
     /// attribute asks what bcc cannot compile, at its name.
     pub(super) fn check_function_target(&self, binding: usize) -> Result<(), LoweringError> {
         let source = self.sema.bindings[binding].name.source_vectors;
-        let Some(target) = self.attribute_target(binding) else {
+        let Some(target) = self.code_target(binding) else {
             return Ok(());
         };
         if target.refused() {
@@ -168,7 +168,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         let target = match self
             .record
             .binding
-            .and_then(|caller| unit.attribute_target(caller))
+            .and_then(|caller| unit.code_target(caller))
         {
             | Some(target) => target,
             | None => {
@@ -214,7 +214,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         }
         let calling = self.record.binding;
         let inlined_target = unit.attribute_target(inlined);
-        let calling_target = calling.and_then(|binding| unit.attribute_target(binding));
+        let calling_target = calling.and_then(|binding| unit.code_target(binding));
         if inlined_target.is_none() && calling_target.is_none() {
             return Ok(());
         }

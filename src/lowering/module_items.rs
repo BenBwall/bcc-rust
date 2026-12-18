@@ -254,6 +254,16 @@ pub(super) struct Unit<'a, 'tu, 'ir> {
         ArenaVec<'a, (FuncId, Option<usize>, super::target_features::InlinedCall)>,
     /// `UndefinedBehaviorSanitizer`'s options and static data (`sanitizer.rs`).
     pub(super) sanitizer: super::sanitizer::UnitSanitizer<'a>,
+    /// The versions of each function `target_clones` made an indirect
+    /// function, in the attribute's order (`multiversion.rs`).
+    pub(super) clones: ArenaMap<'a, FuncId, &'a [FuncId]>,
+    /// What each of those versions' bodies is lowered with.
+    pub(super) clone_bodies: ArenaMap<'a, FuncId, super::multiversion::CloneBody<'tu>>,
+    /// The version whose body is being lowered, if one is.
+    pub(super) current_clone: Option<(FuncId, super::multiversion::CloneBody<'tu>)>,
+    /// The indirect functions Clang makes of a function `target_clones`
+    /// gives versions, which `-fvisibility=` reaches as definitions.
+    pub(super) indirect_definitions: ArenaSet<'a, Symbol>,
 }
 
 impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
@@ -364,6 +374,15 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             }
             if let Some(id) = func {
                 _ = self.bodies.insert(record.control.id, id);
+            }
+            // A function `target_clones` makes versions of: its body is
+            // each version's (`multiversion.rs`).
+            if let Some(clones) = func.and_then(|id| self.clones_of(id)) {
+                if let Some(&first) = clones.first() {
+                    _ = self.bodies.insert(record.control.id, first);
+                }
+                functions.extend(clones.iter().map(|&clone| (record, Some(clone))));
+                continue;
             }
             functions.push((record, func));
         }
@@ -786,6 +805,9 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
     /// calls the external definition.
     /// C99: §6.7.4p6, pp. 112-113; PDF pp. 124-125.
     pub(super) fn direct_callee(&mut self, binding: usize) -> Result<FuncId, LoweringErrorKind> {
+        if let Some(version) = self.own_version(binding) {
+            return Ok(version);
+        }
         if self.sema.bindings[binding].linkage == Linkage::External
             && let Some(&func) = self.private_bodies.get(&self.binding_identity(binding))
         {
@@ -886,6 +908,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             // of its own.
             if self.module.function(func).linkage == IrLinkage::Weak
                 && self.module.function(func).body.is_none()
+                && self.clones_of(func).is_none()
             {
                 self.module.function_mut(func).linkage = self.ir_linkage(binding);
             }
@@ -924,6 +947,9 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             .module
             .declare_function(name, signature, self.ir_linkage(binding));
         self.symbol_attributes(binding, Symbol::Function(func));
+        if let Some(versions) = self.clone_versions(binding) {
+            self.multiversion(binding, func, versions)?;
+        }
         // Only calls reach the copies of an internal function using the
         // argument pack; its address designates its own body, lowered only if
         // live code takes it (`argument_pack::lower_live_copies`).
@@ -3402,6 +3428,10 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
                 context.configuration.code_options().hardening.undefined,
                 tables,
             ),
+            clones: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tables),
+            clone_bodies: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tables),
+            current_clone: None,
+            indirect_definitions: ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, tables),
         })
     }
 }

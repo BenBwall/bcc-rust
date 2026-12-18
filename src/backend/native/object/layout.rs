@@ -132,7 +132,13 @@ impl<'a> Object<'a> {
                 } => {
                     if relax && !*near {
                         let symbol = symbols[*target];
-                        if symbol.binding == 0 && symbol.alias.is_some() {
+                        // A local indirect function is an alias of its
+                        // resolver that the branch reaches by a relocation,
+                        // as for any indirect function.
+                        if symbol.binding == 0
+                            && symbol.alias.is_some()
+                            && symbol.kind != STT_GNU_IFUNC
+                        {
                             return Err(Error("unsupported branch to local alias"));
                         }
                         let local =

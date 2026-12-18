@@ -81,6 +81,25 @@ pub(crate) struct FormatAttribute {
     pub(crate) ms:     bool,
 }
 
+/// One version GNU `target_clones` makes of a function, which its
+/// resolver chooses when the processor has the version's feature.
+/// GNU extension: GCC manual, "Common Function Attributes", `target_clones`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CloneVersion<'tu> {
+    /// The version as written: a feature, or `default`.
+    pub(crate) name:   &'tu str,
+    /// Its number in Clang's symbol: its position in the attribute's list
+    /// leaving `default` out, and for `default` the number after the last.
+    pub(crate) index:  u32,
+    /// The features its code may use; none for the default version, which
+    /// has the command line's.
+    pub(crate) target: Option<&'tu crate::target::FunctionTarget>,
+    /// The `__builtin_cpu_supports` bit its resolver tests and where the
+    /// compiler tests it (`target::clone_priority`); none for the default,
+    /// which the resolver chooses last.
+    pub(crate) test:   Option<(u8, usize)>,
+}
+
 /// Attributes merged over every declaration of one entity.
 #[derive(Debug, Clone, Copy, Default)]
 #[expect(
@@ -160,6 +179,11 @@ pub(crate) struct EntityAttributes<'tu> {
     /// them.
     /// GNU extension: GCC manual, "x86 Function Attributes", `target`.
     pub(crate) target:                Option<&'tu crate::target::FunctionTarget>,
+    /// GNU `target_clones` on a function: the versions to make of its
+    /// definition, in the attribute's order, one of them the default.
+    /// GNU extension: GCC manual, "Common Function Attributes",
+    /// `target_clones`.
+    pub(crate) clones:                Option<&'tu [CloneVersion<'tu>]>,
     /// x86 `interrupt`: an interrupt or exception handler.
     /// GNU extension: GCC manual, "x86 Function Attributes".
     pub(crate) interrupt:             bool,
@@ -326,8 +350,13 @@ pub(crate) enum UnsupportedAttribute {
     CallingConvention,
     /// GNU/MSVC `naked`: a body without prologue or epilogue.
     Naked,
-    /// Clang `cpu_dispatch`/`cpu_specific`/`target_version` multiversioning.
+    /// Clang `cpu_dispatch`/`cpu_specific`/`target_version` multiversioning,
+    /// and Clang's versions of a function by its `target` attributes.
     Multiversioning,
+    /// A GCC `optimize` option that changes what the program means
+    /// (`wrapv`, `fast-math`, `no-builtin`, `Ofast` and the like) or one bcc
+    /// does not know to change nothing, under GCC's identity.
+    OptimizeMeaning,
     /// A constructor or destructor function that takes parameters.
     InitFunctionParameters,
     /// A section name that cannot be carried to the object file.
@@ -361,7 +390,12 @@ impl UnsupportedAttribute {
         match self {
             | Self::CallingConvention => "calling conventions",
             | Self::Naked => "naked functions",
-            | Self::Multiversioning => "function multiversioning attributes",
+            | Self::Multiversioning =>
+                "function multiversioning other than `target_clones` (`target(\"default\")`, \
+                 `target` on several definitions, `cpu_dispatch`, `cpu_specific`, `target_version`)",
+            | Self::OptimizeMeaning =>
+                "an `optimize` attribute option that would change what the program means, such as \
+                 `wrapv`, `fast-math` or `no-builtin`",
             | Self::InitFunctionParameters => "constructors and destructors with parameters",
             | Self::SectionName => "this section name",
             | Self::AliasThreadLocal => "aliases between thread-local and other objects",
