@@ -318,6 +318,23 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                                 let position = self.context.preprocessed_tokens;
                                 self.context.weak_pragmas.push((position, id));
                             }
+                            // `name = target`, a weak alias, which semantic
+                            // analysis refuses by name.
+                            let next =
+                                Self::next_ignore_whitespace(&mut self.tokenizer, self.context);
+                            if next.is_none_or(|next| next.kind == PreprocessorTokenType::Newline) {
+                                consumed_newline = true;
+                                break 'base;
+                            }
+                            if name.kind.is_identifier()
+                                && next.is_some_and(|next| {
+                                    self.context.string_cache.at(next.contents) == "="
+                                })
+                            {
+                                let source =
+                                    self.context.retain_preprocessor_range(name.source_vectors);
+                                self.context.weak_alias_pragmas.push(source);
+                            }
                             let line_state = (self.last_was_newline, self.current_is_newline);
                             self.skip_until_newline();
                             (self.last_was_newline, self.current_is_newline) = line_state;

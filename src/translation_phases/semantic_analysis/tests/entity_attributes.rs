@@ -1151,3 +1151,85 @@ fn bss_initializers_scale_with_written_operations_not_range_extent() {
         Some(false),
     );
 }
+
+/// `#pragma weak NAME` makes the external entity weak, defined or not
+/// (gnulib's `gl_cv_have_weak` links a call of an undefined function only
+/// the pragma makes weak). Clang leaves strong a definition it emitted
+/// before the pragma; GCC applies the pragma wherever it is. The weak
+/// alias form is refused by name. Each answer is what `nm` shows for the
+/// bundled Clang 23's and GCC 13's objects.
+#[test]
+fn weak_pragmas_make_their_entities_weak() {
+    use crate::configuration::CompilerIdentity::{
+        self,
+        Clang,
+        Gcc,
+    };
+    let weak = |source: &str, identity: CompilerIdentity, name: &str| {
+        let mut answer = None;
+        with_configuration(
+            source,
+            gnu(Target::LinuxGnu).with_compiler_identity(identity),
+            |context, s| {
+                assert_eq!(
+                    context.error_count(),
+                    0,
+                    "{:?}",
+                    context.take_pending_errors()
+                );
+                answer = Some(
+                    s.entity_attributes(binding(context, s, name))
+                        .is_some_and(|attributes| attributes.weak),
+                );
+            },
+        );
+        answer.unwrap()
+    };
+    for (source, name, clang, gcc) in [
+        (
+            "extern void xyzzy ();\n#pragma weak xyzzy\nint main (void) { xyzzy (); return 0; }",
+            "xyzzy",
+            true,
+            true,
+        ),
+        (
+            "void f(void);\n#pragma weak f\nvoid f(void) {}",
+            "f",
+            true,
+            true,
+        ),
+        ("#pragma weak f\nvoid f(void) {}", "f", true, true),
+        ("void f(void) {}\n#pragma weak f", "f", false, true),
+        ("int v = 1;\n#pragma weak v", "v", false, true),
+        ("int v;\n#pragma weak v", "v", true, true),
+        (
+            "extern int v;\n#pragma weak v\nint *p = &v;",
+            "v",
+            true,
+            true,
+        ),
+        (
+            "extern int v;\n#pragma weak w\nint *p = &v;",
+            "v",
+            false,
+            false,
+        ),
+    ] {
+        assert_eq!(weak(source, Clang, name), clang, "Clang: {source}");
+        assert_eq!(weak(source, Gcc, name), gcc, "GCC: {source}");
+    }
+    with_configuration(
+        "void b(void) {}\n#pragma weak a = b\n",
+        gnu(Target::LinuxGnu),
+        |_, s| {
+            assert_eq!(
+                s.symbols
+                    .refusals
+                    .iter()
+                    .map(|refusal| refusal.capability)
+                    .collect::<Vec<_>>(),
+                [UnsupportedAttribute::WeakPragmaAlias]
+            );
+        },
+    );
+}

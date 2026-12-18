@@ -2205,9 +2205,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         roots: &[ExternalDeclaration<'tu>],
         ends: &[usize],
     ) {
+        let mut first_pragma = ArenaMap::with_hasher_in(FxBuildHasher, self.scratch);
         for index in 0..self.context.weak_pragmas.len() {
             let (position, name) = self.context.weak_pragmas[index];
             self.weak_from(name, position, false);
+            let first = first_pragma.entry(name).or_insert(position);
+            *first = (*first).min(position);
         }
         let blocks = ["weak", "__weak__", "weak_import", "__weak_import__"]
             .iter()
@@ -2232,6 +2235,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     );
                     if let Some(name) = definition.declarator.identifier() {
                         _ = defined.insert(name.name, ());
+                        self.defined_before_weak_pragma(name.name, position, &first_pragma);
                     }
                     if blocks {
                         super::labels::block_declarations(
@@ -2260,8 +2264,29 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     && let Some(name) = init.declarator.identifier()
                 {
                     _ = defined.insert(name.name, ());
+                    self.defined_before_weak_pragma(name.name, position, &first_pragma);
                 }
             }
+        }
+    }
+
+    /// Records that `name`, defined by the root whose last token is at
+    /// `position`, is defined before the first `#pragma weak` naming it.
+    fn defined_before_weak_pragma(
+        &mut self,
+        name: StringCacheId,
+        position: usize,
+        first_pragma: &ArenaMap<'_, StringCacheId, usize>,
+    ) {
+        if first_pragma
+            .get(&name)
+            .is_some_and(|&first| position < first)
+        {
+            _ = self
+                .functions
+                .emission
+                .defined_before_weak_pragma
+                .insert(name, ());
         }
     }
 

@@ -1587,6 +1587,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         &mut self,
     ) -> SymbolFacts<'tu> {
         let tu = self.types.tu;
+        self.apply_weak_pragmas();
         self.finish_clones();
         self.finish_call_diagnostics();
         self.external_returns_twice();
@@ -1667,6 +1668,45 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             aliases: &[],
             weakrefs: &[],
             refusals: tu.alloc_slice_copy(&self.attributes.refusals),
+        }
+    }
+
+    /// `#pragma weak NAME` makes the external entity `NAME` weak: its
+    /// definition yields to a strong one at link time and an undefined
+    /// reference may stay undefined, as GNU `weak` does (gnulib's check
+    /// whether imported symbols can be declared weak links a call of an
+    /// undefined function that only the pragma makes weak). GCC applies the
+    /// pragma wherever it appears; Clang leaves strong a definition it has
+    /// emitted before the pragma (`void f(void) {}` then `#pragma weak f`).
+    /// An undefined entity is weak under both, although Clang leaves strong
+    /// one it has referenced in a function emitted before the pragma.
+    /// GNU extension: GCC manual, "Weak Pragmas".
+    /// <https://gcc.gnu.org/onlinedocs/gcc/Weak-Pragmas.html>
+    fn apply_weak_pragmas(&mut self) {
+        for index in 0..self.context.weak_alias_pragmas.len() {
+            let source = self.context.weak_alias_pragmas[index];
+            self.refuse(UnsupportedAttribute::WeakPragmaAlias, source);
+        }
+        let gcc = self.gcc_identity();
+        for index in 0..self.context.weak_pragmas.len() {
+            let (_, name) = self.context.weak_pragmas[index];
+            if !gcc
+                && self
+                    .functions
+                    .emission
+                    .defined_before_weak_pragma
+                    .contains_key(&name)
+            {
+                continue;
+            }
+            for binding in 0..self.bindings.len() {
+                if self.bindings[binding].name.name == name
+                    && self.bindings[binding].linkage == Linkage::External
+                {
+                    let entity = self.entity_of(binding);
+                    self.attributes.entity(entity).weak = true;
+                }
+            }
         }
     }
 
