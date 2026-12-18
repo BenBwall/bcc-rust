@@ -204,6 +204,9 @@ pub(crate) struct X86Features {
     unknown_avx:  bool,
     /// Whether Clang's rules hold where the compilers part, rather than GCC's.
     clang:        bool,
+    /// The last of `-mcx16` (true) and `-mno-cx16` (false), which decide
+    /// `cmpxchg16b` over the last `-march=`.
+    cx16:         Option<bool>,
 }
 
 /// The option the GCC and Clang personalities give for a `-march=` or feature
@@ -238,6 +241,7 @@ impl X86Features {
         lent_always:  0,
         unknown_avx:  false,
         clang:        false,
+        cx16:         None,
     };
 
     /// No options yet, under GCC's rules or Clang's.
@@ -295,6 +299,8 @@ impl X86Features {
     fn apply(&mut self, option: &str) {
         if let Some(architecture) = option.strip_prefix("-march=") {
             self.architecture(architecture);
+        } else if matches!(option, "-mcx16" | "-mno-cx16") {
+            self.cx16 = Some(option == "-mcx16");
         } else if let Some(names) = option.strip_prefix(LENT_FEATURES) {
             self.ignored_cpu = names
                 .split(',')
@@ -502,9 +508,14 @@ impl X86Features {
     }
 
     /// Whether the processor has `cmpxchg16b`, which both compilers announce
-    /// with a macro for every `-march=` from `x86-64-v2` on.
+    /// with a macro for every `-march=` from `x86-64-v2` on, and for
+    /// `-mcx16`, unless `-mno-cx16` comes last. GCC manual, "x86 Options",
+    /// `-mcx16`.
     pub(crate) const fn has_compare_and_swap_16(self) -> bool {
-        self.cpu.is_some()
+        match self.cx16 {
+            | Some(cx16) => cx16,
+            | None => self.cpu.is_some(),
+        }
     }
 
     /// LLVM's feature string for the command line, written into `buffer`,
@@ -524,6 +535,14 @@ impl X86Features {
             };
             let name = FEATURES[index(bit)].llvm.unwrap_or_default();
             for byte in [sign, name.as_bytes(), b","].concat_bytes() {
+                buffer[length] = byte;
+                length += 1;
+            }
+        }
+        // `cmpxchg16b`, which LLVM inlines 16-byte atomics with.
+        if let Some(cx16) = self.cx16 {
+            let sign: &[u8] = if cx16 { b"+" } else { b"-" };
+            for byte in [sign, &b"cx16"[..], b","].concat_bytes() {
                 buffer[length] = byte;
                 length += 1;
             }
@@ -1271,7 +1290,12 @@ fn find_off(name: &str, allowed: u128) -> Option<u128> {
 pub(crate) fn is_feature_option(text: &str) -> bool {
     matches!(
         text,
-        "-march=x86-64" | "-march=x86-64-v2" | "-march=x86-64-v3" | "-march=native"
+        "-march=x86-64"
+            | "-march=x86-64-v2"
+            | "-march=x86-64-v3"
+            | "-march=native"
+            | "-mcx16"
+            | "-mno-cx16"
     ) || text
         .strip_prefix("-m")
         .and_then(|name| find(name, COMMAND_LINE_MASK))
