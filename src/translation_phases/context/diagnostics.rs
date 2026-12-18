@@ -464,9 +464,7 @@ impl<'tu> Context<'tu> {
     pub(crate) fn drop_diagnostics_past_error_limit(&mut self) {
         if let Some(cut) = self.error_limit_queue_cut.take() {
             self.diagnostics_dropped_at_error_limit = true;
-            for dropped in self.split_off_pending_errors(cut) {
-                drop(dropped);
-            }
+            _ = self.split_off_pending_errors(cut).count();
         }
     }
 

@@ -250,7 +250,17 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
                 ordering_location,
                 place,
                 phase,
-                lexical,
+                // The parser's reports of the end of an input the error
+                // limit cut short come after everything it reports.
+                kind: if lexical {
+                    PendingKind::Lexical
+                } else if context.input_cut_at_error_limit
+                    && matches!(error, TranslationError::Parsing(error) if error.found.is_none())
+                {
+                    PendingKind::AtCutEnd
+                } else {
+                    PendingKind::Ordinary
+                },
                 // A preprocessing diagnostic arose after the last token the
                 // preprocessor had handed on, wherever it points; a semantic
                 // one once its construct was read.
@@ -266,18 +276,12 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
                 // was read; one GCC places before the name it reports once
                 // it has read the name.
                 report_at: match report_order(error) {
-                    | ReportOrder::Reached(closing) =>
+                    | ReportOrder::Reached(closing) | ReportOrder::FunctionEnd { closing, .. } =>
                         Some(context.position_after(closing).unwrap_or(UNIT_END)),
                     | ReportOrder::ReadAt(token) => context.token_position(token),
-                    | ReportOrder::FunctionEnd { closing, .. } =>
-                        Some(context.position_after(closing).unwrap_or(UNIT_END)),
                     | ReportOrder::SiteAtUnitEnd => Some(UNIT_END),
                     | _ => None,
                 },
-                // The parser's reports of the end of an input the error
-                // limit cut short come after everything it reports.
-                at_cut_end: context.input_cut_at_error_limit
-                    && matches!(error, TranslationError::Parsing(error) if error.found.is_none()),
                 position: None,
                 tcc_line,
                 sequence: self.pending.len(),
@@ -313,10 +317,9 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
             ordering_location: None,
             place: None,
             phase: DiagnosticPhase::Semantic,
-            lexical: false,
+            kind: PendingKind::Ordinary,
             after: None,
             report_at: None,
-            at_cut_end: false,
             position: None,
             tcc_line: None,
             sequence: self.pending.len(),
@@ -352,10 +355,9 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
                         ordering_location: None,
                         place: None,
                         phase: DiagnosticPhase::Preprocessing,
-                        lexical: false,
+                        kind: PendingKind::Ordinary,
                         after: None,
                         report_at: None,
-                        at_cut_end: false,
                         position: None,
                         tcc_line: None,
                         sequence: 0,
@@ -698,7 +700,7 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
             if let Some(position) = position.filter(|&position| position != UNIT_END) {
                 last[phase] = Some(position);
             }
-            pending.position = if pending.at_cut_end {
+            pending.position = if pending.kind == PendingKind::AtCutEnd {
                 Some(UNIT_END)
             } else if preprocessing {
                 // Placed among the preprocessor's own diagnostics no earlier
@@ -739,7 +741,7 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
         let mut reached: [ReadingPosition; 3] = [(0, 0); 3];
         for (rank, pending) in self.pending.iter_mut().enumerate() {
             let phase = pending.phase as usize;
-            let placed = if pending.lexical
+            let placed = if pending.kind == PendingKind::Lexical
                 && let Some(position) = pending.position
             {
                 position
@@ -873,8 +875,7 @@ struct PendingDiagnostic<'r, 'tu> {
     /// end of the unit), which places it among the other phases'.
     place: Option<(u32, u32)>,
     phase: DiagnosticPhase,
-    /// The lexer's, made for a whole file when it was opened.
-    lexical: bool,
+    kind: PendingKind,
     /// For a preprocessing diagnostic, how far the preprocessor's output had
     /// come when it was queued ([`Context::output_position_at`]); for a
     /// semantic one, where its construct ends. It and its phase's later
@@ -884,8 +885,6 @@ struct PendingDiagnostic<'r, 'tu> {
     /// reported: a scope's or a function's end, or a name read. It alone is
     /// placed no earlier ([`ReportOrder::Reached`], [`ReportOrder::ReadAt`]).
     report_at: Option<ReadingPosition>,
-    /// A parser report of the end of an input the error limit cut short.
-    at_cut_end: bool,
     /// Its place in the unit as it was read, once ordering finds it.
     position: Option<ReadingPosition>,
     /// Under TCC's format, a warning's line, by where it starts, and whether
@@ -899,6 +898,17 @@ struct PendingDiagnostic<'r, 'tu> {
     /// An unclosed angle header and an empty translation unit remain two
     /// separate diagnostics even when they point at the same EOF position.
     preserve_empty_translation_unit: bool,
+}
+
+/// What sets a pending diagnostic apart in ordering.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PendingKind {
+    Ordinary,
+    /// The lexer's, made for a whole file when it was opened: placed by its
+    /// own place.
+    Lexical,
+    /// A parser report of the end of an input the error limit cut short.
+    AtCutEnd,
 }
 
 impl PendingDiagnostic<'_, '_> {
