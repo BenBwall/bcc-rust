@@ -473,12 +473,6 @@ impl<'tu, 's> Builder<'tu, 's> {
             result.extend(source);
             result
         };
-        // Each scratch table is dropped as soon as its copy exists, so
-        // that only one table is held twice at a time: a table of a
-        // mebibyte or more returns its memory as it is dropped.
-        fn copy<'tu, T: Copy>(tu: &'tu Bump, source: ArenaVec<'_, T>) -> &'tu [T] {
-            tu.alloc_slice_copy(&source)
-        }
         let mut expressions = ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tu);
         expressions.extend(self.expression_points);
         let mut vlas = ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tu);
@@ -494,12 +488,12 @@ impl<'tu, 's> Builder<'tu, 's> {
         let mut label_differences = ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tu);
         label_differences.extend(self.label_differences);
         ControlFacts {
-            regions: copy(tu, self.regions),
-            statements: copy(tu, self.statements),
-            labels: copy(tu, self.labels),
-            jumps: copy(tu, self.jumps),
-            loops: copy(tu, self.loops),
-            switches: copy(tu, self.switches),
+            regions: retained_copy(tu, self.regions),
+            statements: retained_copy(tu, self.statements),
+            labels: retained_copy(tu, self.labels),
+            jumps: retained_copy(tu, self.jumps),
+            loops: retained_copy(tu, self.loops),
+            switches: retained_copy(tu, self.switches),
             statement_indices: copy_map(self.statement_indices),
             expression_points: expressions,
             vla_regions: vlas,
@@ -540,4 +534,14 @@ impl<'tu, 's> Builder<'tu, 's> {
             label_differences: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
         }
     }
+}
+
+/// A copy of `source` in `tu`, dropping `source` as soon as the copy
+/// exists, so that a builder retaining several tables holds only one of
+/// them twice at a time: a table of a mebibyte or more returns its memory
+/// as it is dropped.
+fn retained_copy<'tu, T: Copy>(tu: &'tu Bump, source: ArenaVec<'_, T>) -> &'tu [T] {
+    let retained = tu.alloc_slice_copy(&source);
+    drop(source);
+    retained
 }
