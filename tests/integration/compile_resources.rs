@@ -1320,14 +1320,20 @@ void f(int x, unsigned v)                  {{
             "-nostdlibinc",
             "-fsyntax-only",
         ];
-        let nested = |depth: usize| {
-            let mut source = String::from("int value __attribute__((aligned(");
-            source.push_str(&"sizeof(int __attribute__((aligned(".repeat(depth));
-            source.push('8');
-            source.push_str(&"))))".repeat(depth));
-            source.push_str("))); int following;\n");
-            source
+        let nested_around = |leaf: &'static str| {
+            move |depth: usize| {
+                let mut source = String::from("int value __attribute__((aligned(");
+                source.push_str(&"sizeof(int __attribute__((aligned(".repeat(depth));
+                source.push_str(leaf);
+                source.push_str(&"))))".repeat(depth));
+                source.push_str("))); int following;\n");
+                source
+            }
         };
+        let nested = nested_around("8");
+        // The parser's scan for the end of each type name once read the
+        // whole of a group holding a brace again at every level.
+        let compound = nested_around("sizeof((int){8})");
         let listed = |count: usize| {
             let mut source = String::from("int value __attribute__((");
             for index in 0..count {
@@ -1343,10 +1349,15 @@ void f(int x, unsigned v)                  {{
             source.push_str("));\n");
             source
         };
-        let shapes: [(&str, usize, Shape<'_>); 2] =
-            [("nested", 4096, &nested), ("listed", 10_000, &listed)];
+        let shapes: [(&str, usize, Shape<'_>); 3] = [
+            ("nested", 4096, &nested),
+            ("nested around a compound literal", 4096, &compound),
+            ("listed", 10_000, &listed),
+        ];
         for (name, size, shape) in shapes {
             eprintln!("{name}:");
+            // The quarter is the reference: it must compile too.
+            _ = run_within(&shape(size / 4), &args, false, budget);
             let (status, messages) = assert_growth_linear(size, shape, &args, budget);
             assert!(
                 libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0 && messages.is_empty(),
@@ -1374,7 +1385,7 @@ void f(int x, unsigned v)                  {{
             format!(
                 "static unsigned char buffer[{bytes}u];\nint main(void) {{\n  unsigned long sum = \
                  0;\n  for (unsigned long i = 0; i < sizeof buffer; i += 4096) {{\n    buffer[i] \
-                 = (unsigned char)i;\n    sum += buffer[i];\n  }}\n  return (int)(sum & 1);\n}}\n"
+                 = (unsigned char)i;\n    sum += buffer[i];\n  }}\n  return sum != 0;\n}}\n"
             )
         };
         let args = [
@@ -1385,9 +1396,18 @@ void f(int x, unsigned v)                  {{
         let data = 16_u64 << 20;
         let mut per_byte = u64::MAX;
         for _ in 0..2 {
-            let (_, _, _, empty) = run_child(&program(4096), &args, false, budget);
+            // A program the interpreter refuses would peak low too, so
+            // both must run to their end.
+            let (status, messages, _, empty) = run_child(&program(4096), &args, false, budget);
+            assert!(
+                libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
+                "status {status:#x}\n{messages}"
+            );
             let (status, messages, _, peak) = run_child(&program(data), &args, false, budget);
-            assert!(libc::WIFEXITED(status), "status {status:#x}\n{messages}");
+            assert!(
+                libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
+                "status {status:#x}\n{messages}"
+            );
             let bytes = peak.saturating_sub(empty) * 100 / data;
             eprintln!(
                 "{}.{:02} bytes of peak per byte of data",
