@@ -31,7 +31,7 @@
 //! the resolver, so no inliner copies it into a caller without its
 //! features.
 //! GNU extension: GCC manual, "Common Function Attributes", `target_clones`.
-//! Clang extension: Clang Attributes Reference, "target_clones".
+//! Clang extension: Clang Attributes Reference, "`target_clones`".
 
 use super::{
     Construct,
@@ -297,8 +297,8 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
         match init.retyped {
             | None => _ = builder.call(init.func, &[]),
             | Some(signature) => {
-                let callee = builder.func_addr(init.func);
-                _ = builder.call_indirect(signature, callee, &[]);
+                let routine = builder.func_addr(init.func);
+                _ = builder.call_indirect(signature, routine, &[]);
             },
         }
         for (index, (bit, _)) in order {

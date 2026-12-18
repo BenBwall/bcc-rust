@@ -630,16 +630,15 @@ mod tests {
                 assert!(cpu_feature_bit(name, clang).is_some(), "{name}");
             }
         }
-        let common = |table: &[&'static str], other: &[&str]| -> Vec<&'static str> {
+        let common = |table: &'static [&'static str], other: &'static [&'static str]| {
             table
                 .iter()
                 .copied()
-                .filter(|name| other.contains(name))
-                .collect()
+                .filter(move |name| other.contains(name))
         };
-        assert_eq!(
-            common(GCC_CLONE_PRIORITY, CLANG_CLONE_PRIORITY),
-            common(CLANG_CLONE_PRIORITY, GCC_CLONE_PRIORITY)
+        assert!(
+            common(GCC_CLONE_PRIORITY, CLANG_CLONE_PRIORITY)
+                .eq(common(CLANG_CLONE_PRIORITY, GCC_CLONE_PRIORITY))
         );
         assert_eq!(clone_priority("avx2", true), Some(18));
         assert_eq!(clone_priority("f16c", false), None);

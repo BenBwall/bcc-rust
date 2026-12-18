@@ -17,7 +17,7 @@
 //! a repeated entry, which GCC compiles into two definitions of one symbol.
 //! GNU extension: GCC manual, "Common Function Attributes", `target_clones`.
 //! <https://gcc.gnu.org/onlinedocs/gcc/Common-Function-Attributes.html>
-//! Clang extension: Clang Attributes Reference, "target_clones".
+//! Clang extension: Clang Attributes Reference, "`target_clones`".
 //! <https://clang.llvm.org/docs/AttributeReference.html#target-clones>
 //! C99: §6.7, p. 97; PDF p. 109 (declarations, extended by GNU attributes).
 
