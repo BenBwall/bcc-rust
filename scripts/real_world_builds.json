@@ -1091,5 +1091,835 @@
    "{top}/config.h",
    "{top}/config.log"
   ]
+ },
+ "zstd": {
+  "version": "1.5.6",
+  "summary": "Zstandard; Makefiles, BMI2 dispatch through target attributes, x86-64 assembly decoder (.S through CC); its tests/ programs",
+  "archives": [
+   {
+    "file": "zstd-1.5.6.tar.gz",
+    "sha256": "8c29e06cf42aacc1eafc4077ae2ec6c6fcb96a626157e0593d5e82a34fd403c1",
+    "url": "https://github.com/facebook/zstd/releases/download/v1.5.6/zstd-1.5.6.tar.gz"
+   }
+  ],
+  "top": "zstd-1.5.6",
+  "steps": [
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}",
+     "lib-release",
+     "zstd-release"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "test-zstd",
+    "kind": "test",
+    "argv": [
+     "make",
+     "-C",
+     "tests",
+     "test-zstd"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "test-fuzzer",
+    "kind": "test",
+    "argv": [
+     "make",
+     "-C",
+     "tests",
+     "test-fuzzer",
+     "FUZZERTEST=-T60s"
+    ],
+    "timeout": 3600,
+    "continue": true
+   },
+   {
+    "name": "test-zstream",
+    "kind": "test",
+    "argv": [
+     "make",
+     "-C",
+     "tests",
+     "test-zstream",
+     "ZSTREAM_TESTTIME=-T60s"
+    ],
+    "timeout": 3600,
+    "continue": true
+   },
+   {
+    "name": "test-misc",
+    "kind": "test",
+    "argv": [
+     "make",
+     "-k",
+     "-C",
+     "tests",
+     "test-invalidDictionaries",
+     "test-legacy",
+     "test-decodecorpus",
+     "test-pool"
+    ],
+    "timeout": 3600,
+    "continue": true
+   },
+   {
+    "name": "test-no-asm",
+    "kind": "test",
+    "argv": [
+     "make",
+     "-C",
+     "tests",
+     "clean",
+     "test-fuzzer",
+     "FUZZERTEST=-T30s",
+     "MOREFLAGS=-DZSTD_DISABLE_ASM -DDYNAMIC_BMI2=0"
+    ],
+    "timeout": 3600,
+    "continue": true
+   }
+  ]
+ },
+ "libdeflate": {
+  "version": "1.22",
+  "summary": "DEFLATE library; CMake, run-time dispatch over SSE2/PCLMUL/AVX2/BMI2/AVX-512/VPCLMULQDQ through target attributes; ctest, forced dispatch paths",
+  "archives": [
+   {
+    "file": "libdeflate-1.22.tar.gz",
+    "sha256": "7834d9adbc9a809e0fb0d7b486060a9ae5f7819eb7f55bb8c22b10d7b3bed8da",
+    "url": "https://github.com/ebiggers/libdeflate/releases/download/v1.22/libdeflate-1.22.tar.gz"
+   }
+  ],
+  "top": "libdeflate-1.22",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "cmake",
+     "-S",
+     ".",
+     "-B",
+     "build",
+     "-DLIBDEFLATE_BUILD_TESTS=ON",
+     "-DCMAKE_BUILD_TYPE=Release",
+     "-DCMAKE_C_COMPILER={cc}"
+    ],
+    "timeout": 600
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "cmake",
+     "--build",
+     "build",
+     "-j{jobs}"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "test",
+    "kind": "test",
+    "argv": [
+     "ctest",
+     "--test-dir",
+     "build",
+     "--output-on-failure"
+    ],
+    "timeout": 1800,
+    "summary": "ctest"
+   },
+   {
+    "name": "test-no-avx512",
+    "kind": "test",
+    "argv": [
+     "ctest",
+     "--test-dir",
+     "build",
+     "--output-on-failure"
+    ],
+    "timeout": 1800,
+    "summary": "ctest",
+    "env": {
+     "LIBDEFLATE_DISABLE_CPU_FEATURES": "zmm,avx512bw,avx512vl,vpclmulqdq,avx512vnni"
+    },
+    "continue": true
+   },
+   {
+    "name": "test-sse2-only",
+    "kind": "test",
+    "argv": [
+     "ctest",
+     "--test-dir",
+     "build",
+     "--output-on-failure"
+    ],
+    "timeout": 1800,
+    "summary": "ctest",
+    "env": {
+     "LIBDEFLATE_DISABLE_CPU_FEATURES": "pclmulqdq,avx,avx2,bmi2,zmm,avx512bw,avx512vl,vpclmulqdq,avx512vnni,avxvnni"
+    },
+    "continue": true
+   },
+   {
+    "name": "test-generic",
+    "kind": "test",
+    "argv": [
+     "ctest",
+     "--test-dir",
+     "build",
+     "--output-on-failure"
+    ],
+    "timeout": 1800,
+    "summary": "ctest",
+    "env": {
+     "LIBDEFLATE_DISABLE_CPU_FEATURES": "sse2,pclmulqdq,avx,avx2,bmi2,zmm,avx512bw,avx512vl,vpclmulqdq,avx512vnni,avxvnni"
+    },
+    "continue": true
+   }
+  ],
+  "artifacts": [
+   "{top}/build/CMakeCache.txt"
+  ]
+ },
+ "xxhash": {
+  "version": "0.8.2",
+  "summary": "xxHash; Makefile with x86 dispatch (SSE2/AVX2/AVX-512 through target attributes); check, make test (C90, namespace, no-stdlib builds), and the detected dispatch path",
+  "archives": [
+   {
+    "file": "xxHash-0.8.2.tar.gz",
+    "sha256": "baee0c6afd4f03165de7a4e67988d16f0f2b257b51d0e3cb91909302a26a79c4",
+    "url": "https://github.com/Cyan4973/xxHash/archive/refs/tags/v0.8.2.tar.gz"
+   }
+  ],
+  "top": "xxHash-0.8.2",
+  "steps": [
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}",
+     "DISPATCH=1",
+     "default"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "check",
+    "kind": "test",
+    "argv": [
+     "make",
+     "DISPATCH=1",
+     "check"
+    ],
+    "timeout": 1800,
+    "continue": true
+   },
+   {
+    "name": "test",
+    "kind": "test",
+    "argv": [
+     "make",
+     "-k",
+     "DISPATCH=1",
+     "test"
+    ],
+    "timeout": 3600,
+    "continue": true
+   },
+   {
+    "name": "dispatch",
+    "kind": "test",
+    "argv": [
+     "sh",
+     "-c",
+     "make -B DISPATCH=1 MOREFLAGS=-DXXH_DEBUGLEVEL=1 xxhsum > /dev/null && echo hello | ./xxhsum -H3"
+    ],
+    "timeout": 1800,
+    "capture": "xxHash dispatch: (\\S+) support detected",
+    "continue": true
+   }
+  ]
+ },
+ "libsodium": {
+  "version": "1.0.20",
+  "summary": "libsodium; Autoconf probes for every x86 intrinsic family, run-time CPU dispatch; make check",
+  "archives": [
+   {
+    "file": "libsodium-1.0.20.tar.gz",
+    "sha256": "ebb65ef6ca439333c2bb41a0c1990587288da07f6c7fd07cb3a18cc18d30ce19",
+    "url": "https://download.libsodium.org/libsodium/releases/libsodium-1.0.20.tar.gz"
+   }
+  ],
+  "top": "libsodium-1.0.20",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "check",
+    "kind": "test",
+    "argv": [
+     "make",
+     "check",
+     "-j{jobs}"
+    ],
+    "timeout": 3600,
+    "summary": "automake"
+   }
+  ],
+  "artifacts": [
+   "{top}/config.log"
+  ]
+ },
+ "mbedtls": {
+  "version": "3.6.2",
+  "summary": "Mbed TLS; CMake (-Werror off: Clang 23 itself warns of a test's unterminated string), AES-NI/PCLMUL/SHA intrinsics or assembly with run-time detection; ctest (its ~100 suites) and the self-test",
+  "archives": [
+   {
+    "file": "mbedtls-3.6.2.tar.bz2",
+    "sha256": "8b54fb9bcf4d5a7078028e0520acddefb7900b3e66fec7f7175bb5b7d85ccdca",
+    "url": "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.2/mbedtls-3.6.2.tar.bz2"
+   }
+  ],
+  "top": "mbedtls-3.6.2",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "cmake",
+     "-S",
+     ".",
+     "-B",
+     "build",
+     "-DCMAKE_BUILD_TYPE=Release",
+     "-DMBEDTLS_FATAL_WARNINGS=OFF",
+     "-DCMAKE_C_COMPILER={cc}"
+    ],
+    "timeout": 600
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "cmake",
+     "--build",
+     "build",
+     "-j{jobs}"
+    ],
+    "timeout": 5400
+   },
+   {
+    "name": "test",
+    "kind": "test",
+    "argv": [
+     "ctest",
+     "--test-dir",
+     "build",
+     "-j{jobs}",
+     "--output-on-failure"
+    ],
+    "timeout": 3600,
+    "summary": "ctest"
+   },
+   {
+    "name": "selftest",
+    "kind": "test",
+    "argv": [
+     "build/programs/test/selftest"
+    ],
+    "timeout": 600,
+    "record_output": "note:|passed|failed",
+    "continue": true,
+    "capture": "(AES note: .*?)\\s*$"
+   }
+  ],
+  "artifacts": [
+   "{top}/build/CMakeCache.txt"
+  ]
+ },
+ "zlib-ng": {
+  "version": "2.2.2",
+  "summary": "zlib-ng; CMake probes for every x86 intrinsic family (SSE2 to AVX-512 VNNI, PCLMUL, VPCLMULQDQ), run-time dispatch; ctest without GoogleTest",
+  "archives": [
+   {
+    "file": "zlib-ng-2.2.2.tar.gz",
+    "sha256": "fcb41dd59a3f17002aeb1bb21f04696c9b721404890bb945c5ab39d2cb69654c",
+    "url": "https://github.com/zlib-ng/zlib-ng/archive/refs/tags/2.2.2.tar.gz"
+   }
+  ],
+  "top": "zlib-ng-2.2.2",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "cmake",
+     "-S",
+     ".",
+     "-B",
+     "build",
+     "-DCMAKE_BUILD_TYPE=Release",
+     "-DWITH_GTEST=OFF",
+     "-DCMAKE_C_COMPILER={cc}"
+    ],
+    "timeout": 900
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "cmake",
+     "--build",
+     "build",
+     "-j{jobs}"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "test",
+    "kind": "test",
+    "argv": [
+     "ctest",
+     "--test-dir",
+     "build",
+     "-j{jobs}",
+     "--output-on-failure"
+    ],
+    "timeout": 1800,
+    "summary": "ctest"
+   }
+  ],
+  "artifacts": [
+   "{top}/build/CMakeCache.txt",
+   "{top}/build/zconf-ng.h"
+  ]
+ },
+ "zlib-ng-generic": {
+  "version": "2.2.2",
+  "summary": "zlib-ng without its architecture-specific code (WITH_OPTIM=OFF); ctest without GoogleTest",
+  "archives": [
+   {
+    "file": "zlib-ng-2.2.2.tar.gz",
+    "sha256": "fcb41dd59a3f17002aeb1bb21f04696c9b721404890bb945c5ab39d2cb69654c",
+    "url": "https://github.com/zlib-ng/zlib-ng/archive/refs/tags/2.2.2.tar.gz"
+   }
+  ],
+  "top": "zlib-ng-2.2.2",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "cmake",
+     "-S",
+     ".",
+     "-B",
+     "build",
+     "-DCMAKE_BUILD_TYPE=Release",
+     "-DWITH_GTEST=OFF",
+     "-DCMAKE_C_COMPILER={cc}",
+     "-DWITH_OPTIM=OFF"
+    ],
+    "timeout": 900
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "cmake",
+     "--build",
+     "build",
+     "-j{jobs}"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "test",
+    "kind": "test",
+    "argv": [
+     "ctest",
+     "--test-dir",
+     "build",
+     "-j{jobs}",
+     "--output-on-failure"
+    ],
+    "timeout": 1800,
+    "summary": "ctest"
+   }
+  ],
+  "artifacts": [
+   "{top}/build/CMakeCache.txt",
+   "{top}/build/zconf-ng.h"
+  ]
+ },
+ "opus": {
+  "version": "1.5.2",
+  "summary": "Opus codec; Autoconf probes for SSE/SSE2/SSE4.1/AVX2 intrinsics, run-time CPU dispatch (RTCD); make check",
+  "archives": [
+   {
+    "file": "opus-1.5.2.tar.gz",
+    "sha256": "65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1",
+    "url": "https://downloads.xiph.org/releases/opus/opus-1.5.2.tar.gz"
+   }
+  ],
+  "top": "opus-1.5.2",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure",
+     "--disable-doc",
+     "--disable-extra-programs"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "check",
+    "kind": "test",
+    "argv": [
+     "make",
+     "check",
+     "-j{jobs}"
+    ],
+    "timeout": 3600,
+    "summary": "automake"
+   }
+  ],
+  "artifacts": [
+   "{top}/config.h",
+   "{top}/config.log"
+  ]
+ },
+ "opus-random-arch": {
+  "version": "1.5.2",
+  "summary": "Opus with -DFUZZING, which downgrades the dispatched architecture at random in every call, so each test runs every supported path",
+  "archives": [
+   {
+    "file": "opus-1.5.2.tar.gz",
+    "sha256": "65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1",
+    "url": "https://downloads.xiph.org/releases/opus/opus-1.5.2.tar.gz"
+   }
+  ],
+  "top": "opus-1.5.2",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure",
+     "--disable-doc",
+     "--disable-extra-programs"
+    ],
+    "timeout": 1800,
+    "env": {
+     "CFLAGS": "-O2 -DFUZZING"
+    }
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "check",
+    "kind": "test",
+    "argv": [
+     "make",
+     "check",
+     "-j{jobs}"
+    ],
+    "timeout": 3600,
+    "summary": "automake"
+   }
+  ],
+  "artifacts": [
+   "{top}/config.h",
+   "{top}/config.log"
+  ]
+ },
+ "opus-no-intrinsics": {
+  "version": "1.5.2",
+  "summary": "Opus without intrinsics (plain C); make check",
+  "archives": [
+   {
+    "file": "opus-1.5.2.tar.gz",
+    "sha256": "65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1",
+    "url": "https://downloads.xiph.org/releases/opus/opus-1.5.2.tar.gz"
+   }
+  ],
+  "top": "opus-1.5.2",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure",
+     "--disable-doc",
+     "--disable-extra-programs",
+     "--disable-intrinsics"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "check",
+    "kind": "test",
+    "argv": [
+     "make",
+     "check",
+     "-j{jobs}"
+    ],
+    "timeout": 3600,
+    "summary": "automake"
+   }
+  ],
+  "artifacts": [
+   "{top}/config.h",
+   "{top}/config.log"
+  ]
+ },
+ "libuv": {
+  "version": "1.49.2",
+  "summary": "libuv; CMake, threads, atomics, epoll/io_uring; its own test runner over loopback",
+  "archives": [
+   {
+    "file": "libuv-v1.49.2.tar.gz",
+    "sha256": "8c10706bd2cf129045c42b94799a92df9aaa75d05f07e99cf083507239bae5a8",
+    "url": "https://dist.libuv.org/dist/v1.49.2/libuv-v1.49.2.tar.gz"
+   }
+  ],
+  "top": "libuv-v1.49.2",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "cmake",
+     "-S",
+     ".",
+     "-B",
+     "build",
+     "-DCMAKE_BUILD_TYPE=Release",
+     "-DLIBUV_BUILD_TESTS=ON",
+     "-DCMAKE_C_COMPILER={cc}"
+    ],
+    "timeout": 900
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "cmake",
+     "--build",
+     "build",
+     "-j{jobs}"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "test",
+    "kind": "test",
+    "argv": [
+     "./uv_run_tests_a"
+    ],
+    "timeout": 3600,
+    "loopback": true,
+    "tolerate_exit": true,
+    "cwd": "{top}/build",
+    "summary": {
+     "kind": "regex",
+     "pass": "^ok \\d+ - ",
+     "fail": "^not ok \\d+ - "
+    }
+   }
+  ],
+  "artifacts": [
+   "{top}/build/CMakeCache.txt"
+  ]
+ },
+ "nginx": {
+  "version": "1.26.2",
+  "summary": "nginx; its own configure script with its own compiler probes (objs/ngx_auto_config.h), system OpenSSL, PCRE2 and zlib; a loopback smoke test",
+  "archives": [
+   {
+    "file": "nginx-1.26.2.tar.gz",
+    "sha256": "627fe086209bba80a2853a0add9d958d7ebbdffa1a8467a5784c9a6b4f03d738",
+    "url": "https://nginx.org/download/nginx-1.26.2.tar.gz"
+   }
+  ],
+  "top": "nginx-1.26.2",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure",
+     "--with-cc={cc}",
+     "--with-threads",
+     "--with-http_ssl_module",
+     "--with-http_v2_module",
+     "--with-http_gzip_static_module",
+     "--with-stream"
+    ],
+    "timeout": 900
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "smoke",
+    "kind": "test",
+    "argv": [
+     "sh",
+     "{data}/nginx_smoke.sh"
+    ],
+    "timeout": 600,
+    "loopback": true,
+    "summary": {
+     "kind": "regex",
+     "pass": "^ok \\S+",
+     "fail": "^FAIL \\S+",
+     "expect": 8
+    }
+   }
+  ],
+  "artifacts": [
+   "{top}/objs/ngx_auto_config.h",
+   "{top}/objs/autoconf.err"
+  ]
+ },
+ "redis": {
+  "version": "7.2.6",
+  "summary": "Redis; Makefiles, bundled jemalloc (its configure), Lua and hiredis; threads, atomics; a subset of its Tcl test suite over loopback",
+  "archives": [
+   {
+    "file": "redis-7.2.6.tar.gz",
+    "sha256": "fb10d67a2fe2b4556f6cb840064dd6e6e3175ce8ca035f0726990ec2da9f3d0e",
+    "url": "https://download.redis.io/releases/redis-7.2.6.tar.gz"
+   }
+  ],
+  "top": "redis-7.2.6",
+  "steps": [
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}",
+     "OPTIMIZATION=-O2",
+     "V=1"
+    ],
+    "timeout": 5400
+   },
+   {
+    "name": "test",
+    "kind": "test",
+    "argv": [
+     "./runtest",
+     "--clients",
+     "3",
+     "--timeout",
+     "1200",
+     "--single",
+     "unit/type/list",
+     "--single",
+     "unit/type/hash",
+     "--single",
+     "unit/type/set",
+     "--single",
+     "unit/type/zset",
+     "--single",
+     "unit/type/string",
+     "--single",
+     "unit/type/incr",
+     "--single",
+     "unit/expire",
+     "--single",
+     "unit/scripting",
+     "--single",
+     "unit/bitops",
+     "--single",
+     "unit/dump",
+     "--single",
+     "unit/keyspace",
+     "--single",
+     "unit/sort",
+     "--single",
+     "unit/geo",
+     "--single",
+     "unit/hyperloglog",
+     "--single",
+     "unit/multi",
+     "--single",
+     "unit/pubsub",
+     "--single",
+     "unit/info-command",
+     "--single",
+     "unit/functions"
+    ],
+    "timeout": 3600,
+    "loopback": true,
+    "summary": {
+     "kind": "regex",
+     "pass": "^\\[ok\\]: ",
+     "fail": "^\\[(?:err|exception)\\]: "
+    }
+   }
+  ],
+  "artifacts": [
+   "{top}/deps/jemalloc/config.log",
+   "{top}/deps/jemalloc/include/jemalloc/internal/jemalloc_internal_defs.h"
+  ]
  }
 }
