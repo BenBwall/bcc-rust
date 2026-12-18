@@ -516,8 +516,9 @@ number of attributes in one list. The fixes:
   `semantic_analysis/attributes/written.rs`). Attribute tokens are never
   freed while the context lives, so an address names one token.
 - The parser's type-name scan records where each long *plain* group
-  closes (only properly nested parentheses and brackets inside, no `{`,
-  `}` or `;`), and a later scan skips such a group whole
+  closes (only properly nested parentheses and brackets inside, no `;`,
+  and braces that close again inside it; see the review round below), and
+  a later scan skips such a group whole
   (`TokenCursor::type_name_close`). A test compares it with the old scan
   from every position of random runs of brackets, braces and semicolons,
   scanning forwards and backwards (`type_name_scans_skip_recorded_groups_exactly`).
@@ -755,3 +756,77 @@ The scratch files of this follow-up (inputs, binaries, logs and the
 measurement scripts `m.sh`, `ident.sh` and `sample.py`, a ptrace stack
 sampler used because `perf` is not permitted here) are in
 `build/scratch.perf2` on the measuring machine.
+
+### Review round
+
+An independent review of the branch confirmed the identity and the
+figures above and found the following, each fixed with a test that fails
+without the fix:
+
+- **A `realloc` that could not copy a pointer stopped the interpreter.**
+  The new object's provenance array was made during the copy, after the
+  allocation had succeeded, so failing to get it stopped the program
+  (status 70) where `main` returns null with the old object intact. The
+  allocators that copy (`realloc`, `strdup`) now get the array before
+  they copy and fail as a failed allocation does without it
+  (`realloc_that_cannot_copy_a_pointer_returns_null`, with the failure
+  injected by a test-only switch). Every other allocation a program can
+  see fails as on `main`; a store or copy that needs an array it cannot
+  get, with no C-visible failure, still stops the program by name.
+- **A failed allocation kept its bytes** when its tags could not be had;
+  it now drops them
+  (`an_allocation_that_fails_part_way_returns_what_it_got`).
+- **Copying one plain byte from an object that held a pointer elsewhere**
+  gave the destination a provenance array for all of it (16 MiB
+  destination: 188.4 MiB peak, 60.4 MiB without the pointer). The array
+  is now made only when the bytes copied hold a pointer with provenance:
+  61.4 MiB, and 61.3 MiB without the pointer; `main` 220.3 MiB for both
+  (`copying_plain_bytes_makes_no_provenance_array`).
+- **A compound literal at the bottom of nested attributes**
+  (`sizeof((int){8})`) kept the parser's scan quadratic, because a brace
+  kept every enclosing group from being recorded (0.21, 0.67 and 2.67 s
+  at 2,048, 4,096 and 8,192 levels). A group holding braces that close
+  again inside it, none while a group opened after the brace is still
+  open, cannot end the scan or change what is open around it, so it is
+  now recorded: 0.12, 0.25 and 0.40 s (`main`: 19.3 s at 2,048 levels and
+  the 3 GiB cap beyond). The test's random inputs now hold balanced
+  braces, and at least a hundred of the recorded groups in them hold a
+  brace; the resource test has the shape too.
+- **The interpreter's resource test passed when interpretation failed**
+  (a program the interpreter refuses peaks low): both of its runs must now
+  exit with status 0, and the attribute test compiles its reference run
+  as well.
+- **The checker listed a location once per refill**, so the facts listed
+  at the end of a block could be one location's values many times over
+  before they were deduplicated (2,048 additions to one location: a
+  2,097,152-slot buffer). Each location is now listed once
+  (`a_refilled_location_is_listed_once`).
+- **Two checker tests did not isolate their checks.** The landing-pad test
+  still passed with the pad started from the block's end state, and the
+  wrong-class test with `placed` bypassed. Two tests taken from the review
+  isolate them (`the_checker_starts_a_pad_from_the_state_after_its_call`,
+  `the_checker_rejects_an_instruction_writing_a_register_of_the_wrong_class`),
+  and a third covers the comparison of an instruction with its rewritten
+  form, which no test did
+  (`the_checker_rejects_an_instruction_changed_beyond_its_registers`).
+
+Each of the checker's checks was disabled in turn and the tests run:
+`Blocks` fails `the_checker_rejects_a_function_of_other_blocks`; `Order`
+(both of its checks) `the_checker_rejects_a_copy_within_the_wrong_spill_slot`;
+`NotAMove` `an_inserted_lea_with_a_displacement_is_not_a_move`; `placed`
+the wrong-class test above; the comparison the test above it; `Missing`
+(`holds`) ten tests; the pad's state only
+`the_checker_starts_a_pad_from_the_state_after_its_call`; the single
+listing `a_refilled_location_is_listed_once`. The same was done for the
+interpreter's three fixes and the parser's two brace rules, each failing
+its test.
+
+The branch was then merged with `main` (diagnostics in reading order,
+#542; `target_clones` multiversioning, #546). On the merged tree, against
+a binary of the merged `main`: `--interpret` of every `gcc.c-torture`
+`execute` source and every program fixture under both identities, and
+the 24 malformed-attribute inputs, are byte-identical (4,212
+comparisons); the `target_clones` tests pass; and
+`scripts/multiversion_differential.py` at seeds 1 to 30 gives the same
+counts for the branch as for `main` (every arm passing on all 30, the
+four interlinking checks agreeing on 28).
