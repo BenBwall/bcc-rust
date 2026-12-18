@@ -212,21 +212,6 @@ fn filled<T: Copy>(arena: &Bump, len: usize, value: T) -> Result<ArenaVec<'_, T>
     Ok(items)
 }
 
-/// Allocation failures the tests inject on their own thread.
-#[cfg(test)]
-pub(super) mod failures {
-    use std::cell::Cell;
-
-    thread_local! {
-        /// The largest object that may get a provenance array.
-        pub(in crate::backend::interpreter) static PROVENANCE_LIMIT: Cell<usize> =
-            const { Cell::new(usize::MAX) };
-        /// How many more byte or tag arrays may be had, if limited.
-        pub(in crate::backend::interpreter) static FILLS_LEFT: Cell<Option<usize>> =
-            const { Cell::new(None) };
-    }
-}
-
 /// The gap left after every object, so one object's one-past-the-end address
 /// is never another's base.
 const OBJECT_GAP: u64 = 16;
@@ -1036,5 +1021,20 @@ impl<'a> Memory<'a> {
             library_objects: [None; 1],
             trampolines: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, arena),
         }
+    }
+}
+
+/// Allocation failures the tests inject on their own thread.
+#[cfg(test)]
+pub(super) mod failures {
+    use std::cell::Cell;
+
+    thread_local! {
+        /// The largest object that may get a provenance array.
+        pub(in crate::backend::interpreter) static PROVENANCE_LIMIT: Cell<usize> =
+            const { Cell::new(usize::MAX) };
+        /// How many more byte or tag arrays may be had, if limited.
+        pub(in crate::backend::interpreter) static FILLS_LEFT: Cell<Option<usize>> =
+            const { Cell::new(None) };
     }
 }
