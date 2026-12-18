@@ -94,7 +94,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         };
                         self.wide.convert(value, bits, signed).to_i128()
                     })
-                    .or_else(|| gcc.and(info.floating()).and_then(gcc_floating_immediate));
+                    .or_else(|| gcc.and_then(|_| self.gcc_floating_argument(info, arg)));
                 if !value.is_some_and(|v| {
                     v >= i128::from(low)
                         && v <= i128::from(high)
@@ -133,6 +133,35 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
             }
         }
+    }
+
+    /// The `int` GCC's parameter receives from the floating constant
+    /// argument `arg`, with GCC's `-Woverflow` where the conversion changes
+    /// a value outside `int`, NaN folding to 0 and an infinity saturating.
+    /// C99: §6.3.1.4 paragraph 1, p. 43; PDF p. 55, leaves such a value
+    /// undefined; GCC folds it.
+    fn gcc_floating_argument(
+        &mut self,
+        info: ExpressionInfo<'tu>,
+        arg: &'tu Expression<'tu>,
+    ) -> Option<i128> {
+        let (value, changed) = gcc_floating_conversion(info.floating()?)?;
+        if changed {
+            let text = crate::diagnostics::format_in!(
+                self.scratch,
+                "overflow in conversion from `{}` to `int` changes value to {value}",
+                self.conversion_spelling(info.ty),
+            );
+            let text = self.context.string_cache.intern(text);
+            self.group_diagnostic(
+                crate::configuration::DiagnosticGroup::Overflow,
+                SemanticErrorKind::FloatOverflow(text),
+                arg.source_vectors,
+                None,
+                None,
+            );
+        }
+        Some(value)
     }
 
     /// Clang overloads these builtins by their operands; they cannot be given
@@ -251,9 +280,25 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 /// C99: §6.3.1.4 paragraph 1, p. 43; PDF p. 55; §6.5.2.2 paragraph 7,
 /// p. 72; PDF p. 84.
 pub(crate) fn gcc_floating_immediate(value: Floating) -> Option<i128> {
+    gcc_floating_conversion(value).map(|(value, _)| value)
+}
+
+/// [`gcc_floating_immediate`]'s value, and whether the conversion changed
+/// a value outside `int`, NaN (which GCC folds to 0) or an infinity (which
+/// saturates) among them, as GCC's `-Woverflow` reports.
+fn gcc_floating_conversion(value: Floating) -> Option<(i128, bool)> {
     let (negative, exponent, mantissa) = value.real.x87_parts()?;
     if exponent == 0x7FFF {
-        return None;
+        // An infinity has an integer bit and nothing else.
+        let nan = mantissa & !(1 << 63) != 0;
+        let saturated = if nan {
+            0
+        } else if negative {
+            i128::from(i32::MIN)
+        } else {
+            i128::from(i32::MAX)
+        };
+        return Some((saturated, true));
     }
     // The x87 significand holds its integer bit: value = m * 2^(e - 16383 -
     // 63).
@@ -267,5 +312,6 @@ pub(crate) fn gcc_floating_immediate(value: Floating) -> Option<i128> {
         i128::from(i64::MAX)
     };
     let value = if negative { -magnitude } else { magnitude };
-    Some(value.clamp(i128::from(i32::MIN), i128::from(i32::MAX)))
+    let clamped = value.clamp(i128::from(i32::MIN), i128::from(i32::MAX));
+    Some((clamped, clamped != value))
 }

@@ -1022,6 +1022,38 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
         let clang = bcc(&[&["--compiler-identity=clang"][..], &common].concat());
         assert!(!clang.status.success(), "{}", text(&clang.stderr));
         std::fs::remove_file(source).unwrap();
+        // NaN folds to 0 and an infinity saturates (`shufps` then takes lane
+        // 3 everywhere, which lowering spells as lane moves), with GCC's
+        // -Woverflow.
+        let source = temporary("nan-immediates.c");
+        std::fs::write(
+            &source,
+            "typedef float V __attribute__((vector_size(16)));\n__attribute__((target(\"sse4.1\"\
+             ))) V r(V x) { return __builtin_ia32_roundps(x, __builtin_nan(\"\")); }\nV s(V x) { \
+             return __builtin_ia32_shufps(x, x, __builtin_inf()); }\n",
+        )
+        .unwrap();
+        let path = source.to_str().unwrap();
+        let gcc = bcc(&[
+            "--compiler-identity=gcc",
+            "--target=x86_64-unknown-linux-gnu",
+            "-S",
+            "-o",
+            "-",
+            path,
+        ]);
+        std::fs::remove_file(&source).unwrap();
+        assert!(gcc.status.success(), "{}", text(&gcc.stderr));
+        let assembly = text(&gcc.stdout);
+        assert!(assembly.contains("roundps\t$0,"), "{assembly}");
+        assert_eq!(
+            text(&gcc.stderr)
+                .matches("warning: overflow in conversion from `double` to `int`")
+                .count(),
+            2,
+            "{}",
+            text(&gcc.stderr)
+        );
     }
 
     /// `__builtin_cpu_supports`, `<cpuid.h>` and `_xgetbv` agree on every
@@ -1061,6 +1093,95 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(_xgetbv(0)), long long), 
         }
     }
 
+    /// Every feature the interpreter's modeled processor reports runs an
+    /// instruction of its own there (`x86_modeled_features.c`), so that a
+    /// program that dispatches on the answer never stops; the features it
+    /// does not report are those whose instructions it cannot run.
+    #[test]
+    fn interpreter_runs_every_feature_it_reports() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let source = fixture("x86_modeled_features.c");
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            let output = bcc(&[identity, "-w", "--interpret", &source]);
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{identity}: {}",
+                text(&output.stderr)
+            );
+            let stdout = text(&output.stdout);
+            for line in stdout.lines() {
+                let (name, state) = line.split_once(": ").unwrap();
+                let absent = [
+                    "rdrnd", "rdseed", "xsave", "fxsr",
+                ];
+                let wanted = if absent.contains(&name) { "absent" } else { "ran" };
+                assert_eq!(state, wanted, "{identity}: {name}\n{stdout}");
+            }
+            let movbe = identity.ends_with("clang");
+            assert_eq!(stdout.lines().count(), 25 + usize::from(movbe), "{stdout}");
+        }
+    }
+
+    /// The interpreter runs CPUID however a program spells it: with a
+    /// comment after the mnemonic, an input the instruction does not read,
+    /// a block comment, or the AT&T alternative of a dialect group; and
+    /// `posix_memalign` answers as POSIX says, with ENOMEM for an alignment
+    /// its objects cannot have (glibc's limit is its address space).
+    #[test]
+    fn interpreter_reads_cpuid_spellings_and_posix_alignments() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let program = r#"#include <stdio.h>
+#include <stdlib.h>
+static void leaf(unsigned l) {
+  unsigned a, b, c, d;
+  __asm__ volatile("cpuid # identify" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "0"(l), "2"(0u));
+  printf("%x %x %x %x\n", a, b, c, d);
+  __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "0"(l), "2"(0u), "i"(0));
+  printf("%x %x %x %x\n", a, b, c, d);
+  __asm__ volatile("/* leaf */ {cpuid|cpuid}" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "0"(l), "2"(0u));
+  printf("%x %x %x %x\n", a, b, c, d);
+}
+static void align(unsigned long alignment) {
+  void *p = (void *)1;
+  int status = posix_memalign(&p, alignment, 1);
+  printf("%d %d\n", status, p == (void *)1);
+  if (!status) free(p);
+}
+int main(void) {
+  leaf(7);
+  align(64);
+  align(24);
+  align(4);
+  align(1ul << 32);
+  align(1ul << 63);
+  return 0;
+}
+"#;
+        let source = temporary("cpuid-spellings.c");
+        std::fs::write(&source, program).unwrap();
+        let output = bcc(&["--interpret", "-w", source.to_str().unwrap()]);
+        std::fs::remove_file(&source).unwrap();
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        let leaf = "0 20080128 0 0\n";
+        assert_eq!(
+            text(&output.stdout),
+            format!("{leaf}{leaf}{leaf}0 0\n22 1\n22 1\n12 1\n12 1\n")
+        );
+    }
+
     /// What `x86_cpu_queries.c` prints in the interpreter.
     const INTERPRETED_QUERIES: &str = "\
 sse3: 1
@@ -1072,7 +1193,7 @@ sse4.2: 1
 movbe: 1
 popcnt: 1
 aes: 1
-xsave: 1
+xsave: 0
 f16c: 1
 rdrnd: 0
 cmov: 1
@@ -1088,7 +1209,7 @@ avx512f: 0
 sha: 1
 lzcnt: 1
 xcr0: 7
-vendor: BccInterpret, max leaf 13
+vendor: BccInterpret, max leaf 7
 intel: 0, amd: 0, x86-64-v3: 1, x86-64-v4: 0
 queries agree: yes
 random: ok

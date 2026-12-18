@@ -3595,43 +3595,66 @@ The pragmas that give a region's functions a `target` attribute
 Clang 23:
 
 - Under the GCC identity, `#pragma GCC target("...")` (or `target "..."`;
-  several strings, adjacent strings joined) appends its text to the list
-  in force, `push_options` saves the list, `pop_options` restores it and
-  `reset_options` returns to the command line's features. Each function
-  declared while a list is in force reads it as a `target` attribute
-  before its own, as GCC's `decl_attributes` does, so a function declared
-  in a region and defined after it keeps the features, and one defined in
-  a region and called after it is still compiled with them. The feature
-  macros (`__AVX2__`, `__RDRND__`, ...) of the features bcc's command line
-  implements follow the list from the pragma on, in `-E` too, as GCC 14's
-  do (GCC 13's `-E` left them alone); the processor macros an `arch=` or
-  `tune=` brings (`__haswell__`, `__tune_znver3__`) are not changed. GCC's
-  warnings (`'#pragma GCC option' is not a string`, a missing `)`, junk
-  after the option pragmas, `pop_options` without `push_options`, all
-  `-Wpragmas`) and errors (a badly formed line, a text GCC refuses as it
-  refuses the attribute's, and a pragma inside a function) are reported in
-  its words; the pragma is then ignored. `#pragma GCC optimize` is read and
-  ignored, as the `optimize` attribute is.
+  several strings, adjacent strings joined, escape sequences decoded)
+  appends its text to the list in force, `push_options` saves the list,
+  `pop_options` restores it and `reset_options` returns to the command
+  line's features. Each function declared while a list is in force reads
+  it as a `target` attribute before its own, as GCC's `decl_attributes`
+  does, one pragma at a time: GCC settles the options after each pragma
+  and each attribute, so a feature one brought by default (POPCNT and
+  CRC32 with SSE4.2) stays on after a later `no-sse4.2`. A pragma or a
+  redeclaration's `target` whose options come out as the command line's
+  changes nothing: `target("rdrnd")` and then `target("no-rdrnd")` leaves
+  RDRAND on, and a redeclaration in a `no-rdrnd` region keeps the earlier
+  declaration's options, before or after the definition; GCC 14 rebuilds
+  them nonetheless where the text turns off SSE3, SSSE3, SSE4.1, SSE4.2,
+  AVX, AVX2, XSAVE or a baseline feature, as measured. Any other
+  redeclaration's `target` replaces the options, after the definition
+  too, as GCC compiles the body last.
+  The feature macros (`__AVX2__`, `__RDRND__`, ...) of the features bcc's
+  command line implements, and the baseline's (`__MMX__`, `__FXSR__`,
+  `__SSE__`, `__SSE2__` and the `__SSE_MATH__` pair), follow the list from
+  the pragma on, in `-E` too, as GCC 14's do (GCC 13's `-E` left them
+  alone); `tests/fixtures/preprocessing/gcc-target-pragma-matrix.txt`,
+  measured from GCC 14 by `scripts/generate_x86_gcc_pragma_matrix.py`
+  (checked in CI), pins them for every feature turned on and then every
+  feature turned off. The processor macros an `arch=` or `tune=` brings
+  (`__haswell__`, `__tune_znver3__`) are not changed, and GCC's warning
+  where a pragma replaces a program's own definition of a feature macro is
+  not given. GCC's warnings (`'#pragma GCC option' is not a string`, a
+  missing `)`, junk after the option pragmas, `pop_options` without
+  `push_options`, all `-Wpragmas`) and errors (a badly formed line, a text
+  GCC refuses as it refuses the attribute's, and a pragma inside a
+  function) are reported in its words; the pragma is then ignored.
+  `#pragma GCC optimize` is read and ignored, as the `optimize` attribute
+  is.
 - Under Clang's rules, `#pragma clang attribute push(attributes, apply_to =
   subjects)`, a bare `push` followed by `#pragma clang attribute
-  (attributes, apply_to = subjects)`, `pop`, and their `namespace.` forms,
-  with the operands macro-replaced as Clang replaces them: a `target` (or
-  `__target__`) among the attributes whose subjects include `function`
-  applies to each function declared in the region, after the declaration's
-  own, the outermost region's first, as `Sema::AddPragmaAttributes` adds
-  them. A redeclaration with another region's text is multiversioning, as
-  in Clang, which bcc refuses. The macros do not change. A `pop` without a
-  `push` and a `push` open at the end of the unit are Clang's errors.
-  Clang's other attributes in such a region, its errors for a `target` on
-  other subjects, and its `-Wpragma-clang-attribute` warning for an
-  attribute no declaration used are not implemented. Clang ignores GCC's
-  pragmas with `-Wunknown-pragmas`, and GCC Clang's, under each identity.
+  (attributes, apply_to = subjects)`, `pop`, and their `namespace.` forms
+  (a `pop` closes its namespace's latest group, leaving later groups of
+  other namespaces), with the operands macro-replaced as Clang replaces
+  them: a `target` (or `__target__`) whose subjects are `function`, alone
+  or in `any(...)`, applies to each function declared in the region, after
+  the declaration's own, the outermost region's first, as
+  `Sema::AddPragmaAttributes` adds them; `function(is_member)` matches
+  nothing in C. A declaration after the function's definition gets nothing,
+  with Clang's warning that the attribute declaration must precede the
+  definition, so a body keeps the features it was defined with. A
+  redeclaration with another region's text is multiversioning, as in Clang,
+  which bcc refuses. The macros do not change. Clang's errors for the
+  operand are Clang's words: an unknown subject rule, extra tokens, a
+  missing `apply_to`, a `target` on another subject than functions, a `pop`
+  without a `push` and a `push` open at the end of the unit. Every other
+  attribute in such a region, and a region opened inside a function, whose
+  block-scope declarations Clang would give it, bcc refuses by name rather
+  than leave out; Clang's `-Wpragma-clang-attribute` warning for an
+  attribute no declaration used is not given. Clang ignores GCC's pragmas
+  with `-Wunknown-pragmas`, and GCC Clang's, under each identity.
 - A function in a region is checked like one with the attribute: calls of
   an `always_inline` function defined in a region from outside it, and
   builtins called after the region, are refused in each compiler's words.
   The regions are read root by root: a GCC pragma within an external
-  declaration is placed after it, and Clang's apply to the declarations
-  after the root that holds them.
+  declaration is placed after it.
 
 AVX-512, AMX, AVX10 and the other extensions remain undeclared (out of
 scope; the audit records their use).
@@ -4079,8 +4102,14 @@ was run):
   MSVC's `__cpuid` and `__cpuidex`, and a program's own `asm("cpuid")` with its
   operands in EAX to EDX) and `xgetbv` of XCR0, from one modeled processor
   (`backend/interpreter/processor.rs`): baseline x86-64 through x86-64-v3 with
-  AES, PCLMULQDQ, SHA and ADX, without RDRAND, RDSEED or AVX-512, and with the
-  vendor `BccInterpret`, which `__builtin_cpu_is` names as no processor.
+  AES, PCLMULQDQ, SHA and ADX and CLFLUSH (which it runs as nothing, having
+  no cache), without RDRAND, RDSEED or AVX-512, and without FXSR and XSAVE,
+  whose `fxsave` and `xsave` would write a register state the interpreter
+  does not keep (OSXSAVE stays, so that `xgetbv` reports the AVX state): no
+  real processor answers so, but every feature it reports runs there. Its
+  vendor is `BccInterpret`, which `__builtin_cpu_is` names as no processor.
+  `-march=native` reads the processor running bcc, for a cross target of
+  the same architecture too, as Clang does.
 - `__rdtsc` is Clang's x86 builtin in every x86 target and mode
   (`unsigned long long __rdtsc(void)`, `llvm.x86.rdtsc`); the interpreter
   gives an increasing counter and the native back end refuses it.

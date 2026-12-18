@@ -796,28 +796,32 @@ impl DefaultHost<'_> {
                     pointer
                 }
             },
-            // POSIX `posix_memalign`: stores an allocation aligned as asked,
-            // which must be a power of two multiple of `sizeof (void *)`,
-            // and returns 0, or returns EINVAL or ENOMEM and leaves the
-            // pointer alone. `<mm_malloc.h>`'s `_mm_malloc` calls it.
+            // POSIX `posix_memalign`: stores an allocation aligned as asked
+            // and returns 0; an alignment that is no power of two multiple of
+            // `sizeof (void *)` is EINVAL, and one the allocation cannot
+            // have, beyond what the interpreter's objects can be aligned to
+            // as glibc's beyond its address space, ENOMEM; the pointer is
+            // then left alone. `<mm_malloc.h>`'s `_mm_malloc` calls it.
             // POSIX.1-2008, `posix_memalign`.
             | "posix_memalign" => {
                 let requested = integer(arg(1))?;
-                let alignment = u64::try_from(requested)
-                    .ok()
-                    .filter(|&alignment| alignment.is_power_of_two() && alignment % 8 == 0)
-                    .and_then(|alignment| Align::from_bytes(alignment.max(16)));
-                let status = match alignment {
-                    | None => errno::EINVAL,
-                    | Some(alignment) => {
-                        let pointer = allocate_aligned(memory, integer(arg(2))?, false, alignment)?;
-                        if pointer == RuntimeValue::NULL {
-                            errno::ENOMEM
-                        } else {
-                            memory.store(Type::Ptr, pointer, arg(0), Align::BYTE)?;
-                            0
-                        }
-                    },
+                let status = if !requested.is_power_of_two() || requested % 8 != 0 {
+                    errno::EINVAL
+                } else {
+                    let alignment = u64::try_from(requested)
+                        .ok()
+                        .and_then(|alignment| Align::from_bytes(alignment.max(16)));
+                    let pointer = match alignment {
+                        | Some(alignment) =>
+                            allocate_aligned(memory, integer(arg(2))?, false, alignment)?,
+                        | None => RuntimeValue::NULL,
+                    };
+                    if pointer == RuntimeValue::NULL {
+                        errno::ENOMEM
+                    } else {
+                        memory.store(Type::Ptr, pointer, arg(0), Align::BYTE)?;
+                        0
+                    }
                 };
                 RuntimeValue::int(Type::I32, u128::from(status.cast_unsigned()))
             },

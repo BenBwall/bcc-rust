@@ -302,7 +302,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
 
     /// The linked entity a function or object declaration names, with the
     /// source of its definition when an earlier declaration supplied one.
-    fn attribute_entity(&mut self, subject: Subject) -> Option<(EntityId, Option<SourceVectors>)> {
+    pub(super) fn attribute_entity(
+        &mut self,
+        subject: Subject,
+    ) -> Option<(EntityId, Option<SourceVectors>)> {
         match subject {
             | Subject::Function { binding, .. } | Subject::Object { binding, .. }
                 if self.bindings[binding].linkage != Linkage::None =>
@@ -365,7 +368,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Whether an attribute named `name` (underscores trimmed) is ignored,
     /// with Clang's warning, because a redeclaration adds it after the
     /// definition; before the definition it is recorded as written there.
-    fn ignored_after_definition(
+    pub(super) fn ignored_after_definition(
         &mut self,
         linked: Option<(EntityId, Option<SourceVectors>)>,
         name: &str,

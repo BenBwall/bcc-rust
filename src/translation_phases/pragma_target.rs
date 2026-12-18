@@ -44,7 +44,8 @@ pub(crate) struct TargetPragma<'tu> {
 /// What a [`TargetPragma`] does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TargetOperation<'tu> {
-    /// `#pragma GCC target`, whose strings GCC appends to the list in force.
+    /// `#pragma GCC target`, whose strings GCC appends to the list in force,
+    /// one line per pragma, as GCC reads each pragma on its own.
     Target(TargetText<'tu>),
     /// `#pragma GCC push_options`: saves the list in force.
     PushOptions,
@@ -65,6 +66,13 @@ pub(crate) enum TargetOperation<'tu> {
     /// `#pragma clang attribute namespace.pop`: closes the latest group of
     /// the namespace.
     ClangPop { namespace: Option<&'tu str> },
+    /// What Clang refuses of a `#pragma clang attribute`, or bcc does not
+    /// implement, in Clang's words where Clang refuses it, reported where
+    /// Clang reports it, while parsing.
+    ClangRefusal {
+        message: &'tu str,
+        source:  SourceVectors,
+    },
 }
 
 /// The text of a `target` that a pragma gives functions, and where its
@@ -124,7 +132,7 @@ impl<'a, 'tu> TargetRegions<'a, 'tu> {
             | TargetOperation::Target(text) => {
                 self.gcc = Some(match self.gcc {
                     | Some(previous) => TargetText {
-                        text:    format_in!(arena, "{},{}", previous.text, text.text),
+                        text:    format_in!(arena, "{}\n{}", previous.text, text.text),
                         literal: text.literal,
                     },
                     | None => text,
@@ -149,13 +157,22 @@ impl<'a, 'tu> TargetRegions<'a, 'tu> {
                     target,
                 });
             },
+            | TargetOperation::ClangRefusal { .. } => {},
             | TargetOperation::ClangPop { namespace } => {
+                // The group and the attributes that joined it; groups of
+                // other namespaces pushed since stay.
                 let group = self
                     .clang
                     .iter()
                     .rposition(|entry| entry.opens && entry.namespace == namespace)
                     .ok_or(TargetMisuse::PopWithoutPush)?;
-                self.clang.truncate(group);
+                let end = self.clang[group + 1..]
+                    .iter()
+                    .position(|entry| entry.opens)
+                    .map_or(self.clang.len(), |next| group + 1 + next);
+                for _ in group..end {
+                    _ = self.clang.remove(group);
+                }
             },
         }
         Ok(())

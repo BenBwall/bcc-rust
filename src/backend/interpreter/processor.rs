@@ -3,15 +3,20 @@
 //! x86-64 with the instructions the interpreter computes, whether as named
 //! instructions (`intrinsics.rs`) or as the plain C of bcc's headers: SSE to
 //! SSE4.2 with POPCNT, AVX, AVX2, FMA, F16C, AES, PCLMULQDQ, BMI, BMI2,
-//! LZCNT, MOVBE, ADX and SHA, with XSAVE and the operating system's XCR0
-//! enabling the x87, SSE and AVX state. It lacks RDRAND and RDSEED, which no
-//! deterministic run can give a number for, AVX-512, and the features whose
-//! instructions bcc writes as inline assembly the interpreter does not run
-//! (FSGSBASE, RDPID, CLFLUSHOPT, CLWB, RDTSCP, and the XSAVEOPT, XSAVEC and
-//! XSAVES forms); a program that checks before it uses one takes its other
-//! path, and one that does not stops by the instruction's name. The `xsave`,
-//! `fxsave` and `clflush` instructions of baseline x86-64 and of XSAVE are
-//! inline assembly too, and stop the run as such.
+//! LZCNT, MOVBE, ADX and SHA, with the operating system's XCR0 enabling the
+//! x87, SSE and AVX state (OSXSAVE, so that `xgetbv` reads it), and CLFLUSH,
+//! which has no cache to flush here. Every feature it reports names
+//! instructions the interpreter executes: it lacks RDRAND and RDSEED, which
+//! no deterministic run can give a number for, AVX-512, and the features
+//! whose instructions bcc writes as inline assembly the interpreter does not
+//! run: FSGSBASE, RDPID, CLFLUSHOPT, CLWB, RDTSCP, and FXSR and XSAVE, whose
+//! `fxsave` and `xsave` would write a register state the interpreter does
+//! not keep. So it reports neither FXSR, which every x86-64 processor has,
+//! nor XSAVE, which OSXSAVE implies on a real one: no real processor answers
+//! as this one does, but a program that checks before it saves the state
+//! takes its other path, and one that does not stops by the instruction's
+//! name. LAHF/SAHF, CMPXCHG8B, CMPXCHG16B and CMOV have no intrinsic; the
+//! interpreter executes what compiled code would do with them.
 //!
 //! Every answer comes from [`FEATURES`]: CPUID's leaves ([`cpuid`]), the
 //! bits of `__cpu_model` and `__cpu_features2` that `__builtin_cpu_supports`
@@ -34,8 +39,11 @@ use super::{
 use crate::ir::{
     Align,
     AsmConstraint,
+    AsmTemplatePiece,
     InlineAsm,
+    Type,
     Value,
+    asm_template_pieces,
 };
 
 /// XCR0 as `xgetbv` with index 0 reads it: the operating system manages the
@@ -64,7 +72,6 @@ const FEATURES: &[(Option<&str>, u32, Register, u8)] = &[
     (Some("cmov"), 1, Register::Edx, 15),              // CMOV
     (None, 1, Register::Edx, 19),                      // CLFSH
     (Some("mmx"), 1, Register::Edx, 23),               // MMX
-    (Some("fxsave"), 1, Register::Edx, 24),            // FXSR
     (Some("sse"), 1, Register::Edx, 25),               // SSE
     (Some("sse2"), 1, Register::Edx, 26),              // SSE2
     (Some("sse3"), 1, Register::Ecx, 0),               // SSE3
@@ -77,7 +84,6 @@ const FEATURES: &[(Option<&str>, u32, Register, u8)] = &[
     (Some("movbe"), 1, Register::Ecx, 22),             // MOVBE
     (Some("popcnt"), 1, Register::Ecx, 23),            // POPCNT
     (Some("aes"), 1, Register::Ecx, 25),               // AES
-    (Some("xsave"), 1, Register::Ecx, 26),             // XSAVE
     (Some("osxsave"), 1, Register::Ecx, 27),           // OSXSAVE
     (Some("avx"), 1, Register::Ecx, 28),               // AVX
     (Some("f16c"), 1, Register::Ecx, 29),              // F16C
@@ -105,14 +111,8 @@ const VENDOR: &[u8; 12] = b"BccInterpret";
 const BRAND: &[u8; 48] = b"bcc interpreter's modeled x86-64 processor\0\0\0\0\0\0";
 
 /// The highest basic and extended leaves.
-const MAX_LEAF: u32 = 0xD;
+const MAX_LEAF: u32 = 7;
 const MAX_EXTENDED_LEAF: u32 = EXTENDED + 4;
-
-/// The bytes of the XSAVE area of the x87 and SSE state (the legacy region
-/// and the header), and of the AVX state after them.
-/// Intel SDM Vol. 1, §13.4, "XSAVE Area".
-const XSAVE_LEGACY: u32 = 576;
-const XSAVE_AVX: u32 = 256;
 
 /// CPUID with `leaf` in EAX and `subleaf` in ECX: EAX, EBX, ECX and EDX. A
 /// leaf beyond the highest gives zeros, as AMD's processors answer.
@@ -141,13 +141,6 @@ pub(super) fn cpuid(leaf: u32, subleaf: u32) -> [u32; 4] {
             [0, 0x0001_0800, ecx, edx]
         },
         | 7 if subleaf == 0 => features(7),
-        // The XSAVE area: the state components XCR0 may enable, and the size
-        // of the area for those enabled, which is all of them.
-        | 0xD if subleaf == 0 => {
-            let size = XSAVE_LEGACY + XSAVE_AVX;
-            [low_word(XCR0, 0), size, size, 0]
-        },
-        | 0xD if subleaf == 2 => [XSAVE_AVX, XSAVE_LEGACY, 0, 0],
         | EXTENDED => [MAX_EXTENDED_LEAF, 0, 0, 0],
         | 0x8000_0001 => features(leaf),
         | 0x8000_0002..=0x8000_0004 => {
@@ -198,28 +191,48 @@ fn cpu_model() -> ([u8; 16], [u8; 16]) {
 
 /// An instruction of the modeled processor that a program writes as inline
 /// assembly, which the interpreter runs.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Instruction {
-    Cpuid,
+    /// CPUID, and the operand `<cpuid.h>`'s x86-64 form swaps with `%rbx`
+    /// around it, which then receives EBX.
+    Cpuid(Option<usize>),
     Xgetbv,
+    /// CLFLUSH of the byte operand `N` addresses: no cache to flush.
+    Clflush(usize),
 }
 
 impl Machine<'_, '_, '_> {
     /// Runs inline assembly `asm`, with operand values `args`, when its
     /// template is one instruction the interpreter runs on the modeled
-    /// processor, `cpuid` or `xgetbv`, and each operand stands in one of the
-    /// registers the instruction reads or writes, as `<cpuid.h>`'s macros and
-    /// programs' own `asm` write them; returns whether it ran. CPUID reads
-    /// EAX and ECX and writes EAX, EBX, ECX and EDX, zero-extended; `xgetbv`
-    /// reads ECX, whose only register here is XCR0, and writes EDX:EAX.
-    /// Intel SDM Vol. 2A, "CPUID"; Vol. 2C, "XGETBV".
+    /// processor, and each operand the instruction reads or writes stands in
+    /// a register it uses, as `<cpuid.h>`'s macros and programs' own `asm`
+    /// write them; inputs it does not read are left alone. Returns whether
+    /// it ran. CPUID reads EAX and ECX and writes EAX, EBX, ECX and EDX,
+    /// zero-extended; `xgetbv` reads ECX, whose only register here is XCR0,
+    /// and writes EDX:EAX; CLFLUSH checks that its byte exists.
+    /// Intel SDM Vol. 2A, "CPUID", "CLFLUSH"; Vol. 2C, "XGETBV".
     pub(super) fn modeled_asm(
         &mut self,
         asm: &InlineAsm<'_>,
         args: &[Value],
     ) -> Result<bool, Fault> {
-        let Some((instruction, ebx_operand)) = recognize(asm.template) else {
+        let Some(instruction) = recognize(asm.template) else {
             return Ok(false);
+        };
+        if let Instruction::Clflush(operand) = instruction {
+            if asm.output_count() != 0
+                || asm.operands.get(operand).map(|operand| operand.constraint)
+                    != Some(AsmConstraint::Memory)
+            {
+                return Ok(false);
+            }
+            let at = self.value(args[operand]);
+            _ = self.memory.load(Type::I8, at, Align::BYTE)?;
+            return Ok(true);
+        }
+        let ebx_operand = match instruction {
+            | Instruction::Cpuid(swapped) => swapped,
+            | _ => None,
         };
         let mut registers = [None; 4];
         let mut inputs = [0_u32; 4];
@@ -230,13 +243,18 @@ impl Machine<'_, '_, '_> {
             } else {
                 operand_register(asm, index)
             };
-            let Some(register) = register else {
-                return Ok(false);
-            };
             if operand.output {
+                let Some(register) = register else {
+                    return Ok(false);
+                };
                 registers[register] = Some(index);
                 continue;
             }
+            // An input in no register the instruction reads, such as an
+            // unused immediate, changes nothing.
+            let Some(register) = register else {
+                continue;
+            };
             match self.value(arg) {
                 | RuntimeValue::Int(bits) => inputs[register] = low_word(bits, 0),
                 | _ => poison = true,
@@ -244,9 +262,9 @@ impl Machine<'_, '_, '_> {
         }
         let [eax, _, ecx, _] = inputs;
         let results = match instruction {
-            | Instruction::Cpuid => cpuid(eax, ecx),
             | Instruction::Xgetbv if ecx == 0 => [low_word(XCR0, 0), 0, 0, low_word(XCR0, 1)],
             | Instruction::Xgetbv => return Err(Fault::Unsupported(Unsupported::InlineAsm)),
+            | _ => cpuid(eax, ecx),
         };
         for (register, operand) in registers.into_iter().enumerate() {
             let Some(index) = operand else {
@@ -275,41 +293,143 @@ fn low_word(bits: u128, index: usize) -> u32 {
     )
 }
 
-/// The instruction `template` runs, and for CPUID written as `<cpuid.h>`
-/// writes it on x86-64, which swaps `%rbx` with an operand around it, so
-/// that the operand receives EBX and `%rbx` keeps its value, that operand.
-fn recognize(template: &str) -> Option<(Instruction, Option<usize>)> {
-    let mut lines = template
-        .split(['\n', ';'])
-        .map(str::trim)
-        .filter(|line| !line.is_empty());
-    let first = lines.next()?;
-    let rest = [lines.next(), lines.next(), lines.next()];
-    match (first, rest) {
-        | ("cpuid", [None, None, None]) => Some((Instruction::Cpuid, None)),
-        | ("xgetbv", [None, None, None]) => Some((Instruction::Xgetbv, None)),
-        | (swap, [Some("cpuid"), Some(back), None]) if swap == back =>
-            Some((Instruction::Cpuid, Some(swapped_operand(swap)?))),
-        | _ => None,
-    }
+/// A token of an assembly template: a word (mnemonic or register), an
+/// operand reference, a comma, or the end of an instruction.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Token<'t> {
+    Word(&'t str),
+    Operand(usize),
+    Comma,
+    End,
 }
 
-/// The operand `xchg %rbx, $N` (or `${N:q}`, in either order) swaps with
-/// `%rbx`.
-fn swapped_operand(line: &str) -> Option<usize> {
-    let operands = line
-        .strip_prefix("xchgq")
-        .or_else(|| line.strip_prefix("xchg"))?;
-    let (left, right) = operands.split_once(',')?;
-    let (left, right) = (left.trim(), right.trim());
-    let (("%rbx", other) | (other, "%rbx")) = (left, right) else {
-        return None;
-    };
-    let number = other
-        .strip_prefix("${")
-        .and_then(|rest| rest.strip_suffix(":q}").or_else(|| rest.strip_suffix('}')))
-        .or_else(|| other.strip_prefix('$'))?;
-    number.parse().ok()
+/// The most tokens a recognized template has.
+const MOST_TOKENS: usize = 16;
+
+/// The tokens of `template`, in the AT&T alternative of each dialect
+/// group, without `#` and `/* */` comments or empty instructions; `None`
+/// for a malformed template or one too long to be an instruction this
+/// file recognizes.
+fn tokens(template: &str) -> Option<([Token<'_>; MOST_TOKENS], usize)> {
+    let mut tokens = [Token::End; MOST_TOKENS];
+    let mut count = 0;
+    let (mut alternative, mut line_comment, mut block_comment) = (0, false, false);
+    for piece in asm_template_pieces(template) {
+        match piece.ok()? {
+            | AsmTemplatePiece::DialectOpen => alternative = 0,
+            | AsmTemplatePiece::DialectNext => alternative += 1,
+            | AsmTemplatePiece::DialectClose => alternative = 0,
+            | _ if alternative != 0 || line_comment || block_comment => {},
+            | AsmTemplatePiece::Operand { operand, .. } =>
+                push(&mut tokens, &mut count, Token::Operand(usize::try_from(operand).ok()?))?,
+            | AsmTemplatePiece::UniqueId => return None,
+            | AsmTemplatePiece::Text(text) => {
+                let mut rest = text;
+                while let Some(first) = rest.chars().next() {
+                    if line_comment {
+                        if first == '\n' {
+                            line_comment = false;
+                            push(&mut tokens, &mut count, Token::End)?;
+                        }
+                        rest = &rest[first.len_utf8()..];
+                    } else if block_comment {
+                        match rest.find("*/") {
+                            | Some(end) => {
+                                block_comment = false;
+                                rest = &rest[end + 2..];
+                            },
+                            | None => rest = "",
+                        }
+                    } else if first == '#' {
+                        line_comment = true;
+                    } else if rest.starts_with("/*") {
+                        block_comment = true;
+                        rest = &rest[2..];
+                    } else if first == '\n' || first == ';' {
+                        push(&mut tokens, &mut count, Token::End)?;
+                        rest = &rest[1..];
+                    } else if first == ',' {
+                        push(&mut tokens, &mut count, Token::Comma)?;
+                        rest = &rest[1..];
+                    } else if first.is_whitespace() {
+                        rest = &rest[first.len_utf8()..];
+                    } else {
+                        let end = rest
+                            .find(|c: char| {
+                                c.is_whitespace() || matches!(c, ',' | ';' | '#' | '/')
+                            })
+                            .unwrap_or(rest.len())
+                            .max(first.len_utf8());
+                        push(&mut tokens, &mut count, Token::Word(&rest[..end]))?;
+                        rest = &rest[end..];
+                    }
+                }
+                // A line comment ends at the template's new-line, not at a
+                // piece's end.
+            },
+        }
+    }
+    while count > 0 && tokens[count - 1] == Token::End {
+        count -= 1;
+    }
+    Some((tokens, count))
+}
+
+/// Appends `token` to the `count` tokens of `tokens`: instructions are
+/// separated by one end, and none leads. `None` when they are full.
+fn push<'t>(
+    tokens: &mut [Token<'t>; MOST_TOKENS],
+    count: &mut usize,
+    token: Token<'t>,
+) -> Option<()> {
+    if token == Token::End && (*count == 0 || tokens[*count - 1] == Token::End) {
+        return Some(());
+    }
+    *tokens.get_mut(*count)? = token;
+    *count += 1;
+    Some(())
+}
+
+/// The instruction `template` runs: `cpuid`, `xgetbv`, `clflush $N`, or
+/// CPUID as `<cpuid.h>` writes it on x86-64, which swaps `%rbx` with an
+/// operand around it (`xchg %rbx, $N`, in either order, both times alike),
+/// so that the operand receives EBX and `%rbx` keeps its value.
+fn recognize(template: &str) -> Option<Instruction> {
+    let (tokens, count) = tokens(template)?;
+    let is = |token: Token<'_>, word: &str| matches!(token, Token::Word(text) if text.eq_ignore_ascii_case(word));
+    let swap = |token: Token<'_>| is(token, "xchg") || is(token, "xchgq");
+    match tokens[..count] {
+        | [one] if is(one, "cpuid") => Some(Instruction::Cpuid(None)),
+        | [one] if is(one, "xgetbv") => Some(Instruction::Xgetbv),
+        | [one, Token::Operand(operand)] if is(one, "clflush") =>
+            Some(Instruction::Clflush(operand)),
+        | [
+            first,
+            left,
+            Token::Comma,
+            right,
+            Token::End,
+            middle,
+            Token::End,
+            last,
+            again_left,
+            Token::Comma,
+            again_right,
+        ] if swap(first)
+            && swap(last)
+            && is(middle, "cpuid")
+            && (left, right) == (again_left, again_right) =>
+        {
+            let operand = match (left, right) {
+                | (Token::Operand(operand), other) | (other, Token::Operand(operand))
+                    if is(other, "%rbx") =>
+                    operand,
+                | _ => return None,
+            };
+            Some(Instruction::Cpuid(Some(operand)))
+        },
+        | _ => None,
+    }
 }
 
 /// The register of CPUID's result order (EAX, EBX, ECX, EDX) operand
@@ -399,24 +519,22 @@ mod tests {
             Instruction,
             recognize,
         };
-        assert!(matches!(
-            recognize("cpuid"),
-            Some((Instruction::Cpuid, None))
-        ));
-        assert!(matches!(
+        assert_eq!(recognize("cpuid"), Some(Instruction::Cpuid(None)));
+        assert_eq!(recognize("cpuid # identify"), Some(Instruction::Cpuid(None)));
+        assert_eq!(recognize("/* leaf */ CPUID\n\t"), Some(Instruction::Cpuid(None)));
+        assert_eq!(
             recognize("  xchgq  %rbx,${1:q}\n  cpuid\n  xchgq  %rbx,${1:q}"),
-            Some((Instruction::Cpuid, Some(1)))
-        ));
-        assert!(matches!(
-            recognize("xchg %rbx, $2; cpuid; xchg %rbx, $2"),
-            Some((Instruction::Cpuid, Some(2)))
-        ));
-        assert!(matches!(
-            recognize(" xgetbv "),
-            Some((Instruction::Xgetbv, None))
-        ));
-        assert!(recognize("cpuid\nnop").is_none());
-        assert!(recognize("xchgq %rbx,${1:q}\ncpuid\nxchgq %rbx,${2:q}").is_none());
+            Some(Instruction::Cpuid(Some(1)))
+        );
+        assert_eq!(
+            recognize("$(xchg %rbx, $2$|xchg rbx, $2$); cpuid; xchg %rbx, $2"),
+            Some(Instruction::Cpuid(Some(2)))
+        );
+        assert_eq!(recognize(" xgetbv "), Some(Instruction::Xgetbv));
+        assert_eq!(recognize("clflush $0"), Some(Instruction::Clflush(0)));
+        assert_eq!(recognize("cpuid\nnop"), None);
+        assert_eq!(recognize("nop # cpuid"), None);
+        assert_eq!(recognize("xchgq %rbx,${1:q}\ncpuid\nxchgq %rbx,${2:q}"), None);
     }
 
     #[test]
@@ -427,7 +545,7 @@ mod tests {
         vendor[4..8].copy_from_slice(&edx.to_le_bytes());
         vendor[8..12].copy_from_slice(&ecx.to_le_bytes());
         assert_eq!(&vendor, b"BccInterpret");
-        assert_eq!(max, 0xD);
+        assert_eq!(max, 7);
         assert_eq!(cpuid(0x8000_0000, 0)[0], 0x8000_0004);
     }
 }

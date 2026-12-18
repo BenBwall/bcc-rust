@@ -150,9 +150,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         else {
             return;
         };
-        if before == self.gcc_identity() {
-            self.apply_target(binding, pragma.text, pragma.literal, pragma.literal);
+        if before != self.gcc_identity() {
+            return;
         }
+        // Clang ignores, with its warning, an attribute a redeclaration
+        // after the definition adds, a pragma's too: the body was compiled
+        // with what its own declarations said (`checkNewAttributesAfterDef`).
+        if !self.gcc_identity() {
+            let linked = self.attribute_entity(subject);
+            if self.ignored_after_definition(linked, "target", pragma.literal) {
+                return;
+            }
+        }
+        self.apply_target(binding, pragma.text, pragma.literal, pragma.literal);
     }
 
     /// Carries out the target pragmas up to output token `until` and returns
@@ -171,6 +181,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 break;
             }
             replay.next += 1;
+            let inside = replay
+                .function
+                .is_some_and(|(start, end)| start < pragma.position && pragma.position < end);
             let gcc = matches!(
                 pragma.operation,
                 TargetOperation::Target(_)
@@ -178,15 +191,23 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     | TargetOperation::PopOptions
                     | TargetOperation::ResetOptions
             );
-            if gcc
-                && replay
-                    .function
-                    .is_some_and(|(start, end)| start < pragma.position && pragma.position < end)
-            {
+            if inside {
+                // Clang applies a region opened in a body to the
+                // block-scope declarations after it, which bcc, reading the
+                // regions root by root, does not: refused rather than
+                // skipped.
                 self.target_refusal(
-                    "'#pragma GCC option' is not allowed inside functions",
+                    if gcc {
+                        "'#pragma GCC option' is not allowed inside functions"
+                    } else {
+                        "bcc does not implement '#pragma clang attribute' inside a function"
+                    },
                     pragma.source,
                 );
+                continue;
+            }
+            if let TargetOperation::ClangRefusal { message, source } = pragma.operation {
+                self.target_refusal(message, source);
                 continue;
             }
             let misuse = match replay.regions.apply(pragma.operation, self.types.tu) {
@@ -273,6 +294,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 return;
             },
             | Some(_) if !gcc => return,
+            // GCC builds no options of a declaration's own when its
+            // `target` leaves every option as the command line has it
+            // (`ix86_valid_target_attribute_tree` returns none), and the
+            // declaration then keeps the earlier one's
+            // (`merge_decls` in `c/c-decl.cc`): `no-rdrnd` on a
+            // redeclaration of an `rdrnd` function changes nothing.
+            | Some(_) if command_line.target_attribute(text).is_command_line(command_line) =>
+                return,
             | _ => command_line.target_attribute(text),
         };
         let text = self.scratch.alloc_str(text);

@@ -14,6 +14,10 @@ use std::path::Path;
 
 use super::super::super::{
     Expander,
+    token::{
+        StringTokenType,
+        TokenType,
+    },
     errors::{
         PreprocessorError,
         PreprocessorErrorType,
@@ -92,6 +96,16 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
             | _ => TargetOperation::ResetOptions,
         };
         let before = self.state.target_regions.gcc().map(|text| text.text);
+        // A pragma that leaves every option as the command line has it
+        // changes nothing where a list is in force, as GCC keeps the
+        // options it had (`ix86_pragma_target_parse` with no new options).
+        if let (TargetOperation::Target(text), Some(current)) = (operation, before) {
+            let command_line = self.context.configuration.code_options().x86_features;
+            let joined = format_in!(self.scratch, "{current}\n{}", text.text);
+            if command_line.target_attribute(joined).is_command_line(command_line) {
+                return;
+            }
+        }
         if self.state.target_regions.apply(own, arena) == Err(TargetMisuse::PopWithoutPush) {
             self.target_pragma_problem(TargetPragmaProblem::PopWithoutPush, end);
             return;
@@ -123,7 +137,7 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
             let mut part = false;
             while let Some(string) = tokens
                 .get(index)
-                .and_then(|token| self.narrow_string(*token))
+                .and_then(|&token| self.gcc_string(token))
             {
                 text.push_str(string);
                 literal = Some(tokens[index].source_vectors);
@@ -167,6 +181,20 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
         (!faulty && !text.is_empty()).then_some(TargetText { text, literal })
     }
 
+    /// The characters `token` stands for when it is an unprefixed string
+    /// literal, its escape sequences decoded, as GCC reads its pragmas'
+    /// strings (`pragma_lex` gives the literal's value).
+    /// C99: §6.4.4.4 and §6.4.5, pp. 59-62; PDF pp. 71-74.
+    fn gcc_string(&mut self, token: PreprocessorToken) -> Option<&'tu str> {
+        self.narrow_string(token)?;
+        let token = self.map_preprocessor_token(token)?;
+        let TokenType::String(StringTokenType::String(contents)) = token.kind else {
+            return None;
+        };
+        let decoded = self.context.literal_text_in(self.scratch, contents, false)?;
+        Some(&*self.context.tu_arena().alloc_str(decoded))
+    }
+
     /// The characters of `token` when it is an unprefixed string literal,
     /// as GCC's pragmas take only those.
     fn narrow_string(&self, token: PreprocessorToken) -> Option<&'tu str> {
@@ -190,8 +218,8 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
         let macros = |target: &Option<crate::target::FunctionTarget>| {
             let mut names = ArenaVec::new_in(self.scratch);
             match target {
-                | Some(target) => names.extend(target.macros()),
-                | None => names.extend(command_line.macros()),
+                | Some(target) => names.extend(target.pragma_macros()),
+                | None => names.extend(command_line.pragma_macros()),
             }
             names
         };
@@ -257,14 +285,32 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
             namespace = Some(&*self.context.tu_arena().alloc_str(name));
             index += 2;
         }
+        let push = tokens.get(index).map_or(clang.source_vectors, |token| token.source_vectors);
         let operation = match spelling_at(self.context, &tokens, index) {
-            | "push" => TargetOperation::ClangPush {
+            | "push" if index + 1 == tokens.len() => TargetOperation::ClangPush {
                 namespace,
-                target: self.clang_pragma_target(&tokens[index + 1..]),
+                target: None,
+            },
+            | "push" => match self.clang_attribute_operand(&tokens[index + 1..], push) {
+                | Ok((target, refusal)) => {
+                    if let Some(refusal) = refusal {
+                        self.retain_target_pragma(refusal, clang.source_vectors);
+                    }
+                    TargetOperation::ClangPush { namespace, target }
+                },
+                | Err(refusal) => refusal,
             },
             | "pop" => TargetOperation::ClangPop { namespace },
-            | "(" if namespace.is_none() =>
-                TargetOperation::ClangAttribute(self.clang_pragma_target(&tokens[index..])),
+            | "(" if namespace.is_none() => match self.clang_attribute_operand(&tokens[index..], push)
+            {
+                | Ok((target, refusal)) => {
+                    if let Some(refusal) = refusal {
+                        self.retain_target_pragma(refusal, clang.source_vectors);
+                    }
+                    TargetOperation::ClangAttribute(target)
+                },
+                | Err(refusal) => refusal,
+            },
             | _ => return,
         };
         self.retain_target_pragma(operation, clang.source_vectors);
@@ -289,6 +335,10 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
             },
             | TargetOperation::ClangAttribute(target) =>
                 TargetOperation::ClangAttribute(retain(target)),
+            | TargetOperation::ClangRefusal { message, source } => TargetOperation::ClangRefusal {
+                message,
+                source: self.context.retain_preprocessor_range(source),
+            },
             | other => other,
         };
         let source = self.context.retain_preprocessor_range(source);
@@ -299,46 +349,259 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
         });
     }
 
-    /// The text of a `target` attribute in `#pragma clang attribute`'s
-    /// operand `tokens`, `(attributes, apply_to = subjects)`, when the
-    /// subjects name functions: `function` without a rule after it, alone
-    /// or in `any(...)`.
-    fn clang_pragma_target(&self, tokens: &[PreprocessorToken]) -> Option<TargetText<'tu>> {
+    /// Reads `#pragma clang attribute`'s operand `tokens`, `(attributes,
+    /// apply_to = subjects)`, after `push` at `push`, as Clang's
+    /// `PragmaAttributeHandler` and `Parser::HandlePragmaAttribute` do: the
+    /// text of a `target` that applies to functions, and the refusal of what
+    /// Clang refuses there or bcc does not implement, kept for semantic
+    /// analysis to report as Clang reports it, while parsing. `Err` when the
+    /// pragma pushes nothing, as Clang's pushes nothing for a malformed one.
+    fn clang_attribute_operand(
+        &self,
+        tokens: &[PreprocessorToken],
+        push: SourceVectors,
+    ) -> Result<PragmaOperand<'tu>, TargetOperation<'tu>> {
         let spelling = |token: &PreprocessorToken| self.context.string_cache.at(token.contents);
-        let apply = tokens
-            .iter()
-            .position(|token| spelling(token) == "apply_to")?;
-        let functions = tokens[apply..].iter().enumerate().any(|(at, token)| {
-            spelling(token) == "function"
-                && tokens
-                    .get(apply + at + 1)
-                    .is_none_or(|next| spelling(next) != "(")
-        });
-        if !functions {
-            return None;
+        let at = |index: usize| tokens.get(index).map_or(push, |token| token.source_vectors);
+        let refusal = |text: &str, source: SourceVectors| TargetOperation::ClangRefusal {
+            message: self.context.tu_arena().alloc_str(text),
+            source,
+        };
+        if tokens.first().map(spelling) != Some("(") {
+            return Err(refusal("expected '('", at(0)));
         }
-        let name = tokens[..apply].iter().position(|token| {
-            matches!(spelling(token), "target" | "__target__") && token.kind.is_identifier()
-        })?;
-        if tokens.get(name + 1).map(spelling) != Some("(") {
-            return None;
+        let close = matching(tokens, 0, spelling).ok_or_else(|| refusal("expected ')'", at(tokens.len())))?;
+        if close + 1 < tokens.len() {
+            return Err(refusal(
+                "extra tokens after attribute in a '#pragma clang attribute push'",
+                at(close + 1),
+            ));
         }
+        let comma = top_level(tokens, 1, close, ",", spelling)
+            .ok_or_else(|| refusal("expected ','", at(close)))?;
+        if tokens.get(comma + 1).map(spelling) != Some("apply_to")
+            || tokens.get(comma + 2).map(spelling) != Some("=")
+        {
+            return Err(refusal(
+                "expected attribute subject set specifier 'apply_to'",
+                at(comma + 1),
+            ));
+        }
+        // The subjects: one rule, or `any(` rules `)`; a rule is a name and
+        // perhaps a parenthesized refinement.
+        let mut rules = ArenaVec::new_in(self.scratch);
+        let mut index = comma + 3;
+        let any = tokens.get(index).map(spelling) == Some("any")
+            && tokens.get(index + 1).map(spelling) == Some("(");
+        let end = if any {
+            let end = matching(tokens, index + 1, spelling)
+                .filter(|&end| end < close)
+                .ok_or_else(|| refusal("expected ')'", at(close)))?;
+            index += 2;
+            end
+        } else {
+            close
+        };
+        while index < end {
+            let token = tokens[index];
+            let name = spelling(&token);
+            if !token.kind.is_identifier() || !SUBJECT_RULES.contains(&name) {
+                let text = format_in!(self.scratch, "unknown attribute subject rule '{name}'");
+                return Err(refusal(text, token.source_vectors));
+            }
+            index += 1;
+            let refined = tokens.get(index).map(spelling) == Some("(");
+            if refined {
+                index = matching(tokens, index, spelling)
+                    .filter(|&close| close < end)
+                    .ok_or_else(|| refusal("expected ')'", at(end)))?
+                    + 1;
+            }
+            rules.push((name, refined));
+            match tokens.get(index).map(spelling) {
+                | Some(",") if any && index + 1 < end => index += 1,
+                | _ if index == end => {},
+                | _ => {
+                    return Err(refusal(
+                        "extra tokens after attribute in a '#pragma clang attribute push'",
+                        at(index),
+                    ));
+                },
+            }
+        }
+        if any && end + 1 != close {
+            return Err(refusal(
+                "extra tokens after attribute in a '#pragma clang attribute push'",
+                at(end + 1),
+            ));
+        }
+        if rules.is_empty() {
+            return Err(refusal("expected an identifier that corresponds to an attribute subject rule", at(index)));
+        }
+        let (target, other) = self.clang_pragma_attributes(&tokens[1..comma], push)?;
+        if let Some((name, source)) = other {
+            let text = format_in!(
+                self.scratch,
+                "bcc does not implement attribute '{name}' in '#pragma clang attribute'"
+            );
+            return Ok((None, Some(refusal(text, source))));
+        }
+        // `target` applies to functions alone; a refinement such as
+        // `function(is_member)` matches nothing in C.
+        if let Some(&(name, _)) = rules.iter().find(|&&(name, _)| name != "function") {
+            let text = format_in!(self.scratch, "attribute 'target' cannot be applied to '{name}'");
+            return Ok((None, Some(refusal(text, push))));
+        }
+        let functions = rules.iter().any(|&(_, refined)| !refined);
+        Ok((target.filter(|_| functions), None))
+    }
+
+    /// The attributes of `#pragma clang attribute`'s operand `tokens`,
+    /// written `__attribute__((...))`, `[[...]]` or `__declspec(...)`: the
+    /// text of a `target` among them, and the first other attribute, with
+    /// where its name stands, which bcc does not apply from the pragma.
+    fn clang_pragma_attributes(
+        &self,
+        tokens: &[PreprocessorToken],
+        push: SourceVectors,
+    ) -> Result<PragmaAttributes<'tu>, TargetOperation<'tu>> {
+        let spelling = |token: &PreprocessorToken| self.context.string_cache.at(token.contents);
+        let words: [Option<&str>; 2] = [tokens.first().map(spelling), tokens.get(1).map(spelling)];
+        let (begin, end) = match words {
+            | [Some("__attribute__" | "__attribute"), Some("(")] if tokens.len() >= 5 => (3, tokens.len() - 2),
+            | [Some("["), Some("[")] if tokens.len() >= 4 => (2, tokens.len() - 2),
+            | [Some("__declspec"), Some("(")] if tokens.len() >= 3 => (2, tokens.len() - 1),
+            | _ => {
+                return Err(TargetOperation::ClangRefusal {
+                    message: "expected an attribute that is specified using the GNU, C++11 or \
+                              '__declspec' syntax",
+                    source: tokens.first().map_or(push, |token| token.source_vectors),
+                });
+            },
+        };
+        let mut target = None;
+        let mut other = None;
+        let mut index = begin;
+        while index < end {
+            let mut name = index;
+            if tokens.get(index + 1).map(spelling) == Some(":")
+                && tokens.get(index + 2).map(spelling) == Some(":")
+            {
+                name = index + 3;
+            }
+            let Some(&token) = tokens.get(name).filter(|_| name < end) else {
+                break;
+            };
+            let after = if tokens.get(name + 1).map(spelling) == Some("(") {
+                matching(tokens, name + 1, spelling).map_or(end, |close| close + 1)
+            } else {
+                name + 1
+            };
+            let written = spelling(&token);
+            let bare = written.trim_start_matches("__").trim_end_matches("__");
+            if token.kind.is_identifier() && bare == "target" && after > name + 2 {
+                target = target.or_else(|| self.attribute_strings(&tokens[name + 2..after - 1]));
+            } else if token.kind.is_identifier() {
+                other = other.or_else(|| {
+                    Some((&*self.context.tu_arena().alloc_str(written), token.source_vectors))
+                });
+            }
+            index = after;
+            if tokens.get(index).map(spelling) == Some(",") {
+                index += 1;
+            }
+        }
+        Ok((target, other))
+    }
+
+    /// The text of adjacent unprefixed string literals `tokens`, and where
+    /// the last stands.
+    fn attribute_strings(&self, tokens: &[PreprocessorToken]) -> Option<TargetText<'tu>> {
         let mut text = ArenaString::new_in(self.context.tu_arena());
         let mut literal = None;
-        for token in &tokens[name + 2..apply] {
-            match self.narrow_string(*token) {
-                | Some(part) => {
-                    text.push_str(part);
-                    literal = Some(token.source_vectors);
-                },
-                | None => break,
-            }
+        for token in tokens {
+            text.push_str(self.narrow_string(*token)?);
+            literal = Some(token.source_vectors);
         }
         Some(TargetText {
             text:    text.into_str(),
             literal: literal?,
         })
     }
+}
+
+/// A `#pragma clang attribute` operand's `target` text, if it gives
+/// functions one, and what bcc refuses of the pragma, kept to report.
+type PragmaOperand<'tu> = (Option<TargetText<'tu>>, Option<TargetOperation<'tu>>);
+
+/// The text of a `target` among a pragma's attributes, and the name of the
+/// first other attribute, with where it stands.
+type PragmaAttributes<'tu> = (Option<TargetText<'tu>>, Option<(&'tu str, SourceVectors)>);
+
+/// The attribute subject rules Clang knows (`SubjectMatchRule` in its
+/// `Attr.td`); another name is its error.
+const SUBJECT_RULES: [&str; 17] = [
+    "block",
+    "enum",
+    "enum_constant",
+    "field",
+    "function",
+    "hasType",
+    "namespace",
+    "objc_category",
+    "objc_class",
+    "objc_implementation",
+    "objc_interface",
+    "objc_method",
+    "objc_property",
+    "objc_protocol",
+    "record",
+    "type_alias",
+    "variable",
+];
+
+/// The index of the token that closes the parenthesis or bracket at
+/// `open` in `tokens`.
+fn matching<'s>(
+    tokens: &[PreprocessorToken],
+    open: usize,
+    spelling: impl Fn(&PreprocessorToken) -> &'s str,
+) -> Option<usize> {
+    let mut depth = 0_usize;
+    for (index, token) in tokens.iter().enumerate().skip(open) {
+        match spelling(token) {
+            | "(" | "[" => depth += 1,
+            | ")" | "]" => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(index);
+                }
+            },
+            | _ => {},
+        }
+    }
+    None
+}
+
+/// The first `text` token between `begin` and `end` outside every nested
+/// parenthesis or bracket.
+fn top_level<'s>(
+    tokens: &[PreprocessorToken],
+    begin: usize,
+    end: usize,
+    text: &str,
+    spelling: impl Fn(&PreprocessorToken) -> &'s str,
+) -> Option<usize> {
+    let mut depth = 0_usize;
+    for (index, token) in tokens.iter().enumerate().take(end).skip(begin) {
+        match spelling(token) {
+            | "(" | "[" => depth += 1,
+            | ")" | "]" => depth = depth.saturating_sub(1),
+            | found if found == text && depth == 0 => return Some(index),
+            | _ => {},
+        }
+    }
+    None
 }
 
 /// The spelling of `tokens[index]`, or nothing past the end.

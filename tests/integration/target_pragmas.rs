@@ -295,4 +295,234 @@ unsigned call_defined(unsigned a, unsigned b) { return defined(a, b); }
         );
         assert!(output.status.success(), "{}", stderr(&output));
     }
+
+    /// The feature macros GCC 14 defines after each feature bcc's command
+    /// line implements turned on (or none) and then each such or baseline
+    /// feature turned off (or none), each in a pragma of its own, as
+    /// `scripts/generate_x86_gcc_pragma_matrix.py` measured them: GCC turns
+    /// on what a feature needs, off what needs it, and keeps on what one
+    /// pragma brought by default after a later pragma turns its source off.
+    /// The same options give the code its features.
+    #[test]
+    fn gcc_pragma_macros_follow_gccs_matrix() {
+        const MACROS: [&str; 35] = [
+            "__SSE3__", "__SSSE3__", "__SSE4_1__", "__SSE4_2__", "__POPCNT__", "__CRC32__",
+            "__AVX__", "__AVX2__", "__FMA__", "__F16C__", "__BMI__", "__BMI2__", "__LZCNT__",
+            "__MOVBE__", "__AES__", "__PCLMUL__", "__XSAVE__", "__LAHF_SAHF__", "__RDRND__",
+            "__RDSEED__", "__SHA__", "__ADX__", "__FSGSBASE__", "__XSAVEOPT__", "__XSAVEC__",
+            "__XSAVES__", "__CLFLUSHOPT__", "__CLWB__", "__RDPID__", "__MMX__", "__FXSR__",
+            "__SSE__", "__SSE_MATH__", "__SSE2__", "__SSE2_MATH__",
+        ];
+        let expected = fs::read_to_string(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/preprocessing/gcc-target-pragma-matrix.txt"),
+        )
+        .unwrap();
+        let mut source = String::new();
+        for line in expected.lines() {
+            let label = line.split(": ").next().unwrap();
+            let (enable, disable) = label.split_once(",no-").unwrap();
+            source.push_str("#pragma GCC push_options\n");
+            if !enable.is_empty() {
+                source.push_str(&format!("#pragma GCC target(\"{enable}\")\n"));
+            }
+            if !disable.is_empty() {
+                source.push_str(&format!("#pragma GCC target(\"no-{disable}\")\n"));
+            }
+            source.push_str(&format!("REGION \"{label}\"\n"));
+            for name in MACROS {
+                source.push_str(&format!("#ifdef {name}\n\"{name}\"\n#endif\n"));
+            }
+            source.push_str("#pragma GCC pop_options\n");
+        }
+        let output = bcc(&["--compiler-identity=gcc", "-E"], &source);
+        assert!(output.status.success(), "{}", stderr(&output));
+        let mut rows: Vec<Vec<String>> = Vec::new();
+        for line in stdout(&output).lines() {
+            let line = line.trim();
+            if let Some(label) = line.strip_prefix("REGION ") {
+                rows.push(vec![label.trim_matches('"').to_owned()]);
+            } else if line.starts_with('"')
+                && let Some(row) = rows.last_mut()
+            {
+                row.push(line.trim_matches('"').to_owned());
+            }
+        }
+        let actual: String = rows
+            .into_iter()
+            .map(|mut row| {
+                let label = row.remove(0);
+                row.sort();
+                format!("{label}: {}\n", row.join(" "))
+            })
+            .collect();
+        let differences: Vec<_> = expected
+            .lines()
+            .zip(actual.lines())
+            .filter(|(want, got)| want != got)
+            .collect();
+        assert!(
+            differences.is_empty() && expected.lines().count() == actual.lines().count(),
+            "{} of {} cases differ, first: {:#?}",
+            differences.len(),
+            expected.lines().count(),
+            differences.iter().take(8).collect::<Vec<_>>()
+        );
+    }
+
+    const RDRAND_BODY: &str = "{ unsigned x; return __builtin_ia32_rdrand32_step(&x); }";
+
+    /// A body keeps the features its definition had. Clang ignores, with its
+    /// warning, a `target` a later declaration adds, from a pragma region
+    /// or written: the earlier body is neither given AVX2 nor allowed
+    /// RDRAND.
+    #[test]
+    fn clang_regions_never_change_an_earlier_definition() {
+        let vector = "typedef int V __attribute__((vector_size(32))); void add(V *p, V *a, V *b) \
+                      { *p = *a + *b; }\n#pragma clang attribute \
+                      push(__attribute__((target(\"avx2\"))), apply_to = function)\nvoid add(V \
+                      *, V *, V *);\n#pragma clang attribute pop\n";
+        let output = bcc(&["--compiler-identity=clang", "-O2", "-S", "-o", "-"], vector);
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(
+            stderr(&output).contains("warning: attribute declaration must precede definition"),
+            "{}",
+            stderr(&output)
+        );
+        assert!(!stdout(&output).contains("ymm"), "{}", stdout(&output));
+        for later in [
+            "#pragma clang attribute push(__attribute__((target(\"rdrnd\"))), apply_to = \
+             function)\nint f(void);\n#pragma clang attribute pop\n",
+            "__attribute__((target(\"rdrnd\"))) int f(void);\n",
+        ] {
+            let program = format!("int f(void) {RDRAND_BODY}\n{later}");
+            let output = bcc(&["--compiler-identity=clang", "-O0", "-S", "-o", "-"], &program);
+            assert!(
+                stderr(&output).contains("needs target feature rdrnd"),
+                "{later}: {}",
+                stderr(&output)
+            );
+        }
+    }
+
+    /// GCC keeps an earlier declaration's options where a later one's
+    /// `target` leaves every option as the command line has it (a
+    /// `no-rdrnd` region), before or after the definition, and replaces them
+    /// with any other.
+    #[test]
+    fn gcc_redeclarations_keep_or_replace_options_as_gcc_does() {
+        for program in [
+            format!(
+                "#pragma GCC target(\"rdrnd\")\nint f(void);\n#pragma GCC \
+                 reset_options\n#pragma GCC target(\"no-rdrnd\")\nint f(void) {RDRAND_BODY}\n"
+            ),
+            format!(
+                "#pragma GCC target(\"rdrnd\")\nint f(void) {RDRAND_BODY}\n#pragma GCC \
+                 reset_options\n#pragma GCC target(\"no-rdrnd\")\nint f(void);\n"
+            ),
+        ] {
+            let output = bcc(&["--compiler-identity=gcc", "-O0", "-S", "-o", "-"], &program);
+            assert!(output.status.success(), "{program}: {}", stderr(&output));
+            assert!(stdout(&output).contains("rdrand"), "{program}");
+        }
+        let replaced = format!(
+            "__attribute__((target(\"rdrnd\"))) int f(void) {RDRAND_BODY}\n\
+             __attribute__((target(\"rdseed\"))) int f(void);\n"
+        );
+        let output = bcc(&["--compiler-identity=gcc", "-O0", "-S", "-o", "-"], &replaced);
+        assert!(
+            stderr(&output).contains("needs isa option -mrdrnd"),
+            "{}",
+            stderr(&output)
+        );
+    }
+
+    /// Popping one namespace's group leaves a later group of another.
+    #[test]
+    fn clang_pops_only_their_namespace() {
+        let program = format!(
+            "#pragma clang attribute first.push(__attribute__((target(\"avx2\"))), apply_to = \
+             function)\n#pragma clang attribute second.push(__attribute__((target(\"rdrnd\"))), \
+             apply_to = function)\n#pragma clang attribute first.pop\nint f(void) \
+             {RDRAND_BODY}\n#pragma clang attribute second.pop\n"
+        );
+        let output = bcc(&["--compiler-identity=clang", "-O0", "-S", "-o", "-"], &program);
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(stdout(&output).contains("rdrand"), "{}", stdout(&output));
+    }
+
+    /// What bcc does not carry out of `#pragma clang attribute` it refuses
+    /// by name: another attribute than `target`, and a region inside a
+    /// function; what Clang refuses of the subjects, in Clang's words.
+    #[test]
+    fn clang_attribute_pragmas_refuse_what_bcc_does_not_apply() {
+        let cases = [
+            (
+                "section(\"review\")",
+                "function",
+                "error: bcc does not implement attribute 'section' in '#pragma clang attribute'",
+            ),
+            (
+                "target(\"rdrnd\")",
+                "variable",
+                "error: attribute 'target' cannot be applied to 'variable'",
+            ),
+            (
+                "target(\"rdrnd\")",
+                "any(function, variable)",
+                "error: attribute 'target' cannot be applied to 'variable'",
+            ),
+            (
+                "target(\"rdrnd\")",
+                "bogus",
+                "error: unknown attribute subject rule 'bogus'",
+            ),
+            (
+                "target(\"rdrnd\")",
+                "function bogus",
+                "error: extra tokens after attribute in a '#pragma clang attribute push'",
+            ),
+        ];
+        for (attribute, subjects, expected) in cases {
+            let program = format!(
+                "#pragma clang attribute push(__attribute__(({attribute})), apply_to = \
+                 {subjects})\nint f(void) {{ return 0; }}\n#pragma clang attribute pop\n"
+            );
+            let output = bcc(&["--compiler-identity=clang", "-fsyntax-only"], &program);
+            assert!(
+                stderr(&output).contains(expected),
+                "{subjects}: {}",
+                stderr(&output)
+            );
+        }
+        let inside = "int g(void) {\n#pragma clang attribute push(__attribute__((target(\"rdrnd\"\
+                      ))), apply_to = function)\n  extern int h(void);\n#pragma clang attribute \
+                      pop\n  return 0;\n}\n";
+        let output = bcc(&["--compiler-identity=clang", "-fsyntax-only"], inside);
+        assert!(
+            stderr(&output)
+                .contains("error: bcc does not implement '#pragma clang attribute' inside a function"),
+            "{}",
+            stderr(&output)
+        );
+        let member = "#pragma clang attribute push(__attribute__((target(\"rdrnd\"))), apply_to = \
+                      function(is_member))\nint f(void) { unsigned x; return \
+                      __builtin_ia32_rdrand32_step(&x); }\n#pragma clang attribute pop\n";
+        let output = bcc(&["--compiler-identity=clang", "-O0", "-S", "-o", "-"], member);
+        assert!(
+            stderr(&output).contains("needs target feature rdrnd"),
+            "{}",
+            stderr(&output)
+        );
+    }
+
+    /// GCC reads a pragma's string as its value, escapes decoded.
+    #[test]
+    fn gcc_pragma_strings_are_decoded() {
+        let program = format!("#pragma GCC target(\"rd\\162nd\")\nint f(void) {RDRAND_BODY}\n");
+        let output = bcc(&["--compiler-identity=gcc", "-O0", "-S", "-o", "-"], &program);
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(stdout(&output).contains("rdrand"));
+    }
 }
+
