@@ -1340,7 +1340,7 @@
     "argv": [
      "sh",
      "-c",
-     "make -B DISPATCH=1 MOREFLAGS=-DXXH_DEBUGLEVEL=1 xxhsum > /dev/null && echo hello | ./xxhsum -H3"
+     "make -B DISPATCH=1 MOREFLAGS=-DXXH_DISPATCH_DEBUG xxhsum > /dev/null && echo hello | ./xxhsum -H3"
     ],
     "timeout": 1800,
     "capture": "xxHash dispatch: (\\S+) support detected",
@@ -1442,7 +1442,8 @@
      "--output-on-failure"
     ],
     "timeout": 3600,
-    "summary": "ctest"
+    "summary": "ctest",
+    "continue": true
    },
    {
     "name": "selftest",
@@ -1919,6 +1920,480 @@
   "artifacts": [
    "{top}/deps/jemalloc/config.log",
    "{top}/deps/jemalloc/include/jemalloc/internal/jemalloc_internal_defs.h"
+  ]
+ },
+ "musl": {
+  "version": "1.2.5",
+  "summary": "musl libc; its own configure script probing CC flag by flag (config.mak), inline assembly and x86-64 .s sources; a static program linked against the built libc.a",
+  "archives": [
+   {
+    "file": "musl-1.2.5.tar.gz",
+    "sha256": "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4",
+    "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz"
+   }
+  ],
+  "top": "musl-1.2.5",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure",
+     "--disable-shared"
+    ],
+    "timeout": 900
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 5400
+   },
+   {
+    "name": "smoke",
+    "kind": "test",
+    "argv": [
+     "sh",
+     "{data}/musl_smoke.sh"
+    ],
+    "timeout": 600,
+    "record_output": "all",
+    "summary": {
+     "kind": "regex",
+     "pass": "^(sorted|format|strtod|strtol|math|heap|regex|threads|setjmp|wide|time|snprintf) ",
+     "expect": 13
+    }
+   }
+  ],
+  "artifacts": [
+   "{top}/config.mak"
+  ]
+ },
+ "busybox": {
+  "version": "1.36.1",
+  "summary": "BusyBox; Kconfig defconfig (without tc, whose CBQ the 6.8 kernel headers dropped), GNU C throughout; its own testsuite",
+  "archives": [
+   {
+    "file": "busybox-1.36.1.tar.bz2",
+    "sha256": "b8cc24c9574d809e7279c3be349795c5d5ceb6fdf19ca709f80cde50e47de314",
+    "url": "https://busybox.net/downloads/busybox-1.36.1.tar.bz2"
+   }
+  ],
+  "top": "busybox-1.36.1",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "make",
+     "defconfig"
+    ],
+    "timeout": 600
+   },
+   {
+    "name": "configure-tc",
+    "kind": "configure",
+    "argv": [
+     "sed",
+     "-i",
+     "s/^CONFIG_TC=y/# CONFIG_TC is not set/",
+     ".config"
+    ],
+    "timeout": 60
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}",
+     "CC={cc}"
+    ],
+    "timeout": 5400
+   },
+   {
+    "name": "check",
+    "kind": "test",
+    "argv": [
+     "make",
+     "check",
+     "CC={cc}"
+    ],
+    "timeout": 3600,
+    "tolerate_exit": true,
+    "summary": {
+     "kind": "regex",
+     "pass": "^PASS: ",
+     "fail": "^FAIL: "
+    }
+   }
+  ],
+  "artifacts": [
+   "{top}/.config",
+   "{top}/include/autoconf.h"
+  ]
+ },
+ "cpython": {
+  "version": "3.13.1",
+  "summary": "CPython; Autoconf, computed gotos, atomics, the bundled libmpdec, expat and HACL*; a subset of its regression tests",
+  "archives": [
+   {
+    "file": "Python-3.13.1.tar.xz",
+    "sha256": "9cf9427bee9e2242e3877dd0f6b641c1853ca461f39d6503ce260a59c80bf0d9",
+    "url": "https://www.python.org/ftp/python/3.13.1/Python-3.13.1.tar.xz"
+   }
+  ],
+  "top": "Python-3.13.1",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure",
+     "--without-ensurepip",
+     "--with-computed-gotos"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 7200
+   },
+   {
+    "name": "test",
+    "kind": "test",
+    "argv": [
+     "./python",
+     "-m",
+     "test",
+     "-j3",
+     "--timeout=1200",
+     "-u",
+     "none",
+     "test_grammar",
+     "test_opcodes",
+     "test_long",
+     "test_float",
+     "test_int",
+     "test_complex",
+     "test_dict",
+     "test_list",
+     "test_set",
+     "test_tuple",
+     "test_unicode",
+     "test_str",
+     "test_bytes",
+     "test_re",
+     "test_json",
+     "test_math",
+     "test_cmath",
+     "test_struct",
+     "test_itertools",
+     "test_functools",
+     "test_decimal",
+     "test_fractions",
+     "test_statistics",
+     "test_datetime",
+     "test_zlib",
+     "test_hashlib",
+     "test_threading",
+     "test_generators",
+     "test_exceptions",
+     "test_class",
+     "test_descr",
+     "test_gc",
+     "test_weakref",
+     "test_array",
+     "test_memoryview",
+     "test_pickle",
+     "test_marshal",
+     "test_codecs",
+     "test_csv",
+     "test_heapq",
+     "test_bisect",
+     "test_collections",
+     "test_random",
+     "test_time",
+     "test_os",
+     "test_sort",
+     "test_sys",
+     "test_ast",
+     "test_compile",
+     "test_capi"
+    ],
+    "timeout": 5400,
+    "tolerate_exit": true,
+    "summary": {
+     "kind": "regex",
+     "pass": "\\[\\s*\\d+/\\d+(?:/\\d+)?\\] test_\\S+ passed",
+     "fail": "\\[\\s*\\d+/\\d+(?:/\\d+)?\\] test_\\S+ failed"
+    }
+   }
+  ],
+  "artifacts": [
+   "{top}/pyconfig.h",
+   "{top}/config.log"
+  ]
+ },
+ "jq": {
+  "version": "1.7.1",
+  "summary": "jq; Autoconf with its bundled oniguruma's own configure, decNumber; make check",
+  "archives": [
+   {
+    "file": "jq-1.7.1.tar.gz",
+    "sha256": "478c9ca129fd2e3443fe27314b455e211e0d8c60bc8ff7df703873deeee580c2",
+    "url": "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-1.7.1.tar.gz"
+   }
+  ],
+  "top": "jq-1.7.1",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure",
+     "--with-oniguruma=builtin",
+     "--disable-docs",
+     "--disable-valgrind"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "check",
+    "kind": "test",
+    "argv": [
+     "make",
+     "check",
+     "-j{jobs}"
+    ],
+    "timeout": 3600,
+    "summary": "automake"
+   }
+  ],
+  "artifacts": [
+   "{top}/config.log",
+   "{top}/modules/oniguruma/src/config.h"
+  ]
+ },
+ "make": {
+  "version": "4.4.1",
+  "summary": "GNU Make; Autoconf and gnulib; its Perl test suite (make check)",
+  "archives": [
+   {
+    "file": "make-4.4.1.tar.gz",
+    "sha256": "dd16fb1d67bfab79a72f5e8390735c49e3e8e70b4945a15ab1f81ddb78658fb3",
+    "url": "https://ftp.gnu.org/gnu/make/make-4.4.1.tar.gz"
+   }
+  ],
+  "top": "make-4.4.1",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure",
+     "--disable-nls"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "check",
+    "kind": "test",
+    "argv": [
+     "make",
+     "check"
+    ],
+    "timeout": 3600,
+    "tolerate_exit": true,
+    "summary": {
+     "kind": "regex",
+     "pass": "^\\d+ Tests? in \\d+ Categor(?:y|ies) Complete \\.\\.\\. No Failures",
+     "fail": "^\\d+ Tests? in \\d+ Categor(?:y|ies) Failed"
+    }
+   }
+  ],
+  "artifacts": [
+   "{top}/src/config.h",
+   "{top}/config.log"
+  ]
+ },
+ "grep": {
+  "version": "3.11",
+  "summary": "GNU grep; Autoconf and gnulib (several hundred probes); make check (grep's tests and gnulib's)",
+  "archives": [
+   {
+    "file": "grep-3.11.tar.xz",
+    "sha256": "1db2aedde89d0dea42b16d9528f894c8d15dae4e190b59aecc78f5a951276eab",
+    "url": "https://ftp.gnu.org/gnu/grep/grep-3.11.tar.xz"
+   }
+  ],
+  "top": "grep-3.11",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure",
+     "--disable-nls"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "check",
+    "kind": "test",
+    "argv": [
+     "make",
+     "check",
+     "-j{jobs}"
+    ],
+    "timeout": 3600,
+    "summary": "automake"
+   }
+  ],
+  "artifacts": [
+   "{top}/config.h",
+   "{top}/config.log"
+  ]
+ },
+ "libxml2": {
+  "version": "2.13.5",
+  "summary": "libxml2; Autoconf and libtool, threads; make check (runtest, testapi, testchar and the rest)",
+  "archives": [
+   {
+    "file": "libxml2-2.13.5.tar.xz",
+    "sha256": "74fc163217a3964257d3be39af943e08861263c4231f9ef5b496b6f6d4c7b2b6",
+    "url": "https://download.gnome.org/sources/libxml2/2.13/libxml2-2.13.5.tar.xz"
+   }
+  ],
+  "top": "libxml2-2.13.5",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "./configure",
+     "--without-python",
+     "--without-lzma",
+     "--without-icu"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "make",
+     "-j{jobs}"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "check",
+    "kind": "test",
+    "argv": [
+     "make",
+     "check"
+    ],
+    "timeout": 3600,
+    "summary": "automake"
+   }
+  ],
+  "artifacts": [
+   "{top}/config.h",
+   "{top}/config.log"
+  ]
+ },
+ "libjpeg-turbo": {
+  "version": "3.0.4",
+  "summary": "libjpeg-turbo without its NASM SIMD (WITH_SIMD=0); CMake; ctest (its codec round trips, compared by MD5)",
+  "archives": [
+   {
+    "file": "libjpeg-turbo-3.0.4.tar.gz",
+    "sha256": "99130559e7d62e8d695f2c0eaeef912c5828d5b84a0537dcb24c9678c9d5b76b",
+    "url": "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.0.4/libjpeg-turbo-3.0.4.tar.gz"
+   }
+  ],
+  "top": "libjpeg-turbo-3.0.4",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "cmake",
+     "-S",
+     ".",
+     "-B",
+     "build",
+     "-DCMAKE_BUILD_TYPE=Release",
+     "-DWITH_SIMD=0",
+     "-DCMAKE_C_COMPILER={cc}"
+    ],
+    "timeout": 900
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "cmake",
+     "--build",
+     "build",
+     "-j{jobs}"
+    ],
+    "timeout": 3600
+   },
+   {
+    "name": "test",
+    "kind": "test",
+    "argv": [
+     "ctest",
+     "--test-dir",
+     "build",
+     "-j{jobs}",
+     "--output-on-failure"
+    ],
+    "timeout": 3600,
+    "summary": "ctest"
+   }
+  ],
+  "artifacts": [
+   "{top}/build/CMakeCache.txt",
+   "{top}/build/jconfigint.h",
+   "{top}/build/jconfig.h"
   ]
  }
 }
