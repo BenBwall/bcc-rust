@@ -2292,7 +2292,7 @@
  },
  "libxml2": {
   "version": "2.13.5",
-  "summary": "libxml2; Autoconf and libtool, threads; make check (runtest, testapi, testchar and the rest)",
+  "summary": "libxml2; Autoconf and libtool, threads; make check (runtest, testapi, testchar, the fuzzer seeds and the rest; their totals compared)",
   "archives": [
    {
     "file": "libxml2-2.13.5.tar.xz",
@@ -2330,7 +2330,12 @@
      "check"
     ],
     "timeout": 3600,
-    "summary": "automake"
+    "summary": {
+     "kind": "regex",
+     "pass": "^(?:Total:? .*(?:no errors|, 0 errors)|Successfully tested \\d+ inputs)$",
+     "fail": "^Total:? .*, [1-9]\\d* errors"
+    },
+    "record_output": "^(?:Total|Ran|Successfully) "
    }
   ],
   "artifacts": [
