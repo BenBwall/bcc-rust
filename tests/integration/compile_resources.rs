@@ -20,6 +20,7 @@ mod tests {
     use std::{
         fmt::Write as _,
         fs,
+        os::unix::process::CommandExt as _,
         path::PathBuf,
         process::{
             Command,
@@ -106,6 +107,21 @@ mod tests {
         let stderr = fs::File::create(scratch.0.join("stderr.txt")).unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_bcc-rust"));
         _ = command.args(args);
+        // The compiler's arenas ask for transparent huge pages, which a host
+        // grants or not by its fragmentation and `defrag` policy, so a peak
+        // counted in them depends on the host as much as on the compiler
+        // (one unit measured 271 bytes above an empty unit per source byte
+        // on a CI runner and 226 on a loaded development machine). Without
+        // them the peak counts 4 KiB pages and repeats to within a byte per
+        // source byte.
+        // SAFETY: `prctl` is async-signal-safe and touches no memory of the
+        // forked child; the setting carries across `execve`.
+        unsafe {
+            _ = command.pre_exec(|| {
+                _ = libc::prctl(libc::PR_SET_THP_DISABLE, 1, 0, 0, 0);
+                Ok(())
+            });
+        }
         if compile {
             _ = command
                 .arg("-c")
@@ -288,9 +304,10 @@ mod tests {
     /// block threshold (16 MiB then, 1 MiB now) gave it a region of its own,
     /// so on a unit of 12,500 small functions (1.15 MB) the outgrown copies
     /// were a third of the peak: in a debug build it rose 327 bytes above an
-    /// empty unit's for each source byte, against 219 now. The bound is 270
+    /// empty unit's for each source byte, against 226 now. The bound is 270
     /// bytes, the smaller of two runs; a ratio to the input's size holds on
-    /// any host where an absolute peak would not.
+    /// any host where an absolute peak would not, and [`run_child`] keeps
+    /// the host's huge pages out of the peak.
     #[test]
     fn semantic_analysis_keeps_few_outgrown_tables() {
         let budget = Budget {
