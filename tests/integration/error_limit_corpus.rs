@@ -364,6 +364,12 @@ mod tests {
                     .map(str::to_owned)
                     .collect(),
             })
+            // A fixture that sets its own limit pins what it cuts.
+            .filter(|case: &Case| {
+                !case.options.iter().any(|option| {
+                    option.starts_with("-ferror-limit=") || option.starts_with("-fmax-errors=")
+                })
+            })
             .collect();
         let directory =
             std::env::temp_dir().join(format!("bcc-error-limit-corpus-{}", std::process::id()));
