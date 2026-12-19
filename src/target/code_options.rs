@@ -89,6 +89,13 @@ pub(crate) struct CodeOptions {
     /// §6.4); Windows code has no `.pdata` or `.xdata`, as Clang leaves
     /// them out. The instructions do not change.
     pub(crate) omit_unwind_tables:         bool,
+    /// `-mtail-call` on a WebAssembly target: the module may use the
+    /// tail-call proposal's `return_call` and `return_call_indirect`, which
+    /// a `musttail` call needs, and `musttail` is an attribute Clang knows
+    /// there (`__has_attribute(musttail)`, `__wasm_tail_call__`). Clang
+    /// 23's default CPU leaves the feature out. Clang command line
+    /// argument reference, "WebAssembly"; WebAssembly tail-call proposal.
+    pub(crate) wasm_tail_call:             bool,
 }
 
 /// Which functions check a canary before they return: `-fstack-protector`

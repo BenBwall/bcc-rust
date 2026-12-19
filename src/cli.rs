@@ -143,6 +143,7 @@ fn run_driver(args: &Cli, matches: &clap::ArgMatches) -> Result<i32, MainError> 
     }
     if args.report_option_values()
         || args.report_x86_options_on_wasm()
+        || args.report_wasm_options_off_wasm()
         || args.report_bit_field_signedness_options()
     {
         return Ok(1);

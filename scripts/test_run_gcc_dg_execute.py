@@ -1,5 +1,6 @@
 """gcc.dg runner regressions; python -m unittest discover -s scripts -p 'test_run_gcc_dg*.py'."""
 
+import sys
 import unittest
 from pathlib import Path
 import tempfile
@@ -157,6 +158,31 @@ class SurveyTests(unittest.TestCase):
         row, _ = self.survey("/* { dg-shouldfail } */", outcome=result(timeout=True, exit_code=None),
                              shouldfail=True)
         self.assertEqual(row["arms"]["A0"]["status"], "timeout")
+
+    def test_shouldfail_never_counts_a_module_that_does_not_load(self):
+        # Node could not compile the module bcc wrote: a compiler defect, not
+        # the program failure dg-shouldfail asks for.
+        outcome = result("cannot instantiate: WebAssembly.instantiate(): Compiling function #7 failed\n",
+                         exit_code=1)
+        row, _ = self.survey("/* { dg-shouldfail } */", outcome=outcome, shouldfail=True)
+        self.assertEqual(row["arms"]["A0"]["status"], "compiler-crash")
+        self.assertIn("does not load", row["arms"]["A0"]["detail"])
+
+    def test_webassembly_arms_need_node_before_the_survey_starts(self):
+        import run_gcc_dg_execute as survey
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "output"
+            argv = ["survey", "--source", directory, "--bcc", sys.executable, "--output", str(output),
+                    "--output-anywhere", "--arms", "W0"]
+            arms = dict(torture.ARMS)
+            try:
+                with patch.object(sys, "argv", argv), patch("shutil.which", return_value=None), \
+                        patch("sys.stderr"), self.assertRaises(SystemExit) as stopped:
+                    survey.main()
+            finally:
+                torture.ARMS = arms
+            self.assertEqual(stopped.exception.code, 2)
+            self.assertFalse(output.exists())
 
     def test_expected_failure_keeps_compiler_and_interpreter_failures(self):
         for status in ("frontend-error", "interpreter-trap", "timeout", "compiler-crash"):

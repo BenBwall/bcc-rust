@@ -77,6 +77,50 @@ pub(super) fn parse<'c, 'a>(
     Ok(alternatives.leak())
 }
 
+/// Whether `text` uses only the constraints every Clang target knows, the
+/// ones WebAssembly has (`WebAssemblyTargetInfo::validateAsmConstraint`
+/// accepts no letter of its own): registers (`r`), memory (`m`, `o`, `V`,
+/// `<`, `>`), immediates (`i`, `n`, `E`, `F`, `s`), `g`, `X`, `p`, a tied
+/// operand (digits or `[name]`), alternatives and the modifiers `=`, `+`,
+/// `&`, `%`, `*` and `#`.
+/// Clang Language Extensions; GCC manual, "Simple Constraints".
+pub(super) fn generic(text: &str) -> bool {
+    let mut bytes = text.bytes();
+    while let Some(byte) = bytes.next() {
+        match byte {
+            | b'[' =>
+                if !bytes.by_ref().any(|byte| byte == b']') {
+                    return false;
+                },
+            | b'r'
+            | b'm'
+            | b'o'
+            | b'V'
+            | b'<'
+            | b'>'
+            | b'i'
+            | b'n'
+            | b'E'
+            | b'F'
+            | b's'
+            | b'g'
+            | b'X'
+            | b'p'
+            | b'0'..=b'9'
+            | b','
+            | b'='
+            | b'+'
+            | b'&'
+            | b'%'
+            | b'*'
+            | b'#'
+            | b' ' => {},
+            | _ => return false,
+        }
+    }
+    true
+}
+
 /// One alternative of a constraint whose role is `role`.
 fn parse_alternative(
     text: &str,

@@ -8,6 +8,8 @@ use super::{
     ExtensionPolicy,
     Feature,
     FeatureOrigin,
+    INLINE_LIBRARY,
+    INLINE_NONE,
     MsvcFeature,
     features::MSVC_COMPATIBILITY,
 };
@@ -268,7 +270,11 @@ impl CompilerConfiguration {
 
     /// `-fno-inline` (true) or `-finline`: the last one decides.
     pub(crate) const fn with_no_inline(mut self, no_inline: bool) -> Self {
-        self.no_inline = no_inline;
+        self.inlining = if no_inline {
+            self.inlining | INLINE_NONE
+        } else {
+            self.inlining & !INLINE_NONE
+        };
         self
     }
 
@@ -276,7 +282,29 @@ impl CompilerConfiguration {
     /// unoptimized compilation does too. bcc's inliners do not read it
     /// yet; it decides `__NO_INLINE__`.
     pub(crate) const fn no_inline(self) -> bool {
-        self.no_inline
+        self.inlining & INLINE_NONE != 0
+    }
+
+    /// Marks the unit as a C library a program links with, as the
+    /// WebAssembly back end's bundled runtime is: a program may define any
+    /// of its external functions itself, and the library's own calls must
+    /// reach that definition, as they do when each function of a C library
+    /// archive is a member of its own (wasi-libc, musl). So the optimizer
+    /// expands no call to an external function of the unit, which the
+    /// linker may replace ([`crate::pipeline`]).
+    pub(crate) const fn with_interposable_library(mut self, library: bool) -> Self {
+        self.inlining = if library {
+            self.inlining | INLINE_LIBRARY
+        } else {
+            self.inlining & !INLINE_LIBRARY
+        };
+        self
+    }
+
+    /// Whether the unit is such a library
+    /// ([`Self::with_interposable_library`]).
+    pub(crate) const fn interposable_library(self) -> bool {
+        self.inlining & INLINE_LIBRARY != 0
     }
 
     /// `-fstrict-flex-arrays=N` (`-fstrict-flex-arrays` is level 3 and
@@ -1475,6 +1503,7 @@ impl CompilerConfiguration {
                 sibling_calls:              None,
                 shared_library:             false,
                 omit_unwind_tables:         false,
+                wasm_tail_call:             false,
             },
             standard,
             gnu: false,
@@ -1499,7 +1528,7 @@ impl CompilerConfiguration {
             literal_one_date_macros: false,
             hosted: true,
             optimization: (false, false),
-            no_inline: false,
+            inlining: 0,
             strict_flex_arrays: 0,
             debug_info: None,
             stack_locals: false,

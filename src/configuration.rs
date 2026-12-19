@@ -177,9 +177,11 @@ pub(crate) struct CompilerConfiguration {
     literal_one_date_macros: bool,
     hosted: bool,
     optimization: (bool, bool),
-    /// `-fno-inline`: no function is to be inlined, which defines
-    /// `__NO_INLINE__` at every level.
-    no_inline: bool,
+    /// [`INLINE_NONE`] (`-fno-inline`: no function is to be inlined, which
+    /// defines `__NO_INLINE__` at every level) and [`INLINE_LIBRARY`] (the
+    /// unit is a C library whose external functions a program may replace,
+    /// [`Self::interposable_library`]), in one byte.
+    inlining: u8,
     /// `-fstrict-flex-arrays=N` ([`Self::strict_flex_arrays`]).
     strict_flex_arrays: u8,
     /// What `-g` asks for; `None` without it, or where the back end writes
@@ -324,6 +326,12 @@ pub(crate) struct CompilerConfiguration {
 /// derivations; footnote 13 asks implementations to avoid fixed limits, so
 /// the limit is configurable (`--max-nesting-depth`).
 pub(crate) const DEFAULT_MAX_NESTING_DEPTH: u32 = 1 << 18;
+
+/// `-fno-inline`, in [`CompilerConfiguration`]'s inlining byte.
+const INLINE_NONE: u8 = 1;
+/// The unit is an interposable C library
+/// ([`CompilerConfiguration::with_interposable_library`]).
+const INLINE_LIBRARY: u8 = 2;
 
 /// What `-ffp-contract=` permits.
 /// C99: §6.5 paragraph 8, p. 68; PDF p. 80 (a floating expression may be

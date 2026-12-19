@@ -358,6 +358,15 @@ fn instruction(out: &mut ArenaVec<'_, u8>, instr: Instr, labels: &[u32]) {
             uleb(out, u64::from(ty));
             out.push(0x00);
         },
+        | Instr::ReturnCall(function) => {
+            out.push(0x12);
+            uleb(out, u64::from(function));
+        },
+        | Instr::ReturnCallIndirect(ty) => {
+            out.push(0x13);
+            uleb(out, u64::from(ty));
+            out.push(0x00);
+        },
         | Instr::Drop => out.push(0x1A),
         | Instr::Select => out.push(0x1B),
         | Instr::LocalGet(index) => {
