@@ -2402,6 +2402,9 @@
    "{top}/build/CMakeCache.txt",
    "{top}/build/jconfigint.h",
    "{top}/build/jconfig.h"
+  ],
+  "volatile_answers": [
+   "jconfigint.h:BUILD"
   ]
  }
 }
