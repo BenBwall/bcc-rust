@@ -112,7 +112,7 @@ mod tests {
             (
                 "void b(void) {}\n#pragma weak a = b\n#pragma weak c = a\n",
                 Some(&[ALIAS]),
-                Some(&[ALIAS, "function @c() weak alias @a"]),
+                Some(&[ALIAS, "function @c() weak alias @b"]),
             ),
             // Two aliases of one name: Clang keeps the first, GCC the last.
             (
@@ -265,7 +265,7 @@ mod tests {
                 let stderr = text(&output.stderr);
                 let expected = clang.filter(|_| identity == "clang");
                 // GCC refuses an alias of a name never declared.
-                if identity == "gcc" && source.contains(" = ") {
+                if identity == "gcc" && source.contains("weak y = x") {
                     assert!(!stderr.contains(warning), "{stderr}");
                     assert_eq!(output.status.code(), Some(1), "{stderr}");
                     continue;

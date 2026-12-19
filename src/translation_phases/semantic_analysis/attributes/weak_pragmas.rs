@@ -453,7 +453,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                                 && matches!(data.kind, BindingKind::Object | BindingKind::Function)
                         })
                     });
-                    let Some(model) = model else {
+                    // GCC looks the target up among the symbols it has
+                    // emitted, aliases included, under `-fsyntax-only` too.
+                    let Some(model) = model.filter(|&model| {
+                        self.defined_in_unit(pragma.target)
+                            || self
+                                .attributes
+                                .alias_names
+                                .contains_key(&self.function_identity(model))
+                    }) else {
                         self.error(SemanticErrorKind::AliasTarget, pragma.source, None, None);
                         continue;
                     };
