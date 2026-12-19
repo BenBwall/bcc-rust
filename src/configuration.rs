@@ -191,13 +191,10 @@ pub(crate) struct CompilerConfiguration {
     /// What `-g` asks for; `None` without it, or where the back end writes
     /// no debug information.
     debug_info: Option<DebugOptions>,
-    /// Every named local object lives in memory, as GCC and Clang keep them
-    /// at `-O0`, so a debugger reads and sets its current value.
-    stack_locals: bool,
-    /// `main` makes the processor flush subnormal results and operands to
-    /// zero when it starts, as Intel's icx makes an optimized `main` do
-    /// under its `fast` models.
-    flushes_denormals_in_main: bool,
+    /// Four switches in one byte, to keep the configuration small:
+    /// [`STACK_LOCALS`], [`FLUSHES_DENORMALS_IN_MAIN`], [`FATAL_ERRORS`] and
+    /// [`NO_INLINE_CFI`].
+    switches: u8,
     gnu89_inline: Option<bool>,
     /// Whether plain `char` is signed, overriding the target's choice, as
     /// `-fsigned-char` and `-funsigned-char` do.
@@ -292,16 +289,10 @@ pub(crate) struct CompilerConfiguration {
     /// Clang's `-Weverything` is in effect: a warning no option has set is
     /// on.
     everything: bool,
-    /// `-Wfatal-errors`: GCC stops at the first error it reports.
-    fatal_errors: bool,
     /// `-ferror-limit=N` or `-fmax-errors=N`: how many errors are reported
     /// before the compilation stops; 0 for no limit, the library's default
     /// ([`CompilerConfiguration::error_stop`]).
     error_limit: u32,
-    /// Inline assembly cannot write `.cfi_*` directives: `-fno-dwarf2-cfi-asm`
-    /// or the in-process object writer
-    /// ([`CompilerConfiguration::inline_cfi_directives`]).
-    no_inline_cfi: bool,
     /// The compiler the identity macros claim.
     identity: CompilerIdentity,
     diagnostic_format: DiagnosticFormat,
@@ -330,6 +321,21 @@ pub(crate) struct CompilerConfiguration {
 /// derivations; footnote 13 asks implementations to avoid fixed limits, so
 /// the limit is configurable (`--max-nesting-depth`).
 pub(crate) const DEFAULT_MAX_NESTING_DEPTH: u32 = 1 << 18;
+
+/// Every named local object lives in memory, as GCC and Clang keep them at
+/// `-O0`, so a debugger reads and sets its current value; in
+/// [`CompilerConfiguration`]'s switches byte, as are the next three.
+const STACK_LOCALS: u8 = 1;
+/// `main` makes the processor flush subnormal results and operands to zero
+/// when it starts, as Intel's icx makes an optimized `main` do under its
+/// `fast` models.
+const FLUSHES_DENORMALS_IN_MAIN: u8 = 2;
+/// `-Wfatal-errors`: GCC stops at the first error it reports.
+const FATAL_ERRORS: u8 = 4;
+/// Inline assembly cannot write `.cfi_*` directives: `-fno-dwarf2-cfi-asm` or
+/// the in-process object writer
+/// ([`CompilerConfiguration::inline_cfi_directives`]).
+const NO_INLINE_CFI: u8 = 8;
 
 /// `-fno-inline`, in [`CompilerConfiguration`]'s inlining byte.
 const INLINE_NONE: u8 = 1;
