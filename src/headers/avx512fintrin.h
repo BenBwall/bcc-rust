@@ -11,6 +11,16 @@
 #ifndef __AVX512FINTRIN_H
 #define __AVX512FINTRIN_H
 
+/* GCC's headers of these extensions define their intrinsics in
+   `#pragma GCC target` regions, which declare each extension's builtins
+   from there on (`ix86_add_new_builtins`). bcc's functions carry their
+   own `target` attributes, so each region holds nothing. */
+#if !defined(__clang__) && defined(__GNUC__) && (!defined(__AVX512F__))
+#pragma GCC push_options
+#pragma GCC target("avx512f")
+#pragma GCC pop_options
+#endif
+
 static __inline__ __m512i __BCC_ATTRS_AVX512F_512
 _mm512_castsi128_si512(__m128i __A) {
   return (__m512i)__builtin_shufflevector((__v2di)__A, (__v2di){0}, 0, 1, 2, 2, 2, 2, 2, 2);

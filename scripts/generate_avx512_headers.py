@@ -80,8 +80,9 @@ def prefix(bits):
 class Header:
     """One generated header: its guard, its family's comment, and items."""
 
-    def __init__(self, name, guard, comment):
+    def __init__(self, name, guard, comment, regions=()):
         self.name, self.guard, self.comment = name, guard, comment
+        self.regions = regions
         self.items = []
 
     def text(self):
@@ -89,12 +90,31 @@ class Header:
                  "#ifndef __IMMINTRIN_H",
                  f'#error "Never use <{self.name}> directly; include <immintrin.h> instead."',
                  "#endif", "", f"#ifndef {self.guard}", f"#define {self.guard}", ""]
+        if self.regions:
+            lines += ["/* GCC's headers of these extensions define their intrinsics in",
+                      "   `#pragma GCC target` regions, which declare each extension's builtins",
+                      "   from there on (`ix86_add_new_builtins`). bcc's functions carry their",
+                      "   own `target` attributes, so each region holds nothing. */"]
+            for region in self.regions:
+                missing = " || ".join(f"!defined({GCC_MACROS[part]})" for part in region.split(","))
+                lines += [f"#if !defined(__clang__) && defined(__GNUC__) && ({missing})",
+                          "#pragma GCC push_options", f'#pragma GCC target("{region}")',
+                          "#pragma GCC pop_options", "#endif"]
+            lines.append("")
         lines += self.items
         lines += [f"#endif /* {self.guard} */", ""]
         return "\n".join(lines)
 
 
 ATTRS = {}
+
+# The macro of each extension GCC's regions name.
+GCC_MACROS = {"avx": "__AVX__", "sse2": "__SSE2__", "avx512f": "__AVX512F__",
+              "avx512vl": "__AVX512VL__", "avx512bw": "__AVX512BW__", "avx512cd": "__AVX512CD__",
+              "avx512vnni": "__AVX512VNNI__", "avxvnni": "__AVXVNNI__",
+              "avx512vpopcntdq": "__AVX512VPOPCNTDQ__", "vpclmulqdq": "__VPCLMULQDQ__",
+              "vaes": "__VAES__", "avx512bitalg": "__AVX512BITALG__", "avx512vbmi": "__AVX512VBMI__",
+              "avx512ifma": "__AVX512IFMA__", "gfni": "__GFNI__", "avx512vbmi2": "__AVX512VBMI2__"}
 
 # The names bcc's other headers declare, read with the layout below; their
 # AVX512VL masked forms call bcc's own unmasked function instead
@@ -302,23 +322,35 @@ IMM = "__BCC_IMM"
 
 COMMON = Header("__bcc_avx512.h", "__BCC_AVX512_H",
                 "The AVX-512 family's types, its masks and the helpers its headers share.")
-F = Header("avx512fintrin.h", "__AVX512FINTRIN_H", "AVX512F, Intel SDM Vol. 2.")
-BW = Header("avx512bwintrin.h", "__AVX512BWINTRIN_H", "AVX512BW, Intel SDM Vol. 2.")
+# Each header's regions are those of GCC 13's headers of its extensions.
+F = Header("avx512fintrin.h", "__AVX512FINTRIN_H", "AVX512F, Intel SDM Vol. 2.", ("avx512f",))
+BW = Header("avx512bwintrin.h", "__AVX512BWINTRIN_H", "AVX512BW, Intel SDM Vol. 2.", ("avx512bw",))
 VL = Header("avx512vlintrin.h", "__AVX512VLINTRIN_H",
-            "AVX512VL's 128- and 256-bit forms of AVX512F and AVX512BW, Intel SDM Vol. 2.")
+            "AVX512VL's 128- and 256-bit forms of AVX512F and AVX512BW, Intel SDM Vol. 2.",
+            ("avx512vl", "avx512vl,avx512cd", "avx512vl,avx512bw"))
 VNNI = Header("avx512vnniintrin.h", "__AVX512VNNIINTRIN_H",
-              "AVX512VNNI and AVX-VNNI: VPDPBUSD, VPDPBUSDS, VPDPWSSD, VPDPWSSDS.")
+              "AVX512VNNI and AVX-VNNI: VPDPBUSD, VPDPBUSDS, VPDPWSSD, VPDPWSSDS.",
+              ("avx512vnni", "avx512vnni,avx512vl", "avxvnni"))
 POPCNT = Header("avx512vpopcntdqintrin.h", "__AVX512VPOPCNTDQINTRIN_H",
-                "AVX512VPOPCNTDQ: VPOPCNTD, VPOPCNTQ.")
-CLMUL = Header("vpclmulqdqintrin.h", "__VPCLMULQDQINTRIN_H", "VPCLMULQDQ.")
-VAES = Header("vaesintrin.h", "__VAESINTRIN_H", "VAES: VAESENC, VAESENCLAST, VAESDEC, VAESDECLAST.")
-CD = Header("avx512cdintrin.h", "__AVX512CDINTRIN_H", "AVX512CD: VPCONFLICTD/Q, VPLZCNTD/Q, VPBROADCASTM.")
-BITALG = Header("avx512bitalgintrin.h", "__AVX512BITALGINTRIN_H", "AVX512BITALG: VPOPCNTB/W, VPSHUFBITQMB.")
-VBMI = Header("avx512vbmiintrin.h", "__AVX512VBMIINTRIN_H", "AVX512VBMI: VPERMB, VPERMT2B, VPMULTISHIFTQB.")
-IFMA = Header("avx512ifmaintrin.h", "__AVX512IFMAINTRIN_H", "AVX512IFMA: VPMADD52LUQ, VPMADD52HUQ.")
-GFNI = Header("gfniintrin.h", "__GFNIINTRIN_H", "GFNI: GF2P8MULB, GF2P8AFFINEQB, GF2P8AFFINEINVQB.")
+                "AVX512VPOPCNTDQ: VPOPCNTD, VPOPCNTQ.", ("avx512vpopcntdq", "avx512vpopcntdq,avx512vl"))
+CLMUL = Header("vpclmulqdqintrin.h", "__VPCLMULQDQINTRIN_H", "VPCLMULQDQ.",
+               ("vpclmulqdq,avx512f", "vpclmulqdq,avx"))
+VAES = Header("vaesintrin.h", "__VAESINTRIN_H", "VAES: VAESENC, VAESENCLAST, VAESDEC, VAESDECLAST.",
+              ("vaes,avx", "vaes,avx512f"))
+CD = Header("avx512cdintrin.h", "__AVX512CDINTRIN_H", "AVX512CD: VPCONFLICTD/Q, VPLZCNTD/Q, VPBROADCASTM.",
+            ("avx512cd",))
+BITALG = Header("avx512bitalgintrin.h", "__AVX512BITALGINTRIN_H", "AVX512BITALG: VPOPCNTB/W, VPSHUFBITQMB.",
+                ("avx512bitalg", "avx512bitalg,avx512bw", "avx512bitalg,avx512vl,avx512bw",
+                 "avx512bitalg,avx512vl"))
+VBMI = Header("avx512vbmiintrin.h", "__AVX512VBMIINTRIN_H", "AVX512VBMI: VPERMB, VPERMT2B, VPMULTISHIFTQB.",
+              ("avx512vbmi", "avx512vbmi,avx512vl"))
+IFMA = Header("avx512ifmaintrin.h", "__AVX512IFMAINTRIN_H", "AVX512IFMA: VPMADD52LUQ, VPMADD52HUQ.",
+              ("avx512ifma", "avx512ifma,avx512vl"))
+GFNI = Header("gfniintrin.h", "__GFNIINTRIN_H", "GFNI: GF2P8MULB, GF2P8AFFINEQB, GF2P8AFFINEINVQB.",
+              ("gfni,sse2", "gfni,avx", "gfni,avx512vl", "gfni,avx512vl,avx512bw", "gfni,avx512f,avx512bw"))
 VBMI2 = Header("avx512vbmi2intrin.h", "__AVX512VBMI2INTRIN_H",
-               "AVX512VBMI2: VPCOMPRESSB/W, VPEXPANDB/W, VPSHLD, VPSHRD.")
+               "AVX512VBMI2: VPCOMPRESSB/W, VPEXPANDB/W, VPSHLD, VPSHRD.",
+               ("avx512vbmi2", "avx512vbmi2,avx512bw", "avx512vbmi2,avx512vl", "avx512vbmi2,avx512vl,avx512bw"))
 HEADERS = [COMMON, F, BW, VL, VNNI, POPCNT, CLMUL, VAES, CD, BITALG, VBMI, IFMA, GFNI, VBMI2]
 
 

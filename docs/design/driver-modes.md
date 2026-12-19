@@ -444,9 +444,14 @@ Clang: `-std=c99` selects a language, and each is still an extension under
 
 `-msse3`, `-mssse3`, `-msse4.1`, `-msse4.2`, `-msse4`, `-mpopcnt`, `-mcrc32`,
 `-mavx`, `-mavx2`, `-mfma`, `-mf16c`, `-mbmi`, `-mbmi2`, `-mlzcnt`, `-mmovbe`,
-`-maes`, `-mpclmul`, `-mxsave`, `-msahf`, their `-mno-` forms, and `-march=x86-64`,
-`x86-64-v2`, `x86-64-v3` and `native` define each compiler's macros and let LLVM use
-the instructions. Each turns on what it needs and `-mno-` turns off what needs it,
+`-maes`, `-mpclmul`, `-mxsave`, `-msahf`, AVX-512's `-mavx512f`, `-mavx512vl`,
+`-mavx512bw`, `-mavx512dq`, `-mavx512cd`, `-mavx512vbmi`, `-mavx512vbmi2`,
+`-mavx512vnni`, `-mavx512bitalg`, `-mavx512vpopcntdq`, `-mavx512ifma`,
+`-mvpclmulqdq`, `-mvaes`, `-mgfni`, `-mavxvnni` and GCC's `-mevex512`
+([avx512.md](avx512.md)), their `-mno-` forms (but `-mno-evex512`, refused by name),
+and `-march=x86-64`, `x86-64-v2`, `x86-64-v3`, `x86-64-v4` and `native` define each
+compiler's macros and let LLVM use the instructions. Each turns on what it needs and
+`-mno-` turns off what needs it,
 and LLVM hears `-avx` as well as `+avx2`, since the processor `-march=` names may have
 what the command line took away. POPCNT and CRC32 come with SSE4.2 by default and
 aren't needed by it, so `-mavx -mno-popcnt` keeps AVX. AVX needs XSAVE in GCC, while

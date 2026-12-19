@@ -11,6 +11,21 @@
 #ifndef __AVX512IFMAINTRIN_H
 #define __AVX512IFMAINTRIN_H
 
+/* GCC's headers of these extensions define their intrinsics in
+   `#pragma GCC target` regions, which declare each extension's builtins
+   from there on (`ix86_add_new_builtins`). bcc's functions carry their
+   own `target` attributes, so each region holds nothing. */
+#if !defined(__clang__) && defined(__GNUC__) && (!defined(__AVX512IFMA__))
+#pragma GCC push_options
+#pragma GCC target("avx512ifma")
+#pragma GCC pop_options
+#endif
+#if !defined(__clang__) && defined(__GNUC__) && (!defined(__AVX512IFMA__) || !defined(__AVX512VL__))
+#pragma GCC push_options
+#pragma GCC target("avx512ifma,avx512vl")
+#pragma GCC pop_options
+#endif
+
 static __inline__ __m512i __BCC_ATTRS_AVX512IFMA_512
 _mm512_madd52lo_epu64(__m512i __X, __m512i __Y, __m512i __Z) {
   __v8du x = (__v8du)__X, y = (__v8du)__Y, z = (__v8du)__Z;

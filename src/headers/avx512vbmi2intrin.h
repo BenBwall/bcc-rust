@@ -11,6 +11,31 @@
 #ifndef __AVX512VBMI2INTRIN_H
 #define __AVX512VBMI2INTRIN_H
 
+/* GCC's headers of these extensions define their intrinsics in
+   `#pragma GCC target` regions, which declare each extension's builtins
+   from there on (`ix86_add_new_builtins`). bcc's functions carry their
+   own `target` attributes, so each region holds nothing. */
+#if !defined(__clang__) && defined(__GNUC__) && (!defined(__AVX512VBMI2__))
+#pragma GCC push_options
+#pragma GCC target("avx512vbmi2")
+#pragma GCC pop_options
+#endif
+#if !defined(__clang__) && defined(__GNUC__) && (!defined(__AVX512VBMI2__) || !defined(__AVX512BW__))
+#pragma GCC push_options
+#pragma GCC target("avx512vbmi2,avx512bw")
+#pragma GCC pop_options
+#endif
+#if !defined(__clang__) && defined(__GNUC__) && (!defined(__AVX512VBMI2__) || !defined(__AVX512VL__))
+#pragma GCC push_options
+#pragma GCC target("avx512vbmi2,avx512vl")
+#pragma GCC pop_options
+#endif
+#if !defined(__clang__) && defined(__GNUC__) && (!defined(__AVX512VBMI2__) || !defined(__AVX512VL__) || !defined(__AVX512BW__))
+#pragma GCC push_options
+#pragma GCC target("avx512vbmi2,avx512vl,avx512bw")
+#pragma GCC pop_options
+#endif
+
 static __inline__ __m512i __BCC_ATTRS_AVX512VBMI2_512
 _mm512_mask_compress_epi8(__m512i __S, __mmask64 __U, __m512i __D) {
   __v64qi a = (__v64qi)__D, __r = (__v64qi)__S;

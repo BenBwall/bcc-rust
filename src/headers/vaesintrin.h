@@ -11,6 +11,21 @@
 #ifndef __VAESINTRIN_H
 #define __VAESINTRIN_H
 
+/* GCC's headers of these extensions define their intrinsics in
+   `#pragma GCC target` regions, which declare each extension's builtins
+   from there on (`ix86_add_new_builtins`). bcc's functions carry their
+   own `target` attributes, so each region holds nothing. */
+#if !defined(__clang__) && defined(__GNUC__) && (!defined(__VAES__) || !defined(__AVX__))
+#pragma GCC push_options
+#pragma GCC target("vaes,avx")
+#pragma GCC pop_options
+#endif
+#if !defined(__clang__) && defined(__GNUC__) && (!defined(__VAES__) || !defined(__AVX512F__))
+#pragma GCC push_options
+#pragma GCC target("vaes,avx512f")
+#pragma GCC pop_options
+#endif
+
 #ifdef __clang__
 static __inline__ __m256i __BCC_ATTRS_VAES_AES_256
 _mm256_aesenc_epi128(__m256i __A, __m256i __B) {

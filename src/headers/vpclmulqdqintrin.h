@@ -11,6 +11,21 @@
 #ifndef __VPCLMULQDQINTRIN_H
 #define __VPCLMULQDQINTRIN_H
 
+/* GCC's headers of these extensions define their intrinsics in
+   `#pragma GCC target` regions, which declare each extension's builtins
+   from there on (`ix86_add_new_builtins`). bcc's functions carry their
+   own `target` attributes, so each region holds nothing. */
+#if !defined(__clang__) && defined(__GNUC__) && (!defined(__VPCLMULQDQ__) || !defined(__AVX512F__))
+#pragma GCC push_options
+#pragma GCC target("vpclmulqdq,avx512f")
+#pragma GCC pop_options
+#endif
+#if !defined(__clang__) && defined(__GNUC__) && (!defined(__VPCLMULQDQ__) || !defined(__AVX__))
+#pragma GCC push_options
+#pragma GCC target("vpclmulqdq,avx")
+#pragma GCC pop_options
+#endif
+
 static __inline__ __m256i __BCC_ATTRS_VPCLMULQDQ_256
 __bcc_clmulepi64_epi128_256(__m256i __A, __m256i __B, int __I) {
   __v2di __r[2];

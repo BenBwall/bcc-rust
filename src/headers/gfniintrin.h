@@ -11,6 +11,36 @@
 #ifndef __GFNIINTRIN_H
 #define __GFNIINTRIN_H
 
+/* GCC's headers of these extensions define their intrinsics in
+   `#pragma GCC target` regions, which declare each extension's builtins
+   from there on (`ix86_add_new_builtins`). bcc's functions carry their
+   own `target` attributes, so each region holds nothing. */
+#if !defined(__clang__) && defined(__GNUC__) && (!defined(__GFNI__) || !defined(__SSE2__))
+#pragma GCC push_options
+#pragma GCC target("gfni,sse2")
+#pragma GCC pop_options
+#endif
+#if !defined(__clang__) && defined(__GNUC__) && (!defined(__GFNI__) || !defined(__AVX__))
+#pragma GCC push_options
+#pragma GCC target("gfni,avx")
+#pragma GCC pop_options
+#endif
+#if !defined(__clang__) && defined(__GNUC__) && (!defined(__GFNI__) || !defined(__AVX512VL__))
+#pragma GCC push_options
+#pragma GCC target("gfni,avx512vl")
+#pragma GCC pop_options
+#endif
+#if !defined(__clang__) && defined(__GNUC__) && (!defined(__GFNI__) || !defined(__AVX512VL__) || !defined(__AVX512BW__))
+#pragma GCC push_options
+#pragma GCC target("gfni,avx512vl,avx512bw")
+#pragma GCC pop_options
+#endif
+#if !defined(__clang__) && defined(__GNUC__) && (!defined(__GFNI__) || !defined(__AVX512F__) || !defined(__AVX512BW__))
+#pragma GCC push_options
+#pragma GCC target("gfni,avx512f,avx512bw")
+#pragma GCC pop_options
+#endif
+
 static __inline__ unsigned char __BCC_ATTRS_GFNI_128
 __bcc_gf2p8mul_byte(unsigned char __a, unsigned char __b) {
   unsigned __r = 0, __x = __a;

@@ -11,6 +11,21 @@
 #ifndef __AVX512VPOPCNTDQINTRIN_H
 #define __AVX512VPOPCNTDQINTRIN_H
 
+/* GCC's headers of these extensions define their intrinsics in
+   `#pragma GCC target` regions, which declare each extension's builtins
+   from there on (`ix86_add_new_builtins`). bcc's functions carry their
+   own `target` attributes, so each region holds nothing. */
+#if !defined(__clang__) && defined(__GNUC__) && (!defined(__AVX512VPOPCNTDQ__))
+#pragma GCC push_options
+#pragma GCC target("avx512vpopcntdq")
+#pragma GCC pop_options
+#endif
+#if !defined(__clang__) && defined(__GNUC__) && (!defined(__AVX512VPOPCNTDQ__) || !defined(__AVX512VL__))
+#pragma GCC push_options
+#pragma GCC target("avx512vpopcntdq,avx512vl")
+#pragma GCC pop_options
+#endif
+
 static __inline__ __m512i __BCC_ATTRS_AVX512VPOPCNTDQ_512
 _mm512_popcnt_epi32(__m512i __A) {
   __v16su a = (__v16su)__A;
