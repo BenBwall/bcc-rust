@@ -88,7 +88,9 @@ pub(crate) use warning_names::{
     CL_CODED_WARNINGS,
     ClWarningState,
     ClWarnings,
+    clang_has_warning_group,
     clang_knows_warning,
+    clang_warning_groups,
     gcc_knows_flag,
     gcc_knows_warning,
 };

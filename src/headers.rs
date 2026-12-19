@@ -53,8 +53,8 @@ pub(crate) fn embedded(directory: &Path, name: &Path) -> Option<&'static str> {
 /// compilation as `identity`: every embedded header, except that the
 /// resource directory has no `<stdbit.h>` for the Clang identities, as
 /// Clang ships none, so their lookup finds only a C library's (bcc's WASI
-/// C library has one), and no `<stdckdint.h>` for MSVC or TCC 0.9.27, which
-/// ship none, where GCC 14 and Clang do.
+/// C library has one), and no `<stdckdint.h>` or `<cet.h>` for MSVC or TCC
+/// 0.9.27, which ship neither, where GCC 14 and Clang ship both.
 pub(crate) fn provides(
     directory: &Path,
     name: &Path,
@@ -70,7 +70,7 @@ pub(crate) fn provides(
                 CompilerIdentity::Clang | CompilerIdentity::ClangCl
             ))
         && !(resource
-            && name == Path::new("stdckdint.h")
+            && (name == Path::new("stdckdint.h") || name == Path::new("cet.h"))
             && matches!(identity, CompilerIdentity::Msvc | CompilerIdentity::Tcc))
 }
 
@@ -127,6 +127,10 @@ pub(crate) fn text(name: &Path) -> Option<&'static str> {
         | "stdbit.h" => include_str!("headers/stdbit.h"),
         | "stdckdint.h" => include_str!("headers/stdckdint.h"),
         | "tgmath.h" => include_str!("headers/tgmath.h"),
+        // Control-flow Enforcement's `_CET_ENDBR` and property note for
+        // assembly sources; empty for C (Clang's `cet.h`, which GCC also
+        // ships; Autoconf projects such as libsodium check for it).
+        | "cet.h" => include_str!("headers/cet.h"),
         // The unwinder's interface (`_Unwind_ForcedUnwind` and the rest),
         // which `-fexceptions` programs read (LSB Core, "Data Definitions
         // for libgcc_s").
