@@ -1296,6 +1296,55 @@ void f(int x, unsigned v)                  {{
         }
     }
 
+    /// A `switch` with many cases in the WebAssembly back end: each case
+    /// looked for its edge among every distinct edge twice, once to list
+    /// the edges and once to emit the selection, and a dense table looked
+    /// for each value among every case. In a debug build 16,384 cases took
+    /// 10 s against 0.9 s for 4,096
+    /// (`docs/research/wasm-arm-triage-2026-12-19.md`).
+    #[test]
+    fn huge_switches_stay_linear_in_the_webassembly_back_end() {
+        let budget = Budget {
+            megabytes: 2000,
+            seconds:   HANG_GUARD,
+        };
+        let switch = |count: usize| {
+            let mut source = String::from("int f(int a) {\n  int r = 0;\n  switch (a) {\n");
+            for case in 0..count {
+                writeln!(
+                    source,
+                    "  case {}: r = a * {}; break;",
+                    case * 3,
+                    case % 13 + 1
+                )
+                .unwrap();
+            }
+            source.push_str("  default: r = -1;\n  }\n  return r;\n}\n");
+            source
+        };
+        let labels = |count: usize| {
+            let mut source = String::from("int f(int x) {\n  switch (x) {\n");
+            for case in 0..count {
+                write!(source, "case {case}: ").unwrap();
+            }
+            source.push_str("return 1;\n  }\n  return 0;\n}\n");
+            source
+        };
+        let shapes: [(&str, Shape<'_>); 2] = [("switch", &switch), ("case labels", &labels)];
+        for (name, shape) in shapes {
+            for opt in ["--opt=none", "--opt=bcc"] {
+                let args = [
+                    "--target=wasm32-unknown-unknown",
+                    "-nostdlibinc",
+                    "--emit=wasm",
+                    opt,
+                ];
+                eprintln!("{name}:");
+                assert_linear_within(16_384, shape, &args, false, budget);
+            }
+        }
+    }
+
     /// Attributes nested in each other's operands, as in
     /// `__attribute__((aligned(sizeof(int __attribute__((aligned(...)))))))`,
     /// cost the square of their depth three times over: semantic analysis

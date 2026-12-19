@@ -3,7 +3,12 @@
 
 Arms A0/A1 build through LLVM; B0/B1 through bcc's own native back end
 (docs/design/native-backend.md), whose refusals are classified as
-native-unsupported. --arms selects a subset.
+native-unsupported. --arms selects a subset. W0/W1, which only --arms
+selects, compile for wasm32-wasip1 through bcc's WebAssembly back end
+whatever --target says and run the module under Node's WASI
+(scripts/wasm/run.mjs, `node` on PATH); their refusals are wasm-unsupported,
+an undefined symbol is a link error, and a trap is a wrong result whose
+trap_kind is the engine's message.
 
 No downloads or source rewrites. This is an exploratory single-file survey,
 not DejaGnu: the unconditional dg-options/dg-additional-options bcc implements
@@ -40,6 +45,7 @@ import platform
 import re
 import signal
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -63,12 +69,22 @@ ARMS = {
     "B0": ["--backend=native"],
     "B1": ["--opt=bcc", "--backend=native"],
 }
+# Arms that only --arms selects: the default set stays the six above, so a
+# count stays comparable with earlier surveys.
+WASM_TARGET = "wasm32-wasip1"
+WASM_ARMS = {"W0": [], "W1": ["--opt=bcc"]}
+WASM_RUNNER = ROOT / "scripts/wasm/run.mjs"
 CLASSES = ("pass", "frontend-error", "lowering-unsupported", "abi-unsupported",
-           "native-unsupported", "compiler-crash", "interpreter-trap", "wrong-result", "timeout",
+           "native-unsupported", "wasm-unsupported", "compiler-crash", "interpreter-trap", "wrong-result", "timeout",
            "link-error")
 LOWERING = re.compile(r"not yet supported by lowering: (.*)")
 NATIVE = re.compile(r"not yet supported by the native back end: (.*?)(?: \(in @.*\))?$", re.M)
 TRAP = re.compile(r"the interpreter stopped the program: (.*)")
+WASM_UNSUPPORTED = re.compile(r"the WebAssembly back end does not support (.*?)(?: \(in function .*\))?$", re.M)
+WASM_TRAP = re.compile(r"^trap: (.*)$", re.M)
+# scripts/wasm/run.mjs could not compile or instantiate the module: the
+# compiler wrote an invalid one, never the program's failure.
+WASM_LOAD = re.compile(r"^(?:cannot instantiate|invalid module): (.*)$", re.M)
 PANIC = re.compile(r"panicked at|stack overflow|fatal runtime error")
 DG_OPTIONS = re.compile(r"\{\s*dg-(options|additional-options)\s+")
 STANDARDS = set("c89 c90 iso9899:1990 iso9899:199409 c99 c9x iso9899:1999 "
@@ -326,7 +342,8 @@ def main():
     parser.add_argument("--limit", type=int)
     parser.add_argument("--match", action="append", default=[], help="Repeatable execute-relative glob")
     parser.add_argument("--recursive", action="store_true", help="Also include ieee/ and builtins/")
-    parser.add_argument("--arms", help=f"Comma-separated arms (default: all of {','.join(ARMS)})")
+    parser.add_argument("--arms", help=f"Comma-separated arms (default: all of {','.join(ARMS)}; "
+                        f"also {','.join(WASM_ARMS)})")
     parser.add_argument("--target", default=TARGET,
                         help="Target triple for every arm; the host must run its programs (default: %(default)s)")
     parser.add_argument("--memory-limit-mb", type=int, default=1024,
@@ -345,10 +362,12 @@ def main():
     if args.implemented_options:
         use_implemented_options()
     if args.arms:
-        unknown = [arm for arm in args.arms.split(",") if arm not in ARMS]
+        unknown = [arm for arm in args.arms.split(",") if arm not in known_arms()]
         if unknown:
-            parser.error(f"unknown arms {unknown}; known: {list(ARMS)}")
+            parser.error(f"unknown arms {unknown}; known: {list(known_arms())}")
         select_arms(args.arms.split(","))
+    if complaint := missing_runtime():
+        parser.error(complaint)
     if args.jobs < 1 or args.timeout <= 0 or (args.limit is not None and args.limit < 1):
         parser.error("jobs, timeout and limit must be positive")
     if args.memory_limit_mb < 0:
@@ -381,6 +400,7 @@ def main():
         "bcc": str(args.bcc), "bcc_sha512": sha512(args.bcc), "target": args.target,
         "memory_limit_mb": args.memory_limit_mb if os.name == "posix" else None,
         "arms": ARMS, "bcc_options": args.bcc_option, "jobs": args.jobs, "timeout_seconds": args.timeout,
+        **({"wasm_target": WASM_TARGET} if WASM_ARMS.keys() & ARMS.keys() else {}),
         "match": args.match, "limit": args.limit, "host": platform.platform(),
         **({"x_file_options": True} if args.x_file_options else {}),
         **({"implemented_options": True} if args.implemented_options else {}),
@@ -432,10 +452,43 @@ def target_option(options):
                  if re.fullmatch(r"--?target(?:=.*)?", option) or option.startswith("@")), None)
 
 
+def known_arms():
+    """Every arm --arms can name."""
+    return {**ARMS, **WASM_ARMS}
+
+
 def select_arms(names):
     """Restrict the survey, its summary and its manifest to these arms."""
     global ARMS
-    ARMS = {name: ARMS[name] for name in names}
+    ARMS = {name: known_arms()[name] for name in names}
+
+
+def arm_build(arm, target, work):
+    """The target an arm compiles for, and the file it writes (None: interpreted)."""
+    if arm in WASM_ARMS:
+        return WASM_TARGET, work / "test.wasm"
+    return target, None if arm.startswith("interpret") else work / "test.exe"
+
+
+def program_command(arm, program):
+    """The command that runs an arm's program."""
+    if arm in WASM_ARMS:
+        return ["node", "--no-warnings", str(WASM_RUNNER), str(program)]
+    return [str(program)]
+
+
+def missing_runtime():
+    """The complaint when a selected WebAssembly arm cannot run its modules
+    (no `node` on PATH), checked before the survey starts; else None."""
+    if WASM_ARMS.keys() & ARMS.keys() and shutil.which("node") is None:
+        return "the WebAssembly arms run modules under Node, and `node` is not on PATH"
+    return None
+
+
+def program_memory_limit(arm, memory_limit_mb):
+    """No address-space cap for Node, whose WebAssembly memories reserve far
+    more address space than they commit."""
+    return 0 if arm in WASM_ARMS else memory_limit_mb
 
 
 def classify(result, phase):
@@ -449,8 +502,13 @@ def classify(result, phase):
     if result["timeout"]:
         status = "timeout"
     elif phase == "execute":
-        if result["exit"] != 0:
+        if match := WASM_LOAD.search(stderr):
+            status = "compiler-crash"
+            detail = f"the module does not load: {match[1]}"
+        elif result["exit"] != 0:
             status = "wrong-result"
+            if match := WASM_TRAP.search(stderr):
+                trap_kind = detail = match[1]
     elif PANIC.search(stderr):
         status = "compiler-crash"
     elif match := TRAP.search(stderr):
@@ -468,6 +526,11 @@ def classify(result, phase):
     elif "not yet supported by the native back end:" in stderr:
         status = "native-unsupported"
         constructs = sorted(set(NATIVE.findall(stderr)))
+    elif "the WebAssembly back end does not support" in stderr:
+        status = "wasm-unsupported"
+        constructs = sorted(set(WASM_UNSUPPORTED.findall(stderr)))
+    elif re.search(r"^error: undefined symbols?: ", stderr, re.M):
+        status = "link-error"
     elif "internal error:" in stderr or "invalid IR" in stderr:
         status = "compiler-crash"
     elif "cannot build `" in stderr:
@@ -495,9 +558,9 @@ def survey_file(path, execute, args, environment):
         work = args.output / "work" / relative / arm
         work.mkdir(parents=True)
         env = {**environment, "TMP": str(work), "TEMP": str(work), "TMPDIR": str(work)}
-        exe = work / "test.exe"
-        command = [str(args.bcc), str(path), f"--target={args.target}", *args.bcc_option, *row["applied_options"], *flags]
-        phase = "interpret" if arm.startswith("interpret") else "compile"
+        target, exe = arm_build(arm, args.target, work)
+        command = [str(args.bcc), str(path), f"--target={target}", *args.bcc_option, *row["applied_options"], *flags]
+        phase = "compile" if exe else "interpret"
         if phase == "compile":
             command += ["-o", str(exe)]
         result = invoke(command, args.timeout, env, work)
@@ -507,7 +570,8 @@ def survey_file(path, execute, args, environment):
             if not exe.is_file():
                 run.update(status="compiler-crash", detail="compiler returned success without an executable")
             else:
-                result = invoke([str(exe)], args.timeout, env, work, args.memory_limit_mb)
+                result = invoke(program_command(arm, exe), args.timeout, env, work,
+                                program_memory_limit(arm, args.memory_limit_mb))
                 run.update(classify(result, "execute"))
                 run["execute"] = evidence(result, args.output / "logs" / relative / (arm + ".execute.log"))
         row["arms"][arm] = run

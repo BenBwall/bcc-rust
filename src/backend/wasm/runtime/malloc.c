@@ -161,3 +161,20 @@ void *aligned_alloc(size_t alignment, size_t size) {
     header((void *)aligned)[0] = total - gap;
     return (void *)aligned;
 }
+
+/* POSIX's interface to aligned_alloc, as musl defines it: the alignment
+   must also be at least that of a pointer, and the error is returned and
+   errno left as it was (wasi-libc's leaves it too).
+   POSIX.1-2024, posix_memalign(). */
+int posix_memalign(void **result, size_t alignment, size_t size) {
+    if (alignment < sizeof(void *))
+        return EINVAL;
+    int saved = errno;
+    void *memory = aligned_alloc(alignment, size);
+    int error = errno;
+    errno = saved;
+    if (!memory)
+        return error;
+    *result = memory;
+    return 0;
+}

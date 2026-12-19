@@ -35,6 +35,10 @@ pub(crate) enum Instr {
     Call(u32),
     /// `call_indirect` of a type through table 0.
     CallIndirect(u32),
+    /// The tail-call proposal's `return_call` and `return_call_indirect`
+    /// (through table 0): the call replaces the caller's frame.
+    ReturnCall(u32),
+    ReturnCallIndirect(u32),
     Drop,
     Select,
     LocalGet(u32),

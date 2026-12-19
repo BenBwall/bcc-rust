@@ -196,7 +196,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let rules = self.context.configuration.compiler_identity().rules();
         for &token in asm.clobbers {
             let name = self.assembly_string(token)?;
-            if !registers::clobber(name, rules, &mut clobbers) {
+            // WebAssembly names no registers: Clang takes only the generic
+            // `memory` and `cc` there.
+            let known = if self.wasm_assembly() {
+                matches!(name, "memory" | "cc") && registers::clobber(name, rules, &mut clobbers)
+            } else {
+                registers::clobber(name, rules, &mut clobbers)
+            };
+            if !known {
                 self.assembly_error(
                     AsmFault::UnknownRegister,
                     token.source_vectors,
@@ -360,6 +367,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
 
     /// Each operand's constraint alternatives, parsed. Every operand of a
     /// statement has the same number of alternatives, as GCC requires.
+    /// Whether the target is WebAssembly, whose constraints are Clang's
+    /// generic ones and whose clobbers name no register.
+    fn wasm_assembly(&self) -> bool {
+        self.context.configuration.target().is_wasm()
+    }
+
     fn assembly_constraints(
         &mut self,
         asm: &'tu Asm<'tu>,
@@ -371,7 +384,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 valid = false;
                 continue;
             };
-            match constraints::parse(text, operand.output, self.scratch) {
+            let parsed_text = if self.wasm_assembly() && !constraints::generic(text) {
+                Err(ConstraintFault::Invalid)
+            } else {
+                constraints::parse(text, operand.output, self.scratch)
+            };
+            match parsed_text {
                 | Ok(alternatives) => parsed.push(alternatives),
                 | Err(fault) => {
                     let fault = match fault {

@@ -304,14 +304,14 @@ impl<'pp: 'x, 'x> Expander<'_, '_, 'pp, 'x> {
                                 crate::translation_phases::semantic_analysis::clang_attribute_version(
                                     Some(namespace),
                                     attribute,
-                                    self.context.configuration.target(),
+                                    self.context.configuration,
                                 )
                             }),
                         | ("__has_attribute", attribute) if !attribute.contains(':') =>
                             crate::translation_phases::semantic_analysis::clang_attribute_version(
                                 None,
                                 attribute,
-                                self.context.configuration.target(),
+                                self.context.configuration,
                             ),
                         | _ => 0,
                     }
@@ -1410,6 +1410,11 @@ pub(super) fn with_identity_macros<'a>(
         if pie {
             _ = write!(out, "#define __PIE__ {level}\n#define __pie__ {level}\n");
         }
+    }
+    // The WebAssembly tail-call proposal, which `-mtail-call` adds to
+    // Clang's default CPU.
+    if configuration.code_options().wasm_tail_call {
+        out.push_str("#define __wasm_tail_call__ 1\n");
     }
     // What `-mavx2` and `-march=` ask for.
     let x86 = configuration.code_options().x86_features;
