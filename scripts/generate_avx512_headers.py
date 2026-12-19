@@ -1637,7 +1637,7 @@ def generate():
     avx512f_more()
     avx512bw()
     avx512vl()
-    pass
+    vl_floating()
     avx512vnni()
     avx512vpopcntdq()
     vpclmulqdq()
