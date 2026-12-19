@@ -1,8 +1,11 @@
 //! `-Wstrict-prototypes`, `-Wmissing-prototypes` and GCC's
 //! `-Wmissing-declarations`: function declarators without a prototype, and
 //! external function definitions no earlier file-scope declaration gives a
-//! prototype. Neither compiler enables them but by name, and neither warns
-//! in C23, which has no declarator without a prototype.
+//! prototype. GCC enables them only by name; Clang's `-pedantic` enables
+//! `-Wstrict-prototypes`, which holds `-Wdeprecated-non-prototype`. Neither
+//! reports a declarator without a prototype in C23, which has none, and only
+//! Clang reports a missing prototype there. A redeclaration keeps the
+//! prototype of the composite type (C99 §6.2.7p4).
 //!
 //! [`Analyzer::non_prototype_declarator`] runs for each function declarator
 //! as its type is derived, [`Analyzer::function_declared`] as each function
@@ -21,6 +24,8 @@
 //! and the missing prototype at the name once the body is finished
 //! (`ActOnFinishFunctionBody`, after the unused parameters), with a note at
 //! the earlier declaration without a prototype or one suggesting `static`.
+//! Both report a declarator once its `)` was read, GCC once the token after
+//! it was, so a directive inside the declarator comes first.
 //!
 //! C99: §6.7.5.3p14, p. 119; PDF p. 131 (an empty list declares no
 //! prototype); §6.11.6, p. 163; PDF p. 175 (obsolescent).
@@ -39,7 +44,6 @@ use super::{
 use crate::{
     configuration::{
         CStandard,
-        CompilerIdentity,
         DiagnosticGroup,
         RuleSet,
     },
@@ -74,20 +78,31 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         {
             return;
         }
-        let parentheses = self.empty_parentheses(source);
+        let (parentheses, closing) = self.empty_parentheses(source);
+        // Both compilers report once the declarator is complete: Clang at
+        // its `(` (`GetFullTypeForDeclarator`), GCC at `input_location`
+        // after the `)` (`grokparms`).
         if self.context.configuration.compiler_identity().rules() != RuleSet::Gcc {
             let words =
                 "a function declaration without a prototype is deprecated in all versions of C";
-            self.prototype_warning(group, parentheses, words, PrototypeNote::None, None);
+            self.with_report_order(ReportOrder::ReadAt(closing), |analyzer| {
+                analyzer.prototype_warning(group, parentheses, words, PrototypeNote::None, None);
+            });
             return;
         }
         if self.prototype_warnings.definition_declarator == Some(std::ptr::from_ref(direct).addr())
         {
             return;
         }
-        // GCC's place is earlier on the line than what it has read.
-        let site = self.gcc_line_location(parentheses);
-        self.with_report_order(ReportOrder::ReadAt(parentheses), |analyzer| {
+        // GCC's place is earlier on the line than what it has read, the
+        // token after the `)`, which its parser peeks at before it builds
+        // the declarator.
+        let read = self
+            .context
+            .following_token_vector(closing)
+            .unwrap_or(closing);
+        let site = self.gcc_line_location(read);
+        self.with_report_order(ReportOrder::ReadAt(read), |analyzer| {
             analyzer.prototype_warning(
                 group,
                 site,
@@ -110,13 +125,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.prototype_warnings.earlier = earlier;
         }
         if self.scope == 0 {
-            let prototype = matches!(
-                self.types.nodes[ty.index],
-                TypeKind::Function {
-                    prototype: true,
-                    ..
-                }
-            );
+            // A redeclaration takes the composite type, so a prototype once
+            // declared stays visible (C99 §6.2.7p4): `int f(void); int f();`
+            // leaves `f` a prototype in both compilers.
+            let prototype = earlier.is_some_and(|earlier| earlier.prototype)
+                || matches!(
+                    self.types.nodes[ty.index],
+                    TypeKind::Function {
+                        prototype: true,
+                        ..
+                    }
+                );
             _ = self.prototype_warnings.file_scope.insert(
                 name,
                 Earlier {
@@ -138,11 +157,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let earlier = self.prototype_warnings.earlier.take();
         self.prototype_warnings.definition_declarator = None;
         let configuration = self.context.configuration;
-        if configuration.standard() >= CStandard::C23
-            && configuration.compiler_identity() != CompilerIdentity::Gcc
-        {
-            return;
-        }
         let binding = self.bindings[index];
         let spelling = self.context.string_cache.at(binding.name.name);
         let candidate = binding.linkage == Linkage::External
@@ -234,6 +248,42 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         });
     }
 
+    /// GCC's report of a nested function's definition without a prototype
+    /// (`start_function`, which finds no earlier declaration in the block's
+    /// own scope). GNU extension: GCC manual, "Nested Functions".
+    pub(super) fn nested_definition_prototype(
+        &mut self,
+        f: &'tu FunctionDefinition<'tu>,
+        ty: TypeId,
+    ) {
+        self.prototype_warnings.definition_declarator = None;
+        let group = DiagnosticGroup::StrictPrototypes;
+        let Some(name) = f.declarator.identifier() else {
+            return;
+        };
+        if self.context.configuration.compiler_identity().rules() != RuleSet::Gcc
+            || self.context.configuration.standard() >= CStandard::C23
+            || self.tainted
+            || !self.enabled(group, name.source_vectors)
+            || matches!(
+                self.types.nodes[ty.index],
+                TypeKind::Function {
+                    prototype: true,
+                    ..
+                }
+            )
+        {
+            return;
+        }
+        self.prototype_warning(
+            group,
+            name.source_vectors,
+            "function declaration isn't a prototype",
+            PrototypeNote::None,
+            None,
+        );
+    }
+
     /// Clang's missing prototype for the definition `f` whose body ends at
     /// `end`, after the unused parameters `ActOnFinishFunctionBody` reports
     /// first.
@@ -290,11 +340,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         );
     }
 
-    /// The `(` of the last `()` the declarator spelled at `source` ends in,
-    /// where Clang reports: the parser's tokens of a declarator are
-    /// adjacent. The declarator's last token where none is found, as after
+    /// The `(` and `)` of the last `()` the declarator spelled at `source`
+    /// ends in: the parser's tokens of a declarator are adjacent. The
+    /// declarator's last token for both where none is found, as after
     /// attributes.
-    fn empty_parentheses(&self, source: SourceVectors) -> SourceVectors {
+    fn empty_parentheses(&self, source: SourceVectors) -> (SourceVectors, SourceVectors) {
         let length = source.length();
         let spelled = |index: u32| {
             self.context
@@ -303,10 +353,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         };
         for index in (0..length.saturating_sub(1)).rev().take(64) {
             if spelled(index) == "(" && spelled(index + 1) == ")" {
-                return Context::source_vector_at(source, index);
+                return (
+                    Context::source_vector_at(source, index),
+                    Context::source_vector_at(source, index + 1),
+                );
             }
         }
-        Context::last_source_vector(source)
+        let last = Context::last_source_vector(source);
+        (last, last)
     }
 
     /// GCC's `input_location` once it has read `place`: the first token of

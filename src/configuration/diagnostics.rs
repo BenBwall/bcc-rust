@@ -261,6 +261,9 @@ impl CompilerConfiguration {
             | DiagnosticGroup::FormatNonliteral if clang =>
                 &[DiagnosticGroup::MissingFormatAttribute],
             | DiagnosticGroup::DivByZero => &[DiagnosticGroup::DivisionByZero],
+            // Clang's `-Wstrict-prototypes` holds `-Wdeprecated-non-prototype`.
+            | DiagnosticGroup::StrictPrototypes if clang =>
+                &[DiagnosticGroup::DeprecatedNonPrototype],
             | DiagnosticGroup::ShiftOverflow => &[DiagnosticGroup::GccShiftOverflow],
             // Clang's `-Wconversion` holds these groups; GCC's holds none of
             // them, so its options leave them alone.
@@ -1023,11 +1026,10 @@ impl CompilerConfiguration {
                 && self.identity == super::CompilerIdentity::Gcc =>
                 self.gcc_extra_shifts(),
             // Clang's `warn_strict_prototypes` is an extension warning,
-            // which `-pedantic` enables from C99 on.
+            // which `-pedantic` enables.
             | None if group == DiagnosticGroup::StrictPrototypes =>
                 self.identity.rules() == super::RuleSet::Clang
-                    && self.extension_policy != ExtensionPolicy::Allow
-                    && self.standard() >= super::CStandard::C99,
+                    && self.extension_policy != ExtensionPolicy::Allow,
             | None if group.default() == GroupDefault::OnInClang =>
                 self.identity != super::CompilerIdentity::Gcc
                     || self.extension_policy != ExtensionPolicy::Allow,
@@ -1516,10 +1518,10 @@ diagnostic_groups! {
     /// or adds one below a level that is not `const`: off unless named, in
     /// both compilers.
     CastQual => Some("cast-qual"), Ignored, false;
-    /// Clang: a string literal plus an integer.
-    StringPlusInt => Some("string-plus-int"), ClangWarning, false;
     /// Clang: `#import`, an extension `-pedantic` reports.
     ImportPreprocessorDirectivePedantic => Some("import-preprocessor-directive-pedantic"), Extension, true;
+    /// Clang: a string literal plus an integer.
+    StringPlusInt => Some("string-plus-int"), ClangWarning, false;
     /// GCC: a library builtin declared, implicitly or not, with a type
     /// other than its own.
     BuiltinDeclarationMismatch => Some("builtin-declaration-mismatch"), Warning, false;

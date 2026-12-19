@@ -1,0 +1,5 @@
+sema-strict-limit-clang.c:2:2: error: #error inside the declarator
+    2 | #error inside the declarator
+      |  ^~~~~
+fatal error: too many errors emitted, stopping now [-ferror-limit=]
+2 errors generated.

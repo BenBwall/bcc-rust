@@ -157,6 +157,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     None,
                 );
             }
+            self.nested_definition_prototype(f, declared_type);
         } else {
             self.functions.old_style_definition = f
                 .declarator

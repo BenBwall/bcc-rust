@@ -1,0 +1,6 @@
+sema-strict-order-gcc.c:2:2: error: #error inside the declarator
+    2 | #error inside the declarator
+      |  ^~~~~
+sema-strict-order-gcc.c:3:1: warning: function declaration isn't a prototype [-Wstrict-prototypes]
+    3 | );
+      | ^

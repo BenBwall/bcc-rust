@@ -1,0 +1,7 @@
+sema-prototypes-nested-gcc.c:4:6: warning: no previous prototype for 'outer' [-Wmissing-prototypes]
+    4 | void outer(void)
+      |      ^~~~~
+sema-prototypes-nested-gcc.c: In function 'outer':
+sema-prototypes-nested-gcc.c:6:7: warning: function declaration isn't a prototype [-Wstrict-prototypes]
+    6 |   int local() { return 1; }
+      |       ^~~~~
