@@ -859,7 +859,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             result,
             variadic && prototype,
             self.target_vector_abi(binding) && !self.own_avx(binding),
-            self.function_vectors(binding).arguments,
+            self.function_vectors(binding),
         )
     }
 
@@ -1154,6 +1154,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         ty: TypeId,
         result: bool,
         avx: bool,
+        zmm: bool,
         scratch: &'s Bump,
     ) -> Result<AggregateLayout<'s>, LoweringErrorKind> {
         super::vectors::abi_layout(
@@ -1161,8 +1162,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             ty,
             crate::abi::Convention::of(self.target),
             self.rules(),
-            result,
-            avx,
+            super::vectors::Registers { result, avx, zmm },
             scratch,
         )
     }
@@ -1172,13 +1172,24 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         self.context.configuration.code_options().x86_features.avx()
     }
 
-    /// How the command line has vectors of 32 bytes travel.
+    /// How the command line has vectors of 32 and 64 bytes travel.
     pub(super) fn command_line_vectors(&self) -> VectorAvx {
         let avx = self.avx();
         VectorAvx {
             arguments:     avx,
             result:        avx,
             record_result: avx,
+            zmm:           if self
+                .context
+                .configuration
+                .code_options()
+                .x86_features
+                .avx512()
+            {
+                Zmm::Whole
+            } else {
+                Zmm::Memory
+            },
         }
     }
 
@@ -1212,6 +1223,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             arguments:     gcc,
             result:        true,
             record_result: gcc,
+            zmm:           Zmm::Memory,
         }
     }
 
@@ -1273,7 +1285,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         result: TypeId,
         variadic: bool,
         target_attribute: bool,
-        avx: bool,
+        vectors: VectorAvx,
     ) -> Result<(), LoweringErrorKind> {
         let types = &self.sema.types;
         let unknown = self
@@ -1293,7 +1305,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         }
         if variadic && self.rules() == crate::configuration::RuleSet::Gcc {
             for ty in named {
-                if self.travels_whole_with(ty, avx)? {
+                if self.travels_whole_with(ty, vectors)? {
                     return Err(LoweringErrorKind::Unsupported(
                         Construct::VariadicNamedVector,
                     ));
@@ -1303,25 +1315,26 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         Ok(())
     }
 
-    /// Whether an argument of type `ty` travels whole in a YMM register when it
-    /// is named and one is free, in a function whose convention has AVX when
-    /// `avx` says so.
+    /// Whether an argument of type `ty` travels whole in a YMM or ZMM register
+    /// when it is named and one is free, in a function whose convention passes
+    /// arguments as `vectors` says.
     pub(super) fn travels_whole_with(
         &self,
         ty: TypeId,
-        avx: bool,
+        vectors: VectorAvx,
     ) -> Result<bool, LoweringErrorKind> {
         let types = &self.sema.types;
+        let avx = vectors.arguments;
         if !avx || crate::abi::Convention::of(self.target) != crate::abi::Convention::SystemV {
             return Ok(false);
         }
         if super::vectors::shape(types, ty).is_some() {
             return Ok(self
-                .vector_abi_layout(ty, false, avx, self.tables)?
+                .vector_abi_layout(ty, false, avx, vectors.in_zmm(), self.tables)?
                 .flags
                 .contains(AggregateFlags::WIDE));
         }
-        super::wide_vectors::record_travels_whole(types, ty, self.rules())
+        super::wide_vectors::record_travels_whole(types, ty, self.rules(), vectors.native())
     }
 
     /// `layout`, for a record value of type `ty`, marked if AVX lets the record
@@ -1332,10 +1345,21 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         ty: TypeId,
         mut layout: AggregateLayout<'s>,
         avx: bool,
+        zmm: bool,
     ) -> Result<AggregateLayout<'s>, LoweringErrorKind> {
+        let native = if zmm {
+            super::wide_vectors::ZMM_BYTES
+        } else {
+            super::wide_vectors::YMM_BYTES
+        };
         if avx
             && crate::abi::Convention::of(self.target) == crate::abi::Convention::SystemV
-            && super::wide_vectors::record_travels_whole(&self.sema.types, ty, self.rules())?
+            && super::wide_vectors::record_travels_whole(
+                &self.sema.types,
+                ty,
+                self.rules(),
+                native,
+            )?
         {
             layout.flags |= AggregateFlags::WIDE;
             layout.scalars = &[];
@@ -1395,12 +1419,13 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             {
                 params.push(Type::Ptr);
                 let layout = if super::vectors::shape(types, result).is_some() {
-                    self.vector_abi_layout(result, true, vectors.result, scratch)?
+                    self.vector_abi_layout(result, true, vectors.result, vectors.in_zmm(), scratch)?
                 } else {
                     self.with_wide_record(
                         result,
                         types::object_layout(types, result, self.rules(), scratch)?,
                         vectors.record_result,
+                        vectors.in_zmm(),
                     )?
                 };
                 aggregates.push(AggregateParam {
@@ -1436,7 +1461,13 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
                     noundef.push(index);
                     params.push(Type::Ptr);
                     let layout = if super::vectors::shape(types, parameter).is_some() {
-                        self.vector_abi_layout(parameter, false, vectors.arguments, scratch)?
+                        self.vector_abi_layout(
+                            parameter,
+                            false,
+                            vectors.arguments,
+                            vectors.in_zmm(),
+                            scratch,
+                        )?
                     } else {
                         self.with_wide_record(
                             parameter,
@@ -1448,6 +1479,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
                                 scratch,
                             )?,
                             vectors.arguments,
+                            vectors.in_zmm(),
                         )?
                     };
                     let layout = if variadic && self.rules() == crate::configuration::RuleSet::Clang
@@ -3317,12 +3349,42 @@ fn variadic_stack_argument(layout: AggregateLayout<'_>) -> AggregateLayout<'_> {
 }
 
 /// Whether vectors of 32 bytes travel whole in YMM registers, as arguments,
-/// as a result, and inside a record result.
+/// as a result, and inside a record result, and whether those of 64 bytes
+/// travel whole in ZMM registers wherever 32-byte ones travel whole, as both
+/// compilers pass them under AVX512F. System V AMD64 psABI §3.2.3,
+/// "Classification", rule 1, `__m256` and `__m512`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct VectorAvx {
     pub(super) arguments:     bool,
     pub(super) result:        bool,
     pub(super) record_result: bool,
+    pub(super) zmm:           Zmm,
+}
+
+/// Where vectors of 64 bytes travel ([`VectorAvx`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Zmm {
+    /// As they did before AVX-512: in memory as arguments, and as a result
+    /// as AVX has it.
+    Memory,
+    /// Whole in a ZMM register, as AVX512F has it.
+    Whole,
+}
+
+impl VectorAvx {
+    /// Whether vectors of 64 bytes travel whole in ZMM registers.
+    pub(super) const fn in_zmm(self) -> bool {
+        matches!(self.zmm, Zmm::Whole)
+    }
+
+    /// The widest vector register these arguments travel in, in bytes.
+    pub(super) const fn native(self) -> u64 {
+        if self.in_zmm() {
+            super::wide_vectors::ZMM_BYTES
+        } else {
+            super::wide_vectors::YMM_BYTES
+        }
+    }
 }
 
 impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {

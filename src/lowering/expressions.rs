@@ -2820,7 +2820,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         let open_variadic = open_external
             && !items.iter().any(|item| {
                 self.unit
-                    .travels_whole_with(item.ty, vectors.arguments)
+                    .travels_whole_with(item.ty, vectors)
                     .unwrap_or(false)
             });
         let fixed = if open_variadic {
@@ -2855,7 +2855,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                     result,
                     variadic && !open_external,
                     target_attribute,
-                    vectors.arguments,
+                    vectors,
                 )
                 .map_err(|kind| at(kind, source))?;
         }

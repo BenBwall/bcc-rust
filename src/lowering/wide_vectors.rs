@@ -1,12 +1,13 @@
 //! Which records wrapping a vector travel whole in a YMM register once AVX is
-//! on. The psABI's rule says a 32-byte aggregate does when its first eightbyte
-//! is SSE and the others SSEUP, and the two compilers disagree on what else may
-//! share the record, so each has its own walk. Both agree on `struct { __m256
-//! v; }`, on `union { __m256 v; float f; }` and on leaving `struct { double
-//! d[4]; }` in memory; only GCC accepts `struct { __m256 v; int z[0]; }`, and
-//! only Clang `union { __m256 v; double d[4]; }`.
+//! on, or in a ZMM register once AVX512F is. The psABI's rule says a 32- or
+//! 64-byte aggregate does when its first eightbyte is SSE and the others SSEUP,
+//! and the two compilers disagree on what else may share the record, so each
+//! has its own walk. Both agree on `struct { __m256 v; }`, on `union { __m256
+//! v; float f; }` and on leaving `struct { double d[4]; }` in memory; only GCC
+//! accepts `struct { __m256 v; int z[0]; }`, and only Clang `union { __m256 v;
+//! double d[4]; }`.
 //!
-//! GCC merges each scalar's class into the record's four eightbytes
+//! GCC merges each scalar's class into the record's four or eight eightbytes
 //! (`classify_argument` in `gcc/config/i386/i386.cc`). Clang keeps two classes
 //! and looks at each field's size (`X86_64ABIInfo::classify` in
 //! `clang/lib/CodeGen/Targets/X86.cpp`): a structure's field must fill it, and
@@ -36,27 +37,39 @@ use crate::{
 };
 
 /// The size of the records and vectors AVX passes whole.
-const YMM_BYTES: u64 = 32;
+pub(super) const YMM_BYTES: u64 = 32;
+
+/// The size of the records and vectors AVX512F passes whole.
+pub(super) const ZMM_BYTES: u64 = 64;
 
 /// Whether a value of the record type `ty` travels whole in a YMM register
-/// under AVX as the compiler of `rules` passes it.
+/// under AVX, or in a ZMM register when `native` (the widest vector register
+/// the convention has, in bytes) is [`ZMM_BYTES`], as the compiler of `rules`
+/// passes it. Clang's `getNativeVectorSizeForAVXABI` bounds what a member may
+/// be, and GCC's `classify_argument` how many eightbytes there are.
 pub(super) fn record_travels_whole(
     types: &Types<'_>,
     ty: TypeId,
     rules: RuleSet,
+    native: u64,
 ) -> Result<bool, LoweringErrorKind> {
+    let size = layout(types, ty)?.size;
     if types.tag(ty).is_none()
-        || layout(types, ty)?.size != YMM_BYTES
+        || !(size == YMM_BYTES || (size == ZMM_BYTES && native == ZMM_BYTES))
         || types::clang_memory_for_atomic_member(types, ty, rules)
     {
         return Ok(false);
     }
     if rules == RuleSet::Gcc {
-        let mut eightbytes = [Class::Empty; 4];
-        Ok(gcc_merge(types, ty, 0, &mut eightbytes)?
-            && eightbytes == [Class::Sse, Class::SseUp, Class::SseUp, Class::SseUp])
+        let mut eightbytes = [Class::Empty; 8];
+        let count = (size / 8) as usize;
+        Ok(gcc_merge(types, ty, 0, &mut eightbytes[..count], native)?
+            && eightbytes[0] == Class::Sse
+            && eightbytes[1..count]
+                .iter()
+                .all(|&class| class == Class::SseUp))
     } else {
-        let (low, high) = clang_classify(types, ty, 0)?;
+        let (low, high) = clang_classify(types, ty, 0, native)?;
         Ok(low == Class::Sse && high == Class::SseUp)
     }
 }
@@ -128,13 +141,14 @@ enum Scalar {
     Wide,
 }
 
-/// Merges `ty` at byte `offset` into GCC's four eightbytes, or returns false if
-/// it puts the record in memory.
+/// Merges `ty` at byte `offset` into GCC's eightbytes, or returns false if it
+/// puts the record in memory. A vector up to `native` bytes is SSE and SSEUP.
 fn gcc_merge(
     types: &Types<'_>,
     ty: TypeId,
     offset: u64,
-    eightbytes: &mut [Class; 4],
+    eightbytes: &mut [Class],
+    native: u64,
 ) -> Result<bool, LoweringErrorKind> {
     let ty = types.non_atomic(ty);
     if types
@@ -155,7 +169,7 @@ fn gcc_merge(
         | TypeKind::Vector { .. } => {
             let size = layout(types, ty)?.size;
             match vectors::member_leaf(types, ty, RuleSet::Gcc)? {
-                | Some(Type::F128) if size <= YMM_BYTES && !int128_lanes(types, ty) =>
+                | Some(Type::F128) if size <= native && !int128_lanes(types, ty) =>
                     gcc_mark(eightbytes, offset, Class::Sse)
                         && (8..size)
                             .step_by(8)
@@ -171,7 +185,7 @@ fn gcc_merge(
             };
             let size = layout(types, element)?.size;
             for index in 0..count {
-                if !gcc_merge(types, element, offset + index * size, eightbytes)? {
+                if !gcc_merge(types, element, offset + index * size, eightbytes, native)? {
                     return Ok(false);
                 }
             }
@@ -192,7 +206,7 @@ fn gcc_merge(
                     }
                     continue;
                 }
-                if !gcc_merge(types, member.ty, offset + member.offset, eightbytes)? {
+                if !gcc_merge(types, member.ty, offset + member.offset, eightbytes, native)? {
                     return Ok(false);
                 }
             }
@@ -203,7 +217,7 @@ fn gcc_merge(
 }
 
 /// Merges `class` into the eightbyte at byte `offset`.
-fn gcc_mark(eightbytes: &mut [Class; 4], offset: u64, class: Class) -> bool {
+fn gcc_mark(eightbytes: &mut [Class], offset: u64, class: Class) -> bool {
     match eightbytes.get_mut((offset / 8) as usize) {
         | Some(slot) => {
             *slot = merge(*slot, class);
@@ -213,11 +227,13 @@ fn gcc_mark(eightbytes: &mut [Class; 4], offset: u64, class: Class) -> bool {
     }
 }
 
-/// Clang's two classes of `ty` at byte `offset`.
+/// Clang's two classes of `ty` at byte `offset`, where vectors up to `native`
+/// bytes are whole.
 fn clang_classify(
     types: &Types<'_>,
     ty: TypeId,
     offset: u64,
+    native: u64,
 ) -> Result<(Class, Class), LoweringErrorKind> {
     const MEMORY: (Class, Class) = (Class::Memory, Class::Empty);
     let ty = types.non_atomic(ty);
@@ -239,7 +255,8 @@ fn clang_classify(
             let size = layout(types, ty)?.size;
             match vectors::member_leaf(types, ty, RuleSet::Clang)? {
                 | _ if int128_lanes(types, ty) && size != 16 => MEMORY,
-                | Some(Type::F128) if size == 16 || size == YMM_BYTES => (Class::Sse, Class::SseUp),
+                | Some(Type::F128) if size == 16 || size == YMM_BYTES || size == native =>
+                    (Class::Sse, Class::SseUp),
                 | Some(Type::F64) => place(Class::Sse),
                 | _ => MEMORY,
             }
@@ -260,13 +277,13 @@ fn clang_classify(
             // "The only case a 256-bit wide vector could be used is when the
             // array contains a single 256-bit element." Clang leaves the
             // classes it reset, so the array counts for nothing.
-            if size > 16 && (size != element_size || size > YMM_BYTES) {
+            if size > 16 && (size != element_size || size > native) {
                 return Ok((Class::Empty, Class::Empty));
             }
             let (mut low, mut high) = (Class::Empty, Class::Empty);
             for index in 0..count {
                 let (element_low, element_high) =
-                    clang_classify(types, element, offset + index * element_size)?;
+                    clang_classify(types, element, offset + index * element_size, native)?;
                 low = merge(low, element_low);
                 high = merge(high, element_high);
                 if low == Class::Memory || high == Class::Memory {
@@ -280,7 +297,7 @@ fn clang_classify(
                 return Ok(MEMORY);
             };
             let size = layout(types, ty)?.size;
-            if size > YMM_BYTES || tag.contains_flexible.get() {
+            if size > native || tag.contains_flexible.get() {
                 return Ok(MEMORY);
             }
             let (mut low, mut high) = (Class::Empty, Class::Empty);
@@ -305,7 +322,7 @@ fn clang_classify(
                 {
                     return Ok(MEMORY);
                 }
-                let (member_low, member_high) = clang_classify(types, member.ty, at)?;
+                let (member_low, member_high) = clang_classify(types, member.ty, at, native)?;
                 low = merge(low, member_low);
                 high = merge(high, member_high);
                 if low == Class::Memory || high == Class::Memory {

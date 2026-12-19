@@ -793,8 +793,10 @@ pub(super) fn member_leaf(
 /// A 64-byte result, which Clang returns in XMM0-XMM3, takes GCC's memory.
 /// With AVX (`avx`), a 32-byte vector travels whole in a YMM register for both,
 /// as a named argument and as a result, and Clang returns a 64-byte result in
-/// YMM0 and YMM1. A 32-byte vector of `__int128` lanes is memory for both, with
-/// AVX or without.
+/// YMM0 and YMM1. With AVX512F (`zmm`), a 64-byte vector travels whole in a
+/// ZMM register for both, as a named argument and as a result. A vector of
+/// `__int128` lanes wider than 16 bytes is memory for both, with AVX or
+/// without.
 ///
 /// Microsoft x64, as Clang passes GNU vectors there (MSVC has none): an
 /// argument by reference, except a lone `float` or `double` in its XMM
@@ -810,10 +812,10 @@ pub(super) fn abi_layout<'s>(
     ty: TypeId,
     convention: Convention,
     rules: RuleSet,
-    result: bool,
-    avx: bool,
+    registers: Registers,
     scratch: &'s Bump,
 ) -> Result<AggregateLayout<'s>, LoweringErrorKind> {
+    let Registers { result, avx, zmm } = registers;
     let shape = shape(types, ty).ok_or(LoweringErrorKind::MissingFact(
         "a vector parameter has no vector type",
     ))?;
@@ -823,7 +825,8 @@ pub(super) fn abi_layout<'s>(
     let wide = avx
         && !int128
         && match convention {
-            | Convention::SystemV => shape.size == 32 || (shape.size == 64 && result && !gcc),
+            | Convention::SystemV =>
+                shape.size == 32 || (shape.size == 64 && (zmm || (result && !gcc))),
             | Convention::Win64 => result && (shape.size == 32 || shape.size == 64),
             | Convention::Wasm32 => false,
         };
@@ -895,6 +898,16 @@ pub(super) fn abi_layout<'s>(
         scalars,
         first: None,
     })
+}
+
+/// Which value [`abi_layout`] describes and the registers its convention
+/// has: a result rather than a parameter, AVX's YMM registers, and AVX512F's
+/// ZMM registers.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Registers {
+    pub(super) result: bool,
+    pub(super) avx:    bool,
+    pub(super) zmm:    bool,
 }
 
 // Builtins
