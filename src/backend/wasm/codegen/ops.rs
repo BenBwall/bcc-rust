@@ -146,7 +146,7 @@ impl Codegen<'_, '_, '_, '_, '_> {
                 let args = self.body.value_list(args);
                 self.indirect_call(sig, args, result);
             },
-            | InstData::InlineAsm { .. } => self.refuse("inline assembly"),
+            | InstData::InlineAsm { asm, args } => self.inline_asm(asm, args),
             | InstData::Apply { .. } => self.refuse("__builtin_apply"),
             | InstData::Intrinsic {
                 intrinsic, args, ..

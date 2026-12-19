@@ -26,9 +26,11 @@
 //! `codegen/ops.rs` (arithmetic, comparisons and conversions),
 //! `codegen/memory.rs` (loads, stores, atomics and the frame),
 //! `codegen/calls.rs` (calls, returns and runtime routines),
+//! `codegen/assembly.rs` (inline assembly with an empty template),
 //! `codegen/control.rs` (the stackifier's emitter: edges, branches and
 //! selections).
 
+mod assembly;
 mod calls;
 mod control;
 mod memory;
