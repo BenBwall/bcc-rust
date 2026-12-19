@@ -154,6 +154,22 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(rwb.parse_config_header(text),
                          {"HAVE_A": "1", "HAVE_B": None, "EMPTY": "", "STR": "\"x y\""})
 
+    def test_confdefs_of_a_configure_log(self):
+        text = ("configure:1: checking\n#define NOT_THIS 1\n## ----------- ##\n"
+                "## confdefs.h. ##\n## ----------- ##\n\n/* confdefs.h */\n"
+                "#define PACKAGE_NAME \"p\"\n#define HAVE_AVX512FINTRIN_H 1\n\n"
+                "configure: exit 0\n")
+        self.assertEqual(rwb.parse_confdefs(text),
+                         {"PACKAGE_NAME": '"p"', "HAVE_AVX512FINTRIN_H": "1"})
+        self.assertEqual(rwb.parse_confdefs("no section\n#define X 1\n"), {})
+
+    def test_make_settings_of_a_hand_written_configure(self):
+        text = ("# generated\nCFLAGS_AUTO = -O2 -pipe\nARCH = x86_64\nCFLAGS_AUTO += -fPIC\n"
+                "prefix ?= /usr/local\nCC:=cc\n\tnot = a setting\n")
+        self.assertEqual(rwb.parse_make_settings(text),
+                         {"CFLAGS_AUTO": "-O2 -pipe -fPIC", "ARCH": "x86_64",
+                          "prefix": "/usr/local", "CC": "cc"})
+
     def test_config_cache_and_cmake_cache(self):
         log = "ac_cv_header_x_h=yes\nac_cv_c_bigendian=no\nother=1\ngl_cv_func_f='no'\n"
         self.assertEqual(rwb.parse_config_cache(log),
@@ -241,6 +257,49 @@ class ComparisonTests(unittest.TestCase):
         self.assertIs(report["tests"][0]["output_matches"], False)
         self.assertIn("DIFFERS", rwb.render_comparison(report))
 
+    def test_a_captured_dispatch_path_is_kept_and_compared(self):
+        text = "Using AVX2\nmore\nUsing AVX2\nUsing SSE2 fallback\n"
+        outcome = {"exit": 0, "status": "pass"}
+        rwb.recount_step(outcome, {"capture": r"^Using (\S+)"}, text)
+        self.assertEqual(outcome["captured"], ["AVX2", "SSE2"])
+        step = {"name": "dispatch", "kind": "test", "status": "pass", "captured": ["AVX2"]}
+        report = rwb.compare_results({"label": "a", "status": "pass", "steps": [step]},
+                                     {"label": "b", "status": "pass",
+                                      "steps": [{**step, "captured": ["SSE2"]}]})
+        self.assertEqual(report["tests"][0]["captured"], (["AVX2"], ["SSE2"]))
+        self.assertIn("[SSE2; reference: AVX2]", rwb.render_comparison(report))
+        same = rwb.compare_results({"label": "a", "status": "pass", "steps": [step]},
+                                   {"label": "b", "status": "pass", "steps": [step]})
+        self.assertIn("[AVX2]", rwb.render_comparison(same))
+
+
+class SandboxTests(unittest.TestCase):
+    def test_a_loopback_step_runs_as_the_user_with_lo_up(self):
+        command = rwb.sandbox(["sh", "-c", "id -u; cat /sys/class/net/lo/operstate"],
+                              60, "1G", "unit", False, loopback=True)
+        # The part after the scope and the deadline, which needs no systemd.
+        inner = command[command.index("unshare"):]
+        if shutil.which("unshare") is None or shutil.which("ip") is None:
+            self.skipTest("needs unshare and ip")
+        probe = subprocess.run(["unshare", "--user", "--map-root-user", "--net", "true"],
+                               capture_output=True, check=False)
+        if probe.returncode != 0:
+            self.skipTest("unprivileged user namespaces are unavailable")
+        output = subprocess.run(inner, capture_output=True, text=True, check=True).stdout
+        self.assertEqual(output.split(), [str(os.getuid()), "unknown"])
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "sub").mkdir()
+            command = rwb.sandbox(["sh", "-c", "pwd; ls; id -u"], 60, "1G", "unit", False,
+                                  short=(directory, f"{rwb.SHORT_ROOT}/sub"))
+            (Path(directory) / "sub" / "marker").write_text("")
+            output = subprocess.run(command[command.index("unshare"):], capture_output=True,
+                                    text=True, check=True).stdout
+            self.assertEqual(output.split(), [f"{rwb.SHORT_ROOT}/sub", "marker",
+                                              str(os.getuid())])
+        plain = rwb.sandbox(["true"], 60, "1G", "unit", False)
+        self.assertEqual(plain[plain.index("unshare"):],
+                         ["unshare", "--user", "--map-current-user", "--net", "--", "true"])
+
 
 class ReportTests(unittest.TestCase):
     def test_each_arm_is_reported_against_its_identity_reference(self):
@@ -293,6 +352,18 @@ class ResultTests(unittest.TestCase):
             self.assertEqual(test["tests"], {"total": 1, "pass": 0, "fail": 1})
             self.assertEqual(test["crashes"], 1)
             self.assertEqual(result["status"], "test-unreported")
+
+
+class VolatileAnswerTests(unittest.TestCase):
+    def test_a_projects_volatile_answers_are_not_compared(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "p-bcc.json"
+            path.write_text(json.dumps({
+                "project": "p", "arm": "bcc", "label": "p-bcc", "status": "pass", "steps": [],
+                "configure": {"autoconf.h:STAMP": "\"12:00\"", "autoconf.h:HAVE_X": "1"}}))
+            manifest = {"p": {"steps": [], "volatile_answers": ["autoconf.h:STAMP"]}}
+            result = rwb.load_result(path, manifest)
+            self.assertEqual(result["configure"], {"autoconf.h:HAVE_X": "1"})
 
 
 class AggregateTests(unittest.TestCase):
@@ -496,6 +567,37 @@ class EndToEndTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.run_main()
         self.assertFalse((self.output / "work").exists())
+
+    def test_a_finished_step_leaves_nothing_running(self):
+        # A step that leaves a process behind (as nginx's daemon would).
+        marker = self.output / "leftover.pid"
+        self.manifest["tiny"]["steps"].append({
+            "name": "daemon", "kind": "test", "timeout": 60,
+            "argv": ["sh", "-c", f"sleep 300 & echo $! > {marker}"]})
+        self.assertEqual(self.run_main(), 0)
+        pid = int(marker.read_text())
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    def test_a_missing_compiler_stops_before_any_work(self):
+        # An earlier run's logs and results stay; nothing new is made.
+        self.assertEqual(self.run_main(), 0)
+        logs = self.output / "logs" / "tiny-bcc"
+        self.assertTrue(logs.is_dir())
+        with self.assertRaises(SystemExit) as stop:
+            self.run_main("--cc", str(self.output / "no-such-cc"))
+        self.assertIn("no such executable", str(stop.exception.code))
+        self.assertTrue(logs.is_dir())
+        self.assertTrue((self.output / "tiny-bcc.json").is_file())
+        self.assertFalse((self.output / "work" / "tiny-bcc").exists())
+        self.assertFalse((self.output / "bin" / "tiny-bcc").exists())
 
     def test_an_interrupted_run_removes_its_work_tree(self):
         self.manifest["tiny"]["steps"][1]["env"]["SLEEP"] = "1"

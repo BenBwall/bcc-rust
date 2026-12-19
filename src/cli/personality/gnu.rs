@@ -190,6 +190,8 @@ pub(super) fn plan_translated(
         overrides: Vec::new(),
         ofast_models: Vec::new(),
         positions: Vec::new(),
+        pie_overridden: false,
+        pie_unused: false,
         linker_words: Vec::new(),
         queries: Vec::new(),
         save_temps: None,
@@ -777,6 +779,12 @@ struct State<'a> {
     /// as Clang spells them: the stage options, `-fsyntax-only`, and the
     /// options that only the link uses (`-L/usr/lib`, `-T x.ld`, `-s`).
     positions: Vec<(usize, Unused)>,
+    /// Whether the command line names `-shared`, `-static` or `-r`, beside
+    /// which Clang's link ignores `-pie` and `-no-pie`.
+    pie_overridden: bool,
+    /// Whether Clang's link leaves `-pie` and `-no-pie` unused, which bcc
+    /// then drops from the link.
+    pie_unused: bool,
     /// The linker inputs that are options (`-lm`, `-Wl,...`,
     /// `-Xlinker ARG`, `-z now`), as Clang spells them, each with its index
     /// in [`State::out`], which orders them among the input files.
@@ -1177,6 +1185,15 @@ impl State<'_> {
         if text == "-W" {
             return self.argument(OsStr::new("-Wextra"), rest);
         }
+        // Clang's LLVM IR and bitcode output, which the personalities do not
+        // write; refused by name, never read as `-e mit-llvm`.
+        if text == "-emit-llvm" {
+            self.unsupported(
+                text,
+                "bcc's driver personalities do not write LLVM IR or bitcode",
+            );
+            return None;
+        }
         let clang = self.compiler == Compiler::Clang;
         // Both compilers take `--print-` for `-print-`.
         let queried = text
@@ -1305,6 +1322,21 @@ impl State<'_> {
     /// bcc's options and the inputs `inputs` takes, in order, without the
     /// link options when the command line does not link.
     fn arguments(&self, inputs: Inputs, links: bool) -> Vec<OsString> {
+        // GCC's link makes what the last of `-shared`, `-pie` and `-no-pie`
+        // asks for (`gcc -shared -pie` a position-independent executable,
+        // `gcc -pie -shared` a shared library); whether `-shared` is last.
+        let shared_last = (self.compiler == Compiler::Gcc)
+            .then(|| {
+                self.out
+                    .iter()
+                    .rev()
+                    .find_map(|argument| match argument.to_str() {
+                        | Some("-shared") => Some(true),
+                        | Some("-pie" | "-no-pie") => Some(false),
+                        | _ => None,
+                    })
+            })
+            .flatten();
         self.out
             .iter()
             .enumerate()
@@ -1312,9 +1344,18 @@ impl State<'_> {
                 let input = self.inputs.iter().find(|input| input.at == *at);
                 match input {
                     | Some(input) => !input.dropped && inputs.take(input),
-                    // GCC ignores what links when it stops before linking.
-                    | None =>
-                        links || !matches!(argument.to_str(), Some("-shared" | "-pie" | "-no-pie")),
+                    // GCC ignores what links when it stops before linking;
+                    // Clang's link may leave `-pie` and `-no-pie` unused.
+                    | None => {
+                        let pie = matches!(argument.to_str(), Some("-pie" | "-no-pie"));
+                        let shared = *argument == "-shared";
+                        let overridden = match shared_last {
+                            | Some(true) => pie,
+                            | Some(false) => shared,
+                            | None => false,
+                        };
+                        (links || !(pie || shared)) && !(pie && self.pie_unused) && !overridden
+                    },
                 }
             })
             .map(|(_, argument)| argument.clone())
@@ -1574,6 +1615,11 @@ impl State<'_> {
             });
         }
         let stages_unused = self.syntax_only;
+        // Clang's link makes no position-independent executable beside
+        // `-shared`, `-static` or `-r` and reads neither `-pie` nor
+        // `-no-pie` there (`getPIE` in `clang/lib/Driver/ToolChains/Gnu.cpp`).
+        self.pie_unused = links && self.pie_overridden;
+        let pie_unused = self.pie_unused;
         let messages: Vec<String> = self
             .positions
             .iter()
@@ -1581,6 +1627,8 @@ impl State<'_> {
                 | Unused::Stage(stage) if stages_unused => Some((*stage).to_owned()),
                 | Unused::SyntaxOnly if syntax_only => Some("-fsyntax-only".to_owned()),
                 | Unused::Link(option) if !links => Some(option.clone()),
+                | Unused::Link(option) if pie_unused && matches!(&**option, "-pie" | "-no-pie") =>
+                    Some(option.clone()),
                 | Unused::Argument(option) => Some((*option).to_owned()),
                 | _ => None,
             })
@@ -2197,6 +2245,9 @@ impl State<'_> {
                 return;
             }
         }
+        if matches!(text, "-shared" | "-static" | "-r") {
+            self.pie_overridden = true;
+        }
         if text.starts_with("-Wl,") {
             self.linker_word(text.into());
         } else if LINK_ONLY_OPTIONS.contains(&text) {
@@ -2412,8 +2463,9 @@ impl State<'_> {
         }
         // GCC's loop distribution into library calls, which LLVM's loop
         // idioms are; bcc stops them by not treating those functions as
-        // builtins.
-        if text == "-fno-tree-loop-distribute-patterns" {
+        // builtins. Clang knows no such option, and musl's configure tells
+        // the compilers apart by it.
+        if text == "-fno-tree-loop-distribute-patterns" && self.compiler == Compiler::Gcc {
             for name in ["memset", "memcpy", "memmove"] {
                 self.out.push(format!("-fno-builtin-{name}").into());
             }

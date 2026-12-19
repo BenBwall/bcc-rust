@@ -484,9 +484,11 @@ pub(crate) fn needs_atomic_runtime(module: &crate::ir::Module<'_>) -> bool {
 pub(crate) struct TemporaryObject(PathBuf);
 
 impl TemporaryObject {
-    /// Exclusively creates a file with `extension` beside the output. Only
-    /// a file this invocation created acquires a cleanup guard; collisions
-    /// are retried.
+    /// Exclusively creates a file with `extension` beside the output, or in
+    /// the temporary directory when the output's directory takes no new
+    /// file (`-o /dev/null`, which configure scripts link to, as musl's
+    /// does for each linker option it checks). Only a file this invocation
+    /// created acquires a cleanup guard; collisions are retried.
     pub(crate) fn create(
         out_path: &Path,
         extension: &str,
@@ -496,6 +498,8 @@ impl TemporaryObject {
 
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let mut suffix = crate::util::bump::ArenaString::new_in(arena);
+        let mut base = operand(out_path).into_owned().into_os_string();
+        let mut beside = true;
         loop {
             suffix.clear();
             write!(
@@ -505,7 +509,7 @@ impl TemporaryObject {
                 NEXT.fetch_add(1, Ordering::Relaxed)
             )
             .map_err(io::Error::other)?;
-            let mut name = operand(out_path).into_owned().into_os_string();
+            let mut name = base.clone();
             name.push(suffix.as_str());
             let path = PathBuf::from(name);
             match std::fs::OpenOptions::new()
@@ -515,6 +519,16 @@ impl TemporaryObject {
             {
                 | Ok(file) => return Ok((Self(path), file)),
                 | Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {},
+                | Err(error)
+                    if beside
+                        && matches!(
+                            error.kind(),
+                            io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+                        ) =>
+                {
+                    beside = false;
+                    base = std::env::temp_dir().join("bcc").into_os_string();
+                },
                 | Err(error) => return Err(error),
             }
         }
