@@ -100,6 +100,7 @@ mod target_selection;
 mod thread_local_linkage_cli;
 mod torture_regressions;
 mod undefined_sanitizer;
+mod unterminated_strings;
 mod unwind_tables_cli;
 mod variable_records;
 mod vector_types;

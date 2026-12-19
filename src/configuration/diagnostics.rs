@@ -1428,6 +1428,12 @@ diagnostic_groups! {
     UndefinedInternal => Some("undefined-internal"), Warning, false;
     /// GCC's warning about the same function, which no option controls.
     GccUndefinedInternal => None, Warning, false;
+    /// Clang: a `#pragma weak` name no declaration answered, which no
+    /// option names.
+    WeakUndeclared => None, Warning, false;
+    /// Clang: a character array a string literal fills without its null
+    /// character, under `-Wextra`.
+    UnterminatedStringInitialization => Some("unterminated-string-initialization"), Ignored, false;
     /// A static function declared but neither defined nor used.
     UnusedFunction => Some("unused-function"), Ignored, false;
     /// An initializer that replaces an earlier one for the same subobject
@@ -1821,6 +1827,7 @@ impl DiagnosticGroup {
         Self::MissingFieldInitializers,
         Self::UnusedParameter,
         Self::UnusedButSetParameter,
+        Self::UnterminatedStringInitialization,
     ];
     /// What Clang's `-Wformat` holds.
     const CLANG_FORMAT: &[Self] = &[
