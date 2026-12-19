@@ -1210,29 +1210,15 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
     /// `X86_64ABIInfo::getIndirectReturnResult`
     /// (`clang/lib/CodeGen/Targets/X86.cpp`).
     ///
-    /// Under AVX512F, from the command line or its own attribute, a function
-    /// only this unit calls, internal and reached by nothing else
-    /// ([`address_taken::addressed_functions`]), keeps its 64-byte vectors,
-    /// arguments and result, in memory ([`Zmm::Own`]), which every back end
-    /// compiles (the native back end allocates no ZMM register;
-    /// `docs/design/avx512.md`).
+    /// Every function, internal ones too, passes 64-byte vectors as the
+    /// psABI has them for its features: whole in ZMM registers under
+    /// AVX512F, where the native back end refuses them by name
+    /// (`docs/design/avx512.md`).
     pub(super) fn function_vectors(&self, binding: usize) -> VectorAvx {
-        let vectors = if self.own_vectors(binding) {
+        if self.own_vectors(binding) {
             self.target_vectors(binding)
         } else {
             self.command_line_vectors()
-        };
-        let avx512 = vectors.in_zmm()
-            || self
-                .attribute_target(binding)
-                .is_some_and(|target| target.code().avx512());
-        if avx512 && !self.reached_elsewhere(binding) {
-            VectorAvx {
-                zmm: Zmm::Own,
-                ..vectors
-            }
-        } else {
-            vectors
         }
     }
 
@@ -1393,6 +1379,108 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
                 .contains(AggregateFlags::WIDE));
         }
         super::wide_vectors::record_travels_whole(types, ty, self.rules(), vectors.native())
+    }
+
+    /// Whether a result of type `ty` travels whole in YMM or ZMM registers in
+    /// a function whose convention returns it as `vectors` says.
+    fn result_travels_whole(
+        &self,
+        ty: TypeId,
+        vectors: VectorAvx,
+    ) -> Result<bool, LoweringErrorKind> {
+        let types = &self.sema.types;
+        if crate::abi::Convention::of(self.target) != crate::abi::Convention::SystemV {
+            return Ok(false);
+        }
+        if super::vectors::shape(types, ty).is_some() {
+            return Ok(vectors.result
+                && self
+                    .vector_abi_layout(ty, true, vectors.result, vectors.zmm, self.tables)?
+                    .flags
+                    .contains(AggregateFlags::WIDE));
+        }
+        Ok(vectors.record_result
+            && super::wide_vectors::record_travels_whole(
+                types,
+                ty,
+                self.rules(),
+                vectors.native(),
+            )?)
+    }
+
+    /// AVX and AVX512F in function `binding`'s code, or the command line's.
+    fn vector_features(&self, binding: Option<usize>) -> (bool, bool) {
+        binding
+            .and_then(|binding| self.attribute_target(binding))
+            .map_or_else(
+                || {
+                    let features = self.context.configuration.code_options().x86_features;
+                    (features.avx(), features.avx512())
+                },
+                |target| (target.code().avx(), target.code().avx512()),
+            )
+    }
+
+    /// Refuses a direct call from `caller` to `callee`, whose convention is
+    /// `vectors`, that passes or returns a vector of 32 bytes (64 bytes)
+    /// where only one of the two functions, or of `callee`'s `target_clones`
+    /// versions, has AVX (AVX512F): LLVM gives the vector the registers each
+    /// function's own features say, so the two would not agree. Clang
+    /// refuses every such call by the vector's type ("AVX vector argument of
+    /// type ... without 'avx512f' enabled changes the ABI"), and so do
+    /// Clang's rules here; GCC only warns (`-Wpsabi`), so under its rules
+    /// the call is refused only where the vector travels in registers, a
+    /// vector in memory travelling alike whatever the features.
+    /// Clang `X86_64TargetCodeGenInfo::checkFunctionCallABI`
+    /// (`clang/lib/CodeGen/Targets/X86.cpp`); System V AMD64 psABI §3.2.3.
+    pub(super) fn check_call_features(
+        &self,
+        caller: Option<usize>,
+        callee: usize,
+        arguments: impl Iterator<Item = TypeId>,
+        result: TypeId,
+        vectors: VectorAvx,
+    ) -> Result<(), LoweringErrorKind> {
+        let (avx, avx512) = self.vector_features(caller);
+        let clones = self
+            .sema
+            .entity_attributes(callee)
+            .and_then(|attributes| attributes.clones)
+            .unwrap_or(&[]);
+        let mut differ = (false, false);
+        for (version_avx, version_avx512) in core::iter::once(self.vector_features(Some(callee)))
+            .chain(clones.iter().map(|version| {
+                version.target.map_or_else(
+                    || self.vector_features(None),
+                    |target| (target.code().avx(), target.code().avx512()),
+                )
+            }))
+        {
+            differ.0 |= version_avx != avx;
+            differ.1 |= version_avx512 != avx512;
+        }
+        if !differ.0 && !differ.1 {
+            return Ok(());
+        }
+        let refused = |this: &Self, ty: TypeId| -> Result<bool, LoweringErrorKind> {
+            let bytes = super::wide_vectors::widest_vector(&this.sema.types, ty)?;
+            Ok(bytes >= 64 && differ.1 || bytes == 32 && differ.0)
+        };
+        let by_type = self.rules() != crate::configuration::RuleSet::Gcc;
+        let typed = |this: &Self, ty: TypeId| {
+            by_type && super::vectors::shape(&this.sema.types, ty).is_some()
+        };
+        for ty in arguments {
+            if (typed(self, ty) || self.travels_whole_with(ty, vectors)?) && refused(self, ty)? {
+                return Err(LoweringErrorKind::Unsupported(Construct::AvxCallee));
+            }
+        }
+        if (typed(self, result) || self.result_travels_whole(result, vectors)?)
+            && refused(self, result)?
+        {
+            return Err(LoweringErrorKind::Unsupported(Construct::AvxCallee));
+        }
+        Ok(())
     }
 
     /// `layout`, for a record value of type `ty`, marked if AVX lets the record
@@ -3427,9 +3515,6 @@ pub(super) enum Zmm {
     Memory,
     /// Whole in a ZMM register, as AVX512F has it.
     Whole,
-    /// In memory as arguments and as a result: bcc's own convention under
-    /// AVX512F for a function no other object calls.
-    Own,
 }
 
 impl VectorAvx {

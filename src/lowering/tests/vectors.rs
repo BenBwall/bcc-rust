@@ -400,7 +400,7 @@ fn foreign_vector_conventions_are_refused() {
             &format!("{declared} V *g(V *p) {{ *p = f(*p); return p; }}"),
             compiler,
             &[],
-            "from a function without AVX",
+            "between functions of which only one has AVX",
         );
         accepted(
             &format!("{declared} __attribute__((target(\"avx\"))) void g(V *p) {{ *p = f(*p); }}"),
@@ -415,9 +415,20 @@ fn foreign_vector_conventions_are_refused() {
         let target = "__attribute__((target(\"no-avx\"))) V f(V a) { return a; }";
         refused(target, compiler, &["-mavx2"], foreign);
         accepted(target, compiler, &[]);
+        // A static callee's vectors travel in memory, which GCC's rule lets
+        // be; Clang's refuses the call by the vector's type.
         let local = "__attribute__((target(\"avx2\"))) static V f(V a) { return a; } V *g(V *p) { \
                      *p = f(*p); return p; }";
-        accepted(local, compiler, &[]);
+        if compiler == CompilerIdentity::Gcc {
+            accepted(local, compiler, &[]);
+        } else {
+            refused(
+                local,
+                compiler,
+                &[],
+                "between functions of which only one has AVX",
+            );
+        }
         // Turning AVX off moves a static function's vectors out of the YMM
         // registers bcc's own calls pass them in.
         let narrowed = "__attribute__((target(\"no-avx\"))) static V f(V a) { return a; } V *g(V \

@@ -259,15 +259,19 @@ mod tests {
              return _mm512_reduce_add_epi32(_mm512_loadu_si512(p)); }\n",
         );
         assert!(inside.status.success(), "{}", stderr(&inside));
-        // A helper only this unit calls keeps its vectors, result included,
-        // in memory, as libsodium's Argon2 `muladd` needs.
+        // A `static` helper passes them in ZMM registers too, as libsodium's
+        // Argon2 `muladd` does, so the native back end refuses it as well.
         let helper = bcc(
             &["-mavx512f", "--backend=native", "-c", "-o", "-"],
             "#include <immintrin.h>\nstatic __m512i muladd(__m512i x, __m512i y) { return \
              _mm512_add_epi64(x, _mm512_mul_epu32(x, y)); }\nvoid fill(__m512i *s) { s[0] = \
              muladd(s[0], s[1]); }\n",
         );
-        assert!(helper.status.success(), "{}", stderr(&helper));
+        assert!(
+            stderr(&helper).contains("as a function with AVX512F passes it (in @muladd)"),
+            "{}",
+            stderr(&helper)
+        );
     }
 
     /// A 64-byte vector's convention in LLVM IR: whole (`<16 x i32>`) or
@@ -278,63 +282,157 @@ mod tests {
             .unwrap_or_else(|| panic!("no @{name} in\n{ir}"))
     }
 
-    /// A `static` function something other than this unit's calls reaches
-    /// passes its 64-byte vectors as the psABI says, whole in ZMM, since its
-    /// callers are other compilers' code: the target of an `alias`, one an
-    /// `asm` statement or file-scope `asm` names, one `used`, `section`,
-    /// `constructor` or `target_clones` keeps, and one with an assembler
-    /// label. A helper only this unit calls keeps them in memory.
+    /// Every function passes its 64-byte vectors whole under AVX512F, as
+    /// the psABI says, whichever way another object or the assembler may
+    /// reach it: the review's 47 escape routes
+    /// (`tests/fixtures/programs/avx512_escapes/`: tables, returned and
+    /// cast addresses, callbacks, aliases, assembler names and labels,
+    /// earlier and later declarations, block-scope `extern`s and more), and
+    /// a helper nothing but this unit's calls reaches, which keeps no
+    /// private convention. None defines a function taking or returning a
+    /// vector through memory.
     #[test]
-    fn functions_reached_from_elsewhere_keep_the_zmm_convention() {
-        let head = "typedef int V __attribute__((vector_size(64)));\n";
-        for (text, name) in [
+    fn every_function_passes_64_byte_vectors_in_zmm() {
+        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/programs/avx512_escapes");
+        let mut cases: Vec<PathBuf> = fs::read_dir(&directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        cases.sort();
+        assert_eq!(cases.len(), 47, "{cases:?}");
+        for case in cases {
+            let text = fs::read_to_string(&case).unwrap();
+            let output = bcc(&["-mavx512f", "-w", "--emit=llvm"], &text);
+            assert!(
+                output.status.success(),
+                "{}: {}",
+                case.display(),
+                stderr(&output)
+            );
+            let ir = stdout(&output);
+            for line in ir.lines().filter(|line| line.starts_with("define")) {
+                assert!(
+                    !line.contains("sret([64 x i8])") && !line.contains("byval([64 x i8])"),
+                    "{}: {line}",
+                    case.display()
+                );
+            }
+        }
+    }
+
+    /// LLVM gives a vector the registers its function's own features say,
+    /// so a direct call between functions of which only one has AVX512F
+    /// (AVX, for 32 bytes) and that pass or return such a vector is refused,
+    /// in both directions, whether the callee is declared or defined, and
+    /// for a `target_clones` declaration, as Clang refuses it; under GCC's
+    /// rules, which only warn, where the vector travels in registers. A
+    /// call through a pointer is not checked, as in both compilers, and a
+    /// call between functions of the same features compiles.
+    #[test]
+    fn calls_between_functions_of_other_features_are_refused() {
+        let head = "typedef int V __attribute__((vector_size(64)));
+typedef int W __attribute__((vector_size(32)));
+";
+        let refusal = "between functions of which only one has AVX (AVX512F)";
+        for (text, clang, gcc) in [
+            // avx2 caller, avx512f callee, declared or defined.
             (
-                "static V f(V x) { return x + 1; }\nextern V a(V) __attribute__((alias(\"f\")));\n",
-                "f",
+                "V f(V) __attribute__((target(\"avx512f\")));\n__attribute__((target(\"avx2\"))) \
+                 V g(V a) { return f(a); }",
+                false,
+                false,
             ),
             (
-                "static V f(V x) { return x + 1; }\nV g(V x) { return f(x); }\n__asm__(\".globl \
-                 a\\n.set a, f\");\n",
-                "f",
+                "__attribute__((target(\"avx512f\"))) V f(V a) { return a + 2; \
+                 }\n__attribute__((target(\"avx2\"))) V g(V a) { return f(a); }",
+                false,
+                false,
+            ),
+            // The reverse.
+            (
+                "__attribute__((target(\"avx2\"))) V f(V);\n__attribute__((target(\"avx512f\"))) \
+                 V g(V a) { return f(a); }",
+                false,
+                false,
+            ),
+            // The command line's caller, a result alone.
+            (
+                "V f(V *) __attribute__((target(\"avx512f\")));\nvoid g(V *p) { *p = f(p); }",
+                false,
+                false,
+            ),
+            // 32 bytes, AVX.
+            (
+                "__attribute__((target(\"avx2\"))) W f(W);\n__attribute__((target(\"sse4.2\"))) \
+                 void g(W *p) { *p = f(*p); }",
+                false,
+                false,
+            ),
+            // A static callee, whose vectors bcc passes in memory: Clang's
+            // rule refuses it by the type, GCC's lets it be.
+            (
+                "__attribute__((target(\"avx512f\"))) static V f(V a) { return a; }\nV *g(V *p) { \
+                 *p = f(*p); return p; }",
+                false,
+                true,
+            ),
+            // target_clones: declared, refused under Clang's rule (bcc passes
+            // the vector in memory, which GCC's lets be); defined, bcc makes
+            // no versions of it (a warning), so its one version has the
+            // caller's features.
+            (
+                "__attribute__((target_clones(\"avx512f\", \"default\"))) V f(V);\nvoid g(V *p) { \
+                 *p = f(*p); }",
+                false,
+                true,
             ),
             (
-                "static V f(V x) { return x + 1; }\nV g(V x) { __asm__(\"# f\"); return f(x); }\n",
-                "f",
+                "__attribute__((target_clones(\"avx512f\", \"default\"))) V f(V a) { return a; \
+                 }\nvoid g(V *p) { *p = f(*p); }",
+                true,
+                true,
+            ),
+            // Through a pointer, and between the same features.
+            (
+                "__attribute__((target(\"avx512f\"))) V f(V a) { return a; }\nV (*p)(V) = \
+                 f;\n__attribute__((target(\"avx2\"))) void g(V *q) { *q = p(*q); }",
+                true,
+                true,
             ),
             (
-                "static __attribute__((used)) V f(V x) { return x + 1; }\n",
-                "f",
-            ),
-            (
-                "static __attribute__((section(\"s\"))) V f(V x) { return x + 1; }\nV g(V x) { \
-                 return f(x); }\n",
-                "f",
-            ),
-            (
-                "static V f(V x) __asm__(\"other\");\nstatic V f(V x) { return x + 1; }\nV g(V x) \
-                 { return f(x); }\n",
-                "other",
+                "__attribute__((target(\"avx512f\"))) V \
+                 f(V);\n__attribute__((target(\"avx512f\"))) V g(V a) { return f(a); }",
+                true,
+                true,
             ),
         ] {
-            let output = bcc(&["-mavx512f", "--emit=llvm"], &format!("{head}{text}"));
-            assert!(output.status.success(), "{text}: {}", stderr(&output));
-            let ir = stdout(&output);
-            assert!(
-                definition(&ir, name).contains(&format!("> @{name}(<")),
-                "{text}: {}",
-                definition(&ir, name)
-            );
+            for (identity, accepted) in [("clang", clang), ("gcc", gcc)] {
+                let output = bcc(
+                    &[
+                        &format!("--compiler-identity={identity}"),
+                        "-w",
+                        "-c",
+                        "-o",
+                        "-",
+                    ],
+                    &format!("{head}{text}\n"),
+                );
+                assert_eq!(
+                    output.status.success(),
+                    accepted,
+                    "{identity}: {text}: {}",
+                    stderr(&output)
+                );
+                if !accepted {
+                    assert!(
+                        stderr(&output).contains(refusal),
+                        "{identity}: {}",
+                        stderr(&output)
+                    );
+                }
+            }
         }
-        let private = bcc(
-            &["-mavx512f", "--emit=llvm"],
-            &format!("{head}static V f(V x) {{ return x + 1; }}\nV g(V x) {{ return f(x); }}\n"),
-        );
-        let ir = stdout(&private);
-        assert!(
-            definition(&ir, "f").contains("void @f(ptr"),
-            "{}",
-            definition(&ir, "f")
-        );
     }
 
     /// A `target` attribute that turns AVX512F on where the command line has

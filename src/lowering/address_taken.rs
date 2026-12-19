@@ -24,7 +24,6 @@ use crate::{
         },
     },
     util::bump::{
-        ArenaMap,
         ArenaSet,
         Bump,
     },
@@ -141,17 +140,12 @@ fn designated_object<'tu>(
         .filter(|_| matches!(designation.leaf.kind, ExpressionType::Identifier(_)))
 }
 
-/// The functions something other than this unit's direct calls may reach,
-/// which calls them with the convention their own compiler would give them:
-/// those whose designator the unit uses other than as the callee of a
-/// direct call, whose address may reach another object; and those an
-/// alias, a `weakref`, the program's start or exit, an assembler statement,
-/// the linker or a symbol table reaches by name (`alias`, `ifunc`,
-/// `weakref`, `constructor`, `destructor`, `used`, `section`, `weak`,
-/// `target_clones`, `naked`, `interrupt`, and a name in an `asm`
-/// template, which [`mark_named_in`] adds).
+/// The functions whose designator the unit uses other than as the callee of
+/// a direct call: their address may reach another object, which calls them
+/// with the convention their own compiler would give them. Every binding of
+/// such a function counts, whichever declaration the designator named, so
+/// that the definition and each declaration agree on the convention.
 /// C99: §6.3.2.1 paragraph 4, p. 46; PDF p. 58 (function designators).
-/// GNU extension: GCC manual, "Common Function Attributes" and "Basic Asm".
 pub(super) fn addressed_functions<'a>(
     sema: &SemanticTranslationUnit<'_>,
     arena: &'a Bump,
@@ -186,46 +180,18 @@ pub(super) fn addressed_functions<'a>(
             _ = addressed.insert(binding);
         }
     }
-    let symbols = &sema.symbols;
-    for alias in symbols.aliases {
-        addressed.extend([alias.binding, alias.target]);
-    }
-    for weakref in symbols.weakrefs {
-        addressed.extend(core::iter::once(weakref.binding).chain(weakref.target));
-    }
-    addressed.extend(symbols.init_functions.iter().map(|init| init.binding));
+    let entity = |binding: usize| {
+        sema.correspondence
+            .entity_of(binding, sema.bindings[binding])
+    };
+    let mut entities = ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, arena);
+    entities.extend(addressed.iter().map(|&binding| entity(binding).0));
     for binding in 0..sema.bindings.len() {
         if sema.bindings[binding].kind == BindingKind::Function
-            && sema.entity_attributes(binding).is_some_and(|attributes| {
-                attributes.used
-                    || attributes.section.is_some()
-                    || attributes.weak
-                    || attributes.weak_reference
-                    || attributes.clones.is_some()
-                    || attributes.naked
-                    || attributes.interrupt
-            })
+            && entities.contains(&entity(binding).0)
         {
             _ = addressed.insert(binding);
         }
     }
     addressed
-}
-
-/// Adds to `addressed` each function of `names` (symbol name to binding)
-/// that the assembler text `text` names, as a symbol of its own: an `asm`
-/// statement's or a file-scope `asm`'s reference reaches the function
-/// whatever its C linkage.
-/// GNU extension: GCC manual, "Basic Asm" and "Extended Asm".
-pub(super) fn mark_named_in(
-    text: &str,
-    names: &ArenaMap<'_, &str, usize>,
-    addressed: &mut ArenaSet<'_, usize>,
-) {
-    let symbol = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '$');
-    for word in text.split(|c: char| !symbol(c)) {
-        if let Some(&binding) = names.get(word) {
-            _ = addressed.insert(binding);
-        }
-    }
 }

@@ -2876,6 +2876,19 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             .unit
             .signature_of(parameters.clone(), result, variadic, vectors, self.scratch)
             .map_err(|kind| at(kind, source))?;
+        // A caller and callee whose features give a vector they exchange
+        // different registers cannot call each other, as in Clang.
+        if let Some(callee) = direct {
+            self.unit
+                .check_call_features(
+                    self.record.binding,
+                    callee,
+                    items[..fixed.min(items.len())].iter().map(|item| item.ty),
+                    result,
+                    vectors,
+                )
+                .map_err(|kind| at(kind, source))?;
+        }
         // LLVM gives YMM and ZMM registers only to the vectors of a function
         // with AVX or AVX512F, so a caller without them cannot pass them as
         // the callee takes them.

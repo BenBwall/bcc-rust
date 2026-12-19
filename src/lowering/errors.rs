@@ -382,9 +382,8 @@ impl Construct {
                  off (of 32 bytes or more), or AVX-512 off (of 64 bytes), under the command line's \
                  AVX",
             | Self::AvxCallee =>
-                "passing a vector of 32 bytes or more by value from a function without AVX or \
-                 AVX512F to one whose target attribute turns it on, which takes it in a YMM or ZMM \
-                 register",
+                "passing or returning a vector of 32 bytes (64 bytes) by value between functions \
+                 of which only one has AVX (AVX512F), which give it different registers",
             | Self::VariadicNamedVector =>
                 "a named vector parameter of 32 or 64 bytes of a variadic function other objects \
                  can call, which GCC passes in a YMM or ZMM register and LLVM can only pass on the \

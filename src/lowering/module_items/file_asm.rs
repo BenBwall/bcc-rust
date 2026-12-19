@@ -8,11 +8,7 @@
 //! <https://gcc.gnu.org/onlinedocs/gcc/Basic-Asm.html>
 
 use super::{
-    super::{
-        address_taken::mark_named_in,
-        errors::FileScopeAsmFault,
-    },
-    ArenaMap,
+    super::errors::FileScopeAsmFault,
     ArenaVec,
     Construct,
     LoweringError,
@@ -28,50 +24,19 @@ use crate::translation_phases::{
         StringTokenType,
         TokenType,
     },
-    semantic_analysis::{
-        AsmPiece,
-        BindingKind,
-        Linkage,
-    },
 };
 
 impl<'a> Unit<'a, '_, '_> {
-    /// Appends each file-scope `asm("...")` to the module in source order,
-    /// and counts the functions it or an `asm` statement names, or that an
-    /// assembler label renames, among those another object may reach
-    /// ([`super::address_taken::addressed_functions`]).
+    /// Appends each file-scope `asm("...")` to the module in source order.
     pub(super) fn file_scope_asm(
         &mut self,
         syntax: &ParsedTranslationUnit<'_>,
         errors: &mut ArenaVec<'_, LoweringError>,
     ) {
-        let mut names = ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, self.tables);
-        for (binding, data) in self.sema.bindings.iter().enumerate() {
-            if data.kind != BindingKind::Function || data.linkage != Linkage::Internal {
-                continue;
-            }
-            let Some(symbol) = self.sema.symbol_name(binding, self.context) else {
-                continue;
-            };
-            if symbol != self.context.string_cache.at(data.name.name) {
-                _ = self.addressed_functions.insert(binding);
-            }
-            _ = names.insert(symbol, binding);
-        }
-        for facts in self.sema.assembly.iter() {
-            for piece in facts.template {
-                if let AsmPiece::Text(text) = *piece {
-                    mark_named_in(text, &names, &mut self.addressed_functions);
-                }
-            }
-        }
         for &root in syntax.external_declarations() {
             let ExternalDeclaration::Asm(asm) = root else {
                 continue;
             };
-            if let Ok(text) = self.asm_text(root) {
-                mark_named_in(text, &names, &mut self.addressed_functions);
-            }
             match self.asm_text(root) {
                 | Ok(text) => self.module.add_module_asm(text),
                 | Err(kind) => errors.push(LoweringError {

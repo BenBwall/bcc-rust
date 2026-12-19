@@ -106,10 +106,10 @@ impl Unit<'_, '_, '_> {
             ));
         }
         // Another object can reach an external function, whose refusal
-        // `check_foreign_vectors` gives. An internal one that only turns
-        // AVX512F on, or off where nothing else reaches it, keeps its 64-byte
-        // vectors in memory or passes them as its compiler does
-        // (`Unit::function_vectors`).
+        // `check_foreign_vectors` gives. An internal one that changes only
+        // AVX512F has only direct callers, which `check_call_features`
+        // refuses where they lack its features, or passes its vectors as its
+        // compiler does (`Unit::function_vectors`).
         let threshold = match self.target_vector_threshold(binding) {
             | Some(64) if !self.reached_elsewhere(binding) || self.own_vectors(binding) => None,
             | threshold => threshold,

@@ -149,8 +149,7 @@ mod tests {
             "vaes",
             "avx_vnni",
         ]);
-        if !missing.is_empty() {
-            eprintln!("note: the processor lacks {missing:?}; skipping the AVX-512 intrinsics");
+        if skips_without_avx512(&missing, "the AVX-512 intrinsics") {
             return;
         }
         let source = fixture("x86_intrinsics_avx512.c");
@@ -177,12 +176,32 @@ mod tests {
     /// one with AVX512F, BW and VL, else the interpreter's and the native
     /// back end's, whose code has no AVX-512 instruction.
     fn avx512_arms() -> Vec<&'static [&'static str]> {
-        let hardware = missing_features(&["avx512f", "avx512bw", "avx512vl"]).is_empty();
+        let hardware = !skips_without_avx512(
+            &missing_features(&["avx512f", "avx512bw", "avx512vl"]),
+            "the LLVM arms",
+        );
         arms(&[])
             .into_iter()
             .map(|(_, flags)| flags)
             .filter(|flags| hardware || flags[0] == "--interpret" || flags[0] == "--backend=native")
             .collect()
+    }
+
+    /// Whether an AVX-512 test leaves out `what` on a processor that lacks
+    /// the features `missing`, saying so on stderr, which libtest shows only
+    /// with `--nocapture`. With `BCC_REQUIRE_AVX512` set, as a run on an
+    /// AVX-512 machine sets it to be sure the tests ran, a missing feature
+    /// fails the test instead.
+    fn skips_without_avx512(missing: &[&str], what: &str) -> bool {
+        if missing.is_empty() {
+            return false;
+        }
+        assert!(
+            std::env::var_os("BCC_REQUIRE_AVX512").is_none(),
+            "BCC_REQUIRE_AVX512 is set, but the processor lacks {missing:?} for {what}"
+        );
+        eprintln!("note: the processor lacks {missing:?}; skipping {what}");
+        true
     }
 
     /// The flags of every AVX-512 family bcc's headers give.
@@ -237,6 +256,36 @@ mod tests {
                 let stdout = run_arm(identity, &source, &features, flags, &context);
                 assert_lines(&stdout, &expected, &context);
             }
+        }
+    }
+
+    /// A `static` function passing a 64-byte vector that a table its forward
+    /// declaration fills calls passes it as its definition takes it, on every
+    /// arm that runs AVX-512 code here but the native back end, which refuses
+    /// the ZMM convention by name.
+    #[test]
+    fn avx512_forward_declared_tables_call_their_function() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let source = fixture("avx512_forward_table.c");
+        for flags in avx512_arms()
+            .into_iter()
+            .filter(|flags| flags[0] != "--backend=native")
+        {
+            let context = format!("{flags:?}");
+            let stdout = run_arm(
+                "--compiler-identity=clang",
+                &source,
+                &["-mavx512f"],
+                flags,
+                &context,
+            );
+            assert_lines(&stdout, "5 10\n", &context);
         }
     }
 
@@ -1942,6 +1991,25 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(SEED64(0)), STATUS), "");
     /// comparison.
     #[test]
     fn avx512_vectors_link_with_gcc_and_clang() {
+        link_avx512_halves("avx512_vector_abi.c", true);
+    }
+
+    /// A `static` function passing a 64-byte vector that another object
+    /// reaches through a table its forward declaration fills, a returned
+    /// pointer, a callback, an alias or an assembler name passes it in ZMM
+    /// registers, as GCC's and Clang's callers expect: each half of
+    /// `avx512_escapes_link.c` links with the other compiler's build of the
+    /// other, as [`avx512_vectors_link_with_gcc_and_clang`] links its own.
+    #[test]
+    fn avx512_escaping_functions_link_with_gcc_and_clang() {
+        link_avx512_halves("avx512_escapes_link.c", false);
+    }
+
+    /// Links each half of fixture `name` (`-DCALLEE` and not) built by bcc
+    /// with the other built by GCC or the pinned Clang, under `-mavx512f`,
+    /// and runs the whole in bcc's interpreter where `interpret` says it can
+    /// (`-DWHOLE -DALWAYS_FAST`).
+    fn link_avx512_halves(name: &str, interpret: bool) {
         if !cfg!(all(
             target_arch = "x86_64",
             target_os = "linux",
@@ -1949,7 +2017,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(SEED64(0)), STATUS), "");
         )) {
             return;
         }
-        let source = fixture("avx512_vector_abi.c");
+        let source = fixture(name);
         let mut references = vec![("--compiler-identity=clang", "target/llvm/bin/clang")];
         if Command::new("gcc").arg("--version").output().is_ok() {
             references.push(("--compiler-identity=gcc", "gcc"));
@@ -1998,7 +2066,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(SEED64(0)), STATUS), "");
                     assert_lines(&output, &expected, &context);
                 }
             }
-            if expected == "skip\n" {
+            if expected == "skip\n" || !interpret {
                 continue;
             }
             for flags in [&["--opt=none"][..], &["--opt=bcc"]] {

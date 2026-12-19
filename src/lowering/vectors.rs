@@ -795,8 +795,7 @@ pub(super) fn member_leaf(
 /// With AVX (`avx`), a 32-byte vector travels whole in a YMM register for both,
 /// as a named argument and as a result, and Clang returns a 64-byte result in
 /// YMM0 and YMM1. With AVX512F (`zmm`), a 64-byte vector travels whole in a
-/// ZMM register for both, as a named argument and as a result, except to and
-/// from a function only bcc calls, where it travels in memory. A vector of
+/// ZMM register for both, as a named argument and as a result. A vector of
 /// `__int128` lanes wider than 16 bytes is memory for both, with AVX or
 /// without.
 ///
@@ -833,7 +832,6 @@ pub(super) fn abi_layout<'s>(
                         && match zmm {
                             | Zmm::Whole => true,
                             | Zmm::Memory => result && !gcc,
-                            | Zmm::Own => false,
                         }),
             | Convention::Win64 => result && (shape.size == 32 || shape.size == 64),
             | Convention::Wasm32 => false,

@@ -75,7 +75,7 @@ static void print(const char *name, const void *p, int n) {
   printf("\n");
 }
 
-/* Only this unit calls it, so it keeps bcc's own convention. */
+/* Only this unit calls it; it passes them in ZMM registers all the same. */
 static __attribute__((noinline)) __m512i twice(__m512i a, int n) {
   return n ? twice(_mm512_add_epi32(a, a), n - 1) : a;
 }
