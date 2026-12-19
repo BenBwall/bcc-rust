@@ -144,7 +144,11 @@ RANDOM_STEP = re.compile(r"^_rd(?:rand|seed)(\d+)_step$")
 APPROXIMATE = re.compile(r"^_mm(256)?_(rcp|rsqrt)_(ps|ss)$")
 # Negating FMAs: whether a NaN operand keeps its sign depends on whether the
 # compiler folds the negation into VFNMADD and its kin (Clang at -O1) or
-# negates first (Clang and GCC at -O0), so NaN lanes compare without it.
+# negates first (Clang and GCC at -O0), and which operand's NaN a lane
+# returns where two are NaN on how the compiler orders the operands of the
+# instruction it picks (VFNMADD132 against 213 or 231: Intel returns the
+# first NaN source operand); IEEE 754 leaves the NaN unspecified. So a lane
+# that is NaN in both results compares equal whatever its sign and payload.
 NAN_SIGN_FREE = re.compile(
     r"^_mm(256|512)?_(mask_|mask3_|maskz_)?(fmsub|fnmadd|fnmsub|fmaddsub|fmsubadd)_(ps|pd|ss|sd)$")
 # Clang 23 at -O1 miscompiles these: the zero-masking scalar FMAs give
@@ -892,17 +896,16 @@ def lanes_close(expected, actual):
 
 def same_but_nan_signs(expected, actual, width):
     """Whether two dumps of floating lanes of `width` bytes differ only in
-    the sign of lanes that are NaN in both."""
+    lanes that are NaN in both, by sign or payload (`NAN_SIGN_FREE`)."""
     raw_e, raw_a = bytes.fromhex(expected), bytes.fromhex(actual)
     if len(raw_e) != len(raw_a) or len(raw_e) % width:
         return False
     exponent = 0x7F800000 if width == 4 else 0x7FF0000000000000
-    sign = 1 << (8 * width - 1)
     for k in range(0, len(raw_e), width):
         e = int.from_bytes(raw_e[k:k + width], "little")
         a = int.from_bytes(raw_a[k:k + width], "little")
         nan = lambda bits: bits & exponent == exponent and bits & (exponent - 1) & ~exponent
-        if e != a and not (nan(e) and nan(a) and (e ^ a) == sign):
+        if e != a and not (nan(e) and nan(a)):
             return False
     return True
 

@@ -224,6 +224,10 @@ class JudgementTests(unittest.TestCase):
         nan_plus = "000000000000f87f000000000000d8c3"
         nan_minus = "000000000000f8ff000000000000d8c3"
         self.assertTrue(audit.same_but_nan_signs(nan_plus, nan_minus, 8))
+        # Two NaNs of other payloads compare equal too; a NaN and a number
+        # do not.
+        self.assertTrue(audit.same_but_nan_signs("ffffffff", "fdffffff", 4))
+        self.assertFalse(audit.same_but_nan_signs("0000c07f", "0000803f", 4))
         self.assertFalse(audit.same_but_nan_signs("0000803f", "000080bf", 4))
         fnmsub = audit.make_cases(intrinsic("_mm_fnmsub_pd", [("value", "__m128d")] * 3,
                                             "__m128d", "fma"))[0]
