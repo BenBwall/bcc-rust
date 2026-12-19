@@ -89,6 +89,10 @@ const GUARD: u32 = 1024;
 pub(crate) const STACK_SIZE: u32 = 1 << 20;
 const PAGE: u32 = 1 << 16;
 
+/// The refusal of a call of `setjmp` or another function that returns
+/// twice.
+pub(crate) const RETURNS_TWICE: &str = "setjmp and other functions that return twice";
+
 /// What a direct call reaches.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Callee {
@@ -237,6 +241,8 @@ struct Linker<'a, 'ir> {
     types:           ArenaVec<'a, FuncType<'a>>,
     type_ids:        ArenaMap<'a, FuncType<'a>, u32>,
     undefined:       ArenaVec<'a, &'a str>,
+    /// An undefined function that returns twice (`setjmp`) was reached.
+    returns_twice:   bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -279,6 +285,7 @@ pub(crate) fn link<'a, 'ir>(
         types: ArenaVec::new_in(arena),
         type_ids: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, arena),
         undefined: ArenaVec::new_in(arena),
+        returns_twice: false,
     };
     linker.routines.resize(Routine::ALL.len(), None);
     for module in units {
@@ -302,6 +309,15 @@ pub(crate) fn link<'a, 'ir>(
             | Work::Function(unit, func) => linker.scan_function(unit, func),
             | Work::Global(unit, global) => linker.scan_global(unit, global),
         }
+    }
+    // Nothing defines `setjmp`: WebAssembly cannot return to a frame twice
+    // without the exception-handling proposal, which this back end does
+    // not emit, so the refusal names the construct rather than the symbol.
+    if linker.returns_twice {
+        return Err(WasmError::Unsupported {
+            function:  None,
+            construct: RETURNS_TWICE,
+        });
     }
     if !linker.undefined.is_empty() {
         linker.undefined.sort_unstable();
@@ -497,6 +513,7 @@ impl<'a, 'ir> Linker<'a, 'ir> {
             let ty = self.intern(wasm_signature(module.function_signature(func), self.arena));
             return Resolved::Import(self.import("env", name, name, ty));
         }
+        self.returns_twice |= module.returns_twice(func);
         self.undefined.push(self.arena.alloc_str(name));
         Resolved::Null
     }

@@ -134,7 +134,7 @@ impl<'ir> Codegen<'_, '_, '_, 'ir, '_> {
     pub(super) fn direct_call(&mut self, func: FuncId, args: &[Value], result: Option<Value>) {
         let signature = self.module.function_signature(func);
         if self.module.returns_twice(func) {
-            self.refuse("setjmp and other functions that return twice");
+            self.refuse(crate::backend::wasm::link::RETURNS_TWICE);
         }
         match self.link.callee(self.unit, func) {
             | Callee::Function(index) => {

@@ -130,3 +130,24 @@ fn bundled_headers_compile_in_c89_modes() {
             .unwrap_or_else(|error| panic!("C89, GNU {gnu}: {error}"));
     }
 }
+
+/// `setjmp` cannot work without the exception-handling proposal: the
+/// bundled `<setjmp.h>` is an error, as wasi-libc's is for Clang, and a
+/// program that declares `setjmp` itself is refused by name rather than
+/// for an undefined symbol (`pr56982.c`, `20210505-1.c`).
+#[test]
+fn setjmp_is_refused_by_name() {
+    let header = "#include <setjmp.h>\njmp_buf b;\nint main(void) { return setjmp(b); }\n";
+    assert_eq!(
+        compile(header, Target::Wasm32Wasi, false).unwrap_err(),
+        "the program has errors"
+    );
+    let declared = "typedef long long jmp_buf[8];\nint setjmp(jmp_buf);\nvoid longjmp(jmp_buf, \
+                    int);\njmp_buf b;\nint main(void) { if (setjmp(b)) return 0; longjmp(b, 1); \
+                    }\n";
+    let error = compile(declared, Target::Wasm32Wasi, false).unwrap_err();
+    assert!(
+        error.contains("setjmp and other functions that return twice"),
+        "{error}"
+    );
+}
