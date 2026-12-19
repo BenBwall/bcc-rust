@@ -1,0 +1,4 @@
+sema-strict-limit-gcc.c:2:2: error: #error inside the declarator
+    2 | #error inside the declarator
+      |  ^~~~~
+compilation terminated due to -fmax-errors=1.

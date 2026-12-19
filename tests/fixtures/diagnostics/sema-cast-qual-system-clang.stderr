@@ -1,0 +1,10 @@
+sema-cast-qual-system-clang.c:4:36: warning: cast from 'const char *' to 'char *' drops const qualifier [-Wcast-qual]
+    4 | char *user(const char *p) { return CAST_QUAL_MACRO(p); }
+      |                                    ^~~~~~~~~~~~~~~
+system-headers/cast-qual.h:3:37: note: expanded from macro 'CAST_QUAL_MACRO'
+    3 | #define CAST_QUAL_MACRO(p) ((char *)(p))
+      |                                     ^
+sema-cast-qual-system-clang.c:5:2: warning: end [-W#warnings]
+    5 | #warning end
+      |  ^
+2 warnings generated.

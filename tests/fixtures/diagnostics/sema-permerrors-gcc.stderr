@@ -48,6 +48,7 @@ sema-permerrors-gcc.c:17:3: error: implicit declaration of function 'undeclared'
 sema-permerrors-gcc.c:18:3: error: implicit declaration of function 'printf' [-Wimplicit-function-declaration]
    18 |   printf("%d", j);
       |   ^~~~~~
+sema-permerrors-gcc.c:18:3: warning: incompatible implicit declaration of built-in function 'printf' [-Wbuiltin-declaration-mismatch]
 sema-permerrors-gcc.c:19:10: error: returning 'int' from a function with return type 'int *' makes pointer from integer without a cast [-Wint-conversion]
    19 |   return i;
       |          ^

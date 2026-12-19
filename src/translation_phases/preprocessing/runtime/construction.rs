@@ -156,6 +156,12 @@ impl<'tu, 'pp> Preprocessor<'tu, 'pp> {
                     text_includes: 0,
                     arena: pp,
                     once_set: ArenaSet::with_hasher_in(FxBuildHasher, pp),
+                    once_files: ArenaVec::new_in(pp),
+                    entered_files: {
+                        let mut entered = ArenaSet::with_hasher_in(FxBuildHasher, pp);
+                        _ = entered.insert(context.file_identity(source_file_index));
+                        entered
+                    },
                     macro_definitions,
                     lazy_watch: false,
                     deprecated_macros: ArenaMap::with_hasher_in(FxBuildHasher, pp),

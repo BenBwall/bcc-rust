@@ -181,9 +181,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.prototypes.finishing = Some(Finishing {
                 definition: std::ptr::from_ref(f).addr(),
                 name,
-                end: self
-                    .context
-                    .file_location(Context::last_source_vector(f.body.source_vectors)),
+                end: Context::last_source_vector(f.body.source_vectors),
                 possible: definition.possible,
             });
         }
@@ -220,7 +218,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if possible.is_some_and(|(_, declared)| declared.written) {
             return;
         }
-        self.with_report_order(ReportOrder::After(finishing.end), |analyzer| {
+        // Clang finishes the body once it has read the token after the
+        // brace, after the scope's own reports and the missing prototype.
+        self.with_report_order(ReportOrder::Reached(finishing.end), |analyzer| {
             analyzer.non_prototype_warning(finishing.name, not_supported(true), None);
             if let Some((index, _)) = possible {
                 let site = analyzer.bindings[index].name.source_vectors;

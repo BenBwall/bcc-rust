@@ -261,6 +261,9 @@ impl CompilerConfiguration {
             | DiagnosticGroup::FormatNonliteral if clang =>
                 &[DiagnosticGroup::MissingFormatAttribute],
             | DiagnosticGroup::DivByZero => &[DiagnosticGroup::DivisionByZero],
+            // Clang's `-Wstrict-prototypes` holds `-Wdeprecated-non-prototype`.
+            | DiagnosticGroup::StrictPrototypes if clang =>
+                &[DiagnosticGroup::DeprecatedNonPrototype],
             | DiagnosticGroup::ShiftOverflow => &[DiagnosticGroup::GccShiftOverflow],
             // Clang's `-Wconversion` holds these groups; GCC's holds none of
             // them, so its options leave them alone.
@@ -1022,6 +1025,11 @@ impl CompilerConfiguration {
             | None if group == DiagnosticGroup::ShiftNegativeValue
                 && self.identity == super::CompilerIdentity::Gcc =>
                 self.gcc_extra_shifts(),
+            // Clang's `warn_strict_prototypes` is an extension warning,
+            // which `-pedantic` enables.
+            | None if group == DiagnosticGroup::StrictPrototypes =>
+                self.identity.rules() == super::RuleSet::Clang
+                    && self.extension_policy != ExtensionPolicy::Allow,
             | None if group.default() == GroupDefault::OnInClang =>
                 self.identity != super::CompilerIdentity::Gcc
                     || self.extension_policy != ExtensionPolicy::Allow,
@@ -1120,7 +1128,7 @@ impl CompilerConfiguration {
                     self.identity == super::CompilerIdentity::Gcc,
                 | DiagnosticGroup::DiscardedArrayQualifiers =>
                     self.standard() >= super::CStandard::C23,
-                | DiagnosticGroup::ImplicitLibraryFunction =>
+                | DiagnosticGroup::ImplicitLibraryFunction | DiagnosticGroup::StrictPrototypes =>
                     self.identity.rules() == super::RuleSet::Clang,
                 | _ => false,
             };
@@ -1469,8 +1477,16 @@ diagnostic_groups! {
     ShiftNegativeValue => Some("shift-negative-value"), Warning, false;
     /// An ordinary multi-character constant.
     Multichar => Some("multichar"), Warning, false;
-    /// Clang: a declaration that declares nothing.
-    MissingDeclarations => Some("missing-declarations"), Warning, false;
+    /// Clang: a declaration that declares nothing. GCC's option of this
+    /// name, off by default, reports an external function defined without
+    /// an earlier declaration.
+    MissingDeclarations => Some("missing-declarations"), ClangWarning, false;
+    /// An external function defined without an earlier prototype, off by
+    /// default in both compilers.
+    MissingPrototypes => Some("missing-prototypes"), Ignored, false;
+    /// A function declarator without a prototype before C23, off by
+    /// default in both compilers.
+    StrictPrototypes => Some("strict-prototypes"), Ignored, false;
     /// GCC's report of the same, which no option controls but `-w`.
     GccEmptyDeclaration => None, Warning, false;
     /// A warning TCC gives where bcc itself says nothing, which no option
@@ -1498,6 +1514,17 @@ diagnostic_groups! {
     /// (`DiagnosticGroup::converts`), which take its `-W`, `-Wno-` and
     /// `-Werror=` options unless they have their own.
     Conversion => Some("conversion"), Ignored, false;
+    /// A pointer cast that drops a qualifier of what the operand points to,
+    /// or adds one below a level that is not `const`: off unless named, in
+    /// both compilers.
+    CastQual => Some("cast-qual"), Ignored, false;
+    /// Clang: `#import`, an extension `-pedantic` reports.
+    ImportPreprocessorDirectivePedantic => Some("import-preprocessor-directive-pedantic"), Extension, true;
+    /// Clang: a string literal plus an integer.
+    StringPlusInt => Some("string-plus-int"), ClangWarning, false;
+    /// GCC: a library builtin declared, implicitly or not, with a type
+    /// other than its own.
+    BuiltinDeclarationMismatch => Some("builtin-declaration-mismatch"), Warning, false;
     /// A signed operand the usual arithmetic conversions make unsigned, under
     /// `-Wextra`.
     SignCompare => Some("sign-compare"), Ignored, false;
@@ -1895,6 +1922,7 @@ impl DiagnosticGroup {
         matches!(
             self,
             Self::Normalized
+                | Self::BuiltinDeclarationMismatch
                 | Self::PedanticNormalized
                 | Self::ReturnLocalAddr
                 | Self::ShadowLocal

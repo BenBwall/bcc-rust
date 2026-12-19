@@ -1114,16 +1114,26 @@ fn annotation_takes_wide_string_literals() {
         ] {
             assert_eq!(kinds(source, configuration), [], "{target:?}: {source}");
         }
-        for source in [
-            "void f(void) { __annotation(L\"a\", \"narrow\"); }",
-            "void f(void) { __annotation((L\"a\" + 0)); }",
-        ] {
-            assert_eq!(
-                kinds(source, configuration),
-                [SemanticErrorKind::AnnotationArgument],
-                "{target:?}: {source}"
-            );
-        }
+        assert_eq!(
+            kinds(
+                "void f(void) { __annotation(L\"a\", \"narrow\"); }",
+                configuration
+            ),
+            [SemanticErrorKind::AnnotationArgument],
+            "{target:?}: a narrow string"
+        );
+        // Clang also warns of the string plus an integer.
+        assert_eq!(
+            kinds(
+                "void f(void) { __annotation((L\"a\" + 0)); }",
+                configuration
+            ),
+            [
+                SemanticErrorKind::StringPlusInt,
+                SemanticErrorKind::AnnotationArgument
+            ],
+            "{target:?}: a string plus an integer"
+        );
         // The UTF-16 prefix is a C11 token; C99 rejects it before semantics.
         let c11 = CompilerConfiguration::new(CStandard::C11, ExtensionPolicy::Allow)
             .with_target(target)

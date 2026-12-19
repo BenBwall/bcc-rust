@@ -207,17 +207,33 @@ impl Expander<'_, '_, '_, '_> {
                     && self.context.configuration.compiler_identity().rules()
                         == crate::configuration::RuleSet::Gcc =>
             {
-                self.context.report_extension(
-                    Feature::IdentDirective,
+                self.gcc_deprecated_directive(
                     if name == "assert" {
-                        "#assert"
+                        "assert"
                     } else {
-                        "#unassert"
+                        "unassert"
                     },
                     directive.source_vectors,
                 );
                 self.skip_until_newline();
                 self.resume_at_line_start();
+            },
+            // `#import` includes a header once, as `#pragma once` in it
+            // would: a GCC extension GCC deprecates, and a Clang one it
+            // reports only under `-pedantic`, which bcc does not model.
+            // GNU extension: GCC manual, "Alternatives to Wrapper #ifndef".
+            | "import" if self.context.configuration.compiler_extensions() => {
+                if self.context.configuration.compiler_identity().rules()
+                    == crate::configuration::RuleSet::Gcc
+                {
+                    self.gcc_deprecated_directive("import", directive.source_vectors);
+                } else {
+                    self.context.preprocessor_error(PreprocessorError {
+                        error_type:     PreprocessorErrorType::ImportExtension,
+                        source_vectors: directive.source_vectors,
+                    });
+                }
+                self.parse_include_directive(directive);
             },
             | "ident" | "sccs" => {
                 self.context.report_extension(
@@ -297,5 +313,34 @@ impl Expander<'_, '_, '_, '_> {
     fn starts_tcc_script(&self, hash: PreprocessorToken) -> bool {
         self.context.configuration.compiler_identity() == CompilerIdentity::Tcc
             && self.context.first_source_vector(hash.source_vectors).index == 0
+    }
+}
+
+impl Expander<'_, '_, '_, '_> {
+    /// GCC's report of a directive it keeps for compatibility: as an
+    /// extension under `-pedantic`, and otherwise under `-Wdeprecated`
+    /// (`directive_diagnostics` in GCC 14's `libcpp/directives.cc`).
+    /// GNU extension: GCC manual, "Obsolete Features".
+    fn gcc_deprecated_directive(
+        &mut self,
+        name: &'static str,
+        source_vectors: crate::translation_phases::SourceVectors,
+    ) {
+        if self.context.configuration.extension_policy()
+            == crate::configuration::ExtensionPolicy::Allow
+        {
+            self.context.preprocessor_error(PreprocessorError {
+                error_type: PreprocessorErrorType::DeprecatedDirective(name),
+                source_vectors,
+            });
+        } else {
+            let spelling = match name {
+                | "assert" => "#assert",
+                | "unassert" => "#unassert",
+                | _ => "#import",
+            };
+            self.context
+                .report_extension(Feature::IdentDirective, spelling, source_vectors);
+        }
     }
 }

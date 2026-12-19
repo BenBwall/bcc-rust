@@ -136,6 +136,13 @@ pub(super) struct PreprocessorState<'pp> {
     /// The files `#pragma once` marked, by
     /// [`Context::file_identity`](crate::translation_phases::Context::file_identity).
     pub(super) once_set:            ArenaSet<'pp, (u64, u64)>,
+    /// Every source file read so far, the main file included, by
+    /// [`Context::file_identity`](crate::translation_phases::Context::file_identity):
+    /// what `#import` does not read again.
+    pub(super) entered_files:       ArenaSet<'pp, (u64, u64)>,
+    /// The source files `#pragma once` or `#import` marked, by index, which
+    /// GCC compares a header read under another name with.
+    pub(super) once_files:          ArenaVec<'pp, u32>,
     pub(super) macro_definitions:   ArenaMap<'pp, StringCacheId, MacroDefinition<'pp>>,
     /// A lazy pass has left out the intrinsic headers and watches for the
     /// names they declare (`lazy_headers.rs`).
