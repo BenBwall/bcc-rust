@@ -191,38 +191,13 @@ pub(crate) fn text(name: &Path) -> Option<&'static str> {
 }
 
 /// The header `<immintrin.h>` ends with, which includes the AVX-512 family's
-/// headers, [`LAZY_INTRINSIC_HEADERS`]: a lazy pass of the command line leaves
-/// it out until the translation unit names what they declare
+/// headers: a lazy pass of the command line leaves it out until the
+/// translation unit names what they declare
 /// (`translation_phases/preprocessing/lazy_headers.rs`).
 pub(crate) const LAZY_INTRINSICS: &str = "__bcc_avx512.h";
-
-/// [`LAZY_INTRINSICS`] and the headers it includes.
-const LAZY_INTRINSIC_HEADERS: [&str; 14] = [
-    LAZY_INTRINSICS,
-    "avx512fintrin.h",
-    "avx512bwintrin.h",
-    "avx512vlintrin.h",
-    "avx512vnniintrin.h",
-    "avx512vpopcntdqintrin.h",
-    "vpclmulqdqintrin.h",
-    "vaesintrin.h",
-    "avx512cdintrin.h",
-    "avx512bitalgintrin.h",
-    "avx512vbmiintrin.h",
-    "avx512ifmaintrin.h",
-    "gfniintrin.h",
-    "avx512vbmi2intrin.h",
-];
 
 /// Whether `path` is the embedded [`LAZY_INTRINSICS`].
 pub(crate) fn is_lazy_intrinsics(path: &Path) -> bool {
     path.strip_prefix(DIRECTORY)
         .is_ok_and(|name| name == Path::new(LAZY_INTRINSICS))
-}
-
-/// The text of each lazily loaded intrinsic header.
-pub(crate) fn lazy_intrinsic_texts() -> impl Iterator<Item = &'static str> {
-    LAZY_INTRINSIC_HEADERS
-        .into_iter()
-        .filter_map(|name| text(Path::new(name)))
 }

@@ -17,26 +17,23 @@
 //! ([`IntrinsicHeaders::Eager`]), the include in place, as an unconditional
 //! one would have been. Every other caller compiles eagerly.
 //!
-//! The watched names are read from the headers' text, which follows one
-//! layout: a function's name starts its line, followed by `(`; a `typedef`
-//! takes one line; a macro is a `#define`.
+//! The watched names are `names.rs`, which `scripts/generate_avx512_headers.py`
+//! writes with the headers: their functions, `typedef`s (an enumeration's
+//! constants too) and macros.
 //!
 //! GNU extension: GCC manual, "x86 Built-in Functions" (the intrinsic
 //! headers are the implementation's). C99: §6.10.2, pp. 149-150; PDF
 //! pp. 161-162 (`#include`); §7.1.3p1, p. 166; PDF p. 178 (the headers'
 //! names are reserved).
 
-use std::path::Path;
+mod names;
 
-use rustc_hash::FxBuildHasher;
+use std::path::Path;
 
 use super::Expander;
 use crate::{
     translation_phases::Context,
-    util::{
-        bump::ArenaSet,
-        string_cache::StringCacheId,
-    },
+    util::string_cache::StringCacheId,
 };
 
 /// Whether `<immintrin.h>` includes the lazily loaded intrinsic headers.
@@ -71,13 +68,7 @@ impl Expander<'_, '_, '_, '_> {
         {
             return false;
         }
-        if self.state.lazy_watch.is_none() {
-            let mut watch = ArenaSet::with_hasher_in(FxBuildHasher, self.state.arena);
-            for text in crate::headers::lazy_intrinsic_texts() {
-                declared_names(text, |name| _ = watch.insert(name));
-            }
-            self.state.lazy_watch = Some(watch);
-        }
+        self.state.lazy_watch = true;
         true
     }
 
@@ -86,7 +77,7 @@ impl Expander<'_, '_, '_, '_> {
     /// compilation with them.
     #[inline]
     pub(super) fn note_lazy_name(&mut self, id: StringCacheId) {
-        if self.state.lazy_watch.is_some() {
+        if self.state.lazy_watch {
             self.note_watched_name(id);
         }
     }
@@ -94,101 +85,35 @@ impl Expander<'_, '_, '_, '_> {
     #[inline(never)]
     fn note_watched_name(&mut self, id: StringCacheId) {
         let name = self.context.string_cache.at(id);
-        if name.starts_with('_')
-            && self
-                .state
-                .lazy_watch
-                .as_ref()
-                .is_some_and(|watch| watch.contains(name))
-        {
+        if name.starts_with('_') && names::NAMES.binary_search(&name).is_ok() {
             self.context.intrinsic_headers = IntrinsicHeaders::Restart;
-            self.state.lazy_watch = None;
+            self.state.lazy_watch = false;
         }
     }
-}
-
-/// Calls `add` with each name the header text `text` declares at file scope:
-/// the macros of its `#define` lines, the name each one-line `typedef`
-/// declares (with an enumeration's constants), and each function whose name
-/// begins a line, followed by `(`.
-pub(crate) fn declared_names(text: &'static str, mut add: impl FnMut(&'static str)) {
-    for line in text.lines() {
-        let trimmed = line.trim_start();
-        if let Some(rest) = trimmed.strip_prefix('#') {
-            if let Some(rest) = rest.trim_start().strip_prefix("define") {
-                let name = identifier_at(rest.trim_start());
-                if !name.is_empty() {
-                    add(name);
-                }
-            }
-        } else if let Some(rest) = trimmed.strip_prefix("typedef ") {
-            let declarator = rest
-                .split("__attribute__")
-                .next()
-                .unwrap_or(rest)
-                .split(';')
-                .next()
-                .unwrap_or(rest);
-            // An enumeration's constants.
-            if let Some((_, body)) = declarator.split_once('{') {
-                let body = body.split('}').next().unwrap_or(body);
-                for constant in body.split(',') {
-                    let name = identifier_at(constant.trim());
-                    if !name.is_empty() {
-                        add(name);
-                    }
-                }
-            }
-            if let Some(name) = declarator
-                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-                .rfind(|word| !word.is_empty())
-            {
-                add(name);
-            }
-        } else if line.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
-            let name = identifier_at(line);
-            if line[name.len()..].starts_with('(') && name != "__attribute__" {
-                add(name);
-            }
-        }
-    }
-}
-
-/// The identifier `text` starts with, possibly empty.
-fn identifier_at(text: &str) -> &str {
-    let end = text
-        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .unwrap_or(text.len());
-    &text[..end]
 }
 
 #[cfg(test)]
 mod tests {
-    use super::declared_names;
+    use super::names::NAMES;
 
+    /// The watched names are sorted, for the binary search, and are those
+    /// of the lazy headers alone: an intrinsic of `<emmintrin.h>` restarts
+    /// nothing.
     #[test]
-    fn declared_names_follow_the_header_layout() {
-        let text = "#define _mm512_shuffle_epi32(A, I) \\\n  (x)\n#  define __FOO 1\ntypedef \
-                    float __m512 __attribute__((__vector_size__(64)));\ntypedef unsigned short \
-                    __mmask16;\ntypedef enum { _MM_A, _MM_B = 1 } _MM_E;\nstatic __inline__ \
-                    __m512i __DEFAULT_FN_ATTRS512\n_mm512_add_epi32(__m512i __a, __m512i __b) {\n  \
-                    return f(__a);\n}\n__attribute__((x)) int y;\n  indented(1);\n";
-        let mut names = Vec::new();
-        declared_names(Box::leak(text.to_owned().into_boxed_str()), |name| {
-            names.push(name)
-        });
-        assert_eq!(
-            names,
-            [
-                "_mm512_shuffle_epi32",
-                "__FOO",
-                "__m512",
-                "__mmask16",
-                "_MM_A",
-                "_MM_B",
-                "_MM_E",
-                "_mm512_add_epi32"
-            ]
-        );
+    fn watched_names_are_the_lazy_headers_sorted() {
+        assert!(NAMES.windows(2).all(|pair| pair[0] < pair[1]));
+        for name in [
+            "_mm512_add_epi32",
+            "__m512i",
+            "__mmask16",
+            "_mm512_shuffle_epi32",
+            "_MM_CMPINT_EQ",
+            "_MM_PERM_DCBA",
+        ] {
+            assert!(NAMES.binary_search(&name).is_ok(), "{name}");
+        }
+        for name in ["_mm_add_epi32", "__m256i", "_mm256_add_epi32", "main"] {
+            assert!(NAMES.binary_search(&name).is_err(), "{name}");
+        }
     }
 }

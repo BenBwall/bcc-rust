@@ -157,7 +157,7 @@ impl<'tu, 'pp> Preprocessor<'tu, 'pp> {
                     arena: pp,
                     once_set: ArenaSet::with_hasher_in(FxBuildHasher, pp),
                     macro_definitions,
-                    lazy_watch: None,
+                    lazy_watch: false,
                     deprecated_macros: ArenaMap::with_hasher_in(FxBuildHasher, pp),
                     pushed_macros: ArenaVec::new_in(pp),
                     lexed_files,
