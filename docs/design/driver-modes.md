@@ -483,14 +483,15 @@ can reach and calls of them:
 - A vector of 32 bytes or more by value when an option bcc only warns about would
   change how it travels (`-mavx512f`, `-march=haswell`, `-march=x86-64-v4`), or, for
   64 bytes, under `-march=native` on an AVX-512 processor.
-- The same in a function with a `target` attribute that changes AVX, or a call from
-  one: GCC passes YMM there and Clang refuses mismatched calls, while bcc keeps the
-  command line's convention for every function. A `static` function whose attribute
-  turns AVX off or AVX-512 on under the command line's AVX is refused too, since LLVM
-  would pass its vectors in other registers than bcc's calls do.
-- Under `--gcc-mode`, a variadic function's named 32-byte vector, which GCC passes in
-  YMM0 and LLVM only on the stack, whether AVX comes from the command line or the
-  function's `target` attribute. `--clang-mode` keeps Clang's stack.
+- The same in a function with a `target` attribute that turns AVX off (32 bytes or
+  more) or AVX512F off (64 bytes), or a call from one: GCC passes YMM or ZMM there and
+  Clang refuses mismatched calls. An attribute that only turns AVX or AVX512F on is
+  followed as each compiler classifies it. A `static` function whose attribute turns
+  AVX off under the command line's AVX is refused too, since LLVM would pass its
+  vectors in other registers than bcc's calls do.
+- Under `--gcc-mode`, a variadic function's named vector of 32 or 64 bytes, which GCC
+  passes in YMM0 or ZMM0 and LLVM only on the stack, whether AVX comes from the command
+  line or the function's `target` attribute. `--clang-mode` keeps Clang's stack.
 - `--backend=native` refuses any YMM signature, since it writes no AVX instructions.
 
 A `static` function whose address nothing takes has only bcc's callers, so it keeps

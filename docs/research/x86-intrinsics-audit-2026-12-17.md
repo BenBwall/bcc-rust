@@ -556,7 +556,7 @@ results on `main`):
 | libdeflate | bcc | build-fail | pass: test, test-no-avx512, test-sse2-only, test-generic 8/8 each, 0 configure differences |
 | libdeflate | bcc-native | (not run) | pass, the same |
 | zlib-ng | bcc | pass, AVX-512, VNNI and VPCLMULQDQ probes "no" | pass 69/69, 0 configure differences |
-| zlib-ng | bcc-native | pass | pass 69/69 |
+| zlib-ng | bcc-native | pass | pass 69/69; its AVX-512, VNNI and VPCLMULQDQ probes answer no, returning `__m512i` from an external function, which the native back end refuses by name |
 | libsodium | bcc | pass 80/80, `HAVE_AVX512FINTRIN_H` absent | pass 80/80; the AVX512F probe answers as Clang's |
 | libsodium | bcc-native | pass 80/80 | pass 80/80, Argon2's AVX512F file included |
 | xxHash | bcc | pass, dispatch SSE2/AVX2 | pass, dispatch `SSE2, AVX2, AVX512F` as Clang's |
@@ -592,3 +592,51 @@ anonymous memory differs by 40 kB, file-backed pages by 1.5 MB, the
 executable being 0.9 MB larger with the embedded headers, whose pages the
 kernel maps around the ones LLVM touches. Nothing is allocated for a unit
 that does not use AVX-512.
+
+## Follow-up: AVX-512, the review round (2026-12-19)
+
+An independent review of the first version (`114408d`) found these, each
+now fixed with a test that fails on it:
+
+| Finding | `114408d` | Now |
+| --- | --- | --- |
+| Macro operands evaluated once (`avx512_single_evaluation.c`, generated: every intrinsic, each operand counted) | 81 of 2,691 intrinsics evaluate one more than once (the floating comparisons four times) | all once, on every arm |
+| Masked-out lanes raise nothing (`avx512_masked_flags.c`, generated: every masked intrinsic, mask 0, signaling NaNs and inexact integers) | 182 of 1,814 raise (Clang strict: 190) | none, on LLVM `-O0` and `-O2` and the native back end |
+| Signaling predicates (`x86_avx512_compares.c`, 32 predicates at 512, VL 256, AVX 256 and 128 bits) | no comparison signaled; AVX's `_mm_cmp_ps` ignored bit 4 | each as Clang, on every arm, both identities |
+| Immediates out of range | taken modulo their field | each compiler's limits and words, 348 immediates (`scripts/avx512_immediates.tsv`) |
+| `static` function reached by `alias`, `.set` or other names | private memory convention, a mixed-toolchain crash | the psABI's ZMM convention |
+| `target("avx512f")` with 32-byte vectors under `-mavx2`, 64-byte at the baseline | refused | each compiler's convention |
+| GCC identity, VAES without AES | refused | accepted, as GCC 14 |
+
+Where the review's notes and this branch's earlier report differ:
+
+- **xxHash `make test`.** The review ran the project with no personality,
+  so `cc` was bcc's own command line, whose `-pedantic -Werror` refuses
+  xxHash's `__has_builtin` (`-Wpedantic`) and `__has_include`
+  (`-Wc23-extensions`) in its `nostdlibtest` target; `main` does the same,
+  and the Clang personality, which these campaigns use, compiles it as
+  Clang does. Both runs had the same step; it is not AVX-512's.
+- **Named processors.** `-march=skylake-avx512` and `-march=znver4` are
+  ignored with a warning under the personalities and refused by bcc's own
+  command line, as every named processor is (`docs/design/avx512.md`,
+  "Features"); the design note no longer says otherwise.
+- **`-march=native`.** On this AMD EPYC (Zen 5) Clang also defines
+  `__SSE4A__`, `__AVX512BF16__`, `__AVX512VP2INTERSECT__` and seven more
+  macros of features bcc does not implement, which bcc leaves undefined;
+  `__builtin_cpu_supports` answers for the processor.
+
+**Coverage after.** `audit` over every AVX-512 family, AVX and AVX512DQ,
+both identities, the dev-profile build of this round: the same counts as
+the table above in every family and arm, no wrong result and no error but
+the eight AVX512VL VNNI cases GCC's own functions refuse; under the GCC
+identity VAES now passes its 8 (before: 8 refused).
+
+**Projects.** libdeflate, zlib-ng, libsodium and xxHash, Clang personality,
+both back ends, rerun with this round's build: as the table above (all
+pass; libsodium 80/80 and zlib-ng 69/69 on both).
+
+**Cost.** For a unit without AVX-512 the round changes nothing in bcc IR,
+LLVM IR, assembly or objects (compared with `114408d` for `int main`, the
+two `<immintrin.h>` and `<x86intrin.h>` units above, both identities); the
+`-E` text of `<xmmintrin.h>` and `<emmintrin.h>` differs where
+`_mm_cmp_ps` and its kin now call their builtins.

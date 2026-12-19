@@ -3797,22 +3797,31 @@ follows.
   `-mprefer-vector-width=` changes no macro in either compiler and stays a
   tuning option bcc ignores. `-march=x86-64-v4` is a level of its own
   (AVX512F, VL, BW, DQ and CD); `arch=` of a processor with AVX-512 in a
-  `target` attribute gives its features; `-march=` of a named processor is
-  still ignored with a warning, lending its features up to SSE4.2.
+  `target` attribute gives its features; `-march=` of a named processor
+  (`skylake-avx512`, `znver4` and every other) is still ignored with a
+  warning under the personalities, lending its features up to SSE4.2, and
+  refused by bcc's own command line, which takes `x86-64`, `x86-64-v2` to
+  `v4` and `native` (`docs/design/avx512.md`, "Features").
   `-march=native` finds the AVX-512 subfeatures, VPCLMULQDQ, VAES, GFNI and
-  AVX-VNNI. `__builtin_cpu_supports` and `target_clones` already knew every
-  name and priority.
+  AVX-VNNI, and defines no macro of a feature bcc does not implement (SSE4A,
+  AVX512BF16, AVX512VP2INTERSECT and others, which Clang defines on Zen 5).
+  `__builtin_cpu_supports` and `target_clones` already knew every name and
+  priority.
 - **Types and the convention.** `__m512`, `__m512d`, `__m512i` (and the
   `_u` forms), the masks `__mmask8` to `__mmask64`, and the internal
   `__v16si` family, as Clang names them. Under System V, a function with
   AVX512F passes a 64-byte vector, or a record wrapping one as the psABI
   classifies it in each compiler's way, whole in a ZMM register as an
-  argument and as a result; without it, as before. A function no other
-  object can call (internal, its address never taken) keeps them in
-  memory, bcc's own convention, which every back end compiles. A `target`
-  attribute that turns AVX512F on where the command line has none passes
-  them as the command line does for a `static` function nothing takes the
-  address of, and is refused for any other (`docs/design/driver-modes.md`).
+  argument and as a result; without it, as before. A function only this
+  unit's calls reach (internal, and no address, alias, `weakref`, `used`,
+  `section`, constructor, assembler label or `asm` text reaches it) keeps
+  them in memory, bcc's own convention, which every back end compiles. A
+  `target` attribute that turns AVX512F on where the command line has it off
+  passes them as each compiler does: GCC whole in ZMM by the function's
+  features, Clang the arguments by the unit's and the result whole; a
+  32-byte vector keeps its convention where the command line has AVX. One
+  that turns AVX512F off is refused for 64-byte vectors another object can
+  pass (`docs/design/driver-modes.md`).
   `va_arg` reads a 64-byte vector from the overflow area, as for 32 bytes.
   Both compilers' `-Wpsabi` warnings for a vector passed without its
   feature are not given.
@@ -3833,12 +3842,16 @@ follows.
   unit that names what they declare: the command line preprocesses lazily
   first and starts again with them when the unit does
   (`preprocessing/lazy_headers.rs`), so every other unit's tokens, text and
-  code are those of the headers before them. A macro intrinsic refuses a
-  non-constant immediate as Clang does, but takes one out of range modulo
-  its field, and names bcc's helper where Clang names its builtin when the
-  function lacks the feature. `__has_builtin` reports no AVX-512 builtin.
-  VAES's intrinsics call AES's builtins, so under the GCC identity, where
-  VAES does not imply AES, a function needs `-maes` too.
+  code are those of the headers before them. A macro intrinsic evaluates
+  each operand once, refuses a non-constant immediate as Clang does, and
+  checks one out of range as each compiler's builtin does, in its words
+  (`scripts/avx512_immediates.tsv`); it names bcc's helper where Clang names
+  its builtin when the function lacks the feature. A masked floating
+  operation or comparison raises no exception for the lanes its mask leaves
+  out, and the comparisons signal as their predicate says (so do AVX's
+  `_mm_cmp_ps` and kin now). `__has_builtin` reports no AVX-512 builtin.
+  Under the GCC identity, where VAES does not imply AES, VAES's intrinsics
+  need only VAES.
 - **Back ends.** LLVM gets the features and the `<8 x i64>` arguments and
   results it gives ZMM registers. The native back end compiles the
   intrinsics as scalar lane code, as it does AVX2's, and refuses by name a
@@ -4205,8 +4218,9 @@ Clang 23 (`scripts/measure_x86_target_attribute.py` writes
   builtin.
 - A `target` that turns off x87, MMX, FXSR, SSE or SSE2, or asks for
   `general-regs-only`, is refused when the function is emitted, as is a `static`
-  function whose attribute turns AVX off or AVX-512 on under the command line's AVX
-  while it passes a vector of 32 bytes or more by value; an external one keeps the
+  function whose attribute turns AVX off under the command line's AVX while it passes
+  a vector of 32 bytes or more by value, or AVX512F off while something other than
+  this unit's calls reaches it and it passes one of 64; an external one keeps the
   refusal of `docs/design/driver-modes.md`. GCC's `no-evex512` is refused too
   ([AVX-512](#avx-512-2026-12-19)).
 - `target_clones` makes versions of a function ([Function
