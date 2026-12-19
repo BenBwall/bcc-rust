@@ -12,6 +12,8 @@
 #define __BCC_AVX512_H
 
 #define __BCC_ATTRS_AVX512BW_512 __attribute__((__always_inline__, __nodebug__, __target__("avx512bw"), __min_vector_width__(512)))
+#define __BCC_ATTRS_AVX512F_128 __attribute__((__always_inline__, __nodebug__, __target__("avx512f"), __min_vector_width__(128)))
+#define __BCC_ATTRS_AVX512F_256 __attribute__((__always_inline__, __nodebug__, __target__("avx512f"), __min_vector_width__(256)))
 #define __BCC_ATTRS_AVX512F_512 __attribute__((__always_inline__, __nodebug__, __target__("avx512f"), __min_vector_width__(512)))
 #define __BCC_ATTRS_AVX512F_VAES_AES_512 __attribute__((__always_inline__, __nodebug__, __target__("avx512f,vaes,aes"), __min_vector_width__(512)))
 #define __BCC_ATTRS_AVX512VL_128 __attribute__((__always_inline__, __nodebug__, __target__("avx512vl"), __min_vector_width__(128)))
@@ -67,7 +69,7 @@ typedef enum { _MM_PERM_AAAA = 0x00, _MM_PERM_AAAB = 0x01, _MM_PERM_AAAC = 0x02,
 
 #define __BCC_IMM(I) __builtin_choose_expr(((I) & 0) == 0, (int)(I), 0)
 
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
+static __inline__ __m128i __BCC_ATTRS_AVX512F_128
 __bcc_sel_b128(__mmask16 __U, __m128i __A, __m128i __W) {
   __v16qi __a = (__v16qi)__A, __w = (__v16qi)__W;
   for (int __i = 0; __i < 16; __i++)
@@ -76,7 +78,7 @@ __bcc_sel_b128(__mmask16 __U, __m128i __A, __m128i __W) {
   return (__m128i)__a;
 }
 
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
+static __inline__ __m128i __BCC_ATTRS_AVX512F_128
 __bcc_sel_w128(__mmask8 __U, __m128i __A, __m128i __W) {
   __v8hi __a = (__v8hi)__A, __w = (__v8hi)__W;
   for (int __i = 0; __i < 8; __i++)
@@ -85,7 +87,7 @@ __bcc_sel_w128(__mmask8 __U, __m128i __A, __m128i __W) {
   return (__m128i)__a;
 }
 
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
+static __inline__ __m128i __BCC_ATTRS_AVX512F_128
 __bcc_sel_d128(__mmask8 __U, __m128i __A, __m128i __W) {
   __v4si __a = (__v4si)__A, __w = (__v4si)__W;
   for (int __i = 0; __i < 4; __i++)
@@ -94,7 +96,7 @@ __bcc_sel_d128(__mmask8 __U, __m128i __A, __m128i __W) {
   return (__m128i)__a;
 }
 
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
+static __inline__ __m128i __BCC_ATTRS_AVX512F_128
 __bcc_sel_q128(__mmask8 __U, __m128i __A, __m128i __W) {
   __v2di __a = (__v2di)__A, __w = (__v2di)__W;
   for (int __i = 0; __i < 2; __i++)
@@ -103,7 +105,7 @@ __bcc_sel_q128(__mmask8 __U, __m128i __A, __m128i __W) {
   return (__m128i)__a;
 }
 
-static __inline__ __m256i __BCC_ATTRS_AVX512VL_256
+static __inline__ __m256i __BCC_ATTRS_AVX512F_256
 __bcc_sel_b256(__mmask32 __U, __m256i __A, __m256i __W) {
   __v32qi __a = (__v32qi)__A, __w = (__v32qi)__W;
   for (int __i = 0; __i < 32; __i++)
@@ -112,7 +114,7 @@ __bcc_sel_b256(__mmask32 __U, __m256i __A, __m256i __W) {
   return (__m256i)__a;
 }
 
-static __inline__ __m256i __BCC_ATTRS_AVX512VL_256
+static __inline__ __m256i __BCC_ATTRS_AVX512F_256
 __bcc_sel_w256(__mmask16 __U, __m256i __A, __m256i __W) {
   __v16hi __a = (__v16hi)__A, __w = (__v16hi)__W;
   for (int __i = 0; __i < 16; __i++)
@@ -121,7 +123,7 @@ __bcc_sel_w256(__mmask16 __U, __m256i __A, __m256i __W) {
   return (__m256i)__a;
 }
 
-static __inline__ __m256i __BCC_ATTRS_AVX512VL_256
+static __inline__ __m256i __BCC_ATTRS_AVX512F_256
 __bcc_sel_d256(__mmask8 __U, __m256i __A, __m256i __W) {
   __v8si __a = (__v8si)__A, __w = (__v8si)__W;
   for (int __i = 0; __i < 8; __i++)
@@ -130,7 +132,7 @@ __bcc_sel_d256(__mmask8 __U, __m256i __A, __m256i __W) {
   return (__m256i)__a;
 }
 
-static __inline__ __m256i __BCC_ATTRS_AVX512VL_256
+static __inline__ __m256i __BCC_ATTRS_AVX512F_256
 __bcc_sel_q256(__mmask8 __U, __m256i __A, __m256i __W) {
   __v4di __a = (__v4di)__A, __w = (__v4di)__W;
   for (int __i = 0; __i < 4; __i++)
@@ -254,6 +256,8 @@ __bcc_avx512f_pd256(__v4df __A) {
 #include <vaesintrin.h>
 
 #undef __BCC_ATTRS_AVX512BW_512
+#undef __BCC_ATTRS_AVX512F_128
+#undef __BCC_ATTRS_AVX512F_256
 #undef __BCC_ATTRS_AVX512F_512
 #undef __BCC_ATTRS_AVX512F_VAES_AES_512
 #undef __BCC_ATTRS_AVX512VL_128

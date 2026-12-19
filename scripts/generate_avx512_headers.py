@@ -237,9 +237,10 @@ def common():
 
 def selects():
     """`__bcc_sel_<lane><bits>(mask, a, src)`: lane i of `a` where mask bit i
-    is set, else of `src`; and the comparisons' mask collection."""
+    is set, else of `src`. Plain C, with AVX512F, which every caller has:
+    AVX512F's masked extracts select among 128- and 256-bit lanes too."""
     for bits in (128, 256, 512):
-        target = "avx512f" if bits == 512 else "avx512vl"
+        target = "avx512f"
         for lane in ("b", "w", "d", "q"):
             n = lanes(lane, bits)
             m = mtype(n)
