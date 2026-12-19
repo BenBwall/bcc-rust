@@ -180,6 +180,10 @@ pub(crate) fn text(name: &Path) -> Option<&'static str> {
         | "avx512vpopcntdqintrin.h" => include_str!("headers/avx512vpopcntdqintrin.h"),
         | "vpclmulqdqintrin.h" => include_str!("headers/vpclmulqdqintrin.h"),
         | "vaesintrin.h" => include_str!("headers/vaesintrin.h"),
+        | "avx512cdintrin.h" => include_str!("headers/avx512cdintrin.h"),
+        | "avx512bitalgintrin.h" => include_str!("headers/avx512bitalgintrin.h"),
+        | "avx512vbmiintrin.h" => include_str!("headers/avx512vbmiintrin.h"),
+        | "avx512ifmaintrin.h" => include_str!("headers/avx512ifmaintrin.h"),
         | _ => return None,
     })
 }
@@ -191,7 +195,7 @@ pub(crate) fn text(name: &Path) -> Option<&'static str> {
 pub(crate) const LAZY_INTRINSICS: &str = "__bcc_avx512.h";
 
 /// [`LAZY_INTRINSICS`] and the headers it includes.
-const LAZY_INTRINSIC_HEADERS: [&str; 8] = [
+const LAZY_INTRINSIC_HEADERS: [&str; 12] = [
     LAZY_INTRINSICS,
     "avx512fintrin.h",
     "avx512bwintrin.h",
@@ -200,6 +204,10 @@ const LAZY_INTRINSIC_HEADERS: [&str; 8] = [
     "avx512vpopcntdqintrin.h",
     "vpclmulqdqintrin.h",
     "vaesintrin.h",
+    "avx512cdintrin.h",
+    "avx512bitalgintrin.h",
+    "avx512vbmiintrin.h",
+    "avx512ifmaintrin.h",
 ];
 
 /// Whether `path` is the embedded [`LAZY_INTRINSICS`].

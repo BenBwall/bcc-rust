@@ -99,7 +99,8 @@ ATTRS = {}
 # AVX512VL masked forms call bcc's own unmasked function instead
 # (`internal`).
 LAZY = ("__bcc_avx512.h", "avx512fintrin.h", "avx512bwintrin.h", "avx512vlintrin.h",
-        "avx512vnniintrin.h", "avx512vpopcntdqintrin.h", "vpclmulqdqintrin.h", "vaesintrin.h")
+        "avx512vnniintrin.h", "avx512vpopcntdqintrin.h", "vpclmulqdqintrin.h", "vaesintrin.h",
+        "avx512cdintrin.h", "avx512bitalgintrin.h", "avx512vbmiintrin.h", "avx512ifmaintrin.h")
 
 
 def declared_names(text):
@@ -204,7 +205,11 @@ POPCNT = Header("avx512vpopcntdqintrin.h", "__AVX512VPOPCNTDQINTRIN_H",
                 "AVX512VPOPCNTDQ: VPOPCNTD, VPOPCNTQ.")
 CLMUL = Header("vpclmulqdqintrin.h", "__VPCLMULQDQINTRIN_H", "VPCLMULQDQ.")
 VAES = Header("vaesintrin.h", "__VAESINTRIN_H", "VAES: VAESENC, VAESENCLAST, VAESDEC, VAESDECLAST.")
-HEADERS = [COMMON, F, BW, VL, VNNI, POPCNT, CLMUL, VAES]
+CD = Header("avx512cdintrin.h", "__AVX512CDINTRIN_H", "AVX512CD: VPCONFLICTD/Q, VPLZCNTD/Q, VPBROADCASTM.")
+BITALG = Header("avx512bitalgintrin.h", "__AVX512BITALGINTRIN_H", "AVX512BITALG: VPOPCNTB/W, VPSHUFBITQMB.")
+VBMI = Header("avx512vbmiintrin.h", "__AVX512VBMIINTRIN_H", "AVX512VBMI: VPERMB, VPERMT2B, VPMULTISHIFTQB.")
+IFMA = Header("avx512ifmaintrin.h", "__AVX512IFMAINTRIN_H", "AVX512IFMA: VPMADD52LUQ, VPMADD52HUQ.")
+HEADERS = [COMMON, F, BW, VL, VNNI, POPCNT, CLMUL, VAES, CD, BITALG, VBMI, IFMA]
 
 
 def common():
@@ -1371,6 +1376,86 @@ def masked_scalars(h, T):
 
 
 
+def small_families():
+    """AVX512CD, AVX512BITALG, AVX512VBMI and AVX512IFMA, with their AVX512VL
+    forms."""
+    for bits in (512, 256, 128):
+        p = prefix(bits)
+        t = itype(bits)
+        vl = bits != 512
+        # VPCONFLICTD/Q: each lane's bits for the earlier lanes equal to it;
+        # VPLZCNTD/Q: the leading zeros, the lane's width for zero.
+        target = "avx512vl,avx512cd" if vl else "avx512cd"
+        for kind, lane in (("epi32", "ud"), ("epi64", "uq")):
+            top = 8 * LANE[lane][1]
+            n = lanes(lane, bits)
+            v = vec(lane, bits)
+            func(CD, target, bits, t, f"{p}_conflict_{kind}", [(t, "__A")],
+                 f"  {v} a = ({v})__A, __r = ({v}){{0}};\n"
+                 + loop(n, f"for (int __j = 0; __j < __i; __j++)\n      __r[__i] |= ({LANE[lane][0]})(a[__j] == a[__i]) << __j;")
+                 + "\n" + ret(f"({t})__r"))
+            masked_forms(CD, target, bits, f"{p}_conflict_{kind}", lane, [(t, "__A")], f"{p}_conflict_{kind}(__A)")
+            builtin = "__builtin_clz" if top == 32 else "__builtin_clzll"
+            lanefn(CD, target, bits, f"{p}_lzcnt_{kind}", lane, [(t, "__A")], views(bits, lane, "__A"),
+                   f"a[__i] ? {builtin}(a[__i]) : {top}")
+        for name, mask, lane in (("broadcastmb_epi64", "__mmask8", "uq"), ("broadcastmw_epi32", "__mmask16", "ud")):
+            n = lanes(lane, bits)
+            func(CD, target, bits, t, f"{p}_{name}", [(mask, "__A")],
+                 ret(f"({t})({vec(lane, bits)}){{" + ", ".join(["__A"] * n) + "}"))
+        # VPOPCNTB/W and VPSHUFBITQMB.
+        target = "avx512vl,avx512bitalg" if vl else "avx512bitalg"
+        for kind, lane in (("epi8", "ub"), ("epi16", "uw")):
+            lanefn(BITALG, target, bits, f"{p}_popcnt_{kind}", lane, [(t, "__A")], views(bits, lane, "__A"),
+                   "__builtin_popcount(a[__i])")
+        n = bits // 8
+        m = mtype(n)
+        q = vec("uq", bits)
+        b = vec("ub", bits)
+        fn = f"{p}_bitshuffle_epi64_mask"
+        func(BITALG, target, bits, m, fn, [(t, "__A"), (t, "__B")],
+             f"  {q} a = ({q})__A;\n  {b} b = ({b})__B;\n  {m} __k = 0;\n"
+             + loop(n, f"__k |= ({m})(a[__i / 8] >> (b[__i] & 63) & 1) << __i;") + "\n" + ret("__k"))
+        func(BITALG, target, bits, m, f"{p}_mask_bitshuffle_epi64_mask", [(m, "__U"), (t, "__A"), (t, "__B")],
+             ret(f"__U & {fn}(__A, __B)"))
+        # VPERMB, VPERMT2B and VPMULTISHIFTQB.
+        target = "avx512vbmi,avx512vl" if vl else "avx512vbmi"
+        n = bits // 8
+        m = mtype(n)
+        lanefn(VBMI, target, bits, f"{p}_permutexvar_epi8", "ub", [(t, "__A"), (t, "__B")],
+               [f"{b} a = ({b})__A, b = ({b})__B"], f"b[a[__i] & {n - 1}]")
+        fn = f"{p}_permutex2var_epi8"
+        func(VBMI, target, bits, t, fn, [(t, "__A"), (t, "__I"), (t, "__B")],
+             f"  {b} a = ({b})__A, i = ({b})__I, b = ({b})__B, __r = a;\n"
+             + loop(n, f"__r[__i] = i[__i] & {n} ? b[i[__i] & {n - 1}] : a[i[__i] & {n - 1}];") + "\n" + ret(f"({t})__r"))
+        sel = f"__bcc_sel_b{bits}"
+        call = f"{fn}(__A, __I, __B)"
+        func(VBMI, target, bits, t, f"{p}_mask_permutex2var_epi8", [(t, "__A"), (m, "__U"), (t, "__I"), (t, "__B")],
+             ret(f"{sel}(__U, {call}, __A)"))
+        func(VBMI, target, bits, t, f"{p}_mask2_permutex2var_epi8", [(t, "__A"), (t, "__I"), (m, "__U"), (t, "__B")],
+             ret(f"{sel}(__U, {call}, __I)"))
+        func(VBMI, target, bits, t, f"{p}_maskz_permutex2var_epi8", [(m, "__U"), (t, "__A"), (t, "__I"), (t, "__B")],
+             ret(f"{sel}(__U, {call}, ({t}){{0}})"))
+        lanefn(VBMI, target, bits, f"{p}_multishift_epi64_epi8", "ub", [(t, "__X"), (t, "__Y")],
+               [f"{b} x = ({b})__X", f"{q} y = ({q})__Y"],
+               "(unsigned char)(y[__i / 8] >> (x[__i] & 63) | y[__i / 8] << (-(x[__i] & 63) & 63))")
+        # VPMADD52LUQ and VPMADD52HUQ: the product of two 52-bit fields,
+        # its low or high 52 bits added to each lane.
+        target = "avx512ifma,avx512vl" if vl else "avx512ifma"
+        n = lanes("uq", bits)
+        for half, shift in (("lo", 0), ("hi", 52)):
+            fn = f"{p}_madd52{half}_epu64"
+            func(IFMA, target, bits, t, fn, [(t, "__X"), (t, "__Y"), (t, "__Z")],
+                 f"  {q} x = ({q})__X, y = ({q})__Y, z = ({q})__Z;\n"
+                 + loop(n, f"x[__i] += (unsigned long long)((unsigned __int128)(y[__i] & 0xfffffffffffffull) * "
+                           f"(z[__i] & 0xfffffffffffffull) >> {shift}) & 0xfffffffffffffull;")
+                 + "\n" + ret(f"({t})x"))
+            func(IFMA, target, bits, t, f"{p}_mask_madd52{half}_epu64", [(t, "__W"), ("__mmask8", "__M"), (t, "__X"), (t, "__Y")],
+                 ret(f"__bcc_sel_q{bits}(__M, {fn}(__W, __X, __Y), __W)"))
+            func(IFMA, target, bits, t, f"{p}_maskz_madd52{half}_epu64", [("__mmask8", "__M"), (t, "__X"), (t, "__Y"), (t, "__Z")],
+                 ret(f"__bcc_sel_q{bits}(__M, {fn}(__X, __Y, __Z), ({t}){{0}})"))
+
+
+
 def generate():
     common()
     selects()
@@ -1383,6 +1468,7 @@ def generate():
     avx512vpopcntdq()
     vpclmulqdq()
     vaes()
+    small_families()
     public = {name for h in HEADERS for item in h.items for name in declared_names(item)
               if not name.startswith("__")}
     clashes = sorted(public & EXISTING)
