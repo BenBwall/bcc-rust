@@ -1314,9 +1314,18 @@ impl State<'_> {
     /// bcc's options and the inputs `inputs` takes, in order, without the
     /// link options when the command line does not link.
     fn arguments(&self, inputs: Inputs, links: bool) -> Vec<OsString> {
+        // GCC's `-shared` and `-static-pie` each cancel the other
+        // (`Negative` in `common.opt`): the last one links. Clang passes
+        // both on, which LLD refuses, as it refuses them from Clang.
+        let linkage =
+            |argument: &OsString| matches!(argument.to_str(), Some("-shared" | "-static-pie"));
+        let last_linkage = self.out.iter().rposition(linkage);
         self.out
             .iter()
             .enumerate()
+            .filter(|&(at, argument)| {
+                self.compiler == Compiler::Clang || !linkage(argument) || Some(at) == last_linkage
+            })
             .filter(|(at, argument)| {
                 let input = self.inputs.iter().find(|input| input.at == *at);
                 match input {
@@ -2016,6 +2025,13 @@ impl State<'_> {
             | "-umbrella"
             | "-undefined"
             | "-unexported_symbols_list" => match rest.next() {
+                // Linker inputs, which Clang passes to the link in their
+                // place, where a Linux linker refuses them.
+                | Some(operand) if matches!(text, "-lazy_framework" | "-lazy_library") => {
+                    let operand = operand.to_string_lossy();
+                    self.linker_word(format!("{text} {operand}"));
+                    self.out.push(format!("-Wl,{text},{operand}").into());
+                },
                 | Some(operand) => self.link_only(format!("{text} {}", operand.to_string_lossy())),
                 | None => self.error(format_args!(
                     "argument to '{text}' is missing (expected 1 value)"
@@ -2043,21 +2059,42 @@ impl State<'_> {
                     target.triple()
                 ));
             },
-            | _ if text.starts_with("-R") => self.invocation.warning(format_args!(
-                "'{text}' is ignored: bcc reports no optimization remarks"
-            )),
-            | _ if text.starts_with("-F") => {
-                if text == "-F" {
-                    _ = rest.next();
-                }
-                self.unsupported(text, "bcc has no framework search");
-            },
+            | _ if text.starts_with("-R") => self.remark_option(text),
+            | _ if text.starts_with("-F") =>
+                if text != "-F" || rest.next().is_some() {
+                    self.unsupported(text, "bcc has no framework search");
+                } else {
+                    self.error(format_args!(
+                        "argument to '-F' is missing (expected 1 value)"
+                    ));
+                },
             // `-e` and `-z` take their operand only as the next argument.
             | _ if text.len() > 2 && (text.starts_with("-e") || text.starts_with("-z")) =>
                 self.unknown_argument(text),
             | _ => return false,
         }
         true
+    }
+
+    /// Clang's remark options: `-Rpass=` and its kin, and `-R` with a
+    /// remark group or its `no-` form, which ask for remarks bcc does not
+    /// write; any other `-R` is Clang's unknown remark option, in the
+    /// `-Wunknown-warning-option` group.
+    fn remark_option(&mut self, text: &str) {
+        let driver = ["-Rpass=", "-Rpass-missed=", "-Rpass-analysis="]
+            .iter()
+            .any(|prefix| text.starts_with(prefix));
+        let arena = crate::util::bump::Bump::new();
+        if !driver
+            && let Some(complaint) =
+                crate::cli::warning_options::clang_remark_complaint(text, &arena)
+        {
+            self.clang_warning("unknown-warning-option", format_args!("{complaint}"));
+        } else if !text.starts_with("-Rno-") {
+            self.invocation.warning(format_args!(
+                "'{text}' is ignored: bcc writes no optimization remarks"
+            ));
+        }
     }
 
     /// The GCC identity's [`State::long_option`]: GCC 13's driver passes
@@ -2071,12 +2108,13 @@ impl State<'_> {
         rest: &mut impl Iterator<Item = &'r OsStr>,
     ) -> bool {
         if text.starts_with("-F") {
-            if text == "-F" {
-                _ = rest.next();
+            if text == "-F" && rest.next().is_none() {
+                self.error(format_args!("missing path after '-F'"));
+            } else {
+                self.invocation.warning(format_args!(
+                    "'{text}' is ignored: GCC searches framework directories only on Darwin"
+                ));
             }
-            self.invocation.warning(format_args!(
-                "'{text}' is ignored: GCC searches framework directories only on Darwin"
-            ));
         } else if text == "-undef" {
             self.out.push(text.into());
         } else if text == "-export-dynamic"

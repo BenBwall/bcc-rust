@@ -18484,11 +18484,87 @@ warn.c:34: warning: cast between pointer and integer of different size
         assert!(text.contains("-Wl,-Ttext=0"), "{text}");
         assert!(text.contains("-Wl,-export-dynamic"), "{text}");
         let output = gcc(&["-###", "d.c", "-emit-llvm", "-o", "d"]);
+        succeeds(&output);
         assert!(
             stderr(&output).contains("-Wl,-e,mit-llvm"),
             "{}",
             stderr(&output)
         );
+        // A bare `-F` lacks its operand in both.
+        for (output, error) in [
+            (
+                clang(&["-c", "d.c", "-F"]),
+                "argument to '-F' is missing (expected 1 value)",
+            ),
+            (gcc(&["-c", "d.c", "-F"]), "missing path after '-F'"),
+        ] {
+            assert!(!output.status.success());
+            assert!(stderr(&output).contains(error), "{}", stderr(&output));
+        }
+        // Clang's remark options: its groups with remarks, which ask for
+        // remarks bcc does not write, and its unknown remark option, which
+        // `-Werror=unknown-warning-option` makes an error.
+        let output = clang(&["-c", "d.c", "-o", "d.o", "-Rpass=inline", "-Rno-pass"]);
+        succeeds(&output);
+        assert_eq!(
+            stderr(&output).matches("is ignored").count(),
+            1,
+            "{}",
+            stderr(&output)
+        );
+        let output = clang(&["-c", "d.c", "-o", "d.o", "-Rshadow"]);
+        succeeds(&output);
+        assert!(
+            stderr(&output).contains(
+                "unknown remark option '-Rshadow'; did you mean '-Rpass'? \
+                 [-Wunknown-warning-option]"
+            ),
+            "{}",
+            stderr(&output)
+        );
+        let output = clang(&[
+            "-c",
+            "d.c",
+            "-o",
+            "d.o",
+            "-Werror=unknown-warning-option",
+            "-Rnonexistent",
+        ]);
+        assert!(!output.status.success());
+        assert!(
+            stderr(&output).contains("error: unknown remark option '-Rnonexistent'"),
+            "{}",
+            stderr(&output)
+        );
+        // Clang passes Darwin's lazy libraries to the link, as linker inputs.
+        let output = clang(&["-###", "d.c", "-lazy_library", "script", "-o", "d"]);
+        succeeds(&output);
+        assert!(
+            stderr(&output).contains("-Wl,-lazy_library,script"),
+            "{}",
+            stderr(&output)
+        );
+        let output = clang(&["-c", "d.c", "-o", "d.o", "-lazy_library", "script"]);
+        succeeds(&output);
+        assert!(
+            stderr(&output).contains("-lazy_library script: 'linker' input unused"),
+            "{}",
+            stderr(&output)
+        );
+        // GCC's `-shared` and `-static-pie` cancel each other, the last one
+        // linking; Clang passes both to the linker, which LLD refuses.
+        for (order, kept, dropped) in [
+            (["-static-pie", "-shared"], "-shared", "-static-pie"),
+            (["-shared", "-static-pie"], "-static-pie", "-shared"),
+        ] {
+            let output = gcc(&["-###", "d.c", order[0], order[1], "-o", "d"]);
+            succeeds(&output);
+            let text = stderr(&output);
+            assert!(
+                text.contains(kept) && !text.contains(&format!("{dropped} ")),
+                "{text}"
+            );
+        }
     }
 
     /// Clang's `-emit-llvm` writes LLVM IR with `-S` and bitcode with `-c`,

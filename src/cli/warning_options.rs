@@ -33,6 +33,39 @@ pub(super) fn clang_complaint<'a>(option: &str, arena: &'a Bump) -> Option<&'a s
     })
 }
 
+/// What Clang's front end says about the remark option `option` (`-R…`,
+/// not `-Rpass=` and its kin, which its driver owns), without the
+/// `[-Wunknown-warning-option]` it ends with, or `None` when it takes the
+/// option: the groups with remarks in them, `everything`, and their `no-`
+/// forms. It suggests the nearest remark group for an unknown one.
+pub(super) fn clang_remark_complaint<'a>(option: &str, arena: &'a Bump) -> Option<&'a str> {
+    let original = option.strip_prefix("-R")?;
+    let (prefix, name) = match original.strip_prefix("no-") {
+        | Some(name) => ("no-", name),
+        | None => ("", original),
+    };
+    if name == "everything" || remark_groups().any(|group| group == name) {
+        return None;
+    }
+    let candidates = remark_groups().map(|group| (group, true));
+    Some(
+        match nearest_of(candidates, name).filter(|_| !original.is_empty()) {
+            | Some(suggestion) => format_in!(
+                arena,
+                "unknown remark option '-R{original}'; did you mean '-R{prefix}{suggestion}'?"
+            ),
+            | None => format_in!(arena, "unknown remark option '-R{original}'"),
+        },
+    )
+}
+
+/// Clang's groups with remarks, one to a line after the header.
+fn remark_groups() -> impl Iterator<Item = &'static str> {
+    include_str!("personality/options/clang-remark-groups.list")
+        .lines()
+        .skip(1)
+}
+
 /// Whether Clang's front end takes the warning option `option` (`-W…`)
 /// without a word, so that it has whatever effect it has.
 pub(super) fn clang_takes(option: &str) -> bool {
@@ -124,9 +157,18 @@ fn knows_group(name: &str) -> bool {
 /// the unnamed group its table begins with, which is as far as `name` is
 /// long (`DiagnosticIDs::getNearestOption`).
 fn nearest_group(name: &str) -> Option<&'static str> {
+    nearest_of(groups(), name)
+}
+
+/// The nearest of `candidates` that may be suggested, as [`nearest_group`]
+/// chooses.
+fn nearest_of(
+    candidates: impl Iterator<Item = (&'static str, bool)>,
+    name: &str,
+) -> Option<&'static str> {
     let mut best = None;
     let mut best_distance = name.len();
-    for (group, suggested) in groups() {
+    for (group, suggested) in candidates {
         if !suggested {
             continue;
         }

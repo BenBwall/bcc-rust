@@ -562,12 +562,14 @@ begins `-e`, `-u`, `-l`, `-L`, `-o`, `-x`, `-T`, `-z`, `-A`, `-B`, `-D`,
 | `-emit-llvm` | LLVM IR with `-S`, bitcode with `-c`; an error when linking | `-e mit-llvm` | Clang's (`--emit-llvm`, below); GCC's |
 | `-emit-ast`, `-emit-cir`, `-emit-interface-stubs`, `-extract-api` | other outputs | `-e …` | refused by name under Clang |
 | `-emit-merged-ifs`, `-emit-symbol-graph`, `-object`, `-use-spirv-backend`, `-A-`, `-lifetime-safety-…=`, `-object-file-name=` | unused | short options | unused under Clang |
-| `-exported_symbols_list`, `-lazy_framework`, `-lazy_library`, `-object-file-name`, `-umbrella`, `-undefined`, `-unexported_symbols_list` (each with the next argument) | Darwin's linker options, unused on Linux | short options | unused under Clang |
+| `-exported_symbols_list`, `-object-file-name`, `-umbrella`, `-undefined`, `-unexported_symbols_list` (each with the next argument) | Darwin's linker options, unused on Linux | short options | unused under Clang |
+| `-lazy_framework`, `-lazy_library` (each with the next argument) | linker inputs, passed to the link, which a Linux linker refuses | short options | the same under Clang |
 | `-undef` | only the `__STDC` macros predefined | the same | both, as `-undef` |
 | `-unwindlib=` | the link's unwinder | `-u nwindlib=` | refused by name under Clang |
 | `-I-` | an error | obsolete: quoted names only, no current directory | Clang's error; refused by name under GCC |
-| `-G…`, `-R…` | unsupported for the target; remarks | unknown | Clang's error; ignored with a warning under Clang (bcc writes no remarks) |
-| `-F…` | framework directories, searched | framework directories, searched only on Darwin | refused under Clang; ignored with a warning under GCC |
+| `-G…` | unsupported for the target | unknown | Clang's error |
+| `-R…` | `-Rpass=` and its kin; `-R` with one of its 16 remark groups (`options/clang-remark-groups.list`) or its `no-` form; any other is its `unknown remark option` warning (`-Wunknown-warning-option`, with the nearest group) | unknown | Clang's warning for an unknown one; the others ignored with a warning (bcc writes no remarks) |
+| `-F…` | framework directories, searched; bare, a missing argument | framework directories, searched only on Darwin; bare, a missing path | refused under Clang; ignored with a warning under GCC; each one's error for a bare `-F` |
 | `-e…`, `-z…` joined | unknown (separate values only) | the linker's `-e`, `-z` | Clang's error; GCC's |
 | `-export-dynamic` | unknown | passed to the linker whole | Clang's error; `-Wl,-export-dynamic` |
 | `-Tbss=`, `-Tdata=`, `-Ttext=` | `-T bss=…` (a script) | passed to the linker whole | each compiler's |
@@ -589,7 +591,16 @@ static position-independent executable as GCC and Clang do on Linux:
 `rcrt1.o`, `-static -pie --no-dynamic-linker -z text`, and the static C
 library, whose start-up code relocates the program and resolves its
 ifuncs (`target_clones`) before `main`. Like `-pie`, it is unused when the
-command line does not link.
+command line does not link. GCC's `-shared` and `-static-pie` cancel each
+other (`Negative` in `common.opt`), so the later one links under the GCC
+identity; Clang passes both to the linker, whose `-shared` with `-pie` LLD
+refuses, as it does for Clang with `-fuse-ld=lld`.
+
+Under `-emit-llvm` an assembly input (`.s`, `.S`, or one `-x assembler`
+names) is assembled to an object as without it, `x.o` by default, as Clang
+does; only C inputs (`.c`, `.i`) become IR or bitcode. bcc reads no LLVM
+IR or bitcode input: a `.ll` or `.bc` file is a linker input to it, which
+`-c` reports unused, where Clang compiles it (left).
 
 ## Options a compiler knows and bcc does not implement
 
