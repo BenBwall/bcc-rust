@@ -259,5 +259,14 @@ mod tests {
              return _mm512_reduce_add_epi32(_mm512_loadu_si512(p)); }\n",
         );
         assert!(inside.status.success(), "{}", stderr(&inside));
+        // A helper only this unit calls keeps its vectors, result included,
+        // in memory, as libsodium's Argon2 `muladd` needs.
+        let helper = bcc(
+            &["-mavx512f", "--backend=native", "-c", "-o", "-"],
+            "#include <immintrin.h>\nstatic __m512i muladd(__m512i x, __m512i y) { return \
+             _mm512_add_epi64(x, _mm512_mul_epu32(x, y)); }\nvoid fill(__m512i *s) { s[0] = \
+             muladd(s[0], s[1]); }\n",
+        );
+        assert!(helper.status.success(), "{}", stderr(&helper));
     }
 }

@@ -3807,13 +3807,15 @@ follows.
   `__v16si` family, as Clang names them. Under System V, a function with
   AVX512F passes a 64-byte vector, or a record wrapping one as the psABI
   classifies it in each compiler's way, whole in a ZMM register as an
-  argument and as a result; without it, as before. A `target` attribute that
-  turns AVX512F on where the command line has none passes them as the
-  command line does for a `static` function nothing takes the address of,
-  and is refused for any other (`docs/design/driver-modes.md`). `va_arg`
-  reads a 64-byte vector from the overflow area, as for 32 bytes. Both
-  compilers' `-Wpsabi` warnings for a vector passed without its feature are
-  not given.
+  argument and as a result; without it, as before. A function no other
+  object can call (internal, its address never taken) keeps them in
+  memory, bcc's own convention, which every back end compiles. A `target`
+  attribute that turns AVX512F on where the command line has none passes
+  them as the command line does for a `static` function nothing takes the
+  address of, and is refused for any other (`docs/design/driver-modes.md`).
+  `va_arg` reads a 64-byte vector from the overflow area, as for 32 bytes.
+  Both compilers' `-Wpsabi` warnings for a vector passed without its
+  feature are not given.
 - **Intrinsics.** bcc's own headers (`scripts/generate_avx512_headers.py`
   writes them), in C over GNU vectors and the 128- and 256-bit builtins bcc
   already implements: the AVX512F core (arithmetic, logic, shifts and

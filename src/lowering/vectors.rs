@@ -42,6 +42,7 @@ use super::{
         float_comparison,
     },
     floats,
+    module_items::Zmm,
     types::{
         self,
         Repr,
@@ -794,7 +795,8 @@ pub(super) fn member_leaf(
 /// With AVX (`avx`), a 32-byte vector travels whole in a YMM register for both,
 /// as a named argument and as a result, and Clang returns a 64-byte result in
 /// YMM0 and YMM1. With AVX512F (`zmm`), a 64-byte vector travels whole in a
-/// ZMM register for both, as a named argument and as a result. A vector of
+/// ZMM register for both, as a named argument and as a result, except to and
+/// from a function only bcc calls, where it travels in memory. A vector of
 /// `__int128` lanes wider than 16 bytes is memory for both, with AVX or
 /// without.
 ///
@@ -826,7 +828,13 @@ pub(super) fn abi_layout<'s>(
         && !int128
         && match convention {
             | Convention::SystemV =>
-                shape.size == 32 || (shape.size == 64 && (zmm || (result && !gcc))),
+                shape.size == 32
+                    || (shape.size == 64
+                        && match zmm {
+                            | Zmm::Whole => true,
+                            | Zmm::Memory => result && !gcc,
+                            | Zmm::Own => false,
+                        }),
             | Convention::Win64 => result && (shape.size == 32 || shape.size == 64),
             | Convention::Wasm32 => false,
         };
@@ -901,13 +909,13 @@ pub(super) fn abi_layout<'s>(
 }
 
 /// Which value [`abi_layout`] describes and the registers its convention
-/// has: a result rather than a parameter, AVX's YMM registers, and AVX512F's
-/// ZMM registers.
+/// has: a result rather than a parameter, AVX's YMM registers, and where
+/// 64-byte vectors travel.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Registers {
     pub(super) result: bool,
     pub(super) avx:    bool,
-    pub(super) zmm:    bool,
+    pub(super) zmm:    Zmm,
 }
 
 // Builtins

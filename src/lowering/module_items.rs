@@ -1154,7 +1154,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         ty: TypeId,
         result: bool,
         avx: bool,
-        zmm: bool,
+        zmm: Zmm,
         scratch: &'s Bump,
     ) -> Result<AggregateLayout<'s>, LoweringErrorKind> {
         super::vectors::abi_layout(
@@ -1208,21 +1208,22 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
     /// `X86_64ABIInfo::getIndirectReturnResult`
     /// (`clang/lib/CodeGen/Targets/X86.cpp`).
     ///
-    /// A function only this unit calls, internal and with no address taken,
-    /// keeps its 64-byte vectors in memory, bcc's own convention, which
-    /// every back end compiles (the native back end allocates no ZMM
-    /// register; `docs/design/avx512.md`).
+    /// Under AVX512F, a function only this unit calls, internal and with no
+    /// address taken, keeps its 64-byte vectors, arguments and result, in
+    /// memory ([`Zmm::Own`]), which every back end compiles (the native back
+    /// end allocates no ZMM register; `docs/design/avx512.md`).
     pub(super) fn function_vectors(&self, binding: usize) -> VectorAvx {
         let vectors = if self.own_avx(binding) {
             self.avx_vectors()
         } else {
             self.command_line_vectors()
         };
-        if self.sema.bindings[binding].linkage == Linkage::Internal
+        if vectors.in_zmm()
+            && self.sema.bindings[binding].linkage == Linkage::Internal
             && !self.addressed_functions.contains(&binding)
         {
             VectorAvx {
-                zmm: Zmm::Memory,
+                zmm: Zmm::Own,
                 ..vectors
             }
         } else {
@@ -1345,7 +1346,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         }
         if super::vectors::shape(types, ty).is_some() {
             return Ok(self
-                .vector_abi_layout(ty, false, avx, vectors.in_zmm(), self.tables)?
+                .vector_abi_layout(ty, false, avx, vectors.zmm, self.tables)?
                 .flags
                 .contains(AggregateFlags::WIDE));
         }
@@ -1434,7 +1435,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             {
                 params.push(Type::Ptr);
                 let layout = if super::vectors::shape(types, result).is_some() {
-                    self.vector_abi_layout(result, true, vectors.result, vectors.in_zmm(), scratch)?
+                    self.vector_abi_layout(result, true, vectors.result, vectors.zmm, scratch)?
                 } else {
                     self.with_wide_record(
                         result,
@@ -1480,7 +1481,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
                             parameter,
                             false,
                             vectors.arguments,
-                            vectors.in_zmm(),
+                            vectors.zmm,
                             scratch,
                         )?
                     } else {
@@ -3384,6 +3385,9 @@ pub(super) enum Zmm {
     Memory,
     /// Whole in a ZMM register, as AVX512F has it.
     Whole,
+    /// In memory as arguments and as a result: bcc's own convention under
+    /// AVX512F for a function no other object calls.
+    Own,
 }
 
 impl VectorAvx {
