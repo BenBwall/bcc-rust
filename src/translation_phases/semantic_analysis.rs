@@ -89,6 +89,7 @@ mod missing_fields;
 mod parameter_notes;
 mod parentheses;
 mod predefined;
+mod prototype_warnings;
 mod prototypes;
 mod reachability;
 mod shadowing;
@@ -2674,6 +2675,7 @@ struct Analyzer<'a, 'tu, 's> {
     functions:                functions::State<'tu, 's>,
     parameter_notes:          parameter_notes::State<'s>,
     prototypes:               prototypes::State<'s>,
+    prototype_warnings:       prototype_warnings::State<'s>,
     va_list_type:             Option<TypeId>,
     statements:               statements::State<'tu, 's>,
     unused:                   unused::UnusedState<'s>,

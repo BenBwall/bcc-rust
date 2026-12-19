@@ -1,0 +1,71 @@
+sema-prototypes-gcc.c:3:1: warning: function declaration isn't a prototype [-Wstrict-prototypes]
+    3 | int a();
+      | ^
+sema-prototypes-gcc.c:5:5: warning: function declaration isn't a prototype [-Wstrict-prototypes]
+    5 | int c() { return 0; }
+      |     ^
+sema-prototypes-gcc.c:6:5: warning: function declaration isn't a prototype [-Wstrict-prototypes]
+    6 | int d(x) int x; { return x; }
+      |     ^
+sema-prototypes-gcc.c:7:12: warning: function declaration isn't a prototype [-Wstrict-prototypes]
+    7 | static int e() { return 1; }
+      |            ^
+sema-prototypes-gcc.c:8:1: warning: function declaration isn't a prototype [-Wstrict-prototypes]
+    8 | int (*fp)();
+      | ^
+sema-prototypes-gcc.c:9:1: warning: function declaration isn't a prototype [-Wstrict-prototypes]
+    9 | void g(int (*h)());
+      | ^
+sema-prototypes-gcc.c:11:5: warning: function declaration isn't a prototype [-Wstrict-prototypes]
+   11 | int main() { return a() + c(); }
+      |     ^~~~
+sema-prototypes-gcc.c:13:5: warning: no previous prototype for 'j' [-Wmissing-prototypes]
+   13 | int j(void) { extern int k(void); return 0; }
+      |     ^
+sema-prototypes-gcc.c:14:5: warning: no previous prototype for 'k' [-Wmissing-prototypes]
+   14 | int k(void) { return 0; }
+      |     ^
+sema-prototypes-gcc.c:15:1: warning: function declaration isn't a prototype [-Wstrict-prototypes]
+   15 | int l();
+      | ^
+sema-prototypes-gcc.c:16:5: warning: function declaration isn't a prototype [-Wstrict-prototypes]
+   16 | int l() { return 0; }
+      |     ^
+sema-prototypes-gcc.c:17:1: warning: function declaration isn't a prototype [-Wstrict-prototypes]
+   17 | int m();
+      | ^
+sema-prototypes-gcc.c:18:5: warning: no previous prototype for 'm' [-Wmissing-prototypes]
+   18 | int m(int y) { return y; }
+      |     ^
+sema-prototypes-gcc.c:21:5: warning: no previous prototype for 'o' [-Wmissing-prototypes]
+   21 | int o(int z) {
+      |     ^
+sema-prototypes-gcc.c: In function 'o':
+sema-prototypes-gcc.c:23:12: warning: left shift count >= width of type [-Wshift-count-overflow]
+   23 |   return 1 << 40;
+      |            ^~
+sema-prototypes-gcc.c:22:7: warning: unused variable 'unused' [-Wunused-variable]
+   22 |   int unused;
+      |       ^~~~~~
+sema-prototypes-gcc.c:21:11: warning: unused parameter 'z' [-Wunused-parameter]
+   21 | int o(int z) {
+      |           ^
+sema-prototypes-gcc.c: At top level:
+sema-prototypes-gcc.c:25:1: warning: function declaration isn't a prototype [-Wstrict-prototypes]
+   25 | typedef int T();
+      | ^
+sema-prototypes-gcc.c:27:8: warning: function declaration isn't a prototype [-Wstrict-prototypes]
+   27 | struct s { int (*member)(); };
+      |        ^
+sema-prototypes-gcc.c:28:5: warning: no previous prototype for 'cast' [-Wmissing-prototypes]
+   28 | int cast(void *p) { return ((int (*)())p)(); }
+      |     ^~~~
+sema-prototypes-gcc.c:28:1: warning: function declaration isn't a prototype [-Wstrict-prototypes]
+   28 | int cast(void *p) { return ((int (*)())p)(); }
+      | ^
+sema-prototypes-gcc.c:29:1: warning: function declaration isn't a prototype [-Wstrict-prototypes]
+   29 | extern int z(), w(void);
+      | ^
+sema-prototypes-gcc.c:20:12: warning: 'n' defined but not used [-Wunused-function]
+   20 | static int n(void) { return 0; }
+      |            ^

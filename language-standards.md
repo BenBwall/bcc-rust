@@ -6341,7 +6341,8 @@ stands in for says. Measured on GCC 14.2 and Clang 23.1 at `-std=c89`, `c99`,
 | Program | GCC | Clang |
 | --- | --- | --- |
 | `#foo` in an active group | refused | refused |
-| `#assert`, `#unassert` | reported, then ignored | refused |
+| `#assert`, `#unassert` | reported, then ignored; without `-pedantic`, `-Wdeprecated` (2026-12-18) | refused |
+| `#import` | includes a header once; reported as an extension, and without `-pedantic` under `-Wdeprecated` (2026-12-18) | includes a header once, silently |
 | `#elifdef` before C23 | ISO modes: an invalid directive. `gnu` modes: reported only if the group is taken | accepted, reported |
 | `#embed` | refused, until GCC 15 | accepted |
 | `for (int i...)` before C99 | refused | reported |
@@ -6354,7 +6355,7 @@ stands in for says. Measured on GCC 14.2 and Clang 23.1 at `-std=c89`, `c99`,
 | `$` in an identifier | reported only before C99 | reported |
 | `typeof`, `__VA_OPT__`, hex floats, `inline`, an omitted `...` argument | silent in a `gnu` mode | reported |
 | `//` in `gnu89` | reported | silent |
-| `struct { int x; };`, `int;` | warns by default, with no option | warns by default, `-Wmissing-declarations` |
+| `struct { int x; };`, `int;` | warns by default, with no option (its `-Wmissing-declarations` is an external definition without an earlier declaration) | warns by default, `-Wmissing-declarations` |
 | `__FUNCTION__`, `__PRETTY_FUNCTION__`; `__func__` before C99 | reported | silent |
 | `# 5 "f.c"` outside preprocessed input | reported | reported |
 | `'ab'` | `-Wmultichar` | `-Wmultichar`; not `'abcd'` |

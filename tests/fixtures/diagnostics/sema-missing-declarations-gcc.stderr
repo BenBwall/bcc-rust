@@ -1,0 +1,3 @@
+sema-missing-declarations-gcc.c:3:5: warning: no previous declaration for 'a' [-Wmissing-declarations]
+    3 | int a(void) { return 0; }
+      |     ^

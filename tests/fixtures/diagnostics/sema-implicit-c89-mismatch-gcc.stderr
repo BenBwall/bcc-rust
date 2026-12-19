@@ -1,0 +1,5 @@
+sema-implicit-c89-mismatch-gcc.c: In function 'foo':
+sema-implicit-c89-mismatch-gcc.c:3:18: error: incompatible implicit declaration of built-in function 'malloc' [-Werror=builtin-declaration-mismatch]
+    3 | void foo(void) { malloc(1); }
+      |                  ^~~~~~
+cc1: some warnings being treated as errors

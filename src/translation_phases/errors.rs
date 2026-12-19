@@ -147,6 +147,8 @@ impl TranslationError<'_> {
                 | P::ExtraTokensAfterIfndefDirective(_) => Some(G::ExtraTokens),
                 | P::DeprecatedMacro(..) => Some(G::DeprecatedPragma),
                 | P::PragmaOnceInNonHeader => Some(G::PragmaOnceOutsideHeader),
+                | P::DeprecatedDirective(_) => Some(G::Deprecated),
+                | P::ImportExtension => Some(G::ImportPreprocessorDirectivePedantic),
                 | P::SystemHeaderPragmaInMainFile => Some(G::PragmaSystemHeaderOutsideHeader),
                 | P::IncludeNextInPrimarySource(..) => Some(G::IncludeNextOutsideHeader),
                 | P::IncludeNextWithoutSearchEntry(..) => Some(G::IncludeNextAbsolutePath),
@@ -177,6 +179,10 @@ impl TranslationError<'_> {
                 | semantic_analysis::SemanticErrorKind::Unused(_)
                 | semantic_analysis::SemanticErrorKind::Main(_)
                 | semantic_analysis::SemanticErrorKind::SignCompare
+                | semantic_analysis::SemanticErrorKind::CastQual
+                | semantic_analysis::SemanticErrorKind::IncompatibleImplicitBuiltin
+                | semantic_analysis::SemanticErrorKind::StringPlusInt
+                | semantic_analysis::SemanticErrorKind::Prototype(..)
                 | semantic_analysis::SemanticErrorKind::ValueWarning(_)
                 | semantic_analysis::SemanticErrorKind::TypeLimits(_)
                 | semantic_analysis::SemanticErrorKind::ShadowOrBody(_)

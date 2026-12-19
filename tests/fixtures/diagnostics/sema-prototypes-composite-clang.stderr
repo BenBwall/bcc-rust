@@ -1,0 +1,4 @@
+sema-prototypes-composite-clang.c:8:2: warning: end [-W#warnings]
+    8 | #warning end
+      |  ^
+1 warning generated.

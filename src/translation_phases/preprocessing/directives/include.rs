@@ -176,6 +176,24 @@ impl<'tu, 'x> Expander<'_, 'tu, '_, 'x> {
         let Some((header_source_index, include_search_index)) = header_source_index else {
             return;
         };
+        // `#import` reads a header once: one already read by any means is
+        // not read again, and one it reads `#include` does not read again
+        // (GCC's `_cpp_mark_file_once_only`, Clang's
+        // `HeaderSearch::ShouldEnterIncludeFile`). GNU extension: GCC
+        // manual, "Alternatives to Wrapper #ifndef".
+        let identity = self.context.file_identity(header_source_index);
+        if self.context.string_cache.at(directive.contents) == "import" {
+            if self.state.once_set.insert(identity) {
+                self.state.once_files.push(header_source_index);
+            }
+            if self.state.entered_files.contains(&identity) {
+                return;
+            }
+        }
+        if self.gcc_once_copy(header_source_index) {
+            return;
+        }
+        _ = self.state.entered_files.insert(identity);
         // The main source contributes one frame. Macro frames and headers
         // whose processing has finished do not consume the nesting limit
         // (C99 §6.10.2p6).
@@ -608,6 +626,34 @@ impl<'tu, 'x> Expander<'_, 'tu, '_, 'x> {
         } else {
             Some((source_file_index, search_index))
         }
+    }
+
+    /// Whether GCC takes `header` for a once-only header it read under
+    /// another name: one with the same size, modification time and text
+    /// (`should_stack_file` in GCC 14's `libcpp/files.cc`). Clang goes by the
+    /// file alone.
+    fn gcc_once_copy(&mut self, header: u32) -> bool {
+        if self.context.configuration.compiler_identity().rules()
+            != crate::configuration::RuleSet::Gcc
+        {
+            return false;
+        }
+        // Only a host file system has times to compare.
+        #[cfg(feature = "native")]
+        {
+            let identity = self.context.file_identity(header);
+            for index in 0..self.state.once_files.len() {
+                let once = self.state.once_files[index];
+                if self.context.file_identity(once) != identity
+                    && self.context.same_file_contents(once, header)
+                {
+                    return true;
+                }
+            }
+        }
+        #[cfg(not(feature = "native"))]
+        let _ = header;
+        false
     }
 
     /// Judges an `#include` operand by its first token as written, without

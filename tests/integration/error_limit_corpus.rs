@@ -364,6 +364,12 @@ mod tests {
                     .map(str::to_owned)
                     .collect(),
             })
+            // A fixture that sets its own limit pins what it cuts.
+            .filter(|case: &Case| {
+                !case.options.iter().any(|option| {
+                    option.starts_with("-ferror-limit=") || option.starts_with("-fmax-errors=")
+                })
+            })
             .collect();
         let directory =
             std::env::temp_dir().join(format!("bcc-error-limit-corpus-{}", std::process::id()));
@@ -488,6 +494,10 @@ mod tests {
             "int arr{n}[] = { missing{n}, 1 };",
             "void k{n}(void) { goto nowhere{n}; }",
             "void vla{n}(int m) { goto skip{n}; int v[m]; skip{n}: ; (void)v; }",
+            "int sp{n}();",
+            "struct SP{n} { int (*m)(); };",
+            "int kr{n}(a) int a; { int unused{n}; return a; }",
+            "int mp{n}(int p) { return (int)(\"s\" + p)[0]; }",
         ];
         const BODY: &[&str] = &[
             "int a{n} = ;",
@@ -507,6 +517,9 @@ mod tests {
             "int x{n} = OPENEXPR;",
             "unsigned uu{n} = 1; if (arg < uu{n}) (void)0;",
             "_Static_assert(0, \"sa{n}\");",
+            "(void)(\"s\" + arg);",
+            "(void)(int (*)())0;",
+            "(void)(char *)(const char *)0;",
         ];
         const INIT: &[&str] = &[
             "ID(\n#error init-arg-{n}\n{k}),",
@@ -659,6 +672,9 @@ mod tests {
                     "-fsyntax-only",
                     "-Wall",
                     "-Wextra",
+                    "-Wstrict-prototypes",
+                    "-Wmissing-prototypes",
+                    "-Wcast-qual",
                     file,
                 ])
                 .current_dir(&directory)

@@ -1,0 +1,13 @@
+In file included from sema-cast-qual-system-headers-gcc.c:3:
+system-headers/cast-qual.h: In function 'cast_qual_system':
+system-headers/cast-qual.h:2:62: warning: cast discards 'const' qualifier from pointer target type [-Wcast-qual]
+    2 | static inline char *cast_qual_system(const char *p) { return (char *)p; }
+      |                                                              ^
+sema-cast-qual-system-headers-gcc.c: In function 'user':
+sema-cast-qual-system-headers-gcc.c:4:36: warning: cast discards 'const' qualifier from pointer target type [-Wcast-qual]
+    4 | char *user(const char *p) { return CAST_QUAL_MACRO(p); }
+      |                                    ^~~~~~~~~~~~~~~
+sema-cast-qual-system-headers-gcc.c: At top level:
+sema-cast-qual-system-headers-gcc.c:5:2: warning: #warning end [-Wcpp]
+    5 | #warning end
+      |  ^~~~~~~

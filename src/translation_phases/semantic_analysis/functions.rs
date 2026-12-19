@@ -93,6 +93,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     pub(super) fn prepare_function(&mut self, f: &'tu FunctionDefinition<'tu>) {
+        // GCC words a definition's own declarator once it has its earlier
+        // declarations (`start_function`), not as its type is derived.
+        self.prototype_warnings.definition_declarator =
+            function_derivation(f.declarator, self.scratch)
+                .map(|direct| std::ptr::from_ref(direct).addr());
         self.work.push(Work::RestoreReferenceFunction(
             self.functions.reference_function,
         ));
@@ -152,6 +157,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     None,
                 );
             }
+            self.nested_definition_prototype(f, declared_type);
         } else {
             self.functions.old_style_definition = f
                 .declarator
@@ -168,8 +174,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.functions.old_style_definition = false;
             if let Some(name) = name {
                 self.definition_declared(f, name.source_vectors);
+                if let Some(entry) = self.lookup(Namespace::Ordinary, name.name)
+                    && entry.binding >= prior
+                {
+                    self.definition_prototype_warnings(f, entry.binding);
+                }
             }
             self.prototypes.definition = None;
+            self.prototype_warnings.definition_declarator = None;
         }
         let binding = name
             .and_then(|n| self.lookup(Namespace::Ordinary, n.name))
@@ -574,6 +586,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         match work {
             | FunctionWork::Finish(previous, loops, switch, sizeof, targets) => {
                 if let Some(current) = self.functions.current {
+                    self.finish_missing_prototype(current.syntax);
                     self.identifier_list_definition(current.syntax);
                 }
                 self.finish_seh_function();

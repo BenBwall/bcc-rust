@@ -974,11 +974,29 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             if clang {
                 entries.reverse();
             }
-            for entry in entries {
-                if entry.namespace == Namespace::Ordinary
-                    && !(trapped && analyzer.bindings[entry.binding].kind != BindingKind::Parameter)
-                {
+            // Clang reports a parameter nothing names once the body is
+            // finished (`DiagnoseUnusedParameters` in
+            // `ActOnFinishFunctionBody`), after the scope's variables, and
+            // one only set as it leaves the scope (`DiagnoseUnusedButSetDecl`
+            // in `ActOnPopScope`), in declaration order with them.
+            for entry in &entries {
+                if entry.namespace != Namespace::Ordinary {
+                    continue;
+                }
+                let parameter = analyzer.bindings[entry.binding].kind == BindingKind::Parameter;
+                if parameter && clang {
+                    analyzer.report_unused_parameter(entry.binding, entry.name, true);
+                } else if !trapped || parameter {
                     analyzer.report_unused_variable(entry.binding, entry.name);
+                }
+            }
+            if clang {
+                for entry in &entries {
+                    if entry.namespace == Namespace::Ordinary
+                        && analyzer.bindings[entry.binding].kind == BindingKind::Parameter
+                    {
+                        analyzer.report_unused_parameter(entry.binding, entry.name, false);
+                    }
                 }
             }
         });
