@@ -269,4 +269,219 @@ mod tests {
         );
         assert!(helper.status.success(), "{}", stderr(&helper));
     }
+
+    /// A 64-byte vector's convention in LLVM IR: whole (`<16 x i32>`) or
+    /// through memory (`ptr`), for function `name` of `--emit=llvm` output.
+    fn definition<'a>(ir: &'a str, name: &str) -> &'a str {
+        ir.lines()
+            .find(|line| line.starts_with("define") && line.contains(&format!("@{name}(")))
+            .unwrap_or_else(|| panic!("no @{name} in\n{ir}"))
+    }
+
+    /// A `static` function something other than this unit's calls reaches
+    /// passes its 64-byte vectors as the psABI says, whole in ZMM, since its
+    /// callers are other compilers' code: the target of an `alias`, one an
+    /// `asm` statement or file-scope `asm` names, one `used`, `section`,
+    /// `constructor` or `target_clones` keeps, and one with an assembler
+    /// label. A helper only this unit calls keeps them in memory.
+    #[test]
+    fn functions_reached_from_elsewhere_keep_the_zmm_convention() {
+        let head = "typedef int V __attribute__((vector_size(64)));\n";
+        for (text, name) in [
+            (
+                "static V f(V x) { return x + 1; }\nextern V a(V) __attribute__((alias(\"f\")));\n",
+                "f",
+            ),
+            (
+                "static V f(V x) { return x + 1; }\nV g(V x) { return f(x); }\n__asm__(\".globl \
+                 a\\n.set a, f\");\n",
+                "f",
+            ),
+            (
+                "static V f(V x) { return x + 1; }\nV g(V x) { __asm__(\"# f\"); return f(x); }\n",
+                "f",
+            ),
+            (
+                "static __attribute__((used)) V f(V x) { return x + 1; }\n",
+                "f",
+            ),
+            (
+                "static __attribute__((section(\"s\"))) V f(V x) { return x + 1; }\nV g(V x) { \
+                 return f(x); }\n",
+                "f",
+            ),
+            (
+                "static V f(V x) __asm__(\"other\");\nstatic V f(V x) { return x + 1; }\nV g(V x) \
+                 { return f(x); }\n",
+                "other",
+            ),
+        ] {
+            let output = bcc(&["-mavx512f", "--emit=llvm"], &format!("{head}{text}"));
+            assert!(output.status.success(), "{text}: {}", stderr(&output));
+            let ir = stdout(&output);
+            assert!(
+                definition(&ir, name).contains("<16 x i32> @"),
+                "{text}: {}",
+                definition(&ir, name)
+            );
+        }
+        let private = bcc(
+            &["-mavx512f", "--emit=llvm"],
+            &format!("{head}static V f(V x) {{ return x + 1; }}\nV g(V x) {{ return f(x); }}\n"),
+        );
+        let ir = stdout(&private);
+        assert!(
+            definition(&ir, "f").contains("void @f(ptr"),
+            "{}",
+            definition(&ir, "f")
+        );
+    }
+
+    /// A `target` attribute that turns AVX512F on where the command line has
+    /// AVX moves only 64-byte vectors, so a 32-byte one keeps its YMM
+    /// convention; one that turns it on at the baseline passes 64-byte
+    /// vectors as each compiler does: GCC by the function's own features,
+    /// whole, Clang the arguments by the unit's, in memory, and the result
+    /// whole. A variadic function's named 64-byte vector, which GCC passes
+    /// in ZMM0, is refused in words that say so.
+    #[test]
+    fn target_attributes_move_only_the_vectors_they_change() {
+        let narrow = "typedef int V \
+                      __attribute__((vector_size(32)));\n__attribute__((target(\"avx512f\"))) V \
+                      f(V x) { return x; }\n";
+        let wide = "typedef int V \
+                    __attribute__((vector_size(64)));\n__attribute__((target(\"avx512f\"))) V f(V \
+                    x) { return x; }\n";
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            let output = bcc(&[identity, "-mavx2", "--emit=llvm"], narrow);
+            assert!(output.status.success(), "{identity}: {}", stderr(&output));
+            assert!(
+                definition(&stdout(&output), "f").contains("<8 x i32> @f(<8 x i32>"),
+                "{identity}"
+            );
+            let output = bcc(&[identity, "--emit=llvm"], wide);
+            assert!(output.status.success(), "{identity}: {}", stderr(&output));
+            let line = definition(&stdout(&output), "f").to_owned();
+            if identity.ends_with("gcc") {
+                assert!(line.contains("<16 x i32> @f(<16 x i32>"), "{line}");
+            } else {
+                assert!(line.contains("<16 x i32> @f(ptr"), "{line}");
+            }
+        }
+        let variadic = bcc(
+            &["--compiler-identity=gcc", "-mavx512f", "-c", "-o", "-"],
+            "typedef int V __attribute__((vector_size(64)));\nint f(V x, ...) { return x[0]; }\n",
+        );
+        assert!(
+            stderr(&variadic).contains(
+                "a named vector parameter of 32 or 64 bytes of a variadic function other objects \
+                 can call, which GCC passes in a YMM or ZMM register"
+            ),
+            "{}",
+            stderr(&variadic)
+        );
+    }
+
+    /// Each macro intrinsic checks its immediates as the builtin its
+    /// compiler's header passes them to: Clang's range and scale, GCC's
+    /// limits and words, which differ by intrinsic and form, as
+    /// `scripts/probe_avx512_immediates.py` measured; a masked form says so
+    /// once.
+    #[test]
+    fn immediates_are_checked_as_each_compiler_checks_them() {
+        let head = "#include <immintrin.h>\n";
+        for (identity, call, error) in [
+            (
+                "clang",
+                "__m128i f(__m512i v) { return _mm512_extracti32x4_epi32(v, 4); }",
+                Some("argument value 4 is outside the valid range [0, 3]"),
+            ),
+            (
+                "gcc",
+                "__m128i f(__m512i v) { return _mm512_extracti32x4_epi32(v, 4); }",
+                Some("the last argument must be a 2-bit immediate"),
+            ),
+            (
+                "clang",
+                "void f(int *p, __m512i i) { _mm512_i32scatter_epi32(p, i, i, 3); }",
+                Some("scale argument must be 1, 2, 4, or 8"),
+            ),
+            (
+                "gcc",
+                "void f(int *p, __m512i i) { _mm512_i32scatter_epi32(p, i, i, 3); }",
+                Some("the last argument must be scale 1, 2, 4, 8"),
+            ),
+            (
+                "clang",
+                "__mmask16 f(__mmask16 k) { return _kshiftli_mask16(k, -1); }",
+                Some("argument value 4294967295 is outside the valid range [0, 255]"),
+            ),
+            (
+                "gcc",
+                "__mmask16 f(__mmask16 k) { return _kshiftli_mask16(k, -1); }",
+                None,
+            ),
+            (
+                "clang",
+                "__mmask16 f(__m512 a) { return _mm512_cmp_ps_mask(a, a, 32); }",
+                Some("argument value 32 is outside the valid range [0, 31]"),
+            ),
+            (
+                "gcc",
+                "__m512i f(__m512i a) { return _mm512_shuffle_epi32(a, 256); }",
+                Some("the last argument must be an 8-bit immediate"),
+            ),
+            (
+                "clang",
+                "__m512i f(__m512i a) { return _mm512_ternarylogic_epi32(a, a, a, 300); }",
+                None,
+            ),
+        ] {
+            let output = bcc(
+                &[
+                    &format!("--compiler-identity={identity}"),
+                    "-mavx512f",
+                    "-mavx512bw",
+                    "-fsyntax-only",
+                ],
+                &format!("{head}{call}\n"),
+            );
+            let text = stderr(&output);
+            assert_eq!(
+                output.status.success(),
+                error.is_none(),
+                "{identity} {call}: {text}"
+            );
+            if let Some(error) = error {
+                assert_eq!(text.matches(error).count(), 1, "{identity} {call}: {text}");
+            }
+        }
+        let masked = bcc(
+            &["-mavx512f", "-fsyntax-only"],
+            &format!(
+                "{head}__m128i f(__m128i w, __m512i v) {{ return \
+                 _mm512_mask_extracti32x4_epi32(w, 1, v, 4); }}\n"
+            ),
+        );
+        assert_eq!(
+            stderr(&masked).matches("outside the valid range").count(),
+            1,
+            "{}",
+            stderr(&masked)
+        );
+    }
+
+    /// GCC's VAES does not bring AES, and its VAES intrinsics need only
+    /// VAES; Clang's brings it.
+    #[test]
+    fn vaes_needs_only_vaes() {
+        for identity in ["--compiler-identity=gcc", "--compiler-identity=clang"] {
+            let output = bcc(
+                &[identity, "-mvaes", "-mavx2", "-c", "-o", "-"],
+                "#include <immintrin.h>\n__m256i f(__m256i a, __m256i k) { return \
+                 _mm256_aesenc_epi128(a, k); }\n",
+            );
+            assert!(output.status.success(), "{identity}: {}", stderr(&output));
+        }
+    }
 }

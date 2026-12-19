@@ -426,7 +426,7 @@ fn foreign_vector_conventions_are_refused() {
             narrowed,
             compiler,
             &["-mavx2"],
-            "turns AVX off or AVX-512 on",
+            "turns AVX off (of 32 bytes or more)",
         );
         accepted(narrowed, compiler, &[]);
         let escaping =
@@ -441,7 +441,7 @@ fn foreign_vector_conventions_are_refused() {
         );
     }
     let variadic = "int f(int n, V a, ...) { return a[n]; }";
-    let named = "a named 32-byte vector parameter";
+    let named = "a named vector parameter of 32 or 64 bytes";
     refused(variadic, CompilerIdentity::Gcc, &["-mavx2"], named);
     accepted(variadic, CompilerIdentity::Clang, &["-mavx2"]);
     accepted(variadic, CompilerIdentity::Gcc, &[]);

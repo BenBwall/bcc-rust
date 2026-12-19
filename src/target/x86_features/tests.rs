@@ -149,12 +149,28 @@ fn avx512_options_turn_on_their_features_and_macros() {
     let text = all.llvm_features(&mut buffer).to_str().unwrap();
     assert!(text.contains("+avx512vpopcntdq") && text.ends_with("+evex512"));
     // A `target` attribute with AVX512F moves 64-byte vectors, so it changes
-    // their convention, and is not one that only turns AVX on.
+    // their convention: from 32 bytes on where AVX comes with it, from 64
+    // where the command line has AVX. It only turns registers on; one that
+    // turns AVX off does not.
     let plain = command_line(&[], true);
     let target = plain.target_attribute("avx512f");
     assert!(plain.target_changes_vector_abi(&target));
-    assert!(!plain.target_turns_avx_on(&target));
+    assert_eq!(plain.target_vector_threshold(&target), Some(32));
+    assert!(plain.target_turns_vectors_on(&target));
     assert!(target.code().avx512());
+    let avx2 = command_line(&["-mavx2"], true);
+    assert_eq!(
+        avx2.target_vector_threshold(&avx2.target_attribute("avx512f")),
+        Some(64)
+    );
+    assert!(avx2.target_turns_vectors_on(&avx2.target_attribute("avx512f")));
+    assert!(!avx2.target_turns_vectors_on(&avx2.target_attribute("no-avx")));
+    let v4 = command_line(&["-march=x86-64-v4"], true);
+    assert!(!v4.target_turns_vectors_on(&v4.target_attribute("no-avx512f")));
+    assert_eq!(
+        v4.target_vector_threshold(&v4.target_attribute("no-avx512f")),
+        Some(64)
+    );
 }
 
 #[test]

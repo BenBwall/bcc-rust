@@ -106,9 +106,17 @@ impl Unit<'_, '_, '_> {
             ));
         }
         // Another object can reach an external function, whose refusal
-        // `check_foreign_vectors` gives.
+        // `check_foreign_vectors` gives. An internal one that only turns
+        // AVX512F on, or off where nothing else reaches it, keeps its 64-byte
+        // vectors in memory or passes them as its compiler does
+        // (`Unit::function_vectors`).
+        let threshold = match self.target_vector_threshold(binding) {
+            | Some(64) if !self.reached_elsewhere(binding) || self.own_vectors(binding) => None,
+            | threshold => threshold,
+        };
         if self.sema.bindings[binding].linkage == Linkage::Internal
             && self.moves_vector_registers(binding)
+            && let Some(threshold) = threshold
         {
             let TypeKind::Function {
                 result, parameters, ..
@@ -119,7 +127,7 @@ impl Unit<'_, '_, '_> {
             for ty in parameters.iter().copied().chain([result]) {
                 if super::wide_vectors::widest_vector(&self.sema.types, ty)
                     .map_err(|kind| at(kind, source))?
-                    >= 32
+                    >= threshold
                 {
                     return Err(LoweringError::unsupported(
                         Construct::TargetVectorRegisters,

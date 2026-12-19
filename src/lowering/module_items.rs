@@ -858,7 +858,8 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             parameters.iter().copied(),
             result,
             variadic && prototype,
-            self.target_vector_abi(binding) && !self.own_avx(binding),
+            self.target_vector_threshold(binding)
+                .filter(|_| !self.own_vectors(binding)),
             self.function_vectors(binding),
         )
     }
@@ -1193,35 +1194,39 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         }
     }
 
-    /// How function `binding`'s vectors of 32 bytes travel, in its
+    /// How function `binding`'s vectors of 32 bytes and more travel, in its
     /// definition and in each call of it: as the command line has them,
-    /// unless its own `target` attribute turns AVX on ([`Self::own_avx`]).
-    /// GCC then passes them and returns one in YMM registers, by the
-    /// function's own instruction set (`classify_argument` reads the
-    /// function's `TARGET_AVX`); Clang classifies the arguments by the
-    /// unit's features, in memory, and returns the vector whole, which LLVM
-    /// returns in YMM0 for a function with AVX, but a record holding one in
+    /// unless its own `target` attribute turns AVX or AVX512F on
+    /// ([`Self::own_vectors`]). GCC then passes them and returns one in YMM
+    /// or ZMM registers by the function's own instruction set
+    /// (`classify_argument` reads the function's `TARGET_AVX` and
+    /// `TARGET_AVX512F`); Clang classifies the arguments by the unit's
+    /// features and returns the vector whole, which LLVM returns in YMM0 or
+    /// ZMM0 for a function with AVX or AVX512F, but a record holding one in
     /// memory: `getIndirectReturnResult` returns only a non-aggregate
     /// directly.
-    /// System V AMD64 psABI §3.2.3, "Classification", rule 1, `__m256`;
-    /// Clang `X86_64ABIInfo::classifyReturnType` and
+    /// System V AMD64 psABI §3.2.3, "Classification", rule 1, `__m256` and
+    /// `__m512`; Clang `X86_64ABIInfo::classifyReturnType` and
     /// `X86_64ABIInfo::getIndirectReturnResult`
     /// (`clang/lib/CodeGen/Targets/X86.cpp`).
     ///
-    /// Under AVX512F, a function only this unit calls, internal and with no
-    /// address taken, keeps its 64-byte vectors, arguments and result, in
-    /// memory ([`Zmm::Own`]), which every back end compiles (the native back
-    /// end allocates no ZMM register; `docs/design/avx512.md`).
+    /// Under AVX512F, from the command line or its own attribute, a function
+    /// only this unit calls, internal and reached by nothing else
+    /// ([`address_taken::addressed_functions`]), keeps its 64-byte vectors,
+    /// arguments and result, in memory ([`Zmm::Own`]), which every back end
+    /// compiles (the native back end allocates no ZMM register;
+    /// `docs/design/avx512.md`).
     pub(super) fn function_vectors(&self, binding: usize) -> VectorAvx {
-        let vectors = if self.own_avx(binding) {
-            self.avx_vectors()
+        let vectors = if self.own_vectors(binding) {
+            self.target_vectors(binding)
         } else {
             self.command_line_vectors()
         };
-        if vectors.in_zmm()
-            && self.sema.bindings[binding].linkage == Linkage::Internal
-            && !self.addressed_functions.contains(&binding)
-        {
+        let avx512 = vectors.in_zmm()
+            || self
+                .attribute_target(binding)
+                .is_some_and(|target| target.code().avx512());
+        if avx512 && !self.reached_elsewhere(binding) {
             VectorAvx {
                 zmm: Zmm::Own,
                 ..vectors
@@ -1231,41 +1236,75 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         }
     }
 
-    /// How the claimed compiler has vectors of 32 bytes travel to and from
-    /// a function with AVX in a unit without it ([`Self::function_vectors`]).
-    pub(super) fn avx_vectors(&self) -> VectorAvx {
+    /// How the claimed compiler has vectors of 32 and 64 bytes travel to and
+    /// from function `binding`, whose `target` attribute turns AVX or
+    /// AVX512F on where the command line has neither
+    /// ([`Self::function_vectors`]).
+    pub(super) fn target_vectors(&self, binding: usize) -> VectorAvx {
         let gcc = self.rules() == crate::configuration::RuleSet::Gcc;
-        VectorAvx {
-            arguments:     gcc,
-            result:        true,
-            record_result: gcc,
-            zmm:           Zmm::Memory,
+        let unit = self.command_line_vectors();
+        let (avx, avx512) =
+            self.attribute_target(binding)
+                .map_or((unit.result, unit.in_zmm()), |target| {
+                    let code = target.code();
+                    (code.avx(), code.avx512())
+                });
+        if gcc {
+            VectorAvx {
+                arguments:     avx,
+                result:        avx,
+                record_result: avx,
+                zmm:           if avx512 { Zmm::Whole } else { Zmm::Memory },
+            }
+        } else {
+            VectorAvx {
+                result: avx,
+                ..unit
+            }
         }
     }
 
-    /// Whether function `binding`, which another object may call (it is
-    /// external, or its designator is used other than as a direct callee),
-    /// has a `target` attribute that turns AVX on where the command line has
-    /// none, under System V, and changes nothing else about how vectors
-    /// travel: its vectors then travel as its own compiler would pass them
-    /// ([`Self::function_vectors`]).
-    pub(super) fn own_avx(&self, binding: usize) -> bool {
-        crate::abi::Convention::of(self.target) == crate::abi::Convention::SystemV
-            && (self.sema.bindings[binding].linkage != Linkage::Internal
-                || self.addressed_functions.contains(&binding))
-            && self.turns_avx_on(binding)
+    /// Whether something other than this unit's direct calls may reach
+    /// function `binding`: it is external, or
+    /// [`address_taken::addressed_functions`] found it.
+    pub(super) fn reached_elsewhere(&self, binding: usize) -> bool {
+        self.sema.bindings[binding].linkage != Linkage::Internal
+            || self.addressed_functions.contains(&binding)
     }
 
-    /// Whether function `binding`'s `target` attribute turns AVX on where
-    /// the command line has none, and changes nothing else about how
-    /// vectors travel.
-    pub(super) fn turns_avx_on(&self, binding: usize) -> bool {
+    /// Whether function `binding`, which something other than this unit's
+    /// calls may reach ([`Self::reached_elsewhere`]), has a `target`
+    /// attribute that turns AVX or AVX512F on where the command line has
+    /// them off, under System V, and turns nothing off: its vectors then
+    /// travel as its own compiler would pass them
+    /// ([`Self::function_vectors`]).
+    pub(super) fn own_vectors(&self, binding: usize) -> bool {
+        crate::abi::Convention::of(self.target) == crate::abi::Convention::SystemV
+            && self.reached_elsewhere(binding)
+            && self.turns_vectors_on(binding)
+    }
+
+    /// Whether function `binding`'s `target` attribute turns AVX or AVX512F
+    /// on where the command line has them off, and turns nothing off.
+    pub(super) fn turns_vectors_on(&self, binding: usize) -> bool {
         self.attribute_target(binding).is_some_and(|target| {
             self.context
                 .configuration
                 .code_options()
                 .x86_features
-                .target_turns_avx_on(target)
+                .target_turns_vectors_on(target)
+        })
+    }
+
+    /// The smallest vector whose convention function `binding`'s `target`
+    /// attribute changes, if it changes one.
+    pub(super) fn target_vector_threshold(&self, binding: usize) -> Option<u64> {
+        self.attribute_target(binding).and_then(|target| {
+            self.context
+                .configuration
+                .code_options()
+                .x86_features
+                .target_vector_threshold(target)
         })
     }
 
@@ -1282,10 +1321,13 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
     }
 
     /// Refuses what GCC or Clang would pass or return otherwise than bcc, for a
-    /// function another object can reach, or a call of one: a vector of 32
-    /// bytes or more where a `target` attribute (`target_attribute`) or an
-    /// option bcc only warns about gives it YMM or ZMM registers bcc doesn't
-    /// use, and under GCC's convention a variadic function's named one in YMM,
+    /// function another object can reach, or a call of one: a vector at least
+    /// as wide as `target_threshold` where a `target` attribute that
+    /// [`Self::own_vectors`] does not follow changes how it travels (32
+    /// bytes where it changes AVX, 64 where it changes only AVX512F), or of
+    /// 32 bytes where an option bcc only warns about gives it YMM or ZMM
+    /// registers bcc doesn't use, and under GCC's convention a variadic
+    /// function's named one in YMM or ZMM,
     /// since LLVM keeps such a function's named vectors on the stack, as
     /// Clang's convention says (`CC_X86_64_C` has `CCIfNotVarArg`). `avx`
     /// says whether the function's convention passes vectors whole, from the
@@ -1300,7 +1342,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         named: impl Iterator<Item = TypeId> + Clone,
         result: TypeId,
         variadic: bool,
-        target_attribute: bool,
+        target_threshold: Option<u64>,
         vectors: VectorAvx,
     ) -> Result<(), LoweringErrorKind> {
         let types = &self.sema.types;
@@ -1310,7 +1352,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             .code_options()
             .x86_features
             .unknown_vector_abi();
-        let smallest = if target_attribute { Some(32) } else { unknown };
+        let smallest = [target_threshold, unknown].into_iter().flatten().min();
         if let Some(smallest) = smallest {
             for ty in named.clone().chain([result]) {
                 let bytes = super::wide_vectors::widest_vector(types, ty)?;

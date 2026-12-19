@@ -2798,20 +2798,24 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 ty:      items[0].ty,
             });
         }
-        // A direct callee whose own `target` attribute turns AVX on takes its
-        // vectors as its definition does (`Unit::function_vectors`), which a
-        // caller whose attribute turns AVX on as well passes alike; such a
-        // caller passes them so through a pointer too, as both compilers
-        // classify by the calling function's instruction set.
-        let own_avx = direct.filter(|&binding| self.unit.own_avx(binding));
-        let caller_avx = self
+        // A direct callee whose own `target` attribute turns AVX or AVX512F
+        // on takes its vectors as its definition does
+        // (`Unit::function_vectors`), which a caller whose attribute turns
+        // the same on passes alike; such a caller passes them so through a
+        // pointer too, as both compilers classify by the calling function's
+        // instruction set.
+        let own_avx = direct.filter(|&binding| self.unit.own_vectors(binding));
+        let caller = self
             .record
             .binding
-            .is_some_and(|binding| self.unit.turns_avx_on(binding));
+            .filter(|&binding| self.unit.turns_vectors_on(binding));
+        let caller_avx = caller.is_some();
         let command_line = self.unit.command_line_vectors();
+        let caller_vectors =
+            caller.map_or(command_line, |binding| self.unit.target_vectors(binding));
         let vectors = match own_avx {
             | Some(binding) => self.unit.function_vectors(binding),
-            | None if caller_avx && direct.is_none() => self.unit.avx_vectors(),
+            | None if caller_avx && direct.is_none() => caller_vectors,
             | None => direct.map_or(command_line, |binding| self.unit.function_vectors(binding)),
         };
         // A vector AVX passes whole travels as a named one, since the callee
@@ -2831,11 +2835,11 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             call.fixed + hidden_count + usize::from(frame_argument)
         };
         let variadic = open_variadic || (call.prototype && call.variadic);
-        let target_attribute = self
+        let target_threshold = self
             .record
             .binding
-            .is_some_and(|binding| self.unit.target_vector_abi(binding))
-            && !(caller_avx && (own_avx.is_some() || direct.is_none()));
+            .and_then(|binding| self.unit.target_vector_threshold(binding))
+            .filter(|_| !(caller_avx && (own_avx.is_some() || direct.is_none())));
         // A caller whose own vectors move to other registers is refused even
         // for bcc's own callee (`target_features.rs`).
         if direct.is_none_or(|binding| {
@@ -2854,7 +2858,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                     items[..named].iter().map(|item| item.ty),
                     result,
                     variadic && !open_external,
-                    target_attribute,
+                    target_threshold,
                     vectors,
                 )
                 .map_err(|kind| at(kind, source))?;
@@ -2872,15 +2876,14 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             .unit
             .signature_of(parameters.clone(), result, variadic, vectors, self.scratch)
             .map_err(|kind| at(kind, source))?;
-        // LLVM gives YMM registers only to the vectors of a function with
-        // AVX, so a caller without it cannot pass them as the callee takes
-        // them.
+        // LLVM gives YMM and ZMM registers only to the vectors of a function
+        // with AVX or AVX512F, so a caller without them cannot pass them as
+        // the callee takes them.
         if own_avx.is_some()
-            && !caller_avx
             && signature
                 != self
                     .unit
-                    .signature_of(parameters, result, variadic, command_line, self.scratch)
+                    .signature_of(parameters, result, variadic, caller_vectors, self.scratch)
                     .map_err(|kind| at(kind, source))?
         {
             return Err(LoweringError::unsupported(Construct::AvxCallee, source));

@@ -435,20 +435,35 @@ impl X86Features {
     /// Whether a `target` attribute's `text` changes how vectors of 32 bytes
     /// and more travel from what these options give.
     pub(crate) fn target_changes_vector_abi(self, target: &FunctionTarget) -> bool {
-        let changed = target.features;
-        changed.avx() != self.avx()
-            || changed.avx512() != self.avx512()
-            || changed.unknown_vector_abi() != self.unknown_vector_abi()
+        self.target_vector_threshold(target).is_some()
     }
 
-    /// Whether a `target` attribute turns AVX on where these options leave it
-    /// off, and changes nothing else about how vectors travel: AVX512F, which
-    /// moves 64-byte vectors to ZMM registers, stays as these options have it.
-    pub(crate) fn target_turns_avx_on(self, target: &FunctionTarget) -> bool {
-        !self.avx()
-            && target.features.avx()
-            && target.features.avx512() == self.avx512()
-            && target.features.unknown_vector_abi() == self.unknown_vector_abi()
+    /// The smallest vector, in bytes, whose convention a `target` attribute
+    /// changes from what these options give: 32 where it turns AVX on or off
+    /// (or reads an option bcc only warns about), 64 where it changes only
+    /// AVX512F, which moves 64-byte vectors alone to ZMM registers.
+    pub(crate) fn target_vector_threshold(self, target: &FunctionTarget) -> Option<u64> {
+        let changed = target.features;
+        if changed.avx() != self.avx() || changed.unknown_vector_abi() != self.unknown_vector_abi()
+        {
+            Some(32)
+        } else if changed.avx512() != self.avx512() {
+            Some(64)
+        } else {
+            None
+        }
+    }
+
+    /// Whether a `target` attribute turns on AVX, AVX512F or both where
+    /// these options leave them off, and turns neither off nor changes
+    /// anything else about how vectors travel: the function's vectors then
+    /// travel as its own compiler passes them.
+    pub(crate) fn target_turns_vectors_on(self, target: &FunctionTarget) -> bool {
+        let changed = target.features;
+        (changed.avx() && !self.avx() || changed.avx512() && !self.avx512())
+            && (changed.avx() || !self.avx())
+            && (changed.avx512() || !self.avx512())
+            && changed.unknown_vector_abi() == self.unknown_vector_abi()
     }
 
     /// The features in effect: those explicitly turned on, the processor's
