@@ -2075,6 +2075,7 @@ impl SemanticErrorKind {
                     | crate::configuration::DiagnosticGroup::CastQual
                     | crate::configuration::DiagnosticGroup::BuiltinDeclarationMismatch
                     | crate::configuration::DiagnosticGroup::StringPlusInt
+                    | crate::configuration::DiagnosticGroup::ImportPreprocessorDirectivePedantic
                     | crate::configuration::DiagnosticGroup::Deprecated
                     | crate::configuration::DiagnosticGroup::DeprecatedDeclarations
                     | crate::configuration::DiagnosticGroup::UnusedResult

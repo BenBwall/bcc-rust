@@ -567,6 +567,9 @@ pub(crate) enum PreprocessorErrorType<'tu> {
     /// `-pedantic` reports it as an extension (`directive_diagnostics` in
     /// GCC 14's `libcpp/directives.cc`).
     DeprecatedDirective(&'static str),
+    /// Clang: `#import`, a language extension `-pedantic` reports
+    /// (`ext_pp_import_directive`).
+    ImportExtension,
     /// `#pragma GCC system_header` in the primary source file, which is never
     /// a system header; the pragma is ignored, as in GCC and Clang. An
     /// implementation-defined pragma, C99 §6.10.6 paragraph 1, p. 159; PDF
@@ -1582,6 +1585,8 @@ impl PreprocessorErrorType<'_> {
             | Self::DeprecatedDirective(name) =>
                 new(format_in!(arena, "#{name} is a deprecated GCC extension"))
                     .label("kept for compatibility"),
+            | Self::ImportExtension =>
+                new("#import is a language extension").label("an extension to C99 §6.10.2"),
             | Self::StringizedTrailingBackslash =>
                 new("invalid string literal, ignoring final '\\'")
                     .label("this `\\` would escape the closing quote"),
@@ -2008,6 +2013,14 @@ impl PreprocessorError<'_> {
                 ),
                 true,
             ),
+            | (_, PreprocessorErrorType::ImportExtension) => (
+                format_in!(
+                    arena,
+                    "#import is a language extension [{}]",
+                    option("import-preprocessor-directive-pedantic")
+                ),
+                true,
+            ),
             | (_, PreprocessorErrorType::DeprecatedDirective(name)) => (
                 format_in!(
                     arena,
@@ -2359,6 +2372,7 @@ impl GetSeverity for PreprocessorError<'_> {
             | PreprocessorErrorType::PragmaMessage { error: false, .. }
             | PreprocessorErrorType::PragmaOnceInNonHeader
             | PreprocessorErrorType::DeprecatedDirective(_)
+            | PreprocessorErrorType::ImportExtension
             | PreprocessorErrorType::SystemHeaderPragmaInMainFile
             | PreprocessorErrorType::StringizedTrailingBackslash
             | PreprocessorErrorType::StorageOrderPragmaOperand { .. }

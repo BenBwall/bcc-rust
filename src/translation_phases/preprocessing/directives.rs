@@ -227,6 +227,11 @@ impl Expander<'_, '_, '_, '_> {
                     == crate::configuration::RuleSet::Gcc
                 {
                     self.gcc_deprecated_directive("import", directive.source_vectors);
+                } else {
+                    self.context.preprocessor_error(PreprocessorError {
+                        error_type:     PreprocessorErrorType::ImportExtension,
+                        source_vectors: directive.source_vectors,
+                    });
                 }
                 self.parse_include_directive(directive);
             },

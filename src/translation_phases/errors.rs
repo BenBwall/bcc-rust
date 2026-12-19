@@ -148,6 +148,7 @@ impl TranslationError<'_> {
                 | P::DeprecatedMacro(..) => Some(G::DeprecatedPragma),
                 | P::PragmaOnceInNonHeader => Some(G::PragmaOnceOutsideHeader),
                 | P::DeprecatedDirective(_) => Some(G::Deprecated),
+                | P::ImportExtension => Some(G::ImportPreprocessorDirectivePedantic),
                 | P::SystemHeaderPragmaInMainFile => Some(G::PragmaSystemHeaderOutsideHeader),
                 | P::IncludeNextInPrimarySource(..) => Some(G::IncludeNextOutsideHeader),
                 | P::IncludeNextWithoutSearchEntry(..) => Some(G::IncludeNextAbsolutePath),

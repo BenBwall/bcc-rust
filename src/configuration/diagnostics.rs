@@ -1518,6 +1518,8 @@ diagnostic_groups! {
     CastQual => Some("cast-qual"), Ignored, false;
     /// Clang: a string literal plus an integer.
     StringPlusInt => Some("string-plus-int"), ClangWarning, false;
+    /// Clang: `#import`, an extension `-pedantic` reports.
+    ImportPreprocessorDirectivePedantic => Some("import-preprocessor-directive-pedantic"), Extension, true;
     /// GCC: a library builtin declared, implicitly or not, with a type
     /// other than its own.
     BuiltinDeclarationMismatch => Some("builtin-declaration-mismatch"), Warning, false;
