@@ -31,9 +31,9 @@ Each pending diagnostic gets a position when the reporter orders them
 | Parsing | the report of an empty unit when the error limit ended the input before any token | — | after everything |
 | Semantic | at once (`ReportOrder::AtSite`) | what it names | once the last token of its ranges was read (Clang analyzes a construct after parsing it) |
 | Semantic | an assignment's, initializer's, argument's or `return`'s conversion (`ReportOrder::AfterRead`) | what it names | once the last token of the value was read: a fault the preprocessor found in the value comes first |
-| Semantic | Clang's reports on leaving a scope or a function (unused variables, unused and undefined labels, `-Wreturn-type`; `ReportOrder::Reached`) | what it names | once the token after the closing brace was read: a directive between the brace and that token is reported first |
+| Semantic | Clang's reports on leaving a scope or a function (unused variables, unused and undefined labels, `-Wreturn-type`, then unused parameters, `-Wmissing-prototypes` and a definition's identifier list; `ReportOrder::Reached`) | what it names | once the token after the closing brace was read: a directive between the brace and that token is reported first |
 | Semantic | Clang's warnings that wait for the end of their function (unused values, runtime behavior, uninitialized variables, fallthrough; `ReportOrder::FunctionEnd`) | the closing brace | as `Reached`, after the function's own reports above |
-| Semantic | GCC's use of a deprecated name (`ReportOrder::ReadAt`) | the first token of its line (`input_location`) | once the name was read |
+| Semantic | GCC's use of a deprecated name, and a declarator without a prototype (`ReportOrder::ReadAt`) | the first token of its line (`input_location`), or a tag's name read after it | once the name, or the declarator's `()`, was read |
 | Semantic | GCC's reports on leaving a scope (`ReportOrder::After`) | the closing brace | the place |
 | Semantic | found before or after analysis reads its place (`ReportOrder::AtOwnPlace`: a `#pragma pack`'s warning, what is checked once the unit is analyzed) | what it names | the place |
 | Semantic | a `#pragma pack(push)` never popped (`ReportOrder::AtMainFileEnd`) | the `push` | the end of the main file |
@@ -124,8 +124,9 @@ stopping error falls in each phase in turn inside open functions and
 initializers, and for 240 units of the review's generator (labels, jumps
 into a variable length array's scope, `#pragma pack`, `_Pragma`, headers
 with lexer batches, `#line`, directives in macro arguments, open functions
-and initializers, fatal tails) under both identities, at limits of 1 and 5
-errors and `-Wfatal-errors`.
+and initializers, fatal tails, declarators without prototypes and
+definitions without earlier ones) under both identities, at limits of 1 and
+5 errors and `-Wfatal-errors`.
 
 ## Provenance
 
@@ -138,12 +139,21 @@ before the diagnostic. Clean compilations record nothing.
 
 ## Known differences
 
+Which diagnostics bcc gives at all, rather than in which order, is
+measured by `scripts/diagnostic_parity.py`;
+`docs/research/diagnostic-parity-2026-12-18.md` lists what differs.
+
 - Clang leaves out a scope's unused-variable warnings when an error was
   reported before it left the scope, including a preprocessor error it read
   after the closing brace; bcc counts only semantic errors in the scope
   (`tests/fixtures/diagnostics/phase_order.known`).
 - The place bcc prints is unchanged: a `##` paste error is still printed at
   the `##` in the macro's definition, though it is ordered at its use.
+- GCC reports a computed `goto *` a macro writes under `-pedantic` at the
+  macro's definition; bcc reports it at the use (Lua's `vmdispatch`).
+- GCC 14 says nothing of a `#pragma pack(push)` never popped, of which
+  bcc's GCC identity warns; Clang's warning names `[-Wpragma-pack]`, which
+  bcc's does not.
 - A semantic diagnostic is merged once the last token of its ranges, or
   of the value it converts, was read. One whose ranges do not cover its
   construct otherwise comes before what the preprocessor reported later in

@@ -412,6 +412,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
                 let left = self.expression_info(left_expression);
                 let right = self.expression_info(right_expression);
+                self.string_plus_int(e, operator, left, right);
                 // GNU: bcc refuses some operators of a hardbool operand.
                 info = match self.hardbool_operation(e, operator, left, right) {
                     | Some(refused) => refused,

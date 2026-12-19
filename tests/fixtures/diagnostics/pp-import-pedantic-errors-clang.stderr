@@ -1,0 +1,4 @@
+pp-import-pedantic-errors-clang.c:1:2: error: #import is a language extension [-Werror,-Wimport-preprocessor-directive-pedantic]
+    1 | #import "pp-import-once.h"
+      |  ^
+1 error generated.

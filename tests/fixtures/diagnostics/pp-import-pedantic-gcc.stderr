@@ -1,0 +1,12 @@
+pp-import-pedantic-gcc.c:2:2: warning: '#import' is a GNU extension [-Wpedantic]
+    2 | #import "pp-import-once.h"
+      |  ^~~~~~
+pp-import-pedantic-gcc.c:3:2: warning: '#import' is a GNU extension [-Wpedantic]
+    3 | #import "pp-import-once.h"
+      |  ^~~~~~
+pp-import-pedantic-gcc.c:5:2: warning: '#assert' is a GNU extension [-Wpedantic]
+    5 | #assert machine(x86)
+      |  ^~~~~~
+pp-import-pedantic-gcc.c:6:2: warning: '#unassert' is a GNU extension [-Wpedantic]
+    6 | #unassert machine
+      |  ^~~~~~~~

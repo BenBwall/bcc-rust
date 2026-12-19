@@ -1,0 +1,1 @@
+enum { ONCE_ENUMERATOR };

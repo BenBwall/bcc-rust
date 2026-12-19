@@ -1,0 +1,109 @@
+sema-prototypes-clang.c:3:6: warning: a function declaration without a prototype is deprecated in all versions of C [-Wstrict-prototypes]
+    3 | int a();
+      |      ^
+sema-prototypes-clang.c:5:6: warning: a function declaration without a prototype is deprecated in all versions of C [-Wstrict-prototypes]
+    5 | int c() { return 0; }
+      |      ^
+sema-prototypes-clang.c:5:5: warning: no previous prototype for function 'c' [-Wmissing-prototypes]
+    5 | int c() { return 0; }
+      |     ^
+sema-prototypes-clang.c:5:1: note: declare 'static' if the function is not intended to be used outside of this translation unit
+    5 | int c() { return 0; }
+      | ^~~
+sema-prototypes-clang.c:6:5: warning: no previous prototype for function 'd' [-Wmissing-prototypes]
+    6 | int d(x) int x; { return x; }
+      |     ^
+sema-prototypes-clang.c:6:1: note: declare 'static' if the function is not intended to be used outside of this translation unit
+    6 | int d(x) int x; { return x; }
+      | ^~~
+sema-prototypes-clang.c:6:5: warning: a function definition without a prototype is deprecated in all versions of C and is not supported in C23 [-Wdeprecated-non-prototype]
+    6 | int d(x) int x; { return x; }
+      |     ^
+sema-prototypes-clang.c:7:13: warning: a function declaration without a prototype is deprecated in all versions of C [-Wstrict-prototypes]
+    7 | static int e() { return 1; }
+      |             ^
+sema-prototypes-clang.c:8:10: warning: a function declaration without a prototype is deprecated in all versions of C [-Wstrict-prototypes]
+    8 | int (*fp)();
+      |          ^
+sema-prototypes-clang.c:9:16: warning: a function declaration without a prototype is deprecated in all versions of C [-Wstrict-prototypes]
+    9 | void g(int (*h)());
+      |                ^
+sema-prototypes-clang.c:11:9: warning: a function declaration without a prototype is deprecated in all versions of C [-Wstrict-prototypes]
+   11 | int main() { return a() + c(); }
+      |         ^
+sema-prototypes-clang.c:13:5: warning: no previous prototype for function 'j' [-Wmissing-prototypes]
+   13 | int j(void) { extern int k(void); return 0; }
+      |     ^
+sema-prototypes-clang.c:13:1: note: declare 'static' if the function is not intended to be used outside of this translation unit
+   13 | int j(void) { extern int k(void); return 0; }
+      | ^~~
+sema-prototypes-clang.c:14:5: warning: no previous prototype for function 'k' [-Wmissing-prototypes]
+   14 | int k(void) { return 0; }
+      |     ^
+sema-prototypes-clang.c:14:1: note: declare 'static' if the function is not intended to be used outside of this translation unit
+   14 | int k(void) { return 0; }
+      | ^~~
+sema-prototypes-clang.c:15:6: warning: a function declaration without a prototype is deprecated in all versions of C [-Wstrict-prototypes]
+   15 | int l();
+      |      ^
+sema-prototypes-clang.c:16:6: warning: a function declaration without a prototype is deprecated in all versions of C [-Wstrict-prototypes]
+   16 | int l() { return 0; }
+      |      ^
+sema-prototypes-clang.c:16:5: warning: no previous prototype for function 'l' [-Wmissing-prototypes]
+   16 | int l() { return 0; }
+      |     ^
+sema-prototypes-clang.c:15:5: note: this declaration is not a prototype; add 'void' to make it a prototype for a zero-parameter function
+   15 | int l();
+      |     ^
+sema-prototypes-clang.c:17:6: warning: a function declaration without a prototype is deprecated in all versions of C [-Wstrict-prototypes]
+   17 | int m();
+      |      ^
+sema-prototypes-clang.c:17:5: warning: a function declaration without a prototype is deprecated in all versions of C and is treated as a zero-parameter prototype in C23, conflicting with a subsequent definition [-Wdeprecated-non-prototype]
+   17 | int m();
+      |     ^
+sema-prototypes-clang.c:18:5: note: conflicting prototype is here
+   18 | int m(int y) { return y; }
+      |     ^
+sema-prototypes-clang.c:18:5: warning: no previous prototype for function 'm' [-Wmissing-prototypes]
+   18 | int m(int y) { return y; }
+      |     ^
+sema-prototypes-clang.c:17:5: note: this declaration is not a prototype; add parameter declarations to make it one
+   17 | int m();
+      |     ^
+sema-prototypes-clang.c:22:7: warning: unused variable 'unused' [-Wunused-variable]
+   22 |   int unused;
+      |       ^~~~~~
+sema-prototypes-clang.c:21:11: warning: unused parameter 'z' [-Wunused-parameter]
+   21 | int o(int z) {
+      |           ^
+sema-prototypes-clang.c:21:5: warning: no previous prototype for function 'o' [-Wmissing-prototypes]
+   21 | int o(int z) {
+      |     ^
+sema-prototypes-clang.c:21:1: note: declare 'static' if the function is not intended to be used outside of this translation unit
+   21 | int o(int z) {
+      | ^~~
+sema-prototypes-clang.c:23:12: warning: shift count >= width of type [-Wshift-count-overflow]
+   23 |   return 1 << 40;
+      |            ^  ~~
+sema-prototypes-clang.c:25:14: warning: a function declaration without a prototype is deprecated in all versions of C [-Wstrict-prototypes]
+   25 | typedef int T();
+      |              ^
+sema-prototypes-clang.c:27:25: warning: a function declaration without a prototype is deprecated in all versions of C [-Wstrict-prototypes]
+   27 | struct s { int (*member)(); };
+      |                         ^
+sema-prototypes-clang.c:28:37: warning: a function declaration without a prototype is deprecated in all versions of C [-Wstrict-prototypes]
+   28 | int cast(void *p) { return ((int (*)())p)(); }
+      |                                     ^
+sema-prototypes-clang.c:28:5: warning: no previous prototype for function 'cast' [-Wmissing-prototypes]
+   28 | int cast(void *p) { return ((int (*)())p)(); }
+      |     ^~~~
+sema-prototypes-clang.c:28:1: note: declare 'static' if the function is not intended to be used outside of this translation unit
+   28 | int cast(void *p) { return ((int (*)())p)(); }
+      | ^~~
+sema-prototypes-clang.c:29:13: warning: a function declaration without a prototype is deprecated in all versions of C [-Wstrict-prototypes]
+   29 | extern int z(), w(void);
+      |             ^
+sema-prototypes-clang.c:20:12: warning: unused function 'n' [-Wunused-function]
+   20 | static int n(void) { return 0; }
+      |            ^
+27 warnings generated.
