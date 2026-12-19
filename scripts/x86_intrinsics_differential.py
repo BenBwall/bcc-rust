@@ -724,6 +724,12 @@ def settle_with_clang(clang, cases, workdir, stem, runnable):
                 case.params[argument] = ["pointer" if type_.endswith("*") else "value", type_]
                 case.immediates.pop(argument, None)
                 changed = True
+            elif "invalid rounding argument" in message and case.immediates and \
+                    case.immediates[max(case.immediates)] != 8:
+                # Embedded rounding or SAE: round to nearest, exceptions
+                # suppressed, which every such operand takes; it is the last.
+                case.immediates[max(case.immediates)] = 8
+                changed = True
             elif argument is not None and "scale" in message:
                 case.immediates[argument] = 4
                 changed = True
