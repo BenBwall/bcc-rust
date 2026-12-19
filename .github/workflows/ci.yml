@@ -167,25 +167,27 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           llvm-key: ${{ needs.llvm.outputs.key }}
-      # Building and running the tests took about 32 minutes on 18 December
-      # 2026, and up to 40 on a slow runner. Some runs instead hung and lost
-      # the runner, which leaves no log. Under a deadline a hang ends the step
-      # with libtest's "has been running for over 60 seconds" lines, and the
-      # processes still alive at 55 minutes are listed. The deadline is about
-      # twice the usual time: at 40 minutes it ended healthy runs. `timeout`
+      # Building and running the tests took 32 to 41 minutes on 18 and 19
+      # December 2026, and 14 once the test profile was optimized and huge
+      # pages kept out of the tests (docs/research/test-suite-time-2026-12-19.md).
+      # Some runs instead hung and lost the runner, which leaves no log. Under
+      # a deadline a hang ends the step with libtest's "has been running for
+      # over 60 seconds" lines, and the processes still alive at 25 minutes
+      # are listed. The deadline is about twice the usual time. `timeout`
       # also runs the tests in a process group of their own.
       # Compiling the tests links several fat-LTO test binaries while rustc
       # still builds the library: at four jobs a measured run left 657 MB of
       # the runner's 16 GB (rustc 4.5 GB, three ld.lld links of 1.5-2.5 GB
       # each, the integration crate 1.6 GB), and one run was shut down in
-      # this phase. Two jobs keep the build within memory; the tests
-      # themselves still run on every core.
+      # this phase. That build had full debug information, which the test
+      # profile no longer asks for; two jobs still keep it within memory, and
+      # the tests themselves run on every core.
       - name: Run cargo test --all-targets --no-fail-fast
         env:
           CARGO_BUILD_JOBS: 2
         run: |
-          (sleep 3300 && echo "::group::Processes after 55 minutes" && ps -eo pid,ppid,rss,etime,stat,args --sort=-etime | tail -30 && echo "::endgroup::") &
-          timeout --signal=INT --kill-after=60 65m cargo test --all-targets --no-fail-fast
+          (sleep 1500 && echo "::group::Processes after 25 minutes" && ps -eo pid,ppid,rss,etime,stat,args --sort=-etime | tail -30 && echo "::endgroup::") &
+          timeout --signal=INT --kill-after=60 30m cargo test --all-targets --no-fail-fast
       # The site (web/) compiles every stage live in the browser except LLVM
       # IR, which it carries precomputed by the native compiler for each
       # lesson. Regenerate it with this commit's compiler and fail if it
