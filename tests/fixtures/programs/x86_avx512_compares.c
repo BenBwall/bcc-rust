@@ -11,15 +11,11 @@
 #include <string.h>
 #pragma STDC FENV_ACCESS ON
 
+/* An operand counted as it is evaluated (a function would pass the vector
+   in ZMM registers, which the native back end refuses). */
 static int calls;
-static __m512 counted(__m512 v) {
-  calls++;
-  return v;
-}
-static __m512i counted_i(__m512i v) {
-  calls++;
-  return v;
-}
+#define counted(v) (calls++, (v))
+#define counted_i(v) (calls++, (v))
 
 #define FLAG (fetestexcept(FE_INVALID) != 0)
 #define ROW(P)                                                                  \
@@ -59,6 +55,23 @@ int main(void) {
   ROW(8); ROW(9); ROW(10); ROW(11); ROW(12); ROW(13); ROW(14); ROW(15);
   ROW(16); ROW(17); ROW(18); ROW(19); ROW(20); ROW(21); ROW(22); ROW(23);
   ROW(24); ROW(25); ROW(26); ROW(27); ROW(28); ROW(29); ROW(30); ROW(31);
+  /* The predicates whose result is constant still compare: each raises
+     invalid for a signaling NaN, and the _OS and _US ones for a quiet one
+     too. */
+  __m512 s512 = _mm512_set1_ps(s);
+  __m128 s128 = _mm_set1_ps(s);
+#define CONSTANT(P)                                                             \
+  do {                                                                          \
+    volatile __mmask16 k;                                                       \
+    volatile int m;                                                             \
+    feclearexcept(FE_ALL_EXCEPT);                                               \
+    k = _mm512_cmp_ps_mask(s512, z512, P);                                      \
+    printf("snan %2d 512ps %04x %d", P, (unsigned)k, FLAG);                     \
+    feclearexcept(FE_ALL_EXCEPT);                                               \
+    m = _mm_movemask_ps(_mm_cmp_ps(s128, z128, P));                             \
+    printf("  128ps %x %d\n", (unsigned)m, FLAG);                               \
+  } while (0)
+  CONSTANT(11); CONSTANT(15); CONSTANT(27); CONSTANT(31);
   /* A signaling NaN in lane 1 only, which the mask leaves out. */
   __m512 one_nan = _mm512_mask_blend_ps(2, z512, _mm512_set1_ps(s));
   volatile __mmask16 selected = 1, r;

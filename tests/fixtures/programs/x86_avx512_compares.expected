@@ -30,6 +30,10 @@
 29 512ps 0000 0  512pd 00 0  256ps 00 0  128ps 0 0  vl256ps 00 0
 30 512ps 0000 0  512pd 00 0  256ps 00 0  128ps 0 0  vl256ps 00 0
 31 512ps ffff 1  512pd ff 1  256ps ff 1  128ps f 1  vl256ps ff 1
+snan 11 512ps 0000 1  128ps 0 1
+snan 15 512ps ffff 1  128ps f 1
+snan 27 512ps 0000 1  128ps 0 1
+snan 31 512ps ffff 1  128ps f 1
 masked 0001 0
 masked lt 0000 0
 once cmp ffff 2

@@ -148,10 +148,11 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
             },
             // CMPPS and kin: all ones in each lane where the comparison the
             // immediate's bits 0-3 select holds; bit 4 inverts whether it
-            // signals, raising invalid for a quiet NaN too, which
-            // `_CMP_FALSE_OS` and `_CMP_TRUE_US` do though their result is
-            // constant. The scalar forms compare lane 0 and keep the first
-            // operand's other lanes.
+            // signals, raising invalid for a quiet NaN too. `_CMP_FALSE_OQ`
+            // and `_CMP_TRUE_UQ` compare too, raising invalid for a
+            // signaling NaN, as `_OS` and `_US` do for any NaN, though their
+            // result is constant. The scalar forms compare lane 0 and keep the
+            // first operand's other lanes.
             // Intel SDM Vol. 2A, "CMPPS", Table 3-1 (Comparison Predicate
             // for CMPPD and CMPPS Instructions).
             | B::X86Cmpps
@@ -181,10 +182,11 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                     }
                     let (x, y) = (this.lane(a, ty, i), this.lane(b, ty, i));
                     let truth = match predicate {
+                        // The result is constant, but the comparison still
+                        // runs: invalid for a signaling NaN, and for a quiet
+                        // one where the predicate signals.
                         | 11 | 15 => {
-                            if !flags.is_empty() {
-                                let _ = this.float_compare(FloatCC::Uno, flags, x, y);
-                            }
+                            let _ = this.float_compare(FloatCC::Uno, flags, x, y);
                             this.iconst(Type::I1, i128::from(predicate == 15))
                         },
                         | _ => this.float_compare(compare_predicate(predicate), flags, x, y),
