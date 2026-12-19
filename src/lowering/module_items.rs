@@ -1421,7 +1421,8 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             )
     }
 
-    /// Refuses a direct call from `caller` to `callee`, whose convention is
+    /// Refuses a direct call from `from` (a function, or none for a file's
+    /// initializer) to `callee`, whose convention is
     /// `vectors`, that passes or returns a vector of 32 bytes (64 bytes)
     /// where only one of the two functions, or of `callee`'s `target_clones`
     /// versions, has AVX (AVX512F): LLVM gives the vector the registers each
@@ -1435,13 +1436,13 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
     /// (`clang/lib/CodeGen/Targets/X86.cpp`); System V AMD64 psABI §3.2.3.
     pub(super) fn check_call_features(
         &self,
-        caller: Option<usize>,
+        from: Option<usize>,
         callee: usize,
         arguments: impl Iterator<Item = TypeId>,
         result: TypeId,
         vectors: VectorAvx,
     ) -> Result<(), LoweringErrorKind> {
-        let (avx, avx512) = self.vector_features(caller);
+        let (avx, avx512) = self.vector_features(from);
         let clones = self
             .sema
             .entity_attributes(callee)

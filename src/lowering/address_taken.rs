@@ -186,10 +186,8 @@ pub(super) fn addressed_functions<'a>(
     };
     let mut entities = ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, arena);
     entities.extend(addressed.iter().map(|&binding| entity(binding).0));
-    for binding in 0..sema.bindings.len() {
-        if sema.bindings[binding].kind == BindingKind::Function
-            && entities.contains(&entity(binding).0)
-        {
+    for (binding, data) in sema.bindings.iter().enumerate() {
+        if data.kind == BindingKind::Function && entities.contains(&entity(binding).0) {
             _ = addressed.insert(binding);
         }
     }
