@@ -137,6 +137,9 @@ pub(super) struct PreprocessorState<'pp> {
     /// [`Context::file_identity`](crate::translation_phases::Context::file_identity).
     pub(super) once_set:            ArenaSet<'pp, (u64, u64)>,
     pub(super) macro_definitions:   ArenaMap<'pp, StringCacheId, MacroDefinition<'pp>>,
+    /// The names the intrinsic headers a lazy pass left out declare, once it
+    /// has left them out (`lazy_headers.rs`).
+    pub(super) lazy_watch:          Option<ArenaSet<'pp, &'static str>>,
     /// Implementation-defined pragma markers (C99 §6.10.6p1).
     pub(super) deprecated_macros:   ArenaMap<'pp, StringCacheId, MacroDeprecation<'pp>>,
     /// `#pragma push_macro` saves: each name with its definition then, or

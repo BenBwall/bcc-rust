@@ -1088,6 +1088,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
         };
         if ident_or_opening_paren.kind.is_identifier() {
             self.warn_deprecated_macro(ident_or_opening_paren);
+            self.note_lazy_name(ident_or_opening_paren.identifier_id(self.context));
             let is_defined = self
                 .state
                 .macro_definitions
@@ -1120,6 +1121,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
             PreprocessorErrorType::MissingClosingParenthesisInDefinedDirective,
         );
         self.warn_deprecated_macro(ident);
+        self.note_lazy_name(ident.identifier_id(self.context));
         let is_defined = self
             .state
             .macro_definitions

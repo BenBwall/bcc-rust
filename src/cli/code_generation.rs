@@ -108,12 +108,17 @@ pub(super) fn generate_code<'tu>(
     search: HeaderSearch<'_>,
     options: &CodeGeneration,
 ) -> Generated {
+    let unit = parse_translation_unit(context, source_filename, input_string, search);
+    // A lazy pass that met an AVX-512 name generates nothing; the unit is
+    // compiled again (`driver/job.rs`).
+    if context.restarts_for_lazy_headers() {
+        return Generated::status(0);
+    }
     if let Some(warning) = options.ignored_debug_info(context.configuration.target())
         && !context.configuration.suppress_warnings()
     {
         report_stderr(format_args!("{warning}"));
     }
-    let unit = parse_translation_unit(context, source_filename, input_string, search);
     let sema = analyze_translation_unit(context, &unit);
     #[cfg(feature = "memory-trace")]
     crate::util::trace::checkpoint("analyzed");

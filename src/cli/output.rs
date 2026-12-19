@@ -48,6 +48,11 @@ pub(super) fn print_parser_output<'tu>(
     output: &ParserOutput,
 ) -> usize {
     let unit = parse_translation_unit(context, source_filename, input_string, search);
+    // A lazy pass that met an AVX-512 name prints nothing; the unit is
+    // compiled again (`driver/job.rs`).
+    if context.restarts_for_lazy_headers() {
+        return 0;
+    }
     let semantic = (output.semantic_types || (!output.syntax_tree && !output.raw_syntax))
         .then(|| crate::pipeline::analyze_translation_unit(context, &unit));
     #[cfg(feature = "memory-trace")]
@@ -135,6 +140,9 @@ pub(super) fn print_preprocessor_output_in<'tu>(
         search,
         |preprocessor, context, _pp| preprocess_with_diagnostics(preprocessor, context),
     );
+    if context.restarts_for_lazy_headers() {
+        return 0;
+    }
     let mut items = items.into_iter();
     let (mut errors, mut warnings, mut promoted) = (0, 0, 0);
     // An error limit, or a fatal error, ends the diagnostics of every later

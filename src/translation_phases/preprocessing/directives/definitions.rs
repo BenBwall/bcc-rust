@@ -65,6 +65,7 @@ impl Expander<'_, '_, '_, '_> {
             self.skip_until_newline();
             return;
         };
+        self.note_lazy_name(name.identifier_id(self.context));
         let old_definition = self
             .state
             .macro_definitions
@@ -379,6 +380,7 @@ impl Expander<'_, '_, '_, '_> {
             return;
         };
         let name_id = name.identifier_id(self.context);
+        self.note_lazy_name(name_id);
         _ = self.state.deprecated_macros.remove(&name_id);
         if matches!(
             self.state.macro_definitions.get(&name_id),

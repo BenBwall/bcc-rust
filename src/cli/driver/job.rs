@@ -38,7 +38,10 @@ use super::{
 use crate::{
     headers::HeaderSearch,
     pipeline::TextOptions,
-    translation_phases::Context,
+    translation_phases::{
+        Context,
+        preprocessing::IntrinsicHeaders,
+    },
     util::bump::{
         ArenaString,
         ArenaVec,
@@ -134,12 +137,84 @@ pub(super) fn compile(
     if args.driver.verbose {
         dependencies::print_search(&search);
     }
-    let mut context = Context::with_configuration(&tu, args.configuration());
+    let unit = Unit {
+        source,
+        source_filename,
+        raw_source_bytes,
+    };
+    // A first pass leaves the AVX-512 headers out, and stops if the unit
+    // names what they declare; the unit is then compiled again with them, in
+    // a context of its own (`preprocessing/lazy_headers.rs`). Preprocessed
+    // input includes nothing.
+    let headers = if matches!(source, Source::Preprocessed(_)) {
+        IntrinsicHeaders::Eager
+    } else {
+        IntrinsicHeaders::Lazy
+    };
+    if let Some(generated) = translate(
+        args,
+        &tu,
+        &unit,
+        input_string,
+        search,
+        job,
+        dependencies,
+        headers,
+    )? {
+        return Ok(generated);
+    }
+    let again = Bump::new();
+    let input_string = again.alloc_str(input_string);
+    let generated = translate(
+        args,
+        &again,
+        &unit,
+        input_string,
+        search,
+        job,
+        dependencies,
+        IntrinsicHeaders::Eager,
+    )?;
+    Ok(generated.expect("an eager pass is not restarted"))
+}
+
+/// What [`translate`] reads its translation unit from.
+struct Unit<'a> {
+    source:           Source<'a>,
+    source_filename:  &'a Path,
+    raw_source_bytes: bool,
+}
+
+/// Translates `input_string`, read from `unit`, for `job` in a context of
+/// `tu` with the intrinsic headers `headers` gives, and writes the make
+/// rules `dependencies` asks for. `None` when a lazy pass met an AVX-512
+/// name and stopped, having written nothing.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "One translation's inputs, which each pass shares."
+)]
+fn translate<'tu>(
+    args: &Cli,
+    tu: &'tu Bump,
+    unit: &Unit<'_>,
+    input_string: &'tu str,
+    search: HeaderSearch<'_>,
+    job: Job<'_>,
+    dependencies: Option<&DependencyRequest>,
+    headers: IntrinsicHeaders,
+) -> Result<Option<Generated>, MainError> {
+    let Unit {
+        source,
+        source_filename,
+        raw_source_bytes,
+    } = *unit;
+    let mut context = Context::with_configuration(tu, args.configuration());
+    context.intrinsic_headers = headers;
     context.raw_source_bytes = raw_source_bytes;
-    context.library_builtins = args.library_builtins(&tu);
+    context.library_builtins = args.library_builtins(tu);
     context.code_assumptions = args.code_assumptions();
     if args.driver.header_tree || args.driver.show_includes {
-        context.include_entries = Some(ArenaVec::new_in(&tu));
+        context.include_entries = Some(ArenaVec::new_in(tu));
     }
     context.missing_headers_generated =
         args.driver.generated_dependencies && matches!(job, Job::Scan);
@@ -161,6 +236,9 @@ pub(super) fn compile(
         search,
         job,
     )?;
+    if context.restarts_for_lazy_headers() {
+        return Ok(None);
+    }
     if let Some(dependencies) = dependencies {
         let stdin = matches!(source, Source::File(path) | Source::Preprocessed(path) if path == Path::new("-"));
         dependencies::write(&context, args, dependencies, stdin)?;
@@ -171,7 +249,7 @@ pub(super) fn compile(
     if args.driver.show_includes {
         dependencies::show_includes(&context);
     }
-    Ok(generated)
+    Ok(Some(generated))
 }
 
 /// Runs `job` on the translation unit read from `source_filename`.

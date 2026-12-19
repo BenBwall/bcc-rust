@@ -106,6 +106,11 @@ pub(super) fn print_preprocessed<'tu>(
             (writer, macros)
         },
     );
+    // A lazy pass that met an AVX-512 name writes nothing; the unit is
+    // preprocessed again (`driver/job.rs`).
+    if context.restarts_for_lazy_headers() {
+        return Ok(false);
+    }
     let reporter_arena = Bump::new();
     let mut reporter = DiagnosticReporter::new(
         &reporter_arena,

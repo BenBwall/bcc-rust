@@ -166,6 +166,11 @@ impl<'tu, 'x> Expander<'_, 'tu, '_, 'x> {
         {
             self.skip_and_expand_until_newline();
         }
+        if let Some((index, _)) = header_source_index
+            && self.leaves_out_lazy_header(self.context.get_source_file(index))
+        {
+            return;
+        }
         if self.recording_includes() {
             self.record_included(
                 directive.source_vectors,
