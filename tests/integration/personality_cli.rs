@@ -14469,7 +14469,13 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
         // under `-Werror=unknown-warning-option` and leaves out for Clang.
         let clang = directory.bcc(
             "--clang-mode",
-            &["-c", "-o", "b.o", "-fno-tree-loop-distribute-patterns", "b.c"],
+            &[
+                "-c",
+                "-o",
+                "b.o",
+                "-fno-tree-loop-distribute-patterns",
+                "b.c",
+            ],
         );
         assert_eq!(clang.status.code(), Some(1));
         assert_eq!(
@@ -18408,5 +18414,57 @@ warn.c:34: warning: cast between pointer and integer of different size
         succeeds(&directory.bcc("--msvc-mode", &["/nologo", "/std:c11", "/Zs", "suffixes.c"]));
         let gcc = directory.bcc("--gcc-mode", &["-fsyntax-only", "suffixes.c"]);
         assert!(!gcc.status.success());
+    }
+    /// `-emit-llvm` is refused by name and writes nothing, under both
+    /// personalities: it used to be read as `-e mit-llvm`, an entry point
+    /// for a link that then wrote a native object as `m.bc`, or an
+    /// executable that starts at address 0.
+    #[test]
+    fn emit_llvm_is_refused_by_name() {
+        let directory = Directory::new();
+        directory.write("m.c", "int main(void) { return 0; }\n");
+        for mode in ["--clang-mode", "--gcc-mode"] {
+            for args in [
+                &["-emit-llvm", "-c", "m.c", "-o", "m.bc"][..],
+                &["-S", "-emit-llvm", "m.c", "-o", "m.bc"],
+                &["-emit-llvm", "m.c", "-o", "m.bc"],
+            ] {
+                let mut command = vec!["--target=x86_64-unknown-linux-gnu"];
+                command.extend_from_slice(args);
+                let output = directory.bcc(mode, &command);
+                assert!(!output.status.success(), "{mode} {args:?}");
+                assert!(
+                    stderr(&output).contains("'-emit-llvm' is not supported"),
+                    "{mode} {args:?}: {}",
+                    stderr(&output)
+                );
+                assert!(!directory.path("m.bc").exists(), "{mode} {args:?}");
+            }
+        }
+    }
+    /// An output that names a directory is refused with the system's error,
+    /// by both back ends, and the directory stays; the native back end's
+    /// assembler used to replace an empty one with the object.
+    #[test]
+    fn outputs_never_replace_a_directory() {
+        let directory = Directory::new();
+        directory.write("m.c", "int f(void) { return 1; }\n");
+        for backend in [&[][..], &["-Xbcc", "--backend=native"][..]] {
+            for stage in ["-c", "-S"] {
+                std::fs::create_dir(directory.path("out")).unwrap();
+                let mut command = vec!["--target=x86_64-unknown-linux-gnu", stage, "m.c"];
+                command.extend_from_slice(backend);
+                command.extend_from_slice(&["-o", "out"]);
+                let output = directory.bcc("--clang-mode", &command);
+                assert!(!output.status.success(), "{backend:?} {stage}");
+                assert!(
+                    stderr(&output).contains("`out`"),
+                    "{backend:?} {stage}: {}",
+                    stderr(&output)
+                );
+                assert!(directory.path("out").is_dir(), "{backend:?} {stage}");
+                std::fs::remove_dir(directory.path("out")).unwrap();
+            }
+        }
     }
 }

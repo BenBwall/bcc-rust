@@ -533,6 +533,32 @@ mod tests {
         );
         assert_eq!(gcc.status.code(), Some(0), "{}", stderr(&gcc));
         assert!(!stderr(&gcc).contains("warning:"), "{}", stderr(&gcc));
+        // GCC links what the last of `-shared`, `-pie` and `-no-pie` asks
+        // for, silently (GCC 13's `-v` link lines).
+        for (args, kept, dropped) in [
+            (["-shared", "-pie"], "-pie", "-shared"),
+            (["-shared", "-no-pie"], "-no-pie", "-shared"),
+            (["-pie", "-shared"], "-shared", "-pie"),
+            (["-no-pie", "-shared"], "-shared", "-no-pie"),
+        ] {
+            let mut command = vec!["--target=x86_64-unknown-linux-gnu", "-###"];
+            command.extend_from_slice(&args);
+            command.extend_from_slice(&["p.c", "-o", "p"]);
+            let gcc = directory.bcc("--gcc-mode", &command);
+            assert_eq!(gcc.status.code(), Some(0), "{args:?}: {}", stderr(&gcc));
+            let text = stderr(&gcc);
+            assert!(!text.contains("warning:"), "{args:?}: {text}");
+            let line = text
+                .lines()
+                .find(|line| line.contains("--compiler-identity=gcc"))
+                .unwrap_or_else(|| panic!("{args:?}: {text}"));
+            let words: Vec<&str> = line
+                .split_whitespace()
+                .map(|word| word.trim_matches('"'))
+                .collect();
+            assert!(words.contains(&kept), "{args:?}: {line}");
+            assert!(!words.contains(&dropped), "{args:?}: {line}");
+        }
     }
 
     /// Autoconf's `AC_CHECK_HEADERS([cet.h])` (libsodium) finds the header

@@ -1185,6 +1185,15 @@ impl State<'_> {
         if text == "-W" {
             return self.argument(OsStr::new("-Wextra"), rest);
         }
+        // Clang's LLVM IR and bitcode output, which the personalities do not
+        // write; refused by name, never read as `-e mit-llvm`.
+        if text == "-emit-llvm" {
+            self.unsupported(
+                text,
+                "bcc's driver personalities do not write LLVM IR or bitcode",
+            );
+            return None;
+        }
         let clang = self.compiler == Compiler::Clang;
         // Both compilers take `--print-` for `-print-`.
         let queried = text
@@ -1313,6 +1322,21 @@ impl State<'_> {
     /// bcc's options and the inputs `inputs` takes, in order, without the
     /// link options when the command line does not link.
     fn arguments(&self, inputs: Inputs, links: bool) -> Vec<OsString> {
+        // GCC's link makes what the last of `-shared`, `-pie` and `-no-pie`
+        // asks for (`gcc -shared -pie` a position-independent executable,
+        // `gcc -pie -shared` a shared library); whether `-shared` is last.
+        let shared_last = (self.compiler == Compiler::Gcc)
+            .then(|| {
+                self.out
+                    .iter()
+                    .rev()
+                    .find_map(|argument| match argument.to_str() {
+                        | Some("-shared") => Some(true),
+                        | Some("-pie" | "-no-pie") => Some(false),
+                        | _ => None,
+                    })
+            })
+            .flatten();
         self.out
             .iter()
             .enumerate()
@@ -1324,7 +1348,13 @@ impl State<'_> {
                     // Clang's link may leave `-pie` and `-no-pie` unused.
                     | None => {
                         let pie = matches!(argument.to_str(), Some("-pie" | "-no-pie"));
-                        (links || !(pie || *argument == "-shared")) && !(pie && self.pie_unused)
+                        let shared = *argument == "-shared";
+                        let overridden = match shared_last {
+                            | Some(true) => pie,
+                            | Some(false) => shared,
+                            | None => false,
+                        };
+                        (links || !(pie || shared)) && !(pie && self.pie_unused) && !overridden
                     },
                 }
             })
