@@ -45,6 +45,7 @@ import platform
 import re
 import signal
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -81,6 +82,9 @@ NATIVE = re.compile(r"not yet supported by the native back end: (.*?)(?: \(in @.
 TRAP = re.compile(r"the interpreter stopped the program: (.*)")
 WASM_UNSUPPORTED = re.compile(r"the WebAssembly back end does not support (.*?)(?: \(in function .*\))?$", re.M)
 WASM_TRAP = re.compile(r"^trap: (.*)$", re.M)
+# scripts/wasm/run.mjs could not compile or instantiate the module: the
+# compiler wrote an invalid one, never the program's failure.
+WASM_LOAD = re.compile(r"^(?:cannot instantiate|invalid module): (.*)$", re.M)
 PANIC = re.compile(r"panicked at|stack overflow|fatal runtime error")
 DG_OPTIONS = re.compile(r"\{\s*dg-(options|additional-options)\s+")
 STANDARDS = set("c89 c90 iso9899:1990 iso9899:199409 c99 c9x iso9899:1999 "
@@ -362,6 +366,8 @@ def main():
         if unknown:
             parser.error(f"unknown arms {unknown}; known: {list(known_arms())}")
         select_arms(args.arms.split(","))
+    if complaint := missing_runtime():
+        parser.error(complaint)
     if args.jobs < 1 or args.timeout <= 0 or (args.limit is not None and args.limit < 1):
         parser.error("jobs, timeout and limit must be positive")
     if args.memory_limit_mb < 0:
@@ -471,6 +477,14 @@ def program_command(arm, program):
     return [str(program)]
 
 
+def missing_runtime():
+    """The complaint when a selected WebAssembly arm cannot run its modules
+    (no `node` on PATH), checked before the survey starts; else None."""
+    if WASM_ARMS.keys() & ARMS.keys() and shutil.which("node") is None:
+        return "the WebAssembly arms run modules under Node, and `node` is not on PATH"
+    return None
+
+
 def program_memory_limit(arm, memory_limit_mb):
     """No address-space cap for Node, whose WebAssembly memories reserve far
     more address space than they commit."""
@@ -488,7 +502,10 @@ def classify(result, phase):
     if result["timeout"]:
         status = "timeout"
     elif phase == "execute":
-        if result["exit"] != 0:
+        if match := WASM_LOAD.search(stderr):
+            status = "compiler-crash"
+            detail = f"the module does not load: {match[1]}"
+        elif result["exit"] != 0:
             status = "wrong-result"
             if match := WASM_TRAP.search(stderr):
                 trap_kind = detail = match[1]

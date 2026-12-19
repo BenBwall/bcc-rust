@@ -277,7 +277,8 @@ def expected_failure(run):
 
     A program that ended with a non-zero status or a signal (a wrong result
     otherwise) passes, and one that exited with 0 fails. A compiler failure,
-    an interpreter trap and a timeout keep their class: they are not the
+    a module the WebAssembly engine cannot load (a compiler crash), an
+    interpreter trap and a timeout keep their class: they are not the
     failure the test asks for.
     """
     if run["status"] == "wrong-result":
@@ -344,6 +345,8 @@ def main():
         if unknown:
             parser.error(f"unknown arms {unknown}; known: {list(torture.known_arms())}")
         torture.select_arms(args.arms.split(","))
+    if complaint := torture.missing_runtime():
+        parser.error(complaint)
     if args.target_selectors and torture.WASM_ARMS.keys() & torture.ARMS.keys():
         parser.error("--target-selectors decides selectors for x86-64 Linux LP64, not for the WebAssembly arms")
     if args.jobs < 1 or args.timeout <= 0 or (args.limit is not None and args.limit < 1):

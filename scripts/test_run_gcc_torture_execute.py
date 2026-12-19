@@ -406,6 +406,8 @@ class ExecuteClassifierTests(unittest.TestCase):
         run = classify(result("trap: memory access out of bounds\n", 132), "execute")
         self.assertEqual((run["status"], run["trap_kind"]), ("wrong-result", "memory access out of bounds"))
         self.assertIsNone(classify(result("", 134), "execute")["trap_kind"])
+        for stderr in ("cannot instantiate: Compiling function #7 failed\n", "invalid module: bad\n"):
+            self.assertEqual(classify(result(stderr, 1), "execute")["status"], "compiler-crash")
 
     def test_webassembly_arms_compile_for_wasi_and_run_under_node_uncapped(self):
         import run_gcc_torture_execute as survey
