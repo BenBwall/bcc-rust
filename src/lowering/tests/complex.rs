@@ -524,3 +524,36 @@ fn complex_products_and_quotients_run_in_a_constant_mode() {
     // Outside a constant mode's scope the call is a plain one.
     assert_eq!(text.matches("set_rounding").count(), 2, "{text}");
 }
+
+/// An address computed from an opaque `char *` holds no alignment of its
+/// own: a structure pointer converted from it (libuv's `container_of`,
+/// `(T *)((char *)q - offsetof(T, m))`) promises the structure's, so an
+/// atomic member is exchanged by one instruction, as Clang does, rather
+/// than through libatomic's generic routine, which the link then lacks.
+/// Arithmetic on known storage keeps what the storage guarantees.
+/// C99: §6.3.2.3 paragraph 7, pp. 47-48; PDF pp. 59-60.
+#[test]
+fn pointers_converted_from_opaque_arithmetic_promise_their_type() {
+    let text = functions(&lowered(
+        "struct q { struct q *next; }; struct h { int fd; struct q queue; int pending; };\nint \
+         f(struct q *q) { struct h *h = (struct h *)((char *)q - __builtin_offsetof(struct h, \
+         queue)); return __c11_atomic_exchange((_Atomic int *)&h->pending, 0, 5); }\nint g(char \
+         *c) { return *(int *)(c + 4); }\nint k(void) { char b[16]; b[0] = 0; return *(int *)(b + \
+         1); }",
+    ));
+    let function = |name: &str| {
+        text.split("\n\n")
+            .find(|section| section.contains(&format!("@{name}(")))
+            .unwrap_or_else(|| panic!("no {name}: {text}"))
+    };
+    assert!(
+        function("f").contains("atomic.i32 exchange seq_cst relaxed align 8"),
+        "{text}"
+    );
+    assert!(!text.contains("exchange_bytes"), "{text}");
+    assert!(function("g").contains("align 4"), "{text}");
+    assert!(
+        function("k").contains("load.i32") && function("k").contains("align 1"),
+        "{text}"
+    );
+}

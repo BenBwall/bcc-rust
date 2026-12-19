@@ -466,4 +466,191 @@ mod tests {
         assert_eq!(cl.status.code(), Some(0), "{}", stderr(&cl));
         assert!(directory.0.join("src.obj").exists());
     }
+
+    /// libtool's `_LT_COMPILER_OPTION` check of the static flag links with
+    /// the project's `LDFLAGS` and `-static` and takes any warning for a
+    /// failure: libsodium's `LDFLAGS` hold `-pie`, which Clang's link reads
+    /// neither beside `-static` nor beside `-shared` or `-r`
+    /// (`argument unused during compilation: '-pie'`), so Clang answers
+    /// "no" (`lt_cv_prog_compiler_static_works`). The Clang identity warns
+    /// the same, in order, links what Clang links, and no longer refuses
+    /// `-shared -pie`; GCC's identity is unchanged. `-###` runs no link.
+    #[test]
+    fn clang_reads_no_pie_option_beside_static_shared_or_r() {
+        let directory = Directory::new();
+        directory.write("p.c", "int main(void) { return 0; }\n");
+        let unused = |option: &str| {
+            format!(
+                "clang: warning: argument unused during compilation: '{option}' \
+                 [-Wunused-command-line-argument]"
+            )
+        };
+        for (args, warned) in [
+            (&["-static", "-pie"][..], &["-pie"][..]),
+            (&["-pie", "-static"], &["-pie"]),
+            (&["-shared", "-pie"], &["-pie"]),
+            (&["-shared", "-no-pie"], &["-no-pie"]),
+            (&["-r", "-pie"], &["-pie"]),
+            (&["-pie", "-no-pie", "-static"], &["-pie", "-no-pie"]),
+            (&["-pie"], &[]),
+        ] {
+            let mut command = vec!["--target=x86_64-unknown-linux-gnu", "-###"];
+            command.extend_from_slice(args);
+            command.extend_from_slice(&["p.c", "-o", "p"]);
+            let output = directory.bcc("--clang-mode", &command);
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{args:?}: {}",
+                stderr(&output)
+            );
+            let text = stderr(&output);
+            let warnings: Vec<&str> = text
+                .lines()
+                .filter(|line| line.contains("warning:"))
+                .collect();
+            let expected: Vec<String> = warned.iter().map(|option| unused(option)).collect();
+            assert_eq!(warnings, expected, "{args:?}");
+            // The command bcc runs keeps `-pie` only where Clang's link
+            // reads it.
+            let keeps_pie = text.lines().any(|line| {
+                line.contains("\"--compiler-identity=clang\"")
+                    && line.split_whitespace().any(|word| word == "\"-pie\"")
+            });
+            assert_eq!(keeps_pie, warned.is_empty(), "{args:?}: {text}");
+        }
+        let gcc = directory.bcc(
+            "--gcc-mode",
+            &[
+                "--target=x86_64-unknown-linux-gnu",
+                "-###",
+                "-static",
+                "-pie",
+                "p.c",
+                "-o",
+                "p",
+            ],
+        );
+        assert_eq!(gcc.status.code(), Some(0), "{}", stderr(&gcc));
+        assert!(!stderr(&gcc).contains("warning:"), "{}", stderr(&gcc));
+        // GCC links what the last of `-shared`, `-pie` and `-no-pie` asks
+        // for, silently (GCC 13's `-v` link lines).
+        for (args, kept, dropped) in [
+            (["-shared", "-pie"], "-pie", "-shared"),
+            (["-shared", "-no-pie"], "-no-pie", "-shared"),
+            (["-pie", "-shared"], "-shared", "-pie"),
+            (["-no-pie", "-shared"], "-shared", "-no-pie"),
+        ] {
+            let mut command = vec!["--target=x86_64-unknown-linux-gnu", "-###"];
+            command.extend_from_slice(&args);
+            command.extend_from_slice(&["p.c", "-o", "p"]);
+            let gcc = directory.bcc("--gcc-mode", &command);
+            assert_eq!(gcc.status.code(), Some(0), "{args:?}: {}", stderr(&gcc));
+            let text = stderr(&gcc);
+            assert!(!text.contains("warning:"), "{args:?}: {text}");
+            let line = text
+                .lines()
+                .find(|line| line.contains("--compiler-identity=gcc"))
+                .unwrap_or_else(|| panic!("{args:?}: {text}"));
+            let words: Vec<&str> = line
+                .split_whitespace()
+                .map(|word| word.trim_matches('"'))
+                .collect();
+            assert!(words.contains(&kept), "{args:?}: {line}");
+            assert!(!words.contains(&dropped), "{args:?}: {line}");
+        }
+    }
+
+    /// Autoconf's `AC_CHECK_HEADERS([cet.h])` (libsodium) finds the header
+    /// GCC and Clang ship for Control-flow Enforcement in assembly sources;
+    /// it declares nothing in C. MSVC and TCC 0.9.27 ship none.
+    #[test]
+    fn autoconf_finds_cet_h_where_the_compiler_ships_it() {
+        let directory = Directory::new();
+        directory.write(
+            "conftest.c",
+            "#include <cet.h>\nint main(void) { return 0; }\n",
+        );
+        for (mode, target, found) in [
+            ("--gcc-mode", "x86_64-unknown-linux-gnu", true),
+            ("--clang-mode", "x86_64-unknown-linux-gnu", true),
+            ("", "x86_64-unknown-linux-gnu", true),
+            ("--compiler-identity=msvc", "x86_64-pc-windows-msvc", false),
+            ("--compiler-identity=tcc", "x86_64-unknown-linux-gnu", false),
+        ] {
+            let target = format!("--target={target}");
+            let output = directory.bcc(
+                mode,
+                &[&target, "-nostdlibinc", "-fsyntax-only", "conftest.c"],
+            );
+            assert_eq!(
+                output.status.success(),
+                found,
+                "{mode}: {}",
+                stderr(&output)
+            );
+        }
+    }
+    /// musl's configure checks each linker option by linking a shared
+    /// library to `/dev/null` (`tryldflag`: `$CC -nostdlib -shared OPTION
+    /// -o /dev/null conftest.c`); a temporary object beside `/dev/null`
+    /// cannot be created, so every check failed and musl's `libc.so` lost
+    /// `--gc-sections`, `--no-undefined` and `-lgcc`. Every back end and
+    /// personality links there, and the device is left as it was.
+    #[test]
+    fn links_to_dev_null_as_configure_scripts_do() {
+        if !LINKS {
+            return;
+        }
+        let directory = Directory::new();
+        directory.write("conftest.c", "typedef int x;\n");
+        directory.write("main.c", "int main(void) { return 0; }\n");
+        for mode in ["--clang-mode", "--gcc-mode", ""] {
+            for backend in [&[][..], &["-Xbcc", "--backend=native"][..]] {
+                let mut args: Vec<&str> = backend.to_vec();
+                if mode.is_empty() {
+                    args = backend
+                        .iter()
+                        .copied()
+                        .filter(|word| *word != "-Xbcc")
+                        .collect();
+                }
+                let mut shared = args.clone();
+                shared.extend_from_slice(&[
+                    "-nostdlib",
+                    "-shared",
+                    "-Wl,--gc-sections",
+                    "-o",
+                    "/dev/null",
+                    "conftest.c",
+                ]);
+                let output = directory.bcc(mode, &shared);
+                assert_eq!(
+                    output.status.code(),
+                    Some(0),
+                    "{mode} {backend:?}: {}",
+                    stderr(&output)
+                );
+                let mut program = args.clone();
+                program.extend_from_slice(&["-o", "/dev/null", "main.c"]);
+                let output = directory.bcc(mode, &program);
+                assert_eq!(
+                    output.status.code(),
+                    Some(0),
+                    "{mode} {backend:?}: {}",
+                    stderr(&output)
+                );
+            }
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::FileTypeExt as _;
+            assert!(
+                std::fs::metadata("/dev/null")
+                    .unwrap()
+                    .file_type()
+                    .is_char_device()
+            );
+        }
+    }
 }
