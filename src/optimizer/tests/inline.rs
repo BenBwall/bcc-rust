@@ -789,3 +789,54 @@ block0(v0: i32):
     let (output, report) = optimize_text(&never, &only(&[Pass::Inline]));
     assert_eq!(report.stats(Pass::Inline).changes, 0, "{output}");
 }
+
+/// A callee that makes a `musttail` call stays a call at a `musttail` call
+/// site: its copy's `musttail` call would be an ordinary one, so a chain of
+/// tail calls through it would grow by a frame a step. At an ordinary call
+/// site, and for a callee without one, the call is expanded as before.
+#[test]
+fn musttail_callees_stay_calls_at_musttail_call_sites() {
+    let text = "\
+function @next(i32) -> i32 external
+
+function @even(i32) -> i32 internal {
+block0(v0: i32):
+    v1 = musttail call @next(v0)
+    return v1
+}
+
+function @leaf(i32) -> i32 internal {
+block0(v0: i32):
+    v1 = iadd.i32 v0, v0
+    return v1
+}
+
+function @odd(i32) -> i32 external {
+block0(v0: i32):
+    v1 = musttail call @even(v0)
+    return v1
+}
+
+function @tail_leaf(i32) -> i32 external {
+block0(v0: i32):
+    v1 = musttail call @leaf(v0)
+    return v1
+}
+
+function @plain(i32) -> i32 external {
+block0(v0: i32):
+    v1 = call @even(v0)
+    return v1
+}
+";
+    let (printed, report) = optimize_text(text, &only(&[Pass::Inline]));
+    let function = |name: &str| {
+        let start = printed.find(&format!("function @{name}(")).unwrap();
+        let end = printed[start..].find("\n}\n").unwrap();
+        printed[start..start + end].to_owned()
+    };
+    assert!(function("odd").contains("musttail call @even"), "{printed}");
+    assert!(!function("tail_leaf").contains("call @leaf"), "{printed}");
+    assert!(!function("plain").contains("call @even"), "{printed}");
+    assert_eq!(report.stats(Pass::Inline).changes, 2);
+}
