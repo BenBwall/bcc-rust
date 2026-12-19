@@ -1556,6 +1556,8 @@ enum LanguageFlag {
     MsvcFeature(MsvcFeature, bool),
     /// `-fhosted` (true) or `-ffreestanding` (false).
     Hosted(bool),
+    /// `-undef`: no macro but the standard `__STDC` ones is predefined.
+    Undefine,
     /// `-fgnu89-inline` or `-fno-gnu89-inline`.
     Gnu89Inline(bool),
     /// `-fno-inline` (true) or `-finline` (false).
@@ -1760,6 +1762,7 @@ impl LanguageFlag {
                     DiagnosticGroup::ImplicitFunctionDeclaration,
                     WarningOption::Error(true),
                 )),
+            | "-undef" => return Some(Self::Undefine),
             | "-fhosted" => return Some(Self::Hosted(true)),
             | "-ffreestanding" => return Some(Self::Hosted(false)),
             | "-fgnu89-inline" => return Some(Self::Gnu89Inline(true)),
@@ -2137,6 +2140,7 @@ impl LanguageFlag {
             | Self::MsvcFeature(feature, enabled) =>
                 configuration.with_msvc_feature(feature, enabled),
             | Self::Hosted(hosted) => configuration.with_hosted(hosted),
+            | Self::Undefine => configuration.with_standard_macros_only(),
             | Self::Gnu89Inline(enabled) => configuration.with_gnu89_inline(enabled),
             | Self::NoInline(enabled) => configuration.with_no_inline(enabled),
             | Self::StrictFlexArrays(level) => configuration.with_strict_flex_arrays(level),

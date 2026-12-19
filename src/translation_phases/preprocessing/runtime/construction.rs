@@ -128,13 +128,16 @@ impl<'tu, 'pp> Preprocessor<'tu, 'pp> {
             | CompilerIdentity::Gcc => target.gcc_predefined_macros(gnu),
             | _ => None,
         };
-        let definitions = language_features::with_identity_macros(
+        let mut definitions = language_features::with_identity_macros(
             context.tu_arena(),
             table.unwrap_or_else(|| target.predefined_macros(context.tu_arena(), gnu)),
             context.configuration,
         );
         let builtin_index =
             context.add_synthetic_source_file(Path::new("<built-in>/predefined.h"), definitions);
+        if context.configuration.standard_macros_only() {
+            definitions = language_features::standard_macros(context.tu_arena(), definitions);
+        }
         let tokenizer = lexed_files.open(context, builtin_index, definitions);
         file_frames.push(FileFrame {
             conditional_base:           0,

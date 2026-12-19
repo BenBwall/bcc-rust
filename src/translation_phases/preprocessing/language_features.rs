@@ -1139,6 +1139,24 @@ pub(super) const LANGUAGE_BUILTINS: &[(&str, Feature)] = &[
     ("__STDC_EMBED_EMPTY__", Feature::Embed),
 ];
 
+/// The definitions among `definitions` that `-undef` keeps: those of the
+/// standard macros, whose names begin `__STDC` (`__STDC__`,
+/// `__STDC_VERSION__`, `__STDC_HOSTED__` and the conditional feature
+/// macros). GCC and Clang predefine nothing else under it (measured with
+/// GCC 13 and Clang 23: `-undef -dM -E`).
+///
+/// C99 §6.10.8 "Predefined macro names", paragraphs 1-2, pp. 160-161; PDF
+/// pp. 172-173.
+pub(super) fn standard_macros<'a>(arena: &'a Bump, definitions: &str) -> &'a str {
+    let mut out = ArenaString::new_in(arena);
+    for line in definitions.split_inclusive('\n') {
+        if line.starts_with("#define __STDC") {
+            out.push_str(line);
+        }
+    }
+    out.into_str()
+}
+
 /// Appends the compiler-identity macros to the target's predefined
 /// `definitions`, as source read before user input. Following Clang, every
 /// language mode claims GCC 4.2.1 with its inline-semantics macro, and

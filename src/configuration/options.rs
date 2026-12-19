@@ -333,6 +333,15 @@ impl CompilerConfiguration {
         self
     }
 
+    /// GCC's and Clang's `-undef`: no target, compiler or extension macro
+    /// is predefined, only the standard ones whose names begin `__STDC`
+    /// (C99 6.10.8). GCC manual, "Preprocessor Options"; Clang's
+    /// `InitPreprocessor.cpp` defines only those without `UsePredefines`.
+    pub(crate) const fn with_standard_macros_only(mut self) -> Self {
+        self.standard_macros_only = true;
+        self
+    }
+
     /// Overrides the dialect default, like GCC's `-f[no-]gnu89-inline`.
     /// GNU extension: <https://gcc.gnu.org/onlinedocs/gcc/Inline.html>.
     pub(crate) const fn with_gnu89_inline(mut self, enabled: bool) -> Self {
@@ -1458,6 +1467,12 @@ impl CompilerConfiguration {
         self.hosted
     }
 
+    /// Whether `-undef` leaves only the standard `__STDC` macros
+    /// predefined ([`Self::with_standard_macros_only`]).
+    pub(crate) const fn standard_macros_only(self) -> bool {
+        self.standard_macros_only
+    }
+
     pub(crate) const fn new(standard: CStandard, extension_policy: ExtensionPolicy) -> Self {
         Self {
             target: crate::target::Target::LinuxGnu,
@@ -1498,6 +1513,7 @@ impl CompilerConfiguration {
             source_date_epoch: None,
             literal_one_date_macros: false,
             hosted: true,
+            standard_macros_only: false,
             optimization: (false, false),
             no_inline: false,
             strict_flex_arrays: 0,
