@@ -112,7 +112,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     // Clang's `-Wargument-outside-range` is an error by
                     // default, which `-w` silences; a scale outside its
                     // set stays an error.
-                    if let Some(value) = value.and_then(|value| i32::try_from(value).ok())
+                    if let Some(value) = value.and_then(|value| i64::try_from(value).ok())
                         && mask == 0
                         && identity.rules() == RuleSet::Clang
                     {
@@ -124,15 +124,99 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         );
                         continue;
                     }
-                    self.error(
-                        super::registry::diagnostic(rule.diagnostic),
-                        arg.source_vectors,
-                        None,
-                        None,
-                    );
+                    // Clang's words for a gather's scale.
+                    let kind = if mask == SCALES && identity.rules() == RuleSet::Clang {
+                        SemanticErrorKind::ScaleImmediate
+                    } else {
+                        super::registry::diagnostic(rule.diagnostic)
+                    };
+                    self.error(kind, arg.source_vectors, None, None);
                 }
             }
         }
+    }
+
+    /// `__bcc_builtin_ia32_immediate(value, clang, gcc)`, which bcc's
+    /// AVX-512 headers call in an unevaluated `sizeof` for an intrinsic's
+    /// immediate: `value` checked by the rule of the compiler the identity
+    /// follows, as its builtin checks the immediate the intrinsic passes on.
+    /// `clang` is 0 for no check, `n` for `[0, 2^n - 1]` (5 for `[0, 31]`),
+    /// `10 + n` for that range of an `unsigned` parameter, and 100 for a
+    /// scale; `gcc` is 0, 1000 for a scale, or `100 * position + 10 *
+    /// named + n`: `[0, 2^n - 1]`, whose message names a `named`-bit
+    /// immediate in the last (`position` 0) or next to last argument.
+    /// The codes come from probing Clang 23 and GCC 14 (`gcc -O0`, the
+    /// macro forms) on each intrinsic (`scripts/generate_avx512_headers.py`).
+    /// GNU extension: GCC manual, "x86 Built-in Functions"; Clang extension:
+    /// Clang Language Extensions, "Builtin Functions".
+    pub(in crate::translation_phases::semantic_analysis) fn x86_immediate_rules(
+        &mut self,
+        e: &'tu Expression<'tu>,
+        args: &[&'tu Expression<'tu>],
+    ) -> ExpressionInfo<'tu> {
+        let result = Self::expression_result(e, self.types.scalar(Scalar::Int));
+        let &[value, clang, gcc] = args else {
+            return result;
+        };
+        let code = |this: &Self, arg: &'tu Expression<'tu>| {
+            let info = this.expression_info(arg);
+            info.integer
+                .filter(|_| info.ice)
+                .and_then(|v| this.wide.convert(v, 32, true).to_i128())
+        };
+        let (Some(clang), Some(gcc)) = (code(self, clang), code(self, gcc)) else {
+            return result;
+        };
+        let info = self.expression_info(value);
+        if self.types.unanalyzed(info.ty) {
+            return result;
+        }
+        let constant = |this: &Self, signed: bool| {
+            info.integer
+                .filter(|_| info.ice)
+                .and_then(|v| this.wide.convert(v, 32, signed).to_i128())
+        };
+        let scale = |v: i128| matches!(v, 1 | 2 | 4 | 8);
+        let kind = if self.context.configuration.compiler_identity() == CompilerIdentity::Gcc {
+            let Some(v) = constant(self, true) else {
+                return result;
+            };
+            match gcc {
+                | 0 => None,
+                | 1000 => (!scale(v)).then_some(SemanticErrorKind::GccImmediate(
+                    "the last argument must be scale 1, 2, 4, 8",
+                )),
+                | rule => {
+                    let bits = rule % 10;
+                    (!(0..1 << bits).contains(&v)).then(|| {
+                        SemanticErrorKind::GccImmediate(gcc_immediate_words(
+                            rule / 100,
+                            rule / 10 % 10,
+                        ))
+                    })
+                },
+            }
+        } else {
+            let Some(v) = constant(self, clang <= 10) else {
+                return result;
+            };
+            match clang {
+                | 0 => None,
+                | 100 => (!scale(v)).then_some(SemanticErrorKind::ScaleImmediate),
+                | rule => {
+                    let high = (1 << (rule % 10)) - 1;
+                    (!(0..=high).contains(&v)).then(|| SemanticErrorKind::ImmediateOutOfRange {
+                        value: i64::try_from(v).unwrap_or(i64::MAX),
+                        low:   0,
+                        high:  i32::try_from(high).unwrap_or(i32::MAX),
+                    })
+                },
+            }
+        };
+        if let Some(kind) = kind {
+            self.error(kind, value.source_vectors, None, None);
+        }
+        result
     }
 
     /// The `int` GCC's parameter receives from the floating constant
@@ -271,6 +355,23 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             )
     }
 }
+
+/// GCC's words for an immediate outside `n` bits: in the last argument
+/// (`position` 0) or the next to last, naming a `bits`-bit immediate.
+const fn gcc_immediate_words(position: i128, bits: i128) -> &'static str {
+    match (position, bits) {
+        | (0, 1) => "the last argument must be a 1-bit immediate",
+        | (0, 2) => "the last argument must be a 2-bit immediate",
+        | (0, 3) => "the last argument must be a 3-bit immediate",
+        | (0, 4) => "the last argument must be a 4-bit immediate",
+        | (0, 5) => "the last argument must be a 5-bit immediate",
+        | (1, _) => "the next to last argument must be an 8-bit immediate",
+        | _ => "the last argument must be an 8-bit immediate",
+    }
+}
+
+/// The scales a gather or scatter takes, as an immediate's bit mask.
+const SCALES: u16 = 1 << 1 | 1 << 2 | 1 << 4 | 1 << 8;
 
 /// The `int` GCC's parameter receives from the floating constant `value`
 /// where an x86 builtin wants an immediate, which Clang refuses: truncated

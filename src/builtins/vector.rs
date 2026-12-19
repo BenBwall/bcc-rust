@@ -78,6 +78,23 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
         },
         ..overload(Id::ElementwiseFma, "__bcc_builtin_elementwise_fma", O::Fma)
     },
+    // The check of an AVX-512 intrinsic's immediate that bcc's headers make
+    // in an unevaluated `sizeof`, by the rules Clang's and GCC's builtins
+    // apply to it (`semantic_analysis/builtins/x86_builtins.rs`).
+    BuiltinDescriptor {
+        availability: Availability {
+            feature:    None,
+            naming:     NamingPolicy::Internal,
+            clang_only: false,
+        },
+        ..descriptor(
+            Id::X86Immediate,
+            "__bcc_builtin_ia32_immediate",
+            SyntaxForm::OrdinaryCall,
+            TypeRule::X86ImmediateRules,
+            (3, 3),
+        )
+    },
     overload(
         Id::ElementwiseAddSat,
         "__builtin_elementwise_add_sat",

@@ -1252,10 +1252,14 @@ pub(crate) enum SemanticErrorKind {
     /// builtin's immediate constant outside its range.
     /// Clang extension: Clang Language Extensions, "Builtin Functions".
     ImmediateOutOfRange {
-        value: i32,
+        value: i64,
         low:   i32,
         high:  i32,
     },
+    /// Clang's words for a gather's or scatter's scale outside 1, 2, 4
+    /// and 8.
+    /// Clang extension: Clang Language Extensions, "Builtin Functions".
+    ScaleImmediate,
     /// GCC's words for an x86 builtin's immediate outside the limits GCC
     /// checks when it expands the call (`builtins/x86_gcc_immediates.rs`).
     /// GNU extension: GCC manual, "x86 Built-in Functions".
@@ -1545,6 +1549,7 @@ impl SemanticErrorKind {
             | Self::InvalidImmediate => "expected an integer constant expression in range",
             | Self::ImmediateOutOfRange { .. } => "outside the builtin's valid range",
             | Self::GccImmediate(_) => "outside the immediate's valid range",
+            | Self::ScaleImmediate => "not a gather or scatter scale",
             | Self::InvalidAsm(fault) => fault.label(),
             | Self::InvalidInference(fault) => fault.label(),
             | Self::InvalidConstexpr(fault) => fault.label(),
@@ -2593,6 +2598,10 @@ impl SemanticErrorKind {
                 message,
                 "GCC x86 built-in functions: the immediate operand must lie in the limits GCC \
                  checks when it expands the call",
+            ),
+            | Self::ScaleImmediate => (
+                "scale argument must be 1, 2, 4, or 8",
+                "Clang x86 intrinsics: a gather's or scatter's scale is 1, 2, 4 or 8",
             ),
             | Self::InvalidImmediate => (
                 "invalid intrinsic immediate operand",
