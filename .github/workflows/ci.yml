@@ -195,10 +195,12 @@ jobs:
       # IR, which it carries precomputed by the native compiler for each
       # lesson. Regenerate it with this commit's compiler and fail if it
       # differs, so a compiler change cannot leave the site's LLVM IR stale.
+      # The test profile's compiler is the one the tests built: the dev
+      # profile would build the same compiler again, about four minutes.
       - name: Check the site's precomputed LLVM IR
         if: ${{ !cancelled() }}
         run: |
-          cargo build --bin bcc-rust
+          cargo build --profile test --bin bcc-rust
           host=$(rustc -vV | sed -n 's/^host: //p')
           BCC="target/$host/debug/bcc-rust" sh web/pipeline/generate.sh --check
 
