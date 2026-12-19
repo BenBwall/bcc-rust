@@ -1140,11 +1140,243 @@ def vaes():
                  "    __r[2 * __i] = __x[0];\n    __r[2 * __i + 1] = __x[1];\n  }\n" + ret(f"({t})__r"))
 
 
+def masked_macros(h, target, name, lane, params, out=None):
+    """The mask and maskz forms of the macro intrinsic `name(params)`: its
+    result selected lane by lane, else the passthrough `W` or zero."""
+    t = out or vtype(lane, 512)
+    sel = f"__bcc_sel_{mask_lane(lane)}512"
+    args = ", ".join(f"({p})" for p in params)
+    base = name[len("_mm512_"):]
+    macro(h, f"_mm512_mask_{base}", ["W", "U"] + params,
+          f"({t}){sel}((U), (__m512i){name}({args}), (__m512i)(W))")
+    macro(h, f"_mm512_maskz_{base}", ["U"] + params,
+          f"({t}){sel}((U), (__m512i){name}({args}), (__m512i){{0}})")
+
+
+def avx512f_more():
+    """AVX512F's masked lane movement, broadcasts, gathers and scatters,
+    expansion and compression, saturating narrowing, and the masked scalar
+    operations."""
+    h, T = F, "avx512f"
+    for name, lane, params in (("_mm512_shuffle_epi32", "d", ["A", "I"]),
+                               ("_mm512_permutex_epi64", "q", ["X", "C"]),
+                               ("_mm512_permutex_pd", "pd", ["X", "C"]),
+                               ("_mm512_shuffle_i32x4", "d", ["A", "B", "I"]),
+                               ("_mm512_shuffle_i64x2", "q", ["A", "B", "I"]),
+                               ("_mm512_shuffle_f32x4", "ps", ["A", "B", "I"]),
+                               ("_mm512_shuffle_f64x2", "pd", ["A", "B", "I"]),
+                               ("_mm512_alignr_epi32", "d", ["A", "B", "I"]),
+                               ("_mm512_alignr_epi64", "q", ["A", "B", "I"])):
+        masked_macros(h, T, name, lane, params)
+    # VPBROADCASTD/Q, VBROADCASTSS/SD and the 128- and 256-bit broadcasts.
+    for name, lane, src, count in (("broadcastd_epi32", "d", "__m128i", 1), ("broadcastq_epi64", "q", "__m128i", 1),
+                                   ("broadcastss_ps", "ps", "__m128", 1), ("broadcastsd_pd", "pd", "__m128d", 1),
+                                   ("broadcast_i32x4", "d", "__m128i", 4), ("broadcast_i64x4", "q", "__m256i", 4),
+                                   ("broadcast_f32x4", "ps", "__m128", 4), ("broadcast_f64x4", "pd", "__m256d", 4)):
+        v = vec(lane, 512)
+        sv = vec(lane, 128 if src in ("__m128i", "__m128", "__m128d") else 256)
+        idx = ", ".join(str(i % count) for i in range(lanes(lane, 512)))
+        exprfn(h, T, 512, f"_mm512_{name}", lane, [(src, "__A")], [],
+               f"__builtin_shufflevector(({sv})__A, ({sv})__A, {idx})")
+    # The two-source permutes' masked forms: `mask` keeps A, `mask2` the
+    # index operand.
+    for kind, lane in (("epi32", "d"), ("epi64", "q"), ("ps", "ps"), ("pd", "pd")):
+        t = vtype(lane, 512)
+        sel = f"__bcc_sel_{mask_lane(lane)}512"
+        m = mtype(lanes(lane, 512))
+        call = f"_mm512_permutex2var_{kind}(__A, __I, __B)"
+        func(h, T, 512, t, f"_mm512_mask_permutex2var_{kind}", [(t, "__A"), (m, "__U"), ("__m512i", "__I"), (t, "__B")],
+             ret(f"({t}){sel}(__U, (__m512i){call}, (__m512i)__A)"))
+        func(h, T, 512, t, f"_mm512_mask2_permutex2var_{kind}", [(t, "__A"), ("__m512i", "__I"), (m, "__U"), (t, "__B")],
+             ret(f"({t}){sel}(__U, (__m512i){call}, (__m512i)__I)"))
+        func(h, T, 512, t, f"_mm512_maskz_permutex2var_{kind}", [(m, "__U"), (t, "__A"), ("__m512i", "__I"), (t, "__B")],
+             ret(f"({t}){sel}(__U, (__m512i){call}, (__m512i){{0}})"))
+    # VMOVSHDUP, VMOVSLDUP, VMOVDDUP.
+    for name, lane, idx in (("movehdup_ps", "ps", [i | 1 for i in range(16)]),
+                            ("moveldup_ps", "ps", [i & ~1 for i in range(16)]),
+                            ("movedup_pd", "pd", [i & ~1 for i in range(8)])):
+        v = vec(lane, 512)
+        exprfn(h, T, 512, f"_mm512_{name}", lane, [(vtype(lane, 512), "__A")], [],
+               f"__builtin_shufflevector(({v})__A, ({v})__A, {', '.join(map(str, idx))})")
+    # VPERMILPS and VPERMILPD, by an immediate or a vector, within each
+    # 128-bit lane.
+    v = "__v16sf"
+    idx = ", ".join(f"((C) >> {2 * (i % 4)} & 3) + {4 * (i // 4)}" for i in range(16))
+    macro(h, "_mm512_permute_ps", ["X", "C"], f"(__m512)__bcc_avx512f_ps(__builtin_shufflevector(({v})(X), ({v})(X), {idx}))")
+    masked_macros(h, T, "_mm512_permute_ps", "ps", ["X", "C"])
+    v = "__v8df"
+    idx = ", ".join(f"((C) >> {i} & 1) + {2 * (i // 2)}" for i in range(8))
+    macro(h, "_mm512_permute_pd", ["X", "C"], f"(__m512d)__bcc_avx512f_pd(__builtin_shufflevector(({v})(X), ({v})(X), {idx}))")
+    masked_macros(h, T, "_mm512_permute_pd", "pd", ["X", "C"])
+    lanefn(h, T, 512, "_mm512_permutevar_ps", "ps", [("__m512", "__A"), ("__m512i", "__C")],
+           ["__v16sf a = (__v16sf)__A", "__v16su c = (__v16su)__C"], "a[(__i & ~3) + (c[__i] & 3)]")
+    lanefn(h, T, 512, "_mm512_permutevar_pd", "pd", [("__m512d", "__A"), ("__m512i", "__C")],
+           ["__v8df a = (__v8df)__A", "__v8du c = (__v8du)__C"], "a[(__i & ~1) + (c[__i] >> 1 & 1)]")
+    gathers(h, T)
+    expand_compress(h, T)
+    narrowing(h, T)
+    masked_scalars(h, T)
+
+
+def gathers(h, T):
+    """VPGATHERDD and its kin, and VPSCATTERDD and its: each lane's element
+    at the base plus its index times the scale (1, 2, 4 or 8), read or
+    written only where the mask selects it, the scatters from the lowest
+    lane up, so the highest of lanes with one address writes last."""
+    for index_lane, data_lane, name_kind in (("d", "d", "i32{}_epi32"), ("q", "q", "i64{}_epi64"),
+                                             ("d", "q", "i32{}_epi64"), ("q", "d", "i64{}_epi32"),
+                                             ("d", "ps", "i32{}_ps"), ("q", "pd", "i64{}_pd"),
+                                             ("d", "pd", "i32{}_pd"), ("q", "ps", "i64{}_ps")):
+        n = min(lanes(index_lane, 512), lanes(data_lane, 512))
+        ibits = n * 8 * LANE[index_lane][1]
+        dbits = n * 8 * LANE[data_lane][1]
+        it = itype(ibits)
+        dt = vtype(data_lane, dbits)
+        iv = vec(index_lane, ibits)
+        dv = vec(data_lane, dbits)
+        el = f"__bcc_{mask_lane(data_lane) if data_lane in ('d', 'q') else data_lane}_u"
+        m = mtype(n)
+        gname = name_kind.format("gather")
+        sname = name_kind.format("scatter")
+        gfn = f"__bcc_{gname}"
+        func(h, T, 512, dt, gfn, [(dt, "__W"), (m, "__U"), (it, "__I"), ("void const *", "__P"), ("int", "__S")],
+             f"  {iv} i = ({iv})__I;\n  {dv} __r = ({dv})__W;\n"
+             + loop(n, f"if (__U >> __i & 1)\n      __r[__i] = *(const {el} *)((const char *)__P + (long long)i[__i] * __S);")
+             + "\n" + ret(f"({dt})__r"))
+        macro(h, f"_mm512_{gname}", ["I", "P", "S"], f"({dt}){gfn}(({dt}){{0}}, ({m})~0, ({it})(I), (P), {IMM}(S))")
+        macro(h, f"_mm512_mask_{gname}", ["W", "U", "I", "P", "S"], f"({dt}){gfn}(({dt})(W), (U), ({it})(I), (P), {IMM}(S))")
+        sfn = f"__bcc_{sname}"
+        func(h, T, 512, "void", sfn, [("void *", "__P"), (m, "__U"), (it, "__I"), (dt, "__A"), ("int", "__S")],
+             f"  {iv} i = ({iv})__I;\n  {dv} a = ({dv})__A;\n"
+             + loop(n, f"if (__U >> __i & 1)\n      *({el} *)((char *)__P + (long long)i[__i] * __S) = a[__i];"))
+        macro(h, f"_mm512_{sname}", ["P", "I", "A", "S"], f"{sfn}((P), ({m})~0, ({it})(I), ({dt})(A), {IMM}(S))")
+        macro(h, f"_mm512_mask_{sname}", ["P", "U", "I", "A", "S"], f"{sfn}((P), (U), ({it})(I), ({dt})(A), {IMM}(S))")
+    # The forms that take the low half of a 512-bit index vector.
+    for kind, data in (("epi64", "__m512i"), ("pd", "__m512d")):
+        macro(h, f"_mm512_i32logather_{kind}", ["I", "P", "S"], f"_mm512_i32gather_{kind}(_mm512_castsi512_si256(I), (P), (S))")
+        macro(h, f"_mm512_mask_i32logather_{kind}", ["W", "U", "I", "P", "S"],
+              f"_mm512_mask_i32gather_{kind}((W), (U), _mm512_castsi512_si256(I), (P), (S))")
+        macro(h, f"_mm512_i32loscatter_{kind}", ["P", "I", "A", "S"], f"_mm512_i32scatter_{kind}((P), _mm512_castsi512_si256(I), (A), (S))")
+        macro(h, f"_mm512_mask_i32loscatter_{kind}", ["P", "U", "I", "A", "S"],
+              f"_mm512_mask_i32scatter_{kind}((P), (U), _mm512_castsi512_si256(I), (A), (S))")
+
+
+def expand_compress(h, T):
+    """VPEXPANDD and VPCOMPRESSD and their kin: the selected lanes taken from
+    or packed into consecutive elements, of a register or of memory, which
+    is touched only for those elements."""
+    for kind, lane in (("epi32", "d"), ("epi64", "q"), ("ps", "ps"), ("pd", "pd")):
+        t = vtype(lane, 512)
+        v = vec(lane, 512)
+        n = lanes(lane, 512)
+        m = mtype(n)
+        el = f"__bcc_{mask_lane(lane) if lane in ('d', 'q') else lane}_u"
+        for zero in (False, True):
+            first = [(m, "__U")] if zero else [(t, "__W"), (m, "__U")]
+            init = f"({v}){{0}}" if zero else f"({v})__W"
+            prefix_ = "maskz" if zero else "mask"
+            func(h, T, 512, t, f"_mm512_{prefix_}_compress_{kind}", first + [(t, "__A")],
+                 f"  {v} a = ({v})__A, __r = {init};\n  int __k = 0;\n"
+                 + loop(n, "if (__U >> __i & 1)\n      __r[__k++] = a[__i];") + "\n" + ret(f"({t})__r"))
+            func(h, T, 512, t, f"_mm512_{prefix_}_expand_{kind}", first + [(t, "__A")],
+                 f"  {v} a = ({v})__A, __r = {init};\n  int __k = 0;\n"
+                 + loop(n, "if (__U >> __i & 1)\n      __r[__i] = a[__k++];") + "\n" + ret(f"({t})__r"))
+            func(h, T, 512, t, f"_mm512_{prefix_}_expandloadu_{kind}", first + [("void const *", "__P")],
+                 f"  {v} __r = {init};\n  const {el} *__p = (const {el} *)__P;\n"
+                 + loop(n, "if (__U >> __i & 1)\n      __r[__i] = *__p++;") + "\n" + ret(f"({t})__r"))
+        func(h, T, 512, "void", f"_mm512_mask_compressstoreu_{kind}", [("void *", "__P"), (m, "__U"), (t, "__A")],
+             f"  {v} a = ({v})__A;\n  {el} *__p = ({el} *)__P;\n"
+             + loop(n, "if (__U >> __i & 1)\n      *__p++ = a[__i];"))
+
+
+def narrowing(h, T):
+    """VPMOVDB and its kin: each lane narrowed by truncation, signed
+    saturation (`s`) or unsigned saturation (`us`), into the result's low
+    lanes, the rest zero; masked into a register or stored, only the
+    selected elements, to memory."""
+    for src, dst in (("epi32", "epi8"), ("epi32", "epi16"), ("epi64", "epi8"), ("epi64", "epi16"), ("epi64", "epi32")):
+        sl = {"epi32": "d", "epi64": "q"}[src]
+        dl = {"epi8": "b", "epi16": "w", "epi32": "d"}[dst]
+        n = lanes(sl, 512)
+        out_bits = max(n * 8 * LANE[dl][1], 128)
+        ot = itype(out_bits)
+        ov = vec(UNSIGNED[dl], out_bits)
+        dbits = 8 * LANE[dl][1]
+        smax, smin, umax = (1 << (dbits - 1)) - 1, -(1 << (dbits - 1)), (1 << dbits) - 1
+        el = f"__bcc_{dl}_u"
+        m = mtype(n)
+        for sat, view, expr in (("", UNSIGNED[sl], "a[__i]"),
+                                ("s", sl, f"a[__i] > {smax} ? {smax} : a[__i] < {smin} ? {smin} : a[__i]"),
+                                ("us", UNSIGNED[sl], f"a[__i] > {umax}u ? {umax}u : a[__i]")):
+            name = f"cvt{sat}{src}_{dst}"
+            v = vec(view, 512)
+            fn = f"_mm512_{name}"
+            body = (f"  {v} a = ({v})__A;\n  {ov} __r = ({ov}){{0}};\n"
+                    + loop(n, f"__r[__i] = {expr};") + "\n" + ret(f"({ot})__r"))
+            if sat:
+                func(h, T, 512, ot, fn, [("__m512i", "__A")], body)
+            else:
+                fn = f"__bcc_cvt{src}_{dst}_512"
+                func(h, T, 512, ot, fn, [("__m512i", "__A")], body)
+            # The lanes past the narrowed ones stay zero, masked or not.
+            func(h, T, 512, ot, f"_mm512_mask_{name}", [(ot, "__W"), (m, "__U"), ("__m512i", "__A")],
+                 f"  {ov} __r = ({ov}){fn}(__A), w = ({ov})__W;\n"
+                 + loop(n, "if (!(__U >> __i & 1))\n      __r[__i] = w[__i];") + "\n" + ret(f"({ot})__r"))
+            func(h, T, 512, ot, f"_mm512_maskz_{name}", [(m, "__U"), ("__m512i", "__A")],
+                 f"  {ov} __r = ({ov}){fn}(__A);\n"
+                 + loop(n, "if (!(__U >> __i & 1))\n      __r[__i] = 0;") + "\n" + ret(f"({ot})__r"))
+            func(h, T, 512, "void", f"_mm512_mask_cvt{sat}{src}_storeu_{dst}", [("void *", "__P"), (m, "__U"), ("__m512i", "__A")],
+                 f"  {ov} r = ({ov}){fn}(__A);\n  {el} *__p = ({el} *)__P;\n"
+                 + loop(n, "if (__U >> __i & 1)\n      __p[__i] = r[__i];"))
+
+
+def masked_scalars(h, T):
+    """The masked scalar operations (VADDSS and its kin with an opmask): the
+    low lane computed or taken from the passthrough, the others from A."""
+    for lane, el, t, v in (("ss", "float", "__m128", "__v4sf"), ("sd", "double", "__m128d", "__v2df")):
+        n = 4 if lane == "ss" else 2
+        zeros = ", ".join(["0"] * (n - 1))
+        ops = (("add", "a[0] + b[0]"), ("sub", "a[0] - b[0]"), ("mul", "a[0] * b[0]"), ("div", "a[0] / b[0]"),
+               ("min", "a[0] < b[0] ? a[0] : b[0]"), ("max", "a[0] > b[0] ? a[0] : b[0]"),
+               ("sqrt", f"__builtin_elementwise_sqrt(({v}){{b[0], {zeros}}})[0]"))
+        for op, expr in ops:
+            for zero in (False, True):
+                first = [("__mmask8", "__U")] if zero else [(t, "__W"), ("__mmask8", "__U")]
+                keep = "0" if zero else "((" + v + ")__W)[0]"
+                func(h, T, 128, t, f"_mm_{'maskz' if zero else 'mask'}_{op}_{lane}", first + [(t, "__A"), (t, "__B")],
+                     f"  {v} a = ({v})__A, b = ({v})__B;\n"
+                     f"  a[0] = __U & 1 ? {expr} : {keep};\n" + ret(f"({t})a"))
+        for zero in (False, True):
+            first = [("__mmask8", "__U")] if zero else [(t, "__W"), ("__mmask8", "__U")]
+            keep = "0" if zero else "((" + v + ")__W)[0]"
+            func(h, T, 128, t, f"_mm_{'maskz' if zero else 'mask'}_move_{lane}", first + [(t, "__A"), (t, "__B")],
+                 f"  {v} a = ({v})__A, b = ({v})__B;\n  a[0] = __U & 1 ? b[0] : {keep};\n" + ret(f"({t})a"))
+            func(h, T, 128, t, f"_mm_{'maskz' if zero else 'mask'}_load_{lane}", first + [(f"const {el} *", "__P")],
+                 f"  {v} __r = ({v}){{0}};\n  __r[0] = __U & 1 ? *__P : {keep};\n" + ret(f"({t})__r"))
+        func(h, T, 128, "void", f"_mm_mask_store_{lane}", [(f"{el} *", "__P"), ("__mmask8", "__U"), (t, "__A")],
+             f"  if (__U & 1)\n    *__P = (({v})__A)[0];")
+        # The scalar FMAs: `mask` keeps W (the first operand), `mask3` the
+        # third, `maskz` zero.
+        for op, a_neg, c_neg in (("fmadd", "", ""), ("fmsub", "", "-"), ("fnmadd", "-", ""), ("fnmsub", "-", "-")):
+            fma = lambda x, y, z: f"__bcc_builtin_elementwise_fma(({v}){{{a_neg}{x}, {zeros}}}, ({v}){{{y}, {zeros}}}, ({v}){{{c_neg}{z}, {zeros}}})[0]"
+            func(h, T, 128, t, f"_mm_mask_{op}_{lane}", [(t, "__W"), ("__mmask8", "__U"), (t, "__A"), (t, "__B")],
+                 f"  {v} w = ({v})__W, a = ({v})__A, b = ({v})__B;\n"
+                 f"  w[0] = __U & 1 ? {fma('w[0]', 'a[0]', 'b[0]')} : w[0];\n" + ret(f"({t})w"))
+            func(h, T, 128, t, f"_mm_mask3_{op}_{lane}", [(t, "__W"), (t, "__X"), (t, "__Y"), ("__mmask8", "__U")],
+                 f"  {v} w = ({v})__W, x = ({v})__X, y = ({v})__Y;\n"
+                 f"  y[0] = __U & 1 ? {fma('w[0]', 'x[0]', 'y[0]')} : y[0];\n" + ret(f"({t})y"))
+            func(h, T, 128, t, f"_mm_maskz_{op}_{lane}", [("__mmask8", "__U"), (t, "__A"), (t, "__B"), (t, "__C")],
+                 f"  {v} a = ({v})__A, b = ({v})__B, c = ({v})__C;\n"
+                 f"  a[0] = __U & 1 ? {fma('a[0]', 'b[0]', 'c[0]')} : 0;\n" + ret(f"({t})a"))
+
+
+
 def generate():
     common()
     selects()
     gates()
     avx512f()
+    avx512f_more()
     avx512bw()
     avx512vl()
     avx512vnni()
