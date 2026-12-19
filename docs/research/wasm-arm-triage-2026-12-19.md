@@ -146,8 +146,10 @@ assembly now run and fail as they do on the x86 arms (the object-size
 tests) or as Clang's wasm32 code does. Of the tests Clang passes, 13 still
 fail: the 16-byte atomics (2), `-fstack-protector*` (3),
 `-fnon-call-exceptions` (1), `builtins-8.c` (`pow`), `sibcall-7.c`,
-`<sys/types.h>` (1), `torture/pr100053.c` (`setjmp`, which Clang's
-optimizer deletes before it would refuse it), `pr107385.c` (`asm goto` with
+`<sys/types.h>` (1), `torture/pr100053.c` (it calls a function it
+defines with `returns_twice`, which bcc refuses as it refuses `setjmp`, and
+Clang compiles as an ordinary call, since nothing in it returns twice),
+`pr107385.c` (`asm goto` with
 outputs, whose label stubs make the template non-empty), `pr91734.c`
 (`optimize ("Ofast")`, refused), and `c11-complex-1.c`: a static
 `_Complex long double` initialized by a binary128 complex division, which
@@ -240,27 +242,38 @@ direction), so it has no WebAssembly arm.
    template runs nothing: a tied output takes its input's value, an untied
    register output reads as zero, as a WebAssembly local nothing wrote
    does. A template with instructions (bcc assembles no WebAssembly text)
-   and an operand constrained to an x86 register (Clang rejects those
-   constraints there) stay refused by name. 71 torture and 70 `gcc.dg`
-   tests.
+   stays refused by name; a constraint letter of x86's (`a`, `q`, `I`) and
+   a clobber naming a register (`eax`) are errors of semantic analysis on
+   WebAssembly, whose constraints are Clang's generic ones and whose
+   clobbers are only `memory` and `cc`, as Clang reports them. 71 torture
+   and 70 `gcc.dg` tests.
 2. **Calls of another type** (`codegen/adapted_calls.rs`). A call through
    a declaration without a prototype, or through a converted pointer to a
    known function, is lowered as `call_indirect` of `func_addr`, which
    traps on the signature. LLVM's `WebAssemblyFixFunctionBitcasts` calls
-   such a function through a wrapper; bcc now does what the wrapper does:
-   extra arguments are dropped, missing ones and a missing result are
-   zero, a same-width bit cast converts, and any other difference traps.
-   `20051012-1.c`, `920501-1.c`, `921202-1.c`, `921208-2.c`.
+   such a function through a wrapper; bcc now does what the wrapper does
+   (see "Call adapter" below). The same path keeps a call valid when the
+   linker resolves it to another unit's definition of another type, which
+   made the module invalid before (fix 3). `20051012-1.c`, `920501-1.c`,
+   `921202-1.c`, `921208-2.c`.
 3. **Program definitions replace the runtime's** (`link.rs`). wasm-ld loads
    no archive member for a symbol an object defines; bcc reported
    `duplicate symbol`. `20090711-1.c` (`div`), `strlenopt-46.c`,
-   `torture/pr59330.c`.
+   `torture/pr59330.c`. A replacement of another WebAssembly type is
+   reported as wasm-ld reports it ("warning: function signature mismatch:
+   malloc"), and the calls of the other type trap through the adapter. The
+   bundled library is compiled with `CompilerConfiguration::with_interposable_library`,
+   under which the optimizer expands no call to one of its external
+   functions, so its own calls reach a replacement as wasi-libc's, whose
+   functions are archive members of their own, do (`strdup` calls the
+   program's `strlen`).
 4. **`__restrict` in the bundled headers**. `restrict` is an identifier
    before C99, so `<stdio.h>` failed under `-std=gnu89`.
 5. **`setjmp` refused by name**. The bundled `<setjmp.h>` is an error
    without `__wasm_exception_handling__`, as wasi-libc's is, and a program
    that declares `setjmp` itself is refused for the construct instead of
-   for an undefined symbol.
+   for an undefined symbol, on `wasm32-unknown-unknown` too, also when only
+   its address is taken (the bare target imported it before).
 6. **`size_t` of a dynamic object size** (`optimizer/object_size.rs`). The
    object-size pass declared `strlen` with an `i64` result on every target;
    on wasm32 the module was invalid. Found by the fixture comparison; no
@@ -269,12 +282,66 @@ direction), so it has no WebAssembly arm.
    "Deadlines".
 8. **`<fenv.h>` and `posix_memalign`**, as wasi-libc (musl) has them: 10
    `gcc.dg` tests Clang passes.
-9. **`-mtail-call`**; see the feature table.
+9. **`-mtail-call`**; see the feature table. A `musttail` call whose
+   `i128` or `f128` result goes through memory passes on the address the
+   caller's own caller gave, as Clang does. A structure passed by address
+   stays refused by ABI lowering ("the target passes an argument as the
+   address of a copy in the caller's frame"): Clang forwards the caller's
+   own incoming address when the argument is the caller's by-value
+   parameter itself, which bcc's ABI lowering does not do yet.
+10. **`musttail` through the inliner**, on every target. bcc's inliner made
+   every `musttail` call it copied an ordinary one, also when it inlined a
+   callee at a `musttail` call site, so a chain of tail calls through such
+   a callee grew by a frame a step: with `--opt=bcc` a ten-million-call
+   `even`/`odd` chain trapped on WebAssembly and crashed on x86-64. Now a
+   `musttail` call site of a callee that makes `musttail` calls is not
+   expanded (`optimizer/inline.rs`). x86 output changes only for programs
+   that make `musttail` calls (see "Native outputs").
+11. **Runners**: a module Node cannot load is a compiler crash in every
+   arm, never the failure `dg-shouldfail` expects, and a survey with a
+   WebAssembly arm stops before it starts when `node` is not on PATH.
 
 The tests are in `src/backend/wasm/tests/clang_parity.rs` (each compiled,
 validated by Node and run, unoptimized and optimized),
 `tests/integration/compile_resources.rs` and
 `tests/integration/error_limit_cli.rs`.
+
+## Call adapter
+
+The calls `codegen/adapted_calls.rs` makes, against Clang 23's code for the
+same C (wasi-sdk 34, `-O0`), with the review's probes. Every call here
+through a type other than the function's is undefined (C99 §6.5.2.2p9);
+a correct K&R call, whose old-style definition takes promoted types, has
+the definition's type and is an ordinary call on both.
+
+| Call | bcc `main` | bcc now | Clang 23 |
+| --- | --- | --- | --- |
+| extra scalar argument | signature trap | runs (dropped) | runs |
+| missing scalar argument | signature trap | runs (zero) | runs |
+| `int` for `long long` parameter | signature trap | `unreachable` trap | `unreachable` trap |
+| `int` for `float`, `long long` for `double` | signature trap | `unreachable` trap | signature trap |
+| `int` for `signed char` parameter | runs | `unreachable` trap | `unreachable` trap |
+| `void` result read as `int` | signature trap | runs (zero) | runs |
+| `long long` result read as `int` | signature trap | trap before the callee runs | trap before the callee runs |
+| fixed definition through a variadic type (`f(42, 17)` of `int f(int)`) | signature trap | runs, returns 42 | runs, returns 17 |
+| variadic definition through a fixed type | signature trap | runs, extra arguments variadic | runs |
+| `long double` or `__int128` parameter and an extra argument | signature trap | runs | runs |
+| aggregate by value through a pointer type | runs | runs | runs |
+
+The rules: an argument passes when its IR type and extension are the
+parameter's (after ABI lowering a `signed char` parameter is a
+sign-extended `i32`, which LLVM still sees as `i8`); extra arguments are
+dropped, or are a variadic definition's variadic arguments; a missing
+argument or result is zero, an unwanted result dropped; anything else traps
+before the call. The two differences from Clang are both undefined calls:
+Clang reaches an integer-for-floating call through `call_indirect`, which
+traps for the signature where bcc's trap is `unreachable`, and a fixed
+definition called through a variadic type receives the call's arguments as
+its parameters in bcc's code, while Clang's passes it something else (its
+`f(42, 17)` returns 17). The same path
+serves a call the linker resolves to another unit's definition of another
+type (a program's `malloc` the bundled library calls), which made the
+module invalid before.
 
 ## Deadlines
 
@@ -305,6 +372,47 @@ among all the cases. All three now use a map or index directly;
 `huge_switches_stay_linear_in_the_webassembly_back_end` checks the ratio
 (below 8) for both shapes at both levels, and took 4 s.
 
+## Native outputs
+
+Everything here but the inliner's `musttail` rule (fix 10) is WebAssembly's
+own. To check that nothing else reaches x86, `main` and the branch compiled
+300 sources of `gcc.c-torture/compile` and 300 of `execute` (seeded
+samples) and the 192 program fixtures for `x86_64-unknown-linux-gnu` (`-E`,
+`--emit=ir` with and without `--opt=bcc`, `--emit=llvm --opt=bcc`, and the
+native back end's assembly at both levels) and for
+`x86_64-pc-windows-msvc` (optimized IR and LLVM IR): all 6,336 command
+pairs gave byte-identical output and diagnostics
+(`build/scratch.wasm/tools/ident.py`). `scripts/tail_call_differential.py`
+with the 2026-12-18 sweep's seeds and counts (500 programs, 100 `--deep`,
+300 `--family struct-result`; 102 with `musttail` calls) passed every
+program on every x86 arm (A0, A1, B0, B1, B1 with stack protection), with
+the sweep's counts of sibling calls emitted and kept.
+
+## Review round
+
+An independent review of the first head (`03969d8ee`) reproduced the
+counts and found twelve defects, each fixed here with a test that fails on
+that head: the inliner's `musttail` copies (fix 10); a replacement of a
+runtime function of another type made the module invalid (fix 3, and the
+adapter for cross-unit calls); `dg-shouldfail` counted an unloadable module
+as the expected failure (fix 11); x86 constraint letters and register
+clobbers were dropped silently on WebAssembly (fix 1); the bundled
+library's own calls bypassed a replacement (fix 3); the adapter differed
+from LLVM's wrapper (see "Call adapter"); `musttail` with a result in
+memory was refused (fix 9; structures stay refused, documented); a survey
+without Node failed per test instead of stopping (fix 11); `setjmp` on the
+bare target became an import (fix 5); `posix_memalign` set `errno`, which
+wasi-libc's leaves alone; the `<setjmp.h>` message lexed as an unterminated
+character constant; and this record's explanation of `pr100053.c`.
+
+On the fixed head the torture arms pass 1,572 and 1,568 (Clang identity,
+W0 and W1) and 1,641 and 1,637 (GCC identity), as before the round, with
+no test that passed before failing and no module that Node cannot load;
+`990413-2.c`, whose `"=t"` (an x87 register) was refused by lowering, is
+now the invalid-constraint error. `gcc.dg` (GCC identity, W0) passes
+1,800, with no test that passed on `main` or on the first head failing
+(`torture/pr110228.c`'s `"+a"` is now the invalid-constraint error).
+
 ## Features against Clang 23
 
 Clang 23's default CPU for `wasm32` (`generic`) has `bulk-memory`,
@@ -322,7 +430,7 @@ memory, and needs none of the others.
 | Call through a pointer of another type | `call_indirect` traps | traps | traps (a known callee is called directly, fix 2) |
 | `musttail` | unknown attribute (ignored, warning) without `-mtail-call`; `return_call` with it | refused, `__has_attribute` 1 | as Clang: unknown without, `return_call`/`return_call_indirect` with `-mtail-call`, `__wasm_tail_call__` |
 | `-mtail-call`, `-mno-tail-call` | accepted; other targets: "unsupported option" | unknown argument | as Clang |
-| Sibling calls (`tail`) under `-mtail-call` | `return_call` at `-O2` | ordinary call | ordinary call (bcc's inliner also drops `musttail`, below) |
+| Sibling calls (`tail`) under `-mtail-call` | `return_call` at `-O2` | ordinary call | ordinary call |
 | `__builtin_return_address(0)`, `__builtin_frame_address(n>0)` | error ("Non-Emscripten WebAssembly hasn't implemented") | refused | refused |
 | `__builtin_frame_address(0)` | yes | yes | yes |
 | Nested functions | none (C extension of GCC) | calls work; address and non-local jumps refused | unchanged (trampolines need writable code) |
@@ -362,11 +470,9 @@ memory, and needs none of the others.
 - **WASI headers** wasi-libc has: `<sys/types.h>`, `<sys/stat.h>`,
   `<wchar.h>`, `<signal.h>` and `<sys/mman.h>` (emulated); `nexttoward*`,
   `cabs`/`carg`; tens of lines each.
-- **Optimizer**: bcc's inliner makes every `musttail` call it copies an
-  ordinary one, also when it inlines at a `musttail` call site, where
-  LLVM's keeps them (on every target: with `--opt=bcc` the `even`/`odd`
-  pair of `clang_parity.rs` loses its tail calls). Fixing it changes x86
-  output, so it was left out of this branch.
+- **`musttail` with a structure argument** under `-mtail-call`: forward
+  the caller's own incoming address as Clang does; about 100 lines of ABI
+  lowering.
 - **Constant folding of binary128 complex division** in a static
   initializer (`c11-complex-1.c`); `asm goto` whose template is empty
   (`pr107385.c`); `optimize ("Ofast")` (`pr91734.c`).

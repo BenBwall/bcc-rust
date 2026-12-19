@@ -3927,16 +3927,22 @@ value and any other output keeps its object's (`codegen/assembly.rs`,
 (through a declaration without a prototype, or a converted pointer to a
 known function, which lowering calls as `call_indirect` of `func_addr`)
 calls the function directly as LLVM's `WebAssemblyFixFunctionBitcasts`
-wrapper does, where `call_indirect` would trap on the signature: extra
-arguments are dropped, missing ones and a missing result are zero, a
-same-width bit cast converts, and any other difference traps
-(`codegen/adapted_calls.rs`, 2026-12-19). Refused with a diagnostic:
+wrapper does, where `call_indirect` would trap on the signature: an
+argument passes when its IR type and extension are the parameter's, extra
+arguments are dropped or become a variadic definition's variadic ones,
+missing ones and a missing result are zero, and any other difference traps
+before the callee runs (`codegen/adapted_calls.rs`, 2026-12-19; the
+research record's "Call adapter" compares each case with Clang). A direct
+call the linker resolves to another unit's definition of another type goes
+the same way, so the module stays valid. Refused with a diagnostic:
 functions that return twice (`setjmp`; the bundled `<setjmp.h>` is an
 error, as wasi-libc's is without the exception-handling proposal), GCC's
 builtin setjmp, inline assembly with instructions in its template or
 operands constrained to x86 registers, file-scope assembly,
 `__builtin_return_address`, the time-stamp counter, `f16` conversions and
 an atomic compare-exchange of an object without a lock-free size.
+Semantic analysis takes only Clang's generic `asm` constraints on
+WebAssembly and no register clobber but `memory` and `cc`, as Clang.
 Of the tail-call proposal, `-mtail-call` enables `return_call` and
 `return_call_indirect` (see "Sibling calls"); the module carries no
 `target_features` section, which Clang's linked modules have.
@@ -3945,7 +3951,12 @@ Of the tail-call proposal, `-mtail-call` enables `return_call` and
 runtime's modules are linked by name, keeping only what `_start` (WASI) or
 the program's external functions (freestanding) reach; a definition of
 the program's replaces the runtime's of the same name, as one in an object
-file replaces a C library archive's member (2026-12-19). Linear memory is a
+file replaces a C library archive's member (2026-12-19), with wasm-ld's
+warning when its type differs ("function signature mismatch"); the runtime
+is compiled as an interposable library
+(`CompilerConfiguration::with_interposable_library`), whose external
+functions the optimizer copies into no caller, so its own calls reach the
+replacement. Linear memory is a
 1 KiB guard, a 1 MiB shadow stack growing down (an overflow wraps out of
 bounds), the data, and the heap from `__heap_base`. Table entry 0 is null.
 A freestanding module imports every function it calls but does not define
@@ -6683,9 +6694,13 @@ GCC tests that compare stack addresses across a recursion still fail there.
 **WebAssembly.** A `tail` call is an ordinary one. Under `-mtail-call`
 (`CodeOptions::wasm_tail_call`, also `__wasm_tail_call__`), a `musttail`
 call is the tail-call proposal's `return_call` or `return_call_indirect`
-after the epilogue (`codegen/calls.rs`, `tail_call`), refused by name when
-an argument or the result travels through either frame's memory (a
-variadic list, an `i128` or `f128`, a structure), which LLVM refuses too.
+after the epilogue (`codegen/calls.rs`, `tail_call`). An `i128` or `f128`
+result goes to the address the caller's own caller passed, as Clang
+forwards it; a variadic list or a structure passed through the caller's
+frame is refused by name (ABI lowering refuses the structure), which LLVM
+refuses too, though Clang forwards a caller's own by-value parameter.
+The inliner expands no `musttail` call site of a callee that makes
+`musttail` calls, whose copies would be ordinary calls (on every target).
 Without the option Clang does not know the attribute on WebAssembly, and
 neither does bcc (`language-standards.md`, `musttail`), so a `musttail`
 call reaches the back end only from textual IR, where it is refused.
