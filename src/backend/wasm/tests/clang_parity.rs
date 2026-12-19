@@ -151,3 +151,18 @@ fn setjmp_is_refused_by_name() {
         "{error}"
     );
 }
+
+/// The dynamic object size of a `strdup` copy calls `strlen`, whose result
+/// is the 32-bit `size_t` here: declared as `i64`, it made the module
+/// invalid (`tests/fixtures/programs/gcc_dg_object_size_dynamic.c`).
+#[test]
+fn dynamic_sizes_of_string_copies_validate() {
+    if !node_available() {
+        eprintln!("note: node is not on the path; skipping the WebAssembly object size test");
+        return;
+    }
+    let source = "#include <string.h>\nstatic char text[] = \"hello\";\nsize_t copied(const char \
+                  *s) {\n  char *c = strdup(s);\n  return __builtin_dynamic_object_size(c, \
+                  0);\n}\nint main(void) { return (int)copied(text); }\n";
+    runs_with_status("strdup-size", source, 6);
+}
