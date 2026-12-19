@@ -464,21 +464,24 @@ Not done:
 GCC's rule for declaring x86 builtins is now the GCC identity's
 (`language-standards.md`, "When GCC declares an x86 builtin"): a gated
 builtin is declared from the first command-line option, `#pragma GCC
-target` or `target` attribute that enables its extension on, and
-`__has_builtin` and calls follow. The gating table,
-`src/target/x86_features/gcc_builtins.rs`, is generated from GCC 14 by
-`scripts/generate_x86_gcc_builtin_isa.py` (one compilation per `-m` option
-GCC knows, each asking `__has_builtin` for every registry name) and
-checked in CI; it reproduces the measurement above: 153 builtins always
+target` or (when compiling, not under `-E`) function `target` attribute
+that enables its extension on, and `__has_builtin` and calls follow. The
+gating table, `src/target/x86_features/gcc_builtins.rs`, is generated from
+GCC 14 by `scripts/generate_x86_gcc_builtin_isa.py` (one compilation per
+`-m` option GCC knows, each asking `__has_builtin` for every registry name)
+and checked in CI; it reproduces the measurement above: 153 builtins always
 declared, 224 gated (`-mavx` 77, `-mavx2` 75, `-msse4.1` 23, `-msse4.2` 14,
 `-mssse3` 13, `-msse3` 7, `-msse3` or `-mmwait` 2, `-mcrc32` 4, `-mrdrnd` 3,
 `-mrdseed` 3, `-mf16c` 2, `-mxsave` 1) and 35 Clang names. bcc's headers
-needed no GCC pragma regions: their functions' `target` attributes declare
-the same builtins GCC's regions do (all 224 after `<immintrin.h>`, none
-after `<emmintrin.h>`, as GCC 14 answers).
+open GCC's pragma regions under the GCC identity, empty, so that including
+one declares what GCC's does under `-E` too. The same script writes the
+matrix `tests/fixtures/preprocessing/gcc-builtin-declarations.matrix` (all
+412 names in 24 states, compiled and under `-E`, and direct calls in seven
+contexts), which bcc matches with no disagreement.
 
 The registry and the feature table it reads grow with the AVX-512 work:
 after that lands, rerun the script (`python3
-scripts/generate_x86_gcc_builtin_isa.py gcc-14`) to give the new
-builtins their gates; a builtin missing from the table is treated as
-always declared.
+scripts/generate_x86_gcc_builtin_isa.py gcc-14`) to give the new builtins
+their gates and the matrix its new names, and add GCC's regions to the
+new headers; a builtin missing from the table is treated as always
+declared.

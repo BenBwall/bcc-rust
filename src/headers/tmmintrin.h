@@ -12,6 +12,16 @@
 
 #include <pmmintrin.h>
 
+/* GCC's header defines what follows in a `#pragma GCC target` region,
+   which declares the extension's builtins from there on, also under -E
+   (`ix86_add_new_builtins`). bcc's functions carry their own `target`
+   attributes, so the region holds nothing. */
+#if !defined(__clang__) && defined(__GNUC__) && !defined(__SSSE3__)
+#pragma GCC push_options
+#pragma GCC target("ssse3")
+#pragma GCC pop_options
+#endif
+
 #define __BCC_SSSE3 __BCC_TARGET("ssse3")
 
 /* Absolute values; the most negative lane stays itself. */

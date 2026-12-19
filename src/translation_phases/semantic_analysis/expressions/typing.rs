@@ -3467,6 +3467,33 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         })
     }
 
+    /// Whether GCC has declared the x86 builtin `spelling` where the root
+    /// being analyzed uses it: before the root began (the command line, the
+    /// target pragmas and the `target` attributes of earlier declarations,
+    /// as the preprocessor recorded them), or by the `target` of the
+    /// function whose body uses it, read before the body. A `target`
+    /// attribute on another declaration earlier in the same root (a nested
+    /// function's) is not counted, which GCC counts.
+    /// GNU extension: GCC manual, "x86 Built-in Functions".
+    fn gcc_declared_builtin(&self, spelling: &str) -> bool {
+        if self
+            .context
+            .gcc_declares_builtin(spelling, self.functions.emission.root_start)
+        {
+            return true;
+        }
+        let Some(binding) = self
+            .functions
+            .current
+            .as_ref()
+            .and_then(|function| function.binding)
+        else {
+            return false;
+        };
+        self.own_target(binding)
+            .is_some_and(|target| crate::target::DeclaredIsa::of_target(target).declares(spelling))
+    }
+
     /// GCC builtins use reserved identifiers declared by the implementation;
     /// an undeclared builtin retains an unmodeled result rather than implicit
     /// int. TCC knows only its own few: any other `__builtin_` name outside
@@ -3474,19 +3501,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// declares implicitly and a program may define. GCC declares an x86
     /// builtin of an ISA extension only once something before has enabled
     /// that extension ([`crate::target::DeclaredIsa`]): before, it is an
-    /// ordinary identifier too, which GCC 14 refuses to declare implicitly.
-    /// The root that holds the name counts as before it.
+    /// ordinary identifier too, which GCC 14 refuses to declare implicitly
+    /// ([`Self::gcc_declared_builtin`]).
     /// C99: §7.1.3 paragraph 1, p. 166; PDF p. 178.
     pub(in crate::translation_phases::semantic_analysis) fn builtin_name(
         &self,
         name: Identifier,
     ) -> bool {
         let spelling = self.context.string_cache.at(name.name);
-        if crate::target::DeclaredIsa::gated(spelling)
-            && !self
-                .context
-                .gcc_declares_builtin(spelling, self.functions.emission.root_end.saturating_sub(1))
-        {
+        if crate::target::DeclaredIsa::gated(spelling) && !self.gcc_declared_builtin(spelling) {
             return false;
         }
         if self.context.configuration.compiler_identity()

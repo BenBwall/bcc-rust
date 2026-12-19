@@ -3782,30 +3782,56 @@ scope; the audit records their use).
 ### When GCC declares an x86 builtin (2026-12-19)
 
 GCC 14 declares an x86 builtin of an ISA extension only once something
-before it in the translation unit has enabled the extension: an `-m`
-option, a `#pragma GCC target` (whose region may be popped since: its own
-intrinsic headers open such regions) or a `target` attribute, even on a
-declaration (`ix86_add_new_builtins`). Until then `__has_builtin` answers 0
-and a call is an implicit declaration, which GCC 14 refuses. Under the GCC
-identity bcc follows that rule for the `__builtin_ia32_` names of its
-registry: `src/target/x86_features/gcc_builtins.rs`, generated from GCC 14
-by `scripts/generate_x86_gcc_builtin_isa.py` and checked in CI, gives each
-one's gate (153 always declared, 224 gated by one option or, for
+before it has enabled the extension, and keeps it declared from then on
+(`ix86_add_new_builtins`); until then `__has_builtin` answers 0 and a call
+is an implicit declaration, which GCC 14 refuses. Measured with GCC 14.2
+and its own headers, what enables an extension is:
+
+- the command line (`-mavx2`, `-march=x86-64-v3`);
+- a `#pragma GCC target`, also one popped (`pop_options`) or reset
+  (`reset_options`) since, when compiling and under `-E` alike;
+- when compiling only, a `target` attribute its parser has read on a
+  function declaration, a prototype or a definition, in any spelling
+  (`__target__`, `[[gnu::target]]`, through a macro, with several strings);
+  under `-E` GCC runs no parser and no attribute counts;
+- nothing else: not a call of a function named `target`, nor
+  `target_clones`.
+
+GCC's intrinsic headers open a pragma region for their extensions, so a
+header declares their builtins under `-E` too: `<pmmintrin.h>` SSE3,
+`<tmmintrin.h>` SSSE3 as well, `<smmintrin.h>` and `<nmmintrin.h>` SSE4.1,
+SSE4.2 and CRC32 as well, `<immintrin.h>` and `<x86intrin.h>` all of
+bcc's.
+
+Under the GCC identity bcc follows that rule for the `__builtin_ia32_`
+names of its registry. `src/target/x86_features/gcc_builtins.rs`, generated
+from GCC 14 by `scripts/generate_x86_gcc_builtin_isa.py`, gives each one's
+gate (153 always declared, 224 gated by one option or, for
 `__builtin_ia32_monitor` and `__builtin_ia32_mwait`, by `-msse3` or
 `-mmwait`, and 35 never: Clang's names, which bcc's headers still call).
 The preprocessor records what is declared from which output token on
-(`Context::gcc_declared_isa`): the command line's extensions, and those of
-each `#pragma GCC target` and each `target ( "..."` in its output;
-`__has_builtin` answers from it, and semantic analysis treats a gated
-builtin not yet declared at the end of the external declaration that
-names it as an undeclared identifier (so a `target` attribute later in
-the same declaration counts, where GCC would not count it). bcc's
-intrinsic headers are Clang's, whose functions carry their `target`
-attributes, so including `<immintrin.h>` declares the 224 gated builtins,
-as GCC's does with its pragma regions, and `<emmintrin.h>` none. A call
-in a function without the extension of a builtin declared before is
-refused as before ("needs isa option -mavx2"). The Clang identities are
-unchanged.
+(`Context::gcc_declared_isa`): the command line's extensions, each `#pragma
+GCC target`'s, and, when compiling, each `target` attribute's, which it
+finds by following the attribute syntax in its output
+(`preprocessing/runtime/target_attribute.rs`); `__has_builtin` answers from
+the record. Semantic analysis counts a gated builtin as declared where a
+function uses it if it was before the external declaration began, or the
+function's own `target` enables it, and otherwise treats it as an
+undeclared identifier. bcc's intrinsic headers open the same pragma
+regions as GCC's under the GCC identity, empty, since bcc's functions carry
+their own `target` attributes. The script also writes
+`tests/fixtures/preprocessing/gcc-builtin-declarations.matrix`: GCC's
+`__has_builtin` answer for every name in 24 states, compiled and under
+`-E`, and how a direct call of one builtin of each gate fares in seven
+contexts; `target_pragmas::gcc_builtin_declarations_match_gcc_14` checks
+bcc against all of it, and CI checks the matrix against GCC 14.
+
+Left: GCC ignores a `target` attribute on anything but a function (a
+`typedef`, with a warning), which the preprocessor, reading tokens, counts;
+and a `target` attribute on another declaration earlier in the same
+external declaration (a nested function's) does not count for calls in
+it, where GCC counts it. A call of one of the 35 names GCC lacks is
+accepted, as bcc's headers need them.
 
 ### Common GCC scalar intrinsics (2026-10-12)
 

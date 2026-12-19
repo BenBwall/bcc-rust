@@ -131,56 +131,51 @@ impl Expander<'_, '_, '_, '_> {
         } else {
             self.concatenate_adjacent_strings(token)
         };
-        if !self.context.gcc_declared_isa.is_empty() {
+        if !self.context.gcc_declared_isa.is_empty() && !self.state.as_text {
             self.watch_target_attribute(token);
         }
         Some(token)
     }
 
-    /// Follows the output toward a `target ( "..."` attribute, whose list
-    /// declares GCC's builtins of the extensions it enables from there on,
-    /// as GCC declares them once its parser has seen such an attribute,
-    /// even on a declaration (`ix86_valid_target_attribute_p`). Only under
-    /// the GCC identity, which keeps the record.
+    /// Follows the output toward a GCC `target` attribute, whose option
+    /// lists declare GCC's builtins of the extensions they enable from there
+    /// on (`target_attribute.rs`). Only under the GCC identity, which keeps
+    /// the record, and only when compiling: GCC's `-E` runs no parser.
     /// GNU extension: GCC manual, "x86 Function Attributes", `target`.
     fn watch_target_attribute(&mut self, token: Token) {
         use super::{
             super::token::{
-                OperatorTokenType,
+                KeywordTokenType,
+                OperatorTokenType as O,
                 StringTokenType,
                 TokenType,
             },
-            TargetAttributeWatch as Watch,
+            target_attribute::Lexeme,
         };
-        self.state.target_attribute = match (self.state.target_attribute, token.kind) {
-            | (_, TokenType::Identifier)
-                if matches!(
-                    self.context.string_cache.at(token.contents),
-                    "target" | "__target__"
-                ) =>
-                Watch::Name,
-            | (Watch::Name, TokenType::Operator(OperatorTokenType::OpeningParenthesis)) =>
-                Watch::Parenthesis,
-            | (Watch::Parenthesis, TokenType::String(StringTokenType::String(id))) => {
-                if let Some(text) = self.context.literal_text_in(self.scratch, id, false) {
-                    self.declare_target_isa(text);
-                }
-                Watch::Idle
+        let lexeme = match token.kind {
+            | TokenType::Keyword(KeywordTokenType::Attribute) => Lexeme::Attribute,
+            | TokenType::Identifier => match self.context.string_cache.at(token.contents) {
+                | "target" | "__target__" => Lexeme::Target,
+                | "gnu" | "__gnu__" => Lexeme::Gnu,
+                | _ => Lexeme::Other,
             },
-            // A text of phase 4 keeps a string literal's spelling.
-            | (Watch::Parenthesis, TokenType::Identifier) if self.state.as_text => {
-                let spelling = self.context.string_cache.at(token.contents);
-                if let Some(text) = spelling
-                    .strip_prefix('"')
-                    .and_then(|rest| rest.strip_suffix('"'))
-                {
-                    let text = self.scratch.alloc_str(text);
-                    self.declare_target_isa(text);
-                }
-                Watch::Idle
-            },
-            | _ => Watch::Idle,
+            | TokenType::Operator(O::OpeningParenthesis) => Lexeme::OpenParenthesis,
+            | TokenType::Operator(O::ClosingParenthesis) => Lexeme::CloseParenthesis,
+            | TokenType::Operator(O::OpeningSquareBracket) => Lexeme::OpenBracket,
+            | TokenType::Operator(O::ClosingSquareBracket) => Lexeme::CloseBracket,
+            | TokenType::Operator(O::Comma) => Lexeme::Comma,
+            | TokenType::Operator(O::Colon) => Lexeme::Colon,
+            | TokenType::String(StringTokenType::String(_)) => Lexeme::String,
+            | _ => Lexeme::Other,
         };
+        let (next, options) = self.state.target_attribute.next(lexeme);
+        self.state.target_attribute = next;
+        if options
+            && let TokenType::String(StringTokenType::String(id)) = token.kind
+            && let Some(text) = self.context.literal_text_in(self.scratch, id, false)
+        {
+            self.declare_target_isa(text);
+        }
     }
 
     /// Declares GCC's builtins of the extensions the `target` list `text`

@@ -116,6 +116,158 @@ def render(rows, version):
     return "\n".join(lines) + "\n"
 
 
+# The states of a translation unit in which the matrix asks `__has_builtin`
+# about every name: (label, options, text before the probes, text after
+# them, whether the probes stand in a function's body).
+AVX2_FUNCTION = '__attribute__((target("avx2"))) void bcc_function(void) {}\n'
+STATES = [
+    ("plain", [], "", "", False),
+    ("option", ["-mavx2"], "", "", False),
+    ("architecture", ["-march=x86-64-v3"], "", "", False),
+    ("pragma", [], '#pragma GCC push_options\n#pragma GCC target("avx2")\n',
+     "#pragma GCC pop_options\n", False),
+    ("pragma-popped", [], '#pragma GCC push_options\n#pragma GCC target("avx2")\n'
+     "#pragma GCC pop_options\n", "", False),
+    ("pragma-reset", [], '#pragma GCC target("avx2")\n#pragma GCC reset_options\n', "", False),
+    ("attribute", [], AVX2_FUNCTION, "", False),
+    ("attribute-prototype", [], '__attribute__((__target__("avx2"))) void bcc_function(void);\n',
+     "", False),
+    ("attribute-after-declarator", [],
+     'void bcc_function(void) __attribute__((target("avx2")));\n', "", False),
+    ("attribute-two-strings", [],
+     '__attribute__((target("sse3", "avx2"))) void bcc_function(void);\n', "", False),
+    ("attribute-standard", [], '[[gnu::target("avx2")]] void bcc_function(void);\n', "", False),
+    ("attribute-body", [], '__attribute__((target("avx2"))) void bcc_function(void) {\n',
+     "}\n", True),
+    ("ordinary-call", [], 'void target(const char *);\n'
+     'void bcc_function(void) { target("avx2"); }\n', "", False),
+    ("target-clones", [],
+     '__attribute__((target_clones("avx2", "default"))) int bcc_function(void) { return 0; }\n',
+     "", False),
+] + [("header-" + header, [], "#include <%s.h>\n" % header, "", False) for header in
+     ["mmintrin", "xmmintrin", "emmintrin", "pmmintrin", "tmmintrin", "smmintrin",
+      "nmmintrin", "wmmintrin", "immintrin", "x86intrin"]]
+# The contexts of the call matrix: (label, options for GATE, text before
+# the function, the function's attributes, text after it).
+CONTEXTS = [
+    ("plain", lambda gate: [], lambda gate: "", lambda gate: "", ""),
+    ("option", lambda gate: ["-m" + gate], lambda gate: "", lambda gate: "", ""),
+    ("pragma", lambda gate: [], lambda gate: '#pragma GCC push_options\n#pragma GCC target("%s")\n' % gate,
+     lambda gate: "", "#pragma GCC pop_options\n"),
+    ("pragma-popped", lambda gate: [], lambda gate: '#pragma GCC push_options\n'
+     '#pragma GCC target("%s")\n#pragma GCC pop_options\n' % gate, lambda gate: "", ""),
+    ("own-attribute", lambda gate: [], lambda gate: "",
+     lambda gate: '__attribute__((target("%s"))) ' % gate, ""),
+    ("earlier-attribute", lambda gate: [],
+     lambda gate: '__attribute__((target("%s"))) void bcc_other(void);\n' % gate,
+     lambda gate: "", ""),
+    ("header", lambda gate: [], lambda gate: "#include <immintrin.h>\n", lambda gate: "", ""),
+]
+MATRIX = ROOT / "tests/fixtures/preprocessing/gcc-builtin-declarations.matrix"
+ROW = re.compile(r'^\s*x86\(Id::\w+, "(__builtin_ia32_\w+)", (\w+), &\[([^\]]*)\], &\[([^\]]*)\]\),',
+                 re.M)
+
+
+def run(gcc, options, source, preprocess):
+    """GCC's status, output and messages for `source`."""
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "probe.c"
+        path.write_text(source)
+        stage = ["-E"] if preprocess else ["-S", "-o", "-"]
+        result = subprocess.run(gcc + ["-ffreestanding"] + options + stage + [str(path)],
+                                capture_output=True, text=True, check=False)
+        return result.returncode, result.stdout, result.stderr
+
+
+def probes(names, body):
+    """Each name's `__has_builtin` probe, as the matrix test writes it."""
+    lines = []
+    for index, name in enumerate(names):
+        probe = ("__attribute__((used)) static int probe_%d;" if body else "int probe_%d;") % index
+        lines += ["#if __has_builtin(%s)" % name, probe, "#endif"]
+    return "\n".join(lines) + "\n"
+
+
+def outcome(status, messages):
+    """How a direct call fared, as the matrix test classifies it."""
+    if status == 0:
+        return "ok"
+    if "implicit declaration of function" in messages:
+        return "implicit"
+    if "needs isa option" in messages:
+        return "isa"
+    return "error"
+
+
+def call_source(name, result, params, rules, typedefs):
+    """A function that passes its parameters to the builtin `name`, and 0
+    for each immediate, which every immediate's range holds."""
+    from generate_x86_gcc_immediates import c_type
+    rules = [rule.strip() for rule in re.split(r",\s*(?![^()]*\))", rules)]
+    types = [c_type(param, typedefs) for param in params if param]
+    ret = c_type(result, typedefs)
+    immediate = [k < len(rules) and rules[k].startswith("imm(") for k in range(len(types))]
+    arguments = ", ".join("%s a%d" % (t, k) for k, t in enumerate(types) if not immediate[k])
+    call = "%s(%s)" % (name, ", ".join("0" if immediate[k] else "a%d" % k
+                                       for k in range(len(types))))
+    body = "%s;" % call if ret == "void" else "return %s;" % call
+    return "%s bcc_call(%s) { %s }" % (ret, arguments or "void", body)
+
+
+def escape(text):
+    """`text` as one field of the fixture: backslash, new-line and space
+    escaped as `\\\\`, `\\n` and `\\s`."""
+    return text.replace("\\", "\\\\").replace("\n", "\\n").replace(" ", "\\s")
+
+
+def matrix(gcc, rows):
+    """The fixture: GCC 14's `__has_builtin` answers in each state and mode,
+    and how a direct call of one builtin of each gate fares in each
+    context."""
+    names = [name for name, _ in rows]
+    out = ["# GCC 14's x86 builtin declarations, measured by "
+           "scripts/generate_x86_gcc_builtin_isa.py; do not edit.",
+           "# state LABEL MODE OPTIONS|- BODY PREFIX SUFFIX ANSWERS: one 0 or 1 per name, in order;",
+           "# call LABEL OUTCOME OPTIONS|- SOURCE (escaped).",
+           "names " + " ".join(names)]
+    for label, options, prefix, suffix, body in STATES:
+        source = prefix + probes(names, body) + suffix
+        for mode in ["compile", "preprocess"]:
+            status, output, messages = run(gcc, options, source, mode == "preprocess")
+            if status != 0:
+                raise RuntimeError("state %s %s failed:\n%s" % (label, mode, messages))
+            present = {int(n) for n in re.findall(r"\bprobe_(\d+)\b", output)}
+            answers = "".join("1" if index in present else "0" for index in range(len(names)))
+            out.append("state %s %s %s %d %s %s %s" % (label, mode, ",".join(options) or "-",
+                                                    body, escape(prefix) or "-",
+                                                    escape(suffix) or "-", answers))
+    signatures = {m[1]: (m[2], [p.strip() for p in m[3].split(",")], m[4])
+                  for m in ROW.finditer(REGISTRY.read_text())}
+    gates = {}
+    # Builtins bcc's own headers call first: bcc lowers those.
+    headers = " ".join(path.read_text() for path in (ROOT / "src/headers").glob("*.h"))
+    used = lambda name: re.search(r"\b%s\b" % name, headers) is not None
+    for name, declared in sorted(rows, key=lambda row: not used(row[0])):
+        if declared.startswith("Isa") and declared not in gates and name in signatures:
+            typedefs = {}
+            try:
+                function = call_source(name, *signatures[name], typedefs)
+            except KeyError:
+                continue
+            gate = re.findall(r'"([^"]+)"', declared)[-1]
+            source = "\n".join(sorted(typedefs.values())) + "\n" + function + "\n"
+            if outcome(*run(gcc, ["-m" + gate], source, False)[::2]) == "ok":
+                gates[declared] = (name, gate, typedefs, function)
+    for name, gate, typedefs, function in gates.values():
+        head = "\n".join(sorted(typedefs.values())) + "\n"
+        for label, options, before, attributes, after in CONTEXTS:
+            source = head + before(gate) + attributes(gate) + function + "\n" + after
+            status, _, messages = run(gcc, options(gate) + ["-Wno-psabi"], source, False)
+            out.append("call %s %s %s %s" % (label, outcome(status, messages),
+                                             ",".join(options(gate)) or "-", escape(source)))
+    return "\n".join(out) + "\n"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
@@ -123,14 +275,16 @@ def main():
     args = parser.parse_args()
     gcc = args.gcc or ["gcc-14"]
     version = gcc_version(gcc)
-    text = render(measure(gcc), version)
-    if args.check:
-        if OUT.read_text() != text:
-            raise SystemExit("%s is out of date; rerun %s" % (OUT.relative_to(ROOT),
-                                                             Path(__file__).name))
-        print("%s matches GCC %s" % (OUT.relative_to(ROOT), version))
-    else:
-        OUT.write_text(text)
+    rows = measure(gcc)
+    outputs = {OUT: render(rows, version), MATRIX: matrix(gcc, rows)}
+    for path, text in outputs.items():
+        if args.check:
+            if path.read_text() != text:
+                raise SystemExit("%s is out of date; rerun %s" % (path.relative_to(ROOT),
+                                                                 Path(__file__).name))
+            print("%s matches GCC %s" % (path.relative_to(ROOT), version))
+        else:
+            path.write_text(text)
 
 
 if __name__ == "__main__":

@@ -29,8 +29,8 @@ use super::{
     OutputPurpose,
     PreprocessorState,
     Resting,
-    TargetAttributeWatch,
     frames::FileFrame,
+    target_attribute::TargetAttributeWatch,
 };
 #[cfg(test)]
 use crate::util::shared::SharedVec;

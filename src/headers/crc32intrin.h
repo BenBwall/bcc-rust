@@ -8,6 +8,16 @@
 #ifndef __CRC32INTRIN_H
 #define __CRC32INTRIN_H
 
+/* GCC's header defines what follows in a `#pragma GCC target` region,
+   which declares the extension's builtins from there on, also under -E
+   (`ix86_add_new_builtins`). bcc's functions carry their own `target`
+   attributes, so the region holds nothing. */
+#if !defined(__clang__) && defined(__GNUC__) && !defined(__CRC32__)
+#pragma GCC push_options
+#pragma GCC target("crc32")
+#pragma GCC pop_options
+#endif
+
 static __inline__ __attribute__((__always_inline__, __nodebug__)) unsigned int
 __bcc_crc32c(unsigned int __crc, unsigned long long __data, int __bytes) {
   int __bit;
