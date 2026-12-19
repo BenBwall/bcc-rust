@@ -55,7 +55,7 @@ pub(super) fn on_program<T>(mode: u8, call: impl FnOnce() -> T) -> (T, u8) {
             options(nostack, preserves_flags),
         );
     }
-    let value = call();
+    let value = opaque_call(call);
     let mut status_csr = 0_u32;
     let mut status_word = 0_u16;
     // SAFETY: As above; this restores the host's registers.
@@ -75,6 +75,23 @@ pub(super) fn on_program<T>(mode: u8, call: impl FnOnce() -> T) -> (T, u8) {
     }
     let flags = (status_csr | u32::from(status_word)) & 0x3F;
     (value, u8::try_from(flags).unwrap_or(0))
+}
+
+/// Calls `call` where the optimizer cannot see what it does, so that it
+/// stays between [`on_program`]'s two `asm!` blocks. Rust and LLVM assume
+/// the default floating-point environment, in which a C library function
+/// LLVM knows, such as `rint`, reads no memory and has no effect: an
+/// optimized build moved such a call out of the program's mode (`rint`
+/// of 2.5 in `FE_UPWARD` gave 2). An `asm!` block keeps in place only what
+/// may touch memory, as a call through a pointer the optimizer cannot
+/// follow may.
+fn opaque_call<T>(call: impl FnOnce() -> T) -> T {
+    let mut call = Some(call);
+    let mut value = None;
+    let mut run = || value = call.take().map(|call| call());
+    let run: &mut dyn FnMut() = std::hint::black_box(&mut run);
+    run();
+    value.expect("the call ran")
 }
 
 /// One SSE instruction on two operands of type `$ty` in `$mode`.
