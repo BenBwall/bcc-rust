@@ -4,10 +4,7 @@
 //! copies they outgrew. The parser's deepest stack is returned before
 //! analysis starts.
 
-use std::path::{
-    Path,
-    PathBuf,
-};
+use std::path::Path;
 
 use crate::{
     headers::HeaderSearch,
@@ -19,15 +16,8 @@ use crate::{
         committed_peak,
         macro_heavy_source,
     },
-    translation_phases::{
-        Context,
-        parsing::Parser as LanguageParser,
-        preprocessing::Preprocessor,
-    },
-    util::{
-        bump::Bump,
-        shared::SharedVec,
-    },
+    translation_phases::Context,
+    util::bump::Bump,
 };
 
 /// The bytes a compilation of `lines` macro-heavy declarations through
@@ -85,6 +75,16 @@ const MAX_ANALYSIS_BYTES_PER_TOKEN: usize = 615;
 #[cfg(target_os = "linux")]
 #[test]
 fn the_parser_stack_is_returned_before_analysis() {
+    use std::path::PathBuf;
+
+    use crate::{
+        translation_phases::{
+            parsing::Parser as LanguageParser,
+            preprocessing::Preprocessor,
+        },
+        util::shared::SharedVec,
+    };
+
     let depth = 1 << 15;
     let source = format!(
         "int deep(int a) {{ return {}a{}; }}\n",
