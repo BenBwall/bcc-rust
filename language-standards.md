@@ -3779,6 +3779,34 @@ Clang 23:
 AVX-512, AMX, AVX10 and the other extensions remain undeclared (out of
 scope; the audit records their use).
 
+### When GCC declares an x86 builtin (2026-12-19)
+
+GCC 14 declares an x86 builtin of an ISA extension only once something
+before it in the translation unit has enabled the extension: an `-m`
+option, a `#pragma GCC target` (whose region may be popped since: its own
+intrinsic headers open such regions) or a `target` attribute, even on a
+declaration (`ix86_add_new_builtins`). Until then `__has_builtin` answers 0
+and a call is an implicit declaration, which GCC 14 refuses. Under the GCC
+identity bcc follows that rule for the `__builtin_ia32_` names of its
+registry: `src/target/x86_features/gcc_builtins.rs`, generated from GCC 14
+by `scripts/generate_x86_gcc_builtin_isa.py` and checked in CI, gives each
+one's gate (153 always declared, 224 gated by one option or, for
+`__builtin_ia32_monitor` and `__builtin_ia32_mwait`, by `-msse3` or
+`-mmwait`, and 35 never: Clang's names, which bcc's headers still call).
+The preprocessor records what is declared from which output token on
+(`Context::gcc_declared_isa`): the command line's extensions, and those of
+each `#pragma GCC target` and each `target ( "..."` in its output;
+`__has_builtin` answers from it, and semantic analysis treats a gated
+builtin not yet declared at the end of the external declaration that
+names it as an undeclared identifier (so a `target` attribute later in
+the same declaration counts, where GCC would not count it). bcc's
+intrinsic headers are Clang's, whose functions carry their `target`
+attributes, so including `<immintrin.h>` declares the 224 gated builtins,
+as GCC's does with its pragma regions, and `<emmintrin.h>` none. A call
+in a function without the extension of a builtin declared before is
+refused as before ("needs isa option -mavx2"). The Clang identities are
+unchanged.
+
 ### Common GCC scalar intrinsics (2026-10-12)
 
 `GnuBuiltins` is a GNU-origin feature in the existing configuration vocabulary.
