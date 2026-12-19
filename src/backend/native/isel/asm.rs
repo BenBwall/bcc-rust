@@ -8,8 +8,9 @@
 //! except that an output may share an input's fixed register when it is not
 //! early-clobber (GCC's `cpuid` idiom, `"=a"(eax) : "a"(leaf)`) and a tied
 //! input shares its output's. `%rsp`, `%rbp` (the frame pointer) and the
-//! allocator's spill scratch registers (`%r10`, `%r11`, `%xmm14`, `%xmm15`)
-//! are never assigned. Inputs are
+//! allocator's spill scratch registers (`%xmm14`, `%xmm15`, and `%r10` and
+//! `%r11` unless an operand fixes either, `spill_scratch`) are never
+//! assigned. Inputs are
 //! materialized first and then copied into their registers; a memory
 //! operand in a frame object or at a defined symbol is written as that
 //! operand, any other passes its address in a register (shared by operands
@@ -85,7 +86,9 @@ use crate::{
         ASM_CONDITIONS,
         AsmConstraint,
         AsmTemplatePiece as TemplatePiece,
+        Body,
         InstData,
+        Module,
         Value,
         X87Fault,
         X87Plan,
@@ -154,8 +157,8 @@ impl Selector<'_, '_, '_> {
         let reserved = clobbered
             .with(PReg::Rsp)
             .with(PReg::Rbp)
-            .with(SCRATCH[0])
-            .with(SCRATCH[1])
+            .with(self.func.scratch[0])
+            .with(self.func.scratch[1])
             .with(SCRATCH_XMM[0])
             .with(SCRATCH_XMM[1]);
         let mut outputs = PRegSet::EMPTY;
@@ -558,6 +561,59 @@ impl Selector<'_, '_, '_> {
         }
     }
 }
+
+/// The general spill scratch registers of a function (`MFunction::scratch`):
+/// `%r11` and `%r10`, or, when an operand of its inline assembly is fixed in
+/// either (a local register variable, as musl passes a system call's fourth
+/// argument in `%r10`), the last two callee-saved registers of the
+/// allocation order that no operand is fixed in and no global register
+/// variable holds. They stay out of the allocator's pools there, and the
+/// prologue saves them once spill code writes them, like any callee-saved
+/// register. A clobbered `%r10` or `%r11` keeps the usual pair: a scratch
+/// register holds a value only within the one instruction it is loaded
+/// for, never across a statement. A function that fixes operands in every
+/// candidate is refused.
+/// GNU extension: GCC manual, "Specifying Registers for Local Variables".
+pub(super) fn spill_scratch(
+    module: &Module<'_>,
+    body: &Body<'_>,
+    fixed: PRegSet,
+) -> Result<[PReg; 2], Construct> {
+    let mut pinned = PRegSet::EMPTY;
+    for block in body.blocks() {
+        for &inst in body.block_insts(block) {
+            if let InstData::InlineAsm { asm, .. } = *body.inst(inst) {
+                for operand in module.inline_asm(asm).operands {
+                    if let AsmConstraint::General(mask) = operand.constraint
+                        && mask.is_power_of_two()
+                    {
+                        pinned = pinned.with(PReg::ALL[mask.trailing_zeros() as usize]);
+                    }
+                }
+            }
+        }
+    }
+    if !SCRATCH.iter().any(|&register| pinned.contains(register)) {
+        return Ok(SCRATCH);
+    }
+    let mut free = ALTERNATE_SCRATCH
+        .into_iter()
+        .filter(|&register| !pinned.contains(register) && !fixed.contains(register));
+    match (free.next(), free.next()) {
+        | (Some(first), Some(second)) => Ok([first, second]),
+        | _ => Err(Construct::InlineAsm(
+            "operands fixed in %r10 or %r11 and fewer than two of %rbx and %r12-%r15 free for \
+             spill code",
+        )),
+    }
+}
+
+/// The spill scratch candidates of a function whose inline assembly fixes
+/// an operand in `%r10` or `%r11`: callee-saved in both conventions, so a
+/// call, the static chain and the argument registers leave them alone, and
+/// last in the allocation order first, so the allocator loses the registers
+/// it would have reached for last.
+const ALTERNATE_SCRATCH: [PReg; 5] = [PReg::R15, PReg::R14, PReg::R13, PReg::R12, PReg::Rbx];
 
 /// Gives each pending operand a distinct register from its candidates,
 /// none in `taken`: a depth-first search over the operands, most

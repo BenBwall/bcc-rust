@@ -563,3 +563,102 @@ fn spilled_x87_operands_reach_the_statement() {
         }
     }
 }
+
+/// musl's system call of four arguments (`arch/x86_64/syscall_arch.h`): the
+/// fourth goes in `%r10` through a local register variable, and `syscall`
+/// clobbers `%rcx` and `%r11`. Storing the sum after the statement through
+/// a pointer makes spill code need both scratch registers.
+const SYSCALL4: &str = "abi lowered
+function @syscall4(i64, i64, i64, i64, i64, ptr) -> i64 external {
+    slot0 = stack_slot 8, align 8
+block0(v0: i64, v1: i64, v2: i64, v3: i64, v4: i64, v8: ptr):
+    v5 = stack_addr slot0
+    asm sideeffect \"syscall # $5\" (out \"{rax}\" i64 v5, in \"{rax}\" i64 v0, in \"{rdi}\" i64 \
+                        v1, in \"{rsi}\" i64 v2, in \"{rdx}\" i64 v3, in \"{r10}\" i64 v4) \
+                        clobber(rcx, r11)
+    v6 = load.i64 v5, align 8
+    v7 = iadd.i64 v6, v4
+    store.i64 v7, v8, align 8
+    return v7
+}
+";
+
+/// An operand fixed in `%r10` or `%r11` moves the function's spill scratch
+/// registers to `%r15` and `%r14`, which the prologue then saves, in both
+/// conventions; the allocation checker proves the spilled function.
+/// GNU extension: GCC manual, "Specifying Registers for Local Variables".
+#[test]
+fn operands_fixed_in_r10_move_the_spill_scratch_registers() {
+    for target in [Target::LinuxGnu, Target::WindowsMsvc] {
+        let text = listing(SYSCALL4, target);
+        assert_eq!(statements(&text), ["\tsyscall # %r10"], "{target:?}");
+        assert!(
+            !text.contains("%r15") && !text.contains("%r14"),
+            "{target:?}:\n{text}"
+        );
+        let text = spilled(SYSCALL4, target);
+        assert_eq!(statements(&text), ["\tsyscall # %r10"], "{target:?}");
+        let after = text.split("#NO_APP").nth(1).unwrap();
+        assert!(
+            after.contains("%r15") && after.contains("%r14"),
+            "{target:?}:\n{text}"
+        );
+        assert!(
+            !after.contains("%r11") && !after.contains("%r10"),
+            "{target:?}:\n{text}"
+        );
+        assert!(
+            text.contains("pushq\t%r15") && text.contains("pushq\t%r14"),
+            "{target:?}:\n{text}"
+        );
+    }
+    // Clobbering `%r11` alone keeps the usual pair.
+    let clobber_only = SYSCALL4
+        .replace(", in \"{r10}\" i64 v4", "")
+        .replace(" # $5", "");
+    let text = spilled(&clobber_only, Target::LinuxGnu);
+    assert!(text.contains("%r11") && !text.contains("%r15"), "{text}");
+}
+
+/// Fixed operands take the next free candidates, global register variables
+/// are passed over, and a function that leaves fewer than two is refused.
+#[test]
+fn spill_scratch_registers_avoid_fixed_operands() {
+    let module = |fixed: &str, operands: &str| {
+        format!(
+            "abi lowered\n{fixed}\nfunction @f(i64, i64) -> i64 external {{\nblock0(v0: i64, v1: \
+             i64):\n    asm sideeffect \"\" ({operands})\n    v2 = iadd.i64 v0, v1\n    return \
+             v2\n}}\n"
+        )
+    };
+    // The sum after the statement reloads one spilled value, into the
+    // first scratch register.
+    let text = spilled(
+        &module("", "in \"{r11}\" i64 v0, in \"{r15}\" i64 v1"),
+        Target::LinuxGnu,
+    );
+    let after = text.split("#NO_APP").nth(1).unwrap();
+    assert!(after.contains("%r14") && !after.contains("%r11"), "{text}");
+    let text = spilled(
+        &module("fixed registers r14", "in \"{r10}\" i64 v0"),
+        Target::LinuxGnu,
+    );
+    let after = text.split("#NO_APP").nth(1).unwrap();
+    assert!(after.contains("%r15") && !after.contains("%r14"), "{text}");
+    assert!(!text.contains("pushq\t%r14"), "{text}");
+    let message = refusal(
+        &module(
+            "",
+            "in \"{r10}\" i64 v0, in \"{r15}\" i64 v1, in \"{r14}\" i64 v1, in \"{r13}\" i64 v1, \
+             in \"{r12}\" i64 v1",
+        ),
+        Target::LinuxGnu,
+    );
+    assert!(
+        message.ends_with(
+            "inline assembly with operands fixed in %r10 or %r11 and fewer than two of %rbx and \
+             %r12-%r15 free for spill code (in @f)"
+        ),
+        "{message}"
+    );
+}

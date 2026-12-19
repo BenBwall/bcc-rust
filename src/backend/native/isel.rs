@@ -280,6 +280,7 @@ pub(crate) fn select<'a>(
         (options.keep_frame_pointer || links_frame) && function.entry != EntryConvention::Naked;
     selector.func.general_regs = module.general_regs_only();
     selector.func.fixed = super::support::fixed_registers(module);
+    selector.func.scratch = asm::spill_scratch(module, body, selector.func.fixed)?;
     // A handler aligns its own stack, which leaves `%rsp` no fixed distance
     // from the processor's frame, and addresses its frame from `%rbp`. Neither
     // it nor a naked function names a return address or a caller's frame.
