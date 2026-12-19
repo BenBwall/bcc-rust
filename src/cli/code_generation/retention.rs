@@ -125,6 +125,17 @@ pub(super) fn prepare<'ir>(
                     FAILURE_STATUS,
                 )
             };
+            // An object or executable is never written over a directory,
+            // which the bundled assembler would replace when it is empty;
+            // opening it for writing reports the system's own error.
+            if path.is_dir() {
+                let error = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(path)
+                    .err()
+                    .unwrap_or_else(|| io::Error::from(io::ErrorKind::IsADirectory));
+                return Err(failure(error));
+            }
             if options.backend == BackEnd::Native {
                 // The native back end writes no AddressSanitizer or
                 // ThreadSanitizer instrumentation; the checks of

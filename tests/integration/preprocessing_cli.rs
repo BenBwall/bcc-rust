@@ -772,4 +772,124 @@ mod tests {
             .unwrap();
         child.wait_with_output().unwrap()
     }
+    /// Clang's `__has_warning` (Opus 1.5's `celt/x86/x86cpu.h` reads it
+    /// under `__clang__`) answers whether Clang 23's front end has the
+    /// warning group an option names, from one or more concatenated
+    /// ordinary string literals: a group with no warnings in it (`-Wabi`)
+    /// too, a negated option or `-Weverything` not. The expected lines are
+    /// the pinned Clang's `-E -P`. GCC has no such query.
+    #[test]
+    fn has_warning_answers_as_clang_does() {
+        let source = concat!(
+            "#ifdef __has_warning\ndefined\n#else\nundefined\n#endif\n",
+            "#if __has_warning(\"-Wextra-semi-stmt\")\nsemi\n#endif\n",
+            "#if __has_warning(\"-W\" \"unused\")\nconcatenated\n#endif\n",
+            "#if !__has_warning(\"-Wno-unused\") && !__has_warning(\"-Weverything\") \\\n",
+            "    && !__has_warning(\"-Wnot-a-group\")\nunknown\n#endif\n",
+            "#if __has_warning(\"-Wabi\")\nempty\n#endif\n",
+        );
+        assert_eq!(
+            preprocessed("--clang-mode", source),
+            "defined\nsemi\nconcatenated\nunknown\nempty\n"
+        );
+        assert_eq!(
+            preprocessed(
+                "--gcc-mode",
+                "#ifdef __has_warning\ndefined\n#else\nundefined\n#endif\n"
+            ),
+            "undefined\n"
+        );
+        let mut child = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+            .args(["--clang-mode", "-E", "-P", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"#if __has_warning(u8\"-Wunused\")\n#endif\n")
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(!output.status.success());
+        assert!(
+            text(&output).contains("expected string literal in '__has_warning'"),
+            "{}",
+            text(&output)
+        );
+        // Clang replaces no macro in the operand.
+        let mut child = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+            .args(["--clang-mode", "-E", "-P", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"#define WW \"-Wunused\"\n#if __has_warning(WW)\n#endif\n")
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(!output.status.success());
+        assert!(
+            text(&output).contains("expected string literal in '__has_warning'"),
+            "{}",
+            text(&output)
+        );
+    }
+    /// Every warning group `__has_warning` answers 1 for is one the Clang
+    /// identity's command line and pragmas take, as Clang 23's do: `-W`,
+    /// `-Wno-`, `-Werror=` and `#pragma clang diagnostic` name it without
+    /// an unknown-option warning (`-Wreturn-local-addr`, Clang's alias of
+    /// `-Wreturn-stack-address`, was the one bcc took for GCC's alone).
+    #[test]
+    fn every_group_has_warning_knows_is_an_option_clang_takes() {
+        use std::fmt::Write as _;
+
+        const GROUPS: &str =
+            include_str!("../../src/cli/personality/options/clang-warning-groups.list");
+        let names: Vec<&str> = GROUPS
+            .lines()
+            .skip(1)
+            .map(|line| line.trim_start_matches('~'))
+            .filter(|name| !name.is_empty())
+            .collect();
+        let mut source = String::new();
+        for name in &names {
+            writeln!(
+                source,
+                "#if !__has_warning(\"-W{name}\")\n#error {name}\n#endif\n#pragma clang \
+                 diagnostic warning \"-W{name}\""
+            )
+            .unwrap();
+        }
+        source.push_str("int x;\n");
+        let mut args = vec!["--clang-mode".to_owned(), "-fsyntax-only".to_owned()];
+        for name in &names {
+            args.push(format!("-W{name}"));
+            args.push(format!("-Wno-{name}"));
+            args.push(format!("-Werror={name}"));
+        }
+        args.extend(["-x".to_owned(), "c".to_owned(), "-".to_owned()]);
+        let mut child = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+            .args(&args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(source.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(names.len() > 1000, "{}", names.len());
+        clean(&output);
+    }
 }

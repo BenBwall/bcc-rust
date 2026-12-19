@@ -382,6 +382,8 @@ pub(crate) enum UnsupportedAttribute {
     /// GNU `mode` on an enumeration with a C23 fixed underlying type, which
     /// Clang gives the mode's width and GCC ignores.
     FixedEnumMode,
+    /// `#pragma weak NAME = TARGET`: `NAME` a weak alias of `TARGET`.
+    WeakPragmaAlias,
 }
 
 impl UnsupportedAttribute {
@@ -407,6 +409,8 @@ impl UnsupportedAttribute {
                  general registers only",
             | Self::FixedEnumMode =>
                 "the `mode` attribute on an enumeration with a fixed underlying type",
+            | Self::WeakPragmaAlias =>
+                "`#pragma weak NAME = TARGET`, which makes NAME a weak alias of TARGET",
             | Self::TargetX87Math =>
                 "a `target` attribute whose `fpmath=` asks for x87 floating-point arithmetic, with \
                  its excess precision",

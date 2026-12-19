@@ -1256,3 +1256,147 @@ fn x87_clobbers_keep_their_registers() {
         [SemanticErrorKind::InvalidAsm(AsmFault::UnknownRegister)]
     );
 }
+
+/// A clobber may name a register by its index in the compiler's own x86
+/// register table (mbedTLS 3.6's AES-NI key expansion clobbers `"0"`,
+/// `%rax`). GCC and Clang share the table's first eighteen entries and
+/// number the rest differently; each identity reads its compiler's numbers,
+/// and a number past the table, or of a register no clobber name reaches,
+/// is no register, as before.
+#[test]
+fn clobbers_name_registers_by_their_number_in_each_compilers_table() {
+    use crate::configuration::{
+        CompilerConfiguration,
+        CompilerIdentity::{
+            self,
+            Clang,
+            Gcc,
+        },
+    };
+    let clobbers = |identity: CompilerIdentity, name: &str| {
+        let source = format!("void f(void) {{ __asm__(\"\" : : : \"{name}\"); }}");
+        let mut result = None;
+        with_configuration(
+            &source,
+            CompilerConfiguration::default().with_compiler_identity(identity),
+            |context, s| {
+                result = (context.pending_error_count() == 0)
+                    .then(|| s.assembly.iter().next().map(|facts| facts.clobbers))
+                    .flatten();
+                drop(context.take_pending_errors());
+            },
+        );
+        result
+    };
+    let general = |register: u16| AsmClobbers {
+        general: 1 << register,
+        ..AsmClobbers::default()
+    };
+    let sse = |register: u32| AsmClobbers {
+        sse: 1 << register,
+        ..AsmClobbers::default()
+    };
+    let flags = AsmClobbers {
+        flags: true,
+        ..AsmClobbers::default()
+    };
+    for identity in [Gcc, Clang] {
+        // `ax`, `dx`, `cx`, `sp`, `st(1)`, `flags`.
+        assert_eq!(clobbers(identity, "0"), Some(general(0)), "{identity:?}");
+        assert_eq!(clobbers(identity, "1"), Some(general(2)), "{identity:?}");
+        assert_eq!(clobbers(identity, "2"), Some(general(1)), "{identity:?}");
+        assert_eq!(clobbers(identity, "7"), Some(general(4)), "{identity:?}");
+        assert_eq!(
+            clobbers(identity, "9"),
+            Some(AsmClobbers {
+                x87: 0b10,
+                ..AsmClobbers::default()
+            }),
+            "{identity:?}"
+        );
+        assert_eq!(clobbers(identity, "17"), Some(flags), "{identity:?}");
+        // Both take `%` or `#` before a number or a name.
+        assert_eq!(clobbers(identity, "#3"), Some(general(3)), "{identity:?}");
+        assert_eq!(clobbers(identity, "#rax"), Some(general(0)), "{identity:?}");
+    }
+    // `argp`: GCC refuses it; Clang takes it, and the registers its code
+    // never allocates, as clobbers that change nothing.
+    assert_eq!(clobbers(Gcc, "16"), None);
+    for name in [
+        "16", "argp", "frame", "cr0", "dr7", "bnd3", "tmm7", "r16", "r31",
+    ] {
+        assert_eq!(
+            clobbers(Clang, name),
+            Some(AsmClobbers::default()),
+            "{name}"
+        );
+    }
+    assert_eq!(clobbers(Gcc, "cr0"), None);
+    // GCC 14: `fpsr`, `frame`, `xmm0`, `mm0`, `r8`, `xmm8`, `xmm16`, `k1`,
+    // then `r16`-`r31` and the end of the table.
+    for (name, expected) in [
+        ("18", Some(flags)),
+        ("19", None),
+        ("20", Some(sse(0))),
+        (
+            "28",
+            Some(AsmClobbers {
+                mmx: 1,
+                ..AsmClobbers::default()
+            }),
+        ),
+        ("36", Some(general(8))),
+        ("44", Some(sse(8))),
+        ("52", Some(sse(16))),
+        (
+            "69",
+            Some(AsmClobbers {
+                mask: 0b10,
+                ..AsmClobbers::default()
+            }),
+        ),
+        ("76", None),
+        ("92", None),
+        ("0x14", None),
+    ] {
+        assert_eq!(clobbers(Gcc, name), expected, "GCC {name}");
+    }
+    // Clang 23: `fpcr`, `fpsr`, `dirflag`, `frame`, `xmm0`, `mm0`, `r8`,
+    // `xmm8`, `ymm1`, `xmm16`, `ymm17`, `zmm31`, `k7`, `cr0`, the end of
+    // the table, and numbers in the radix their prefix gives.
+    for (name, expected) in [
+        ("18", Some(flags)),
+        ("20", Some(flags)),
+        ("21", Some(AsmClobbers::default())),
+        ("22", Some(sse(0))),
+        (
+            "30",
+            Some(AsmClobbers {
+                mmx: 1,
+                ..AsmClobbers::default()
+            }),
+        ),
+        ("38", Some(general(8))),
+        ("46", Some(sse(8))),
+        ("55", Some(sse(1))),
+        ("70", Some(sse(16))),
+        ("87", Some(sse(17))),
+        ("133", Some(sse(31))),
+        (
+            "141",
+            Some(AsmClobbers {
+                mask: 0x80,
+                ..AsmClobbers::default()
+            }),
+        ),
+        ("142", Some(AsmClobbers::default())),
+        ("180", Some(AsmClobbers::default())),
+        ("181", None),
+        ("0x16", Some(sse(0))),
+        ("026", Some(sse(0))),
+        ("0b10110", Some(sse(0))),
+        ("0x", None),
+    ] {
+        assert_eq!(clobbers(Clang, name), expected, "Clang {name}");
+    }
+}

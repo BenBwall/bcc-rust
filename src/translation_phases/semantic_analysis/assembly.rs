@@ -193,9 +193,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let operands = self.assembly_operands(asm, &names, outputs, &constraints, x87_clobbers)?;
         let mut valid = true;
         let mut clobbers = AsmClobbers::default();
+        let rules = self.context.configuration.compiler_identity().rules();
         for &token in asm.clobbers {
             let name = self.assembly_string(token)?;
-            if !registers::clobber(name, &mut clobbers) {
+            if !registers::clobber(name, rules, &mut clobbers) {
                 self.assembly_error(
                     AsmFault::UnknownRegister,
                     token.source_vectors,
@@ -841,7 +842,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             if let TokenType::String(StringTokenType::String(id)) = token.kind
                 && let Some(name) = self.context.literal_text_in(self.scratch, id, false)
             {
-                _ = registers::clobber(name, &mut clobbers);
+                _ = registers::clobber(
+                    name,
+                    self.context.configuration.compiler_identity().rules(),
+                    &mut clobbers,
+                );
             }
         }
         clobbers.x87

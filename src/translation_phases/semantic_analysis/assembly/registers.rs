@@ -130,9 +130,21 @@ pub(in crate::translation_phases::semantic_analysis) fn register_variable(
 }
 
 /// Adds the clobber `name` to `clobbers`; `false` for a name that is not
-/// an x86-64 register or `memory`.
-pub(super) fn clobber(name: &str, clobbers: &mut AsmClobbers) -> bool {
-    let name = name.strip_prefix('%').unwrap_or(name);
+/// an x86-64 register or `memory`. A number names the register at that
+/// index of the compiler's own x86 register table, which GCC and Clang
+/// number differently from the flags on ([`numbered_clobber`]).
+pub(super) fn clobber(name: &str, rules: RuleSet, clobbers: &mut AsmClobbers) -> bool {
+    // Both compilers take a `%` or `#` before the name.
+    let name = name
+        .strip_prefix('%')
+        .or_else(|| name.strip_prefix('#'))
+        .unwrap_or(name);
+    if name.starts_with(|first: char| first.is_ascii_digit()) {
+        return numbered_clobber(name, rules, clobbers);
+    }
+    if rules == RuleSet::Clang && clang_unallocated(name) {
+        return true;
+    }
     match name {
         | "memory" => clobbers.memory = true,
         | "cc" | "flags" | "eflags" | "rflags" | "dirflag" | "fpsr" | "fpcr" | "mxcsr" =>
@@ -160,6 +172,130 @@ pub(super) fn clobber(name: &str, clobbers: &mut AsmClobbers) -> bool {
             },
     }
     true
+}
+
+/// What a register of a compiler's x86 register table is, for a clobber.
+#[derive(Clone, Copy)]
+enum TableEntry {
+    /// The general registers in GCC's order (`ax`, `dx`, `cx`, `bx`, `si`,
+    /// `di`, `bp`, `sp`), then `r8`-`r15`, by hardware encoding.
+    General(u32),
+    /// `st`, `st(1)`-`st(7)`.
+    X87(u32),
+    /// `flags`, `fpsr`, `fpcr`, `dirflag`.
+    Flags,
+    /// `xmm`, `ymm` or `zmm` N.
+    Sse(u32),
+    /// `mm0`-`mm7`.
+    Mmx(u32),
+    /// `k0`-`k7`.
+    Mask(u32),
+    /// A register no clobber by name reaches either (`argp`, `frame`,
+    /// control, debug, bound and tile registers, `r16`-`r31`).
+    Unnamed,
+}
+
+/// The register at `index` of the compiler's x86 register table: GCC
+/// 14's `REGISTER_NAMES` (`gcc/config/i386/i386.h`) or Clang 23's
+/// `GCCRegNames` (`clang/lib/Basic/Targets/X86.cpp`), which share the first
+/// eighteen entries.
+fn table_entry(index: u32, rules: RuleSet) -> Option<TableEntry> {
+    const GENERAL: [u32; 8] = [0, 2, 1, 3, 6, 7, 5, 4];
+    let entry = match (rules, index) {
+        | (_, 0..8) => TableEntry::General(GENERAL[index as usize]),
+        | (_, 8..16) => TableEntry::X87(index - 8),
+        // `argp`; GCC's `frame` and APX registers; Clang's `frame` and its
+        // control, debug, bound, tile and APX registers.
+        | (_, 16) | (RuleSet::Gcc, 19 | 76..92) | (RuleSet::Clang, 21 | 142..181) =>
+            TableEntry::Unnamed,
+        // `flags`; GCC's `fpsr`; Clang's `fpcr`, `fpsr` and `dirflag`.
+        | (_, 17) | (RuleSet::Gcc, 18) | (RuleSet::Clang, 18..21) => TableEntry::Flags,
+        // GCC: `xmm0`-`xmm7`, `mm0`-`mm7`, `r8`-`r15`, `xmm8`-`xmm31`,
+        // `k0`-`k7`.
+        | (RuleSet::Gcc, 20..28) => TableEntry::Sse(index - 20),
+        | (RuleSet::Gcc, 28..36) => TableEntry::Mmx(index - 28),
+        | (RuleSet::Gcc, 36..44) => TableEntry::General(index - 28),
+        | (RuleSet::Gcc, 44..68) => TableEntry::Sse(index - 36),
+        | (RuleSet::Gcc, 68..76) => TableEntry::Mask(index - 68),
+        // Clang: `xmm0`-`xmm7`, `mm0`-`mm7`, `r8`-`r15`, `xmm8`-`xmm15`,
+        // `ymm0`-`ymm15` and `xmm16`-`xmm31`, `ymm16`-`ymm31`,
+        // `zmm0`-`zmm31`, `k0`-`k7`.
+        | (RuleSet::Clang, 22..30) => TableEntry::Sse(index - 22),
+        | (RuleSet::Clang, 30..38) => TableEntry::Mmx(index - 30),
+        | (RuleSet::Clang, 38..46) => TableEntry::General(index - 30),
+        | (RuleSet::Clang, 46..54) => TableEntry::Sse(index - 38),
+        | (RuleSet::Clang, 54..86) => TableEntry::Sse(index - 54),
+        | (RuleSet::Clang, 86..102) => TableEntry::Sse(index - 70),
+        | (RuleSet::Clang, 102..134) => TableEntry::Sse(index - 102),
+        | (RuleSet::Clang, 134..142) => TableEntry::Mask(index - 134),
+        | _ => return None,
+    };
+    Some(entry)
+}
+
+/// Adds the clobber a register number names (mbedTLS's `"0"`, `%rax`).
+/// GCC reads the digits in decimal; Clang reads the number in the radix its
+/// prefix gives (`0x`, `0b`, `0o`, or a leading `0` for octal), as LLVM's
+/// `StringRef::getAsInteger(0, ...)` does. A number past the table, or one
+/// that names a register no clobber name reaches, is no register.
+fn numbered_clobber(name: &str, rules: RuleSet, clobbers: &mut AsmClobbers) -> bool {
+    let number = match rules {
+        | RuleSet::Gcc => name
+            .bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| name.parse::<u32>().ok())
+            .flatten(),
+        | RuleSet::Clang => {
+            let (digits, radix) = match name.get(..2) {
+                | Some("0x" | "0X") => (&name[2..], 16),
+                | Some("0b" | "0B") => (&name[2..], 2),
+                | Some("0o" | "0O") => (&name[2..], 8),
+                | _ if name.len() > 1 && name.starts_with('0') => (&name[1..], 8),
+                | _ => (name, 10),
+            };
+            (!digits.is_empty() && !digits.starts_with(['+', '-']))
+                .then(|| u32::from_str_radix(digits, radix).ok())
+                .flatten()
+        },
+    };
+    match number.and_then(|number| table_entry(number, rules)) {
+        | Some(TableEntry::General(register)) => clobbers.general |= 1 << register,
+        | Some(TableEntry::X87(register)) => clobbers.x87 |= 1 << register,
+        | Some(TableEntry::Flags) => clobbers.flags = true,
+        | Some(TableEntry::Sse(register)) => clobbers.sse |= 1 << register,
+        | Some(TableEntry::Mmx(register)) => clobbers.mmx |= 1 << register,
+        | Some(TableEntry::Mask(register)) => clobbers.mask |= 1 << register,
+        // Clang takes the registers its code never allocates and the
+        // pseudo-registers as clobbers that change nothing; GCC refuses them.
+        | Some(TableEntry::Unnamed) => return rules == RuleSet::Clang,
+        | None => return false,
+    }
+    true
+}
+
+/// Clang's register names that no code it generates allocates (`argp`,
+/// `frame`, the control, debug, bound and tile registers, and APX's `r16`
+/// to `r31`): a clobber of one changes nothing (`GCCRegNames` in
+/// `clang/lib/Basic/Targets/X86.cpp`).
+fn clang_unallocated(name: &str) -> bool {
+    matches!(
+        name,
+        "argp"
+            | "frame"
+            | "cr0"
+            | "cr2"
+            | "cr3"
+            | "cr4"
+            | "cr8"
+            | "dr0"
+            | "dr1"
+            | "dr2"
+            | "dr3"
+            | "dr6"
+            | "dr7"
+    ) || numbered(name, &["bnd"], 4).is_some()
+        || numbered(name, &["tmm"], 8).is_some()
+        || numbered(name, &["r"], 32).is_some_and(|register| register >= 16)
 }
 
 /// The hardware encoding of a general register named at any width.

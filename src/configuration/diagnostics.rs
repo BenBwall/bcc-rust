@@ -620,6 +620,10 @@ impl CompilerConfiguration {
             // GCC's name for the group bcc knows by Clang's.
             | "discarded-qualifiers" if !clang =>
                 self.with_pragma_group(DiagnosticGroup::PointerQualifiers, class),
+            // Clang's alias for its `-Wreturn-stack-address`, kept for GCC's
+            // name (`DiagnosticGroups.td`).
+            | "return-local-addr" if clang =>
+                self.with_pragma_group(DiagnosticGroup::ReturnStackAddress, class),
             | _ => DiagnosticGroup::parse(name)
                 .map_or(self, |group| self.with_pragma_group(group, class)),
         }
@@ -1896,7 +1900,6 @@ impl DiagnosticGroup {
             self,
             Self::Normalized
                 | Self::PedanticNormalized
-                | Self::ReturnLocalAddr
                 | Self::ShadowLocal
                 | Self::ShadowCompatibleLocal
                 | Self::FormatContainsNul
@@ -1913,6 +1916,9 @@ impl DiagnosticGroup {
             || matches!(
                 self,
                 Self::ConstantPromotion
+                    // Clang's `-Wreturn-local-addr` names its
+                    // `-Wreturn-stack-address`, which `-Weverything` reaches.
+                    | Self::ReturnLocalAddr
                     | Self::DeclarationMissingParameterType
                     | Self::GccShiftOverflow
             )
