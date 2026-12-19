@@ -188,6 +188,7 @@ class Intrinsic:
     feature: str = ""             # Clang's `target` string ("" if none)
     result: str = ""              # result type (functions)
     params: list = field(default_factory=list)  # [(kind, type)], kind value/pointer/immediate/lvalue
+    forwards: object = None       # a macro's `forwarded` call, if any
 
 
 # --------------------------------------------------------------------------
@@ -332,8 +333,43 @@ def parse_macros(defines, resource):
         else:
             for param in params:
                 item.params.append(classify_macro_parameter(param, body))
+        item.forwards = forwarded(params, body)
         macros[name] = item
+    # A macro that forwards its operands to another, uncast
+    # (`_mm512_mask_cmpeq_epi16_mask(k, A, B)` to `_mm512_mask_cmp_epi16_mask`),
+    # takes their kinds from that one.
+    for _ in range(2):
+        for item in macros.values():
+            target, positions = item.forwards or (None, {})
+            if target in macros:
+                for index, position in positions.items():
+                    if position < len(macros[target].params):
+                        item.params[index] = list(macros[target].params[position])
     return list(macros.values())
+
+
+def forwarded(params, body):
+    """`(callee, {parameter index: argument position})` when `body` is one call
+    of a macro with parameters among its arguments, as `(k)` or `k`."""
+    call = re.match(r"^\s*(\w+)\s*\((.*)\)\s*$", body)
+    if not call:
+        return None
+    arguments, depth, current = [], 0, ""
+    for c in call[2]:
+        if c == "," and depth == 0:
+            arguments.append(current.strip())
+            current = ""
+            continue
+        depth += c in "([{"
+        depth -= c in ")]}"
+        current += c
+    arguments.append(current.strip())
+    positions = {}
+    for index, param in enumerate(params):
+        for position, argument in enumerate(arguments):
+            if argument in (param, f"({param})"):
+                positions[index] = position
+    return call[1], positions
 
 
 # Macros whose operands their expansion does not cast: lvalues they assign.
