@@ -568,6 +568,37 @@ class EndToEndTests(unittest.TestCase):
             self.run_main()
         self.assertFalse((self.output / "work").exists())
 
+    def test_a_finished_step_leaves_nothing_running(self):
+        # A step that leaves a process behind (as nginx's daemon would).
+        marker = self.output / "leftover.pid"
+        self.manifest["tiny"]["steps"].append({
+            "name": "daemon", "kind": "test", "timeout": 60,
+            "argv": ["sh", "-c", f"sleep 300 & echo $! > {marker}"]})
+        self.assertEqual(self.run_main(), 0)
+        pid = int(marker.read_text())
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    def test_a_missing_compiler_stops_before_any_work(self):
+        # An earlier run's logs and results stay; nothing new is made.
+        self.assertEqual(self.run_main(), 0)
+        logs = self.output / "logs" / "tiny-bcc"
+        self.assertTrue(logs.is_dir())
+        with self.assertRaises(SystemExit) as stop:
+            self.run_main("--cc", str(self.output / "no-such-cc"))
+        self.assertIn("no such executable", str(stop.exception.code))
+        self.assertTrue(logs.is_dir())
+        self.assertTrue((self.output / "tiny-bcc.json").is_file())
+        self.assertFalse((self.output / "work" / "tiny-bcc").exists())
+        self.assertFalse((self.output / "bin" / "tiny-bcc").exists())
+
     def test_an_interrupted_run_removes_its_work_tree(self):
         self.manifest["tiny"]["steps"][1]["env"]["SLEEP"] = "1"
         script = (f"import sys; sys.path.insert(0, {str(Path(rwb.__file__).parent)!r})\n"

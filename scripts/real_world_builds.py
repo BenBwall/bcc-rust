@@ -145,6 +145,12 @@ def run_project(manifest, args):
             word for flag in flags for word in ("-Xbcc", flag)]
         label += f"-{args.personality}"
     flags += args.flag
+    # The compiler is checked, and hashed, before anything is created or
+    # removed, so that a wrong path leaves an earlier run's results alone.
+    compiler = Path(compiler).resolve()
+    if not compiler.is_file() or not os.access(compiler, os.X_OK):
+        sys.exit(f"{compiler}: no such executable (the arm's compiler)")
+    compiler_sha256 = sha256_file(compiler)
     output = args.output.resolve()
     sources = args.sources.resolve()
     for archive in project["archives"]:
@@ -167,7 +173,7 @@ def run_project(manifest, args):
         "project": args.project, "version": project["version"], "arm": args.arm,
         "personality": args.personality, "compiler": str(Path(compiler).resolve()),
         # Which build of the compiler ran, for a campaign that rebuilds it.
-        "compiler_sha256": sha256_file(Path(compiler).resolve()),
+        "compiler_sha256": compiler_sha256,
         "flags": flags, "label": label, "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "steps": [], "status": "pass",
     }
@@ -262,6 +268,7 @@ def run_step(step, variables, logs, args):
         if _ACTIVE["deferred"] is not None:
             _interrupted(_ACTIVE["deferred"], None)
         process.wait()
+        stop_leftovers(process, None if args.no_sandbox else unit)
     seconds = time.monotonic() - start
     _ACTIVE.update(scope=None, process=None)
     if stdin:
@@ -282,6 +289,20 @@ def run_step(step, variables, logs, args):
         body = output_body(text, step.get("record_output"))
         outcome["output_sha256"] = hashlib.sha256(body.encode()).hexdigest()
     return outcome
+
+
+def stop_leftovers(process, scope):
+    """Stop what a finished step left running: a daemon it started (nginx)
+    or a process still waiting on a hung client. Everything in the step's
+    scope goes, and without a scope, its process group (the step ran in a
+    session of its own); nothing outside them is touched."""
+    if scope:
+        subprocess.run(["systemctl", "--user", "stop", f"{scope}.scope"],
+                       check=False, capture_output=True)
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
 
 
 def sandbox(argv, deadline, memory_max, unit, disabled, loopback=False, short=None):

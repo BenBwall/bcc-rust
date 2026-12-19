@@ -33,6 +33,8 @@ objs/nginx -p "$t" -c conf/nginx.conf -t 2>&1 && echo "ok config-test" || echo "
 objs/nginx -p "$t" -c conf/nginx.conf || { echo "FAIL start"; cat "$t/logs/error.log"; exit 1; }
 sleep 1
 url=http://127.0.0.1:18081
+# Each request gives up after 10 seconds rather than hanging the step.
+curl() { command curl --max-time 10 "$@"; }
 check static "$(curl -s $url/index.html | cksum)" "$(cksum < "$t/html/index.html")"
 check gzip "$(curl -s -H 'Accept-Encoding: gzip' $url/index.html | gzip -dc | cksum)" "$(cksum < "$t/html/index.html")"
 check gzip-header "$(curl -s -o /dev/null -w '%{size_download}' -H 'Accept-Encoding: gzip' $url/index.html | awk '{print ($1 < 2000)}')" 1
