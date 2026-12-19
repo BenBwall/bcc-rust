@@ -1469,8 +1469,7 @@ void f(int x, unsigned v)                  {{
 
     /// Runs the compiler on `source` from a pipe, with transparent huge
     /// pages allowed or not, and returns what smaps says of the arena region
-    /// holding at least 2 MiB (a mapping of at least 1 GiB: bcc reserves
-    /// 100 GiB a region) while the compiler still waits for the end of its
+    /// holding the source while the compiler still waits for the end of its
     /// input; `None` if smaps has no `THPeligible` field. The compilation
     /// must succeed.
     fn held_source_region(source: &str, allowed: bool) -> Option<HugePages> {
@@ -1524,9 +1523,11 @@ void f(int x, unsigned v)                  {{
         region
     }
 
-    /// The first mapping in `smaps` of at least 1 GiB that holds at least
+    /// The mapping in `smaps` reserved without commit charge (`nr`), as
+    /// bcc reserves its regions, that holds the most, once it holds at least
     /// 2 MiB, as `Some(None)` when smaps has no `THPeligible` field; `None`
-    /// while there is no such mapping.
+    /// while there is no such mapping. A region's committed part is a
+    /// mapping of its own, whose flags it keeps.
     fn arena_region(smaps: &str) -> Option<Option<HugePages>> {
         let field = |lines: &[&str], name: &str| {
             lines.iter().find_map(|line| {
@@ -1537,19 +1538,21 @@ void f(int x, unsigned v)                  {{
                     .ok()
             })
         };
+        let flags = |lines: &[&str], flag: &str| {
+            lines
+                .last()
+                .and_then(|line| line.strip_prefix("VmFlags:"))
+                .is_some_and(|flags| flags.split_whitespace().any(|name| name == flag))
+        };
         let lines: Vec<&str> = smaps.lines().collect();
         lines
             .split_inclusive(|line| line.starts_with("VmFlags:"))
-            .find(|mapping| {
-                field(mapping, "Size:").is_some_and(|kibs| kibs >= 1 << 20)
-                    && field(mapping, "Rss:").is_some_and(|kibs| kibs >= 2048)
-            })
+            .filter(|mapping| flags(mapping, "nr"))
+            .max_by_key(|mapping| field(mapping, "Rss:").unwrap_or(0))
+            .filter(|mapping| field(mapping, "Rss:").is_some_and(|kibs| kibs >= 2048))
             .map(|mapping| {
                 field(mapping, "THPeligible:").map(|eligible| HugePages {
-                    advised:   mapping
-                        .last()
-                        .and_then(|line| line.strip_prefix("VmFlags:"))
-                        .is_some_and(|flags| flags.split_whitespace().any(|flag| flag == "hg")),
+                    advised:   flags(mapping, "hg"),
                     eligible:  eligible == 1,
                     huge_kibs: field(mapping, "AnonHugePages:").unwrap_or(0),
                 })
