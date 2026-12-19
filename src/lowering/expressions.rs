@@ -2812,7 +2812,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         let vectors = match own_avx {
             | Some(binding) => self.unit.function_vectors(binding),
             | None if caller_avx && direct.is_none() => self.unit.avx_vectors(),
-            | None => command_line,
+            | None => direct.map_or(command_line, |binding| self.unit.function_vectors(binding)),
         };
         // A vector AVX passes whole travels as a named one, since the callee
         // has no `...` to read it from; Clang's `isNoProtoCallVariadic` makes

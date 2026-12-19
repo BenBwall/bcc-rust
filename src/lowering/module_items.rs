@@ -1207,11 +1207,26 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
     /// Clang `X86_64ABIInfo::classifyReturnType` and
     /// `X86_64ABIInfo::getIndirectReturnResult`
     /// (`clang/lib/CodeGen/Targets/X86.cpp`).
+    ///
+    /// A function only this unit calls, internal and with no address taken,
+    /// keeps its 64-byte vectors in memory, bcc's own convention, which
+    /// every back end compiles (the native back end allocates no ZMM
+    /// register; `docs/design/avx512.md`).
     pub(super) fn function_vectors(&self, binding: usize) -> VectorAvx {
-        if self.own_avx(binding) {
+        let vectors = if self.own_avx(binding) {
             self.avx_vectors()
         } else {
             self.command_line_vectors()
+        };
+        if self.sema.bindings[binding].linkage == Linkage::Internal
+            && !self.addressed_functions.contains(&binding)
+        {
+            VectorAvx {
+                zmm: Zmm::Memory,
+                ..vectors
+            }
+        } else {
+            vectors
         }
     }
 
