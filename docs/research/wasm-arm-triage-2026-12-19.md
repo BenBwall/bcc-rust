@@ -36,7 +36,13 @@ because of a bcc miscompile; the two that do are environment differences
   sysroot), installed under `~/.local/wasi-sdk-34` on this machine, at
   `-O0` with each test's applied options and `-lm`, run by the same
   `run.mjs` (`build/scratch.wasm/tools/clang_ref.py`, `clang_ref_dg.py`).
-  Its default stack is 64 KiB against bcc's 1 MiB.
+  Its default stack is 64 KiB against bcc's 1 MiB. The repository's pinned
+  Clang 23.1.5 (`target/llvm/bin/clang`) has no wasm32 runtime, so the
+  review round's probes (the call adapter's cases, the `musttail` chains,
+  structure and wide-result tail calls, library interposition,
+  `__has_attribute (musttail)`) were also compiled to objects by it and
+  linked with wasi-sdk's libraries: every outcome is wasi-sdk's Clang's.
+  The `clang` on PATH (Clang 18) was not used.
 - **Corpus.** GCC 15.2.0's testsuite, the 1,677 top-level execute sources
   and the 2,117 `gcc.dg` and `gcc.dg/torture` run tests the `gcc.dg`
   runner selects.
