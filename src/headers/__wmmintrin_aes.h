@@ -14,6 +14,16 @@
 #ifndef __WMMINTRIN_AES_H
 #define __WMMINTRIN_AES_H
 
+/* GCC's header defines what follows in a `#pragma GCC target` region,
+   which declares the extension's builtins from there on, also under -E
+   (`ix86_add_new_builtins`). bcc's functions carry their own `target`
+   attributes, so the region holds nothing. */
+#if !defined(__clang__) && defined(__GNUC__) && !defined(__AES__)
+#pragma GCC push_options
+#pragma GCC target("aes")
+#pragma GCC pop_options
+#endif
+
 /* Define the default attributes for the functions in this file. */
 #define __DEFAULT_FN_ATTRS __attribute__((__always_inline__, __nodebug__, __target__("aes"), __min_vector_width__(128)))
 

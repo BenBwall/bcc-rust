@@ -40,6 +40,7 @@
 //! GCC manual, "x86 Options" and "x86 Function Attributes"; Clang Command Line
 //! Reference, "X86"; Clang Attributes Reference, "target".
 
+mod gcc_builtins;
 mod table;
 
 use std::{
@@ -1503,6 +1504,78 @@ fn native_cpuid() -> u128 {
 #[cfg(not(target_arch = "x86_64"))]
 const fn native() -> u128 {
     0
+}
+
+/// When GCC declares an x86 builtin (`gcc_builtins.rs`, measured from GCC
+/// 14 by `scripts/generate_x86_gcc_builtin_isa.py`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum GccDeclared {
+    /// From the start of every translation unit.
+    Always,
+    /// Once any of these ISA extensions has been enabled.
+    Isa(&'static [&'static str]),
+    /// Never: Clang's name, which GCC lacks.
+    Never,
+}
+
+/// The ISA extensions whose x86 builtins GCC has declared so far in a
+/// translation unit: those of the command line, and of each `#pragma GCC
+/// target` and `target` attribute it has read, since GCC declares a
+/// builtin once anything enables its extension and keeps it declared
+/// (`ix86_add_new_builtins` in GCC's `i386-builtins.cc`). A builtin not
+/// yet declared is unknown to `__has_builtin` and an implicit declaration
+/// when called.
+/// GNU extension: GCC manual, "x86 Built-in Functions".
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) struct DeclaredIsa(u128);
+
+impl DeclaredIsa {
+    /// The extensions `features`, the command line's, enable.
+    pub(crate) const fn of_command_line(features: X86Features) -> Self {
+        Self(features.enabled())
+    }
+
+    /// The extensions a `target` attribute or pragma's `target` enables.
+    pub(crate) const fn of_target(target: &FunctionTarget) -> Self {
+        Self(target.features.enabled())
+    }
+
+    /// Both sets.
+    #[must_use]
+    pub(crate) const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// Whether GCC has declared the builtin `name` by now. A name outside
+    /// GCC's table (not an x86 builtin of bcc's registry) is not this
+    /// rule's to decide.
+    pub(crate) fn declares(self, name: &str) -> bool {
+        match gcc_declared(name) {
+            | None | Some(GccDeclared::Always) => true,
+            | Some(GccDeclared::Never) => false,
+            | Some(GccDeclared::Isa(extensions)) => extensions.iter().any(|extension| {
+                FEATURES
+                    .iter()
+                    .position(|feature| feature.name == *extension)
+                    .is_some_and(|bit| self.0 & (1 << bit) != 0)
+            }),
+        }
+    }
+
+    /// Whether the builtin `name` waits for an ISA extension under GCC,
+    /// so that whether it is declared depends on where it is used.
+    pub(crate) fn gated(name: &str) -> bool {
+        matches!(gcc_declared(name), Some(GccDeclared::Isa(_)))
+    }
+}
+
+/// GCC's row for the builtin `name`.
+fn gcc_declared(name: &str) -> Option<GccDeclared> {
+    let table = &gcc_builtins::GCC_BUILTINS;
+    table
+        .binary_search_by(|&(builtin, _)| builtin.cmp(name))
+        .ok()
+        .map(|row| table[row].1)
 }
 
 #[cfg(test)]

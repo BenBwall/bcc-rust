@@ -12,6 +12,16 @@
 #ifndef __XSAVECINTRIN_H
 #define __XSAVECINTRIN_H
 
+/* GCC's header defines what follows in a `#pragma GCC target` region,
+   which declares the extension's builtins from there on, also under -E
+   (`ix86_add_new_builtins`). bcc's functions carry their own `target`
+   attributes, so the region holds nothing. */
+#if !defined(__clang__) && defined(__GNUC__) && !defined(__XSAVEC__)
+#pragma GCC push_options
+#pragma GCC target("xsavec")
+#pragma GCC pop_options
+#endif
+
 static __inline__ void __attribute__((__always_inline__, __nodebug__, __target__("xsavec")))
 _xsavec(void *__p, unsigned long long __m) {
   __BCC_XSAVE_ASM("xsavec", __p, __m);

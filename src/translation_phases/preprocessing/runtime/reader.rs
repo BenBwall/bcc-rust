@@ -126,10 +126,65 @@ impl Expander<'_, '_, '_, '_> {
         // Count before string lookahead: a pragma read beyond a string belongs
         // after that output token, even while its concatenation is pending.
         self.context.preprocessed_tokens += 1;
-        if self.state.as_text {
-            return Some(token);
+        let token = if self.state.as_text {
+            token
+        } else {
+            self.concatenate_adjacent_strings(token)
+        };
+        if !self.context.gcc_declared_isa.is_empty() && !self.state.as_text {
+            self.watch_target_attribute(token);
         }
-        Some(self.concatenate_adjacent_strings(token))
+        Some(token)
+    }
+
+    /// Follows the output toward a GCC `target` attribute, whose option
+    /// lists declare GCC's builtins of the extensions they enable from there
+    /// on (`target_attribute.rs`). Only under the GCC identity, which keeps
+    /// the record, and only when compiling: GCC's `-E` runs no parser.
+    /// GNU extension: GCC manual, "x86 Function Attributes", `target`.
+    fn watch_target_attribute(&mut self, token: Token) {
+        use super::{
+            super::token::{
+                KeywordTokenType,
+                OperatorTokenType as O,
+                StringTokenType,
+                TokenType,
+            },
+            target_attribute::Lexeme,
+        };
+        let lexeme = match token.kind {
+            | TokenType::Keyword(KeywordTokenType::Attribute) => Lexeme::Attribute,
+            | TokenType::Identifier => match self.context.string_cache.at(token.contents) {
+                | "target" | "__target__" => Lexeme::Target,
+                | "gnu" | "__gnu__" => Lexeme::Gnu,
+                | _ => Lexeme::Other,
+            },
+            | TokenType::Operator(O::OpeningParenthesis) => Lexeme::OpenParenthesis,
+            | TokenType::Operator(O::ClosingParenthesis) => Lexeme::CloseParenthesis,
+            | TokenType::Operator(O::OpeningSquareBracket) => Lexeme::OpenBracket,
+            | TokenType::Operator(O::ClosingSquareBracket) => Lexeme::CloseBracket,
+            | TokenType::Operator(O::Comma) => Lexeme::Comma,
+            | TokenType::Operator(O::Colon) => Lexeme::Colon,
+            | TokenType::String(StringTokenType::String(_)) => Lexeme::String,
+            | _ => Lexeme::Other,
+        };
+        let (next, options) = self.state.target_attribute.next(lexeme);
+        self.state.target_attribute = next;
+        if options
+            && let TokenType::String(StringTokenType::String(id)) = token.kind
+            && let Some(text) = self.context.literal_text_in(self.scratch, id, false)
+        {
+            self.declare_target_isa(text);
+        }
+    }
+
+    /// Declares GCC's builtins of the extensions the `target` list `text`
+    /// enables.
+    fn declare_target_isa(&mut self, text: &str) {
+        let command_line = self.context.configuration.code_options().x86_features;
+        let target = command_line.target_attribute(text);
+        self.context
+            .declare_gcc_isa(crate::target::DeclaredIsa::of_target(&target));
     }
 }
 

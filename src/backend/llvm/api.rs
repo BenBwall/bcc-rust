@@ -44,6 +44,7 @@ use llvm_sys::{
         LLVMVerifierFailureAction,
         LLVMVerifyModule,
     },
+    bit_writer::LLVMWriteBitcodeToMemoryBuffer,
     core::{
         LLVMAddAlias2,
         LLVMAddAttributeAtIndex,
@@ -2011,6 +2012,13 @@ impl<'id> Session<'id> {
         let message = Message(error);
         self.diagnostics.check()?;
         if failed != 0 { Err(message) } else { Ok(()) }
+    }
+
+    /// The module in LLVM's bitcode format.
+    pub(super) fn bitcode(&self) -> Buffer {
+        // SAFETY: A live module; the returned buffer is owned and disposed
+        // by `Buffer`.
+        Buffer(unsafe { LLVMWriteBitcodeToMemoryBuffer(self.module) })
     }
 
     pub(super) fn print(&self) -> PrintedModule {

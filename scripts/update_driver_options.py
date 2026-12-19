@@ -251,6 +251,32 @@ def clang_warning_groups(groups_inc):
     )
 
 
+def clang_remark_groups(groups_inc):
+    """The groups the pinned Clang's `-R` takes, in its table's order, as
+    lines for `known.rs`: those with a remark among their diagnostics or
+    their subgroups', as `getDiagnosticsInGroup` finds them for remarks
+    (`ProcessWarningOptions` calls any other `-R` an unknown remark
+    option)."""
+    text = Path(groups_inc).read_text()
+    arrays = {
+        match.group(1): [item.strip() for item in match.group(2).split(",") if item.strip()]
+        for match in DIAG_ARRAY.finditer(text)
+    }
+    entries = [match.groups() for match in DIAG_ENTRY.finditer(text)]
+
+    def remarks(index):
+        _, members, subgroups = entries[index]
+        found = any(diagnostic.startswith("diag::remark_") for diagnostic in arrays.get(members, []))
+        return found or any(remarks(int(subgroup)) for subgroup in arrays.get(subgroups, []))
+
+    lines = [name for index, (name, _, _) in enumerate(entries) if name and remarks(index)]
+    return (
+        "# pinned Clang's remark groups (DiagnosticGroups.inc), which -R takes; "
+        "regenerate with scripts/update_driver_options.py --diagnostic-groups\n"
+        + "".join(f"{line}\n" for line in lines)
+    )
+
+
 UNKNOWN = re.compile(
     r"unknown argument ignored in clang-cl(?:: '(?P<plain>.*)'|"
     r" '(?P<named>.*)'; did you mean '(?P<nearest>.*)'\?) \[-Wunknown-argument\]"
@@ -572,6 +598,7 @@ def main():
             files["clang-ignored.list"] = clang_ignored_options(args.options_td)
         if args.diagnostic_groups:
             files["clang-warning-groups.list"] = clang_warning_groups(args.diagnostic_groups)
+            files["clang-remark-groups.list"] = clang_remark_groups(args.diagnostic_groups)
     stale = []
     OUT.mkdir(parents=True, exist_ok=True)
     for name, text in files.items():

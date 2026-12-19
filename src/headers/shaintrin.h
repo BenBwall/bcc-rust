@@ -15,6 +15,16 @@
 #ifndef __SHAINTRIN_H
 #define __SHAINTRIN_H
 
+/* GCC's header defines what follows in a `#pragma GCC target` region,
+   which declares the extension's builtins from there on, also under -E
+   (`ix86_add_new_builtins`). bcc's functions carry their own `target`
+   attributes, so the region holds nothing. */
+#if !defined(__clang__) && defined(__GNUC__) && !defined(__SHA__)
+#pragma GCC push_options
+#pragma GCC target("sha")
+#pragma GCC pop_options
+#endif
+
 #define __BCC_SHA static __inline__ __attribute__((__always_inline__, __nodebug__, __target__("sha")))
 
 typedef unsigned int __bcc_v4su __attribute__((__vector_size__(16)));

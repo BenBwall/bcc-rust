@@ -58,6 +58,8 @@ jobs:
           python3 scripts/generate_x86_gcc_immediates.py --check gcc-14
       - name: GCC target pragma macro matrix matches GCC 14
         run: python3 scripts/generate_x86_gcc_pragma_matrix.py --check gcc-14
+      - name: GCC builtin declaration table matches GCC 14
+        run: python3 scripts/generate_x86_gcc_builtin_isa.py --check gcc-14
 
   # The explorer's pure-Rust compiler for the website: no LLVM, C toolchain
   # or build script work, so this job needs only rustup's wasm32 target.

@@ -80,6 +80,7 @@ impl<'tu> Context<'tu> {
             diagnostics_dropped_at_error_limit: false,
             error_places: super::diagnostics::ErrorPlaces::new_in(tu),
             weak_pragmas: ArenaVec::new_in(tu),
+            gcc_declared_isa: ArenaVec::new_in(tu),
             weak_alias_pragmas: ArenaVec::new_in(tu),
             diagnostic_pragmas: super::diagnostic_pragmas::DiagnosticPragmas::new_in(tu),
             text_events: ArenaVec::new_in(tu),

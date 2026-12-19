@@ -39,10 +39,7 @@ use super::{
 };
 use crate::{
     backend::native::{
-        conv::{
-            SCRATCH,
-            SCRATCH_XMM,
-        },
+        conv::SCRATCH_XMM,
         mir::{
             Base,
             FrameObject,
@@ -117,6 +114,7 @@ fn rewrite_blocks<'a>(
     arena: &'a Bump,
 ) {
     let classes = &func.classes;
+    let scratch = func.scratch;
     let mut edits = &allocation.edits[..];
     let mut moves = ArenaVec::new_in(arena);
     let mut position = 0_u32;
@@ -146,14 +144,14 @@ fn rewrite_blocks<'a>(
                 }
                 edits = &edits[group..];
                 let start = out.len();
-                parallel_copy(&mut moves, &mut out);
+                parallel_copy(&mut moves, scratch, &mut out);
                 block_origins.extend((start..out.len()).map(|_| INSERTED));
                 if tracked {
                     sources.resize(out.len(), InstSource::Allocator);
                 }
             }
             let start = out.len();
-            let program = rewrite_inst(inst, position, allocation, classes, &mut out);
+            let program = rewrite_inst(inst, position, allocation, classes, scratch, &mut out);
             // The spill code around an instruction serves that instruction.
             if tracked {
                 sources.resize(out.len(), data.sources[index]);
@@ -189,11 +187,16 @@ struct Move {
 
 /// Emits the parallel copy `moves` as a sequence: a move goes once no
 /// other still reads its destination; when only cycles remain, one source
-/// is saved in the scratch register of its class and read from there.
+/// is saved in the first scratch register of its class (`scratch` for
+/// general registers) and read from there.
 /// Spill slots are never in a cycle, since a register's pieces share one
 /// slot, registers that share a slot are never live at once, and a
 /// parallel copy moves each register once.
-fn parallel_copy(moves: &mut ArenaVec<'_, Move>, out: &mut ArenaVec<'_, MInst>) {
+fn parallel_copy(
+    moves: &mut ArenaVec<'_, Move>,
+    scratch: [PReg; 2],
+    out: &mut ArenaVec<'_, MInst>,
+) {
     moves.retain(|copy| copy.dst != copy.src);
     while !moves.is_empty() {
         let ready =
@@ -205,7 +208,7 @@ fn parallel_copy(moves: &mut ArenaVec<'_, Move>, out: &mut ArenaVec<'_, MInst>) 
         }
         let saved = moves[0];
         let scratch = Location::Reg(match saved.class {
-            | RegClass::Gpr => SCRATCH[0],
+            | RegClass::Gpr => scratch[0],
             | RegClass::Xmm => SCRATCH_XMM[0],
         });
         out.push(move_inst(scratch, saved.src));
@@ -251,12 +254,14 @@ struct Scratch {
 }
 
 /// Appends the rewritten form of the instruction at `position` to `out`,
-/// with its spill code; returns where the instruction itself went.
+/// with its spill code through the function's general `scratch` registers;
+/// returns where the instruction itself went.
 fn rewrite_inst(
     inst: MInst,
     position: u32,
     allocation: &Allocation<'_>,
     classes: &[RegClass],
+    scratch: [PReg; 2],
     out: &mut ArenaVec<'_, MInst>,
 ) -> usize {
     let location = |vreg: VReg, role: Role| {
@@ -311,9 +316,9 @@ fn rewrite_inst(
             | Location::None => unreachable!("{vreg:?} occurs, so it is live"),
         }
     });
-    let count = fold_address(&mut inst, &mut spilled[..count], out);
+    let count = fold_address(&mut inst, &mut spilled[..count], scratch, out);
     let spilled = &mut spilled[..count];
-    for (class, scratch) in [(RegClass::Gpr, SCRATCH), (RegClass::Xmm, SCRATCH_XMM)] {
+    for (class, scratch) in [(RegClass::Gpr, scratch), (RegClass::Xmm, SCRATCH_XMM)] {
         assign(spilled, class, scratch);
     }
     inst.visit_registers(|reg, role| {
@@ -356,7 +361,12 @@ const MAX_SPILLED: usize = 4;
 /// scratch register for the third value. Returns how many of `spilled` the
 /// instruction still names: the base's entry stays, holding the address and
 /// loaded already, and the index's goes.
-fn fold_address(inst: &mut MInst, spilled: &mut [Scratch], out: &mut ArenaVec<'_, MInst>) -> usize {
+fn fold_address(
+    inst: &mut MInst,
+    spilled: &mut [Scratch],
+    scratch: [PReg; 2],
+    out: &mut ArenaVec<'_, MInst>,
+) -> usize {
     let reads = spilled
         .iter()
         .filter(|entry| entry.class == RegClass::Gpr && entry.reads)
@@ -377,7 +387,7 @@ fn fold_address(inst: &mut MInst, spilled: &mut [Scratch], out: &mut ArenaVec<'_
     else {
         unreachable!("three spilled reads include an address's base and index: {mem:?}");
     };
-    let [first, second] = SCRATCH;
+    let [first, second] = scratch;
     let find = |vreg: VReg| {
         spilled
             .iter()

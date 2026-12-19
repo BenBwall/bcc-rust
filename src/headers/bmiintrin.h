@@ -23,6 +23,16 @@
 #ifndef __BMIINTRIN_H
 #define __BMIINTRIN_H
 
+/* GCC's header defines what follows in a `#pragma GCC target` region,
+   which declares the extension's builtins from there on, also under -E
+   (`ix86_add_new_builtins`). bcc's functions carry their own `target`
+   attributes, so the region holds nothing. */
+#if !defined(__clang__) && defined(__GNUC__) && !defined(__BMI__)
+#pragma GCC push_options
+#pragma GCC target("bmi")
+#pragma GCC pop_options
+#endif
+
 #define __DEFAULT_FN_ATTRS                                                     \
   __attribute__((__always_inline__, __nodebug__, __target__("bmi")))
 #if defined(__GNUC__) && !defined(__clang__)
