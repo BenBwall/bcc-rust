@@ -2558,6 +2558,17 @@ encodings) are not excluded: bcc claims the pinned Clang, so they are frozen
 with each target. Feature promises below require further semantic or
 backend work before they can be enabled.
 
+The standard's macros follow each compiler, as `-dM -E` of Clang 23 and
+GCC 14 lists them per language mode, target and `-undef`: the Clang
+identities define `__STDC_UTF_16__` and `__STDC_UTF_32__` in every mode and
+leave `__STDC__` out on the MSVC target, under Microsoft compatibility;
+the GCC identity defines the UTF macros from C11 and no `__STDC_EMBED_`
+macro (GCC 14 has no `#embed`); no identity defines
+`__STDC_MB_MIGHT_NEQ_WC__`; `-undef` keeps `__STDC__`, `__STDC_VERSION__`,
+`__STDC_HOSTED__`, the UTF macros and Clang's `#embed` ones, and drops the
+target's (`__STDC_NO_THREADS__`). GCC's `<stdc-predef.h>`, which it
+includes unless `-nostdinc` or `-ffreestanding`, adds its own.
+
 | Macro | Reason |
 | --- | --- |
 | `_MSC_BUILD` | Compiler identity/version or hosted-mode contract owned separately. |
@@ -2614,8 +2625,8 @@ backend work before they can be enabled.
 | `__STDC_EMBED_FOUND__` | Existing language-mode preprocessor builtin; not a target definition. |
 | `__STDC_EMBED_NOT_FOUND__` | Existing language-mode preprocessor builtin; not a target definition. |
 | `__STDC_HOSTED__` | Compiler identity/version or hosted-mode contract owned separately. |
-| `__STDC_UTF_16__` | Encoded literal syntax exists, but its semantic types and storage are not implemented. |
-| `__STDC_UTF_32__` | Encoded literal syntax exists, but its semantic types and storage are not implemented. |
+| `__STDC_UTF_16__` | Follows the language; written by the Clang identities' macros. |
+| `__STDC_UTF_32__` | Follows the language; written by the Clang identities' macros. |
 | `__STDC_VERSION__` | Existing language-mode preprocessor builtin; not a target definition. |
 | `__STDC__` | Existing language-mode preprocessor builtin; not a target definition. |
 | `__STRICT_ANSI__` | Existing language-mode preprocessor builtin; not a target definition. |
