@@ -1,0 +1,7 @@
+sema-strict-order-clang.c:2:2: error: #error inside the declarator
+    2 | #error inside the declarator
+      |  ^~~~~
+sema-strict-order-clang.c:1:6: warning: a function declaration without a prototype is deprecated in all versions of C [-Wstrict-prototypes]
+    1 | int f(
+      |      ^
+1 warning and 1 error generated.

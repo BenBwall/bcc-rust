@@ -1,0 +1,13 @@
+sema-prototypes-c23-clang.c:2:5: warning: no previous prototype for function 'f' [-Wmissing-prototypes]
+    2 | int f(void) { return 0; }
+      |     ^
+sema-prototypes-c23-clang.c:2:1: note: declare 'static' if the function is not intended to be used outside of this translation unit
+    2 | int f(void) { return 0; }
+      | ^~~
+sema-prototypes-c23-clang.c:3:5: warning: no previous prototype for function 'g' [-Wmissing-prototypes]
+    3 | int g() { return 0; }
+      |     ^
+sema-prototypes-c23-clang.c:3:1: note: declare 'static' if the function is not intended to be used outside of this translation unit
+    3 | int g() { return 0; }
+      | ^~~
+2 warnings generated.

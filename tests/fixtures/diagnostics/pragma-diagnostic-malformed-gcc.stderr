@@ -37,7 +37,7 @@ pragma-diagnostic-malformed-gcc.c:18:32: warning: unknown option after `#pragma 
 <pragma string>:1:24: warning: unknown option after `#pragma GCC diagnostic` kind [-Wpragmas]
     1 | GCC diagnostic ignored "-Wnosuch"
       |                        ^~~~~~~~~~
-pragma-diagnostic-malformed-gcc.c:22:5: warning: `LOUD` is not defined; it evaluates to 0
+pragma-diagnostic-malformed-gcc.c:22:5: warning: "LOUD" is not defined, evaluates to 0 [-Wundef]
    22 | #if LOUD
       |     ^~~~
 pragma-diagnostic-malformed-gcc.c:29:32: warning: missing option after `#pragma GCC diagnostic` kind [-Wpragmas]

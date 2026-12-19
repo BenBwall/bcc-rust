@@ -28,6 +28,12 @@ sema-format-review-clang.c:23:12: note: treat the string as an argument to avoid
 sema-format-review-clang.c:27:24: warning: format specifies type 'int' but the argument has type 'long' [-Wformat]
    27 |     printf("ab%d" - 0, l);
       |               ~~       ^
+sema-format-review-clang.c:28:21: warning: adding 'int' to a string does not append to the string [-Wstring-plus-int]
+   28 |     printf(("abc%d" + 3) - 1, l);
+      |                     ^
+sema-format-review-clang.c:28:21: note: use array indexing to silence this warning
+   28 |     printf(("abc%d" + 3) - 1, l);
+      |                     ^
 sema-format-review-clang.c:28:31: warning: format specifies type 'int' but the argument has type 'long' [-Wformat]
    28 |     printf(("abc%d" + 3) - 1, l);
       |                 ~~            ^
@@ -79,4 +85,4 @@ sema-format-review-clang.c:64:20: warning: format specifies type 'int' but the a
 sema-format-review-clang.c:66:20: warning: format specifies type 'char *' but the argument has type 'char' [-Wformat]
    66 |     log_char("%s", 1);
       |               ~~   ^
-24 warnings generated.
+25 warnings generated.

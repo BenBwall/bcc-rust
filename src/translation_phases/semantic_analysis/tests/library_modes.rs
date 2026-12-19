@@ -136,7 +136,9 @@ fn stream_library_functions_are_declared_as_each_compiler_declares_them() {
     let (types, plain, others) =
         implicit_declarations(CALLS, identity(CompilerIdentity::Gcc, CStandard::C17, true));
     assert_eq!((types, plain), (gcc.join("|") + "|", 0));
-    assert_eq!(others, []);
+    // GCC also warns that `fprintf`, `fwrite`, `imaxabs` and
+    // `printf_unlocked` are not `int ()` (`-Wbuiltin-declaration-mismatch`).
+    assert_eq!(others, [SemanticErrorKind::IncompatibleImplicitBuiltin; 4]);
     // `-std=c17`: the `_unlocked` functions are the program's names.
     let (types, plain, _) = implicit_declarations(
         CALLS,

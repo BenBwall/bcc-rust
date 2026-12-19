@@ -1,0 +1,1 @@
+enum { IMPORTED_ENUMERATOR };

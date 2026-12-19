@@ -286,6 +286,9 @@ const char *pretty = __PRETTY_FUNCTION__;",
     );
 }
 
+/// A library function Clang declares implicitly, `toupper`, takes its
+/// prototype; `putchar`, which Clang 23 has no builtin of, is `int ()` as an
+/// unknown name is (`declare i32 @putchar(...)` from Clang 23.1.5).
 #[test]
 fn implicit_declarations_use_library_prototypes_and_unknown_open_types() {
     let configuration = crate::configuration::CompilerConfiguration::new(
@@ -293,13 +296,13 @@ fn implicit_declarations_use_library_prototypes_and_unknown_open_types() {
         crate::configuration::ExtensionPolicy::Allow,
     );
     let ir = lower_with(
-        "int main() { putchar(72); return exit2(1, 2L); }",
+        "int main() { toupper(72); putchar(72); return exit2(1, 2L); }",
         configuration,
     )
     .expect("C89 declares called names implicitly");
     assert!(
         ir.contains(
-            "function @putchar(i32 noundef) -> i32 external
+            "function @toupper(i32 noundef) -> i32 external
 "
         ),
         "{ir}"
@@ -308,7 +311,11 @@ fn implicit_declarations_use_library_prototypes_and_unknown_open_types() {
         ir.contains("function @exit2(... noundef) -> i32 external"),
         "{ir}"
     );
-    assert!(ir.contains("call @putchar"), "{ir}");
+    assert!(
+        ir.contains("function @putchar(... noundef) -> i32 external"),
+        "{ir}"
+    );
+    assert!(ir.contains("call @toupper"), "{ir}");
     assert!(ir.contains("call @exit2"), "{ir}");
 }
 

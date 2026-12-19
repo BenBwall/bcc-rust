@@ -1,0 +1,85 @@
+sema-string-plus-int-clang.c:8:13: warning: adding 'int' to a string does not append to the string [-Wstring-plus-int]
+    8 |   p = "abc" + i;
+      |             ^
+sema-string-plus-int-clang.c:8:13: note: use array indexing to silence this warning
+    8 |   p = "abc" + i;
+      |             ^
+sema-string-plus-int-clang.c:9:9: warning: adding 'int' to a string does not append to the string [-Wstring-plus-int]
+    9 |   p = i + "abc";
+      |         ^
+sema-string-plus-int-clang.c:9:9: note: use array indexing to silence this warning
+    9 |   p = i + "abc";
+      |         ^
+sema-string-plus-int-clang.c:10:13: warning: adding 'int' to a string does not append to the string [-Wstring-plus-int]
+   10 |   p = "abc" + 4;
+      |             ^
+sema-string-plus-int-clang.c:10:13: note: use array indexing to silence this warning
+   10 |   p = "abc" + 4;
+      |             ^
+sema-string-plus-int-clang.c:11:13: warning: adding 'int' to a string does not append to the string [-Wstring-plus-int]
+   11 |   p = "abc" + 5;
+      |             ^
+sema-string-plus-int-clang.c:11:13: note: use array indexing to silence this warning
+   11 |   p = "abc" + 5;
+      |             ^
+sema-string-plus-int-clang.c:13:9: warning: adding 'int' to a string does not append to the string [-Wstring-plus-int]
+   13 |   p = S + i;
+      |         ^
+sema-string-plus-int-clang.c:13:9: note: use array indexing to silence this warning
+   13 |   p = S + i;
+      |         ^
+sema-string-plus-int-clang.c:14:7: warning: adding 'int' to a string does not append to the string [-Wstring-plus-int]
+   14 |   p = ADD(i);
+      |       ^~~
+sema-string-plus-int-clang.c:4:19: note: expanded from macro 'ADD'
+    4 | #define ADD(x) (S + x)
+      |                   ^
+sema-string-plus-int-clang.c:14:7: note: use array indexing to silence this warning
+   14 |   p = ADD(i);
+      |       ^~~
+sema-string-plus-int-clang.c:15:13: warning: adding 'char' to a string does not append to the string [-Wstring-plus-int]
+   15 |   p = "abc" + c;
+      |             ^
+sema-string-plus-int-clang.c:15:13: note: use array indexing to silence this warning
+   15 |   p = "abc" + c;
+      |             ^
+sema-string-plus-int-clang.c:16:13: warning: adding 'long' to a string does not append to the string [-Wstring-plus-int]
+   16 |   p = "abc" + l;
+      |             ^
+sema-string-plus-int-clang.c:16:13: note: use array indexing to silence this warning
+   16 |   p = "abc" + l;
+      |             ^
+sema-string-plus-int-clang.c:17:13: warning: adding 'enum e' to a string does not append to the string [-Wstring-plus-int]
+   17 |   p = "abc" + en;
+      |             ^
+sema-string-plus-int-clang.c:17:13: note: use array indexing to silence this warning
+   17 |   p = "abc" + en;
+      |             ^
+sema-string-plus-int-clang.c:18:13: warning: adding 'unsigned int' to a string does not append to the string [-Wstring-plus-int]
+   18 |   p = "abc" + u;
+      |             ^
+sema-string-plus-int-clang.c:18:13: note: use array indexing to silence this warning
+   18 |   p = "abc" + u;
+      |             ^
+sema-string-plus-int-clang.c:19:13: warning: adding '_Bool' to a string does not append to the string [-Wstring-plus-int]
+   19 |   p = "abc" + b;
+      |             ^
+sema-string-plus-int-clang.c:19:13: note: use array indexing to silence this warning
+   19 |   p = "abc" + b;
+      |             ^
+sema-string-plus-int-clang.c:22:14: warning: adding 'int' to a string does not append to the string [-Wstring-plus-int]
+   22 |   p = L"abc" + i ? "x" : "y";
+      |              ^
+sema-string-plus-int-clang.c:22:14: note: use array indexing to silence this warning
+   22 |   p = L"abc" + i ? "x" : "y";
+      |              ^
+sema-string-plus-int-clang.c:23:13: warning: adding 'int' to a string does not append to the string [-Wstring-plus-int]
+   23 |   p = "abc" + -1;
+      |             ^
+sema-string-plus-int-clang.c:23:13: note: use array indexing to silence this warning
+   23 |   p = "abc" + -1;
+      |             ^
+sema-string-plus-int-clang.c:25:1: warning: non-void function does not return a value [-Wreturn-type]
+   25 | }
+      | ^
+14 warnings generated.

@@ -1,0 +1,37 @@
+sema-cast-qual-gcc.c: In function 'f':
+sema-cast-qual-gcc.c:7:14: warning: cast discards 'const' qualifier from pointer target type [-Wcast-qual]
+    7 |   char *a1 = (char *)s;
+      |              ^
+sema-cast-qual-gcc.c:8:14: warning: cast discards 'const' qualifier from pointer target type [-Wcast-qual]
+    8 |   char *a2 = (char *)v;
+      |              ^
+sema-cast-qual-gcc.c:9:13: warning: cast discards 'volatile' qualifier from pointer target type [-Wcast-qual]
+    9 |   int *a3 = (int *)vi;
+      |             ^
+sema-cast-qual-gcc.c:10:15: warning: cast discards 'const' qualifier from pointer target type [-Wcast-qual]
+   10 |   char **a4 = (char **)pp;
+      |               ^
+sema-cast-qual-gcc.c:11:21: warning: to be safe all intermediate pointers in cast from 'char **' to 'const char **' must be 'const' qualified [-Wcast-qual]
+   11 |   const char **a5 = (const char **)q;
+      |                     ^
+sema-cast-qual-gcc.c:13:14: warning: cast discards 'const' qualifier from pointer target type [-Wcast-qual]
+   13 |   char *a7 = (char *)t;
+      |              ^
+sema-cast-qual-gcc.c:14:15: warning: cast discards 'const' qualifier from pointer target type [-Wcast-qual]
+   14 |   char **a8 = (char **)cp;
+      |               ^
+sema-cast-qual-gcc.c:16:15: warning: cast discards 'const' qualifier from pointer target type [-Wcast-qual]
+   16 |   void *a10 = (void *)s;
+      |               ^
+sema-cast-qual-gcc.c:17:14: warning: cast discards 'const volatile' qualifier from pointer target type [-Wcast-qual]
+   17 |   int *a11 = (int *)cv;
+      |              ^
+sema-cast-qual-gcc.c:19:15: warning: cast discards 'restrict' qualifier from pointer target type [-Wcast-qual]
+   19 |   int **a13 = (int **)rr;
+      |               ^
+sema-cast-qual-gcc.c:20:15: warning: cast discards 'const' qualifier from pointer target type [-Wcast-qual]
+   20 |   char *a14 = (char *)(const char *)"x";
+      |               ^
+sema-cast-qual-gcc.c:21:24: warning: cast discards 'const' qualifier from pointer target type [-Wcast-qual]
+   21 |   unsigned char *a15 = (unsigned char *)s;
+      |                        ^

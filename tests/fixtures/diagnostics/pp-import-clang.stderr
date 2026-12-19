@@ -1,0 +1,4 @@
+pp-import-clang.c:6:2: warning: read once [-W#warnings]
+    6 | #warning read once
+      |  ^
+1 warning generated.
