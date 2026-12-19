@@ -161,17 +161,11 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                 contents:       self.context.string_cache.intern("0\0"),
                 source_vectors: token.source_vectors,
             }),
-            | name @ ("__STDC__"
-            | "__STDC_VERSION__"
-            | "__STRICT_ANSI__"
-            | "__STDC_HOSTED__"
-            | "__STDC_MB_MIGHT_NEQ_WC__") => {
+            | name @ ("__STDC__" | "__STDC_VERSION__" | "__STRICT_ANSI__" | "__STDC_HOSTED__") => {
                 // C99 §6.10.8p1. `__STDC_HOSTED__` follows the
                 // configured execution environment (§4p6, §5.1.2):
                 // 1 by default, 0 with `-ffreestanding`. The version
                 // must retain its prescribed long suffix.
-                // MB_MIGHT_NEQ_WC permits unequal codes; its 1
-                // does not assert that their values differ.
                 let spelling = if name == "__STDC_VERSION__" {
                     self.context
                         .configuration

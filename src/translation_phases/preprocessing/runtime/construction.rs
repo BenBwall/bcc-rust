@@ -76,7 +76,7 @@ impl<'tu, 'pp> Preprocessor<'tu, 'pp> {
             if (name == "__STDC_VERSION__"
                 && context.configuration.standard().version_macro().is_none())
                 || (name == "__STRICT_ANSI__" && !context.configuration.strict_ansi())
-                || !identity_defines(context.configuration.compiler_identity(), name)
+                || !identity_defines(context.configuration, name)
             {
                 continue;
             }
@@ -275,7 +275,7 @@ impl<'tu, 'pp> Preprocessor<'tu, 'pp> {
 /// is registered here so that rescanning recognizes it. Clang's
 /// `__FLT_EVAL_METHOD__` is one of these built-ins too, which its `-dM`
 /// listing leaves out.
-const PREDEFINED_MACRO_NAMES: [&str; 15] = [
+const PREDEFINED_MACRO_NAMES: [&str; 14] = [
     "__LINE__",
     "__FILE__",
     "__BASE_FILE__",
@@ -289,15 +289,17 @@ const PREDEFINED_MACRO_NAMES: [&str; 15] = [
     "__STDC_VERSION__",
     "__STRICT_ANSI__",
     "__STDC_HOSTED__",
-    "__STDC_MB_MIGHT_NEQ_WC__",
     "__FLT_EVAL_METHOD__",
 ];
 
 /// Whether the compiler being mimicked has predefined `name`. GCC and Clang
 /// have every extension here; Microsoft's list has only `__TIMESTAMP__` and
-/// TCC has none of these three. Microsoft Learn, "Predefined macros". TCC
-/// also leaves out the optional `__STDC_MB_MIGHT_NEQ_WC__` (`tcc_new` in
-/// TCC 0.9.27's `libtcc.c`). Neither `cl` nor clang-cl defines GCC's
+/// TCC has none of these three. Microsoft Learn, "Predefined macros". None
+/// defines the optional `__STDC_MB_MIGHT_NEQ_WC__` on bcc's targets
+/// (C99 §6.10.8p2), as measured with GCC 14, Clang 23 and TCC 0.9.27's
+/// `tcc_new`. Clang leaves `__STDC__` out under Microsoft compatibility, as
+/// on the MSVC target (`InitPreprocessor.cpp`), and so does clang-cl.
+/// Neither `cl` nor clang-cl defines GCC's
 /// `__STRICT_ANSI__` in any mode, and `CMake` reads it to decide whether
 /// the compiler's default language has extensions. `cl` defines
 /// `__STDC__` only under `/Za` or `/Zc:__STDC__`, for which its
@@ -308,15 +310,24 @@ const PREDEFINED_MACRO_NAMES: [&str; 15] = [
 /// follows `#pragma clang fp eval_method` (Clang's `PPMacroExpansion.cpp`);
 /// GCC's identity defines it as an ordinary macro instead
 /// (`write_gcc_environment_macros`).
-fn identity_defines(identity: CompilerIdentity, name: &str) -> bool {
+fn identity_defines(
+    configuration: crate::configuration::CompilerConfiguration,
+    name: &str,
+) -> bool {
+    let identity = configuration.compiler_identity();
+    let msvc_target = configuration.target() == crate::target::Target::WindowsMsvc;
     match name {
-        | "__STDC__" => identity != CompilerIdentity::Msvc,
+        | "__STDC__" => match identity {
+            | CompilerIdentity::Msvc => false,
+            | CompilerIdentity::ClangCl => !msvc_target,
+            | CompilerIdentity::Clang => !(msvc_target && configuration.msvc_compatibility()),
+            | _ => true,
+        },
         | "__STRICT_ANSI__" =>
             !matches!(identity, CompilerIdentity::Msvc | CompilerIdentity::ClangCl),
         | "__FILE_NAME__" | "__INCLUDE_LEVEL__" =>
             !matches!(identity, CompilerIdentity::Msvc | CompilerIdentity::Tcc),
-        | "__TIMESTAMP__" | "__STDC_MB_MIGHT_NEQ_WC__" =>
-            !matches!(identity, CompilerIdentity::Tcc),
+        | "__TIMESTAMP__" => !matches!(identity, CompilerIdentity::Tcc),
         | "__FLT_EVAL_METHOD__" => matches!(
             identity,
             CompilerIdentity::Clang | CompilerIdentity::ClangCl

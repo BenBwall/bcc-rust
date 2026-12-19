@@ -217,7 +217,7 @@ impl<'tu> Preprocessor<'tu, '_> {
 fn builtin_value(context: &Context<'_>, name: &str) -> Option<&'static str> {
     let configuration = context.configuration;
     Some(match name {
-        | "__STDC__" | "__STRICT_ANSI__" | "__STDC_MB_MIGHT_NEQ_WC__" => "1",
+        | "__STDC__" | "__STRICT_ANSI__" => "1",
         | "__STDC_HOSTED__" =>
             if configuration.hosted() {
                 "1"

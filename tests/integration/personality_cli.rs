@@ -8446,7 +8446,6 @@ mod tests {
                         let name = name(line);
                         let ignored = name.starts_with("__GNUC")
                             || name.starts_with("__bcc")
-                            || name.starts_with("__STDC_EMBED_")
                             || matches!(
                                 name.as_str(),
                                 "__VERSION__"
@@ -8460,7 +8459,6 @@ mod tests {
                                     | "__pie__"
                                     | "__PIE__"
                                     | "_FORTIFY_SOURCE"
-                                    | "__STDC_MB_MIGHT_NEQ_WC__"
                             );
                         // An exclusion counts only where bcc defines it.
                         !ignored
@@ -18575,6 +18573,96 @@ warn.c:34: warning: cast between pointer and integer of different size
                     "{mode} {backend:?}: an interpreter"
                 );
             }
+        }
+    }
+
+    /// The standard's macros each compiler predefines, as `-dM -E` lists
+    /// them for Clang 23 and GCC 14 (with `-nostdinc`, which leaves out
+    /// `<stdc-predef.h>`): Clang says UTF-16 and UTF-32 in every mode, and
+    /// leaves `__STDC__` out under Microsoft compatibility; GCC 14 has no
+    /// `#embed`; neither defines `__STDC_MB_MIGHT_NEQ_WC__`; `-undef` drops
+    /// the target's macros such as `__STDC_NO_THREADS__`.
+    #[test]
+    fn standard_macros_follow_each_compiler() {
+        let directory = Directory::new();
+        directory.write("e.c", "");
+        let embed = "__STDC_EMBED_EMPTY__ 2,__STDC_EMBED_FOUND__ 1,__STDC_EMBED_NOT_FOUND__ 0";
+        let utf = "__STDC_UTF_16__ 1,__STDC_UTF_32__ 1";
+        let cases: [(&str, &str, &[&str], String); 9] = [
+            (
+                "--clang-mode",
+                "x86_64-unknown-linux-gnu",
+                &["-std=c89"],
+                format!("__STDC__ 1,{embed},__STDC_HOSTED__ 1,{utf}"),
+            ),
+            (
+                "--clang-mode",
+                "x86_64-unknown-linux-gnu",
+                &["-std=c17", "-undef"],
+                format!("__STDC__ 1,{embed},__STDC_HOSTED__ 1,{utf},__STDC_VERSION__ 201710L"),
+            ),
+            (
+                "--clang-mode",
+                "x86_64-unknown-linux-gnu",
+                &["-std=gnu23", "-ffreestanding"],
+                format!("__STDC__ 1,{embed},__STDC_HOSTED__ 0,{utf},__STDC_VERSION__ 202311L"),
+            ),
+            (
+                "--clang-mode",
+                "x86_64-pc-windows-msvc",
+                &["-std=c17"],
+                format!(
+                    "{embed},__STDC_HOSTED__ 1,__STDC_NO_THREADS__ 1,{utf},__STDC_VERSION__ \
+                     201710L"
+                ),
+            ),
+            (
+                "--clang-mode",
+                "x86_64-pc-windows-msvc",
+                &["-std=c17", "-undef"],
+                format!("{embed},__STDC_HOSTED__ 1,{utf},__STDC_VERSION__ 201710L"),
+            ),
+            (
+                "--gcc-mode",
+                "x86_64-unknown-linux-gnu",
+                &["-std=c89"],
+                "__STDC__ 1,__STDC_HOSTED__ 1".into(),
+            ),
+            (
+                "--gcc-mode",
+                "x86_64-unknown-linux-gnu",
+                &["-std=gnu17"],
+                format!("__STDC__ 1,__STDC_HOSTED__ 1,{utf},__STDC_VERSION__ 201710L"),
+            ),
+            (
+                "--gcc-mode",
+                "x86_64-unknown-linux-gnu",
+                &["-std=c23", "-ffreestanding"],
+                format!("__STDC__ 1,__STDC_HOSTED__ 0,{utf},__STDC_VERSION__ 202000L"),
+            ),
+            (
+                "--gcc-mode",
+                "x86_64-unknown-linux-gnu",
+                &["-std=gnu23", "-undef"],
+                format!("__STDC__ 1,__STDC_HOSTED__ 1,{utf},__STDC_VERSION__ 202000L"),
+            ),
+        ];
+        for (mode, target, options, expected) in cases {
+            let target = format!("--target={target}");
+            let mut args = vec![target.as_str(), "-nostdinc", "-dM", "-E", "e.c"];
+            args.extend_from_slice(options);
+            let output = directory.bcc(mode, &args);
+            succeeds(&output);
+            let mut names: Vec<String> = stdout(&output)
+                .lines()
+                .filter_map(|line| line.strip_prefix("#define "))
+                .filter(|line| line.starts_with("__STDC") || line.starts_with("_STDC"))
+                .map(str::to_owned)
+                .collect();
+            names.sort();
+            let mut expected: Vec<&str> = expected.split(',').collect();
+            expected.sort_unstable();
+            assert_eq!(names, expected, "{mode} {target} {options:?}");
         }
     }
 }
