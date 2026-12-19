@@ -22,6 +22,7 @@ mod bit_int;
 mod build_system_probes;
 mod c_exceptions;
 mod call_diagnostics;
+mod cast_qual_matrix;
 mod cli;
 mod code_generation_cli;
 mod compile_resources;

@@ -46,9 +46,9 @@ pragma-diagnostic-malformed-clang.c:16:34: warning: unknown warning group `-Wno-
 pragma-diagnostic-malformed-clang.c:20:42: warning: unexpected token in pragma diagnostic [-Wunknown-pragmas]
    20 | #pragma GCC diagnostic ignored "-Wundef" junk
       |                                          ^~~~
-pragma-diagnostic-malformed-clang.c:21:5: warning: `LOUD` is not defined; it evaluates to 0
+pragma-diagnostic-malformed-clang.c:21:5: warning: 'LOUD' is not defined, evaluates to 0 [-Wundef]
    21 | #if LOUD
-      |     ^~~~
+      |     ^
 pragma-diagnostic-malformed-clang.c:27:34: error: expected string literal in pragma diagnostic
    27 | #pragma clang diagnostic warning OPTION
       |                                  ^~~~~~

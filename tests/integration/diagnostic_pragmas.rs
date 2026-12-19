@@ -576,7 +576,9 @@ int d[0];
     /// omitted`, `-Wgnu`, `-Wpedantic`, `-Weverything`, `-Wvla`, `-Wformat`
     /// and `-Wc99-extensions`, each under four command lines, print the
     /// standard error and status `main` (a6fb92cbc) printed, byte for byte
-    /// (`scripts/generate_extension_pragma_matrix.py --main`).
+    /// (`scripts/generate_extension_pragma_matrix.py --main`), but for the
+    /// `-Weverything` rows, regenerated on 18 December 2026 once
+    /// `-Wmissing-prototypes`, which it holds, was modeled.
     #[test]
     fn other_pragmas_match_main() {
         let cases: Vec<&str> =

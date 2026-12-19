@@ -270,7 +270,11 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                             let identity = self
                                 .context
                                 .file_identity(self.physical_source_file_index());
-                            _ = self.state.once_set.insert(identity);
+                            if self.state.once_set.insert(identity) {
+                                self.state
+                                    .once_files
+                                    .push(self.physical_source_file_index());
+                            }
                             match Self::next_ignore_whitespace(&mut self.tokenizer, self.context) {
                                 | Some(token) if token.kind == PreprocessorTokenType::Newline => {
                                     consumed_newline = true;

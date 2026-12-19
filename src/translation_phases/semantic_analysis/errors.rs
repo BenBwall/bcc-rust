@@ -357,6 +357,25 @@ pub(crate) enum SemanticErrorKind {
     /// `cl`'s C4389: the same of an equality comparison, which `cl` numbers
     /// apart from a relational one.
     SignCompareEquality,
+    /// `-Wstrict-prototypes`, `-Wmissing-prototypes` and GCC's
+    /// `-Wmissing-declarations`, in the group given, with Clang's note: the
+    /// words are the name.
+    /// C99: §6.7.5.3p14, p. 119; PDF p. 131; §6.11.6, p. 163; PDF p. 175.
+    Prototype(
+        crate::configuration::DiagnosticGroup,
+        super::prototype_warnings::PrototypeNote,
+    ),
+    /// GCC: the implicit declaration of a library builtin whose type is not
+    /// `int ()`, which keeps the builtin's type.
+    /// C99: §6.7.5.3p15, pp. 119-120; PDF pp. 131-132.
+    IncompatibleImplicitBuiltin,
+    /// Clang's `-Wstring-plus-int`, in its words (the name).
+    /// C99: §6.5.6p8, pp. 82-83; PDF pp. 94-95.
+    StringPlusInt,
+    /// `-Wcast-qual`: a pointer cast that drops a qualifier of the pointed-to
+    /// type, in its compiler's words (the name).
+    /// C99: §6.5.4p3, p. 81; PDF p. 93; §6.7.3p5, p. 109; PDF p. 121.
+    CastQual,
     /// `cl`'s error C2124: an integer constant divided by a constant zero.
     ClDivideByZero,
     /// An error `cl` numbers, reported in its words (the name) under its
@@ -1732,6 +1751,9 @@ impl SemanticErrorKind {
             | Self::Main(_) => "nonportable declaration of main",
             | Self::SignCompare | Self::SignCompareEquality =>
                 "signed operand converts to unsigned",
+            | Self::CastQual => "the cast drops a qualifier",
+            | Self::IncompatibleImplicitBuiltin => "implicitly declared here",
+            | Self::StringPlusInt => "a pointer into the string",
             | Self::ClDivideByZero => "the divisor is zero",
             | Self::ClError(_) => "here",
             | Self::ClReturnFlow { .. } => "control reaches the end of the function",
@@ -1745,7 +1767,7 @@ impl SemanticErrorKind {
             | Self::ShadowOrBody(_) => "this may not be what it looks like",
             | Self::Parentheses(_) => "this may not group as written",
             | Self::KnrPromotedParameter => "the prototype gives it another type",
-            | Self::DeprecatedNonPrototype => "no prototype",
+            | Self::DeprecatedNonPrototype | Self::Prototype(..) => "no prototype",
             | Self::Nonnull(crate::configuration::DiagnosticGroup::Nonnull, _) =>
                 "this argument is null",
             | Self::Nonnull(..) => "this is never null",
@@ -2048,6 +2070,12 @@ impl SemanticErrorKind {
                     | crate::configuration::DiagnosticGroup::SwitchBool
                     | crate::configuration::DiagnosticGroup::KnrPromotedParameter
                     | crate::configuration::DiagnosticGroup::DeprecatedNonPrototype
+                    | crate::configuration::DiagnosticGroup::MissingPrototypes
+                    | crate::configuration::DiagnosticGroup::StrictPrototypes
+                    | crate::configuration::DiagnosticGroup::CastQual
+                    | crate::configuration::DiagnosticGroup::BuiltinDeclarationMismatch
+                    | crate::configuration::DiagnosticGroup::StringPlusInt
+                    | crate::configuration::DiagnosticGroup::ImportPreprocessorDirectivePedantic
                     | crate::configuration::DiagnosticGroup::Deprecated
                     | crate::configuration::DiagnosticGroup::DeprecatedDeclarations
                     | crate::configuration::DiagnosticGroup::UnusedResult
@@ -2779,6 +2807,25 @@ impl SemanticErrorKind {
             | Self::ClError(_) => (
                 "constraint violation",
                 "C99 §5.1.1.3p1: a violated constraint requires a diagnostic",
+            ),
+            | Self::Prototype(..) => (
+                "function without a prototype",
+                "C99 §6.11.6: function declarators with empty parentheses are an obsolescent \
+                 feature",
+            ),
+            | Self::StringPlusInt => (
+                "string plus an integer",
+                "C99 §6.5.6p8: adding an integer to a string literal's pointer moves the pointer",
+            ),
+            | Self::IncompatibleImplicitBuiltin => (
+                "implicit declaration of a library function of another type",
+                "C99 §6.5.2.2p6: a call through a type incompatible with the function's \
+                 definition is undefined",
+            ),
+            | Self::CastQual => (
+                "cast drops a qualifier",
+                "C99 §6.7.3p5: modifying a const object through a non-const lvalue is \
+                 undefined",
             ),
             | Self::SignCompare | Self::SignCompareEquality => (
                 "comparison of integers of different signs",
@@ -3857,12 +3904,16 @@ impl SemanticErrorKind {
             | Self::SwitchCases(group)
             | Self::ReturnFlow(group)
             | Self::Fallthrough(group)
+            | Self::Prototype(group, _)
             | Self::Nonnull(group, _) => Some(group),
             | Self::UndefinedInternal(group) => group,
             | Self::Unused(rule) => Some(rule.group()),
             | Self::BoolOperation(_) => Some(G::BoolOperation),
             | Self::SignCompare => Some(G::SignCompare),
             | Self::SignCompareEquality => Some(G::SignCompareEquality),
+            | Self::CastQual => Some(G::CastQual),
+            | Self::IncompatibleImplicitBuiltin => Some(G::BuiltinDeclarationMismatch),
+            | Self::StringPlusInt => Some(G::StringPlusInt),
             | Self::KnrPromotedParameter => Some(G::KnrPromotedParameter),
             | Self::DeprecatedNonPrototype => Some(G::DeprecatedNonPrototype),
             | Self::CallArgumentCount => Some(G::CallArgumentCount),
@@ -4025,7 +4076,7 @@ impl SemanticError {
                     crate::configuration::DiagnosticGroup::ChainedComparison,
                 ),
             ) => return Some((arena.alloc_str(name), Some("parentheses"))),
-            | (F::Gcc, SemanticErrorKind::ImplicitLibraryFunction(_)) if !c99 => {
+            | (F::Gcc, SemanticErrorKind::IncompatibleImplicitBuiltin) => {
                 let message = format_in!(
                     arena,
                     "incompatible implicit declaration of built-in function '{name}'"
@@ -4496,6 +4547,9 @@ impl ToDiagnostic for SemanticError {
             self.kind,
             SemanticErrorKind::SignCompare
                 | SemanticErrorKind::SignCompareEquality
+                | SemanticErrorKind::CastQual
+                | SemanticErrorKind::Prototype(..)
+                | SemanticErrorKind::StringPlusInt
                 | SemanticErrorKind::MissingFieldInitializer
                 | SemanticErrorKind::ValueWarning(_)
                 | SemanticErrorKind::Uninitialized(_)
@@ -4707,6 +4761,8 @@ impl ToDiagnostic for SemanticError {
                     "initialized flexible array member is here",
                 | SemanticErrorKind::AttributeAfterDefinition => "previous definition is here",
                 | SemanticErrorKind::DeprecatedNonPrototype => "conflicting prototype is here",
+                | SemanticErrorKind::Prototype(_, note) => note.words(),
+                | SemanticErrorKind::StringPlusInt => "use array indexing to silence this warning",
                 | SemanticErrorKind::Nonnull(_, note) => note.words(context, arena, Some(previous)),
                 | SemanticErrorKind::ShadowOrBody(
                     crate::configuration::DiagnosticGroup::EmptyBody,

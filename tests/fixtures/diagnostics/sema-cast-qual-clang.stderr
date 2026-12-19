@@ -1,0 +1,40 @@
+sema-cast-qual-clang.c:7:22: warning: cast from 'const char *' to 'char *' drops const qualifier [-Wcast-qual]
+    7 |   char *a1 = (char *)s;
+      |                      ^
+sema-cast-qual-clang.c:8:22: warning: cast from 'const void *' to 'char *' drops const qualifier [-Wcast-qual]
+    8 |   char *a2 = (char *)v;
+      |                      ^
+sema-cast-qual-clang.c:9:20: warning: cast from 'volatile int *' to 'int *' drops volatile qualifier [-Wcast-qual]
+    9 |   int *a3 = (int *)vi;
+      |                    ^~
+sema-cast-qual-clang.c:10:24: warning: cast from 'const char *' to 'char *' drops const qualifier [-Wcast-qual]
+   10 |   char **a4 = (char **)pp;
+      |                        ^~
+sema-cast-qual-clang.c:11:36: warning: cast from 'char **' to 'const char **' must have all intermediate pointers const qualified to be safe [-Wcast-qual]
+   11 |   const char **a5 = (const char **)q;
+      |                                    ^
+sema-cast-qual-clang.c:12:30: warning: cast from 'const int (*)[3]' to 'int (*)[3]' drops const qualifier [-Wcast-qual]
+   12 |   int (*a6)[3] = (int (*)[3])a;
+      |                              ^
+sema-cast-qual-clang.c:13:22: warning: cast from 'const char *' to 'char *' drops const qualifier [-Wcast-qual]
+   13 |   char *a7 = (char *)t;
+      |                      ^
+sema-cast-qual-clang.c:14:24: warning: cast from 'char *const *' to 'char **' drops const qualifier [-Wcast-qual]
+   14 |   char **a8 = (char **)cp;
+      |                        ^~
+sema-cast-qual-clang.c:16:23: warning: cast from 'const char *' to 'void *' drops const qualifier [-Wcast-qual]
+   16 |   void *a10 = (void *)s;
+      |                       ^
+sema-cast-qual-clang.c:17:21: warning: cast from 'const volatile int *' to 'int *' drops const and volatile qualifiers [-Wcast-qual]
+   17 |   int *a11 = (int *)cv;
+      |                     ^~
+sema-cast-qual-clang.c:19:23: warning: cast from 'int *restrict *' to 'int **' must have all intermediate pointers const qualified to be safe [-Wcast-qual]
+   19 |   int **a13 = (int **)rr;
+      |                       ^~
+sema-cast-qual-clang.c:20:23: warning: cast from 'const char *' to 'char *' drops const qualifier [-Wcast-qual]
+   20 |   char *a14 = (char *)(const char *)"x";
+      |                       ^
+sema-cast-qual-clang.c:21:41: warning: cast from 'const char *' to 'unsigned char *' drops const qualifier [-Wcast-qual]
+   21 |   unsigned char *a15 = (unsigned char *)s;
+      |                                         ^
+13 warnings generated.

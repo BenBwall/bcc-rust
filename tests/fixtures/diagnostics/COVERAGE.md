@@ -1,5 +1,45 @@
 # Diagnostic golden corpus
 
+Diagnostic parity (2026-12-18): `scripts/diagnostic_parity.py` compares this
+corpus with Clang 23.1.5 and GCC 14.2 by diagnostic (file, line, severity
+and group) under each fixture's recorded arguments, and
+`docs/research/diagnostic-parity-2026-12-18.md` ranks what differs. The
+fixtures it added match their compiler line for line, notes included unless
+said, checked 18 December 2026: `sema-cast-qual-clang` and `-gcc`
+(`-Wcast-qual` at every pointer level, arrays only in Clang, `restrict` and
+`_Atomic` only in GCC, the unsafe added `const`); `sema-prototypes-clang` and
+`-gcc` (`-Wstrict-prototypes` on every `()` declarator, a cast's and a
+member's included, at Clang's `(` and GCC's `input_location`, and
+`-Wmissing-prototypes` after Clang's body, after the unused variables and
+parameters, with Clang's notes, and at GCC's definition);
+`sema-missing-declarations-gcc`; `sema-implicit-once-gcc` and `-clang` (GCC
+reports a name's implicit declaration once in a unit, Clang a library
+function's, and GCC warns at each implicit declaration of a builtin that is
+not `int ()`; GCC's `include '<string.h>'` notes and Clang's header notes are
+not written); `sema-string-plus-int-clang` (Clang's `-Wstring-plus-char`,
+`-Wsizeof-array-decay` and the `expanded from macro` note of line 12 are not
+modeled, so the fixture leaves them out); and `pp-import-gcc`,
+`pp-import-pedantic-gcc` and `pp-import-clang` (`#import` includes a header
+once; GCC's `-Wdeprecated` for it and `#assert` and `#unassert`; under
+`-pedantic` bcc's words and `[-Wpedantic]` tag are its own, where GCC writes
+`#import is a GCC extension` with no option). The `-Wundef` warnings of
+`pragma-diagnostic-*` now name their option, in each compiler's words, and
+`sema-unused-variables-clang` lists the unused parameter after the unused
+variables, as Clang does. The review round of 19 December 2026 added, each
+matching its compiler's diagnostics and exit status:
+`sema-implicit-pragma-clang` (a call after a pragma silenced the first is
+reported again for a name Clang has no builtin of), `sema-implicit-c89-mismatch-gcc`,
+`pp-import-reinclude-*` (no header read twice through `#import`, a
+self-import included), `pp-import-pedantic-errors-clang`,
+`sema-prototypes-composite-*`, `sema-prototypes-c23-clang`,
+`sema-prototypes-nested-gcc`, `sema-strict-limit-*` and `sema-strict-order-*`
+(the report point of `-Wstrict-prototypes` against a directive inside the
+declarator, at an error limit of one and without), and
+`sema-cast-qual-system-*` and `sema-cast-qual-system-headers-*` (a system
+header's cast only under `-Wsystem-headers`; Clang's at a system macro's
+user operand). `tests/integration/cast_qual_matrix.rs` pins `-Wcast-qual`
+over 1,681 casts against both compilers' recorded lines.
+
 `musttail` (2026-12-13): `sema-musttail-clang` pins Clang's checks of the
 attribute: a statement that is not a `return`, a value that is not a call
 (a cast, a plain value, `return;`), a variadic caller or callee, a callee

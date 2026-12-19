@@ -160,6 +160,27 @@ impl<'tu> Context<'tu> {
         }
     }
 
+    /// Whether the source files `a` and `b` have one size, modification time
+    /// and text: how GCC knows a once-only header read under another name
+    /// (`should_stack_file` in GCC 14's `libcpp/files.cc`).
+    #[cfg(feature = "native")]
+    pub(crate) fn same_file_contents(&mut self, a: u32, b: u32) -> bool {
+        let (left, right) = (self.get_source_file(a), self.get_source_file(b));
+        let (Some(left_time), Some(right_time)) = (
+            self.source_modification_time(left),
+            self.source_modification_time(right),
+        ) else {
+            return false;
+        };
+        if left_time != right_time || self.resource_length(left) != self.resource_length(right) {
+            return false;
+        }
+        match (self.read_source_file(a), self.read_source_file(b)) {
+            | (Ok(left), Ok(right)) => left == right,
+            | _ => false,
+        }
+    }
+
     /// The text of the in-memory file at `path`, if there is one.
     fn in_memory_file(&self, path: &Path) -> Option<&'tu str> {
         let FileSystem::InMemory(files) = self.file_system else {

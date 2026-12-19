@@ -173,6 +173,7 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             functions: functions::State::new(scratch),
             parameter_notes: super::parameter_notes::State::new(scratch),
             prototypes: super::prototypes::State::new(scratch),
+            prototype_warnings: super::prototype_warnings::State::new(scratch),
             va_list_type: None,
             statements: statements::State::new(scratch),
             unused: super::unused::UnusedState::new(scratch, configuration, pragmas, prior_error),

@@ -710,6 +710,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     self.error(SemanticErrorKind::Fp16Return, source, None, None);
                 }
                 let base = self.function_result(base);
+                // An abstract declarator's `()` has no identifier list.
+                if parameter_list.is_empty() && !is_variadic {
+                    self.non_prototype_declarator(direct, source);
+                }
                 self.enter(ScopeKind::Prototype);
                 let parameters = self.scratch.alloc(Collection::new());
                 self.work.push(Work::FunctionParameters(
@@ -723,6 +727,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 ));
             },
             | DirectDeclarator::KAndRStyleFunction { parameters } => {
+                if parameters.is_empty() {
+                    self.non_prototype_declarator(direct, source);
+                }
                 if self.storage_half(base) {
                     self.error(SemanticErrorKind::Fp16Return, source, None, None);
                 }
@@ -1205,6 +1212,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 .lookup(Namespace::Ordinary, name.name)
                 .is_some_and(|entry| entry.binding == index);
             let specified = self.specifies_prototype(spec);
+            if bound {
+                self.function_declared(index, ty, self.prototypes.definition.is_some());
+            }
             self.compare_prototypes(index, ty, specified, previous_function, bound);
         }
         self.constexpr_binding(

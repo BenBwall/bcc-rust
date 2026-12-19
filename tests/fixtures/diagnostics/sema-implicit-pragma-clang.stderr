@@ -1,0 +1,4 @@
+sema-implicit-pragma-clang.c:6:16: error: call to undeclared function 'puts'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+    6 | void b(void) { puts("b"); }
+      |                ^~~~
+1 error generated.

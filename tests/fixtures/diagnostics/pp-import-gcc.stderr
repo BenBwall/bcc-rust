@@ -1,0 +1,12 @@
+pp-import-gcc.c:2:2: warning: #import is a deprecated GCC extension [-Wdeprecated]
+    2 | #import "pp-import-once.h"
+      |  ^~~~~~
+pp-import-gcc.c:3:2: warning: #import is a deprecated GCC extension [-Wdeprecated]
+    3 | #import "pp-import-once.h"
+      |  ^~~~~~
+pp-import-gcc.c:5:2: warning: #assert is a deprecated GCC extension [-Wdeprecated]
+    5 | #assert machine(x86)
+      |  ^~~~~~
+pp-import-gcc.c:6:2: warning: #unassert is a deprecated GCC extension [-Wdeprecated]
+    6 | #unassert machine
+      |  ^~~~~~~~
