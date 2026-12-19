@@ -3984,7 +3984,9 @@ differ from glibc's by a few ulps; the float variants round the double
 result; the other transcendental functions are accurate to about an ulp,
 not correctly rounded; `nan`, `nanl`, `strtod` and `strtold` keep NaN
 payloads, and `nextafter` and `nextafterl` set `ERANGE`, as glibc),
-`<time.h>`, and compiler-rt's `i128` and binary128 routines (the
+`<time.h>`, `<fenv.h>` as wasi-libc has it for floating point that rounds
+to nearest and keeps no status flags (`FE_TONEAREST` alone, `FE_ALL_EXCEPT`
+0, 2026-12-19), `posix_memalign`, and compiler-rt's `i128` and binary128 routines (the
 floating-to-integer conversions with compiler-rt's exact saturation rules)
 and its complex multiplication and division (`__mulsc3` to `__divtc3`, with
 Annex G's recovery of infinities).

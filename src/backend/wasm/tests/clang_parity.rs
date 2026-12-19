@@ -166,3 +166,41 @@ fn dynamic_sizes_of_string_copies_validate() {
                   0);\n}\nint main(void) { return (int)copied(text); }\n";
     runs_with_status("strdup-size", source, 6);
 }
+
+/// `<fenv.h>` as wasi-libc has it for floating point that rounds to nearest
+/// and keeps no status flags: `FE_TONEAREST` is the only direction, no
+/// exception macro is defined, and no flag is ever set (9 gcc.dg tests
+/// Clang's WebAssembly target runs, such as
+/// `torture/fp-uint64-convert-double-1.c`).
+#[test]
+fn fenv_rounds_to_nearest_and_raises_nothing() {
+    if !node_available() {
+        eprintln!("note: node is not on the path; skipping the WebAssembly <fenv.h> test");
+        return;
+    }
+    let source = "#include <fenv.h>\nint main(void) {\n  fenv_t env;\n  fexcept_t flags;\n#if \
+                  defined FE_UPWARD || defined FE_INEXACT || FE_ALL_EXCEPT != 0\n  return \
+                  9;\n#endif\n  if (fegetround() != FE_TONEAREST || fesetround(FE_TONEAREST) != \
+                  0) return 1;\n  if (fesetround(1) == 0) return 2;\n  \
+                  feraiseexcept(FE_ALL_EXCEPT);\n  if (fetestexcept(FE_ALL_EXCEPT)) return 3;\n  \
+                  if (fegetexceptflag(&flags, FE_ALL_EXCEPT) || flags) return 4;\n  if \
+                  (feholdexcept(&env) || feupdateenv(&env) || fesetenv(FE_DFL_ENV)) return 5;\n  \
+                  return 0;\n}\n";
+    runs_with_status("fenv", source, 0);
+}
+
+/// POSIX's `posix_memalign`, which the bundled C library lacked
+/// (`gcc.dg/torture/pr60092.c`): the alignment of a pointer at least, the
+/// error returned.
+#[test]
+fn posix_memalign_aligns_and_returns_its_error() {
+    if !node_available() {
+        eprintln!("note: node is not on the path; skipping the WebAssembly posix_memalign test");
+        return;
+    }
+    let source = "#include <stdlib.h>\n#include <errno.h>\nint main(void) {\n  void *p = 0;\n  if \
+                  (posix_memalign(&p, 2, 8) != EINVAL || p) return 1;\n  if (posix_memalign(&p, \
+                  64, 100) || (unsigned long)p % 64) return 2;\n  free(p);\n  return \
+                  posix_memalign(&p, 16, (size_t)-1) == ENOMEM ? 0 : 3;\n}\n";
+    runs_with_status("posix-memalign", source, 0);
+}
