@@ -11,8 +11,8 @@ needed, and one memory test rewritten to measure in process). On the
 development machine a whole run of the unit and integration tests took
 770 s of processor time against 2,313 s, and 229 s of wall time against
 676 s, for a build of every test target that takes about a fifth more
-processor time. In CI the Linux test step took 13.8 minutes against 32 to
-41, and the whole Linux job 17.6 against 45 to 58.
+processor time. In CI the Linux test step took 13.8 to 18.1 minutes
+against 32 to 41, and the whole Linux job 17.5 to 22.8 against 45 to 58.
 
 ## Method
 
@@ -280,10 +280,18 @@ The optimized build failed four tests at first:
   two `asm!` blocks that load the program's rounding mode and restore the
   host's; LLVM takes `rint` to read no memory in the default environment
   and moved the call out from between them. This is a bug of every
-  optimized build, the release build included. The call now goes through a
-  pointer the optimizer cannot see through (`opaque_call` in
-  `floating_environment/hardware.rs`), which may touch memory and so stays
-  between the blocks; the three tests pass.
+  optimized build, the release build included. The call is now tied to
+  the blocks by its data (`on_program` in `floating_environment/hardware.rs`):
+  the first block receives the address of the closure holding the call's
+  inputs and the second the address of its result, and a block without
+  `nomem` may read and write whatever its operands point to, so the call
+  must read its inputs after the first and write its result before the
+  second. That hides only data, so each interpreter call site (the libm
+  wrappers and `strtof`, `strtod`, `strtold`) calls the host through a
+  function pointer the closure holds, which the optimizer can neither
+  identify nor evaluate. The three tests pass. (The first version relied
+  on `std::hint::black_box`, an optimization hint with no guarantee;
+  review showed that with it replaced by the identity the bug came back.)
 - `compile_resources::the_parser_stack_is_returned_before_analysis`
   compared the compiler's peak with and without a function nested 2^15
   levels deep, and needed the function to add at most three quarters of
@@ -315,19 +323,25 @@ at 8.6 GB summed, 6.1 GB for its largest process.
   test` unifies the dev-dependencies' features, so a plain build is another
   compiler.) `generate.sh --check` still compares its output with the
   committed IR, so it checks the optimized compiler's IR too.
-- The hang deadline is about twice the new step time: 30 minutes, with the
-  processes listed at 25.
+- The hang deadline is about twice the slowest new step: 37 minutes, with
+  every process still alive at 32 listed oldest first (the old listing
+  kept the 30 newest, which could leave out an old hung process).
 
 ### Results
 
-CI, this branch's first run (50519048105), minutes:
+CI, this branch's runs (50519048105 and 50532330600, then 50551271777, after review on the final head), minutes:
 
 | Job | Build tests | Unit tests | Integration tests | Test step | Allocation counts | Site IR check | Job |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Linux, before (three runs above) | 9.7-11.3 | 5.6-7.5 | 17.1-22.3 | 32.4-41.4 | 6.1-7.5 | 3.6-4.4 | 45-58 |
-| Linux, after | 6.6 | 1.4 | 5.7 | 13.8 | 2.7 | 0.0 | 17.6 |
+| Linux, after | 6.6 / 8.0 / 6.5 | 1.4 / 2.1 / 1.5 | 5.7 / 7.8 / 5.8 | 13.8 / 18.1 / 13.9 | 2.7 / 3.6 / 2.8 | 0.0 / 0.0 / 0.0 | 17.6 / 22.8 / 17.5 |
 | Windows, before | 10.9-13.0 | 5.7-8.0 | 5.6-7.2 | 22.4-28.3 | | | |
-| Windows, after | 11.4 | 4.8 | 5.1 | 21.4 | | | 23.9 |
+| Windows, after | 11.4 / 8.2 / 10.0 | 4.8 / 2.9 / 4.6 | 5.1 / 3.4 / 4.8 | 21.4 / 14.5 / 19.4 | | | 23.9 / 16.5 / 22.3 |
+
+The third run is the measurement after merging `main` with #549, #550
+and #551, whose tests it includes; its Windows job failed one new unit
+test (`strtod` rounds to nearest in every mode on Windows; fixed, see the
+coverage proof), so its Windows figures count one failing test.
 
 Windows gains least: it has no transparent huge pages to keep out, and
 most of the tests that compile the most run only on Linux; its build is
@@ -354,13 +368,19 @@ build took 8:38 on the loaded machine.
 
 Test names: one test moved. `compile_resources::tests::the_parser_stack_is_returned_before_analysis`
 (integration) became `pipeline::tests::memory::the_parser_stack_is_returned_before_analysis`
-(unit), for the reason above. No other test was added, removed, renamed or
-ignored, and no assertion changed.
+(unit), for the reason above. After review two tests were added,
+`floating_environment::tests::library_calls_run_in_the_programs_mode` and
+`compile_resources::tests::arena_regions_are_eligible_for_huge_pages`, and
+`personalities_read_their_own_compilers_limit` gained an assertion. No test
+was removed, renamed or ignored, and no assertion was weakened.
 
 | Change | Test | Demonstration |
 |---|---|---|
 | Huge pages off | all | Every test passed or failed alike with and without the switch, per test and in whole runs. |
-| `opaque_call` | the three interpreter tests above | At `opt-level = 1` without the fix they fail (`rint 2` against `rint 3`, `0x1p+1` against `0x1.8p+1`); with it they pass. |
+| Rounding-mode barrier | the three interpreter tests above | At `opt-level = 1` without the fix they fail (`rint 2` against `rint 3`, `0x1p+1` against `0x1.8p+1`); with it they pass. |
+| Rounding-mode barrier | `floating_environment::tests::library_calls_run_in_the_programs_mode` (new) | Calls `rint`, `nearbyint` and `lrint` directly on a captured 2.5 in the upward mode, and on glibc `strtod` on "0.3" (Windows' C libraries round `strtod` to nearest in any mode). Mutation: both blocks given a dummy operand instead of the closure and the result. The test fails (`rint(2.5)` upward gave 2); without the mutation it passes. |
+| Exit status | `personalities_read_their_own_compilers_limit` | Mutation (the review's): a compiler that closes its input, prints the expected diagnostic for `--gcc-mode -ferror-limit=2` and kills itself. The test, which accepted it before, fails (`None` against `Some(1)`). |
+| Huge pages in one test | `compile_resources::tests::arena_regions_are_eligible_for_huge_pages` (new) | Holds the compiler mid-read with huge pages allowed and checks its source region in `/proc/<pid>/smaps`: advised (`hg`) and eligible, and not eligible when refused (the control). Mutation: `advise_huge_pages` returning false. The test fails in 2.4 s (`advised: false, eligible: false`). On this host the kernel backed none of the region with huge pages in these short runs, which the test reports without asserting. |
 | Stack test moved | `the_parser_stack_is_returned_before_analysis` | Mutation: the pipeline's `release_unused()` call removed. The test fails at `opt-level = 1` (41,443,328 bytes resident after the pipeline's parse against 41,439,232 after the parser alone) and at `opt-level = 0` (111,190,016 against 111,185,920); without the mutation it passes. |
 | `opt-level = 1` | the complexity tests | Mutation: `Context::error_count` recounting every queued diagnostic each time, the quadratic count `many_warnings_stay_linear` was written for (20 times as long in a debug build, bound six). At `opt-level = 1` it took 25 times as long (7.07 s against 0.28 s, and 6.91 s against 0.27 s) and failed. |
 
@@ -390,7 +410,9 @@ the error-limit tests 30 times with 32 threads failed 1 time on `main`'s
 unoptimized build and 4 times on this branch's: the race is old, and faster
 tests made it likelier. The write now accepts a closed pipe, and the
 assertions on what the compiler said decide as before; 30 runs with 32
-threads passed.
+threads passed. Review found that accepting a closed pipe also let a
+compiler that died of a signal pass, so each invocation must now exit with
+status 1, as the real compiler does in all four.
 
 ## What was not changed, and why
 
