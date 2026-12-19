@@ -405,3 +405,32 @@ fn freestanding_setjmp_is_refused_by_name() {
         );
     }
 }
+
+/// An implicitly declared C library function is called through an open
+/// parameter list (`int putchar()`, as Clang emits the call) and reaches
+/// the bundled library's prototyped definition through the adapter.
+#[test]
+fn implicit_library_declarations_reach_the_runtime() {
+    if !node_available() {
+        eprintln!("note: node is not on the path; skipping the WebAssembly implicit call test");
+        return;
+    }
+    let source = "int main() { putchar(72); puts(\"i\"); return putchar(10) == 10 ? 0 : 1; }\n";
+    let configuration = CompilerConfiguration::new(CStandard::C89, ExtensionPolicy::Allow)
+        .with_target(Target::Wasm32Wasi)
+        .with_gnu_extensions(true);
+    for optimize in [false, true] {
+        let bytes = compile_configured(source, configuration, optimize, |compiled| {
+            compiled.bytes.to_vec()
+        })
+        .unwrap();
+        validate("implicit", &bytes).unwrap();
+        let run = run("implicit", &bytes);
+        assert_eq!(
+            (run.status, run.stdout.as_str()),
+            (0, "Hi\n\n"),
+            "{}",
+            run.stderr
+        );
+    }
+}
