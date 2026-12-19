@@ -1256,3 +1256,49 @@ fn x87_clobbers_keep_their_registers() {
         [SemanticErrorKind::InvalidAsm(AsmFault::UnknownRegister)]
     );
 }
+
+/// WebAssembly has only the constraints every Clang target knows and names
+/// no register, so an x86 letter is an invalid constraint and an x86
+/// register clobber an unknown register there, as Clang 23 reports them
+/// for `wasm32-wasip1`; the generic constraints and `memory` and `cc` stay.
+#[test]
+fn webassembly_takes_only_generic_constraints_and_clobbers() {
+    let wasm = crate::configuration::CompilerConfiguration::default()
+        .with_target(crate::target::Target::Wasm32Wasi)
+        .with_gnu_extensions(true);
+    let faults = |body: &str| {
+        let source = format!("int f(int x, int *p) {{ int r = 0; {body} return r; }}");
+        let mut faults = Vec::new();
+        with_configuration(&source, wasm, |context, _| {
+            faults.extend(
+                context
+                    .take_pending_errors()
+                    .iter()
+                    .filter_map(|e| match e {
+                        | TranslationError::Semantic(e) => match e.kind {
+                            | SemanticErrorKind::InvalidAsm(fault) => Some(fault),
+                            | _ => None,
+                        },
+                        | _ => None,
+                    }),
+            );
+        });
+        faults
+    };
+    for (body, expected) in [
+        ("__asm__(\"\" :: \"I\"(5));", AsmFault::InputConstraint),
+        ("__asm__(\"\" : \"=a\"(r));", AsmFault::OutputConstraint),
+        ("__asm__(\"\" : \"+q\"(r));", AsmFault::OutputConstraint),
+        ("__asm__(\"\" ::: \"eax\");", AsmFault::UnknownRegister),
+        ("__asm__(\"\" ::: \"xmm0\");", AsmFault::UnknownRegister),
+    ] {
+        assert_eq!(faults(body), [expected], "{body}");
+    }
+    for body in [
+        "__asm__(\"\" : \"=r\"(r) : \"i\"(5), \"n\"(6), \"g\"(x), \"m\"(*p), \"0\"(x));",
+        "__asm__ volatile(\"\" : \"=&r\"(r), \"=m\"(*p) : \"X\"(x) : \"memory\", \"cc\");",
+        "__asm__(\"\" : [out] \"=r\"(r) : \"[out]\"(x));",
+    ] {
+        assert_eq!(faults(body), [], "{body}");
+    }
+}

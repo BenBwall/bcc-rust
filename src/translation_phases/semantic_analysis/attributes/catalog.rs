@@ -169,6 +169,9 @@ pub(in crate::translation_phases::semantic_analysis) fn rule(
     configuration: CompilerConfiguration,
 ) -> Option<Rule> {
     let target = configuration.target();
+    if without_tail_calls(name, configuration) {
+        return None;
+    }
     // GCC 14 knows no attribute in the `clang::` namespace, and no
     // `musttail` (GCC 15 added it): under its identity those standard
     // spellings are unknown, which GCC 14 warns of, and mean nothing (no tail
@@ -254,7 +257,15 @@ fn clang_rule(
 /// diagnosed where they are written.
 /// Clang extension: Clang Language Extensions, "`__has_attribute`".
 /// <https://clang.llvm.org/docs/LanguageExtensions.html#has-attribute>
-pub(crate) fn clang_attribute_version(namespace: Option<&str>, name: &str, target: Target) -> u64 {
+pub(crate) fn clang_attribute_version(
+    namespace: Option<&str>,
+    name: &str,
+    configuration: CompilerConfiguration,
+) -> u64 {
+    if without_tail_calls(name, configuration) {
+        return 0;
+    }
+    let target = configuration.target();
     let spelling = match namespace {
         | None => Spellings::GNU,
         | Some("gnu") => Spellings::GNU_SCOPE,
@@ -270,6 +281,16 @@ pub(crate) fn clang_attribute_version(namespace: Option<&str>, name: &str, targe
             },
         | _ => 0,
     }
+}
+
+/// Whether `name` is `musttail` on a WebAssembly target without
+/// `-mtail-call`, where Clang does not know the attribute: it warns that it
+/// ignores it, `__has_attribute` answers 0, and the call is an ordinary
+/// one (`TargetMustTailSupported`, which needs the tail-call feature).
+fn without_tail_calls(name: &str, configuration: CompilerConfiguration) -> bool {
+    configuration.target().is_wasm()
+        && !configuration.code_options().wasm_tail_call
+        && name.trim_matches('_') == "musttail"
 }
 
 /// GCC 14.2's answer to `__has_attribute(name)`, `__has_cpp_attribute`

@@ -2,7 +2,8 @@
 //! WebAssembly module.
 //!
 //! [`link`] first builds the table of external definitions (a strong one
-//! replaces a weak one; two strong ones are an error), then walks
+//! replaces a weak one; two strong ones are an error; the program's
+//! replaces the runtime's), then walks
 //! everything reachable from the roots, resolving each reference by name:
 //! to a definition, to a function the linker provides (WASI imports, the
 //! memory intrinsics, the constructor runners and the `main` adapter), to
@@ -88,6 +89,10 @@ const GUARD: u32 = 1024;
 pub(crate) const STACK_SIZE: u32 = 1 << 20;
 const PAGE: u32 = 1 << 16;
 
+/// The refusal of a call of `setjmp` or another function that returns
+/// twice.
+pub(crate) const RETURNS_TWICE: &str = "setjmp and other functions that return twice";
+
 /// What a direct call reaches.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Callee {
@@ -120,28 +125,31 @@ enum Resolved {
 
 /// The linked module's layout, which the code generator consults.
 pub(crate) struct Linked<'a, 'ir> {
-    units:             &'a [&'a Module<'ir>],
+    units:                 &'a [&'a Module<'ir>],
     /// Each unit's resolution of each function, once indices are known.
-    callees:           ArenaVec<'a, ArenaVec<'a, Callee>>,
+    callees:               ArenaVec<'a, ArenaVec<'a, Callee>>,
     /// Each unit's address of each global.
-    addresses:         ArenaVec<'a, ArenaVec<'a, u32>>,
+    addresses:             ArenaVec<'a, ArenaVec<'a, u32>>,
     /// Each unit's type index of each signature, `u32::MAX` if unused.
-    sig_types:         ArenaVec<'a, ArenaVec<'a, u32>>,
+    sig_types:             ArenaVec<'a, ArenaVec<'a, u32>>,
     /// Each function index's table index, 0 when its address is not taken.
-    table_index:       ArenaVec<'a, u32>,
+    table_index:           ArenaVec<'a, u32>,
     /// Each unit's name of each defined function, unique in the module.
-    names:             ArenaVec<'a, ArenaVec<'a, &'a str>>,
+    names:                 ArenaVec<'a, ArenaVec<'a, &'a str>>,
     /// Each unit's address of the first label of each function: the bytes
     /// of linear memory reserved for labels hold one for each label of
     /// every unit's functions, in order ([`Self::label_address`]).
-    label_bases:       ArenaVec<'a, ArenaVec<'a, u32>>,
-    routines:          ArenaVec<'a, u32>,
+    label_bases:           ArenaVec<'a, ArenaVec<'a, u32>>,
+    routines:              ArenaVec<'a, u32>,
     /// The defined functions in index order, after the imports: an input
     /// function, or a synthetic one.
-    pub(crate) order:  ArenaVec<'a, Defined>,
+    pub(crate) order:      ArenaVec<'a, Defined>,
+    /// The functions the program defines with another type than the
+    /// runtime's definition it replaces, which wasm-ld would warn of.
+    pub(crate) mismatches: ArenaVec<'a, &'a str>,
     /// The types of the synthetic `main` adapter and constructor runners.
-    synthetic_types:   [u32; 3],
-    pub(crate) module: WasmModule<'a>,
+    synthetic_types:       [u32; 3],
+    pub(crate) module:     WasmModule<'a>,
 }
 
 /// A defined function of the output.
@@ -236,6 +244,11 @@ struct Linker<'a, 'ir> {
     types:           ArenaVec<'a, FuncType<'a>>,
     type_ids:        ArenaMap<'a, FuncType<'a>, u32>,
     undefined:       ArenaVec<'a, &'a str>,
+    /// An undefined function that returns twice (`setjmp`) was reached.
+    returns_twice:   bool,
+    /// The functions the program defines with another type than the
+    /// runtime's definition it replaces.
+    mismatches:      ArenaVec<'a, &'a str>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -278,6 +291,8 @@ pub(crate) fn link<'a, 'ir>(
         types: ArenaVec::new_in(arena),
         type_ids: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, arena),
         undefined: ArenaVec::new_in(arena),
+        returns_twice: false,
+        mismatches: ArenaVec::new_in(arena),
     };
     linker.routines.resize(Routine::ALL.len(), None);
     for module in units {
@@ -301,6 +316,15 @@ pub(crate) fn link<'a, 'ir>(
             | Work::Function(unit, func) => linker.scan_function(unit, func),
             | Work::Global(unit, global) => linker.scan_global(unit, global),
         }
+    }
+    // Nothing defines `setjmp`: WebAssembly cannot return to a frame twice
+    // without the exception-handling proposal, which this back end does
+    // not emit, so the refusal names the construct rather than the symbol.
+    if linker.returns_twice {
+        return Err(WasmError::Unsupported {
+            function:  None,
+            construct: RETURNS_TWICE,
+        });
     }
     if !linker.undefined.is_empty() {
         linker.undefined.sort_unstable();
@@ -344,6 +368,29 @@ impl<'a, 'ir> Linker<'a, 'ir> {
                 match self.symbols.get(name) {
                     | None => {
                         _ = self.symbols.insert(name, (u32_of(unit), symbol));
+                    },
+                    // The program's definition replaces the runtime's, as
+                    // one in an object replaces a C library archive's
+                    // member, which the linker then does not load for it
+                    // (`20021127-1.c` defines `llabs`). The runtime's own
+                    // references follow the name to the program's.
+                    // A definition of another type than the runtime's is
+                    // reported, as wasm-ld warns of it; the calls of the
+                    // other type trap (`codegen/adapted_calls.rs`).
+                    | Some(&(other, other_symbol))
+                        if (other as usize) < self.program && unit >= self.program =>
+                    {
+                        if let (Symbol::Function(program), Symbol::Function(library)) =
+                            (other_symbol, symbol)
+                        {
+                            let program = self.units[other as usize].function_signature(program);
+                            let library = module.function_signature(library);
+                            if wasm_signature(program, self.arena)
+                                != wasm_signature(library, self.arena)
+                            {
+                                self.mismatches.push(name);
+                            }
+                        }
                     },
                     | Some(&(other, other_symbol)) => {
                         let other_weak = self.linkage(other, other_symbol) != Linkage::External;
@@ -485,6 +532,9 @@ impl<'a, 'ir> Linker<'a, 'ir> {
         if function.linkage == Linkage::Weak {
             return Resolved::Null;
         }
+        // On either target, before the bare one imports it, through a
+        // pointer too.
+        self.returns_twice |= module.returns_twice(func);
         if self.target == Target::Wasm32Unknown {
             let ty = self.intern(wasm_signature(module.function_signature(func), self.arena));
             return Resolved::Import(self.import("env", name, name, ty));
@@ -970,6 +1020,7 @@ impl<'a, 'ir> Linker<'a, 'ir> {
             label_bases,
             routines,
             order,
+            mismatches: self.mismatches,
             synthetic_types: [main_type, void, void],
             module: WasmModule {
                 types: self.types,

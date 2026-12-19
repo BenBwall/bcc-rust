@@ -76,14 +76,18 @@ use crate::{
 /// A compiled module: its binary encoding, the code offset of each IR
 /// position, and each function's code range.
 pub(crate) struct Compiled<'a> {
-    pub(crate) module:  WasmModule<'a>,
-    pub(crate) bytes:   ArenaVec<'a, u8>,
-    pub(crate) entries: ArenaVec<'a, SourceEntry>,
+    pub(crate) module:     WasmModule<'a>,
+    pub(crate) bytes:      ArenaVec<'a, u8>,
+    pub(crate) entries:    ArenaVec<'a, SourceEntry>,
     /// Each defined function's name and code range in `bytes`.
-    pub(crate) bodies:  ArenaVec<'a, (&'a str, u32, u32)>,
+    pub(crate) bodies:     ArenaVec<'a, (&'a str, u32, u32)>,
     /// The offset in `bytes` of every instruction of every function, in
     /// code order.
-    pub(crate) offsets: ArenaVec<'a, u32>,
+    pub(crate) offsets:    ArenaVec<'a, u32>,
+    /// The functions the program defines with another type than the
+    /// bundled runtime's definition it replaces, of which wasm-ld warns
+    /// ("function signature mismatch"); a call of the other type traps.
+    pub(crate) mismatches: ArenaVec<'a, &'a str>,
 }
 
 impl Compiled<'_> {
@@ -162,18 +166,27 @@ pub(crate) fn compile<'a>(
             | link::Defined::Input(unit, func) => {
                 let unit = unit as usize;
                 let jump_tables = unit >= program || !code.no_jump_tables;
-                codegen::generate(&linked, unit, func, jump_tables, arena, &scratch).map_err(
-                    |construct| WasmError::Unsupported {
-                        function: Some(linked.symbol_name(unit, func)),
-                        construct,
-                    },
-                )?
+                let tail_calls = code.wasm_tail_call;
+                codegen::generate(
+                    &linked,
+                    unit,
+                    func,
+                    jump_tables,
+                    tail_calls,
+                    arena,
+                    &scratch,
+                )
+                .map_err(|construct| WasmError::Unsupported {
+                    function: Some(linked.symbol_name(unit, func)),
+                    construct,
+                })?
             },
             | link::Defined::Synthetic(kind) => linked.synthetic(kind, arena),
         };
         functions.push(function);
         scratch.reset();
     }
+    let mismatches = linked.mismatches;
     let mut module = linked.module;
     module.functions = functions;
     let encoded = encode::encode(&module, arena);
@@ -187,6 +200,7 @@ pub(crate) fn compile<'a>(
         entries: encoded.entries,
         bodies,
         offsets: encoded.offsets,
+        mismatches,
     })
 }
 

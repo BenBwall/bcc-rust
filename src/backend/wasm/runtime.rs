@@ -10,11 +10,12 @@
 //! `floatscan.c`) and utilities of `<stdlib.h>`, buffered `<stdio.h>`
 //! streams on file descriptors 0-2 with the full `printf` family (exact
 //! floating conversions) and a small `scanf`, the rounding functions of
-//! `<math.h>`, and the functions of `<stdbit.h>`, whose header is bcc's
-//! resource header. It talks to the host only through WASI preview 1 imports
-//! (`fd_write`, `fd_read`, `proc_exit`, `args_get`, `environ_get`,
-//! `clock_time_get`), so Node's `wasi` module, wasmtime or a browser
-//! shim runs the result. Files cannot be opened.
+//! `<math.h>`, the functions of `<stdbit.h>`, whose header is bcc's
+//! resource header, and `<fenv.h>` for floating point that rounds to
+//! nearest and keeps no status flags, as wasi-libc's. It talks to the host only
+//! through WASI preview 1 imports (`fd_write`, `fd_read`, `proc_exit`,
+//! `args_get`, `environ_get`, `clock_time_get`), so Node's `wasi` module,
+//! wasmtime or a browser shim runs the result. Files cannot be opened.
 //!
 //! [`with_modules`] compiles every runtime source on a thread's first link
 //! and keeps the modules in an arena until the thread exits, so the
@@ -83,6 +84,7 @@ pub(crate) const SOURCES: &[(&str, &str)] = &[
     ("math.c", include_str!("runtime/math.c")),
     ("trig.c", include_str!("runtime/trig.c")),
     ("stdbit.c", include_str!("runtime/stdbit.c")),
+    ("fenv.c", include_str!("runtime/fenv.c")),
     ("compiler_rt.c", include_str!("runtime/compiler_rt.c")),
 ];
 
@@ -181,6 +183,7 @@ fn compile_source<'ir>(
         .with_gnu_extensions(true)
         .with_target(target)
         .with_optimization((true, false))
+        .with_interposable_library(true)
         .with_suppress_warnings(true);
     let tu = Bump::new();
     let mut context = Context::with_configuration(&tu, configuration);
