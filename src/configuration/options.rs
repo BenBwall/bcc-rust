@@ -279,6 +279,24 @@ impl CompilerConfiguration {
         self.no_inline
     }
 
+    /// Marks the unit as a C library a program links with, as the
+    /// WebAssembly back end's bundled runtime is: a program may define any
+    /// of its external functions itself, and the library's own calls must
+    /// reach that definition, as they do when each function of a C library
+    /// archive is a member of its own (wasi-libc, musl). So the optimizer
+    /// expands no call to an external function of the unit, which the
+    /// linker may replace ([`crate::pipeline`]).
+    pub(crate) const fn with_interposable_library(mut self, library: bool) -> Self {
+        self.interposable_library = library;
+        self
+    }
+
+    /// Whether the unit is such a library
+    /// ([`Self::with_interposable_library`]).
+    pub(crate) const fn interposable_library(self) -> bool {
+        self.interposable_library
+    }
+
     /// `-fstrict-flex-arrays=N` (`-fstrict-flex-arrays` is level 3 and
     /// `-fno-strict-flex-arrays` level 0): the last one decides.
     pub(crate) const fn with_strict_flex_arrays(mut self, level: u8) -> Self {
@@ -1501,6 +1519,7 @@ impl CompilerConfiguration {
             hosted: true,
             optimization: (false, false),
             no_inline: false,
+            interposable_library: false,
             strict_flex_arrays: 0,
             debug_info: None,
             stack_locals: false,

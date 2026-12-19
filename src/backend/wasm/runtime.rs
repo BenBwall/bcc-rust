@@ -183,6 +183,7 @@ fn compile_source<'ir>(
         .with_gnu_extensions(true)
         .with_target(target)
         .with_optimization((true, false))
+        .with_interposable_library(true)
         .with_suppress_warnings(true);
     let tu = Bump::new();
     let mut context = Context::with_configuration(&tu, configuration);

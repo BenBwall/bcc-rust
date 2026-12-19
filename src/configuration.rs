@@ -180,6 +180,9 @@ pub(crate) struct CompilerConfiguration {
     /// `-fno-inline`: no function is to be inlined, which defines
     /// `__NO_INLINE__` at every level.
     no_inline: bool,
+    /// The unit is a C library whose external functions a program may
+    /// replace ([`Self::interposable_library`]).
+    interposable_library: bool,
     /// `-fstrict-flex-arrays=N` ([`Self::strict_flex_arrays`]).
     strict_flex_arrays: u8,
     /// What `-g` asks for; `None` without it, or where the back end writes
