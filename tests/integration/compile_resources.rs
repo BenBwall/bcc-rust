@@ -1439,12 +1439,12 @@ void f(int x, unsigned v)                  {{
         let allowed = held_source_region(&source, true);
         let refused = held_source_region(&source, false);
         eprintln!("allowed: {allowed:?}; refused: {refused:?}");
-        let Some(allowed) = allowed else {
+        if allowed.eligible.is_none() {
             eprintln!("skipping: this kernel's smaps report no THPeligible field");
             return;
-        };
+        }
         assert!(
-            allowed.advised && allowed.eligible,
+            allowed.advised && allowed.eligible == Some(true),
             "with huge pages allowed the source's region was not eligible: {allowed:?}"
         );
         eprintln!(
@@ -1452,27 +1452,27 @@ void f(int x, unsigned v)                  {{
             allowed.huge_kibs
         );
         assert!(
-            refused.is_some_and(|refused| !refused.eligible),
+            refused.eligible == Some(false),
             "with huge pages refused the source's region stayed eligible: {refused:?}"
         );
     }
 
     /// What `/proc/<pid>/smaps` says of an arena region: whether bcc
-    /// advised it as huge pages (`hg`), whether it may take them, and the
-    /// KiB it holds in them.
+    /// advised it as huge pages (`hg`), whether it may take them (`None`
+    /// where smaps has no `THPeligible` field), and the KiB it holds in
+    /// them.
     #[derive(Debug, Clone, Copy)]
     struct HugePages {
         advised:   bool,
-        eligible:  bool,
+        eligible:  Option<bool>,
         huge_kibs: u64,
     }
 
     /// Runs the compiler on `source` from a pipe, with transparent huge
     /// pages allowed or not, and returns what smaps says of the arena region
     /// holding the source while the compiler still waits for the end of its
-    /// input; `None` if smaps has no `THPeligible` field. The compilation
-    /// must succeed.
-    fn held_source_region(source: &str, allowed: bool) -> Option<HugePages> {
+    /// input. The compilation must succeed.
+    fn held_source_region(source: &str, allowed: bool) -> HugePages {
         use std::io::Write as _;
 
         let mut command = Command::new(env!("CARGO_BIN_EXE_bcc-rust"));
@@ -1482,16 +1482,18 @@ void f(int x, unsigned v)                  {{
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
         let disable = libc::c_ulong::from(!allowed);
+        let switch = move || {
+            // SAFETY: `PR_SET_THP_DISABLE` takes integer arguments only.
+            if unsafe { libc::prctl(libc::PR_SET_THP_DISABLE, disable, 0, 0, 0) } == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        };
         // SAFETY: the hook calls only `prctl`, which is async-signal-safe
         // and touches no memory of the forked child.
         unsafe {
-            _ = command.pre_exec(move || {
-                if libc::prctl(libc::PR_SET_THP_DISABLE, disable, 0, 0, 0) == 0 {
-                    Ok(())
-                } else {
-                    Err(std::io::Error::last_os_error())
-                }
-            });
+            _ = command.pre_exec(switch);
         }
         let mut child = command.spawn().unwrap();
         let mut input = child.stdin.take().unwrap();
@@ -1525,10 +1527,9 @@ void f(int x, unsigned v)                  {{
 
     /// The mapping in `smaps` reserved without commit charge (`nr`), as
     /// bcc reserves its regions, that holds the most, once it holds at least
-    /// 2 MiB, as `Some(None)` when smaps has no `THPeligible` field; `None`
-    /// while there is no such mapping. A region's committed part is a
-    /// mapping of its own, whose flags it keeps.
-    fn arena_region(smaps: &str) -> Option<Option<HugePages>> {
+    /// 2 MiB; `None` while there is no such mapping. A region's committed
+    /// part is a mapping of its own, whose flags it keeps.
+    fn arena_region(smaps: &str) -> Option<HugePages> {
         let field = |lines: &[&str], name: &str| {
             lines.iter().find_map(|line| {
                 line.strip_prefix(name)?
@@ -1550,12 +1551,10 @@ void f(int x, unsigned v)                  {{
             .filter(|mapping| flags(mapping, "nr"))
             .max_by_key(|mapping| field(mapping, "Rss:").unwrap_or(0))
             .filter(|mapping| field(mapping, "Rss:").is_some_and(|kibs| kibs >= 2048))
-            .map(|mapping| {
-                field(mapping, "THPeligible:").map(|eligible| HugePages {
-                    advised:   flags(mapping, "hg"),
-                    eligible:  eligible == 1,
-                    huge_kibs: field(mapping, "AnonHugePages:").unwrap_or(0),
-                })
+            .map(|mapping| HugePages {
+                advised:   flags(mapping, "hg"),
+                eligible:  field(mapping, "THPeligible:").map(|eligible| eligible == 1),
+                huge_kibs: field(mapping, "AnonHugePages:").unwrap_or(0),
             })
     }
 }
