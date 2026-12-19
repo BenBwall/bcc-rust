@@ -5491,7 +5491,7 @@ itself a null character (`"ab\0"`); for every character array and literal
 kind, in braces, members and nested arrays, as Clang 23 gives it. GNU
 `nonstring` on the object silences it; bcc does not follow which member a
 string initializes, so a member declared `nonstring` silences it for every
-string in the unit's structures and unions. Clang's
+string in an object whose type holds that member's record. Clang's
 `-Wc++-unterminated-string-initialization` (`-Wc++-compat`) is not given,
 and GCC 14 has no such warning in C (GCC 15's is not imitated).
 `tests/integration/unterminated_strings.rs` pins it.

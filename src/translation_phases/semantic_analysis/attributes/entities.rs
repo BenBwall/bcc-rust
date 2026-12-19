@@ -212,9 +212,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 match subject {
                     | Subject::Object { binding, .. } => {
                         let entity = self.entity_of(binding);
-                        _ = self.attributes.nonstring.insert(Some(entity), ());
+                        _ = self
+                            .attributes
+                            .nonstring
+                            .insert(Nonstring::Object(entity), ());
                     },
-                    | Subject::Member(_) => _ = self.attributes.nonstring.insert(None, ()),
+                    | Subject::Member(member) => self.member_nonstring(member.map(|(tag, ..)| tag)),
                     | _ => {},
                 }
             }
@@ -1587,14 +1590,78 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             .is_some_and(|attributes| attributes.naked)
     }
 
-    /// Whether a declaration of object `binding` says GNU `nonstring`, or,
-    /// with `binding` `None`, any member's does.
-    pub(in crate::translation_phases::semantic_analysis) fn declared_nonstring(
+    /// Notes GNU `nonstring` on a member of record `tag`, or of a record
+    /// bcc does not know.
+    pub(super) fn member_nonstring(&mut self, tag: Option<usize>) {
+        _ = self
+            .attributes
+            .nonstring
+            .insert(tag.map_or(Nonstring::AnyRecord, Nonstring::Record), ());
+    }
+
+    /// Whether GNU `nonstring` silences `-Wunterminated-string-initialization`
+    /// for a string in the object `binding` is being initialized as (`None`
+    /// for one with no declaration): the object's own when only arrays lead
+    /// to the string, and otherwise a member's, of a record the object's
+    /// type holds, as bcc does not follow which member the string fills.
+    pub(in crate::translation_phases::semantic_analysis) fn nonstring_silences(
         &mut self,
         binding: Option<usize>,
     ) -> bool {
-        let entity = binding.map(|binding| self.entity_of(binding));
-        self.attributes.nonstring.contains_key(&entity)
+        if self.attributes.nonstring.is_empty() {
+            return false;
+        }
+        if self
+            .attributes
+            .nonstring
+            .contains_key(&Nonstring::AnyRecord)
+        {
+            return true;
+        }
+        let Some(binding) = binding else {
+            return self
+                .attributes
+                .nonstring
+                .keys()
+                .any(|holder| matches!(holder, Nonstring::Record(_)));
+        };
+        let mut ty = self.bindings[binding].ty;
+        while let TypeKind::Array(element, _) = self.types.nodes[ty.index] {
+            ty = element;
+        }
+        let TypeKind::Tag(tag) = self.types.nodes[ty.index] else {
+            let entity = self.entity_of(binding);
+            return self
+                .attributes
+                .nonstring
+                .contains_key(&Nonstring::Object(entity));
+        };
+        // The records the object holds, nested ones included.
+        let mut records = ArenaVec::new_in(self.scratch);
+        records.push(tag);
+        let mut next = 0;
+        while let Some(&record) = records.get(next) {
+            next += 1;
+            if self
+                .attributes
+                .nonstring
+                .contains_key(&Nonstring::Record(record))
+            {
+                return true;
+            }
+            for member in self.types.tags[record].members.get() {
+                let mut ty = member.ty;
+                while let TypeKind::Array(element, _) = self.types.nodes[ty.index] {
+                    ty = element;
+                }
+                if let TypeKind::Tag(inner) = self.types.nodes[ty.index]
+                    && !records.contains(&inner)
+                {
+                    records.push(inner);
+                }
+            }
+        }
+        false
     }
 
     /// A declaration of object `binding` specifies its alignment.
@@ -2231,9 +2298,9 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     bare_weakrefs: ArenaVec<'s, (usize, SourceVectors)>,
     /// Stable linked semantic identities with an alias request, one each.
     pub(super) alias_names: ArenaMap<'s, StringCacheId, usize>,
-    /// The objects declared GNU `nonstring`, and `None` once any member
-    /// is.
-    pub(super) nonstring: ArenaMap<'s, Option<EntityId>, ()>,
+    /// The objects declared GNU `nonstring`, and the records with a member
+    /// that is.
+    pub(super) nonstring: ArenaMap<'s, Nonstring, ()>,
     /// The `#pragma weak` lines analysis has reached (`weak_pragmas.rs`).
     pub(super) weak: super::weak_pragmas::WeakPragmaState<'s>,
     /// Validated cleanups by declarator identity, waiting for the end of
@@ -2380,6 +2447,16 @@ impl<'tu, 's> AttributeState<'tu, 's> {
 struct WeakrefRequest {
     binding: usize,
     target:  StringCacheId,
+}
+
+/// What GNU `nonstring` was written on (`Analyzer::nonstring_silences`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Nonstring {
+    Object(EntityId),
+    /// A member of the record with this tag.
+    Record(usize),
+    /// A member of a record bcc does not know.
+    AnyRecord,
 }
 
 /// An alias declaration and the name of its target.

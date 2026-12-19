@@ -1874,8 +1874,9 @@ and controls against Clang 23.1.5 and GCC 14.2.
   string, with its sizes, for character, wide and UTF arrays, in braces,
   members, designators and nested arrays, but not where the last element
   kept is a null character, nor for an object declared `nonstring`; bcc
-  does not follow which member a string initializes, so any member
-  declared `nonstring` silences it for strings in structures and unions.
+  does not follow which member a string initializes, so a member declared
+  `nonstring` silences it for every string in an object whose type holds
+  that member's record.
   Clang's `-Wc++-unterminated-string-initialization` (`-Wc++-compat`) is
   not given. GCC 14 has no such warning in C.
 

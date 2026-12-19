@@ -150,6 +150,21 @@ mod tests {
                 "clang",
                 None,
             ),
+            // A member's `nonstring` reaches no other record.
+            (
+                "struct T { char m[3] __attribute__((nonstring)); };\nstruct U { char m[3]; } u = \
+                 { \"abc\" };\n",
+                &["-Wextra"],
+                "clang",
+                Some(false),
+            ),
+            (
+                "struct T { char m[3] __attribute__((nonstring)); };\nstruct V { struct T t; } v \
+                 = { { \"abc\" } };\n",
+                &["-Wextra"],
+                "clang",
+                None,
+            ),
             (
                 "struct T { char m[3] __attribute__((nonstring)); } t = { \"abc\" };\n",
                 &["-Wextra"],

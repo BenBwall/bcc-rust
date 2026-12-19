@@ -531,6 +531,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// after the declarator is an entity attribute.
     pub(super) fn member_specifier_nonstring(
         &mut self,
+        tag: usize,
         specifiers: Option<&'tu SpecifierExtension<'tu>>,
     ) {
         let lists = self.declaration_attribute_lists(specifiers, None);
@@ -540,7 +541,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     .written_attributes_named(specifier, &["nonstring"])
                     .is_empty()
             {
-                _ = self.attributes.nonstring.insert(None, ());
+                self.member_nonstring(Some(tag));
             }
         }
     }

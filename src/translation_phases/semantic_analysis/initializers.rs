@@ -2899,14 +2899,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         {
             return;
         }
-        let holder = self.cl_initialized.filter(|&binding| {
-            let mut ty = self.bindings[binding].ty;
-            while let TypeKind::Array(element, _) = self.types.nodes[ty.index] {
-                ty = element;
-            }
-            !self.aggregate(ty)
-        });
-        if self.declared_nonstring(holder) {
+        if self.nonstring_silences(self.cl_initialized) {
             return;
         }
         let last = match value {
