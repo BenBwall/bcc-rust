@@ -1411,4 +1411,148 @@ void f(int x, unsigned v)                  {{
             per_byte % 100
         );
     }
+
+    /// The test binaries keep transparent huge pages out of their processes
+    /// (`tests/support/huge_pages.rs`), so this one test runs the compiler
+    /// as users do, with them allowed, and checks that bcc advised the
+    /// region holding the source text as huge pages and that the region is
+    /// eligible for them; the same with them refused is
+    /// the control. The compiler reads its source from a pipe this test
+    /// keeps open, which holds it after the region's first commits for
+    /// `/proc/<pid>/smaps` to be read. Whether the kernel then backs the
+    /// region with huge pages depends on its free memory, so that is only
+    /// reported. A host whose kernel offers no huge pages skips, and says so.
+    #[test]
+    fn arena_regions_are_eligible_for_huge_pages() {
+        let setting =
+            fs::read_to_string("/sys/kernel/mm/transparent_hugepage/enabled").unwrap_or_default();
+        if !setting.contains("[always]") && !setting.contains("[madvise]") {
+            eprintln!("skipping: transparent huge pages are off on this host ({setting:?})");
+            return;
+        }
+        let mut source = String::new();
+        let mut index = 0;
+        while source.len() < 4 << 20 {
+            writeln!(source, "int v{index};").unwrap();
+            index += 1;
+        }
+        let allowed = held_source_region(&source, true);
+        let refused = held_source_region(&source, false);
+        eprintln!("allowed: {allowed:?}; refused: {refused:?}");
+        let Some(allowed) = allowed else {
+            eprintln!("skipping: this kernel's smaps report no THPeligible field");
+            return;
+        };
+        assert!(
+            allowed.advised && allowed.eligible,
+            "with huge pages allowed the source's region was not eligible: {allowed:?}"
+        );
+        eprintln!(
+            "the kernel backed {} KiB of the region with huge pages",
+            allowed.huge_kibs
+        );
+        assert!(
+            refused.is_some_and(|refused| !refused.eligible),
+            "with huge pages refused the source's region stayed eligible: {refused:?}"
+        );
+    }
+
+    /// What `/proc/<pid>/smaps` says of an arena region: whether bcc
+    /// advised it as huge pages (`hg`), whether it may take them, and the
+    /// KiB it holds in them.
+    #[derive(Debug, Clone, Copy)]
+    struct HugePages {
+        advised:   bool,
+        eligible:  bool,
+        huge_kibs: u64,
+    }
+
+    /// Runs the compiler on `source` from a pipe, with transparent huge
+    /// pages allowed or not, and returns what smaps says of the arena region
+    /// holding at least 2 MiB (a mapping of at least 1 GiB: bcc reserves
+    /// 100 GiB a region) while the compiler still waits for the end of its
+    /// input; `None` if smaps has no `THPeligible` field. The compilation
+    /// must succeed.
+    fn held_source_region(source: &str, allowed: bool) -> Option<HugePages> {
+        use std::io::Write as _;
+
+        let mut command = Command::new(env!("CARGO_BIN_EXE_bcc-rust"));
+        _ = command
+            .args(["-fsyntax-only", "-w", "-x", "c", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        let disable = libc::c_ulong::from(!allowed);
+        // SAFETY: the hook calls only `prctl`, which is async-signal-safe
+        // and touches no memory of the forked child.
+        unsafe {
+            _ = command.pre_exec(move || {
+                if libc::prctl(libc::PR_SET_THP_DISABLE, disable, 0, 0, 0) == 0 {
+                    Ok(())
+                } else {
+                    Err(std::io::Error::last_os_error())
+                }
+            });
+        }
+        let mut child = command.spawn().unwrap();
+        let mut input = child.stdin.take().unwrap();
+        input.write_all(source.as_bytes()).unwrap();
+        let smaps = format!("/proc/{}/smaps", child.id());
+        let start = Instant::now();
+        let region = loop {
+            let text = fs::read_to_string(&smaps).unwrap_or_default();
+            if let Some(region) = arena_region(&text) {
+                break region;
+            }
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("the compiler exited with {status:?} before reading its input");
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(HANG_GUARD),
+                "no arena region of 2 MiB appeared in {smaps}"
+            );
+            thread::sleep(Duration::from_millis(10));
+        };
+        drop(input);
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "{:?}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        region
+    }
+
+    /// The first mapping in `smaps` of at least 1 GiB that holds at least
+    /// 2 MiB, as `Some(None)` when smaps has no `THPeligible` field; `None`
+    /// while there is no such mapping.
+    fn arena_region(smaps: &str) -> Option<Option<HugePages>> {
+        let field = |lines: &[&str], name: &str| {
+            lines.iter().find_map(|line| {
+                line.strip_prefix(name)?
+                    .split_whitespace()
+                    .next()?
+                    .parse::<u64>()
+                    .ok()
+            })
+        };
+        let lines: Vec<&str> = smaps.lines().collect();
+        lines
+            .split_inclusive(|line| line.starts_with("VmFlags:"))
+            .find(|mapping| {
+                field(mapping, "Size:").is_some_and(|kibs| kibs >= 1 << 20)
+                    && field(mapping, "Rss:").is_some_and(|kibs| kibs >= 2048)
+            })
+            .map(|mapping| {
+                field(mapping, "THPeligible:").map(|eligible| HugePages {
+                    advised:   mapping
+                        .last()
+                        .and_then(|line| line.strip_prefix("VmFlags:"))
+                        .is_some_and(|flags| flags.split_whitespace().any(|flag| flag == "hg")),
+                    eligible:  eligible == 1,
+                    huge_kibs: field(mapping, "AnonHugePages:").unwrap_or(0),
+                })
+            })
+    }
 }
