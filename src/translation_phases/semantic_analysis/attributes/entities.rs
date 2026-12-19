@@ -1700,11 +1700,34 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 continue;
             }
             for binding in 0..self.bindings.len() {
-                if self.bindings[binding].name.name == name
-                    && self.bindings[binding].linkage == Linkage::External
-                {
-                    let entity = self.entity_of(binding);
-                    self.attributes.entity(entity).weak = true;
+                if self.bindings[binding].name.name != name {
+                    continue;
+                }
+                match self.bindings[binding].linkage {
+                    | Linkage::External => {
+                        let entity = self.entity_of(binding);
+                        self.attributes.entity(entity).weak = true;
+                    },
+                    // GCC: "weak declaration of 'f' must be public", for a
+                    // `static` declaration before the pragma; Clang leaves
+                    // the entity as it is.
+                    | Linkage::Internal
+                        if gcc
+                            && self
+                                .functions
+                                .emission
+                                .declared_before_weak_pragma
+                                .contains_key(&name) =>
+                    {
+                        self.error(
+                            SemanticErrorKind::WeakInternal,
+                            self.bindings[binding].name.source_vectors,
+                            Some(name),
+                            None,
+                        );
+                        break;
+                    },
+                    | _ => {},
                 }
             }
         }

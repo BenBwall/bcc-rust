@@ -2236,6 +2236,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     if let Some(name) = definition.declarator.identifier() {
                         _ = defined.insert(name.name, ());
                         self.defined_before_weak_pragma(name.name, position, &first_pragma);
+                        self.declared_before_weak_pragma(name.name, position, &first_pragma);
                     }
                     if blocks {
                         super::labels::block_declarations(
@@ -2260,6 +2261,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             };
             for init in declarators {
                 self.record_weak_name(spec, init.declarator, &defined, position);
+                if let Some(name) = init.declarator.identifier() {
+                    self.declared_before_weak_pragma(name.name, position, &first_pragma);
+                }
                 if init.initializer.is_some()
                     && let Some(name) = init.declarator.identifier()
                 {
@@ -2267,6 +2271,27 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     self.defined_before_weak_pragma(name.name, position, &first_pragma);
                 }
             }
+        }
+    }
+
+    /// Records that a file-scope declaration of `name`, in the root whose
+    /// last token is at `position`, comes before the first `#pragma weak`
+    /// naming it.
+    fn declared_before_weak_pragma(
+        &mut self,
+        name: StringCacheId,
+        position: usize,
+        first_pragma: &ArenaMap<'_, StringCacheId, usize>,
+    ) {
+        if first_pragma
+            .get(&name)
+            .is_some_and(|&first| position < first)
+        {
+            _ = self
+                .functions
+                .emission
+                .declared_before_weak_pragma
+                .insert(name, ());
         }
     }
 

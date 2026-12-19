@@ -1214,9 +1214,43 @@ fn weak_pragmas_make_their_entities_weak() {
             false,
             false,
         ),
+        // Clang replaces a macro in the pragma; GCC does not.
+        (
+            "#define N15 m15\nvoid m15(void);\n#pragma weak N15\nvoid g(void) { m15(); }",
+            "m15",
+            true,
+            false,
+        ),
+        // A `static` declared after the pragma stays local, silently.
+        (
+            "#pragma weak f\nstatic void f(void) {}\nvoid g(void) { f(); }",
+            "f",
+            false,
+            false,
+        ),
     ] {
         assert_eq!(weak(source, Clang, name), clang, "Clang: {source}");
         assert_eq!(weak(source, Gcc, name), gcc, "GCC: {source}");
+    }
+    // GCC: "weak declaration of 'f' must be public" once `f` is declared
+    // `static`; Clang leaves the entity local and says nothing.
+    for (identity, expected) in [
+        (Clang, vec![]),
+        (Gcc, vec![SemanticErrorKind::WeakInternal]),
+    ] {
+        let mut kinds = Vec::new();
+        with_configuration(
+            "static void f(void) {}\n#pragma weak f\nvoid g(void) { f(); }",
+            gnu(Target::LinuxGnu).with_compiler_identity(identity),
+            |context, _| {
+                for error in context.take_pending_errors() {
+                    if let TranslationError::Semantic(error) = error {
+                        kinds.push(error.kind);
+                    }
+                }
+            },
+        );
+        assert_eq!(kinds, expected, "{identity:?}");
     }
     with_configuration(
         "void b(void) {}\n#pragma weak a = b\n",
