@@ -3919,15 +3919,44 @@ call the compiler-rt routines Clang calls (`codegen/calls.rs`,
 `nearbyint`, `copysign` and `memcpy`, `memmove`, `memset` become
 instructions when library builtins are allowed. Features used beyond
 WebAssembly 1.0: mutable globals, sign-extension operators, non-trapping
-float-to-int conversions and bulk memory, all in WebAssembly 2.0. Refused
-with a diagnostic: functions that return twice (`setjmp`), GCC's builtin
-setjmp, inline and file-scope assembly, `__builtin_return_address`, the
-time-stamp counter, `f16` conversions and an atomic compare-exchange of an
-object without a lock-free size.
+float-to-int conversions and bulk memory, all in WebAssembly 2.0. Inline
+assembly whose template is empty (`asm ("" : "+r" (x))`, an optimization
+barrier) runs nothing: a register output tied to an input takes the input's
+value and any other output keeps its object's (`codegen/assembly.rs`,
+2026-12-19). A call whose type is not that of the function it calls
+(through a declaration without a prototype, or a converted pointer to a
+known function, which lowering calls as `call_indirect` of `func_addr`)
+calls the function directly as LLVM's `WebAssemblyFixFunctionBitcasts`
+wrapper does, where `call_indirect` would trap on the signature: an
+argument passes when its IR type and extension are the parameter's, extra
+arguments are dropped or become a variadic definition's variadic ones,
+missing ones and a missing result are zero, and any other difference traps
+before the callee runs (`codegen/adapted_calls.rs`, 2026-12-19; the
+research record's "Call adapter" compares each case with Clang). A direct
+call the linker resolves to another unit's definition of another type goes
+the same way, so the module stays valid. Refused with a diagnostic:
+functions that return twice (`setjmp`; the bundled `<setjmp.h>` is an
+error, as wasi-libc's is without the exception-handling proposal), GCC's
+builtin setjmp, inline assembly with instructions in its template or
+operands constrained to x86 registers, file-scope assembly,
+`__builtin_return_address`, the time-stamp counter, `f16` conversions and
+an atomic compare-exchange of an object without a lock-free size.
+Semantic analysis takes only Clang's generic `asm` constraints on
+WebAssembly and no register clobber but `memory` and `cc`, as Clang.
+Of the tail-call proposal, `-mtail-call` enables `return_call` and
+`return_call_indirect` (see "Sibling calls"); the module carries no
+`target_features` section, which Clang's linked modules have.
 
 **Linking** (`link.rs`). The program's module and, for WASI, the bundled
 runtime's modules are linked by name, keeping only what `_start` (WASI) or
-the program's external functions (freestanding) reach. Linear memory is a
+the program's external functions (freestanding) reach; a definition of
+the program's replaces the runtime's of the same name, as one in an object
+file replaces a C library archive's member (2026-12-19), with wasm-ld's
+warning when its type differs ("function signature mismatch"); the runtime
+is compiled as an interposable library
+(`CompilerConfiguration::with_interposable_library`), whose external
+functions the optimizer copies into no caller, so its own calls reach the
+replacement. Linear memory is a
 1 KiB guard, a 1 MiB shadow stack growing down (an overflow wraps out of
 bounds), the data, and the heap from `__heap_base`. Table entry 0 is null.
 A freestanding module imports every function it calls but does not define
@@ -3969,7 +3998,9 @@ differ from glibc's by a few ulps; the float variants round the double
 result; the other transcendental functions are accurate to about an ulp,
 not correctly rounded; `nan`, `nanl`, `strtod` and `strtold` keep NaN
 payloads, and `nextafter` and `nextafterl` set `ERANGE`, as glibc),
-`<time.h>`, and compiler-rt's `i128` and binary128 routines (the
+`<time.h>`, `<fenv.h>` as wasi-libc has it for floating point that rounds
+to nearest and keeps no status flags (`FE_TONEAREST` alone, `FE_ALL_EXCEPT`
+0, 2026-12-19), `posix_memalign`, and compiler-rt's `i128` and binary128 routines (the
 floating-to-integer conversions with compiler-rt's exact saturation rules)
 and its complex multiplication and division (`__mulsc3` to `__divtc3`, with
 Annex G's recovery of infinities).
@@ -6665,10 +6696,21 @@ it at compile time, while the LLVM back end makes the jump, as Clang does
 after its `-Wreturn-stack-address` warning. Its objects are not on a machine stack, so the
 GCC tests that compare stack addresses across a recursion still fail there.
 
-**WebAssembly.** The module's features do not include the tail-call
-proposal (`return_call`): a `tail` call is an ordinary one, and a
-`musttail` call is refused ("the WebAssembly back end does not support a
-'musttail' call: ...").
+**WebAssembly.** A `tail` call is an ordinary one. Under `-mtail-call`
+(`CodeOptions::wasm_tail_call`, also `__wasm_tail_call__`), a `musttail`
+call is the tail-call proposal's `return_call` or `return_call_indirect`
+after the epilogue (`codegen/calls.rs`, `tail_call`). An `i128` or `f128`
+result goes to the address the caller's own caller passed, as Clang
+forwards it; a variadic list or a structure passed through the caller's
+frame is refused by name (ABI lowering refuses the structure), which LLVM
+refuses too, though Clang forwards a caller's own by-value parameter.
+The inliner expands no `musttail` call site of a callee that makes
+`musttail` calls, whose copies would be ordinary calls (on every target).
+Without the option Clang does not know the attribute on WebAssembly, and
+neither does bcc (`language-standards.md`, `musttail`), so a `musttail`
+call reaches the back end only from textual IR, where it is refused.
+`-mtail-call` and `-mno-tail-call` name a WebAssembly feature: other targets
+refuse them as Clang does (2026-12-19).
 
 **Testing.** `scripts/tail_call_differential.py` generates caller/callee
 pairs (0 to 12 arguments of integer, floating, `long double`, `__int128`

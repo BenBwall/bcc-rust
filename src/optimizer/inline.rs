@@ -56,16 +56,16 @@ pub(super) fn run(
     for block in draft.alive_blocks() {
         for (position, &inst) in draft.block(block).insts.iter().enumerate() {
             if !draft.is_removed(inst)
-                && let InstData::Call { func, .. } = *draft.inst(inst)
+                && let InstData::Call { func, tail, .. } = *draft.inst(inst)
             {
-                sites.push((block, position, inst, func));
+                sites.push((block, position, inst, func, tail));
             }
         }
     }
     // The choices read only the sizes, so they are all made before the
     // first expansion, which lets each block be split in one pass.
     let mut chosen = ArenaVec::new_in(draft.scratch);
-    for (block, position, call, func) in sites {
+    for (block, position, call, func, tail) in sites {
         let func = graph.bodies[func.index()];
         if graph.recursive[func.index()] || graph.unsafe_frame[func.index()] {
             continue;
@@ -103,6 +103,15 @@ pub(super) fn run(
             continue;
         }
         let Some(body) = &function.body else { continue };
+        // A copied call is an ordinary one (`remap_inst`), so a copy of a
+        // callee that makes `musttail` calls into a `musttail` call site
+        // would turn a chain of calls that runs in bounded stack into one
+        // that grows by a frame a step: the call stays (Clang Attributes
+        // Reference, `musttail`: "the callee ... reuse[s] the caller's stack
+        // frame").
+        if tail == TailCall::MustTail && makes_musttail_calls(body) {
+            continue;
+        }
         // A copy of a body whose block addresses are taken would need its
         // own labels, and its indirect branches the copies' addresses; LLVM
         // refuses to inline such functions too.
@@ -152,6 +161,24 @@ const CALLEE_SIZE: usize = 100;
 // At most double the caller (or add 256 instructions for a small caller),
 // never exceeding 2,000 instructions. This bounds repeated call-site growth.
 const MAX_CALLER_SIZE: usize = 2_000;
+
+/// Whether `body` makes a `musttail` call, direct or indirect.
+fn makes_musttail_calls(body: &Body<'_>) -> bool {
+    body.blocks().any(|block| {
+        body.block_insts(block).iter().any(|&inst| {
+            matches!(
+                body.inst(inst),
+                InstData::Call {
+                    tail: TailCall::MustTail,
+                    ..
+                } | InstData::CallIndirect {
+                    tail: TailCall::MustTail,
+                    ..
+                }
+            )
+        })
+    })
+}
 
 /// Whether the call at `position` of `block` is the one a `try` guards.
 pub(super) fn guarded(draft: &Draft<'_, '_>, block: Block, position: usize) -> bool {
@@ -491,7 +518,8 @@ fn remap_inst(mut data: InstData, map: &impl Fn(Value) -> Value, slots: &[StackS
         // A copied call no longer ends the function its `return` ends, which
         // becomes a jump to the call site's continuation: it is an ordinary
         // call, as LLVM's inliner makes the `musttail` calls it copies
-        // into a call site that is not one.
+        // into a call site that is not one. `run` copies no `musttail` call
+        // into a `musttail` call site.
         | InstData::Call { tail, .. } | InstData::CallIndirect { tail, .. } =>
             *tail = TailCall::None,
         // Constants and calls get owned pool data in expand; symbol ids are

@@ -212,6 +212,12 @@ fn lower_diagnosed<'tu, 'ir>(
             .map_err(|fact| runtime_error(arena, fact))?;
     }
     if let Some(options) = optimizer {
+        // A library's external functions can be replaced by the program's
+        // when they are linked, so the optimizer copies none into a caller
+        // (`CompilerConfiguration::with_interposable_library`).
+        if context.configuration.interposable_library() {
+            keep_external_calls(&mut module);
+        }
         scratch.reset();
         _ = optimize(&mut module, options, &scratch);
         #[cfg(feature = "memory-trace")]
@@ -436,4 +442,19 @@ pub(crate) enum MiddleEndError<'ir> {
         error:  AbiError<'ir>,
         source: Option<SourceVectors>,
     },
+}
+
+/// Keeps every call to an external function definition of `module` a call:
+/// the inliners expand none (`noinline`), but an `always_inline` one.
+fn keep_external_calls(module: &mut Module<'_>) {
+    use crate::ir::Entity as _;
+    for index in 0..module.functions().count() {
+        let function = module.function_mut(crate::ir::FuncId::new(index));
+        if function.body.is_some()
+            && function.linkage == crate::ir::Linkage::External
+            && function.inlining == crate::ir::InlineControl::Default
+        {
+            function.inlining = crate::ir::InlineControl::Never;
+        }
+    }
 }

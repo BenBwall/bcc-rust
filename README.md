@@ -552,7 +552,10 @@ back end: `bcc-rust x.c --target=wasm32-wasip1 -o x.wasm` writes a WASI
 command module linked with bcc's bundled C library (whose headers are
 embedded as `<wasi-libc>/name.h`), which `node --no-warnings
 scripts/wasm/run.mjs x.wasm` runs, and `--emit=wat` prints its text
-(`middle-end.md`, "WebAssembly back end"). The selected ABI controls long widths, long-double
+(`middle-end.md`, "WebAssembly back end"). The features are Clang 23's
+default CPU's; `-mtail-call` adds the tail-call proposal, as in Clang, for
+`musttail` (`docs/research/wasm-arm-triage-2026-12-19.md` compares the rest
+with Clang). The selected ABI controls long widths, long-double
 precision, wide literals, record bit-fields, stdarg types and the
 target-description and OS/ABI macros, in all language modes and independently
 of the compiler host and language-extension flags. Compiler identity is a

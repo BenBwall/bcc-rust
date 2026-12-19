@@ -67,7 +67,9 @@ mod tests {
     }
 
     /// A `musttail` call is one on every back end that can make it, and
-    /// refused by name where the back end cannot: never an ordinary call.
+    /// refused by name where the back end cannot: never an ordinary call,
+    /// except where Clang does not know the attribute (WebAssembly without
+    /// `-mtail-call`).
     #[test]
     fn musttail_is_honored_or_refused_by_name() {
         let source = "int g (int); int f (int x) { [[clang::musttail]] return g (x); }";
@@ -75,21 +77,33 @@ mod tests {
         assert!(llvm.contains("musttail call"), "{llvm}");
         let native = compiled(&[LINUX, "--backend=native", "--emit=asm", "--input", source]);
         assert!(native.contains("\tjmp\tg@PLT\n"), "{native}");
-        // WebAssembly has no tail calls in its features.
+        // WebAssembly makes the call with the tail-call proposal, which
+        // `-mtail-call` enables; without it Clang knows no `musttail`
+        // there, and neither does bcc: the attribute is ignored with a
+        // warning and the call is an ordinary one.
         let program = "int g (int x) { return x; } int f (int x) { [[clang::musttail]] return g \
                        (x); } int main (void) { return f (0); }";
-        let wasm = bcc(&[
+        let wasm = compiled(&[
+            "--target=wasm32-unknown-wasi",
+            "-mtail-call",
+            "--emit=wat",
+            "--input",
+            program,
+        ]);
+        assert!(wasm.contains("return_call $g"), "{wasm}");
+        let ignored = bcc(&[
             "--target=wasm32-unknown-wasi",
             "--emit=wat",
             "--input",
             program,
         ]);
-        assert!(!wasm.status.success());
+        assert!(ignored.status.success(), "{}", text(&ignored.stderr));
         assert!(
-            text(&wasm.stderr).contains("does not support a 'musttail' call"),
+            text(&ignored.stderr).contains("unknown attribute ignored: `clang::musttail`"),
             "{}",
-            text(&wasm.stderr)
+            text(&ignored.stderr)
         );
+        assert!(!text(&ignored.stdout).contains("return_call"));
         // Stack arguments go where the caller received its own.
         let stack = "long g (long, long, long, long, long, long, long, long);\nlong f (long a, \
                      long b, long c, long d, long e, long h, long i, long j) { \

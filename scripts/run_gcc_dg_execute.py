@@ -246,10 +246,10 @@ def survey_test(path, gcc_dg, args, environment):
         work = args.output / "work" / relative / arm
         work.mkdir(parents=True)
         env = {**environment, "TMP": str(work), "TEMP": str(work), "TMPDIR": str(work)}
-        exe = work / "test.exe"
-        command = [str(args.bcc), str(path), *sources, f"--target={args.target}", *args.bcc_option,
+        target, exe = torture.arm_build(arm, args.target, work)
+        command = [str(args.bcc), str(path), *sources, f"--target={target}", *args.bcc_option,
                    *row["applied_options"], *flags]
-        phase = "interpret" if arm.startswith("interpret") else "compile"
+        phase = "compile" if exe else "interpret"
         if phase == "compile":
             command += ["-o", str(exe)]
         result = torture.invoke(command, args.timeout, env, work)
@@ -259,7 +259,8 @@ def survey_test(path, gcc_dg, args, environment):
             if not exe.is_file():
                 run.update(status="compiler-crash", detail="compiler returned success without an executable")
             else:
-                result = torture.invoke([str(exe)], args.timeout, env, work, args.memory_limit_mb)
+                result = torture.invoke(torture.program_command(arm, exe), args.timeout, env, work,
+                                        torture.program_memory_limit(arm, args.memory_limit_mb))
                 run.update(torture.classify(result, "execute"))
                 run["execute"] = evidence(result, args.output / "logs" / relative / (arm + ".execute.log"))
                 if expect_failure:
@@ -276,7 +277,8 @@ def expected_failure(run):
 
     A program that ended with a non-zero status or a signal (a wrong result
     otherwise) passes, and one that exited with 0 fails. A compiler failure,
-    an interpreter trap and a timeout keep their class: they are not the
+    a module the WebAssembly engine cannot load (a compiler crash), an
+    interpreter trap and a timeout keep their class: they are not the
     failure the test asks for.
     """
     if run["status"] == "wrong-result":
@@ -316,7 +318,8 @@ def main():
     parser.add_argument("--timeout", type=float, default=10)
     parser.add_argument("--limit", type=int)
     parser.add_argument("--match", action="append", default=[], help="Repeatable gcc.dg-relative glob")
-    parser.add_argument("--arms", help=f"Comma-separated arms (default: all of {','.join(torture.ARMS)})")
+    parser.add_argument("--arms", help=f"Comma-separated arms (default: all of {','.join(torture.ARMS)}; "
+                        f"also {','.join(torture.WASM_ARMS)})")
     parser.add_argument("--target", default=torture.TARGET,
                         help="Target triple for every arm; the host must run its programs (default: %(default)s)")
     parser.add_argument("--memory-limit-mb", type=int, default=1024,
@@ -338,10 +341,14 @@ def main():
     if args.implemented_options:
         torture.use_implemented_options()
     if args.arms:
-        unknown = [arm for arm in args.arms.split(",") if arm not in torture.ARMS]
+        unknown = [arm for arm in args.arms.split(",") if arm not in torture.known_arms()]
         if unknown:
-            parser.error(f"unknown arms {unknown}; known: {list(torture.ARMS)}")
+            parser.error(f"unknown arms {unknown}; known: {list(torture.known_arms())}")
         torture.select_arms(args.arms.split(","))
+    if complaint := torture.missing_runtime():
+        parser.error(complaint)
+    if args.target_selectors and torture.WASM_ARMS.keys() & torture.ARMS.keys():
+        parser.error("--target-selectors decides selectors for x86-64 Linux LP64, not for the WebAssembly arms")
     if args.jobs < 1 or args.timeout <= 0 or (args.limit is not None and args.limit < 1):
         parser.error("jobs, timeout and limit must be positive")
     if args.memory_limit_mb < 0:

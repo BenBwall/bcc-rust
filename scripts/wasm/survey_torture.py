@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 
@@ -53,6 +54,8 @@ def survey(path, bcc, timeout, scratch):
         return path.name, "run-timeout", ""
     if ran.returncode == 0:
         return path.name, "pass", ""
+    if ran.stderr.startswith("cannot instantiate"):
+        return path.name, "invalid-module", ran.stderr.strip()[:200]
     return path.name, "wrong-result", f"status {ran.returncode} {ran.stderr.strip()[:200]}"
 
 
@@ -64,6 +67,8 @@ def main():
     parser.add_argument("--timeout", type=float, default=20)
     parser.add_argument("--json", type=Path, help="Write every result here")
     args = parser.parse_args()
+    if shutil.which("node") is None:
+        parser.error("the survey runs modules under Node, and `node` is not on PATH")
     tests = sorted(args.source.glob("*.c"))
     with tempfile.TemporaryDirectory() as scratch, ThreadPoolExecutor(args.jobs) as pool:
         results = list(pool.map(lambda path: survey(path, args.bcc, args.timeout, scratch), tests))
@@ -76,7 +81,8 @@ def main():
     print("most common refusals:")
     for (kind, message), count in reasons.most_common(25):
         print(f"  {count:4} {kind}: {message}")
-    wrong = [(name, message) for name, kind, message in results if kind in ("wrong-result", "compiler-crash", "run-timeout")]
+    wrong = [(name, message) for name, kind, message in results
+             if kind in ("wrong-result", "compiler-crash", "invalid-module", "run-timeout")]
     print(f"wrong results, crashes and timeouts ({len(wrong)}):")
     for name, message in wrong:
         print(f"  {name}: {message}")
