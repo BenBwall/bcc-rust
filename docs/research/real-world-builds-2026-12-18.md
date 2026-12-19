@@ -123,7 +123,7 @@ python3 scripts/real_world_builds.py report OUT
 | Redis | 7.2.6 | Makefiles, bundled jemalloc's Autoconf | threads, atomics, jemalloc, Lua | 18 Tcl unit suites (1,771 tests) over loopback |
 | musl | 1.2.5 | its own `configure` | probes flag by flag, inline assembly, `.s` sources | a static program against the built `libc.a`, output compared |
 | BusyBox | 1.36.1 | Kconfig (`defconfig` without `tc`) | GNU C throughout | its testsuite (914) |
-| CPython | 3.13.1 | Autoconf | computed gotos, atomics, bundled libmpdec, expat, HACL* | 52 regression-test modules |
+| CPython | 3.13.1 | Autoconf | computed gotos, atomics, bundled libmpdec, expat, HACL* | 50 regression-test modules |
 | jq | 1.7.1 | Autoconf, bundled oniguruma's Autoconf | decNumber, oniguruma | `make check` (29) |
 | GNU make | 4.4.1 | Autoconf, gnulib | | its Perl test suite |
 | GNU grep | 3.11 | Autoconf, gnulib | several hundred gnulib probes | `make check` (297) |
@@ -236,6 +236,11 @@ F8's Clang-identity change. Each result file records its binary's SHA-256.
 The first runs, at `main` (`cb7216096`) and at intermediate commits, found the
 findings below; the table is the reruns.
 
+CPython's summary counts subtests too: 10,030 run in every arm, with 320
+skipped under Clang and the LLVM arm and 322 under the native arm. The two
+extra skips are not named in the non-verbose log, and no module's result
+differs; they are left unidentified.
+
 **Programs the fixes do not touch.** The Lua 5.4.7 and zlib 1.3.1 sources
 (34 and 15 files) were compiled by `main` (`bd2fc84c4`) and this branch in
 five ways each: bcc's IR and LLVM IR at `-O2`, native assembly, `-E`, and an
@@ -271,9 +276,13 @@ their first 18 entries and then differ (GCC 14: `fpsr`, `frame`, `xmm0`...;
 Clang 23: `fpcr`, `fpsr`, `dirflag`, `frame`, `xmm0`..., up to the APX
 registers at 180), and Clang reads the number in the radix its prefix
 gives (`0x16`, `026` and `0b10110` are all `xmm0`). Each identity now reads
-its compiler's table; a number of a register no clobber name reaches
-(`argp`, `frame`, control and tile registers) stays an error, as the name
-does. Regression test:
+its compiler's table, after a `%` or `#`, which both take. After the
+review, the Clang identity also takes the registers Clang's code never
+allocates, by number or name (`argp`, `frame`, the control, debug, bound
+and tile registers, `r16`-`r31`), as clobbers that change nothing, where GCC
+and the GCC identity refuse them. One difference is left: GCC 14 refuses
+indices 52-75 (`xmm16`-`xmm31`, `k0`-`k7`) without `-mavx512f`, and bcc's GCC
+identity takes them, as it takes those registers by name. Regression test:
 `semantic_analysis::tests::assembly::clobbers_name_registers_by_their_number_in_each_compilers_table`,
 whose expectations were read from Clang 23's `~{...}` clobbers and GCC 13's
 errors for every index.
@@ -298,9 +307,11 @@ Clang identity was silent (`yes`), and refused `-shared -pie` outright
 with clap's conflict error. It now warns as Clang does, in order, and drops
 the option from the link. Regression test:
 `build_system_probes::clang_reads_no_pie_option_beside_static_shared_or_r`
-(seven command lines, through `-###`). The GCC identity is unchanged (GCC 13
-links `-shared -pie` into a position-independent executable; bcc's GCC
-identity still refuses the pair, which no project passed).
+(seven command lines, through `-###`). After the review, the GCC identity
+links what the last of `-shared`, `-pie` and `-no-pie` asks for, as GCC 13's
+`-v` link lines show (`-shared -pie` a position-independent executable,
+`-pie -shared` a shared library), where it refused the pairs; four more
+cases in the same test.
 
 ### F4. `__has_warning` (fixed, 4b5a2cab1, 75c15ed18)
 
@@ -314,7 +325,15 @@ group table (`clang-warning-groups.list`, which the driver already read for
 preprocessor reads it in the WebAssembly build too): every group in it,
 those with no warnings included, answers 1; a negated option, `-Weverything`
 and unknown names 0; the operand is one or more concatenated ordinary string
-literals, anything else Clang's error. Regression test:
+literals, not macro-replaced (`__has_warning(WW)` with `#define WW
+"-Wunused"` is Clang's error, which the review found bcc answered 1 for),
+anything else Clang's error. The review also found the one group of the
+1,186 that `__has_warning` answers 1 for and the Clang identity's command line
+did not take: `-Wreturn-local-addr`, Clang's alias of
+`-Wreturn-stack-address`, which bcc knew as GCC's alone; the Clang identity
+now maps it, on the command line and in pragmas. Regression tests:
+`preprocessing_cli::every_group_has_warning_knows_is_an_option_clang_takes`
+(each group as `-W`, `-Wno-`, `-Werror=` and a pragma) and
 `preprocessing_cli::has_warning_answers_as_clang_does`, Clang 23's `-E -P`
 output. bcc does not give Clang's `-Wmalformed-warning-check` warning for an
 operand that is not `-W...` (it answers 0 silently). The entity snapshot
@@ -380,11 +399,16 @@ answer `yes`. The pragma now makes the external entity weak, defined or not.
 GCC applies it wherever it appears; Clang leaves strong a definition it has
 emitted before the pragma (`void f(void) {}` then `#pragma weak f` is `T f`
 with Clang, `W f` with GCC), which bcc follows by the definition's place.
-The weak alias form, `#pragma weak NAME = TARGET`, which bcc accepted and
-emitted no alias for, is refused by name (L3). Regression test:
+Clang replaces macros in the pragma's operand and GCC does not (`#define N15
+m15` then `#pragma weak N15` makes `m15` weak under Clang only), and GCC
+refuses a pragma naming a `static` entity declared before it (`weak
+declaration of 'f' must be public`) where Clang leaves the entity local;
+bcc follows each identity in both since the review. The weak alias form,
+`#pragma weak NAME = TARGET`, which bcc accepted and emitted no alias for,
+is refused by name (L3). Regression test:
 `semantic_analysis::tests::entity_attributes::weak_pragmas_make_their_entities_weak`,
-eight placements whose expected answers are `nm` of Clang 23's and GCC 13's
-objects.
+ten placements whose expected answers are `nm` of Clang 23's and GCC 13's
+objects, and GCC's error.
 
 ### F8. `-fno-tree-loop-distribute-patterns` under the Clang identity (fixed, ff13027c2)
 
@@ -486,11 +510,36 @@ hits it.
 ### L6. Driver options no project passed (left)
 
 [`driver-options.sh`](real-world-builds-reproducers-2026-12-18/driver-options.sh):
-under the Clang identity, `-emit-llvm` is read as `-e mit-llvm` (a linker
-entry point, which `-S` then reports unused) and bcc writes assembly where
-Clang writes LLVM IR, and `-static-pie`, which Clang links, is an unknown
-argument. Both should be implemented or refused by name; neither was hit by
-a build.
+`-static-pie`, which Clang and GCC link, is an unknown argument under both
+identities; no build passed it. The review found `-emit-llvm` worse than this
+record first said: both personalities read it as `-e mit-llvm`, so `-c
+-emit-llvm -o m.bc` wrote a native object named `m.bc` with only an
+unused-input warning, and `-emit-llvm m.c -o e.out` linked an executable
+whose entry point is 0 (Clang: `-emit-llvm cannot be used when linking`).
+Both personalities now refuse `-emit-llvm` by name and write nothing
+(`personality_cli::emit_llvm_is_refused_by_name`), until it is implemented.
+
+### L7. Control-flow Enforcement in assembly sources (left, pre-existing)
+
+[`cet-assembly.S`](real-world-builds-reproducers-2026-12-18/cet-assembly.S):
+`clang -fcf-protection -c cet-assembly.S` defines `__CET__` while
+preprocessing the source, so `<cet.h>` adds the IBT and SHSTK property note;
+bcc hands a `.S` file to the bundled assembler without
+`-fcf-protection`, so `__CET__` is undefined there and the object lacks the
+note, which makes a program that links it lose CET. The same on `main`.
+Passing the option through with the file is a driver change of a few
+lines plus a test.
+
+### Fixed after the review, beyond the findings
+
+- **Outputs that name a directory.** The native back end's assembler
+  replaced an empty directory given as `-o` with the object; every output is
+  now refused with the system's error, and the directory stays
+  (`personality_cli::outputs_never_replace_a_directory`). Pre-existing.
+- **The driver.** A compiler path that does not exist stops the run before
+  anything is created or removed; a finished step's scope and process group
+  are stopped, so nothing a step started (nginx's daemon) outlives it; the
+  nginx smoke test's requests time out after 10 seconds. With unit tests.
 
 ## Refusals and gaps real code hits
 
@@ -517,7 +566,7 @@ ranked by the projects it stopped or changed:
   Duktape, MicroPython, Wren, mruby, the stb libraries, cmark and
   libarchive: not run, for time. libjpeg-turbo's SIMD needs NASM, which the
   host lacks, so only its C build ran.
-- The full test suites of CPython (52 modules of about 480), Redis (18 unit
+- The full test suites of CPython (50 modules of about 480), Redis (18 unit
   suites of its 70-odd, no cluster or sentinel tests) and BusyBox's
   `make check` only; zstd's fuzzers ran 60 s each instead of their
   defaults, and Mbed TLS's `ssl-opt.sh` and `compat.sh` (network) did not
