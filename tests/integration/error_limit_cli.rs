@@ -244,7 +244,15 @@ mod tests {
                 .spawn()
                 .and_then(|mut child| {
                     use std::io::Write as _;
-                    child.stdin.take().unwrap().write_all(source.as_bytes())?;
+                    // A personality that refuses an option stops before it
+                    // reads its input, which may close the pipe before this
+                    // writes: the assertions below read what it said.
+                    let written = child.stdin.take().unwrap().write_all(source.as_bytes());
+                    if let Err(error) = written
+                        && error.kind() != std::io::ErrorKind::BrokenPipe
+                    {
+                        return Err(error);
+                    }
                     child.wait_with_output()
                 })
                 .unwrap();
