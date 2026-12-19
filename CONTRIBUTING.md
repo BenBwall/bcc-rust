@@ -68,6 +68,55 @@ WG14/N1256 (ISO/IEC 9899:TC3: C99 with Technical Corrigenda 1-3).
 - Inline comments and diagnostic notes may use the compact form
   `C99 §6.7.6p1:`.
 
+## Tests and their cost
+
+The suite's time is processor time: CI's runner has four processors, and
+the unit and integration binaries each keep them busy to the end. Measures
+and conventions below come from
+[`docs/research/test-suite-time-2026-12-19.md`](docs/research/test-suite-time-2026-12-19.md).
+
+- **The tests run an optimized compiler.** The `test` profile builds at
+  `opt-level = 1` with assertions and overflow checks on. Code whose result
+  depends on the host's floating-point environment must not leave a
+  floating-point operation, or a call of a C library function LLVM knows,
+  where the optimizer may move it out of the environment it set (see
+  `opaque_call` in `backend/interpreter/floating_environment/hardware.rs`).
+  A test that only holds in an unoptimized build tests the build, not the
+  compiler.
+- **A test binary keeps transparent huge pages out of its processes.** The
+  unit tests (`test_support.rs`), the integration tests (`tests/integration/main.rs`)
+  and `tests/allocation_count.rs` include `tests/support/huge_pages.rs`; a new
+  test binary includes it too. Without it each compilation zeroes a 2 MiB page
+  for every arena region it touches.
+- **Measure a test in processor time.** Time one test on its own with
+  `/usr/bin/time -f '%U %S'` around the test binary with `--exact <name>`;
+  user and system time count every child the test waits for, and a loaded
+  machine does not inflate them as it does wall time.
+- **Many small compilations cost their startup.** A compilation of a small
+  file costs a few milliseconds of processor time. A sweep of thousands of cases
+  spends most of its time there: share one compilation between checks where
+  the property allows it, and run cases on several threads (see
+  `run_cases` in `tests/integration/diagnostic_pragmas.rs`).
+- **A complexity test compares processor times.** Bound the ratio of a
+  workload's processor time to a reference measured beside it, either the
+  same workload at a quarter of the size (`assert_linear_within` in
+  `tests/integration/compile_resources.rs`) or one of the same size that the
+  regression would not slow (`tests/support/processor_time.rs`), never a
+  wall-clock budget, which only stops a hang. Choose the size so the old
+  behaviour exceeds the bound at least twice over in the test profile, show
+  it failing on the old code in the commit message, and record both
+  measurements in the test's comment. A test that compares memory compares
+  the mechanism it guards rather than the process's peak when the build's
+  frame sizes or allocations could hide it (see
+  `the_parser_stack_is_returned_before_analysis` in
+  `src/pipeline/tests/memory.rs`).
+- **Run reference compilers live, or record their output.** The suite's
+  Clang and GCC runs cost little (GCC took 11 s of the integration tests'
+  1,735 s). Record a reference's output as a fixture, with a generator and a
+  `--check` step in CI, when the reference version is not the one CI has
+  (`scripts/generate_half_matrix.py` records GCC 15) or when it is slow;
+  otherwise compare with the installed compiler as the test runs.
+
 ## Commit messages
 
 Enable the repository's commit-message hook after cloning.
