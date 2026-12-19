@@ -147,9 +147,13 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                 })?)
             },
             // CMPPS and kin: all ones in each lane where the comparison the
-            // immediate's bits 0-3 select holds (bit 4 only chooses whether a
-            // quiet NaN signals); the scalar forms compare lane 0 and keep
-            // the first operand's other lanes.
+            // immediate's bits 0-3 select holds; bit 4 inverts whether it
+            // signals, raising invalid for a quiet NaN too, which
+            // `_CMP_FALSE_OS` and `_CMP_TRUE_US` do though their result is
+            // constant. The scalar forms compare lane 0 and keep the first
+            // operand's other lanes.
+            // Intel SDM Vol. 2A, "CMPPS", Table 3-1 (Comparison Predicate
+            // for CMPPD and CMPPS Instructions).
             | B::X86Cmpps
             | B::X86Cmpps256
             | B::X86Cmppd
@@ -163,7 +167,13 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                     | _ => (Type::F64, 4),
                 };
                 let scalar = matches!(id, B::X86Cmpss | B::X86Cmpsd);
-                let predicate = operands.imm(2)? & 15;
+                let immediate = operands.imm(2)?;
+                let predicate = immediate & 15;
+                let flags = if signals(immediate) {
+                    InstFlags::SIGNALING
+                } else {
+                    InstFlags::empty()
+                };
                 let int = int_of(u64::from(ty.bytes()));
                 Produced::Vector(self.fill_lanes(int, count, source, |this, i| {
                     if scalar && i > 0 {
@@ -171,9 +181,13 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                     }
                     let (x, y) = (this.lane(a, ty, i), this.lane(b, ty, i));
                     let truth = match predicate {
-                        | 11 => this.iconst(Type::I1, 0),
-                        | 15 => this.iconst(Type::I1, 1),
-                        | _ => this.fcmp(compare_predicate(predicate), x, y),
+                        | 11 | 15 => {
+                            if !flags.is_empty() {
+                                let _ = this.float_compare(FloatCC::Uno, flags, x, y);
+                            }
+                            this.iconst(Type::I1, i128::from(predicate == 15))
+                        },
+                        | _ => this.float_compare(compare_predicate(predicate), flags, x, y),
                     };
                     this.extend(truth, true, int)
                 })?)
@@ -289,6 +303,13 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
 
 /// The comparison of CMPPS's predicates 0-15 other than FALSE (11) and
 /// TRUE (15): Intel SDM Vol. 2A, "CMPPS", Table 3-1.
+/// Whether CMPPS's predicate `immediate` signals: the `_OS` and `_US`
+/// predicates of Intel's table, which raise invalid for a quiet NaN.
+/// Intel SDM Vol. 2A, "CMPPS", Table 3-1.
+const fn signals(immediate: u64) -> bool {
+    matches!(immediate & 15, 1 | 2 | 5 | 6 | 9 | 10 | 13 | 14) != (immediate & 16 != 0)
+}
+
 const fn compare_predicate(predicate: u64) -> FloatCC {
     match predicate {
         | 0 => FloatCC::Oeq,
