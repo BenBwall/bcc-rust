@@ -35,12 +35,15 @@ mod memory;
 mod ops;
 mod values;
 
+use core::iter;
+
 pub(crate) use calls::{
     Routine,
     registers_scalar,
     routines_of,
     wasm_signature,
 };
+use rustc_hash::FxBuildHasher;
 use values::Repr;
 
 use super::{
@@ -69,6 +72,7 @@ use crate::{
         Type,
     },
     util::bump::{
+        ArenaMap,
         ArenaString,
         ArenaVec,
         Bump,
@@ -246,13 +250,14 @@ impl Codegen<'_, '_, '_, '_, '_> {
                     Exit::Branch
                 },
                 | InstData::Switch { default, cases, .. } => {
-                    let first = self.edge_calls.len();
-                    self.edge_calls.push(default);
-                    for (_, dest) in self.body.switch_cases(cases) {
-                        if !self.edge_calls[first..]
-                            .iter()
-                            .any(|&known| self.same_edge(known, dest))
-                        {
+                    // Each distinct edge once, found by its target and
+                    // arguments rather than by comparing it with every
+                    // earlier one, which cost the square of the cases.
+                    let mut known = ArenaMap::with_hasher_in(FxBuildHasher, scratch);
+                    for dest in iter::once(default)
+                        .chain(self.body.switch_cases(cases).map(|(_, dest)| dest))
+                    {
+                        if known.insert(self.body.block_call(dest), ()).is_none() {
                             self.edge_calls.push(dest);
                         }
                     }
@@ -272,11 +277,6 @@ impl Codegen<'_, '_, '_, '_, '_> {
         starts.push(u32_of(targets.len()));
         self.edge_starts.push(u32_of(self.edge_calls.len()));
         Ok((exits, starts, targets))
-    }
-
-    /// Whether two edges go to one block with the same arguments.
-    fn same_edge(&self, a: BlockCall, b: BlockCall) -> bool {
-        self.body.block_call(a) == self.body.block_call(b)
     }
 
     // Output helpers.
