@@ -7178,14 +7178,14 @@ mod tests {
             refused
         };
         for mode in ["--gcc-mode", "--clang-mode"] {
+            // AVX512F is the command line's own (`docs/design/avx512.md`);
+            // FP16 is outside the table.
             for options in [
-                &["-mavx512f", "-mno-avx512bw"][..],
-                &["-mavx512bw", "-mno-avx512f"],
-                &["-mavx512f", "-mavx512bw", "-mno-avx512f"],
+                &["-mavx512fp16", "-mno-avx512bw"][..],
                 &["-mxop", "-mno-fma4"],
-                &["-mavx512f", "-mno-avx2"],
-                &["-mavx512f", "-mno-avx", "-mavx"],
-                &["-mno-avx", "-mavx512f"],
+                &["-mavx512fp16", "-mno-avx2"],
+                &["-mavx512fp16", "-mno-avx", "-mavx"],
+                &["-mno-avx", "-mavx512fp16"],
                 &["-march=haswell"],
                 &["-march=haswell", "-mno-bmi"],
             ] {
@@ -7193,6 +7193,9 @@ mod tests {
             }
             for options in [
                 &["-mavx512f", "-mno-avx512f"][..],
+                &["-mavx512f", "-mno-avx512bw"],
+                &["-mavx512bw", "-mno-avx512f"],
+                &["-mavx512f", "-mno-avx", "-mavx"],
                 &["-mavx512f", "-mno-avx"],
                 &["-mavx512f", "-mno-sse4.2"],
                 &["-mavx", "-mavx512f", "-mno-avx"],
@@ -7203,7 +7206,7 @@ mod tests {
                 assert!(!reads(mode, options), "{mode} {options:?}");
             }
             for options in [
-                &["-mavx512f", "-mno-xsave"][..],
+                &["-mavx512fp16", "-mno-xsave"][..],
                 &["-march=haswell", "-mno-xsave"],
             ] {
                 assert_eq!(
@@ -7218,9 +7221,10 @@ mod tests {
         // clang-cl returns the vector in YMM0 under these, as `clang
         // --driver-mode=cl` was measured to, and takes the same options.
         for (options, refused) in [
-            (&["-mavx512f"][..], true),
-            (&["-mavx512f", "-mno-avx512bw"], true),
+            (&["-mavx512fp16"][..], true),
+            (&["-mavx512fp16", "-mno-avx512bw"], true),
             (&["-march=haswell"], true),
+            (&["-mavx512f"], false),
             (&["-mavx512f", "-mno-avx512f"], false),
             (&["-mavx512f", "-mno-avx"], false),
             (&["-mavx2"], false),
@@ -14310,7 +14314,7 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
         ]));
         // A processor or feature bcc doesn't model warns: baseline code runs on
         // it.
-        for option in ["-march=haswell", "-march=x86-64-v4", "-mavx512f"] {
+        for option in ["-march=haswell", "-march=skylake-avx512", "-mavx512fp16"] {
             let output = linux(&["-c", option, "x.c", "-o", "x.o"]);
             succeeds(&output);
             assert!(
