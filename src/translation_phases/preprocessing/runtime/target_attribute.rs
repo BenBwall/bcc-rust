@@ -100,7 +100,7 @@ impl TargetAttributeWatch {
                 depth:    0,
                 step:     0,
             },
-            | (Self::Opening { .. }, _) => Self::Idle,
+            | (Self::Opening { .. } | Self::Idle, _) => Self::Idle,
             | (
                 Self::List {
                     standard,
@@ -128,7 +128,6 @@ impl TargetAttributeWatch {
                 };
                 return (next, depth == 0 && matches!(lexeme, L::String));
             },
-            | (Self::Idle, _) => Self::Idle,
         };
         (next, false)
     }

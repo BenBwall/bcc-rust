@@ -171,14 +171,13 @@ pub(crate) struct CompilerConfiguration {
     implicit_fallthrough_level: u8,
     repeated_specifier_warnings: bool,
     source_date_epoch: Option<i64>,
-    /// `__DATE__`, `__TIME__` and `__TIMESTAMP__` all spell `"1"`, whatever
-    /// `source_date_epoch` says, as `cl`'s and clang-cl's `/Brepro` make
-    /// them (Clang's `-init-datetime-macros=literalone`).
-    literal_one_date_macros: bool,
-    hosted: bool,
-    /// `-undef`: only the standard `__STDC` macros are predefined
+    /// Bit 0: `__DATE__`, `__TIME__` and `__TIMESTAMP__` all spell `"1"`,
+    /// whatever `source_date_epoch` says, as `cl`'s and clang-cl's `/Brepro`
+    /// make them (Clang's `-init-datetime-macros=literalone`). Bit 1:
+    /// `-undef`, under which only the standard macros are predefined
     /// ([`CompilerConfiguration::standard_macros_only`]).
-    standard_macros_only: bool,
+    predefined_macro_flags: u8,
+    hosted: bool,
     optimization: (bool, bool),
     /// `-fno-inline`: no function is to be inlined, which defines
     /// `__NO_INLINE__` at every level.

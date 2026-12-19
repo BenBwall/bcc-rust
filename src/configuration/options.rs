@@ -334,11 +334,11 @@ impl CompilerConfiguration {
     }
 
     /// GCC's and Clang's `-undef`: no target, compiler or extension macro
-    /// is predefined, only the standard ones whose names begin `__STDC`
-    /// (C99 6.10.8). GCC manual, "Preprocessor Options"; Clang's
-    /// `InitPreprocessor.cpp` defines only those without `UsePredefines`.
+    /// is predefined, only the standard ones (C99 6.10.8). GCC manual,
+    /// "Preprocessor Options"; Clang's `InitPreprocessor.cpp` defines only
+    /// those without `UsePredefines`.
     pub(crate) const fn with_standard_macros_only(mut self) -> Self {
-        self.standard_macros_only = true;
+        self.predefined_macro_flags |= 2;
         self
     }
 
@@ -1448,11 +1448,15 @@ impl CompilerConfiguration {
     /// that what a unit compiles to depends neither on when it is compiled
     /// nor on when its file was saved.
     pub(crate) const fn literal_one_date_macros(self) -> bool {
-        self.literal_one_date_macros
+        self.predefined_macro_flags & 1 != 0
     }
 
     pub(crate) const fn with_literal_one_date_macros(mut self, enabled: bool) -> Self {
-        self.literal_one_date_macros = enabled;
+        self.predefined_macro_flags = if enabled {
+            self.predefined_macro_flags | 1
+        } else {
+            self.predefined_macro_flags & !1
+        };
         self
     }
 
@@ -1470,7 +1474,7 @@ impl CompilerConfiguration {
     /// Whether `-undef` leaves only the standard `__STDC` macros
     /// predefined ([`Self::with_standard_macros_only`]).
     pub(crate) const fn standard_macros_only(self) -> bool {
-        self.standard_macros_only
+        self.predefined_macro_flags & 2 != 0
     }
 
     pub(crate) const fn new(standard: CStandard, extension_policy: ExtensionPolicy) -> Self {
@@ -1511,9 +1515,8 @@ impl CompilerConfiguration {
             implicit_fallthrough_level: 0,
             repeated_specifier_warnings: true,
             source_date_epoch: None,
-            literal_one_date_macros: false,
+            predefined_macro_flags: 0,
             hosted: true,
-            standard_macros_only: false,
             optimization: (false, false),
             no_inline: false,
             strict_flex_arrays: 0,
