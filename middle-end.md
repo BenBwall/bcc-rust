@@ -3919,15 +3919,30 @@ call the compiler-rt routines Clang calls (`codegen/calls.rs`,
 `nearbyint`, `copysign` and `memcpy`, `memmove`, `memset` become
 instructions when library builtins are allowed. Features used beyond
 WebAssembly 1.0: mutable globals, sign-extension operators, non-trapping
-float-to-int conversions and bulk memory, all in WebAssembly 2.0. Refused
-with a diagnostic: functions that return twice (`setjmp`), GCC's builtin
-setjmp, inline and file-scope assembly, `__builtin_return_address`, the
-time-stamp counter, `f16` conversions and an atomic compare-exchange of an
-object without a lock-free size.
+float-to-int conversions and bulk memory, all in WebAssembly 2.0. Inline
+assembly whose template is empty (`asm ("" : "+r" (x))`, an optimization
+barrier) runs nothing: a register output tied to an input takes the input's
+value and any other output keeps its object's (`codegen/assembly.rs`,
+2026-12-19). A call whose type is not that of the function it calls
+(through a declaration without a prototype, or a converted pointer to a
+known function, which lowering calls as `call_indirect` of `func_addr`)
+calls the function directly as LLVM's `WebAssemblyFixFunctionBitcasts`
+wrapper does, where `call_indirect` would trap on the signature: extra
+arguments are dropped, missing ones and a missing result are zero, a
+same-width bit cast converts, and any other difference traps
+(`codegen/adapted_calls.rs`, 2026-12-19). Refused with a diagnostic:
+functions that return twice (`setjmp`; the bundled `<setjmp.h>` is an
+error, as wasi-libc's is without the exception-handling proposal), GCC's
+builtin setjmp, inline assembly with instructions in its template or
+operands constrained to x86 registers, file-scope assembly,
+`__builtin_return_address`, the time-stamp counter, `f16` conversions and
+an atomic compare-exchange of an object without a lock-free size.
 
 **Linking** (`link.rs`). The program's module and, for WASI, the bundled
 runtime's modules are linked by name, keeping only what `_start` (WASI) or
-the program's external functions (freestanding) reach. Linear memory is a
+the program's external functions (freestanding) reach; a definition of
+the program's replaces the runtime's of the same name, as one in an object
+file replaces a C library archive's member (2026-12-19). Linear memory is a
 1 KiB guard, a 1 MiB shadow stack growing down (an overflow wraps out of
 bounds), the data, and the heap from `__heap_base`. Table entry 0 is null.
 A freestanding module imports every function it calls but does not define
