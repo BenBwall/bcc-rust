@@ -16,7 +16,7 @@ sema-implicit-once-clang.c:5:58: error: call to undeclared library function 'abs
 sema-implicit-once-clang.c:6:37: error: call to undeclared library function 'strlen' with type 'unsigned long (const char *)'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
     6 | int d(void) { return abs(-2) + (int)strlen("x"); }
       |                                     ^~~~~~
-sema-implicit-once-clang.c:7:41: error: call to undeclared library function 'puts' with type 'int (const char *)'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+sema-implicit-once-clang.c:7:41: error: call to undeclared function 'puts'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
     7 | int e(void) { return (int)strlen("y") + puts("z") + puts("w"); }
       |                                         ^~~~
 7 errors generated.

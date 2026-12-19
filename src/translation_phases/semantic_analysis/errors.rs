@@ -4083,13 +4083,6 @@ impl SemanticError {
                 );
                 return Some((message, Some("builtin-declaration-mismatch")));
             },
-            | (F::Gcc, SemanticErrorKind::ImplicitLibraryFunction(_)) if !c99 => {
-                let message = format_in!(
-                    arena,
-                    "incompatible implicit declaration of built-in function '{name}'"
-                );
-                return Some((message, Some("builtin-declaration-mismatch")));
-            },
             // GCC's warning has no option, so `-Werror` names only itself.
             | (F::Gcc, SemanticErrorKind::UndefinedInternal(Some(_))) => {
                 let message = format_in!(arena, "'{name}' used but never defined");

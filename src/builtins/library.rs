@@ -1314,12 +1314,18 @@ pub(crate) fn strict_revision(name: &str) -> Option<CStandard> {
 }
 
 /// Whether the ordinary name `name` is a library builtin of GCC alone:
-/// Clang 23's `Builtins.td` has no `fputc`, `fputs`, `putc` or `imaxabs`
-/// and none of the `_unlocked` stream functions, so an undeclared call of
-/// one is an ordinary implicit declaration there, of `int ()`.
+/// Clang 23's `Builtins.td` has no `fputc`, `fputs`, `putc`, `putchar`,
+/// `puts`, `strnlen`, `imaxabs` or `nanfN`, and none of the `_unlocked`
+/// stream functions, so an undeclared call of one is an ordinary implicit
+/// declaration there, of `int ()` (checked against Clang 23.1.5 for every
+/// library name bcc knows, on 19 December 2026).
 /// C99: §6.5.2.2p6, p. 71; PDF p. 83.
 pub(crate) fn gcc_name(name: &str) -> bool {
-    matches!(name, "fputc" | "fputs" | "imaxabs" | "putc") || name.ends_with("_unlocked")
+    matches!(
+        name,
+        "fputc" | "fputs" | "imaxabs" | "putc" | "putchar" | "puts" | "strnlen"
+    ) || name.ends_with("_unlocked")
+        || name.starts_with("nanf") && name != "nanf"
 }
 
 /// A memory alias that executes as a copy or fill

@@ -3420,17 +3420,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
                 return;
             }
-            // GCC warns in C89 only about a library function whose type
-            // `int ()` does not match ("incompatible implicit declaration
-            // of built-in function"), so `abs` passes silently, unless an
-            // option (`-Wall`, `-Wimplicit`, `-Werror=`) enables
-            // `-Wimplicit-function-declaration`, which reports it as any
-            // other implicit declaration.
-            if let Some((ty, _)) = library
+            // GCC warns in C89 of a library function's implicit declaration
+            // only where an option (`-Wall`, `-Wimplicit`, `-Werror=`)
+            // enables `-Wimplicit-function-declaration`, as of any other
+            // name, and then, under `-Wbuiltin-declaration-mismatch`, of
+            // one whose type `int ()` does not match ("incompatible implicit
+            // declaration of built-in function"), so `abs` passes silently
+            // (`implicit_decl_permerror` and `implicitly_declare`).
+            if library.is_some()
                 && self.context.configuration.compiler_identity()
                     == crate::configuration::CompilerIdentity::Gcc
                 && self.context.configuration.standard() < CStandard::C99
-                && self.matches_implicit_int_function(ty)
             {
                 let group = crate::configuration::DiagnosticGroup::ImplicitFunctionDeclaration;
                 if self
@@ -3447,6 +3447,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         None,
                     );
                 }
+                if mismatch {
+                    self.incompatible_implicit_builtin(name);
+                }
                 return;
             }
             let (group, kind) = match library {
@@ -3460,9 +3463,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 ),
             };
             self.group_diagnostic(group, kind, name.source_vectors, Some(name.name), None);
-            // Before C99 GCC's words for the declaration are those of the
-            // mismatch, which it then reports once.
-            if mismatch && self.context.configuration.standard() >= CStandard::C99 {
+            if mismatch {
                 self.incompatible_implicit_builtin(name);
             }
         }
