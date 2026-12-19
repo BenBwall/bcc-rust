@@ -3823,10 +3823,10 @@ follows.
   `__v16si` family, as Clang names them. Under System V, a function with
   AVX512F passes a 64-byte vector, or a record wrapping one as the psABI
   classifies it in each compiler's way, whole in a ZMM register as an
-  argument and as a result; without it, as before. A function only this
-  unit's calls reach (internal, and no address, alias, `weakref`, `used`,
-  `section`, constructor, assembler label or `asm` text reaches it) keeps
-  them in memory, bcc's own convention, which every back end compiles. A
+  argument and as a result; without it, as before; `static` functions too.
+  A direct call passing or returning such a vector in registers between
+  functions of which only one has AVX512F (or AVX, for 32 bytes) is refused,
+  as Clang refuses it. A
   `target` attribute that turns AVX512F on where the command line has it off
   passes them as each compiler does: GCC whole in ZMM by the function's
   features, Clang the arguments by the unit's and the result whole; a

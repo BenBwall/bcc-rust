@@ -558,18 +558,20 @@ results on `main`):
 | zlib-ng | bcc | pass, AVX-512, VNNI and VPCLMULQDQ probes "no" | pass 69/69, 0 configure differences |
 | zlib-ng | bcc-native | pass | pass 69/69; its AVX-512, VNNI and VPCLMULQDQ probes answer no, returning `__m512i` from an external function, which the native back end refuses by name |
 | libsodium | bcc | pass 80/80, `HAVE_AVX512FINTRIN_H` absent | pass 80/80; the AVX512F probe answers as Clang's |
-| libsodium | bcc-native | pass 80/80 | pass 80/80, Argon2's AVX512F file included |
+| libsodium | bcc-native | pass 80/80 | build-fail: the Argon2 AVX512F file's `static` helper `muladd` takes `__m512i` in ZMM registers, which the native back end refuses by name (phase 2) |
 | xxHash | bcc | pass, dispatch SSE2/AVX2 | pass, dispatch `SSE2, AVX2, AVX512F` as Clang's |
 | xxHash | bcc-native | pass | pass, the same dispatch |
 
 libsodium's other configure differences (`cet.h`, the linker path, static
 linking) are those of `main`. On the native back end, libsodium's Argon2
-AVX512F file passes `__m512i` to and from its own `static` helpers, which a
-first version passed in ZMM registers, so the native back end refused it by
-name (`a 64-byte vector in a ZMM register, as a function with AVX512F
-passes it (in @muladd)`); a function no other object calls now keeps its
-64-byte arguments and result in memory, and the native build compiles and
-passes. All eight rows were rerun with that final build.
+AVX512F file passes `__m512i` to and from its own `static` helpers, which
+the native back end refuses by name (`a 64-byte vector in a ZMM register,
+as a function with AVX512F passes it (in @muladd)`). For a while bcc kept
+such helpers' vectors in memory, a convention of its own, and the native
+build passed; the second review found that convention given to functions
+other code reached (an address taken through an earlier declaration), so
+it is gone, and the native arm fails to build libsodium until phase 2
+gives it ZMM registers. All eight rows were rerun with that final build.
 
 **Cost for other programs.** A unit that includes `<immintrin.h>` and names
 nothing of AVX-512 compiles byte-identically to `main` (`-E`, `-E -dM`,
@@ -645,6 +647,27 @@ LLVM IR, assembly or objects (compared with `114408d` for `int main`, the
 two `<immintrin.h>` and `<x86intrin.h>` units above, both identities); the
 `-E` text of `<xmmintrin.h>` and `<emmintrin.h>` differs where
 `_mm_cmp_ps` and its kin now call their builtins.
+
+## Follow-up: AVX-512, the second review round (2026-12-19)
+
+A second independent review (`144182d`) confirmed the first round's fixes
+and an independent random differential (496 to 497 of 498 cases equal to
+Clang's, the rest NaN-only lanes of negating FMAs), and found:
+
+| Finding | `144182d` | Now |
+| --- | --- | --- |
+| A `static` function whose address escapes through an earlier declaration (`fwd_table.c`), or an assembler name after a redeclaration, kept bcc's private memory convention | wrong results (`4 9` for `5 10`), crashes at `-O2`, the interpreter's "wrong signature" | the private convention is gone: every function passes 64-byte vectors as the psABI says for its features; 47 escape routes in `tests/fixtures/programs/avx512_escapes/`, and five of them linked across bcc and Clang objects (`avx512_escapes_link.c`) |
+| A call between functions whose `target` attributes give a 64-byte vector other registers (`target("avx2")` calling `target("avx512f")`, and back) | silent wrong values (`3 10`, `3 0`) where `main` refused | refused as Clang refuses it, by the vector's type under Clang's rules and where it travels in registers under GCC's, for 32 and 64 bytes, declared or defined callees and `target_clones` declarations; calls through pointers stay unchecked, as in both compilers |
+| `_CMP_FALSE_OQ` and `_CMP_TRUE_UQ` with a signaling NaN | no flag | invalid, as the instruction; `x86_avx512_compares.c` has the four constant predicates on signaling NaNs |
+| Without `FENV_ACCESS`, LLVM `-O2` raises masked-out lanes' flags in 44 of 1,062 calls | the design note said exact either way | the note says exact under `FENV_ACCESS`, where the flags are observable |
+| NaN sign and payload of negating FMAs | the harness forgave signs only | the harness forgives any NaN-for-NaN lane of those intrinsics, as IEEE 754 leaves the NaN unspecified |
+| AVX-512 tests skipped silently on processors without it | `eprintln!` alone | `BCC_REQUIRE_AVX512=1` makes such a skip a failure |
+| Statement-expression forms evaluate operands in another order than Clang's calls | | noted as permitted (unsequenced arguments) |
+
+Without the private convention, the native back end refuses every
+function passing a 64-byte vector, `static` helpers too, so libsodium's
+native build fails on its Argon2 AVX512F file (`muladd`); libdeflate,
+zlib-ng and xxHash still pass natively (table above).
 
 ## Second follow-up (2026-12-19)
 

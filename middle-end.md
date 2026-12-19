@@ -4101,9 +4101,10 @@ for 32 bytes or more, or AVX512F off, for 64; or an option bcc only warns
 about), `check_foreign_vectors` refuses it for a function another object can
 reach, and a call of one. `static` functions, whose callers are all bcc's,
 stay as they are, unless the attribute turns AVX off under the command line's
-AVX, where LLVM would give their vectors other registers; under AVX512F, from
-the command line or the attribute, they keep 64-byte vectors in memory
-(`docs/design/avx512.md`).
+AVX, where LLVM would give their vectors other registers. A direct call
+whose vector travels in registers between functions of which only one has
+AVX (32 bytes) or AVX512F (64 bytes) is refused, as Clang refuses it
+(`check_call_features`, `docs/design/avx512.md`).
 
 The native back end (`isel/calls.rs`) passes a `vector_register` argument
 in the next YMM register, which it loads from the copy last before the call
