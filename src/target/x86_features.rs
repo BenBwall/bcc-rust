@@ -23,9 +23,9 @@
 //! `-mno-xsave` leaves AVX on and turning AVX off takes XSAVE with it. These
 //! are `i386-options.cc`'s `ix86_option_override_internal` in GCC and
 //! `TargetInfo::initFeatureMap` in Clang (`clang/lib/Basic/Targets/X86.cpp`).
-//! The command line implements 29 of the features ([`COMMAND_LINE`]): those
-//! whose intrinsics bcc's headers give; the others are options bcc only warns
-//! about.
+//! The command line implements 45 of the features ([`COMMAND_LINE`]): those
+//! whose intrinsics bcc's headers give, AVX-512's among them
+//! (`docs/design/avx512.md`); the others are options bcc only warns about.
 //!
 //! A `target` attribute (`"avx2,no-bmi,arch=haswell,tune=znver3"`) reads
 //! like those options, from the command line's features, over every feature
@@ -52,7 +52,18 @@ use table::{
     AES,
     AVX,
     AVX2,
+    AVX512BITALG,
+    AVX512BW,
+    AVX512CD,
+    AVX512DQ,
     AVX512F,
+    AVX512IFMA,
+    AVX512VBMI,
+    AVX512VBMI2,
+    AVX512VL,
+    AVX512VNNI,
+    AVX512VPOPCNTDQ,
+    AVXVNNI,
     BMI,
     BMI2,
     BUILTINS,
@@ -60,10 +71,12 @@ use table::{
     CLWB,
     CRC32,
     CX16,
+    EVEX512,
     F16C,
     FEATURES,
     FMA,
     FSGSBASE,
+    GFNI,
     LZCNT,
     MOVBE,
     PCLMUL,
@@ -78,6 +91,8 @@ use table::{
     SSE4_1,
     SSE4_2,
     SSSE3,
+    VAES,
+    VPCLMULQDQ,
     XSAVE,
     XSAVEC,
     XSAVEOPT,
@@ -111,42 +126,66 @@ struct Processor {
 }
 
 /// The features `-m` options implement, in the order bcc defines their
-/// macros and writes LLVM's feature string.
-const COMMAND_LINE: [u128; 29] = [
-    SSE3, SSSE3, SSE4_1, SSE4_2, POPCNT, CRC32, AVX, AVX2, FMA, F16C, BMI, BMI2, LZCNT, MOVBE, AES,
-    PCLMUL, XSAVE, SAHF, RDRND, RDSEED, SHA, ADX, FSGSBASE, XSAVEOPT, XSAVEC, XSAVES, CLFLUSHOPT,
-    CLWB, RDPID,
+/// macros and writes LLVM's feature string. GCC's EVEX512, which its AVX-512
+/// features bring by default, only adds `__EVEX512__`: bcc refuses
+/// `-mno-evex512`, having no AVX-512 without 512-bit vectors.
+const COMMAND_LINE: [u128; 45] = [
+    SSE3,
+    SSSE3,
+    SSE4_1,
+    SSE4_2,
+    POPCNT,
+    CRC32,
+    AVX,
+    AVX2,
+    FMA,
+    F16C,
+    BMI,
+    BMI2,
+    LZCNT,
+    MOVBE,
+    AES,
+    PCLMUL,
+    XSAVE,
+    SAHF,
+    RDRND,
+    RDSEED,
+    SHA,
+    ADX,
+    FSGSBASE,
+    XSAVEOPT,
+    XSAVEC,
+    XSAVES,
+    CLFLUSHOPT,
+    CLWB,
+    RDPID,
+    AVX512F,
+    AVX512VL,
+    AVX512BW,
+    AVX512DQ,
+    AVX512CD,
+    AVX512VBMI,
+    AVX512VBMI2,
+    AVX512VNNI,
+    AVX512BITALG,
+    AVX512VPOPCNTDQ,
+    AVX512IFMA,
+    VPCLMULQDQ,
+    VAES,
+    GFNI,
+    AVXVNNI,
+    EVEX512,
 ];
 
-const COMMAND_LINE_MASK: u128 = SSE3
-    | SSSE3
-    | SSE4_1
-    | SSE4_2
-    | POPCNT
-    | CRC32
-    | AVX
-    | AVX2
-    | FMA
-    | F16C
-    | BMI
-    | BMI2
-    | LZCNT
-    | MOVBE
-    | AES
-    | PCLMUL
-    | XSAVE
-    | SAHF
-    | RDRND
-    | RDSEED
-    | SHA
-    | ADX
-    | FSGSBASE
-    | XSAVEOPT
-    | XSAVEC
-    | XSAVES
-    | CLFLUSHOPT
-    | CLWB
-    | RDPID;
+const COMMAND_LINE_MASK: u128 = {
+    let mut mask = 0;
+    let mut at = 0;
+    while at < COMMAND_LINE.len() {
+        mask |= COMMAND_LINE[at];
+        at += 1;
+    }
+    mask
+};
 
 const ALL_FEATURES: u128 = u128::MAX >> (128 - FEATURES.len());
 
@@ -156,6 +195,11 @@ const LENDABLE: u128 = SSE3 | SSSE3 | SSE4_1 | SSE4_2 | POPCNT | CRC32;
 
 const V2: u128 = SSE4_2 | SSE4_1 | SSSE3 | SSE3 | POPCNT | SAHF;
 const V3: u128 = V2 | AVX | AVX2 | FMA | F16C | BMI | BMI2 | LZCNT | MOVBE | XSAVE;
+/// x86-64-v4 adds AVX-512's foundation, its vector length, byte and word,
+/// doubleword and quadword, and conflict detection extensions (and GCC's
+/// EVEX512, which AVX512F brings by default). System V AMD64 psABI §1.1,
+/// "x86-64 micro-architecture levels".
+const V4: u128 = V3 | AVX512F | AVX512VL | AVX512BW | AVX512DQ | AVX512CD;
 
 /// The features whose `no-` form makes GCC 14 build a `target`'s options
 /// anew even where they come out as the command line's, measured with
@@ -177,6 +221,10 @@ const BASELINE_MACROS: [(u8, &str); 6] = [
     (4, "__SSE2__"),
     (4, "__SSE2_MATH__"),
 ];
+
+/// The length of a buffer that holds LLVM's feature string for every feature
+/// of [`COMMAND_LINE`] at once ([`X86Features::llvm_features`]).
+pub(crate) const LLVM_FEATURES_BYTES: usize = 512;
 
 /// The features x86-64 always has. An attribute may name them; turning one
 /// off is something bcc does not compile ([`FunctionTarget::refused`]).
@@ -224,6 +272,7 @@ pub(crate) const LENT_FEATURES: &str = "--lent-x86-features=";
 pub(crate) enum Cpu {
     V2,
     V3,
+    V4,
     /// `-march=native`: the processor running the compiler.
     Native,
     /// The processor of a `target` attribute's `arch=`, by its row in the
@@ -338,6 +387,7 @@ impl X86Features {
         let (cpu, features) = match architecture {
             | "x86-64-v2" => (Some(Cpu::V2), V2 | self.architecture_crc32()),
             | "x86-64-v3" => (Some(Cpu::V3), V3 | self.architecture_crc32()),
+            | "x86-64-v4" => (Some(Cpu::V4), V4 | self.architecture_crc32()),
             | "native" => (Some(Cpu::Native), native()),
             | _ => (None, 0),
         };
@@ -386,14 +436,18 @@ impl X86Features {
     /// and more travel from what these options give.
     pub(crate) fn target_changes_vector_abi(self, target: &FunctionTarget) -> bool {
         let changed = target.features;
-        changed.avx() != self.avx() || changed.unknown_vector_abi() != self.unknown_vector_abi()
+        changed.avx() != self.avx()
+            || changed.avx512() != self.avx512()
+            || changed.unknown_vector_abi() != self.unknown_vector_abi()
     }
 
     /// Whether a `target` attribute turns AVX on where these options leave it
-    /// off, and changes nothing else about how vectors travel.
+    /// off, and changes nothing else about how vectors travel: AVX512F, which
+    /// moves 64-byte vectors to ZMM registers, stays as these options have it.
     pub(crate) fn target_turns_avx_on(self, target: &FunctionTarget) -> bool {
         !self.avx()
             && target.features.avx()
+            && target.features.avx512() == self.avx512()
             && target.features.unknown_vector_abi() == self.unknown_vector_abi()
     }
 
@@ -471,20 +525,21 @@ impl X86Features {
     }
 
     /// Whether another compiler given these options would pass vectors of 32
-    /// bytes or wider, or of 64 bytes, differently from what this table knows:
-    /// a `-march=` or feature option bcc only warns about, or AVX-512, which
-    /// gives 64-byte vectors ZMM registers. The smallest vector whose
+    /// bytes or wider differently from what this table knows: a `-march=` or
+    /// feature option bcc only warns about. The smallest vector whose
     /// convention bcc doesn't know, in bytes.
-    pub(crate) fn unknown_vector_abi(self) -> Option<u64> {
+    pub(crate) const fn unknown_vector_abi(self) -> Option<u64> {
         if self.unknown_cpu || self.unknown_avx {
             Some(32)
-        } else if self.avx()
-            && (self.enabled() & AVX512F != 0 || (self.cpu == Some(Cpu::Native) && native_avx512()))
-        {
-            Some(64)
         } else {
             None
         }
+    }
+
+    /// Whether vectors of 64 bytes travel whole in ZMM registers.
+    /// System V AMD64 psABI §3.2.3, "Classification", rule 1, `__m512`.
+    pub(crate) const fn avx512(self) -> bool {
+        self.enabled() & AVX512F != 0
     }
 
     /// [`Self::macros`] and the baseline's ([`FunctionTarget::pragma_macros`]).
@@ -493,19 +548,23 @@ impl X86Features {
             .chain(BASELINE_MACROS.iter().map(|&(_, name)| name))
     }
 
-    /// The macros of the features in effect that the command line implements.
+    /// The macros of the features in effect that the command line implements,
+    /// and GCC's `__EVEX256__`, which it defines with AVX512VL's 256-bit EVEX
+    /// forms (`ix86_target_macros_internal`).
     pub(crate) fn macros(self) -> impl Iterator<Item = &'static str> {
         let enabled = self.enabled();
+        let evex256 = !self.clang && enabled & AVX512VL != 0;
         COMMAND_LINE
             .into_iter()
             .filter(move |&bit| enabled & bit != 0)
             .map(|bit| FEATURES[index(bit)].macro_name)
+            .chain(evex256.then_some("__EVEX256__"))
     }
 
     /// Whether code may use fused multiply-add, which GCC announces with its
-    /// `__FP_FAST_FMA` macros.
+    /// `__FP_FAST_FMA` macros: AVX512F has its own FMA instructions.
     pub(crate) const fn fast_fma(self) -> bool {
-        self.enabled() & FMA != 0
+        self.enabled() & (FMA | AVX512F) != 0
     }
 
     /// Whether the processor has `cmpxchg16b`, which both compilers announce
@@ -524,7 +583,7 @@ impl X86Features {
     /// names `-avx`, since the processor may have it: LLVM takes what needs a
     /// feature along with it, and what `-march=` turned on is what the features
     /// turned on say.
-    pub(crate) fn llvm_features(self, buffer: &mut [u8; 256]) -> &CStr {
+    pub(crate) fn llvm_features(self, buffer: &mut [u8; LLVM_FEATURES_BYTES]) -> &CStr {
         let mut length = 0;
         let enabled = self.enabled();
         let off = self.decided & !enabled;
@@ -727,6 +786,18 @@ impl FunctionTarget {
         self.x87_math
     }
 
+    /// Whether the attribute keeps AVX512F but turns off GCC's EVEX512, its
+    /// 512-bit vectors, which bcc refuses rather than compile AVX-512 code
+    /// of 256 bits only. GCC manual, "x86 Options", `-mevex512`.
+    pub(crate) const fn without_evex512(&self) -> bool {
+        let features = self.features;
+        let enabled = features.enabled();
+        !features.clang
+            && features.decided & EVEX512 != 0
+            && enabled & EVEX512 == 0
+            && enabled & AVX512F != 0
+    }
+
     /// The macros of the features in effect that the command line
     /// implements, as GCC defines them where `#pragma GCC target` sets
     /// these features.
@@ -749,6 +820,7 @@ impl FunctionTarget {
                 (None, None)
                     | (Some(Cpu::V2), Some(Cpu::V2))
                     | (Some(Cpu::V3), Some(Cpu::V3))
+                    | (Some(Cpu::V4), Some(Cpu::V4))
                     | (Some(Cpu::Native), Some(Cpu::Native))
             )
             && self.tune.is_none()
@@ -874,6 +946,11 @@ impl CodeFeatures {
     /// Whether the code may use AVX instructions.
     pub(crate) const fn avx(&self) -> bool {
         self.enabled & AVX != 0
+    }
+
+    /// Whether the code passes 64-byte vectors whole in ZMM registers.
+    pub(crate) const fn avx512(&self) -> bool {
+        self.enabled & AVX512F != 0
     }
 
     /// Whether the code may use the FMA instructions.
@@ -1308,6 +1385,7 @@ pub(crate) fn is_feature_option(text: &str) -> bool {
         "-march=x86-64"
             | "-march=x86-64-v2"
             | "-march=x86-64-v3"
+            | "-march=x86-64-v4"
             | "-march=native"
             | "-mcx16"
             | "-mno-cx16"
@@ -1317,6 +1395,7 @@ pub(crate) fn is_feature_option(text: &str) -> bool {
         .is_some()
         || text
             .strip_prefix("-mno-")
+            .filter(|&name| name != "evex512")
             .and_then(|name| find_off(name, COMMAND_LINE_MASK))
             .is_some()
 }
@@ -1349,6 +1428,24 @@ fn native() -> u128 {
         (std::is_x86_feature_detected!("xsaveopt"), XSAVEOPT),
         (std::is_x86_feature_detected!("xsavec"), XSAVEC),
         (std::is_x86_feature_detected!("xsaves"), XSAVES),
+        (std::is_x86_feature_detected!("avx512f"), AVX512F),
+        (std::is_x86_feature_detected!("avx512vl"), AVX512VL),
+        (std::is_x86_feature_detected!("avx512bw"), AVX512BW),
+        (std::is_x86_feature_detected!("avx512dq"), AVX512DQ),
+        (std::is_x86_feature_detected!("avx512cd"), AVX512CD),
+        (std::is_x86_feature_detected!("avx512vbmi"), AVX512VBMI),
+        (std::is_x86_feature_detected!("avx512vbmi2"), AVX512VBMI2),
+        (std::is_x86_feature_detected!("avx512vnni"), AVX512VNNI),
+        (std::is_x86_feature_detected!("avx512bitalg"), AVX512BITALG),
+        (
+            std::is_x86_feature_detected!("avx512vpopcntdq"),
+            AVX512VPOPCNTDQ,
+        ),
+        (std::is_x86_feature_detected!("avx512ifma"), AVX512IFMA),
+        (std::is_x86_feature_detected!("vpclmulqdq"), VPCLMULQDQ),
+        (std::is_x86_feature_detected!("vaes"), VAES),
+        (std::is_x86_feature_detected!("gfni"), GFNI),
+        (std::is_x86_feature_detected!("avxvnni"), AVXVNNI),
     ] {
         if found {
             features |= bit;
@@ -1387,22 +1484,10 @@ fn native_cpuid() -> u128 {
         .fold(0, |features, (_, _, bit)| features | bit)
 }
 
-/// Whether the processor running the compiler has AVX-512.
-#[cfg(target_arch = "x86_64")]
-fn native_avx512() -> bool {
-    std::is_x86_feature_detected!("avx512f")
-}
-
 /// A compiler running elsewhere can't ask an x86-64 processor.
 #[cfg(not(target_arch = "x86_64"))]
 const fn native() -> u128 {
     0
-}
-
-/// A compiler running elsewhere can't ask an x86-64 processor.
-#[cfg(not(target_arch = "x86_64"))]
-const fn native_avx512() -> bool {
-    false
 }
 
 #[cfg(test)]

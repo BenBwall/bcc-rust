@@ -379,6 +379,9 @@ pub(crate) enum UnsupportedAttribute {
     /// arithmetic in x87 registers, whose excess precision bcc's SSE code
     /// would not give.
     TargetX87Math,
+    /// GCC's x86 `target("no-evex512")`: AVX-512 without its 512-bit
+    /// vectors, which bcc does not compile (`docs/design/avx512.md`).
+    TargetNoEvex512,
     /// GNU `mode` on an enumeration with a C23 fixed underlying type, which
     /// Clang gives the mode's width and GCC ignores.
     FixedEnumMode,
@@ -410,6 +413,9 @@ impl UnsupportedAttribute {
             | Self::TargetX87Math =>
                 "a `target` attribute whose `fpmath=` asks for x87 floating-point arithmetic, with \
                  its excess precision",
+            | Self::TargetNoEvex512 =>
+                "a `target` attribute that keeps AVX-512 but turns off its 512-bit vectors \
+                 (`no-evex512`)",
         }
     }
 }

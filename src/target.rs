@@ -74,6 +74,7 @@ pub(crate) use x86_features::{
     Cpu,
     FunctionTarget,
     LENT_FEATURES,
+    LLVM_FEATURES_BYTES,
     LentFeatures,
     UNKNOWN_VECTOR_ABI,
     X86Features,

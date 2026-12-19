@@ -33,7 +33,7 @@ fn llvm(code: &CodeFeatures) -> String {
 
 #[test]
 fn command_line_features_keep_their_macros_and_llvm_string() {
-    let mut buffer = [0; 256];
+    let mut buffer = [0; crate::target::LLVM_FEATURES_BYTES];
     let features = command_line(&["-mavx2", "-mno-popcnt"], true);
     assert_eq!(
         features.llvm_features(&mut buffer).to_str().unwrap(),
@@ -55,12 +55,106 @@ fn command_line_features_keep_their_macros_and_llvm_string() {
     // GCC's AVX needs XSAVE; Clang's only brings it by default.
     assert!(!command_line(&["-mavx", "-mno-xsave"], false).avx());
     assert!(command_line(&["-mavx", "-mno-xsave"], true).avx());
-    // An option outside the 18 the command line implements stays unknown.
-    assert!(!super::is_feature_option("-mavx512f"));
+    // An option outside those the command line implements stays unknown.
+    assert!(!super::is_feature_option("-mamx-tile"));
     assert_eq!(
-        command_line(&["-mavx512f"], true).unknown_vector_abi(),
+        command_line(&["-mavx512fp16"], true).unknown_vector_abi(),
         Some(32)
     );
+}
+
+/// AVX-512's options turn on what each compiler's needs, define their
+/// macros (GCC's EVEX512 and EVEX256 with them) and pass 64-byte vectors in
+/// ZMM registers; `-mno-evex512` is refused (`docs/design/avx512.md`).
+/// Measured with `gcc-14 -E -dM` and the pinned `clang -E -dM`.
+#[test]
+fn avx512_options_turn_on_their_features_and_macros() {
+    assert!(super::is_feature_option("-mavx512f"));
+    assert!(super::is_feature_option("-mvpclmulqdq"));
+    assert!(super::is_feature_option("-march=x86-64-v4"));
+    assert!(!super::is_feature_option("-mno-evex512"));
+    let clang = command_line(&["-mavx512bw"], true);
+    assert!(clang.avx512() && clang.avx() && clang.fma());
+    assert_eq!(clang.unknown_vector_abi(), None);
+    let macros = |features: X86Features| {
+        let mut macros = features.macros().collect::<Vec<_>>();
+        macros.sort_unstable();
+        macros
+    };
+    assert_eq!(
+        macros(clang),
+        [
+            "__AVX2__",
+            "__AVX512BW__",
+            "__AVX512F__",
+            "__AVX__",
+            "__CRC32__",
+            "__F16C__",
+            "__FMA__",
+            "__POPCNT__",
+            "__SSE3__",
+            "__SSE4_1__",
+            "__SSE4_2__",
+            "__SSSE3__",
+            "__XSAVE__"
+        ]
+    );
+    // GCC's AVX512F needs neither FMA nor F16C, and brings EVEX512.
+    let gcc = command_line(&["-mavx512vl"], false);
+    assert!(gcc.avx512() && !gcc.fma() && gcc.fast_fma());
+    assert_eq!(
+        macros(gcc),
+        [
+            "__AVX2__",
+            "__AVX512F__",
+            "__AVX512VL__",
+            "__AVX__",
+            "__CRC32__",
+            "__EVEX256__",
+            "__EVEX512__",
+            "__POPCNT__",
+            "__SSE3__",
+            "__SSE4_1__",
+            "__SSE4_2__",
+            "__SSSE3__",
+            "__XSAVE__"
+        ]
+    );
+    // Turning AVX2 off takes AVX-512 with it.
+    assert!(!command_line(&["-mavx512f", "-mno-avx2"], true).avx512());
+    let v4 = command_line(&["-march=x86-64-v4"], false);
+    assert_eq!(v4.cpu(), Some(super::Cpu::V4));
+    assert!(macros(v4).contains(&"__AVX512CD__") && macros(v4).contains(&"__AVX512DQ__"));
+    let mut buffer = [0; crate::target::LLVM_FEATURES_BYTES];
+    let all = command_line(
+        &[
+            "-mavx512f",
+            "-mavx512vl",
+            "-mavx512bw",
+            "-mavx512dq",
+            "-mavx512cd",
+            "-mavx512vbmi",
+            "-mavx512vbmi2",
+            "-mavx512vnni",
+            "-mavx512bitalg",
+            "-mavx512vpopcntdq",
+            "-mavx512ifma",
+            "-mvpclmulqdq",
+            "-mvaes",
+            "-mgfni",
+            "-mavxvnni",
+        ],
+        false,
+    );
+    let text = all.llvm_features(&mut buffer).to_str().unwrap();
+    assert!(text.contains("+avx512vpopcntdq") && text.ends_with("+evex512"));
+    // A `target` attribute with AVX512F moves 64-byte vectors, so it changes
+    // their convention, and is not one that only turns AVX on.
+    let plain = command_line(&[], true);
+    let target = plain.target_attribute("avx512f");
+    assert!(plain.target_changes_vector_abi(&target));
+    assert!(!plain.target_turns_avx_on(&target));
+    assert!(target.code().avx512());
 }
 
 #[test]
@@ -301,7 +395,7 @@ fn ir_text_names_round_trip() {
 fn an_ignored_architecture_lends_its_features_up_to_sse4_2() {
     let round = "__builtin_ia32_roundps";
     let shuffle = "__builtin_ia32_pshufb128";
-    let mut buffer = [0; 256];
+    let mut buffer = [0; crate::target::LLVM_FEATURES_BYTES];
     for clang in [false, true] {
         let haswell = command_line(&["-march=haswell"], clang);
         assert_eq!(haswell.macros().count(), 0);
@@ -415,7 +509,7 @@ fn cl_and_tcc_lend_every_feature_up_to_sse4_2() {
 /// `__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16` and LLVM's `cx16`.
 #[test]
 fn cx16_options_decide_compare_and_swap_16() {
-    let mut buffer = [0; 256];
+    let mut buffer = [0; crate::target::LLVM_FEATURES_BYTES];
     for clang in [false, true] {
         assert!(!command_line(&[], clang).has_compare_and_swap_16());
         assert!(command_line(&["-march=x86-64-v2"], clang).has_compare_and_swap_16());

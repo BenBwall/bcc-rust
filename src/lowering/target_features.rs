@@ -99,6 +99,12 @@ impl Unit<'_, '_, '_> {
                 source,
             ));
         }
+        if target.without_evex512() {
+            return Err(LoweringError::unsupported(
+                Construct::Attribute(UnsupportedAttribute::TargetNoEvex512),
+                source,
+            ));
+        }
         // Another object can reach an external function, whose refusal
         // `check_foreign_vectors` gives.
         if self.sema.bindings[binding].linkage == Linkage::Internal

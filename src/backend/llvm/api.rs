@@ -1762,7 +1762,7 @@ impl<'id> Session<'id> {
     /// function whose own feature list replaces them: under `-march=native`,
     /// the host's, then the command line's, which win.
     pub(super) fn machine_features(&self) -> &'id str {
-        let mut buffer = [0; 256];
+        let mut buffer = [0; crate::target::LLVM_FEATURES_BYTES];
         let features = self.code.x86_features.llvm_features(&mut buffer);
         let features = features.to_str().expect("feature names are ASCII");
         let mut list = ArenaString::new_in(self.arena);
@@ -2092,6 +2092,7 @@ impl<'id> Session<'id> {
             | None | Some(Cpu::Named(_)) => c"x86-64".as_ptr(),
             | Some(Cpu::V2) => c"x86-64-v2".as_ptr(),
             | Some(Cpu::V3) => c"x86-64-v3".as_ptr(),
+            | Some(Cpu::V4) => c"x86-64-v4".as_ptr(),
             // The host processor's name claims every feature of its model,
             // which a virtual machine may hide or the kernel may not save
             // (AVX-512, APX): the host's feature list, first in

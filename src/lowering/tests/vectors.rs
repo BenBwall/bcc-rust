@@ -320,7 +320,7 @@ fn foreign_vector_conventions_are_refused() {
             &format!("typedef int V __attribute__((vector_size(32))); {source}"),
             with_options(compiler, options),
         )
-        .expect_err(source);
+        .expect_err(&format!("{source} {compiler:?} {options:?}"));
         assert!(
             errors.iter().any(|error| error.contains(part)),
             "{errors:?}"
@@ -336,7 +336,10 @@ fn foreign_vector_conventions_are_refused() {
     for compiler in [CompilerIdentity::Gcc, CompilerIdentity::Clang] {
         let foreign = "ignores, changes how it travels";
         let definition = "V f(V a) { return a; }";
-        refused(definition, compiler, &["-mavx512f"], foreign);
+        // AVX512F is the command line's (`docs/design/avx512.md`); FP16 is an
+        // option bcc only warns about.
+        accepted(definition, compiler, &["-mavx512f"]);
+        refused(definition, compiler, &["-mavx512fp16"], foreign);
         refused(definition, compiler, &["-march=haswell"], foreign);
         accepted(definition, compiler, &["-mavx512f", "-mno-avx"]);
         accepted(definition, compiler, &["-march=haswell", "-march=x86-64"]);
@@ -348,25 +351,26 @@ fn foreign_vector_conventions_are_refused() {
             "static V f(V a) { return a; } V (*g(void))(V) { return f; }",
             "void e(V (*)(V)); static V f(V a) { return a; } void g(void) { e(&f); }",
         ] {
-            refused(escaping, compiler, &["-mavx512f"], foreign);
+            refused(escaping, compiler, &["-mavx512fp16"], foreign);
             accepted(escaping, compiler, &["-mavx2"]);
+            accepted(escaping, compiler, &["-mavx512f"]);
         }
         // An option outside the table leaves AVX on until AVX goes, or until
         // its own later opposite.
         for options in [
-            &["-mavx512f", "-mno-avx512bw"][..],
-            &["-mavx512bw", "-mno-avx512f"],
-            &["-mavx512f", "-mavx512bw", "-mno-avx512f"],
+            &["-mavx512fp16", "-mno-avx512bw"][..],
             &["-mxop", "-mno-fma4"],
-            &["-mavx512f", "-mno-avx2"],
-            &["-mavx512f", "-mno-avx", "-mavx"],
-            &["-mno-avx", "-mavx512f"],
+            &["-mavx512fp16", "-mno-avx2"],
+            &["-mavx512fp16", "-mno-avx", "-mavx"],
+            &["-mno-avx", "-mavx512fp16"],
         ] {
             refused(definition, compiler, options, foreign);
         }
         for options in [
             &["-mavx512f", "-mno-avx512f"][..],
             &["-mavx512f", "-mno-sse4.2"],
+            &["-mavx512f", "-mno-avx512bw"],
+            &["-mavx512bw", "-mno-avx512f"],
             &["-mavx256-split-unaligned-load"],
         ] {
             accepted(definition, compiler, options);
@@ -488,13 +492,13 @@ fn foreign_vector_conventions_are_refused() {
     refused(
         definition,
         CompilerIdentity::Clang,
-        &["-mavx512f", "-mno-xsave"],
+        &["-mavx512fp16", "-mno-xsave"],
         foreign,
     );
     accepted(
         definition,
         CompilerIdentity::Gcc,
-        &["-mavx512f", "-mno-xsave"],
+        &["-mavx512fp16", "-mno-xsave"],
     );
     // A `target` string ends at a NUL, as GCC reads it.
     refused(
