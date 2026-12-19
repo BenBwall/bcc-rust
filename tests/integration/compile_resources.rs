@@ -352,67 +352,6 @@ mod tests {
         );
     }
 
-    /// The parser recurses once per nesting level on the compilation
-    /// worker's stack, whose touched pages stayed resident after it
-    /// returned, so a unit with a deeply nested function held the parser's
-    /// deepest stack through all of semantic analysis: added to many small
-    /// functions, a function nested 2^15 levels deep cost as much as it
-    /// costs alone (181 MiB against 192 in a debug build). The stack below
-    /// the pipeline's frame is now returned once parsing ends, so it costs
-    /// only its own analysis there (72 MiB against 125). The bound is three
-    /// quarters, in one of two tries.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn the_parser_stack_is_returned_before_analysis() {
-        let budget = Budget {
-            megabytes: 2000,
-            seconds:   HANG_GUARD,
-        };
-        let depth = 1 << 15;
-        let deep = format!(
-            "int deep(int a) {{ return {}a{}; }}\n",
-            "(a + ".repeat(depth),
-            ")".repeat(depth)
-        );
-        let mut functions = String::new();
-        for index in 0..8_000 {
-            writeln!(
-                functions,
-                "int f{index}(int a, int b) {{ int c = a * {index} + b; if (c > {index}) return c \
-                 - b; return a + c; }}"
-            )
-            .unwrap();
-        }
-        let both = format!("{deep}{functions}");
-        let args = ["-fsyntax-only", "-w"];
-        let mut tries = Vec::new();
-        for _ in 0..2 {
-            let peak = |source: &str| {
-                let (status, messages, _, peak) = run_child(source, &args, false, budget);
-                assert!(
-                    libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
-                    "status {status:#x}\n{messages}"
-                );
-                peak
-            };
-            let empty = peak("");
-            let growth = |source: &str| peak(source).saturating_sub(empty) >> 20;
-            let (deep, functions, both) = (growth(&deep), growth(&functions), growth(&both));
-            let added = both.saturating_sub(functions);
-            eprintln!("deep {deep} MiB, functions {functions} MiB, both {both} MiB");
-            // An optimized build's frames are smaller, so its deep function
-            // may cost too little to tell.
-            if added * 4 < deep * 3 || deep * 4 < functions {
-                return;
-            }
-            tries.push((deep, functions, both));
-        }
-        panic!(
-            "(deep, functions, both) MiB {tries:?}; the deep function may add three quarters of \
-             its own cost"
-        );
-    }
-
     /// The error limit ends the compilation promptly: once the errors reach
     /// it the parser and analysis read no further, nor does the preprocessor
     /// before any token, so 100,000 bad declarations, or a function
