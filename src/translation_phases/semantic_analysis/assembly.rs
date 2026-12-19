@@ -193,14 +193,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let operands = self.assembly_operands(asm, &names, outputs, &constraints, x87_clobbers)?;
         let mut valid = true;
         let mut clobbers = AsmClobbers::default();
+        let rules = self.context.configuration.compiler_identity().rules();
         for &token in asm.clobbers {
             let name = self.assembly_string(token)?;
             // WebAssembly names no registers: Clang takes only the generic
             // `memory` and `cc` there.
             let known = if self.wasm_assembly() {
-                matches!(name, "memory" | "cc") && registers::clobber(name, &mut clobbers)
+                matches!(name, "memory" | "cc") && registers::clobber(name, rules, &mut clobbers)
             } else {
-                registers::clobber(name, &mut clobbers)
+                registers::clobber(name, rules, &mut clobbers)
             };
             if !known {
                 self.assembly_error(
@@ -859,7 +860,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             if let TokenType::String(StringTokenType::String(id)) = token.kind
                 && let Some(name) = self.context.literal_text_in(self.scratch, id, false)
             {
-                _ = registers::clobber(name, &mut clobbers);
+                _ = registers::clobber(
+                    name,
+                    self.context.configuration.compiler_identity().rules(),
+                    &mut clobbers,
+                );
             }
         }
         clobbers.x87

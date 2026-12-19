@@ -303,28 +303,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                             }
                         },
                         | "weak" => {
-                            // `#pragma weak name` and `#pragma weak name =
-                            // target` make `name` weak. bcc emits it as
-                            // before, but semantic analysis keeps the name
-                            // and where it appears: Clang's evaluator never
-                            // folds a weak entity in code it emits later.
-                            let Some(name) =
-                                Self::next_ignore_whitespace(&mut self.tokenizer, self.context)
-                            else {
-                                break 'base;
-                            };
-                            if name.kind == PreprocessorTokenType::Newline {
-                                consumed_newline = true;
-                                break 'base;
-                            }
-                            if name.kind.is_identifier() {
-                                let id = name.identifier_id(self.context);
-                                let position = self.context.preprocessed_tokens;
-                                self.context.weak_pragmas.push((position, id));
-                            }
-                            let line_state = (self.last_was_newline, self.current_is_newline);
-                            self.skip_until_newline();
-                            (self.last_was_newline, self.current_is_newline) = line_state;
+                            self.weak_pragma(token.source_vectors);
                             consumed_newline = true;
                             break 'base;
                         },
@@ -797,6 +776,49 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
             }
         }
         text.into_str()
+    }
+
+    /// `#pragma weak name` and `#pragma weak name = target` make `name`
+    /// weak: semantic analysis keeps the name and where it appears, which
+    /// decides its symbol and keeps Clang's evaluator from folding it, and
+    /// refuses the alias form by name. Clang macro-replaces the operands, as
+    /// for `pack`; GCC does not (with `#define N m`, GCC 13's `#pragma weak
+    /// N` leaves `m` strong and Clang 23's makes it weak).
+    /// GNU extension: GCC manual, "Weak Pragmas".
+    fn weak_pragma(&mut self, source: SourceVectors) {
+        let mut operands = crate::util::bump::ArenaVec::new_in(self.scratch);
+        let expanded = self.context.configuration.compiler_identity() != CompilerIdentity::Gcc;
+        if expanded {
+            _ = self.expand_pragma_line(source, |_, token| {
+                if token.kind != PreprocessorTokenType::Whitespace {
+                    operands.push(token);
+                }
+            });
+        } else {
+            while let Some(token) = Self::next_ignore_whitespace(&mut self.tokenizer, self.context)
+                && token.kind != PreprocessorTokenType::Newline
+            {
+                operands.push(token);
+            }
+        }
+        let Some(&name) = operands.first().filter(|name| name.kind.is_identifier()) else {
+            return;
+        };
+        let id = name.identifier_id(self.context);
+        let position = self.context.preprocessed_tokens;
+        self.context.weak_pragmas.push((position, id));
+        if operands
+            .get(1)
+            .is_some_and(|next| self.context.string_cache.at(next.contents) == "=")
+        {
+            let at = if expanded {
+                source
+            } else {
+                name.source_vectors
+            };
+            let at = self.context.retain_preprocessor_range(at);
+            self.context.weak_alias_pragmas.push(at);
+        }
     }
 
     /// Pass a pack pragma's tokens and output boundary to phase 7 for

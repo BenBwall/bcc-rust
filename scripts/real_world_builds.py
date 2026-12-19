@@ -145,6 +145,12 @@ def run_project(manifest, args):
             word for flag in flags for word in ("-Xbcc", flag)]
         label += f"-{args.personality}"
     flags += args.flag
+    # The compiler is checked, and hashed, before anything is created or
+    # removed, so that a wrong path leaves an earlier run's results alone.
+    compiler = Path(compiler).resolve()
+    if not compiler.is_file() or not os.access(compiler, os.X_OK):
+        sys.exit(f"{compiler}: no such executable (the arm's compiler)")
+    compiler_sha256 = sha256_file(compiler)
     output = args.output.resolve()
     sources = args.sources.resolve()
     for archive in project["archives"]:
@@ -166,6 +172,8 @@ def run_project(manifest, args):
     result = {
         "project": args.project, "version": project["version"], "arm": args.arm,
         "personality": args.personality, "compiler": str(Path(compiler).resolve()),
+        # Which build of the compiler ran, for a campaign that rebuilds it.
+        "compiler_sha256": compiler_sha256,
         "flags": flags, "label": label, "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "steps": [], "status": "pass",
     }
@@ -235,7 +243,11 @@ def run_step(step, variables, logs, args):
         env[name] = substitute(value, variables)
     deadline = int(step.get("timeout", 1800) * args.timeout_scale)
     unit = f"rwb-{os.getpid()}-{len(os.listdir(logs))}"
-    command = sandbox(argv, deadline, args.memory_max, unit, args.no_sandbox)
+    short = None
+    if step.get("short_path"):
+        short = (variables["work"], str(Path(SHORT_ROOT) / cwd.relative_to(variables["work"])))
+    command = sandbox(argv, deadline, args.memory_max, unit, args.no_sandbox,
+                      step.get("loopback", False), short)
     log = logs / f"{step['name']}.log"
     stdin = None
     if "stdin" in step:
@@ -256,6 +268,7 @@ def run_step(step, variables, logs, args):
         if _ACTIVE["deferred"] is not None:
             _interrupted(_ACTIVE["deferred"], None)
         process.wait()
+        stop_leftovers(process, None if args.no_sandbox else unit)
     seconds = time.monotonic() - start
     _ACTIVE.update(scope=None, process=None)
     if stdin:
@@ -278,14 +291,61 @@ def run_step(step, variables, logs, args):
     return outcome
 
 
-def sandbox(argv, deadline, memory_max, unit, disabled):
-    """Wrap `argv` in a memory-capped scope, a deadline and a private network."""
+def stop_leftovers(process, scope):
+    """Stop what a finished step left running: a daemon it started (nginx)
+    or a process still waiting on a hung client. Everything in the step's
+    scope goes, and without a scope, its process group (the step ran in a
+    session of its own); nothing outside them is touched."""
+    if scope:
+        subprocess.run(["systemctl", "--user", "stop", f"{scope}.scope"],
+                       check=False, capture_output=True)
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def sandbox(argv, deadline, memory_max, unit, disabled, loopback=False, short=None):
+    """Wrap `argv` in a memory-capped scope, a deadline and a private network.
+
+    The network namespace has no interface up. A step with `loopback`
+    (test suites that talk to themselves over 127.0.0.1) gets its loopback
+    interface: a namespace whose root may raise it, then a nested one in
+    which the step runs as the invoking user again, as every other step
+    does; nothing outside the namespace is reachable either way. A step
+    with `short_path` (`short`: the work tree and the directory to run in
+    below `SHORT_ROOT`) also sees the work tree at `SHORT_ROOT`, in a mount
+    namespace of its own, for suites whose Unix socket paths would pass
+    the 108-byte limit below the output directory."""
     if disabled:
         return ["timeout", "-k", "10", str(deadline)] + argv
-    return ["systemd-run", "--user", "--scope", "--quiet", f"--unit={unit}",
-            "-p", f"MemoryMax={memory_max}", "-p", "MemorySwapMax=0",
-            "nice", "-n", "10", "timeout", "-k", "10", str(deadline),
-            "unshare", "--user", "--map-current-user", "--net", "--"] + argv
+    command = ["systemd-run", "--user", "--scope", "--quiet", f"--unit={unit}",
+               "-p", f"MemoryMax={memory_max}", "-p", "MemorySwapMax=0",
+               "nice", "-n", "10", "timeout", "-k", "10", str(deadline)]
+    if not loopback and short is None:
+        return command + ["unshare", "--user", "--map-current-user", "--net", "--"] + argv
+    ids = [str(os.getuid()), str(os.getgid())]
+    if short is None:
+        return command + ["unshare", "--user", "--map-root-user", "--net", "--", "sh", "-c",
+                          LOOPBACK, "sh"] + ids + argv
+    return command + ["unshare", "--user", "--map-root-user", "--net", "--mount", "--", "sh",
+                      "-c", SHORT_PATH, "sh"] + ids + list(short) + argv
+
+
+# The directory a `short_path` step sees its work tree at: one that exists
+# and is empty on any Linux system.
+SHORT_ROOT = "/mnt"
+
+# Raise the namespace's loopback interface, then run the step ("$@" after
+# the user and group) as that user and group in a nested user namespace.
+LOOPBACK = ('ip link set lo up && uid=$1 gid=$2 && shift 2 && '
+            'exec unshare --user --map-user="$uid" --map-group="$gid" -- "$@"')
+
+# The same after binding the work tree ($3) at SHORT_ROOT and entering the
+# step's directory below it ($4).
+SHORT_PATH = (f'mount --bind "$3" {SHORT_ROOT} && cd "$4" && ip link set lo up && '
+              'uid=$1 gid=$2 && shift 4 && '
+              'exec unshare --user --map-user="$uid" --map-group="$gid" -- "$@"')
 
 
 def substitute(text, variables):
@@ -495,8 +555,11 @@ def collect_artifacts(project, work, variables, logs, result):
             configure.update({f"{path.name}:{k}": v for k, v in parse_config_header(text).items()})
         elif path.name == "config.log":
             configure.update({f"cache:{k}": v for k, v in parse_config_cache(text).items()})
+            configure.update({f"confdefs:{k}": v for k, v in parse_confdefs(text).items()})
         elif path.name == "CMakeCache.txt":
             configure.update({f"cmake:{k}": v for k, v in parse_cmake_cache(text).items()})
+        elif path.name.endswith(".mak"):
+            configure.update({f"{path.name}:{k}": v for k, v in parse_make_settings(text).items()})
     result["configure"] = configure
     result["failed_test_logs"] = copy_failed_test_logs(work, logs / "tests")
 
@@ -538,6 +601,27 @@ def parse_config_cache(text):
                            text, re.MULTILINE))
 
 
+def parse_make_settings(text):
+    """The variables a hand-written configure script writes to a makefile
+    fragment (musl's and tcc's `config.mak`): `NAME = value`, with `:=`,
+    `+=` and `?=` alike; a variable set twice keeps every value, in order."""
+    answers = {}
+    for line in text.splitlines():
+        match = re.match(r"^([A-Za-z_][\w.]*)\s*[:+?]?=\s*(.*?)\s*$", line)
+        if match:
+            name, value = match.groups()
+            answers[name] = value if name not in answers else f"{answers[name]} {value}"
+    return answers
+
+
+def parse_confdefs(text):
+    """The macros Autoconf defined, from config.log's final `confdefs.h`
+    section: a project without a configuration header (libsodium) passes
+    its answers as `-D` options, which no cache variable records."""
+    _, marker, defines = text.rpartition("## confdefs.h. ##")
+    return parse_config_header(defines) if marker else {}
+
+
 CMAKE_VOLATILE = re.compile(r"PATH|DIR|COMMAND|FILE|LINKER|COMPILER|_AR$|_RANLIB|_VERSION|"
                             r"^CMAKE_(?!C_)|_FLAGS|_WORKS$")
 
@@ -574,7 +658,17 @@ def load_result(path, manifest=None):
     if (logs / "compiles.jsonl").is_file():
         result["compiles"] = summarize_compiles(read_compile_log(logs / "compiles.jsonl"))
     manifest = load_manifest() if manifest is None else manifest
-    steps = {step["name"]: step for step in manifest.get(result["project"], {}).get("steps", [])}
+    project = manifest.get(result["project"], {})
+    # Answers that change from run to run whatever the compiler (a time
+    # stamp a configure step writes) are not compared.
+    # Older results lack the defines of the configure log they kept.
+    log = logs / "config.log"
+    if log.is_file() and "configure" in result:
+        for key, value in parse_confdefs(log.read_text(errors="replace")).items():
+            result["configure"].setdefault(f"confdefs:{key}", value)
+    for key in project.get("volatile_answers", ()):
+        result.get("configure", {}).pop(key, None)
+    steps = {step["name"]: step for step in project.get("steps", [])}
     for outcome in result["steps"]:
         step, log = steps.get(outcome["name"]), logs / f"{outcome['name']}.log"
         if step is None or not log.is_file():
@@ -589,6 +683,11 @@ def recount_step(outcome, step, text):
     """Redo a finished step's counts and status from its output."""
     if outcome.get("status") in ("timeout", "killed"):
         return
+    # What the step's output says about the build, such as the code path a
+    # run-time CPU dispatch selected: each distinct match of `capture`
+    # (its first group, if it has one), in order of appearance.
+    if step.get("capture"):
+        outcome["captured"] = captured_lines(step["capture"], text)
     outcome.pop("tests", None)
     outcome.pop("crashes", None)
     failed = outcome["exit"] != 0 and not step.get("tolerate_exit", False)
@@ -627,6 +726,17 @@ def recount_step(outcome, step, text):
             outcome["status"] = "known-fail"
 
 
+def captured_lines(pattern, text):
+    """The distinct matches of `pattern` in `text` (its first group when
+    it has one), in order of first appearance."""
+    found = []
+    for match in re.finditer(pattern, text, re.MULTILINE):
+        value = (match.group(1) if match.re.groups else match.group(0)).strip()
+        if value not in found:
+            found.append(value)
+    return found
+
+
 def compare_results(reference, candidate):
     """Configure, test and CPU-time differences between two result files."""
     ref_conf = {key: normalize_value(value, reference["label"])
@@ -647,6 +757,8 @@ def compare_results(reference, candidate):
             "crashes": (ref.get("crashes", 0), step.get("crashes", 0)),
             "output_matches": (None if "output_sha256" not in step
                                else ref.get("output_sha256") == step["output_sha256"]),
+            "captured": (None if "captured" not in step
+                         else (ref.get("captured"), step["captured"])),
         })
     ref_units = reference.get("compiles", {}).get("units", {})
     cand_units = candidate.get("compiles", {}).get("units", {})
@@ -676,7 +788,8 @@ def render_comparison(report):
         lines.append(f"step {test['step']}: {test['status'][0]} -> {test['status'][1]}; "
                      f"tests {test['tests'][0]} -> {test['tests'][1]}"
                      + ("" if test["output_matches"] is None
-                        else f"; output {'matches' if test['output_matches'] else 'DIFFERS'}"))
+                        else f"; output {'matches' if test['output_matches'] else 'DIFFERS'}")
+                     + format_captured(test["captured"]))
     lines.append(f"compile CPU: {report['cpu_total'][0]} s -> {report['cpu_total'][1]} s; "
                  f"median per-unit ratio {report['cpu_ratio_median']} over "
                  f"{report['units_compared']} units")
@@ -721,6 +834,7 @@ def render_report(output):
             f"{format_counts(test['tests'][1], test['crashes'][1])}"
             + ("" if test["output_matches"] is None
                else (" (same output)" if test["output_matches"] else " (output differs)"))
+            + format_captured(test["captured"])
             for test in comparison["tests"]
             if any(step["name"] == test["step"] and step["kind"] == "test"
                    for step in result["steps"]))
@@ -732,10 +846,23 @@ def render_report(output):
     return "\n".join(rows)
 
 
+def format_captured(captured):
+    """What a step captured (a selected code path), against the reference's
+    when they differ."""
+    if not captured:
+        return ""
+    reference, candidate = captured
+    text = ", ".join(candidate) or "nothing"
+    if reference is not None and reference != candidate:
+        text += f"; reference: {', '.join(reference) or 'nothing'}"
+    return f" [{text}]"
+
+
 def format_tests(step):
+    captured = format_captured((None, step["captured"])) if "captured" in step else ""
     if step.get("tests") or step.get("crashes"):
-        return format_counts(step.get("tests"), step.get("crashes", 0))
-    return step["status"]
+        return format_counts(step.get("tests"), step.get("crashes", 0)) + captured
+    return step["status"] + captured
 
 
 def format_counts(counts, crashes=0):

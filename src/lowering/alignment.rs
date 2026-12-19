@@ -139,7 +139,12 @@ impl<'s> FunctionLowerer<'_, '_, '_, '_, 's> {
     }
 
     /// Indexing refines the backing guarantee with the element stride. An
-    /// opaque C pointer supplies its retained pointee alignment as the default.
+    /// opaque C pointer supplies its retained pointee alignment as the default,
+    /// and the address computed from it stays opaque: its pointee type's
+    /// alignment is only the least the address may have, and converting it
+    /// to a pointer to a more strictly aligned type promises that type's
+    /// (libuv's `container_of`, `(T *)((char *)q - offsetof(T, m))`, reaches
+    /// an atomic member Clang accesses inline).
     /// C99: 6.5.6p8, p. 83; PDF p. 95; 6.3.2.3p7, pp. 47-48; PDF pp. 59-60.
     pub(super) fn indexed_address(
         &mut self,
@@ -164,6 +169,7 @@ impl<'s> FunctionLowerer<'_, '_, '_, '_, 's> {
             storage_alignment(&self.unit.sema.types, element)
                 .map_err(|kind| super::module_items::at(kind, source))?
         };
+        let known = self.alignments.contains_key(&base);
         let base_align = self.place_alignment(base, default);
         let align = if let Some(offset) = self.draft.constant(offset) {
             at_offset(base_align, offset.unsigned_abs())
@@ -173,7 +179,9 @@ impl<'s> FunctionLowerer<'_, '_, '_, '_, 's> {
             self.stride_alignment(base_align, element)
         };
         let address = self.ptr_add(base, offset);
-        self.retain_alignment(address, align);
+        if known {
+            self.retain_alignment(address, align);
+        }
         if let Some(stride) = stride
             && self.draft.constant(offset).is_none()
         {

@@ -2133,6 +2133,15 @@ impl LanguageFlag {
             // GCC's `-Werror=extra` is also `-Wextra`, and the unnumbered
             // forms of `-Wimplicit-fallthrough` name its level 3 or 0.
             | Self::WarningGroup(group, option) => {
+                // Clang's `-Wreturn-local-addr` is an alias of its
+                // `-Wreturn-stack-address` (`DiagnosticGroups.td`).
+                let group = if group == DiagnosticGroup::ReturnLocalAddr
+                    && configuration.compiler_identity() != CompilerIdentity::Gcc
+                {
+                    DiagnosticGroup::ReturnStackAddress
+                } else {
+                    group
+                };
                 let configuration = configuration.with_warning_option(group, option);
                 match (group, option) {
                     | (DiagnosticGroup::Extra, WarningOption::Error(true)) =>

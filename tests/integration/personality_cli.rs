@@ -14463,6 +14463,23 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
         );
         succeeds(&gcc);
         assert!(!stdout(&gcc).contains("memset"), "{}", stdout(&gcc));
+        // Clang 23 knows no such option, which musl's configure probes
+        // under `-Werror=unknown-warning-option` and leaves out for Clang.
+        let clang = directory.bcc(
+            "--clang-mode",
+            &[
+                "-c",
+                "-o",
+                "b.o",
+                "-fno-tree-loop-distribute-patterns",
+                "b.c",
+            ],
+        );
+        assert_eq!(clang.status.code(), Some(1));
+        assert_eq!(
+            stderr(&clang),
+            "clang: error: unknown argument: '-fno-tree-loop-distribute-patterns'\n"
+        );
     }
 
     #[test]
@@ -18739,6 +18756,32 @@ warn.c:34: warning: cast between pointer and integer of different size
             let mut expected: Vec<&str> = expected.split(',').collect();
             expected.sort_unstable();
             assert_eq!(names, expected, "{mode} {target} {options:?}");
+        }
+    }
+
+    /// An output that names a directory is refused with the system's error,
+    /// by both back ends, and the directory stays; the native back end's
+    /// assembler used to replace an empty one with the object.
+    #[test]
+    fn outputs_never_replace_a_directory() {
+        let directory = Directory::new();
+        directory.write("m.c", "int f(void) { return 1; }\n");
+        for backend in [&[][..], &["-Xbcc", "--backend=native"][..]] {
+            for stage in ["-c", "-S"] {
+                std::fs::create_dir(directory.path("out")).unwrap();
+                let mut command = vec!["--target=x86_64-unknown-linux-gnu", stage, "m.c"];
+                command.extend_from_slice(backend);
+                command.extend_from_slice(&["-o", "out"]);
+                let output = directory.bcc("--clang-mode", &command);
+                assert!(!output.status.success(), "{backend:?} {stage}");
+                assert!(
+                    stderr(&output).contains("`out`"),
+                    "{backend:?} {stage}: {}",
+                    stderr(&output)
+                );
+                assert!(directory.path("out").is_dir(), "{backend:?} {stage}");
+                std::fs::remove_dir(directory.path("out")).unwrap();
+            }
         }
     }
 }

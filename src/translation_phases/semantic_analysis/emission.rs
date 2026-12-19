@@ -153,6 +153,15 @@ pub(super) struct State<'tu, 's> {
     /// or `weak_import`, or that `#pragma weak` names, each with the
     /// output-token ordinal from which it is weak (`folding.rs`).
     weak_names: ArenaMap<'s, StringCacheId, usize>,
+    /// The names `#pragma weak` names whose definition ends before the
+    /// first such pragma, which Clang has emitted by then and leaves
+    /// strong (`Analyzer::apply_weak_pragmas`).
+    pub(in crate::translation_phases::semantic_analysis) defined_before_weak_pragma:
+        ArenaMap<'s, StringCacheId, ()>,
+    /// The names `#pragma weak` names that a file-scope declaration declares
+    /// before the first such pragma, which GCC requires to be external.
+    pub(in crate::translation_phases::semantic_analysis) declared_before_weak_pragma:
+        ArenaMap<'s, StringCacheId, ()>,
     /// Weak value reads exclude `weak_import` once an initializer defines it.
     weak_values: ArenaMap<'s, StringCacheId, usize>,
     /// Direct calls annotated pure or const, inherited by redeclarations.
@@ -276,6 +285,8 @@ impl<'s> State<'_, 's> {
             array_scan_steps: 0,
             labeled_expressions: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             weak_names: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            defined_before_weak_pragma: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            declared_before_weak_pragma: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             weak_values: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             pure_functions: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             analyzer_noreturn: ArenaMap::with_hasher_in(FxBuildHasher, scratch),

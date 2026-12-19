@@ -129,21 +129,10 @@ fn read(option: &str) -> Option<Complaint<'_>> {
     ))
 }
 
-/// Clang's warning groups, in its table's order, one to a line after the
-/// header: `~` before a group it knows but never suggests, one with no
-/// warnings in it.
-const GROUPS: &str = include_str!("personality/options/clang-warning-groups.list");
-
 /// Each warning group Clang's front end knows, with whether it may suggest
 /// it for a misspelled one.
 fn groups() -> impl Iterator<Item = (&'static str, bool)> {
-    GROUPS
-        .lines()
-        .skip(1)
-        .map(|line| match line.strip_prefix('~') {
-            | Some(name) => (name, false),
-            | None => (line, true),
-        })
+    crate::configuration::clang_warning_groups()
 }
 
 /// Whether Clang's front end knows the warning group `name`. Its table

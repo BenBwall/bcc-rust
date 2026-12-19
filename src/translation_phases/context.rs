@@ -260,6 +260,9 @@ pub(crate) struct Context<'tu> {
     /// each `#pragma GCC target` and `target` attribute that enables more
     /// ([`crate::target::DeclaredIsa`]). Empty under the other identities.
     pub(crate) gcc_declared_isa: ArenaVec<'tu, (usize, crate::target::DeclaredIsa)>,
+    /// Where each `#pragma weak NAME = TARGET` names its alias, which
+    /// semantic analysis refuses by name.
+    pub(crate) weak_alias_pragmas: ArenaVec<'tu, SourceVectors>,
     /// A pragma the identity's compiler hands to its parser was read,
     /// which keeps a translation unit that declares nothing from being
     /// empty.
