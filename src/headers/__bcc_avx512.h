@@ -268,6 +268,16 @@ __bcc_avx512f_pd256(__v4df __A) {
   return (__m256d)__A;
 }
 
+static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
+__bcc_avx512vl_128(__m128i __A) {
+  return __A;
+}
+
+static __inline__ __m256i __BCC_ATTRS_AVX512VL_256
+__bcc_avx512vl_256(__m256i __A) {
+  return __A;
+}
+
 #include <avx512fintrin.h>
 #include <avx512bwintrin.h>
 #include <avx512vlintrin.h>
