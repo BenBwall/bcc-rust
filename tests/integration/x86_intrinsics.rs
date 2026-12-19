@@ -22,7 +22,8 @@
 //! attribute turns AVX on, linked with either compiler's half, as
 //! `avx_target_variadic.c` does for a variadic one, and `avx_vector_abi.c`
 //! the vectors of a unit built with `-mavx2` in every place the psABI
-//! gives them. `x86_wide_immediates.c` passes immediates that change value
+//! gives them, and `avx512_vector_abi.c` those of a unit built with
+//! `-mavx512f`. `x86_wide_immediates.c` passes immediates that change value
 //! when they convert to their builtin's parameter type. `x86_random.c`
 //! draws numbers from RDRAND and RDSEED, `x86_cpu_queries.c` asks which
 //! features the processor has in every way a program can, and
@@ -1810,6 +1811,94 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(SEED64(0)), STATUS), "");
                 let context = format!("{identity} --interpret {flags:?}");
                 let output = bcc(&[
                     &[identity, "-mavx2", "-w", "-DWHOLE", "-DALWAYS_FAST"][..],
+                    &["--interpret", &source],
+                    flags,
+                ]
+                .concat());
+                assert_eq!(
+                    output.status.code(),
+                    Some(0),
+                    "{context}: {}",
+                    text(&output.stderr)
+                );
+                assert_lines(&text(&output.stdout), &expected, &context);
+            }
+        }
+    }
+
+    /// A unit built with `-mavx512f` passes its 64-byte vectors in ZMM
+    /// registers and on the stack, returns them in ZMM0, and reads unnamed
+    /// ones with `va_arg`, as both compilers do: each half bcc builds through
+    /// LLVM links with that compiler's build of the other, in both
+    /// directions, and the interpreter runs both halves as one unit. The
+    /// native back end refuses the convention (`avx512.rs`). A processor
+    /// without AVX512F prints "skip" in every build and runs no interpreter
+    /// comparison.
+    #[test]
+    fn avx512_vectors_link_with_gcc_and_clang() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let source = fixture("avx512_vector_abi.c");
+        let mut references = vec![("--compiler-identity=clang", "target/llvm/bin/clang")];
+        if Command::new("gcc").arg("--version").output().is_ok() {
+            references.push(("--compiler-identity=gcc", "gcc"));
+        }
+        let object = |compiler: &str, defines: &[&str], bcc_flags: Option<(&str, &[&str])>| {
+            let object = temporary("zmm-part.o");
+            let built = match bcc_flags {
+                | Some((identity, flags)) => bcc(&[
+                    &[identity, "-mavx512f", "-w", "-c", &source, "-o"][..],
+                    &[object.to_str().unwrap()],
+                    defines,
+                    flags,
+                ]
+                .concat()),
+                | None => Command::new(compiler)
+                    .args(defines)
+                    .args(["-mavx512f", "-O0", "-w", "-c", &source, "-o"])
+                    .arg(&object)
+                    .output()
+                    .unwrap(),
+            };
+            assert!(
+                built.status.success(),
+                "{compiler} {bcc_flags:?}: {}",
+                text(&built.stderr)
+            );
+            object
+        };
+        for (identity, compiler) in references {
+            let callee = object(compiler, &["-DCALLEE"], None);
+            let expected =
+                build_and_run(compiler, &source, &["-mavx512f", callee.to_str().unwrap()]);
+            std::fs::remove_file(&callee).unwrap();
+            for flags in [&["-O0"][..], &["-O2"], &["--opt=bcc", "-O2"]] {
+                for (half, other) in [(&["-DCALLEE"][..], &[][..]), (&[], &["-DCALLEE"])] {
+                    let context = format!("{identity} {flags:?} {half:?}");
+                    let mine = object(compiler, half, Some((identity, flags)));
+                    let theirs = object(compiler, other, None);
+                    let output = build_and_run(
+                        compiler,
+                        mine.to_str().unwrap(),
+                        &[theirs.to_str().unwrap()],
+                    );
+                    std::fs::remove_file(mine).unwrap();
+                    std::fs::remove_file(theirs).unwrap();
+                    assert_lines(&output, &expected, &context);
+                }
+            }
+            if expected == "skip\n" {
+                continue;
+            }
+            for flags in [&["--opt=none"][..], &["--opt=bcc"]] {
+                let context = format!("{identity} --interpret {flags:?}");
+                let output = bcc(&[
+                    &[identity, "-mavx512f", "-w", "-DWHOLE", "-DALWAYS_FAST"][..],
                     &["--interpret", &source],
                     flags,
                 ]
