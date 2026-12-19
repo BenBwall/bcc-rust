@@ -159,7 +159,7 @@ impl<'ir> Codegen<'_, '_, '_, 'ir, '_> {
                         && defined.result == signature.result
                     {
                         self.call_sequence(defined, args, result, Target::Direct(index), None);
-                    } else {
+                    } else if !self.adapted_call(signature, defined, args, result, index) {
                         // Arguments that do not match the definition's
                         // parameters are undefined behaviour.
                         self.emit(Instr::Unreachable);
@@ -207,6 +207,14 @@ impl<'ir> Codegen<'_, '_, '_, 'ir, '_> {
     pub(super) fn indirect_call(&mut self, sig: SigId, args: &[Value], result: Option<Value>) {
         let signature = self.module.signature(sig);
         let ty = self.link.type_of(self.unit, sig);
+        // A call of a known function through a pointer of another type,
+        // which `call_indirect` would trap on (`adapted_calls.rs`).
+        if let Some((index, defined)) = self.known_callee(args[0])
+            && wasm_signature(defined, self.arena) != self.link.function_type(self.unit, sig)
+            && self.adapted_call(signature, defined, &args[1..], result, index)
+        {
+            return;
+        }
         self.call_sequence(
             signature,
             &args[1..],

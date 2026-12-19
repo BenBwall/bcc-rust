@@ -63,3 +63,32 @@ fn inline_assembly_with_instructions_is_refused_by_name() {
         assert!(error.contains(construct), "{error}");
     }
 }
+
+/// A call whose type differs from the callee's reaches it directly, as
+/// LLVM's `WebAssemblyFixFunctionBitcasts` wrapper calls it, instead of
+/// trapping in `call_indirect`: extra arguments are dropped, missing ones
+/// and a missing result are zero, a same-width bit cast converts, and any
+/// other difference traps (`20051012-1.c`, `920501-1.c`, `921202-1.c`).
+#[test]
+fn calls_of_another_type_reach_the_function() {
+    if !node_available() {
+        eprintln!("note: node is not on the path; skipping the WebAssembly call adapter test");
+        return;
+    }
+    let source = "unsigned two() { return 2; }\nint add(int a, int b) { return a + b; }\nvoid \
+                  nothing() {}\nfloat half(float f) { return f / 2; }\nlong long wide(long long \
+                  v) { return v; }\nint main(void) {\n  if (two(1, 2.0) != 2) return 1;\n  if \
+                  (((int (*)(int))add)(40) != 40) return 2;\n  if (((int (*)(void))nothing)() != \
+                  0) return 3;\n  ((void (*)(int))two)(5);\n  unsigned bits = ((unsigned \
+                  (*)(unsigned))half)(0x40800000u);\n  if (bits != 0x40000000u) return 4;\n  \
+                  return ((int (*)(int))wide)(7) == 7 ? 5 : 6;\n}\n";
+    let bytes = compile(source, Target::Wasm32Wasi, false).unwrap();
+    validate("adapted", &bytes).unwrap();
+    // The last call passes an `int` for a `long long`, which the wrapper
+    // traps on, as LLVM's does.
+    let run = run("adapted", &bytes);
+    assert_eq!(run.status, 132, "{run:?}");
+    assert!(run.stderr.contains("unreachable"), "{}", run.stderr);
+    let source = source.replace("return ((int (*)(int))wide)(7) == 7 ? 5 : 6;", "return 0;");
+    runs_with_status("adapted-defined", &source, 0);
+}
