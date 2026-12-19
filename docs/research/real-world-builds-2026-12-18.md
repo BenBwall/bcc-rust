@@ -236,6 +236,17 @@ F8's Clang-identity change. Each result file records its binary's SHA-256.
 The first runs, at `main` (`cb7216096`) and at intermediate commits, found the
 findings below; the table is the reruns.
 
+**Programs the fixes do not touch.** The Lua 5.4.7 and zlib 1.3.1 sources
+(34 and 15 files) were compiled by `main` (`bd2fc84c4`) and this branch in
+five ways each: bcc's IR and LLVM IR at `-O2`, native assembly, `-E`, and an
+`-O2` object. 233 of the 245 outputs are byte-identical. Six are Lua's IR
+and LLVM IR for `ldebug.c`, `lgc.c` and `ltm.c`, which differ only in the
+`align` of accesses through pointers converted from `char *` arithmetic (F5:
+`align 1` became the type's 8, as Clang gives it). The other six are
+`gzlib.c`, `gzread.c` and `gzwrite.c` under `--clang-mode`, which neither
+compiler compiles without zlib's configure definitions (`lseek` undeclared),
+the same error from both.
+
 ## Findings
 
 Each fix has a regression test that fails before it (checked by running it
