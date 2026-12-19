@@ -662,3 +662,59 @@ fn spill_scratch_registers_avoid_fixed_operands() {
         "{message}"
     );
 }
+
+/// With the spill scratch registers moved, `%r11` and `%r10` are free for
+/// operands, and an output that is not early-clobber may share a fixed
+/// input's register: a statement that fixes an input in `%r10` and
+/// clobbers every other register but the scratch registers still has a
+/// register for its output, as in GCC, Clang and bcc's LLVM back end.
+#[test]
+fn operands_take_the_registers_the_scratch_registers_left() {
+    let ir = |clobbers: &str| {
+        format!(
+            "abi lowered\nfunction @f(i64) -> i64 external {{\n    slot0 = stack_slot 8, align \
+             8\nblock0(v0: i64):\n    v1 = stack_addr slot0\n    asm sideeffect \"movq $1, $0\" \
+             (out \"r\" i64 v1, in \"{{r10}}\" i64 v0) clobber({clobbers})\n    v2 = load.i64 v1, \
+             align 8\n    return v2\n}}\n"
+        )
+    };
+    let text = listing(
+        &ir("rax, rcx, rdx, rsi, rdi, r8, r9, rbx, r12, r13"),
+        Target::LinuxGnu,
+    );
+    assert_eq!(statements(&text), ["\tmovq %r10, %r11"], "{text}");
+    // `%r11` clobbered too: the output shares the input's register.
+    let text = listing(
+        &ir("rax, rcx, rdx, rsi, rdi, r8, r9, rbx, r11, r12, r13"),
+        Target::LinuxGnu,
+    );
+    assert_eq!(statements(&text), ["\tmovq %r10, %r10"], "{text}");
+    // An early-clobber output may not share it.
+    let early =
+        ir("rax, rcx, rdx, rsi, rdi, r8, r9, rbx, r11, r12, r13").replace("\"r\"", "\"&r\"");
+    assert!(
+        refusal(&early, Target::LinuxGnu).contains("more register operands than free registers")
+    );
+}
+
+/// The spill scratch registers are none that an asm statement of the
+/// function clobbers or fixes an operand in.
+#[test]
+fn spill_scratch_registers_avoid_clobbered_registers() {
+    let text = spilled(
+        "abi lowered\nfunction @f(i64, i64) -> i64 external {\nblock0(v0: i64, v1: i64):\n    asm \
+         sideeffect \"\" (in \"{r10}\" i64 v0) clobber(r15)\n    v2 = iadd.i64 v0, v1\n    return \
+         v2\n}\n",
+        Target::LinuxGnu,
+    );
+    let after = text.split("#NO_APP").nth(1).unwrap();
+    assert!(after.contains("%r14"), "{text}");
+    // `%r15` is saved, as the statement clobbers it, and holds nothing.
+    assert!(
+        after
+            .lines()
+            .filter(|line| line.contains("%r15"))
+            .all(|line| line.starts_with("\tpopq") || line.contains(".cfi")),
+        "{text}"
+    );
+}

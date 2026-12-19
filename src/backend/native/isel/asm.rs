@@ -231,20 +231,49 @@ impl Selector<'_, '_, '_> {
                 | RegClass::Gpr => self.conv.allocation,
                 | RegClass::Xmm => self.conv.float_allocation,
             };
-            let mut candidates = ArenaVec::new_in(self.arena);
-            candidates.extend(order.iter().copied().filter(|&register| {
+            let allowed = |register: PReg| {
                 (class == RegClass::Xmm || mask & (1 << register.index()) != 0)
                     && !reserved.contains(register)
-                    && !taken.contains(register)
                     && !self.func.fixed.contains(register)
-            }));
-            pending.push((index, candidates));
+            };
+            let mut candidates = ArenaVec::new_in(self.arena);
+            candidates.extend(
+                order
+                    .iter()
+                    .copied()
+                    .filter(|&register| allowed(register) && !taken.contains(register)),
+            );
+            let primary = candidates.len();
+            // Tried after the allocation order, so that a statement that has
+            // an assignment without them keeps it: the default scratch
+            // registers where the function gave them up, and, for an output
+            // that is not early-clobber, the registers fixed inputs hold,
+            // since the statement reads its inputs before it writes.
+            if class == RegClass::Gpr {
+                if self.func.scratch != SCRATCH {
+                    candidates.extend(
+                        SCRATCH
+                            .into_iter()
+                            .filter(|&register| allowed(register) && !taken.contains(register)),
+                    );
+                }
+                if operand.output
+                    && !operand.early_clobber
+                    && operand.constraint != AsmConstraint::Memory
+                {
+                    let shared = inputs
+                        .iter()
+                        .filter(|&register| !outputs.contains(register) && allowed(register));
+                    candidates.extend(shared);
+                }
+            }
+            pending.push((index, candidates, primary));
         }
-        pending.sort_by_key(|(_, candidates)| candidates.len());
-        let chosen = choose_registers(&pending, taken, self.arena).ok_or(Construct::InlineAsm(
+        pending.sort_by_key(|&(_, _, primary)| primary);
+        let chosen = choose_registers(&pending, self.arena).ok_or(Construct::InlineAsm(
             "more register operands than free registers",
         ))?;
-        for (&(index, _), &register) in pending.iter().zip(&chosen) {
+        for (&(index, _, _), &register) in pending.iter().zip(&chosen) {
             registers[index] = Some(register);
             let operand = operands[index];
             if operand.output && operand.constraint != AsmConstraint::Memory {
@@ -566,13 +595,13 @@ impl Selector<'_, '_, '_> {
 /// `%r11` and `%r10`, or, when an operand of its inline assembly is fixed in
 /// either (a local register variable, as musl passes a system call's fourth
 /// argument in `%r10`), the last two callee-saved registers of the
-/// allocation order that no operand is fixed in and no global register
-/// variable holds. They stay out of the allocator's pools there, and the
-/// prologue saves them once spill code writes them, like any callee-saved
-/// register. A clobbered `%r10` or `%r11` keeps the usual pair: a scratch
-/// register holds a value only within the one instruction it is loaded
-/// for, never across a statement. A function that fixes operands in every
-/// candidate is refused.
+/// allocation order that no operand of the function's inline assembly is
+/// fixed in, none clobbers, and no global register variable holds. They stay
+/// out of the allocator's pools there, and the prologue saves them once spill
+/// code writes them, like any callee-saved register. A clobbered `%r10` or
+/// `%r11` keeps the usual pair: a scratch register holds a value only within
+/// the one instruction it is loaded for, never across a statement. A function
+/// that fixes operands in every candidate is refused.
 /// GNU extension: GCC manual, "Specifying Registers for Local Variables".
 pub(super) fn spill_scratch(
     module: &Module<'_>,
@@ -580,10 +609,14 @@ pub(super) fn spill_scratch(
     fixed: PRegSet,
 ) -> Result<[PReg; 2], Construct> {
     let mut pinned = PRegSet::EMPTY;
+    let mut clobbered = PRegSet::EMPTY;
     for block in body.blocks() {
         for &inst in body.block_insts(block) {
             if let InstData::InlineAsm { asm, .. } = *body.inst(inst) {
-                for operand in module.inline_asm(asm).operands {
+                let descriptor = module.inline_asm(asm);
+                clobbered =
+                    clobbered.union(PRegSet::from_bits(u32::from(descriptor.clobbers.general)));
+                for operand in descriptor.operands {
                     if let AsmConstraint::General(mask) = operand.constraint
                         && mask.is_power_of_two()
                     {
@@ -596,9 +629,9 @@ pub(super) fn spill_scratch(
     if !SCRATCH.iter().any(|&register| pinned.contains(register)) {
         return Ok(SCRATCH);
     }
-    let mut free = ALTERNATE_SCRATCH
-        .into_iter()
-        .filter(|&register| !pinned.contains(register) && !fixed.contains(register));
+    let mut free = ALTERNATE_SCRATCH.into_iter().filter(|&register| {
+        !pinned.contains(register) && !clobbered.contains(register) && !fixed.contains(register)
+    });
     match (free.next(), free.next()) {
         | (Some(first), Some(second)) => Ok([first, second]),
         | _ => Err(Construct::InlineAsm(
@@ -620,18 +653,18 @@ const ALTERNATE_SCRATCH: [PReg; 5] = [PReg::R15, PReg::R14, PReg::R13, PReg::R12
 /// constrained first, that backtracks when one has no register left, as
 /// GCC's allocator finds an assignment a greedy choice in operand order can
 /// miss (an unrestricted output taking the one register a `Q` input
-/// could use). `None` when there is no assignment, or after a bounded
-/// number of steps.
+/// could use). Each operand's candidates already leave out the registers
+/// fixed operands take, but for the fixed inputs' an output may share.
+/// `None` when there is no assignment, or after a bounded number of steps.
 fn choose_registers<'a>(
-    pending: &[(usize, ArenaVec<'_, PReg>)],
-    taken: PRegSet,
+    pending: &[(usize, ArenaVec<'_, PReg>, usize)],
     arena: &'a Bump,
 ) -> Option<ArenaVec<'a, PReg>> {
     const MAX_STEPS: u32 = 1 << 16;
     let mut chosen = ArenaVec::with_capacity_in(pending.len(), arena);
     let mut next = ArenaVec::with_capacity_in(pending.len(), arena);
     next.resize(pending.len(), 0_usize);
-    let mut used = taken;
+    let mut used = PRegSet::EMPTY;
     let mut steps = 0;
     while chosen.len() < pending.len() {
         steps += 1;

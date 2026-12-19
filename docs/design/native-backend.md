@@ -641,8 +641,12 @@ nothing recurses.
    `%xmm15`/`%xmm14`, still reserved; `%r15`/`%r14`, or the next two of
    `%r13`, `%r12` and `%rbx` that are free, in a function whose inline
    assembly fixes an operand in `%r10` or `%r11`, as musl's system calls
-   fix their fourth argument: `MFunction::scratch`, chosen in
-   `isel/asm.rs` before selection, kept out of the allocator's pools, saved
+   fix their fourth argument, and that no asm statement of the function
+   fixes or clobbers: `MFunction::scratch`, chosen in
+   `isel/asm.rs` before selection, kept out of the allocator's pools (`%r11`
+   and `%r10` are then free for asm operands, after the allocation order;
+   an output that is not early-clobber may also share a fixed input's
+   register), saved
    by the prologue once spill code writes them, and checked by the
    allocation checker, which rejects a virtual register or an inserted move
    in a register the function reserved), a fallback that never fails: a value
