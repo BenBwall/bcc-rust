@@ -410,6 +410,7 @@ impl Cli {
             )
             .with_debug_info(self.code_generation.debug_options(self.target))
             .with_stack_locals(self.stack_locals())
+            .with_cf_check(self.cf_check())
             .with_source_date_epoch(self.source_date_epoch.and_then(|epoch| epoch.0))
             .with_literal_one_date_macros(self.literal_one_date_macros)
             // `-M` and `-MM` imply `-w` in GCC and Clang alike, which list
@@ -761,6 +762,17 @@ impl Cli {
         )
     }
 
+    /// GCC's `-fcf-protection=check`, on Linux: no later option takes it
+    /// back, `=none` included (GCC 14.2).
+    pub(super) fn cf_check(&self) -> bool {
+        self.compiler_identity == Identity::Gcc
+            && matches!(self.target, Target::LinuxGnu | Target::LinuxMusl)
+            && self
+                .language_option
+                .iter()
+                .any(|option| option == "-fcf-protection=check")
+    }
+
     /// Whether the locals live in memory: `--stack-locals` or a compiler
     /// personality asks, and no optimizer runs for a back end that
     /// describes variables.
@@ -1105,8 +1117,10 @@ impl Cli {
     /// `--emit=ir` and the interpreter, which stops an out-of-bounds access
     /// or a jump to a non-function itself, write no machine code and take
     /// them on any target. GCC manual, "Instrumentation Options" and "Code
-    /// Gen Options". Returns whether it refused any.
-    pub(super) fn report_unprotected_code(&self) -> bool {
+    /// Gen Options". Without a C input (`c_input`) only the target decides:
+    /// an assembly input goes to the assembler whatever the back end.
+    /// Returns whether it refused any.
+    pub(super) fn report_unprotected_code(&self, c_input: bool) -> bool {
         use super::{
             code_generation::{
                 BackEnd,
@@ -1117,6 +1131,20 @@ impl Cli {
                 report,
             },
         };
+        // GCC's `-fcf-protection=check` is no value Clang knows.
+        if CompilerIdentity::from(self.compiler_identity) != CompilerIdentity::Gcc
+            && self
+                .language_option
+                .iter()
+                .any(|option| option == "-fcf-protection=check")
+        {
+            report(
+                self,
+                Severity::Error,
+                format_args!("invalid value 'check' in '-fcf-protection=check'"),
+            );
+            return true;
+        }
         let generation = &self.code_generation;
         if !generation.requested()
             || generation.interpret
@@ -1172,7 +1200,7 @@ impl Cli {
             },
             | (one, other) => one.or(other),
         };
-        let native = back_end == BackEnd::Native;
+        let native = back_end == BackEnd::Native && c_input;
         let refused = [
             (
                 stack_protector,
@@ -1425,6 +1453,7 @@ pub(super) fn is_hardening_option(text: &str) -> bool {
             | "-fcf-protection=branch"
             | "-fcf-protection=return"
             | "-fcf-protection=none"
+            | "-fcf-protection=check"
             | "-fstack-clash-protection"
             | "-fno-stack-clash-protection"
             | "-pg"

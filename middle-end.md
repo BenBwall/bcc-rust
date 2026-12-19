@@ -2736,10 +2736,14 @@ withdraws the request. The interpreter, `--emit=ir` and the inspection
 views write no machine code and take the options on any target. An assembly
 input the preprocessor reads (`.S`, `.sx`, `-x assembler-with-cpp`) is
 preprocessed with the identity's reading of `-fcf-protection` (Clang's last
-option replaces the earlier ones, GCC's adds to them), which defines
+option replaces the earlier ones, GCC 14's adds to them), which defines
 `__CET__` (3, 1 or 2) as GCC and Clang do, so `<cet.h>` adds the IBT and
-SHSTK property note and `_CET_ENDBR` its `endbr64`; a `.s` input takes
-nothing from it, as in Clang. With the LLVM back end a C function's entry,
+SHSTK property note and `_CET_ENDBR` its `endbr64`, whatever the back end,
+the native one included; a `.s` input takes nothing from it, as in Clang.
+GCC's `-fcf-protection=check`, which no later option takes back, adds 8 to
+`__CET__` and otherwise asks only link-time optimization to check that the
+objects agree, which bcc does not do; Clang refuses the value (`invalid
+value 'check' in '-fcf-protection=check'`). With the LLVM back end a C function's entry,
 an indirect jump's targets and a `setjmp` call's return point get `endbr64`
 and a jump table's jump `notrack`, as Clang's do.
 `-fsplit-stack` (`Hardening::split_stack`) gives every function a

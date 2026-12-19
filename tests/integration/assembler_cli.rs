@@ -455,6 +455,18 @@ mod tests {
                 "__CET__",
             ),
             ("clang", &[], "__CET__"),
+            // GCC 14's `check` adds 8, which no later option takes back.
+            ("gcc", &["-fcf-protection=check"], "8"),
+            (
+                "gcc",
+                &["-fcf-protection=check", "-fcf-protection=branch"],
+                "9",
+            ),
+            (
+                "gcc",
+                &["-fcf-protection=check", "-fcf-protection=none"],
+                "8",
+            ),
         ] {
             let identity = format!("--compiler-identity={identity}");
             let mut all = vec![
@@ -473,5 +485,40 @@ mod tests {
             );
             assert_eq!(stdout(&output).trim(), expected, "{identity} {args:?}");
         }
+        // Clang knows no `check`.
+        let output = directory.bcc(
+            "",
+            &[
+                "--compiler-identity=clang",
+                "--target=x86_64-unknown-linux-gnu",
+                "-fcf-protection=check",
+                "-E",
+                "cet.S",
+            ],
+            &[],
+        );
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            stderr(&output).contains("invalid value 'check' in '-fcf-protection=check'"),
+            "{}",
+            stderr(&output)
+        );
+        // An assembly input goes to the assembler whatever the back end, so
+        // the native back end, which refuses the option for C, takes it.
+        directory.write("note.S", ".text\n");
+        let output = directory.bcc(
+            "",
+            &[
+                "--target=x86_64-unknown-linux-gnu",
+                "--backend=native",
+                "-fcf-protection",
+                "-c",
+                "note.S",
+                "-o",
+                "note.o",
+            ],
+            &[],
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
     }
 }

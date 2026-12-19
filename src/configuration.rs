@@ -191,9 +191,9 @@ pub(crate) struct CompilerConfiguration {
     /// What `-g` asks for; `None` without it, or where the back end writes
     /// no debug information.
     debug_info: Option<DebugOptions>,
-    /// Four switches in one byte, to keep the configuration small:
-    /// [`STACK_LOCALS`], [`FLUSHES_DENORMALS_IN_MAIN`], [`FATAL_ERRORS`] and
-    /// [`NO_INLINE_CFI`].
+    /// Five switches in one byte, to keep the configuration small:
+    /// [`STACK_LOCALS`], [`FLUSHES_DENORMALS_IN_MAIN`], [`FATAL_ERRORS`],
+    /// [`NO_INLINE_CFI`] and [`CF_CHECK`].
     switches: u8,
     gnu89_inline: Option<bool>,
     /// Whether plain `char` is signed, overriding the target's choice, as
@@ -336,6 +336,9 @@ const FATAL_ERRORS: u8 = 4;
 /// the in-process object writer
 /// ([`CompilerConfiguration::inline_cfi_directives`]).
 const NO_INLINE_CFI: u8 = 8;
+/// GCC's `-fcf-protection=check`, which only `__CET__` shows outside
+/// link-time optimization ([`CompilerConfiguration::cf_check`]).
+const CF_CHECK: u8 = 16;
 
 /// `-fno-inline`, in [`CompilerConfiguration`]'s inlining byte.
 const INLINE_NONE: u8 = 1;

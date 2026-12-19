@@ -349,6 +349,19 @@ impl CompilerConfiguration {
         self.switches & super::FLUSHES_DENORMALS_IN_MAIN != 0
     }
 
+    /// GCC's `-fcf-protection=check`.
+    pub(crate) const fn with_cf_check(self, check: bool) -> Self {
+        self.with_switch(super::CF_CHECK, check)
+    }
+
+    /// Whether GCC's `-fcf-protection=check` was given, which adds 8 to
+    /// `__CET__` and otherwise asks only link-time optimization, which bcc
+    /// does not do, to check that the objects agree (GCC manual,
+    /// "Instrumentation Options").
+    pub(crate) const fn cf_check(self) -> bool {
+        self.switches & super::CF_CHECK != 0
+    }
+
     /// Sets or clears `switch` in the switches byte.
     const fn with_switch(mut self, switch: u8, on: bool) -> Self {
         if on {

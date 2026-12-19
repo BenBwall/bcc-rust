@@ -1487,7 +1487,9 @@ pub(super) fn with_identity_macros<'a>(
     if hardening.sanitize_thread {
         out.push_str("#define __SANITIZE_THREAD__ 1\n");
     }
-    let cet = u8::from(hardening.branch_protection) + 2 * u8::from(hardening.return_protection);
+    let cet = u8::from(hardening.branch_protection)
+        + 2 * u8::from(hardening.return_protection)
+        + 8 * u8::from(configuration.cf_check());
     if cet != 0 {
         _ = writeln!(out, "#define __CET__ {cet}");
     }
