@@ -775,7 +775,7 @@ impl Cli {
     /// about them on Windows. `-finstrument-functions`, whose calls lowering
     /// writes, applies on every target, and lowering refuses it by name
     /// where the code has no return addresses.
-    fn hardening(&self) -> Hardening {
+    pub(super) fn hardening(&self) -> Hardening {
         let mut hardening =
             Hardening::initial(self.target, self.code_generation.optimization_macros().0);
         hardening.instrument_functions =

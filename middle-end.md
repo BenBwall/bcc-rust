@@ -2733,7 +2733,15 @@ shadow-stack note: "'-fcf-protection' has no effect for target
 protection only on Linux targets, with the LLVM back end, so the program
 would not be protected". A later `-fno-` option or `-fcf-protection=none`
 withdraws the request. The interpreter, `--emit=ir` and the inspection
-views write no machine code and take the options on any target.
+views write no machine code and take the options on any target. An assembly
+input the preprocessor reads (`.S`, `.sx`, `-x assembler-with-cpp`) is
+preprocessed with the identity's reading of `-fcf-protection` (Clang's last
+option replaces the earlier ones, GCC's adds to them), which defines
+`__CET__` (3, 1 or 2) as GCC and Clang do, so `<cet.h>` adds the IBT and
+SHSTK property note and `_CET_ENDBR` its `endbr64`; a `.s` input takes
+nothing from it, as in Clang. With the LLVM back end a C function's entry,
+an indirect jump's targets and a `setjmp` call's return point get `endbr64`
+and a jump table's jump `notrack`, as Clang's do.
 `-fsplit-stack` (`Hardening::split_stack`) gives every function a
 stack-limit check on both back ends (see "Split stacks" below); it is
 refused by name for every target but `x86_64-unknown-linux-gnu`

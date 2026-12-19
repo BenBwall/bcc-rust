@@ -395,6 +395,20 @@ fn assembler_arguments(args: &Cli, assembly: Assembly<'_>) -> Vec<OsString> {
             }
         }
         options.extend(args.search.clang_arguments());
+        // `-fcf-protection` defines `__CET__` for the preprocessor, whose
+        // value `<cet.h>` reads to add the object's IBT and SHSTK property
+        // note and `_CET_ENDBR`'s `endbr64`, as GCC and Clang pass it on;
+        // it is the identity's reading of the options, as for C. An input
+        // the preprocessor does not read takes nothing from it, as in
+        // Clang, which warns that it is unused.
+        let hardening = args.hardening();
+        let protection = match (hardening.branch_protection, hardening.return_protection) {
+            | (true, true) => Some("-fcf-protection=full"),
+            | (true, false) => Some("-fcf-protection=branch"),
+            | (false, true) => Some("-fcf-protection=return"),
+            | (false, false) => None,
+        };
+        options.extend(protection.map(OsString::from));
     }
     options
 }

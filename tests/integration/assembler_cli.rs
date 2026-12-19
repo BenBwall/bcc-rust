@@ -422,4 +422,56 @@ mod tests {
             }
         }
     }
+
+    /// `-fcf-protection` reaches the preprocessor of an assembly input, which
+    /// defines `__CET__` from the identity's reading of the options, as
+    /// Clang and GCC 14 define it (Clang's last option replaces the earlier
+    /// ones, GCC's adds to them): `<cet.h>` adds the object's IBT and SHSTK
+    /// property note and `_CET_ENDBR`'s `endbr64` from it. An input the
+    /// preprocessor does not read takes nothing from the option, as in
+    /// Clang.
+    #[test]
+    fn cf_protection_defines_cet_for_preprocessed_assembly() {
+        let directory = Directory::new();
+        directory.write("cet.S", "__CET__\n");
+        for (identity, args, expected) in [
+            ("clang", &["-fcf-protection"][..], "3"),
+            ("clang", &["-fcf-protection=full"], "3"),
+            ("clang", &["-fcf-protection=branch"], "1"),
+            ("clang", &["-fcf-protection=return"], "2"),
+            (
+                "clang",
+                &["-fcf-protection=branch", "-fcf-protection=return"],
+                "2",
+            ),
+            (
+                "gcc",
+                &["-fcf-protection=branch", "-fcf-protection=return"],
+                "3",
+            ),
+            (
+                "clang",
+                &["-fcf-protection", "-fcf-protection=none"],
+                "__CET__",
+            ),
+            ("clang", &[], "__CET__"),
+        ] {
+            let identity = format!("--compiler-identity={identity}");
+            let mut all = vec![
+                identity.as_str(),
+                "--target=x86_64-unknown-linux-gnu",
+                "-E",
+                "-P",
+                "cet.S",
+            ];
+            all.extend_from_slice(args);
+            let output = directory.bcc("", &all, &[]);
+            assert!(
+                output.status.success(),
+                "{identity} {args:?}: {}",
+                stderr(&output)
+            );
+            assert_eq!(stdout(&output).trim(), expected, "{identity} {args:?}");
+        }
+    }
 }
