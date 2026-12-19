@@ -24,8 +24,10 @@
 //! the vectors of a unit built with `-mavx2` in every place the psABI
 //! gives them. `x86_wide_immediates.c` passes immediates that change value
 //! when they convert to their builtin's parameter type. `x86_random.c`
-//! draws numbers from RDRAND and RDSEED, and `x86_cpu_queries.c` asks which
-//! features the processor has in every way a program can.
+//! draws numbers from RDRAND and RDSEED, `x86_cpu_queries.c` asks which
+//! features the processor has in every way a program can, and
+//! `x86_intrinsics_avx512.c` runs the AVX-512 family's intrinsics real
+//! projects use.
 
 #[cfg(test)]
 #[expect(
@@ -108,6 +110,56 @@ mod tests {
                 if interpreting && skipped {
                     continue;
                 }
+                let expected = if defines.is_empty() {
+                    expected.clone()
+                } else {
+                    build_and_run(compiler, &source, defines)
+                };
+                let context = format!("{identity} {defines:?} {flags:?}");
+                let stdout = run_arm(identity, &source, defines, flags, &context);
+                assert_lines(&stdout, &expected, &context);
+            }
+        }
+    }
+
+    /// The AVX-512, VPCLMULQDQ, VAES, VNNI and AVX-VNNI intrinsics real
+    /// projects use, with masked forms and masked accesses beside an
+    /// unmapped page, print what the pinned Clang's and the host GCC's builds
+    /// print, in every arm of [`arms`]; the interpreter's arms call them
+    /// unasked and leave the page out. Without a processor feature they
+    /// need, which `/proc/cpuinfo` lists, the test says so and checks
+    /// nothing (`docs/design/avx512.md`).
+    #[test]
+    fn avx512_intrinsics_match_gcc_and_clang() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let missing = missing_features(&[
+            "avx512f",
+            "avx512bw",
+            "avx512vl",
+            "avx512_vnni",
+            "avx512_vpopcntdq",
+            "vpclmulqdq",
+            "vaes",
+            "avx_vnni",
+        ]);
+        if !missing.is_empty() {
+            eprintln!("note: the processor lacks {missing:?}; skipping the AVX-512 intrinsics");
+            return;
+        }
+        let source = fixture("x86_intrinsics_avx512.c");
+        let mut references = vec![("--compiler-identity=clang", "target/llvm/bin/clang")];
+        if Command::new("gcc").arg("--version").output().is_ok() {
+            references.push(("--compiler-identity=gcc", "gcc"));
+        }
+        for (identity, compiler) in references {
+            let expected = build_and_run(compiler, &source, &[]);
+            for (defines, flags) in arms(&["-DALWAYS_FAST", "-DNO_GUARD"]) {
                 let expected = if defines.is_empty() {
                     expected.clone()
                 } else {
