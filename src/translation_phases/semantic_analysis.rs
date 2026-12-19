@@ -331,10 +331,12 @@ pub(crate) fn analyze<'tu>(
                 .fenv_functions
                 .insert(std::ptr::from_ref(definition).addr(), direction);
         }
+        analyzer.reach_weak_pragmas(start);
         analyzer.work.push(Work::Root(root));
         while let Some(work) = analyzer.work.pop() {
             analyzer.step(work);
         }
+        analyzer.leave_weak_pragma_root(root);
     }
     analyzer.assert_balanced();
     analyzer.finish_target_pragmas(&mut target_regions);

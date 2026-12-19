@@ -105,6 +105,7 @@ mod unwind_tables_cli;
 mod variable_records;
 mod vector_types;
 mod warning_options_cli;
+mod weak_pragmas;
 mod windows_dll_flow;
 mod windows_dll_interop;
 mod x86_interrupt;

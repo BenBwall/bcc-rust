@@ -2068,10 +2068,32 @@ consistent with the
 translation order for semantic record layout. Numeric caps, reset, nested
 push/pop, identifiers, optional pop alignment and `show` are supported on all
 targets. Malformed directives warn and preserve state; unknown pragmas retain
-the existing ignore policy. `#pragma weak name` (and `name = target`) does not
-make `name` weak in emitted code, but semantic analysis keeps the name, so the
-values Clang's evaluator would not fold for a weak entity stay unfolded where
-the dead-code model reads them (`semantic-analysis.md`). Under the GCC
+the existing ignore policy. `#pragma weak name` makes the external entity
+`name` weak, and `#pragma weak name = target` makes `name` a weak alias of
+`target`, a function or an object, on every target and back end and in the
+interpreter (through the `alias` machinery), each identity as its compiler
+does (`semantic_analysis/attributes/weak_pragmas.rs`). GCC applies both forms
+to `name`'s declaration wherever it is, and declares a `name` the unit does
+not; Clang carries a pragma out where it reads it if a file-scope
+declaration answers the name it looks up (`name`, or `target` in the alias
+form), and otherwise at the first later declaration with external linkage.
+The alias form then declares `name` with `target`'s type, so later code may
+call it; Clang drops the alias of a `name` the unit defines and an alias of an
+alias, and keeps the first of two aliases of one name, where GCC refuses the
+definition, makes the alias of an alias and keeps the last. Clang leaves
+strong a definition it emitted before the pragma and an undefined entity it
+referenced before it from an external function's body or an external object's
+initializer, which it generates as it reads them. Clang replaces macros in
+both operands and GCC in neither. A name no declaration answers gets Clang's
+`weak identifier 'x' never declared` after the unit; a malformed pragma each
+compiler's warning (Clang ignores a pragma with tokens after its operands,
+GCC carries it out). bcc carries out the Clang identities' pragmas between
+external declarations (one in a function body after it), and before a
+function's body for an alias whose target it defines, and refuses by name an
+alias whose `name` is declared with another kind, type or linkage than
+`target`, which Clang declares twice over. Semantic analysis also keeps the
+names, so the values Clang's evaluator would not fold for a weak entity stay
+unfolded where the dead-code model reads them (`semantic-analysis.md`). Under the GCC
 identity, `#pragma scalar_storage_order big-endian` (GCC reads only `big`),
 `little-endian` and `default` are retained in the same way: a structure or
 union definition that ends while one is in effect, without its own

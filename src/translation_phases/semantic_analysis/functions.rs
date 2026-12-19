@@ -182,6 +182,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
             self.prototypes.definition = None;
             self.prototype_warnings.definition_declarator = None;
+            // Clang declares a `#pragma weak` alias of the function here,
+            // before its body, which may call it.
+            if self.scopes[self.scope].kind == ScopeKind::File {
+                self.weak_alias_targets_declared();
+            }
         }
         let binding = name
             .and_then(|n| self.lookup(Namespace::Ordinary, n.name))
@@ -1385,6 +1390,39 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// The latest binding of the linked entity `name` and whether the
     /// translation unit defines it, including completed tentative objects.
     /// C99: §6.9p5, p. 140; PDF p. 152; §6.9.2p2, p. 143; PDF p. 155.
+    /// How many uses of named entities analysis has recorded, a mark for
+    /// [`Self::eagerly_emitted_uses`].
+    pub(super) fn use_count(&self) -> usize {
+        self.functions.uses.len()
+    }
+
+    /// The bindings the uses since `mark` reference in code Clang emits as
+    /// soon as it has read it: an external object's initializer, and the
+    /// body of the function being defined when `function_emitted` (an
+    /// external, non-`inline` definition). Clang defers the rest to the end
+    /// of the unit (`CodeGenModule::EmitGlobal`).
+    pub(super) fn eagerly_emitted_uses(
+        &self,
+        mark: usize,
+        function_emitted: bool,
+    ) -> impl Iterator<Item = usize> + '_ {
+        self.functions.uses[mark.min(self.functions.uses.len())..]
+            .iter()
+            .filter(move |usage| {
+                !usage.dead
+                    && !usage.unlowered
+                    && usage.sizeof.is_none()
+                    && usage.inline_function.is_none()
+                    && match usage.owner {
+                        | Some(ReferenceOwner::Function(_)) => function_emitted,
+                        | Some(ReferenceOwner::Object(binding)) =>
+                            self.bindings[binding].linkage == Linkage::External,
+                        | None => false,
+                    }
+            })
+            .map(|usage| usage.binding)
+    }
+
     pub(super) fn linked_entity(&self, name: StringCacheId) -> Option<(usize, bool)> {
         self.functions
             .entities

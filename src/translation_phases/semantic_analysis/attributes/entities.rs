@@ -1028,6 +1028,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             // diagnostics, but Clang never emits or resolves their targets.
             emitted: self.scopes[self.scope].kind == ScopeKind::File,
             ifunc,
+            pragma: false,
         });
     }
 
@@ -1587,7 +1588,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         &mut self,
     ) -> SymbolFacts<'tu> {
         let tu = self.types.tu;
-        self.apply_weak_pragmas();
+        self.finish_weak_pragmas();
         self.finish_clones();
         self.finish_call_diagnostics();
         self.external_returns_twice();
@@ -1677,19 +1678,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// whether imported symbols can be declared weak links a call of an
     /// undefined function that only the pragma makes weak). GCC applies the
     /// pragma wherever it appears; Clang leaves strong a definition it has
-    /// emitted before the pragma (`void f(void) {}` then `#pragma weak f`).
-    /// An undefined entity is weak under both, although Clang leaves strong
-    /// one it has referenced in a function emitted before the pragma.
+    /// emitted before the pragma (`void f(void) {}` then `#pragma weak f`),
+    /// and applies only the pragmas in `applied` (`weak_pragmas.rs`).
     /// GNU extension: GCC manual, "Weak Pragmas".
     /// <https://gcc.gnu.org/onlinedocs/gcc/Weak-Pragmas.html>
-    fn apply_weak_pragmas(&mut self) {
-        for index in 0..self.context.weak_alias_pragmas.len() {
-            let source = self.context.weak_alias_pragmas[index];
-            self.refuse(UnsupportedAttribute::WeakPragmaAlias, source);
-        }
+    pub(super) fn apply_weak_pragmas(&mut self, applied: Option<&ArenaMap<'_, StringCacheId, ()>>) {
         let gcc = self.gcc_identity();
         for index in 0..self.context.weak_pragmas.len() {
-            let (_, name) = self.context.weak_pragmas[index];
+            let (_, name, _) = self.context.weak_pragmas[index];
+            if applied.is_some_and(|applied| !applied.contains_key(&name)) {
+                continue;
+            }
             if !gcc
                 && self
                     .functions
@@ -2205,11 +2204,13 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     sections: ArenaMap<'s, EntityId, SourceVectors>,
     /// Constructor and destructor priorities requested for an entity.
     initializers: ArenaMap<'s, EntityId, (Option<u16>, Option<u16>)>,
-    aliases: ArenaVec<'s, AliasRequest>,
+    pub(super) aliases: ArenaVec<'s, AliasRequest>,
     weakrefs: ArenaVec<'s, WeakrefRequest>,
     bare_weakrefs: ArenaVec<'s, (usize, SourceVectors)>,
     /// Stable linked semantic identities with an alias request, one each.
-    alias_names: ArenaMap<'s, StringCacheId, usize>,
+    pub(super) alias_names: ArenaMap<'s, StringCacheId, usize>,
+    /// The `#pragma weak` lines analysis has reached (`weak_pragmas.rs`).
+    pub(super) weak: super::weak_pragmas::WeakPragmaState<'s>,
     /// Validated cleanups by declarator identity, waiting for the end of
     /// their declarator's initializer, with the attribute's use of the
     /// function.
@@ -2312,6 +2313,7 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             weakrefs:            ArenaVec::new_in(scratch),
             bare_weakrefs:       ArenaVec::new_in(scratch),
             alias_names:         ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            weak:                super::weak_pragmas::WeakPragmaState::new_in(scratch),
             pending_cleanups:    ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             before_definition:   ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             initializing_jumps:  ArenaVec::new_in(scratch),
@@ -2356,10 +2358,12 @@ struct WeakrefRequest {
 
 /// An alias declaration and the name of its target.
 #[derive(Debug, Clone, Copy)]
-struct AliasRequest {
-    binding: usize,
-    target:  StringCacheId,
-    source:  SourceVectors,
-    emitted: bool,
-    ifunc:   bool,
+pub(super) struct AliasRequest {
+    pub(super) binding: usize,
+    pub(super) target:  StringCacheId,
+    pub(super) source:  SourceVectors,
+    pub(super) emitted: bool,
+    pub(super) ifunc:   bool,
+    /// `#pragma weak NAME = TARGET` asked for it.
+    pub(super) pragma:  bool,
 }

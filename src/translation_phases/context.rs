@@ -251,11 +251,12 @@ pub(crate) struct Context<'tu> {
     pub(crate) pack_pragmas: ArenaVec<'tu, super::pragma_pack::PackPragma<'tu>>,
     /// The names `#pragma weak` makes weak, which semantic analysis keeps
     /// out of the values Clang's evaluator folds, each with its output-token
-    /// ordinal ([`Self::preprocessed_tokens`] before the next token).
-    pub(crate) weak_pragmas: ArenaVec<'tu, (usize, StringCacheId)>,
-    /// Where each `#pragma weak NAME = TARGET` names its alias, which
-    /// semantic analysis refuses by name.
-    pub(crate) weak_alias_pragmas: ArenaVec<'tu, SourceVectors>,
+    /// ordinal ([`Self::preprocessed_tokens`] before the next token) and
+    /// where the pragma spells it.
+    pub(crate) weak_pragmas: ArenaVec<'tu, (usize, StringCacheId, SourceVectors)>,
+    /// Each `#pragma weak NAME = TARGET`, which semantic analysis turns into
+    /// a weak alias.
+    pub(crate) weak_alias_pragmas: ArenaVec<'tu, WeakAliasPragma>,
     /// A pragma the identity's compiler hands to its parser was read,
     /// which keeps a translation unit that declares nothing from being
     /// empty.
@@ -409,6 +410,18 @@ pub(crate) struct SystemRegion {
     physical: u32,
     start:    u32,
     end:      u32,
+}
+
+/// A `#pragma weak NAME = TARGET`: from output-token ordinal `position`,
+/// `name` is a weak alias of `target`. `source` is `NAME` where the pragma
+/// spells it, where both compilers report what they find of the alias.
+/// GNU extension: GCC manual, "Weak Pragmas".
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WeakAliasPragma {
+    pub(crate) position: usize,
+    pub(crate) name:     StringCacheId,
+    pub(crate) target:   StringCacheId,
+    pub(crate) source:   SourceVectors,
 }
 
 // Tests

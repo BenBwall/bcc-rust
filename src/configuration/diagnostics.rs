@@ -1363,6 +1363,8 @@ diagnostic_groups! {
     /// Clang: a pragma it knows, malformed, which it ignores
     /// (`#pragma STDC FENV_ROUND 3`); part of its `-Wpragmas`.
     IgnoredPragmas => Some("ignored-pragmas"), Warning, false;
+    /// Clang: `__has_warning` given something other than a `-W` option.
+    MalformedWarningCheck => Some("malformed-warning-check"), Warning, false;
     /// GCC: a pragma it knows, used wrongly. In Clang the parent of
     /// `-Wunknown-pragmas`.
     Pragmas => Some("pragmas"), Warning, false;

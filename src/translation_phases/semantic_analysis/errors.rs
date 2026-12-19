@@ -3659,6 +3659,11 @@ impl SemanticErrorKind {
                 "GCC x86 Function Attributes, target: the text lists features and options GCC \
                  knows, separated by commas",
             ),
+            | Self::WeakUndeclared => (
+                "weak identifier never declared",
+                "Clang: #pragma weak applies to a declaration of the name, before or after it; \
+                 none answered this one",
+            ),
             | Self::WeakInternal => (
                 "weak declaration cannot have internal linkage",
                 "GCC Common Function Attributes: weak makes an external symbol overridable; \

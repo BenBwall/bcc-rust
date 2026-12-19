@@ -2207,10 +2207,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     ) {
         let mut first_pragma = ArenaMap::with_hasher_in(FxBuildHasher, self.scratch);
         for index in 0..self.context.weak_pragmas.len() {
-            let (position, name) = self.context.weak_pragmas[index];
+            let (position, name, _) = self.context.weak_pragmas[index];
             self.weak_from(name, position, false);
             let first = first_pragma.entry(name).or_insert(position);
             *first = (*first).min(position);
+        }
+        // A weak alias is weak too.
+        for index in 0..self.context.weak_alias_pragmas.len() {
+            let pragma = self.context.weak_alias_pragmas[index];
+            self.weak_from(pragma.name, pragma.position, false);
         }
         let blocks = ["weak", "__weak__", "weak_import", "__weak_import__"]
             .iter()

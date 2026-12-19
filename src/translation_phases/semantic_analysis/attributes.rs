@@ -74,6 +74,7 @@ mod predicates;
 mod storage_order;
 mod target_clones;
 mod transparent;
+mod weak_pragmas;
 mod written;
 mod written_types;
 

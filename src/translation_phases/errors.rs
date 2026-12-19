@@ -169,7 +169,10 @@ impl TranslationError<'_> {
                 )
                 | P::MsStructPragma { .. }
                 | P::MsStructPragmaNotApplied
+                | P::WeakPragma { gcc: false, .. }
                 | P::ClangFpPragmaNotApplied(..) => Some(G::IgnoredPragmas),
+                | P::WeakPragma { gcc: true, .. } => Some(G::Pragmas),
+                | P::MalformedWarningCheck => Some(G::MalformedWarningCheck),
                 | P::ForcedSignedPromotion { .. } | P::ForcedUnsignedPromotion { .. } =>
                     Some(G::ConstantPromotion),
                 | _ => None,

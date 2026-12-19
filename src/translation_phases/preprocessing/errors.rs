@@ -532,6 +532,21 @@ pub(crate) enum PreprocessorErrorType<'tu> {
     /// GCC, where Clang's `ms_struct` layout differs.
     /// C99: §6.10.6 paragraph 1, p. 159; PDF p. 171.
     MsStructPragmaNotApplied,
+    /// Clang: `__has_warning` given a string that is not `-W` and a name,
+    /// which answers 0.
+    /// Clang extension: Clang Language Extensions, "`__has_warning`".
+    MalformedWarningCheck,
+    /// A malformed `#pragma weak`: no identifier where one belongs, or tokens
+    /// after the operands (`extra_tokens`). Clang ignores the pragma either
+    /// way (`-Wignored-pragmas`); GCC ignores it when it is malformed and
+    /// carries it out despite the junk after it (`-Wpragmas`, `gcc`).
+    /// Clang: `PragmaWeakHandler` in `clang/lib/Parse/ParsePragma.cpp`; GCC:
+    /// `handle_pragma_weak` in `gcc/c-family/c-pragma.cc`.
+    /// C99: §6.10.6 paragraph 1, p. 159; PDF p. 171.
+    WeakPragma {
+        gcc:          bool,
+        extra_tokens: bool,
+    },
     /// A `#pragma clang fp` setting bcc does not carry out (an exception
     /// mode or evaluation method other than its own), as option and value.
     /// Clang: `PragmaFPHandler` in `clang/lib/Parse/ParsePragma.cpp`.
@@ -1483,6 +1498,35 @@ impl PreprocessorErrorType<'_> {
                 new("extra tokens at end of '#pragma ms_struct' - ignored [-Wignored-pragmas]")
                     .option_suffix()
                     .label("the pragma takes one operand"),
+            | Self::MalformedWarningCheck =>
+                new("__has_warning expected option name (e.g. \"-Wundef\") \
+                     [-Wmalformed-warning-check]")
+                .option_suffix()
+                .label("not a `-W` option"),
+            | Self::WeakPragma {
+                gcc: false,
+                extra_tokens: false,
+            } => new("expected identifier in '#pragma weak' - ignored [-Wignored-pragmas]")
+                .option_suffix()
+                .label("expected an identifier"),
+            | Self::WeakPragma {
+                gcc: false,
+                extra_tokens: true,
+            } => new("extra tokens at end of '#pragma weak' - ignored [-Wignored-pragmas]")
+                .option_suffix()
+                .label("the pragma ends after its operands"),
+            | Self::WeakPragma {
+                gcc: true,
+                extra_tokens: false,
+            } => new("malformed '#pragma weak', ignored [-Wpragmas]")
+                .option_suffix()
+                .label("expected `NAME` or `NAME = TARGET`"),
+            | Self::WeakPragma {
+                gcc: true,
+                extra_tokens: true,
+            } => new("junk at end of '#pragma weak' [-Wpragmas]")
+                .option_suffix()
+                .label("the pragma ends after its operands"),
             | Self::ClangFpPragmaNotApplied(option, setting) => new(format_in!(
                 arena,
                 "'#pragma clang fp {option}({setting})' is not applied [-Wignored-pragmas]"
@@ -2089,6 +2133,40 @@ impl PreprocessorError<'_> {
                 ),
                 true,
             ),
+            // Clang's `PragmaWeakHandler` and GCC's `handle_pragma_weak`.
+            | (_, PreprocessorErrorType::WeakPragma { gcc, extra_tokens }) => (
+                match (gcc, extra_tokens) {
+                    | (false, false) => format_in!(
+                        arena,
+                        "expected identifier in '#pragma weak' - ignored [{}]",
+                        option("ignored-pragmas")
+                    ),
+                    | (false, true) => format_in!(
+                        arena,
+                        "extra tokens at end of '#pragma weak' - ignored [{}]",
+                        option("ignored-pragmas")
+                    ),
+                    | (true, false) => format_in!(
+                        arena,
+                        "malformed '#pragma weak', ignored [{}]",
+                        option("pragmas")
+                    ),
+                    | (true, true) => format_in!(
+                        arena,
+                        "junk at end of '#pragma weak' [{}]",
+                        option("pragmas")
+                    ),
+                },
+                true,
+            ),
+            | (_, PreprocessorErrorType::MalformedWarningCheck) => (
+                format_in!(
+                    arena,
+                    "__has_warning expected option name (e.g. \"-Wundef\") [{}]",
+                    option("malformed-warning-check")
+                ),
+                true,
+            ),
             | (F::Clang, PreprocessorErrorType::VaOptOutsideVariadicMacro(_)) => (
                 format_in!(
                     arena,
@@ -2350,6 +2428,8 @@ impl GetSeverity for PreprocessorError<'_> {
             | PreprocessorErrorType::IgnoredPragma(_)
             | PreprocessorErrorType::MsStructPragma { .. }
             | PreprocessorErrorType::MsStructPragmaNotApplied
+            | PreprocessorErrorType::WeakPragma { .. }
+            | PreprocessorErrorType::MalformedWarningCheck
             | PreprocessorErrorType::ClangFpPragmaNotApplied(..)
             | PreprocessorErrorType::UnknownEscapeSequence(_)
             | PreprocessorErrorType::IllegalCharacterEncoding { prefixed: false, .. }
