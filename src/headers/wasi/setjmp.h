@@ -8,7 +8,7 @@
 #ifndef _BCC_WASI_SETJMP_H
 #define _BCC_WASI_SETJMP_H
 #ifndef __wasm_exception_handling__
-#error setjmp and longjmp need the WebAssembly exception-handling proposal, which bcc's WebAssembly back end does not implement
+#error setjmp and longjmp need the WebAssembly exception-handling proposal, which the WebAssembly back end of bcc does not implement
 #endif
 typedef long long jmp_buf[8];
 int setjmp(jmp_buf env) __attribute__((returns_twice));

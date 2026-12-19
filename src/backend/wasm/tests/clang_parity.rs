@@ -5,6 +5,7 @@
 use super::execution::{
     compile,
     compile_configured,
+    compile_with,
     node_available,
     run,
     validate,
@@ -54,9 +55,10 @@ fn empty_inline_assembly_runs_as_a_barrier() {
     runs_with_status("asm-barrier", source, 0);
 }
 
-/// bcc assembles no WebAssembly text, and a constraint naming an x86
-/// register has no meaning here (Clang rejects it): both are refused by
-/// name rather than run without their effect.
+/// bcc assembles no WebAssembly text, so a template with instructions is
+/// refused by name rather than run without its effect; a constraint
+/// naming an x86 register is an error of semantic analysis, as of Clang's
+/// (`semantic_analysis/tests/assembly.rs`).
 #[test]
 fn inline_assembly_with_instructions_is_refused_by_name() {
     for (source, construct) in [
@@ -67,7 +69,7 @@ fn inline_assembly_with_instructions_is_refused_by_name() {
         ),
         (
             "int main(void) { int x = 1; __asm__ (\"\" : \"+a\" (x)); return x - 1; }",
-            "inline assembly operands constrained to x86 registers",
+            "the program has errors",
         ),
     ] {
         let error = compile(source, Target::Wasm32Wasi, false).unwrap_err();
@@ -77,31 +79,85 @@ fn inline_assembly_with_instructions_is_refused_by_name() {
 
 /// A call whose type differs from the callee's reaches it directly, as
 /// LLVM's `WebAssemblyFixFunctionBitcasts` wrapper calls it, instead of
-/// trapping in `call_indirect`: extra arguments are dropped, missing ones
-/// and a missing result are zero, a same-width bit cast converts, and any
-/// other difference traps (`20051012-1.c`, `920501-1.c`, `921202-1.c`).
+/// trapping in `call_indirect` (`20051012-1.c`, `920501-1.c`, `921202-1.c`):
+/// extra arguments are dropped, `long double` and `__int128` ones too,
+/// missing ones and a missing result are zero, and a variadic definition
+/// takes the extra arguments as its variadic ones, as with Clang 23. Any
+/// other difference, an integer for a `float` of its width or a result of
+/// another type included, traps before the callee runs, as Clang's code
+/// traps (`docs/research/wasm-arm-triage-2026-12-19.md`, "Call adapter").
 #[test]
 fn calls_of_another_type_reach_the_function() {
     if !node_available() {
         eprintln!("note: node is not on the path; skipping the WebAssembly call adapter test");
         return;
     }
-    let source = "unsigned two() { return 2; }\nint add(int a, int b) { return a + b; }\nvoid \
-                  nothing() {}\nfloat half(float f) { return f / 2; }\nlong long wide(long long \
-                  v) { return v; }\nint main(void) {\n  if (two(1, 2.0) != 2) return 1;\n  if \
-                  (((int (*)(int))add)(40) != 40) return 2;\n  if (((int (*)(void))nothing)() != \
-                  0) return 3;\n  ((void (*)(int))two)(5);\n  unsigned bits = ((unsigned \
-                  (*)(unsigned))half)(0x40800000u);\n  if (bits != 0x40000000u) return 4;\n  \
-                  return ((int (*)(int))wide)(7) == 7 ? 5 : 6;\n}\n";
-    let bytes = compile(source, Target::Wasm32Wasi, false).unwrap();
-    validate("adapted", &bytes).unwrap();
-    // The last call passes an `int` for a `long long`, which the wrapper
-    // traps on, as LLVM's does.
-    let run = run("adapted", &bytes);
-    assert_eq!(run.status, 132, "{run:?}");
-    assert!(run.stderr.contains("unreachable"), "{}", run.stderr);
-    let source = source.replace("return ((int (*)(int))wide)(7) == 7 ? 5 : 6;", "return 0;");
-    runs_with_status("adapted-defined", &source, 0);
+    let source = "#include <stdarg.h>\nunsigned two() { return 2; }\nint add(int a, int b) { \
+                  return a + b; }\nvoid nothing() {}\nlong double ld(long double x) { return x; \
+                  }\n__int128 wide(__int128 x) { return x; }\nint sum(int n, ...) { va_list ap; \
+                  va_start(ap, n); int s = 0; while (n--) s += va_arg(ap, int); va_end(ap); \
+                  return s; }\nint main(void) {\n  if (two(1, 2.0) != 2) return 1;\n  if (((int \
+                  (*)(int))add)(40) != 40) return 2;\n  if (((int (*)(void))nothing)() != 0) \
+                  return 3;\n  ((void (*)(int))two)(5);\n  if (((long double (*)(long double, \
+                  int))ld)(4.5L, 1) != 4.5L) return 4;\n  if (((__int128 (*)(__int128, \
+                  int))wide)(7, 1) != 7) return 5;\n  if (((int (*)(int, int, int))sum)(2, 40, 2) \
+                  != 42) return 6;\n  return 0;\n}\n";
+    runs_with_status("adapted", source, 0);
+    for (name, source) in [
+        (
+            "adapted-reinterpret",
+            "#include <stdio.h>\nint f(float a) { puts(\"called\"); return a == 1.0f; }\nint \
+             main(void) { return ((int (*)(int))f)(0x3f800000); }\n",
+        ),
+        (
+            "adapted-width",
+            "#include <stdio.h>\nlong long f(long long v) { puts(\"called\"); return v; }\nint \
+             main(void) { return ((int (*)(int))f)(7); }\n",
+        ),
+        (
+            "adapted-narrow",
+            "#include <stdio.h>\nint f(signed char a) { puts(\"called\"); return a; }\nint \
+             main(void) { return ((int (*)(int))f)(255); }\n",
+        ),
+        (
+            "adapted-result",
+            "#include <stdio.h>\nlong long f(void) { puts(\"called\"); return 42; }\nint \
+             main(void) { return ((int (*)(void))f)(); }\n",
+        ),
+    ] {
+        let bytes = compile(source, Target::Wasm32Wasi, false).unwrap();
+        validate(name, &bytes).unwrap();
+        let run = run(name, &bytes);
+        assert_eq!(run.status, 132, "{name}: {run:?}");
+        assert!(run.stdout.is_empty(), "{name}: {run:?}");
+    }
+}
+
+/// A program's `malloc` of another type than the bundled C library's
+/// replaces it, as wasm-ld lets it, and the library's calls of the other
+/// type trap rather than making the module invalid
+/// (`review/lib-signature.c`); the program's own calls reach it.
+#[test]
+fn replacements_of_another_type_keep_the_module_valid() {
+    if !node_available() {
+        eprintln!("note: node is not on the path; skipping the WebAssembly replacement test");
+        return;
+    }
+    let source = "#include <string.h>\nvoid *malloc(void) { return 0; }\nint main(int argc, char \
+                  **argv) { if (argc > 5) return strdup(\"hi\") != 0; return malloc() == 0 ? 0 : \
+                  1; }\n";
+    for optimize in [false, true] {
+        let mismatches = compile_with(source, Target::Wasm32Wasi, optimize, |compiled| {
+            compiled
+                .mismatches
+                .iter()
+                .map(|&name| name.to_owned())
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+        assert_eq!(mismatches, ["malloc"]);
+    }
+    runs_with_status("replacement", source, 0);
 }
 
 /// A program's definition of a name the bundled C library defines replaces
@@ -203,8 +259,9 @@ fn posix_memalign_aligns_and_returns_its_error() {
     }
     let source = "#include <stdlib.h>\n#include <errno.h>\nint main(void) {\n  void *p = 0;\n  if \
                   (posix_memalign(&p, 2, 8) != EINVAL || p) return 1;\n  if (posix_memalign(&p, \
-                  64, 100) || (unsigned long)p % 64) return 2;\n  free(p);\n  return \
-                  posix_memalign(&p, 16, (size_t)-1) == ENOMEM ? 0 : 3;\n}\n";
+                  64, 100) || (unsigned long)p % 64) return 2;\n  free(p);\n  errno = 123;\n  \
+                  return posix_memalign(&p, 16, (size_t)-1) == ENOMEM && errno == 123 ? 0 : \
+                  3;\n}\n";
     runs_with_status("posix-memalign", source, 0);
 }
 
@@ -220,41 +277,41 @@ fn tail_calls(enabled: bool) -> CompilerConfiguration {
 }
 
 /// With `-mtail-call` a `musttail` call, direct or through a pointer, is a
-/// `return_call`, so a million mutually recursive calls run in constant
-/// stack, as Clang's do; without it Clang does not know the attribute,
-/// whose call is an ordinary one, and neither does bcc. Unoptimized only:
-/// bcc's inliner makes the `musttail` calls it copies ordinary ones, also
-/// at a `musttail` call site, on every target
-/// (`docs/research/wasm-arm-triage-2026-12-19.md`).
+/// `return_call`, so ten million mutually recursive calls run in constant
+/// stack, as Clang's do, unoptimized and optimized: the inliner keeps a
+/// `musttail` callee that makes `musttail` calls a call. Without the
+/// option Clang does not know the attribute, whose call is an ordinary
+/// one, and neither does bcc.
 #[test]
 fn musttail_calls_return_call_under_mtail_call() {
     let source = "int odd(unsigned n);\nint (*volatile next)(unsigned) = odd;\nint even(unsigned \
                   n) {\n  if (n == 0) return 1;\n  __attribute__((musttail)) return next(n - \
                   1);\n}\nint odd(unsigned n) {\n  if (n == 0) return 0;\n  \
                   __attribute__((musttail)) return even(n - 1);\n}\nint main(void) { return \
-                  even(1000000) ? 0 : 1; }\n";
-    let text = |enabled| {
-        compile_configured(source, tail_calls(enabled), false, |compiled| {
+                  even(10000000) ? 0 : 1; }\n";
+    let text = |enabled, optimize| {
+        compile_configured(source, tail_calls(enabled), optimize, |compiled| {
             let mut text = String::new();
             compiled.write_text(&mut text).unwrap();
             (compiled.bytes.to_vec(), text)
         })
         .unwrap()
     };
-    // Without the feature the attribute is unknown and the calls ordinary.
-    assert!(!text(false).1.contains("return_call"));
-    let (bytes, text) = text(true);
-    assert!(
-        text.contains("return_call $even") && text.contains("return_call_indirect"),
-        "{text}"
-    );
-    if !node_available() {
-        eprintln!("note: node is not on the path; skipping the WebAssembly tail-call run");
-        return;
+    assert!(!text(false, false).1.contains("return_call"));
+    for optimize in [false, true] {
+        let (bytes, text) = text(true, optimize);
+        assert!(
+            text.contains("return_call $even") && text.contains("return_call_indirect"),
+            "optimize {optimize}:\n{text}"
+        );
+        if !node_available() {
+            eprintln!("note: node is not on the path; skipping the WebAssembly tail-call run");
+            continue;
+        }
+        validate("tail-calls", &bytes).unwrap();
+        let run = run("tail-calls", &bytes);
+        assert_eq!(run.status, 0, "optimize {optimize}: {}", run.stderr);
     }
-    validate("tail-calls", &bytes).unwrap();
-    let run = run("tail-calls", &bytes);
-    assert_eq!(run.status, 0, "{}", run.stderr);
 }
 
 /// `-mtail-call` defines `__wasm_tail_call__` and makes `musttail` an
@@ -283,4 +340,66 @@ fn tail_calls_with_arguments_in_memory_are_refused() {
                   main(void) { struct pair p = { 1, 2 }; return give(p) - 3; }\n";
     let error = compile_configured(source, tail_calls(true), false, |_| ()).unwrap_err();
     assert!(error.contains("MustTailArgument"), "{error}");
+}
+
+/// The bundled C library's own calls of its external functions reach a
+/// program's replacement, as wasi-libc's, whose functions are archive
+/// members of their own, do: `strdup` calls the program's `strlen`, which
+/// the library's optimizer used to inline into it (`review/lib-strlen.c`).
+#[test]
+fn library_calls_reach_the_program_s_replacements() {
+    if !node_available() {
+        eprintln!("note: node is not on the path; skipping the WebAssembly interposition test");
+        return;
+    }
+    let source = "#include <string.h>\nint hits;\nsize_t strlen(const char *s) { hits++; size_t n \
+                  = 0; while (s[n]) n++; return n; }\nint main(void) { char *p = strdup(\"abc\"); \
+                  return hits == 1 && p[2] == 'c' ? 0 : 1; }\n";
+    runs_with_status("interposed-strlen", source, 0);
+}
+
+/// Under `-mtail-call` a `musttail` call whose `long double` result goes
+/// through memory passes on the address the caller's caller gave, as
+/// Clang does, so the chain still runs in bounded stack
+/// (`review/tail-wide-result.c`).
+#[test]
+fn musttail_calls_forward_a_result_in_memory() {
+    let source = "long double g(long double x, unsigned n);\nlong double f(long double x, \
+                  unsigned n) { if (n == 0) return x + 1; __attribute__((musttail)) return g(x, n \
+                  - 1); }\nlong double g(long double x, unsigned n) { __attribute__((musttail)) \
+                  return f(x, n); }\nint main(void) { return f(41.0L, 1000000) != 42.0L; }\n";
+    let (bytes, text) = compile_configured(source, tail_calls(true), false, |compiled| {
+        let mut text = String::new();
+        compiled.write_text(&mut text).unwrap();
+        (compiled.bytes.to_vec(), text)
+    })
+    .unwrap();
+    assert!(
+        text.contains("return_call $g") && text.contains("return_call $f"),
+        "{text}"
+    );
+    if !node_available() {
+        eprintln!("note: node is not on the path; skipping the WebAssembly tail-call run");
+        return;
+    }
+    validate("tail-wide", &bytes).unwrap();
+    let run = run("tail-wide", &bytes);
+    assert_eq!(run.status, 0, "{}", run.stderr);
+}
+
+/// The freestanding target refuses `setjmp` by name too, also when only its
+/// address is taken, rather than importing it (`review/sj-pointer.c`).
+#[test]
+fn freestanding_setjmp_is_refused_by_name() {
+    for source in [
+        "int setjmp(void *);\nint (*volatile p)(void *) = setjmp;\nint run(void) { char b[256]; \
+         return p(b); }\n",
+        "int setjmp(void *);\nint run(void) { char b[256]; return setjmp(b); }\n",
+    ] {
+        let error = compile(source, Target::Wasm32Unknown, false).unwrap_err();
+        assert!(
+            error.contains("setjmp and other functions that return twice"),
+            "{error}"
+        );
+    }
 }

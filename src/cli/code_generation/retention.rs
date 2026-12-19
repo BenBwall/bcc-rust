@@ -320,9 +320,10 @@ fn wasm<'ir>(
             status: FAILURE_STATUS,
         });
     }
+    let warn = !context.configuration.suppress_warnings();
     let output = if target == Target::Wasm32Wasi {
         wasm::runtime::with_modules(target, |runtime| match runtime {
-            | Ok(runtime) => link_wasm(module, runtime, arena, target, code, options),
+            | Ok(runtime) => link_wasm(module, runtime, arena, (target, code, warn), options),
             | Err(text) => Err(message(
                 arena,
                 format_args!("error: internal error: {text}"),
@@ -330,7 +331,7 @@ fn wasm<'ir>(
             )),
         })
     } else {
-        link_wasm(module, &[], arena, target, code, options)
+        link_wasm(module, &[], arena, (target, code, warn), options)
     }?;
     Ok(Some(Prepared {
         output,
@@ -345,8 +346,7 @@ fn link_wasm<'ir>(
     module: &crate::ir::Module<'ir>,
     runtime: &[crate::ir::Module<'_>],
     arena: &'ir Bump,
-    target: Target,
-    code: CodeOptions,
+    (target, code, warn): (Target, CodeOptions, bool),
     options: &CodeGeneration,
 ) -> Result<Output<'ir>, Failure<'ir>> {
     let mut units = ArenaVec::with_capacity_in(1 + runtime.len(), arena);
@@ -354,6 +354,14 @@ fn link_wasm<'ir>(
     units.extend(runtime.iter());
     let compiled = wasm::compile(&units, 1, target, code, arena)
         .map_err(|e| message(arena, format_args!("error: {e}"), FAILURE_STATUS))?;
+    if warn {
+        for name in &compiled.mismatches {
+            super::report_stderr(format_args!(
+                "warning: function signature mismatch: {name}: this definition replaces the \
+                 bundled C library's, whose callers of the other type trap"
+            ));
+        }
+    }
     Ok(match (options.emit, &options.output_path) {
         | (Some(Emit::Wasm), _) => Output::Binary(arena.alloc_slice_copy(&compiled.bytes)),
         | (Some(_), _) => {

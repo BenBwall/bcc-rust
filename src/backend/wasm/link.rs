@@ -125,28 +125,31 @@ enum Resolved {
 
 /// The linked module's layout, which the code generator consults.
 pub(crate) struct Linked<'a, 'ir> {
-    units:             &'a [&'a Module<'ir>],
+    units:                 &'a [&'a Module<'ir>],
     /// Each unit's resolution of each function, once indices are known.
-    callees:           ArenaVec<'a, ArenaVec<'a, Callee>>,
+    callees:               ArenaVec<'a, ArenaVec<'a, Callee>>,
     /// Each unit's address of each global.
-    addresses:         ArenaVec<'a, ArenaVec<'a, u32>>,
+    addresses:             ArenaVec<'a, ArenaVec<'a, u32>>,
     /// Each unit's type index of each signature, `u32::MAX` if unused.
-    sig_types:         ArenaVec<'a, ArenaVec<'a, u32>>,
+    sig_types:             ArenaVec<'a, ArenaVec<'a, u32>>,
     /// Each function index's table index, 0 when its address is not taken.
-    table_index:       ArenaVec<'a, u32>,
+    table_index:           ArenaVec<'a, u32>,
     /// Each unit's name of each defined function, unique in the module.
-    names:             ArenaVec<'a, ArenaVec<'a, &'a str>>,
+    names:                 ArenaVec<'a, ArenaVec<'a, &'a str>>,
     /// Each unit's address of the first label of each function: the bytes
     /// of linear memory reserved for labels hold one for each label of
     /// every unit's functions, in order ([`Self::label_address`]).
-    label_bases:       ArenaVec<'a, ArenaVec<'a, u32>>,
-    routines:          ArenaVec<'a, u32>,
+    label_bases:           ArenaVec<'a, ArenaVec<'a, u32>>,
+    routines:              ArenaVec<'a, u32>,
     /// The defined functions in index order, after the imports: an input
     /// function, or a synthetic one.
-    pub(crate) order:  ArenaVec<'a, Defined>,
+    pub(crate) order:      ArenaVec<'a, Defined>,
+    /// The functions the program defines with another type than the
+    /// runtime's definition it replaces, which wasm-ld would warn of.
+    pub(crate) mismatches: ArenaVec<'a, &'a str>,
     /// The types of the synthetic `main` adapter and constructor runners.
-    synthetic_types:   [u32; 3],
-    pub(crate) module: WasmModule<'a>,
+    synthetic_types:       [u32; 3],
+    pub(crate) module:     WasmModule<'a>,
 }
 
 /// A defined function of the output.
@@ -243,6 +246,9 @@ struct Linker<'a, 'ir> {
     undefined:       ArenaVec<'a, &'a str>,
     /// An undefined function that returns twice (`setjmp`) was reached.
     returns_twice:   bool,
+    /// The functions the program defines with another type than the
+    /// runtime's definition it replaces.
+    mismatches:      ArenaVec<'a, &'a str>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -286,6 +292,7 @@ pub(crate) fn link<'a, 'ir>(
         type_ids: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, arena),
         undefined: ArenaVec::new_in(arena),
         returns_twice: false,
+        mismatches: ArenaVec::new_in(arena),
     };
     linker.routines.resize(Routine::ALL.len(), None);
     for module in units {
@@ -367,8 +374,24 @@ impl<'a, 'ir> Linker<'a, 'ir> {
                     // member, which the linker then does not load for it
                     // (`20021127-1.c` defines `llabs`). The runtime's own
                     // references follow the name to the program's.
-                    | Some(&(other, _))
-                        if (other as usize) < self.program && unit >= self.program => {},
+                    // A definition of another type than the runtime's is
+                    // reported, as wasm-ld warns of it; the calls of the
+                    // other type trap (`codegen/adapted_calls.rs`).
+                    | Some(&(other, other_symbol))
+                        if (other as usize) < self.program && unit >= self.program =>
+                    {
+                        if let (Symbol::Function(program), Symbol::Function(library)) =
+                            (other_symbol, symbol)
+                        {
+                            let program = self.units[other as usize].function_signature(program);
+                            let library = module.function_signature(library);
+                            if wasm_signature(program, self.arena)
+                                != wasm_signature(library, self.arena)
+                            {
+                                self.mismatches.push(name);
+                            }
+                        }
+                    },
                     | Some(&(other, other_symbol)) => {
                         let other_weak = self.linkage(other, other_symbol) != Linkage::External;
                         if !weak && !other_weak {
@@ -509,11 +532,13 @@ impl<'a, 'ir> Linker<'a, 'ir> {
         if function.linkage == Linkage::Weak {
             return Resolved::Null;
         }
+        // On either target, before the bare one imports it, through a
+        // pointer too.
+        self.returns_twice |= module.returns_twice(func);
         if self.target == Target::Wasm32Unknown {
             let ty = self.intern(wasm_signature(module.function_signature(func), self.arena));
             return Resolved::Import(self.import("env", name, name, ty));
         }
-        self.returns_twice |= module.returns_twice(func);
         self.undefined.push(self.arena.alloc_str(name));
         Resolved::Null
     }
@@ -995,6 +1020,7 @@ impl<'a, 'ir> Linker<'a, 'ir> {
             label_bases,
             routines,
             order,
+            mismatches: self.mismatches,
             synthetic_types: [main_type, void, void],
             module: WasmModule {
                 types: self.types,

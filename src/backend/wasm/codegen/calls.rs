@@ -125,7 +125,7 @@ pub(super) fn variadic_buffer(
 
 /// What a call to a function goes to.
 #[derive(Clone, Copy)]
-enum Target {
+pub(super) enum Target {
     Direct(u32),
     Indirect(u32),
 }
@@ -149,21 +149,26 @@ impl<'ir> Codegen<'_, '_, '_, 'ir, '_> {
                     self.store_result(result);
                     return;
                 }
+                // A call through a declaration without a prototype passes
+                // its promoted arguments as the definition's parameters;
+                // a definition of another unit whose type differs from the
+                // call's (a program's `malloc` the bundled C library calls)
+                // would make the `call` invalid. Both go through the
+                // adapter, which passes what matches and traps otherwise.
                 if let Some(defined) = self.prototype_of_unprototyped(signature, index) {
-                    if defined.params.len() == args.len()
-                        && defined
-                            .params
-                            .iter()
-                            .zip(args)
-                            .all(|(&ty, &arg)| ty == self.ty(arg))
-                        && defined.result == signature.result
-                    {
-                        self.call_sequence(defined, args, result, Target::Direct(index), None);
-                    } else if !self.adapted_call(signature, defined, args, result, index) {
-                        // Arguments that do not match the definition's
-                        // parameters are undefined behaviour.
-                        self.emit(Instr::Unreachable);
-                    }
+                    self.adapted_call(signature, defined, args, result, index);
+                    return;
+                }
+                if let Some((unit, defined)) = self.link.defined_function(index)
+                    && self
+                        .link
+                        .type_of(unit, self.link.module(unit).function(defined).signature)
+                        != self
+                            .link
+                            .type_of(self.unit, self.module.function(func).signature)
+                {
+                    let defined = self.link.module(unit).function_signature(defined);
+                    self.adapted_call(signature, defined, args, result, index);
                     return;
                 }
                 self.call_sequence(signature, args, result, Target::Direct(index), None);
@@ -207,24 +212,27 @@ impl<'ir> Codegen<'_, '_, '_, 'ir, '_> {
     /// A `musttail` call as the tail-call proposal's `return_call` or
     /// `return_call_indirect`, after the epilogue, so the callee runs in
     /// the caller's place: the instruction after it, the `return` of its
-    /// result, is not reached. A call that passes an argument or its result
-    /// in memory in either function's frame cannot leave that frame first
-    /// (LLVM refuses a tail call with stack arguments on WebAssembly too),
-    /// and is refused. The arguments are the callee's own parameters:
-    /// semantic analysis requires a prototype and the caller's parameter
-    /// and result types (Clang Attributes Reference, `musttail`).
+    /// result, is not reached. An `i128` or `f128` result goes to the
+    /// address the caller's own caller passed, which the caller's result
+    /// has too (semantic analysis requires the same result type), as
+    /// Clang forwards it; a scalar return area is the caller's own, which
+    /// ABI lowering checks. A variadic list or an argument passed through
+    /// the caller's frame (ABI lowering refuses those) cannot outlive the
+    /// frame, and LLVM refuses such a WebAssembly tail call too. The
+    /// arguments are the callee's own parameters: semantic analysis
+    /// requires a prototype and the caller's parameter and result types
+    /// (Clang Attributes Reference, `musttail`).
     pub(super) fn tail_call(&mut self, callee: TailCallee, args: &[Value], result: Option<Value>) {
         let (signature, operands) = match callee {
             | TailCallee::Direct(func) => (self.module.function_signature(func), args),
             | TailCallee::Indirect(sig) => (self.module.signature(sig), &args[1..]),
         };
-        let in_memory = |signature: Signature<'_>| {
-            wide(signature.result)
-                || registers_scalar(signature).is_some()
-                || signature.variadic
+        let in_frame = |signature: Signature<'_>| {
+            signature.variadic
                 || (0..signature.params.len()).any(|index| signature.param_abi(index).is_some())
         };
-        if in_memory(signature) || in_memory(self.signature) {
+        let forwarded = wide(signature.result).then_some(self.result_pointer);
+        if in_frame(signature) || in_frame(self.signature) || forwarded == Some(None) {
             return self
                 .refuse("a 'musttail' call that passes an argument or its result in memory");
         }
@@ -239,7 +247,16 @@ impl<'ir> Codegen<'_, '_, '_, 'ir, '_> {
             | TailCallee::Indirect(sig) =>
                 Instr::ReturnCallIndirect(self.link.type_of(self.unit, sig)),
         };
+        if let Some(Some(pointer)) = forwarded {
+            self.emit(Instr::LocalGet(pointer));
+        }
+        let skip = usize::from(registers_scalar(signature).is_some());
         for (index, &arg) in operands.iter().enumerate() {
+            // A scalar return area travels as the callee's own
+            // (`wasm_signature`).
+            if index < skip {
+                continue;
+            }
             self.push(arg);
             if signature.param_extension(index) == Some(Extension::Sign) {
                 self.sign_extend(self.ty(arg));
@@ -257,10 +274,12 @@ impl<'ir> Codegen<'_, '_, '_, 'ir, '_> {
         let ty = self.link.type_of(self.unit, sig);
         // A call of a known function through a pointer of another type,
         // which `call_indirect` would trap on (`adapted_calls.rs`).
+        // The IR signatures, not the WebAssembly types, decide: a narrow
+        // parameter is an `i32` on both sides but has its own extension.
         if let Some((index, defined)) = self.known_callee(args[0])
-            && wasm_signature(defined, self.arena) != self.link.function_type(self.unit, sig)
-            && self.adapted_call(signature, defined, &args[1..], result, index)
+            && defined != signature
         {
+            self.adapted_call(signature, defined, &args[1..], result, index);
             return;
         }
         self.call_sequence(
@@ -274,7 +293,7 @@ impl<'ir> Codegen<'_, '_, '_, 'ir, '_> {
 
     /// Pushes the arguments as `signature` passes them, calls, and stores
     /// the result.
-    fn call_sequence(
+    pub(super) fn call_sequence(
         &mut self,
         signature: Signature<'_>,
         args: &[Value],
