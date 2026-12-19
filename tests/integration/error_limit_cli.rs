@@ -416,6 +416,65 @@ mod tests {
         );
     }
 
+    /// `-mtail-call` and `-mno-tail-call` select a WebAssembly feature:
+    /// another target refuses them as Clang does, and GCC knows neither.
+    #[test]
+    fn tail_call_options_belong_to_webassembly() {
+        for option in ["-mtail-call", "-mno-tail-call"] {
+            for (identity, message) in [
+                (
+                    "--compiler-identity=clang",
+                    format!(
+                        "error: unsupported option '{option}' for target \
+                         'x86_64-unknown-linux-gnu'"
+                    ),
+                ),
+                (
+                    "--compiler-identity=gcc",
+                    format!("error: unrecognized command-line option '{option}'"),
+                ),
+            ] {
+                let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                    .args([
+                        "--target=x86_64-unknown-linux-gnu",
+                        identity,
+                        option,
+                        "--input",
+                        "int x;",
+                    ])
+                    .env("NO_COLOR", "1")
+                    .output()
+                    .unwrap();
+                assert_eq!(output.status.code(), Some(1), "{option} {identity}");
+                assert_eq!(stderr(&output).trim_end(), message);
+            }
+            let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .args([
+                    "--target=wasm32-unknown-unknown",
+                    "-mtail-call",
+                    option,
+                    "-E",
+                    "--input",
+                    "__wasm_tail_call__",
+                ])
+                .env("NO_COLOR", "1")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{option}: {}", stderr(&output));
+            let expanded = String::from_utf8_lossy(&output.stdout);
+            let want = if option == "-mtail-call" {
+                "1"
+            } else {
+                "__wasm_tail_call__"
+            };
+            assert_eq!(
+                expanded.lines().last().map(str::trim),
+                Some(want),
+                "{option}"
+            );
+        }
+    }
+
     #[test]
     fn unknown_options_are_named_as_the_identity_names_them() {
         let output = bcc(&["-fbogus"], "int x;\n");

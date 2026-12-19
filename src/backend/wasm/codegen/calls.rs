@@ -204,6 +204,54 @@ impl<'ir> Codegen<'_, '_, '_, 'ir, '_> {
         (!defined.variadic).then_some(defined)
     }
 
+    /// A `musttail` call as the tail-call proposal's `return_call` or
+    /// `return_call_indirect`, after the epilogue, so the callee runs in
+    /// the caller's place: the instruction after it, the `return` of its
+    /// result, is not reached. A call that passes an argument or its result
+    /// in memory in either function's frame cannot leave that frame first
+    /// (LLVM refuses a tail call with stack arguments on WebAssembly too),
+    /// and is refused. The arguments are the callee's own parameters:
+    /// semantic analysis requires a prototype and the caller's parameter
+    /// and result types (Clang Attributes Reference, `musttail`).
+    pub(super) fn tail_call(&mut self, callee: TailCallee, args: &[Value], result: Option<Value>) {
+        let (signature, operands) = match callee {
+            | TailCallee::Direct(func) => (self.module.function_signature(func), args),
+            | TailCallee::Indirect(sig) => (self.module.signature(sig), &args[1..]),
+        };
+        let in_memory = |signature: Signature<'_>| {
+            wide(signature.result)
+                || registers_scalar(signature).is_some()
+                || signature.variadic
+                || (0..signature.params.len()).any(|index| signature.param_abi(index).is_some())
+        };
+        if in_memory(signature) || in_memory(self.signature) {
+            return self
+                .refuse("a 'musttail' call that passes an argument or its result in memory");
+        }
+        let instr = match callee {
+            | TailCallee::Direct(func) => match self.link.callee(self.unit, func) {
+                | Callee::Function(index) => Instr::ReturnCall(index),
+                // `memory.size`, `memory.grow` and a weak function nothing
+                // defines are not functions: an ordinary call, which the
+                // `return` after it ends.
+                | _ => return self.direct_call(func, args, result),
+            },
+            | TailCallee::Indirect(sig) =>
+                Instr::ReturnCallIndirect(self.link.type_of(self.unit, sig)),
+        };
+        for (index, &arg) in operands.iter().enumerate() {
+            self.push(arg);
+            if signature.param_extension(index) == Some(Extension::Sign) {
+                self.sign_extend(self.ty(arg));
+            }
+        }
+        if let TailCallee::Indirect(_) = callee {
+            self.push(args[0]);
+        }
+        self.epilogue();
+        self.emit(instr);
+    }
+
     pub(super) fn indirect_call(&mut self, sig: SigId, args: &[Value], result: Option<Value>) {
         let signature = self.module.signature(sig);
         let ty = self.link.type_of(self.unit, sig);
@@ -533,6 +581,13 @@ impl<'ir> Codegen<'_, '_, '_, 'ir, '_> {
             }
         }
     }
+}
+
+/// The callee of a `musttail` call ([`Codegen::tail_call`]).
+#[derive(Clone, Copy)]
+pub(super) enum TailCallee {
+    Direct(FuncId),
+    Indirect(SigId),
 }
 
 /// An argument of a runtime routine.

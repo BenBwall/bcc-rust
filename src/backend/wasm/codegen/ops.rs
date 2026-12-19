@@ -117,10 +117,26 @@ impl Codegen<'_, '_, '_, '_, '_> {
                 self.atomic(op, ty, align, args, result);
             },
             | InstData::DynAlloca { size, align, .. } => self.dyn_alloca(size, align, result),
-            // The module's features are the MVP's and a few later ones, which
-            // do not include the tail-call proposal's `return_call`: a `tail`
-            // call is an ordinary one, and a `musttail` call, which must not
-            // be, is refused.
+            // A `tail` call is an ordinary one. A `musttail` call, which must
+            // not be, is the tail-call proposal's `return_call` under
+            // `-mtail-call` (`calls.rs`) and refused without it, where Clang
+            // does not know the attribute.
+            | InstData::Call {
+                tail: TailCall::MustTail,
+                func,
+                args,
+            } if self.tail_calls => {
+                let args = self.body.value_list(args);
+                self.tail_call(super::calls::TailCallee::Direct(func), args, result);
+            },
+            | InstData::CallIndirect {
+                tail: TailCall::MustTail,
+                sig,
+                args,
+            } if self.tail_calls => {
+                let args = self.body.value_list(args);
+                self.tail_call(super::calls::TailCallee::Indirect(sig), args, result);
+            },
             | InstData::Call {
                 tail: TailCall::MustTail,
                 ..
@@ -129,8 +145,7 @@ impl Codegen<'_, '_, '_, '_, '_> {
                 tail: TailCall::MustTail,
                 ..
             } => self.refuse(
-                "a 'musttail' call: its features do not include the tail-call proposal \
-                 (return_call)",
+                "a 'musttail' call without -mtail-call (the tail-call proposal's return_call)",
             ),
             | InstData::Call { func, args, .. } => {
                 let args = self.body.value_list(args);

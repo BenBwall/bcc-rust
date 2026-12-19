@@ -714,6 +714,7 @@ impl Cli {
                 .map(|option| option == "-foptimize-sibling-calls"),
             shared_library: self.code_generation.shared,
             omit_unwind_tables: self.omits_unwind_tables(),
+            wasm_tail_call: self.target.is_wasm() && self.last_of("-mtail-call", "-mno-tail-call"),
         }
     }
 
@@ -932,6 +933,44 @@ impl Cli {
             .rfind(|option| Relocation::parse(option).is_some())
             .filter(|option| Relocation::parse(option) != Some(Relocation::Static))
             .map(String::as_str)
+    }
+
+    /// Reports `-mtail-call` and `-mno-tail-call` for a target other than
+    /// WebAssembly, as Clang refuses them ("unsupported option '-mtail-call'
+    /// for target ..."); GCC, which has no WebAssembly target, knows neither.
+    /// Returns whether any was reported, each an error.
+    pub(super) fn report_wasm_options_off_wasm(&self) -> bool {
+        use super::driver::{
+            Severity,
+            report,
+        };
+        if self.target.is_wasm() {
+            return false;
+        }
+        let gcc = CompilerIdentity::from(self.compiler_identity) == CompilerIdentity::Gcc;
+        let triple = self.target.triple();
+        let mut failed = false;
+        for option in &self.language_option {
+            let option = option.as_str();
+            if !matches!(option, "-mtail-call" | "-mno-tail-call") {
+                continue;
+            }
+            failed = true;
+            if gcc {
+                report(
+                    self,
+                    Severity::Error,
+                    format_args!("unrecognized command-line option '{option}'"),
+                );
+            } else {
+                report(
+                    self,
+                    Severity::Error,
+                    format_args!("unsupported option '{option}' for target '{triple}'"),
+                );
+            }
+        }
+        failed
     }
 
     /// Reports the x86 feature options a WebAssembly target has no use for,
@@ -1887,6 +1926,8 @@ impl LanguageFlag {
             | "-fno-unwind-tables"
             | "-masm=intel"
             | "-masm=att"
+            | "-mtail-call"
+            | "-mno-tail-call"
             | "-fno-omit-frame-pointer"
             | "-fomit-frame-pointer"
             | "-fsplit-stack"

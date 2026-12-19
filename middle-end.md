@@ -3937,6 +3937,9 @@ builtin setjmp, inline assembly with instructions in its template or
 operands constrained to x86 registers, file-scope assembly,
 `__builtin_return_address`, the time-stamp counter, `f16` conversions and
 an atomic compare-exchange of an object without a lock-free size.
+Of the tail-call proposal, `-mtail-call` enables `return_call` and
+`return_call_indirect` (see "Sibling calls"); the module carries no
+`target_features` section, which Clang's linked modules have.
 
 **Linking** (`link.rs`). The program's module and, for WASI, the bundled
 runtime's modules are linked by name, keeping only what `_start` (WASI) or
@@ -6677,10 +6680,17 @@ it at compile time, while the LLVM back end makes the jump, as Clang does
 after its `-Wreturn-stack-address` warning. Its objects are not on a machine stack, so the
 GCC tests that compare stack addresses across a recursion still fail there.
 
-**WebAssembly.** The module's features do not include the tail-call
-proposal (`return_call`): a `tail` call is an ordinary one, and a
-`musttail` call is refused ("the WebAssembly back end does not support a
-'musttail' call: ...").
+**WebAssembly.** A `tail` call is an ordinary one. Under `-mtail-call`
+(`CodeOptions::wasm_tail_call`, also `__wasm_tail_call__`), a `musttail`
+call is the tail-call proposal's `return_call` or `return_call_indirect`
+after the epilogue (`codegen/calls.rs`, `tail_call`), refused by name when
+an argument or the result travels through either frame's memory (a
+variadic list, an `i128` or `f128`, a structure), which LLVM refuses too.
+Without the option Clang does not know the attribute on WebAssembly, and
+neither does bcc (`language-standards.md`, `musttail`), so a `musttail`
+call reaches the back end only from textual IR, where it is refused.
+`-mtail-call` and `-mno-tail-call` name a WebAssembly feature: other targets
+refuse them as Clang does (2026-12-19).
 
 **Testing.** `scripts/tail_call_differential.py` generates caller/callee
 pairs (0 to 12 arguments of integer, floating, `long double`, `__int128`

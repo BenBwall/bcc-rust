@@ -180,6 +180,10 @@ pub(crate) fn write_module(
                 | Instr::Return => write!(out, "return")?,
                 | Instr::Call(callee) => write!(out, "call ${}", Id(module.function_name(callee)))?,
                 | Instr::CallIndirect(ty) => write!(out, "call_indirect (type $t{ty})")?,
+                | Instr::ReturnCall(callee) =>
+                    write!(out, "return_call ${}", Id(module.function_name(callee)))?,
+                | Instr::ReturnCallIndirect(ty) =>
+                    write!(out, "return_call_indirect (type $t{ty})")?,
                 | Instr::Drop => write!(out, "drop")?,
                 | Instr::Select => write!(out, "select")?,
                 | Instr::LocalGet(index) => write!(out, "local.get ${}", local(index))?,

@@ -15,7 +15,10 @@ use crate::{
         CompilerConfiguration,
         ExtensionPolicy,
     },
-    target::Target,
+    target::{
+        CodeOptions,
+        Target,
+    },
 };
 
 /// Compiles `source` for WASI, unoptimized and optimized, and checks that
@@ -203,4 +206,81 @@ fn posix_memalign_aligns_and_returns_its_error() {
                   64, 100) || (unsigned long)p % 64) return 2;\n  free(p);\n  return \
                   posix_memalign(&p, 16, (size_t)-1) == ENOMEM ? 0 : 3;\n}\n";
     runs_with_status("posix-memalign", source, 0);
+}
+
+/// The configuration `-mtail-call` selects, or Clang's default without it.
+fn tail_calls(enabled: bool) -> CompilerConfiguration {
+    CompilerConfiguration::default()
+        .with_target(Target::Wasm32Wasi)
+        .with_gnu_extensions(true)
+        .with_code_options(CodeOptions {
+            wasm_tail_call: enabled,
+            ..CodeOptions::default()
+        })
+}
+
+/// With `-mtail-call` a `musttail` call, direct or through a pointer, is a
+/// `return_call`, so a million mutually recursive calls run in constant
+/// stack, as Clang's do; without it Clang does not know the attribute,
+/// whose call is an ordinary one, and neither does bcc. Unoptimized only:
+/// bcc's inliner makes the `musttail` calls it copies ordinary ones, also
+/// at a `musttail` call site, on every target
+/// (`docs/research/wasm-arm-triage-2026-12-19.md`).
+#[test]
+fn musttail_calls_return_call_under_mtail_call() {
+    let source = "int odd(unsigned n);\nint (*volatile next)(unsigned) = odd;\nint even(unsigned \
+                  n) {\n  if (n == 0) return 1;\n  __attribute__((musttail)) return next(n - \
+                  1);\n}\nint odd(unsigned n) {\n  if (n == 0) return 0;\n  \
+                  __attribute__((musttail)) return even(n - 1);\n}\nint main(void) { return \
+                  even(1000000) ? 0 : 1; }\n";
+    let text = |enabled| {
+        compile_configured(source, tail_calls(enabled), false, |compiled| {
+            let mut text = String::new();
+            compiled.write_text(&mut text).unwrap();
+            (compiled.bytes.to_vec(), text)
+        })
+        .unwrap()
+    };
+    // Without the feature the attribute is unknown and the calls ordinary.
+    assert!(!text(false).1.contains("return_call"));
+    let (bytes, text) = text(true);
+    assert!(
+        text.contains("return_call $even") && text.contains("return_call_indirect"),
+        "{text}"
+    );
+    if !node_available() {
+        eprintln!("note: node is not on the path; skipping the WebAssembly tail-call run");
+        return;
+    }
+    validate("tail-calls", &bytes).unwrap();
+    let run = run("tail-calls", &bytes);
+    assert_eq!(run.status, 0, "{}", run.stderr);
+}
+
+/// `-mtail-call` defines `__wasm_tail_call__` and makes `musttail` an
+/// attribute `__has_attribute` knows, as in Clang 23.
+#[test]
+fn tail_call_feature_answers_as_clang() {
+    for enabled in [false, true] {
+        let want = u8::from(enabled);
+        let source = format!(
+            "#if __has_attribute(musttail) != {want} || defined(__wasm_tail_call__) != \
+             {want}\n#error mismatch\n#endif\nint main(void) {{ return 0; }}\n"
+        );
+        compile_configured(&source, tail_calls(enabled), false, |_| ())
+            .unwrap_or_else(|error| panic!("-mtail-call {enabled}: {error}"));
+    }
+}
+
+/// A tail call that passes a structure through the caller's frame cannot
+/// leave that frame first, so it is refused by name (by ABI lowering, as
+/// on every target whose convention passes it in memory), as LLVM refuses
+/// a WebAssembly tail call with stack arguments.
+#[test]
+fn tail_calls_with_arguments_in_memory_are_refused() {
+    let source = "struct pair { int a, b; };\nint take(struct pair p) { return p.a + p.b; }\nint \
+                  give(struct pair p) { __attribute__((musttail)) return take(p); }\nint \
+                  main(void) { struct pair p = { 1, 2 }; return give(p) - 3; }\n";
+    let error = compile_configured(source, tail_calls(true), false, |_| ()).unwrap_err();
+    assert!(error.contains("MustTailArgument"), "{error}");
 }

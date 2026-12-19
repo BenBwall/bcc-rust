@@ -89,6 +89,7 @@ pub(crate) fn generate<'a>(
     unit: usize,
     func: FuncId,
     jump_tables: bool,
+    tail_calls: bool,
     arena: &'a Bump,
     scratch: &Bump,
 ) -> Result<Function<'a>, &'static str> {
@@ -132,6 +133,7 @@ pub(crate) fn generate<'a>(
         block_labels: ArenaVec::new_in(scratch),
         dispatching: false,
         jump_tables,
+        tail_calls,
         error: None,
     };
     codegen.run(scratch)?;
@@ -190,6 +192,8 @@ pub(super) struct Codegen<'l, 'a, 'm, 'ir, 's> {
     /// (`codegen/control.rs`); `-fno-jump-tables` clears it. GCC manual,
     /// "Code Gen Options".
     jump_tables:    bool,
+    /// `-mtail-call`: a `musttail` call is a `return_call`.
+    tail_calls:     bool,
     /// The first construct the back end refused, reported after the walk.
     error:          Option<&'static str>,
 }
