@@ -3821,13 +3821,12 @@ follows.
   extracts and inserts, gathers and scatters, expansion and compression,
   conversions, integer reductions, the mask operations, and the masked
   scalar operations), AVX512BW's byte and word operations, AVX512VL's
-  masked forms of the integer ones and its masked loads and stores, CD,
-  BITALG, VBMI, VBMI2, IFMA, VNNI and AVX-VNNI, VPOPCNTDQ, VPCLMULQDQ, VAES
-  and GFNI, each with Clang's signature and `target`; the differential
-  checks each against the Clang-compiled run on every arm. Not yet: the
-  embedded-rounding and SAE (`_round`) forms, AVX512DQ, AVX512VL's
-  floating-point masked forms, the floating reductions, `getexp`, `getmant`,
-  `fixupimm`, `scalef`, `rcp14` and `rsqrt14`, FP16 and BF16
+  masked forms and its masked loads and stores, CD, BITALG, VBMI, VBMI2,
+  IFMA, VNNI and AVX-VNNI, VPOPCNTDQ, VPCLMULQDQ, VAES and GFNI, each with
+  Clang's signature and `target`; the differential checks each against the
+  Clang-compiled run on every arm. Not yet: the embedded-rounding and SAE
+  (`_round`) forms, AVX512DQ, the floating reductions, `getexp`,
+  `getmant`, `fixupimm`, `scalef`, `rcp14` and `rsqrt14`, FP16 and BF16
   (`docs/design/avx512.md`). `<immintrin.h>` loads them only for a
   unit that names what they declare: the command line preprocesses lazily
   first and starts again with them when the unit does
