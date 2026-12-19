@@ -633,9 +633,13 @@ impl<'tu, 'x> Expander<'_, 'tu, '_, 'x> {
     /// (`should_stack_file` in GCC 14's `libcpp/files.cc`). Clang goes by the
     /// file alone.
     fn gcc_once_copy(&mut self, header: u32) -> bool {
-        #[cfg(feature = "native")]
         if self.context.configuration.compiler_identity().rules()
-            == crate::configuration::RuleSet::Gcc
+            != crate::configuration::RuleSet::Gcc
+        {
+            return false;
+        }
+        // Only a host file system has times to compare.
+        #[cfg(feature = "native")]
         {
             let identity = self.context.file_identity(header);
             for index in 0..self.state.once_files.len() {
