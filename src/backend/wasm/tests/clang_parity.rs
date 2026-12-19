@@ -4,11 +4,19 @@
 
 use super::execution::{
     compile,
+    compile_configured,
     node_available,
     run,
     validate,
 };
-use crate::target::Target;
+use crate::{
+    configuration::{
+        CStandard,
+        CompilerConfiguration,
+        ExtensionPolicy,
+    },
+    target::Target,
+};
 
 /// Compiles `source` for WASI, unoptimized and optimized, and checks that
 /// each module validates and exits with `status`.
@@ -105,4 +113,20 @@ fn program_definitions_replace_the_runtime_s() {
     let source = "#include <stdlib.h>\nint calls;\nint abs(int x) { calls++; return x < 0 ? -x : \
                   x; }\nint main(void) { return abs(-4) == 4 && calls == 1 ? 0 : 1; }\n";
     runs_with_status("override", source, 0);
+}
+
+/// The bundled headers spell `restrict` as `__restrict`, which C89 and
+/// GNU89 modes, where `restrict` is an ordinary identifier, also accept
+/// (`920501-9.c`, `930513-1.c`).
+#[test]
+fn bundled_headers_compile_in_c89_modes() {
+    let source = "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include \
+                  <inttypes.h>\nint main(void) { char b[8]; return sprintf(b, \"%d\", 4) != 1; }\n";
+    for gnu in [false, true] {
+        let configuration = CompilerConfiguration::new(CStandard::C89, ExtensionPolicy::Allow)
+            .with_target(Target::Wasm32Wasi)
+            .with_gnu_extensions(gnu);
+        compile_configured(source, configuration, false, |_| ())
+            .unwrap_or_else(|error| panic!("C89, GNU {gnu}: {error}"));
+    }
 }
