@@ -8,6 +8,8 @@ use super::{
     ExtensionPolicy,
     Feature,
     FeatureOrigin,
+    INLINE_LIBRARY,
+    INLINE_NONE,
     MsvcFeature,
     features::MSVC_COMPATIBILITY,
 };
@@ -268,7 +270,11 @@ impl CompilerConfiguration {
 
     /// `-fno-inline` (true) or `-finline`: the last one decides.
     pub(crate) const fn with_no_inline(mut self, no_inline: bool) -> Self {
-        self.no_inline = no_inline;
+        self.inlining = if no_inline {
+            self.inlining | INLINE_NONE
+        } else {
+            self.inlining & !INLINE_NONE
+        };
         self
     }
 
@@ -276,7 +282,7 @@ impl CompilerConfiguration {
     /// unoptimized compilation does too. bcc's inliners do not read it
     /// yet; it decides `__NO_INLINE__`.
     pub(crate) const fn no_inline(self) -> bool {
-        self.no_inline
+        self.inlining & INLINE_NONE != 0
     }
 
     /// Marks the unit as a C library a program links with, as the
@@ -287,14 +293,18 @@ impl CompilerConfiguration {
     /// expands no call to an external function of the unit, which the
     /// linker may replace ([`crate::pipeline`]).
     pub(crate) const fn with_interposable_library(mut self, library: bool) -> Self {
-        self.interposable_library = library;
+        self.inlining = if library {
+            self.inlining | INLINE_LIBRARY
+        } else {
+            self.inlining & !INLINE_LIBRARY
+        };
         self
     }
 
     /// Whether the unit is such a library
     /// ([`Self::with_interposable_library`]).
     pub(crate) const fn interposable_library(self) -> bool {
-        self.interposable_library
+        self.inlining & INLINE_LIBRARY != 0
     }
 
     /// `-fstrict-flex-arrays=N` (`-fstrict-flex-arrays` is level 3 and
@@ -1518,8 +1528,7 @@ impl CompilerConfiguration {
             literal_one_date_macros: false,
             hosted: true,
             optimization: (false, false),
-            no_inline: false,
-            interposable_library: false,
+            inlining: 0,
             strict_flex_arrays: 0,
             debug_info: None,
             stack_locals: false,
