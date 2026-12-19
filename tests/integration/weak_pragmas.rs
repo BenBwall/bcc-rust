@@ -35,7 +35,9 @@ mod tests {
     fn each_identity_aliases_where_its_compiler_does() {
         const ALIAS: &str = "function @a() weak alias @b";
         const OBJECT: &str = "global @a weak size 4, align 4 alias @b";
-        let cases: &[(&str, Option<&[&str]>, Option<&[&str]>)] = &[
+        /// The IR lines a unit must print, or `None` for a rejected unit.
+        type Lines = Option<&'static [&'static str]>;
+        let cases: &[(&str, Lines, Lines)] = &[
             // Before and after the target's definition, functions and
             // objects, and a static target.
             (

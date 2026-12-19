@@ -212,9 +212,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 match subject {
                     | Subject::Object { binding, .. } => {
                         let entity = self.entity_of(binding);
-                        _ = self.attributes.nonstring.insert(entity, ());
+                        _ = self.attributes.nonstring.insert(Some(entity), ());
                     },
-                    | Subject::Member(_) => self.attributes.nonstring_members = true,
+                    | Subject::Member(_) => _ = self.attributes.nonstring.insert(None, ()),
                     | _ => {},
                 }
             }
@@ -1593,10 +1593,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         &mut self,
         binding: Option<usize>,
     ) -> bool {
-        let Some(binding) = binding else {
-            return self.attributes.nonstring_members;
-        };
-        let entity = self.entity_of(binding);
+        let entity = binding.map(|binding| self.entity_of(binding));
         self.attributes.nonstring.contains_key(&entity)
     }
 
@@ -2234,9 +2231,9 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     bare_weakrefs: ArenaVec<'s, (usize, SourceVectors)>,
     /// Stable linked semantic identities with an alias request, one each.
     pub(super) alias_names: ArenaMap<'s, StringCacheId, usize>,
-    /// The objects declared GNU `nonstring`, and whether any member is.
-    nonstring: ArenaMap<'s, EntityId, ()>,
-    pub(super) nonstring_members: bool,
+    /// The objects declared GNU `nonstring`, and `None` once any member
+    /// is.
+    pub(super) nonstring: ArenaMap<'s, Option<EntityId>, ()>,
     /// The `#pragma weak` lines analysis has reached (`weak_pragmas.rs`).
     pub(super) weak: super::weak_pragmas::WeakPragmaState<'s>,
     /// Validated cleanups by declarator identity, waiting for the end of
@@ -2343,7 +2340,6 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             alias_names:         ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             weak:                super::weak_pragmas::WeakPragmaState::new_in(scratch),
             nonstring:           ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            nonstring_members:   false,
             pending_cleanups:    ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             before_definition:   ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             initializing_jumps:  ArenaVec::new_in(scratch),

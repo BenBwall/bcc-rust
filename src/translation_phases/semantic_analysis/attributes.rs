@@ -540,7 +540,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     .written_attributes_named(specifier, &["nonstring"])
                     .is_empty()
             {
-                self.attributes.nonstring_members = true;
+                _ = self.attributes.nonstring.insert(None, ());
             }
         }
     }
