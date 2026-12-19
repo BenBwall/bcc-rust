@@ -632,8 +632,13 @@ the eight AVX512VL VNNI cases GCC's own functions refuse; under the GCC
 identity VAES now passes its 8 (before: 8 refused).
 
 **Projects.** libdeflate, zlib-ng, libsodium and xxHash, Clang personality,
-both back ends, rerun with this round's build: as the table above (all
-pass; libsodium 80/80 and zlib-ng 69/69 on both).
+both back ends, rerun with this round's build, and again with the build
+merged with `main` through #549's merged `real_world_builds.py` and its
+tracked manifest against the pinned Clang: as the table above (all pass;
+libsodium 80/80 and zlib-ng 69/69 on both; configure differences only the
+linker's path in libsodium and zlib-ng's three native probes; xxHash
+dispatches `SSE2, AVX2, AVX512F` in both arms, as Clang's). The campaign
+record's L1 (`real-world-builds-2026-12-18.md`) says so too.
 
 **Cost.** For a unit without AVX-512 the round changes nothing in bcc IR,
 LLVM IR, assembly or objects (compared with `114408d` for `int main`, the
