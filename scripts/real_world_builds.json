@@ -1395,7 +1395,7 @@
  },
  "mbedtls": {
   "version": "3.6.2",
-  "summary": "Mbed TLS; CMake (-Werror off: Clang 23 itself warns of a test's unterminated string), AES-NI/PCLMUL/SHA intrinsics or assembly with run-time detection; ctest (its ~100 suites) and the self-test",
+  "summary": "Mbed TLS; CMake (-Werror off: with it on, Clang 23 and bcc's Clang personality both stop at a test's unterminated string), AES-NI/PCLMUL/SHA intrinsics or assembly with run-time detection; ctest (its ~100 suites) and the self-test",
   "archives": [
    {
     "file": "mbedtls-3.6.2.tar.bz2",
@@ -1782,7 +1782,7 @@
  },
  "nginx": {
   "version": "1.26.2",
-  "summary": "nginx; its own configure script with its own compiler probes (objs/ngx_auto_config.h), system OpenSSL, PCRE2 and zlib, -Wno-error (Clang 23 warns of its HTTP/2 tables); a loopback smoke test",
+  "summary": "nginx; its own configure script with its own compiler probes (objs/ngx_auto_config.h), system OpenSSL, PCRE2 and zlib, -Wno-error (with -Werror, Clang 23 and bcc's Clang personality both stop at its HTTP/2 tables' unterminated strings); a loopback smoke test",
   "archives": [
    {
     "file": "nginx-1.26.2.tar.gz",
