@@ -135,6 +135,21 @@ class GenerationTests(unittest.TestCase):
         cast = intrinsic("_mm256_castps128_ps256", [("value", "__m128")], "__m256", "avx")
         source, _ = audit.program_source(audit.make_cases(cast), [audit.RUN] * 3)
         self.assertIn('dump("_mm256_castps128_ps256#0", &r, 16);', source)
+        wide = intrinsic("_mm512_castsi256_si512", [("value", "__m256i")], "__m512i", "avx512f")
+        source, _ = audit.program_source(audit.make_cases(wide), [audit.RUN] * 3)
+        self.assertIn('dump("_mm512_castsi256_si512#0", &r, 32);', source)
+
+    def test_avx512_operands_and_features(self):
+        add = intrinsic("_mm512_mask_add_ps", [("value", "__m512"), ("value", "__mmask16"),
+                                               ("value", "__m512"), ("value", "__m512")],
+                        "__m512", "avx512f")
+        source, _ = audit.program_source(audit.make_cases(add), [audit.RUN] * 3)
+        self.assertIn("__m512 a0; fill(&a0, sizeof a0,", source)
+        self.assertIn("'f');", source)
+        self.assertIn('target("avx512f")', source)
+        self.assertEqual(audit.HOST_FLAGS["avx512vnni"], "avx512_vnni")
+        self.assertEqual(audit.vector_type("vector of 16 'float' values"), "__m512")
+        self.assertEqual(audit.vector_type("vector of 8 'long long' values"), "__m512i")
 
 
 class JudgementTests(unittest.TestCase):
