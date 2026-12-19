@@ -241,7 +241,9 @@ def compare(reference, bcc):
     Returns `(both, missed, extra, regrouped)`: the matched pairs' reference
     diagnostics, the reference's unmatched ones, bcc's unmatched ones, and
     `(reference, bcc)` pairs left unmatched on one line with one severity and
-    different groups.
+    different groups. Within a key, and among the candidates for a
+    regrouping, diagnostics of one message class pair first, so that two
+    diagnostics of one line are not paired across.
     """
     pending = collections.defaultdict(list)
     for diagnostic in bcc:
@@ -250,7 +252,7 @@ def compare(reference, bcc):
     for diagnostic in reference:
         bucket = pending.get(diagnostic_key(diagnostic))
         if bucket:
-            bucket.pop(0)
+            bucket.remove(best_partner(diagnostic, bucket))
             both.append(diagnostic)
         else:
             missed.append(diagnostic)
@@ -258,16 +260,24 @@ def compare(reference, bcc):
     regrouped = []
     unpaired = []
     for diagnostic in missed:
-        partner = next((candidate for candidate in extra
-                        if candidate["file"] == diagnostic["file"]
-                        and candidate["line"] == diagnostic["line"]
-                        and candidate["severity"] == diagnostic["severity"]), None)
-        if partner is None:
+        candidates = [candidate for candidate in extra
+                      if candidate["file"] == diagnostic["file"]
+                      and candidate["line"] == diagnostic["line"]
+                      and candidate["severity"] == diagnostic["severity"]]
+        if not candidates:
             unpaired.append(diagnostic)
         else:
+            partner = best_partner(diagnostic, candidates)
             extra.remove(partner)
             regrouped.append((diagnostic, partner))
     return both, unpaired, extra, regrouped
+
+
+def best_partner(diagnostic, candidates):
+    """The first candidate of `diagnostic`'s message class, or the first."""
+    words = message_class(diagnostic["message"])
+    return next((candidate for candidate in candidates
+                 if message_class(candidate["message"]) == words), candidates[0])
 
 
 def is_middle_end(identity, diagnostic):
@@ -513,12 +523,12 @@ def tally(results):
     for result in results:
         identity, corpus = result["identity"], result["corpus"]
         unit = unit_name(result)
+        if failed(result.get("bcc_status", "")) and not failed(result.get("reference_status", "")):
+            status = str(result["bcc_status"]).split(":")[0]
+            note(row(identity, corpus, f"bcc {status}"), "extra", unit, {"file": unit, "line": 0})
         if not comparable(result):
             continue
         both, missed, extra, regrouped = compare(result["reference"], result["bcc"])
-        if result.get("bcc_status") in ("timeout", "crash"):
-            note(row(identity, corpus, f"bcc {result['bcc_status']}"), "extra", unit,
-                 {"file": unit, "line": 0})
         for diagnostic in both:
             note(row(identity, corpus, diagnostic_class(diagnostic)), "both", unit, diagnostic)
         for diagnostic in missed:
@@ -533,11 +543,17 @@ def tally(results):
     return table
 
 
+def failed(status):
+    """Whether a run's status says the compiler did not finish: it timed
+    out, crashed or could not be started."""
+    status = str(status)
+    return status in ("timeout", "crash") or status.startswith("failed")
+
+
 def comparable(result):
-    """Whether a unit's two runs can be compared: the reference finished, and
-    neither run's diagnostics were cut at [`KEPT_DIAGNOSTICS`]."""
-    status = str(result.get("reference_status", ""))
-    return not (status in ("timeout", "crash") or status.startswith("failed")
+    """Whether a unit's two runs can be compared: both compilers finished,
+    and neither run's diagnostics were cut at [`KEPT_DIAGNOSTICS`]."""
+    return not (failed(result.get("reference_status", "")) or failed(result.get("bcc_status", ""))
                 or result.get("reference_dropped") or result.get("bcc_dropped"))
 
 
@@ -576,6 +592,7 @@ def summary(results):
     units = collections.defaultdict(set)
     for result in results:
         key = (result["identity"], result["corpus"])
+        counts[key + ("bcc_crash",)] += failed(result.get("bcc_status", ""))
         if not comparable(result):
             counts[key + ("skipped",)] += 1
             continue
@@ -586,7 +603,6 @@ def summary(results):
         counts[key + ("extra",)] += len(extra)
         counts[key + ("regrouped",)] += len(regrouped)
         counts[key + ("exact",)] += not (missed or extra or regrouped)
-        counts[key + ("bcc_crash",)] += result.get("bcc_status") in ("timeout", "crash")
     return counts, units
 
 

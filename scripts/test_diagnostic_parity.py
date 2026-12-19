@@ -104,6 +104,16 @@ class CompareTests(unittest.TestCase):
         self.assertEqual([(r["group"], b["group"]) for r, b in regrouped],
                          [("gnu-label-as-value", "pedantic")])
 
+    def test_one_message_class_pairs_first(self):
+        both, missed, extra, regrouped = parity.compare(
+            [diagnostic(4, "", "error", message="expected ';'"),
+             diagnostic(4, "pedantic", message="label 'x' as value")],
+            [diagnostic(4, "gnu-label-as-value", message="label 'y' as value"),
+             diagnostic(4, "", "error", message="other words")])
+        self.assertEqual(len(both), 1)
+        self.assertEqual([(r["message"], b["message"]) for r, b in regrouped],
+                         [("label 'x' as value", "label 'y' as value")])
+
     def test_another_severity_is_no_regrouping(self):
         _, missed, extra, regrouped = parity.compare(
             [diagnostic(4, "x", "error")], [diagnostic(4, "x", "warning")])
@@ -158,6 +168,16 @@ class ReportTests(unittest.TestCase):
         counts, units = parity.summary(results)
         text = parity.render_markdown(parity.tally(results), counts, units, 10, 2)
         self.assertIn("| gcc | suite | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 |", text)
+
+    def test_a_compiler_that_did_not_start_is_not_compared(self):
+        missing = self.result("suite", "a.c", [diagnostic(1, "x")], [])
+        missing["bcc_status"] = "failed: [Errno 2] No such file or directory"
+        counts, _ = parity.summary([missing])
+        self.assertEqual(counts[("gcc", "suite", "exact")], 0)
+        self.assertEqual(counts[("gcc", "suite", "skipped")], 1)
+        self.assertEqual(counts[("gcc", "suite", "bcc_crash")], 1)
+        self.assertEqual([entry["class"] for entry in parity.tally([missing]).values()],
+                         ["bcc failed"])
 
     def test_cut_and_failed_units_are_not_compared(self):
         cut = self.result("suite", "a.c", [diagnostic(1, "x")], [])
