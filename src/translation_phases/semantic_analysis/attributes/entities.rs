@@ -1957,12 +1957,23 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let tu = self.types.tu;
         let mut aliases = ArenaVec::new_in(tu);
         let names = self.alias_symbols();
+        let clang_rules = self.context.configuration.compiler_identity().rules() == RuleSet::Clang;
+        let labels = self.assembler_labels();
         for index in 0..self.attributes.aliases.len() {
             let request = self.attributes.aliases[index];
             let alias = self.bindings[request.binding];
+            // A pragma's alias whose name the unit defines, an `inline` body
+            // included; Clang's alias takes a tentative definition after it
+            // in, as GCC does not.
             if self
                 .linked_entity(self.function_identity(request.binding))
                 .is_some_and(|(_, defined)| defined)
+                || request.pragma
+                    && if clang_rules {
+                        self.has_body_or_initializer(request.binding)
+                    } else {
+                        self.has_any_definition(request.binding)
+                    }
             {
                 self.error(
                     SemanticErrorKind::AliasDefinition,
@@ -1970,6 +1981,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     Some(alias.name.name),
                     None,
                 );
+                continue;
+            }
+            // Clang's alias of a pragma keeps its own name where a later
+            // declaration gives the name an assembler label, which bcc
+            // refuses by name.
+            if request.pragma
+                && clang_rules
+                && labels.contains_key(&self.function_identity(request.binding))
+            {
+                self.refuse(UnsupportedAttribute::WeakPragmaAlias, request.source);
                 continue;
             }
             // Both compilers resolve an alias as they generate code.
@@ -2185,7 +2206,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// The assembler label of each linked entity that has one, by its
     /// identity: the first, as entity facts keep it; `None` for a label no
     /// alias names, whose text was never interned.
-    fn assembler_labels(&self) -> ArenaMap<'s, StringCacheId, Option<StringCacheId>> {
+    pub(super) fn assembler_labels(&self) -> ArenaMap<'s, StringCacheId, Option<StringCacheId>> {
         let mut labels = ArenaMap::with_hasher_in(FxBuildHasher, self.scratch);
         for request in &self.symbol_requests {
             let Some((declarator, name)) = request.label() else {

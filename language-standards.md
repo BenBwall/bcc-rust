@@ -2078,20 +2078,33 @@ not; Clang carries a pragma out where it reads it if a file-scope
 declaration answers the name it looks up (`name`, or `target` in the alias
 form), and otherwise at the first later declaration with external linkage.
 The alias form then declares `name` with `target`'s type, so later code may
-call it; Clang drops the alias of a `name` the unit defines and an alias of an
-alias, and keeps the first of two aliases of one name, where GCC refuses the
-definition, makes the alias of an alias and keeps the last. Clang leaves
-strong a definition it emitted before the pragma and an undefined entity it
-referenced before it from an external function's body or an external object's
-initializer, which it generates as it reads them. Clang replaces macros in
+call it, even within the function body or declaration that holds the pragma
+or declares `target`; a `name` declared already stays declared beside it, so
+a later use of it is ambiguous (`reference to 'a' is ambiguous`). Clang drops
+the alias of a `name` whose definition it emits and an alias of an alias,
+keeps the first of two aliases of one name, refuses an alias of itself (a
+cycle) and takes a later tentative definition of `name` into the alias,
+where GCC refuses any definition of `name` (an `inline` one included), makes
+the alias of an alias and keeps the last. Clang leaves strong a definition it
+emitted before the pragma and an undefined entity it referenced before it
+from code it generates as it reads it: an external definition's body (an
+`extern inline` one included), an external object's initializer, and what
+`used` retains. Clang replaces macros in
 both operands and GCC in neither. A name no declaration answers gets Clang's
 `weak identifier 'x' never declared` after the unit; a malformed pragma each
 compiler's warning (Clang ignores a pragma with tokens after its operands,
 GCC carries it out). bcc carries out the Clang identities' pragmas between
-external declarations (one in a function body after it), and before a
-function's body for an alias whose target it defines, and refuses by name an
-alias whose `name` is declared with another kind, type or linkage than
-`target`, which Clang declares twice over. Semantic analysis also keeps the
+external declarations (one in a function body after it), at a use of `name`
+that follows the pragma within one, and before a function's body for an
+alias whose target it defines. It refuses by name, under Clang, an alias
+whose `name` names another entity, which Clang makes a second symbol of the
+name beside: one declared before with another kind, type or linkage (a
+`static` one included), with an assembler label, or with a definition Clang
+does not emit (an `inline` one); and under GCC a `static` `name` declared
+after the pragma, which GCC makes a global alias. On WebAssembly a function's
+alias is exported beside it as another name of the function, as a
+freestanding module exports its external functions (`middle-end.md`, where
+Clang's default hidden visibility exports neither). Semantic analysis also keeps the
 names, so the values Clang's evaluator would not fold for a weak entity stay
 unfolded where the dead-code model reads them (`semantic-analysis.md`). Under the GCC
 identity, `#pragma scalar_storage_order big-endian` (GCC reads only `big`),

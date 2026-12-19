@@ -130,6 +130,84 @@ mod tests {
                 Some(&[ALIAS]),
             ),
             ("void b(void) {}\n#pragma weak a =\n", Some(&[]), Some(&[])),
+            // `NAME` with a body neither emits: Clang's alias, a second
+            // symbol of the name, is refused by name (it reached the IR
+            // verifier with a body and an alias target); GCC refuses it.
+            (
+                "inline int a(void) { return 8; }\nint b(void) { return 9; }\n#pragma weak a = b\n",
+                None,
+                None,
+            ),
+            (
+                "static int a(void) { return 8; }\nint b(void) { return 9; }\n#pragma weak a = b\n",
+                None,
+                None,
+            ),
+            (
+                "static int a;\nint b = 9;\n#pragma weak a = b\n",
+                None,
+                None,
+            ),
+            // An assembler label on `NAME`: Clang's alias keeps the name,
+            // which bcc refuses by name; GCC's takes the label.
+            (
+                "extern int a __asm__(\"alias\");\nint b = 9;\n#pragma weak a = b\n",
+                None,
+                Some(&["global @alias weak size 4, align 4 alias @b"]),
+            ),
+            // Clang's alias is a declaration of its own, with its own
+            // visibility; GCC's takes the declaration's.
+            (
+                "extern int a __attribute__((visibility(\"hidden\")));\nint b = 1;\n#pragma weak \
+                 a = b\n",
+                Some(&[OBJECT]),
+                Some(&["global @a weak size 4, align 4 hidden alias @b"]),
+            ),
+            // Clang: a use after the pragma of a `NAME` declared before it
+            // finds both declarations.
+            (
+                "int a(void);\nint b(void) { return 1; }\n#pragma weak a = b\nint u(void) { \
+                 return a(); }\n",
+                None,
+                Some(&["function @a() -> i32 weak alias @b"]),
+            ),
+            (
+                "int b = 1;\nint u(void) { extern int a;\n#pragma weak a = b\nreturn a; }\n",
+                None,
+                Some(&[OBJECT]),
+            ),
+            // An alias of itself is a cycle under both.
+            ("int a = 1;\n#pragma weak a = a\n", None, None),
+            // Clang carries the pragma out where it reads it, or where
+            // `TARGET` is declared, within a function body or a declaration
+            // too, at a block-scope `TARGET` included; GCC declares nothing.
+            (
+                "int b(void) {\n#pragma weak a = b\nreturn a(); }\n",
+                Some(&["function @a() -> i32 weak alias @b"]),
+                None,
+            ),
+            (
+                "#pragma weak a = b\nint u(int x) { extern int b(void); return x ? a() : b(); \
+                 }\nint b(void) { return 7; }\n",
+                Some(&["function @a() -> i32 weak alias @b"]),
+                None,
+            ),
+            (
+                "#pragma weak a = b\nint b = sizeof(a);\n",
+                Some(&[OBJECT]),
+                None,
+            ),
+            (
+                "#pragma weak a = b\nint b = 7, *u = &a;\n",
+                Some(&[OBJECT]),
+                None,
+            ),
+            // A tentative definition after Clang's alias is the alias.
+            (
+                "int b = 9;\n#pragma weak a = b\nint a;\n",
+                Some(&[OBJECT]),
+                None,
+            ),
         ];
         for &(source, clang, gcc) in cases {
             for (identity, expected) in [("clang", clang), ("gcc", gcc)] {
@@ -190,6 +268,27 @@ mod tests {
             ),
             (
                 "#pragma weak f\nvoid g(void) { extern void f(void); f(); }\n",
+                true,
+            ),
+            // Clang emits an external inline definition, and what `used`
+            // retains, where it reads them.
+            (
+                "extern void f(void);\nextern inline void g(void) { f(); }\n#pragma weak f\n",
+                false,
+            ),
+            (
+                "extern void f(void);\n__attribute__((used)) static void g(void) { f(); \
+                 }\n#pragma weak f\n",
+                false,
+            ),
+            (
+                "extern void f(void);\n__attribute__((used)) static void (*p)(void) = f;\n#pragma \
+                 weak f\n",
+                false,
+            ),
+            // Clang's body follows a pragma within it.
+            (
+                "extern void f(void);\nvoid g(void) {\n#pragma weak f\n f(); }\n",
                 true,
             ),
         ] {
@@ -256,6 +355,18 @@ mod tests {
                 Some("<input>:1:14: warning: "),
             ),
             ("int x;\n#pragma weak x\n", &[], None),
+            // Only a later declaration answers it, a block-scope one too.
+            (
+                "void g(void) { extern int x; (void)x; }\n#pragma weak x\n",
+                &[],
+                Some("<input>:2:14: warning: "),
+            ),
+            // A name an alias pragma declared answers no pragma.
+            (
+                "int b = 2;\n#pragma weak y = x\n#pragma weak x = b\n",
+                &[],
+                Some("<input>:2:14: warning: "),
+            ),
         ] {
             for identity in ["clang", "gcc"] {
                 let mut all = vec![TARGET, "--diagnostic-format=clang", "-fsyntax-only"];
@@ -291,6 +402,41 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Clang reports the names no declaration answered in the order it read
+    /// their first pragmas, the alias form's `TARGET` included, and a fatal
+    /// one without the `-Werror` an error names.
+    #[test]
+    fn clang_orders_its_weak_warnings_by_pragma() {
+        let source = "#pragma weak alpha_alias = alpha\n#pragma weak beta\n#pragma weak \
+                      alpha_alias2 = alpha\nint x;\n";
+        let run = |args: &[&str]| {
+            let mut all = vec![
+                TARGET,
+                "--compiler-identity=clang",
+                "--diagnostic-format=clang",
+                "-fsyntax-only",
+            ];
+            all.extend_from_slice(args);
+            all.extend(["--input", source]);
+            bcc(&all)
+        };
+        let output = run(&[]);
+        let places: Vec<String> = text(&output.stderr)
+            .lines()
+            .filter(|line| line.contains("never declared"))
+            .map(|line| line.split(": warning").next().unwrap().to_owned())
+            .collect();
+        assert_eq!(places, ["<input>:1:14", "<input>:3:14", "<input>:2:14"]);
+        let output = run(&["-Werror", "-Wfatal-errors"]);
+        let stderr = text(&output.stderr);
+        assert!(
+            stderr
+                .starts_with("<input>:1:14: fatal error: weak identifier 'alpha' never declared\n"),
+            "{stderr}"
+        );
+        assert_eq!(output.status.code(), Some(1));
     }
 
     /// Clang's `-Wmalformed-warning-check`: `__has_warning` given something
@@ -378,8 +524,10 @@ mod tests {
             eprintln!("skipping: links and runs x86-64 GNU/Linux programs");
             return;
         }
-        let program = "#include <stdio.h>\nint a(void);\nextern int w;\nint b(void) { return 42; \
-                       }\nint v = 7;\n#pragma weak a = b\n#pragma weak w = v\nint main(void) { \
+        // The declarations follow the pragmas: before them, Clang's uses
+        // would be ambiguous.
+        let program = "#include <stdio.h>\nint b(void) { return 42; }\nint v = 7;\n#pragma weak a \
+                       = b\n#pragma weak w = v\nint a(void);\nextern int w;\nint main(void) { \
                        printf(\"%d %d\\n\", a(), w); return 0; }\n";
         let strong = "int a(void) { return 5; }\nint w = 9;\n";
         let source = temporary("alias.c");

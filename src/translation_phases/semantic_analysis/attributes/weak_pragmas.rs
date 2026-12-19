@@ -71,22 +71,35 @@ use crate::{
 /// The `#pragma weak` lines analysis has reached and what became of them.
 pub(in crate::translation_phases::semantic_analysis) struct WeakPragmaState<'s> {
     /// The next plain and alias pragma to carry out, in the context's lists.
-    next_plain:  usize,
-    next_alias:  usize,
+    next_plain:         usize,
+    next_alias:         usize,
     /// Clang: each plain pragma reached, in order.
-    plain:       ArenaVec<'s, PlainWeak>,
+    plain:              ArenaVec<'s, PlainWeak>,
     /// Clang: the alias pragmas whose `TARGET` no declaration has answered
     /// yet, by index.
-    pending:     ArenaVec<'s, usize>,
+    pending:            ArenaVec<'s, usize>,
     /// Clang: the names an external function's body or an external object's
     /// initializer has referenced before the last external declaration,
     /// each emitted strong, and those the last one referenced, which a
     /// pragma within it comes before, with where it ends.
-    strong_uses: ArenaMap<'s, StringCacheId, ()>,
-    recent_uses: ArenaVec<'s, StringCacheId>,
-    recent_end:  usize,
+    strong_uses:        ArenaMap<'s, StringCacheId, ()>,
+    recent_uses:        ArenaVec<'s, StringCacheId>,
+    recent_end:         usize,
     /// Where the uses of the external declaration being analyzed begin.
-    uses_mark:   usize,
+    uses_mark:          usize,
+    /// The bindings before the external declaration being analyzed, and
+    /// before the one before it, which a pragma within that one follows.
+    root_bindings:      usize,
+    last_root_bindings: usize,
+    /// Clang: the declarations an alias pragma made, which answer no
+    /// pragma, and the alias pragmas carried out before analysis reached
+    /// them, by index.
+    clones:             ArenaMap<'s, usize, ()>,
+    consumed:           ArenaMap<'s, usize, ()>,
+    /// Clang: each name an alias pragma declared again where it was
+    /// declared already, from that pragma on, where a use of the name finds
+    /// both declarations.
+    ambiguous:          ArenaVec<'s, (StringCacheId, SourceVectors)>,
 }
 
 /// Clang: a plain `#pragma weak` as analysis reached it.
@@ -105,14 +118,19 @@ struct PlainWeak {
 impl<'s> WeakPragmaState<'s> {
     pub(in crate::translation_phases::semantic_analysis) fn new_in(scratch: &'s Bump) -> Self {
         Self {
-            next_plain:  0,
-            next_alias:  0,
-            plain:       ArenaVec::new_in(scratch),
-            pending:     ArenaVec::new_in(scratch),
-            strong_uses: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            recent_uses: ArenaVec::new_in(scratch),
-            recent_end:  0,
-            uses_mark:   0,
+            next_plain:         0,
+            next_alias:         0,
+            plain:              ArenaVec::new_in(scratch),
+            pending:            ArenaVec::new_in(scratch),
+            strong_uses:        ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            recent_uses:        ArenaVec::new_in(scratch),
+            recent_end:         0,
+            uses_mark:          0,
+            root_bindings:      0,
+            last_root_bindings: 0,
+            clones:             ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            consumed:           ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            ambiguous:          ArenaVec::new_in(scratch),
         }
     }
 }
@@ -129,42 +147,26 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return;
         }
         self.retry_weak_aliases();
-        while let Some(&(position, name, source)) = self
-            .context
-            .weak_pragmas
-            .get(self.attributes.weak.next_plain)
-            && position <= start
-        {
-            self.attributes.weak.next_plain += 1;
-            let declared = self.lookup(Namespace::Ordinary, name).is_some();
-            // Clang emits a function's body after a pragma within it.
-            let used = self.attributes.weak.strong_uses.contains_key(&name)
-                || position >= self.attributes.weak.recent_end
-                    && self.attributes.weak.recent_uses.contains(&name);
-            self.attributes.weak.plain.push(PlainWeak {
-                name,
-                source,
-                declared,
-                after: self.bindings.len(),
-                used,
-            });
-        }
-        while let Some(&pragma) = self
-            .context
-            .weak_alias_pragmas
-            .get(self.attributes.weak.next_alias)
-            && pragma.position <= start
-        {
-            let index = self.attributes.weak.next_alias;
-            self.attributes.weak.next_alias += 1;
-            match self.lookup(Namespace::Ordinary, pragma.target) {
-                | Some(entry)
-                    if matches!(
-                        self.bindings[entry.binding].kind,
-                        BindingKind::Object | BindingKind::Function
-                    ) =>
-                    self.clang_weak_alias(index, entry.binding),
-                | _ => self.attributes.weak.pending.push(index),
+        // Both kinds in the order they were read.
+        loop {
+            // Between the same two tokens, by where they were read.
+            let plain = self
+                .context
+                .weak_pragmas
+                .get(self.attributes.weak.next_plain)
+                .filter(|&&(position, ..)| position <= start)
+                .map(|&(position, _, source)| (position, self.context.token_position(source)));
+            let alias = self
+                .context
+                .weak_alias_pragmas
+                .get(self.attributes.weak.next_alias)
+                .filter(|pragma| pragma.position <= start)
+                .map(|pragma| (pragma.position, self.context.token_position(pragma.source)));
+            match (plain, alias) {
+                | (Some(plain), Some(alias)) if alias < plain => self.reach_weak_alias(),
+                | (Some(_), _) => self.reach_plain_weak(),
+                | (None, Some(_)) => self.reach_weak_alias(),
+                | (None, None) => break,
             }
         }
         let recent = std::mem::replace(
@@ -175,6 +177,52 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             _ = self.attributes.weak.strong_uses.insert(name, ());
         }
         self.attributes.weak.uses_mark = self.use_count();
+        self.attributes.weak.last_root_bindings = self.attributes.weak.root_bindings;
+        self.attributes.weak.root_bindings = self.bindings.len();
+    }
+
+    /// Clang: the next plain pragma, where analysis reached it.
+    fn reach_plain_weak(&mut self) {
+        let (position, name, source) = self.context.weak_pragmas[self.attributes.weak.next_plain];
+        self.attributes.weak.next_plain += 1;
+        let declared = self.lookup(Namespace::Ordinary, name).is_some();
+        // A pragma within the last external declaration follows the
+        // declarations before it.
+        let after = if position < self.attributes.weak.recent_end {
+            self.attributes.weak.last_root_bindings
+        } else {
+            self.bindings.len()
+        };
+        // Clang emits a function's body after a pragma within it.
+        let used = self.attributes.weak.strong_uses.contains_key(&name)
+            || position >= self.attributes.weak.recent_end
+                && self.attributes.weak.recent_uses.contains(&name);
+        self.attributes.weak.plain.push(PlainWeak {
+            name,
+            source,
+            declared,
+            after,
+            used,
+        });
+    }
+
+    /// Clang: the next alias pragma, where analysis reached it.
+    fn reach_weak_alias(&mut self) {
+        let index = self.attributes.weak.next_alias;
+        self.attributes.weak.next_alias += 1;
+        if self.attributes.weak.consumed.contains_key(&index) {
+            return;
+        }
+        let pragma = self.context.weak_alias_pragmas[index];
+        match self.lookup(Namespace::Ordinary, pragma.target) {
+            | Some(entry)
+                if matches!(
+                    self.bindings[entry.binding].kind,
+                    BindingKind::Object | BindingKind::Function
+                ) =>
+                self.clang_weak_alias(index, entry.binding),
+            | _ => self.attributes.weak.pending.push(index),
+        }
     }
 
     /// After external declaration `root`: notes, under the Clang
@@ -187,27 +235,24 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         {
             return;
         }
-        // Clang generates an external function's body when it has read it,
-        // and defers an internal one's to the end of the unit, as it does
-        // an `inline` definition it may not emit at all.
+        // Clang generates a function's body when it has read it if it must
+        // emit it there, and defers the rest to the end of the unit.
         let emitted = match root {
             | ExternalDeclaration::FunctionDefinition(definition)
             | ExternalDeclaration::RecoveredFunctionDefinition(definition) => definition
                 .declarator
                 .identifier()
                 .and_then(|name| self.lookup(Namespace::Ordinary, name.name))
-                .is_some_and(|entry| {
-                    self.bindings[entry.binding].linkage == Linkage::External
-                        && !self.inline_declared(entry.binding)
-                }),
+                .is_some_and(|entry| self.emitted_where_defined(entry.binding, definition)),
             | _ => false,
         };
         let mark = self.attributes.weak.uses_mark;
+        let uses = self.eagerly_emitted_uses(mark, emitted);
         let mut names = ArenaVec::new_in(self.scratch);
         names.extend(
-            self.eagerly_emitted_uses(mark, emitted)
-                .filter(|&binding| self.bindings[binding].linkage == Linkage::External)
-                .map(|binding| self.bindings[binding].name.name),
+            uses.iter()
+                .filter(|&&binding| self.bindings[binding].linkage == Linkage::External)
+                .map(|&binding| self.bindings[binding].name.name),
         );
         self.attributes.weak.recent_uses = names;
         self.attributes.weak.recent_end = self.functions.emission.root_end;
@@ -230,11 +275,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         while index < self.attributes.weak.pending.len() {
             let pragma = self.context.weak_alias_pragmas[self.attributes.weak.pending[index]];
             match self.lookup(Namespace::Ordinary, pragma.target) {
+                // A declaration an alias pragma made answers none.
                 | Some(entry)
                     if matches!(
                         self.bindings[entry.binding].kind,
                         BindingKind::Object | BindingKind::Function
-                    ) && self.bindings[entry.binding].linkage == Linkage::External =>
+                    ) && self.bindings[entry.binding].linkage == Linkage::External
+                        && !self.attributes.weak.clones.contains_key(&entry.binding) =>
                 {
                     let pending = self.attributes.weak.pending.remove(index);
                     self.clang_weak_alias(pending, entry.binding);
@@ -245,11 +292,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     /// Clang: `#pragma weak NAME = TARGET` once `TARGET` is `target`:
-    /// declares `NAME` with `target`'s type as a weak alias of it, unless
-    /// `TARGET` is itself one, or the unit defines `NAME`, whose definition
-    /// Clang emits instead.
+    /// declares `NAME` again, with `target`'s type, as a weak alias of it
+    /// (`Sema::DeclClonePragmaWeak`), unless `TARGET` is itself an alias.
+    /// A `NAME` declared already stays declared beside the new one, so a
+    /// later use of it is ambiguous, and its code generator leaves out the
+    /// alias of a `NAME` whose definition it emits. bcc refuses by name an
+    /// alias of a `NAME` declared before with another kind, type or
+    /// linkage, with an assembler label, or with a definition it does not
+    /// emit, where Clang makes a second symbol of the name.
     fn clang_weak_alias(&mut self, index: usize, target: usize) {
         let pragma = self.context.weak_alias_pragmas[index];
+        // An alias of itself is a cycle.
+        if pragma.target == pragma.name {
+            self.error(SemanticErrorKind::AliasCycle, pragma.source, None, None);
+            return;
+        }
         // An `ifunc` is no alias here.
         let target_identity = self.function_identity(target);
         if self.attributes.aliases.iter().any(|request| {
@@ -258,25 +315,36 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return;
         }
         let model = self.bindings[target];
-        let mut fresh = true;
         if let Some(entry) = self.lookup(Namespace::Ordinary, pragma.name) {
-            let existing = self.bindings[entry.binding];
-            if self.defined_in_unit(self.function_identity(entry.binding)) {
+            let existing = entry.binding;
+            self.attributes
+                .weak
+                .ambiguous
+                .push((pragma.name, pragma.source));
+            if self.emits_definition(existing) {
                 return;
             }
-            let compatible = existing.kind == model.kind
-                && existing.linkage == Linkage::External
-                && existing.duration == model.duration
+            let data = self.bindings[existing];
+            let labelled = self
+                .assembler_labels()
+                .contains_key(&self.function_identity(existing));
+            let compatible = data.kind == model.kind
+                && data.linkage == Linkage::External
+                && data.duration == model.duration
+                && !labelled
+                && !self.has_any_definition(existing)
                 && if model.kind == BindingKind::Object {
-                    self.types.object_composite(existing.ty, model.ty).is_some()
+                    self.types.object_composite(data.ty, model.ty).is_some()
                 } else {
-                    self.types.composite(existing.ty, model.ty).is_some()
+                    self.types.composite(data.ty, model.ty).is_some()
                 };
             if !compatible {
                 self.refuse(UnsupportedAttribute::WeakPragmaAlias, pragma.source);
                 return;
             }
-            fresh = false;
+            // The new declaration has its own visibility.
+            let entity = self.entity_of(existing);
+            self.attributes.entity(entity).visibility = None;
         }
         let binding = self.bindings.len();
         self.bind(
@@ -293,12 +361,143 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if self.bindings.len() == binding {
             return;
         }
+        _ = self.attributes.weak.clones.insert(binding, ());
         let identity = self.function_identity(binding);
         if self.attributes.alias_names.contains_key(&identity) {
             return;
         }
-        _ = fresh;
         self.request_weak_alias(binding, pragma.target, pragma.source);
+    }
+
+    /// Clang: a use of `name`, which no declaration answers, that follows
+    /// an alias pragma declaring it within the same external declaration:
+    /// carries the pragma out here if `TARGET` is declared, as Clang has
+    /// where it read the pragma or `TARGET`'s declaration. Returns whether
+    /// it declared `name`.
+    pub(in crate::translation_phases::semantic_analysis) fn weak_alias_on_demand(
+        &mut self,
+        name: Identifier,
+    ) -> bool {
+        if self.context.weak_alias_pragmas.is_empty()
+            || self.gcc_identity()
+            || self.lookup(Namespace::Ordinary, name.name).is_some()
+        {
+            return false;
+        }
+        let Some(used_at) = self.context.token_position(name.source_vectors) else {
+            return false;
+        };
+        for index in 0..self.context.weak_alias_pragmas.len() {
+            let pragma = self.context.weak_alias_pragmas[index];
+            let waiting = if index >= self.attributes.weak.next_alias {
+                !self.attributes.weak.consumed.contains_key(&index)
+            } else {
+                self.attributes.weak.pending.contains(&index)
+            };
+            if pragma.name != name.name
+                || !waiting
+                || self
+                    .context
+                    .token_position(pragma.source)
+                    .is_none_or(|at| at >= used_at)
+            {
+                continue;
+            }
+            // `TARGET` at file scope, as Clang looks it up for the pragma,
+            // or a block-scope declaration of it with external linkage.
+            let object_or_function = |analyzer: &Self, binding: usize| {
+                matches!(
+                    analyzer.bindings[binding].kind,
+                    BindingKind::Object | BindingKind::Function
+                ) && !analyzer.attributes.weak.clones.contains_key(&binding)
+            };
+            let target = self
+                .lookup_at(Namespace::Ordinary, pragma.target, 0)
+                .map(|entry| entry.binding)
+                .filter(|&binding| object_or_function(self, binding))
+                .or_else(|| {
+                    self.lookup(Namespace::Ordinary, pragma.target)
+                        .map(|entry| entry.binding)
+                        .filter(|&binding| {
+                            object_or_function(self, binding)
+                                && self.bindings[binding].linkage == Linkage::External
+                        })
+                });
+            let Some(target) = target else {
+                continue;
+            };
+            if index >= self.attributes.weak.next_alias {
+                _ = self.attributes.weak.consumed.insert(index, ());
+            } else {
+                self.attributes
+                    .weak
+                    .pending
+                    .retain(|&pending| pending != index);
+            }
+            let scope = std::mem::replace(&mut self.scope, 0);
+            self.clang_weak_alias(index, target);
+            self.scope = scope;
+            return self.lookup(Namespace::Ordinary, name.name).is_some();
+        }
+        false
+    }
+
+    /// Clang: a use of `binding`, `name`, after an alias pragma declared
+    /// the name a second time is ambiguous.
+    pub(in crate::translation_phases::semantic_analysis) fn weak_alias_ambiguity(
+        &mut self,
+        binding: usize,
+        name: Identifier,
+    ) {
+        if self.attributes.weak.ambiguous.is_empty()
+            && self.attributes.weak.next_alias == self.context.weak_alias_pragmas.len()
+            || self.bindings[binding].linkage == Linkage::None
+            || self.gcc_identity()
+        {
+            return;
+        }
+        let Some(used_at) = self.context.token_position(name.source_vectors) else {
+            return;
+        };
+        let before = |source: SourceVectors| {
+            self.context
+                .token_position(source)
+                .is_some_and(|at| at < used_at)
+        };
+        let carried_out = self
+            .attributes
+            .weak
+            .ambiguous
+            .iter()
+            .any(|&(ambiguous, source)| ambiguous == name.name && before(source));
+        // A pragma within this external declaration, which analysis reaches
+        // after it, whose `TARGET` is declared at file scope: Clang declared
+        // `NAME` again where it read it.
+        let waiting =
+            (self.attributes.weak.next_alias..self.context.weak_alias_pragmas.len()).any(|index| {
+                let pragma = self.context.weak_alias_pragmas[index];
+                pragma.name == name.name
+                    && pragma.target != pragma.name
+                    && !self.attributes.weak.consumed.contains_key(&index)
+                    && before(pragma.source)
+                    && self
+                        .lookup_at(Namespace::Ordinary, pragma.target, 0)
+                        .is_some_and(|entry| {
+                            matches!(
+                                self.bindings[entry.binding].kind,
+                                BindingKind::Object | BindingKind::Function
+                            )
+                        })
+            });
+        let ambiguous = carried_out || waiting;
+        if ambiguous {
+            self.error(
+                SemanticErrorKind::AmbiguousWeakAlias,
+                name.source_vectors,
+                Some(name.name),
+                None,
+            );
+        }
     }
 
     /// Makes `binding` a weak alias of the symbol `target`.
@@ -327,6 +526,26 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return;
         }
         self.reach_weak_pragmas(usize::MAX);
+        // Clang carries an alias pragma out at a block-scope declaration of
+        // `TARGET` with external linkage too.
+        let mut index = 0;
+        while index < self.attributes.weak.pending.len() {
+            let pragma = self.context.weak_alias_pragmas[self.attributes.weak.pending[index]];
+            let declared = (0..self.bindings.len()).find(|&binding| {
+                let data = self.bindings[binding];
+                data.name.name == pragma.target
+                    && data.scope != 0
+                    && data.linkage == Linkage::External
+                    && matches!(data.kind, BindingKind::Object | BindingKind::Function)
+            });
+            match declared {
+                | Some(binding) => {
+                    let pending = self.attributes.weak.pending.remove(index);
+                    self.clang_weak_alias(pending, binding);
+                },
+                | None => index += 1,
+            }
+        }
         let mut applied = ArenaMap::with_hasher_in(FxBuildHasher, self.scratch);
         // The names no declaration answered, by the name Clang keys them
         // on, in its order: by the first pragma of each name, and once for
@@ -341,6 +560,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     data.name.name == pragma.name
                         && data.linkage == Linkage::External
                         && matches!(data.kind, BindingKind::Object | BindingKind::Function)
+                        && !self.attributes.weak.clones.contains_key(&binding)
                 });
             if !answered {
                 undeclared.push((pragma.name, None, pragma.source));
@@ -365,6 +585,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             undeclared.push((pragma.target, Some(pragma.name), pragma.source));
         }
         self.apply_weak_pragmas(Some(&applied));
+        // Clang keys them in the order it read the pragmas.
+        undeclared.sort_by_key(|&(_, _, source)| self.context.token_position(source));
         self.warn_weak_undeclared(&undeclared);
     }
 
@@ -391,15 +613,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     BindingKind::Object | BindingKind::Function
                 )
             {
-                continue;
-            }
-            // A block-scope declaration with external linkage answers the
-            // pragma in Clang; bcc saw it only at file scope.
-            if self.bindings.iter().any(|data| {
-                data.name.name == key
-                    && data.linkage == Linkage::External
-                    && matches!(data.kind, BindingKind::Object | BindingKind::Function)
-            }) {
                 continue;
             }
             for &(name, alias, source) in undeclared {
@@ -434,9 +647,32 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 })
             });
             let binding = match declared {
+                // GCC refuses a `static` `NAME` declared before the pragma;
+                // one declared after it becomes a global alias in GCC, which
+                // bcc refuses by name.
                 | Some(binding) if self.bindings[binding].linkage != Linkage::External => {
+                    let before = self
+                        .context
+                        .token_position(self.bindings[binding].name.source_vectors)
+                        .zip(self.context.token_position(pragma.source))
+                        .is_none_or(|(declared, pragma)| declared < pragma);
+                    if before {
+                        self.error(
+                            SemanticErrorKind::WeakInternal,
+                            self.bindings[binding].name.source_vectors,
+                            Some(pragma.name),
+                            None,
+                        );
+                    } else {
+                        self.refuse(UnsupportedAttribute::WeakPragmaAlias, pragma.source);
+                    }
+                    continue;
+                },
+                // GCC: "defined both normally and as 'alias' attribute", for
+                // an `inline` definition too.
+                | Some(binding) if self.has_any_definition(binding) => {
                     self.error(
-                        SemanticErrorKind::WeakInternal,
+                        SemanticErrorKind::AliasDefinition,
                         self.bindings[binding].name.source_vectors,
                         Some(pragma.name),
                         None,

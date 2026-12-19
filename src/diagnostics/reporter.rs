@@ -413,6 +413,14 @@ impl<'r, 'tu> DiagnosticReporter<'r, 'tu> {
                     &message[at + " [-Werror,".len()..]
                 );
             }
+            // A warning no option names, then, names nothing.
+            if diagnostic.fatal
+                && context.configuration.diagnostic_format()
+                    == crate::configuration::DiagnosticFormat::Clang
+                && let Some(message) = diagnostic.message.strip_suffix(" [-Werror]")
+            {
+                diagnostic.message = message;
+            }
             if diagnostic.severity == ErrorSeverity::Warning
                 && context.configuration.suppress_warnings()
             {

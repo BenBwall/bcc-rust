@@ -1859,6 +1859,10 @@ and controls against Clang 23.1.5 and GCC 14.2.
   where a block-scope declaration with external linkage names the
   entity, nor Clang's `-Wignored-attributes` warning for a typedef or
   enumeration constant of the name. GCC has no such warning.
+- `AmbiguousWeakAlias` (`tests/integration/weak_pragmas.rs`): Clang's
+  `reference to 'a' is ambiguous` for a use of a name `#pragma weak NAME =
+  TARGET` declared a second time, after the pragma. Clang writes `call to
+  'a' is ambiguous` for a call, which bcc does not tell apart.
 - `WeakPragma` (preprocessor; the same file): a malformed `#pragma weak`,
   `expected identifier in '#pragma weak' - ignored` and `extra tokens at
   end of '#pragma weak' - ignored` (`-Wignored-pragmas`) under Clang,

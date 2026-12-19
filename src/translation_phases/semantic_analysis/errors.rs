@@ -1443,6 +1443,10 @@ pub(crate) enum SemanticErrorKind {
     /// Clang: no declaration answered a `#pragma weak` name.
     /// GNU extension: GCC manual, "Weak Pragmas".
     WeakUndeclared,
+    /// Clang: a use of a name `#pragma weak NAME = TARGET` declared again
+    /// where it was declared already, which finds both declarations.
+    /// GNU extension: GCC manual, "Weak Pragmas".
+    AmbiguousWeakAlias,
     /// Clang: a string literal fills a character array but for its null
     /// character, which the array drops; the message, with the sizes, is
     /// the name.
@@ -1589,6 +1593,7 @@ impl SemanticErrorKind {
             | Self::WeakrefWithoutAlias => "no alias names its target",
             | Self::WeakAfterStatic => "an earlier declaration is static",
             | Self::WeakUndeclared => "no declaration answers this name",
+            | Self::AmbiguousWeakAlias => "the pragma declared this name again",
             | Self::UnterminatedString => "the array drops the null character",
             | Self::AliasCycle => "alias is part of a cycle",
             | Self::AliasTypeMismatch => "alias type differs from its target's",
@@ -1943,7 +1948,8 @@ impl SemanticErrorKind {
             | Self::DllImportDataDefinition
             | Self::DllExportHidden
             | Self::DllImportVisibility
-            | Self::WeakUndeclared => self.attribute_explanation(),
+            | Self::WeakUndeclared
+            | Self::AmbiguousWeakAlias => self.attribute_explanation(),
             | Self::UnterminatedString => (
                 "initializer-string for character array is too long for its null character",
                 "C99 §6.7.8p14: an array whose size is known stores the characters of the string \
@@ -3659,6 +3665,11 @@ impl SemanticErrorKind {
                 "GCC x86 Function Attributes, target: the text lists features and options GCC \
                  knows, separated by commas",
             ),
+            | Self::AmbiguousWeakAlias => (
+                "reference to a name `#pragma weak` declared again is ambiguous",
+                "Clang: #pragma weak NAME = TARGET declares NAME beside its earlier declaration, \
+                 and a later use finds both",
+            ),
             | Self::WeakUndeclared => (
                 "weak identifier never declared",
                 "Clang: #pragma weak applies to a declaration of the name, before or after it; \
@@ -4129,6 +4140,8 @@ impl SemanticError {
                 };
                 return Some((message, None));
             },
+            | (F::Clang, SemanticErrorKind::AmbiguousWeakAlias) =>
+                format_in!(arena, "reference to '{name}' is ambiguous"),
             | (F::Clang, SemanticErrorKind::UnterminatedString) if self.name.is_some() =>
                 return Some((
                     arena.alloc_str(name),
