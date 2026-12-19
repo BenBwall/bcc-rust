@@ -2805,14 +2805,14 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         // pointer too, as both compilers classify by the calling function's
         // instruction set.
         let own_avx = direct.filter(|&binding| self.unit.own_vectors(binding));
-        let caller = self
+        let calling = self
             .record
             .binding
             .filter(|&binding| self.unit.turns_vectors_on(binding));
-        let caller_avx = caller.is_some();
+        let caller_avx = calling.is_some();
         let command_line = self.unit.command_line_vectors();
         let caller_vectors =
-            caller.map_or(command_line, |binding| self.unit.target_vectors(binding));
+            calling.map_or(command_line, |binding| self.unit.target_vectors(binding));
         let vectors = match own_avx {
             | Some(binding) => self.unit.function_vectors(binding),
             | None if caller_avx && direct.is_none() => caller_vectors,

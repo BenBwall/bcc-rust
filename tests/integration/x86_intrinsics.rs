@@ -232,9 +232,9 @@ mod tests {
         }
         for identity in ["--compiler-identity=clang", "--compiler-identity=gcc"] {
             for flags in avx512_arms() {
-                let flags = [&["-mavx512f", "-mavx512vl"][..], flags, &["-lm"]].concat();
                 let context = format!("{identity} {flags:?}");
-                let stdout = run_arm(identity, &source, &[], &flags, &context);
+                let features = ["-mavx512f", "-mavx512vl", "-lm"];
+                let stdout = run_arm(identity, &source, &features, flags, &context);
                 assert_lines(&stdout, &expected, &context);
             }
         }
@@ -262,9 +262,15 @@ mod tests {
                 .into_iter()
                 .filter(|flags| !(flagged && flags[0] == "--interpret"))
             {
-                let flags = [AVX512_FLAGS, flags, &["-lm"]].concat();
                 let context = format!("{name} {flags:?}");
-                let stdout = run_arm("--compiler-identity=clang", &source, &[], &flags, &context);
+                let features = [AVX512_FLAGS, &["-lm"]].concat();
+                let stdout = run_arm(
+                    "--compiler-identity=clang",
+                    &source,
+                    &features,
+                    flags,
+                    &context,
+                );
                 assert!(
                     stdout.trim_end().ends_with(", 0 failures"),
                     "{context}: {stdout}"

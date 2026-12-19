@@ -833,8 +833,10 @@ def compare_macros(h, p, lane, t, v, m, fn, cmp):
                 f"{v} {a} = ({v}){safe('(A)', t, u, one=False)}, {b} = ({v}){safe('(B)', t, u, one=False)}; "
                 f"({m})({u} & {fn}({cmp(a, b, predicate)})); }})")
 
-    macro(h, f"{p}_cmp_{lane}_mask", ["A", "B", "P"], plain(f"{IMM}(P)"))
-    macro(h, f"{p}_mask_cmp_{lane}_mask", ["U", "A", "B", "P"], masked(f"{IMM}(P)"))
+    # The predicate reaches CMPPS within its five bits: each identity's own
+    # limit is the macro's check (`RULES`), which GCC's leaves open.
+    macro(h, f"{p}_cmp_{lane}_mask", ["A", "B", "P"], plain(f"({IMM}(P) & 31)"))
+    macro(h, f"{p}_mask_cmp_{lane}_mask", ["U", "A", "B", "P"], masked(f"({IMM}(P) & 31)"))
     if p != "_mm512":
         return
     for name, predicate in (("eq", 0), ("lt", 1), ("le", 2), ("unord", 3), ("neq", 4), ("nlt", 5),
