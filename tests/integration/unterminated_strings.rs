@@ -63,8 +63,9 @@ mod tests {
 
     /// The group is in `-Wextra` only; its own option, `-Wno-`, `-Werror=`,
     /// `#pragma clang diagnostic` and a system header control it, as in
-    /// Clang. `nonstring` silences it, and bcc, which does not keep that
-    /// attribute, gives none in a unit that spells it. GCC 14's identity
+    /// Clang. `nonstring` on the object silences it, but not a macro that
+    /// spells the attribute, as glibc's `<sys/cdefs.h>` defines one; on a
+    /// member it silences it for the unit's structures. GCC 14's identity
     /// gives none.
     #[test]
     fn the_warning_has_clangs_controls() {
@@ -120,6 +121,37 @@ mod tests {
             ),
             (
                 "char a[3] __attribute__((nonstring)) = \"abc\";\n",
+                &["-Wextra"],
+                "clang",
+                None,
+            ),
+            (
+                "extern char a[3] __attribute__((__nonstring__));\nchar a[3] = \"abc\";\n",
+                &["-Wextra"],
+                "clang",
+                None,
+            ),
+            (
+                "#define __attribute_nonstring__ __attribute__((__nonstring__))\nchar a[3] = \
+                 \"abc\";\n",
+                &["-Wextra"],
+                "clang",
+                Some(false),
+            ),
+            (
+                "__attribute__((nonstring)) char a[3] = \"abc\";\n",
+                &["-Wextra"],
+                "clang",
+                None,
+            ),
+            (
+                "struct T { __attribute__((nonstring)) char m[3]; } t = { \"abc\" };\n",
+                &["-Wextra"],
+                "clang",
+                None,
+            ),
+            (
+                "struct T { char m[3] __attribute__((nonstring)); } t = { \"abc\" };\n",
                 &["-Wextra"],
                 "clang",
                 None,

@@ -471,8 +471,8 @@ bcc did not. nginx (which configures `-Werror` for Clang) and Mbed TLS
 (`MBEDTLS_FATAL_WARNINGS`) stop with Clang 23 itself and built with bcc; the
 campaign turns `-Werror` off for every arm. bcc's Clang identities now give
 the warning as Clang does, in `-Wextra`, at the string, except where the last
-character kept is a null character; a unit that spells `nonstring` gets none,
-as bcc does not keep that attribute. GCC 14 has no such warning in C. With
+character kept is a null character or GNU `nonstring` marks the array.
+GCC 14 has no such warning in C. With
 `-Werror` left on (the manifest's `-Wno-error` and `MBEDTLS_FATAL_WARNINGS=OFF`
 removed in a copy), Clang 23 and bcc's Clang personality now stop at the same
 units: nginx's `ngx_http_v2_filter_module.c` and Mbed TLS's

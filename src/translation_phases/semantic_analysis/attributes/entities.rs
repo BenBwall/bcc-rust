@@ -206,6 +206,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 let entity = self.entity_of(binding);
                 self.attributes.entity(entity).weak_reference = true;
             }
+            // What `-Wunterminated-string-initialization` reads
+            // (`Analyzer::unterminated_string`).
+            if attribute.name == "nonstring" {
+                match subject {
+                    | Subject::Object { binding, .. } => {
+                        let entity = self.entity_of(binding);
+                        _ = self.attributes.nonstring.insert(entity, ());
+                    },
+                    | Subject::Member(_) => self.attributes.nonstring_members = true,
+                    | _ => {},
+                }
+            }
             if matches!(attribute.name, "const" | "pure")
                 && let Subject::Function { binding, .. } = subject
             {
@@ -1575,6 +1587,19 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             .is_some_and(|attributes| attributes.naked)
     }
 
+    /// Whether a declaration of object `binding` says GNU `nonstring`, or,
+    /// with `binding` `None`, any member's does.
+    pub(in crate::translation_phases::semantic_analysis) fn declared_nonstring(
+        &mut self,
+        binding: Option<usize>,
+    ) -> bool {
+        let Some(binding) = binding else {
+            return self.attributes.nonstring_members;
+        };
+        let entity = self.entity_of(binding);
+        self.attributes.nonstring.contains_key(&entity)
+    }
+
     /// A declaration of object `binding` specifies its alignment.
     pub(super) fn declares_alignment(&mut self, binding: usize) {
         let entity = self.entity_of(binding);
@@ -2209,6 +2234,9 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     bare_weakrefs: ArenaVec<'s, (usize, SourceVectors)>,
     /// Stable linked semantic identities with an alias request, one each.
     pub(super) alias_names: ArenaMap<'s, StringCacheId, usize>,
+    /// The objects declared GNU `nonstring`, and whether any member is.
+    nonstring: ArenaMap<'s, EntityId, ()>,
+    pub(super) nonstring_members: bool,
     /// The `#pragma weak` lines analysis has reached (`weak_pragmas.rs`).
     pub(super) weak: super::weak_pragmas::WeakPragmaState<'s>,
     /// Validated cleanups by declarator identity, waiting for the end of
@@ -2314,6 +2342,8 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             bare_weakrefs:       ArenaVec::new_in(scratch),
             alias_names:         ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             weak:                super::weak_pragmas::WeakPragmaState::new_in(scratch),
+            nonstring:           ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            nonstring_members:   false,
             pending_cleanups:    ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             before_definition:   ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             initializing_jumps:  ArenaVec::new_in(scratch),

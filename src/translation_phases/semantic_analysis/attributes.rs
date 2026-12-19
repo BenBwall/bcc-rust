@@ -526,6 +526,25 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// void *(*get) (size_t); }`); other specifier attributes describe the
     /// member's type, which type construction reads.
     /// GNU extension: GCC manual, "Common Function Attributes", `alloc_size`.
+    /// Notes GNU `nonstring` written in a member declaration's specifiers,
+    /// which `-Wunterminated-string-initialization` reads; one written
+    /// after the declarator is an entity attribute.
+    pub(super) fn member_specifier_nonstring(
+        &mut self,
+        specifiers: Option<&'tu SpecifierExtension<'tu>>,
+    ) {
+        let lists = self.declaration_attribute_lists(specifiers, None);
+        for &specifier in &lists {
+            if !specifier.recovered
+                && !self
+                    .written_attributes_named(specifier, &["nonstring"])
+                    .is_empty()
+            {
+                self.attributes.nonstring_members = true;
+            }
+        }
+    }
+
     pub(super) fn member_specifier_alloc_size(
         &mut self,
         named: Option<(

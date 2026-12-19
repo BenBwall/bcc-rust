@@ -2880,10 +2880,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Clang's `-Wunterminated-string-initialization` (in `-Wextra`): the
     /// array holds every character of string literal `value` but its null
     /// character, which it drops, and the last it keeps is no null
-    /// character either. GNU `nonstring` on the array or the member it
-    /// initializes says the array is meant to hold no string, and silences
-    /// it; bcc does not keep that attribute, so a unit that spells it gets
-    /// no such warning at all. GCC 14 has no such warning in C.
+    /// character either. GNU `nonstring` on the declared entity the array
+    /// belongs to says it is meant to hold no string, and silences it:
+    /// the object when only arrays lead from it to the array, which bcc
+    /// knows, and otherwise the member, which bcc does not follow, so any
+    /// member declared `nonstring` silences it for every string in a
+    /// structure or union. GCC 14 has no such warning in C.
     /// Clang: `CheckStringInit` in `clang/lib/Sema/SemaInit.cpp`.
     /// C99: §6.7.8p14, p. 126; PDF p. 138.
     fn unterminated_string(
@@ -2894,10 +2896,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     ) {
         if self.context.configuration.compiler_identity().rules()
             != crate::configuration::RuleSet::Clang
-            || ["nonstring", "__nonstring__"]
-                .iter()
-                .any(|name| self.context.string_cache.get_id_from_string(name).is_some())
         {
+            return;
+        }
+        let holder = self.cl_initialized.filter(|&binding| {
+            let mut ty = self.bindings[binding].ty;
+            while let TypeKind::Array(element, _) = self.types.nodes[ty.index] {
+                ty = element;
+            }
+            !self.aggregate(ty)
+        });
+        if self.declared_nonstring(holder) {
             return;
         }
         let last = match value {
