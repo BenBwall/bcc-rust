@@ -319,6 +319,7 @@ pub(crate) fn analyze<'tu>(
         target_regions.enter(root, start, unit.root_ends().get(index).copied());
         analyzer.functions.emission.root_end =
             unit.root_ends().get(index).copied().unwrap_or(usize::MAX);
+        analyzer.functions.emission.root_start = start;
         analyzer.fenv_access = analyzer.file_fenv_access(analyzer.functions.emission.root_end);
         let round = analyzer.file_fenv_round(analyzer.functions.emission.root_end);
         analyzer.set_static_rounding(round);

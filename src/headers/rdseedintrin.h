@@ -17,6 +17,16 @@
 #ifndef __RDSEEDINTRIN_H
 #define __RDSEEDINTRIN_H
 
+/* GCC's header defines what follows in a `#pragma GCC target` region,
+   which declares the extension's builtins from there on, also under -E
+   (`ix86_add_new_builtins`). bcc's functions carry their own `target`
+   attributes, so the region holds nothing. */
+#if !defined(__clang__) && defined(__GNUC__) && !defined(__RDSEED__)
+#pragma GCC push_options
+#pragma GCC target("rdseed")
+#pragma GCC pop_options
+#endif
+
 /* Each compiler's spelling of the steps. */
 #if defined(__GNUC__) && !defined(__clang__)
 #define __BCC_RDSEED16 __builtin_ia32_rdseed_hi_step

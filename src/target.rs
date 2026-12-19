@@ -72,6 +72,7 @@ pub(crate) use model::{
 pub(crate) use x86_features::{
     CodeFeatures,
     Cpu,
+    DeclaredIsa,
     FunctionTarget,
     LENT_FEATURES,
     LentFeatures,

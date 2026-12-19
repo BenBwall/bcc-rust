@@ -638,7 +638,18 @@ nothing recurses.
    spilled up to its first use. A piece that must keep one location
    (across an indirect jump) or that no register can be taken for stays in
    its slot and goes through the scratch registers (`%r11`/`%r10`,
-   `%xmm15`/`%xmm14`, still reserved), a fallback that never fails: a value
+   `%xmm15`/`%xmm14`, still reserved; `%r15`/`%r14`, or the next two of
+   `%r13`, `%r12` and `%rbx` that are free, in a function whose inline
+   assembly fixes an operand in `%r10` or `%r11`, as musl's system calls
+   fix their fourth argument, and that no asm statement of the function
+   fixes or clobbers: `MFunction::scratch`, chosen in
+   `isel/asm.rs` before selection, kept out of the allocator's pools (`%r11`
+   and `%r10` are then free for asm operands, after the allocation order;
+   an output that is not early-clobber may also share a fixed input's
+   register), saved
+   by the prologue once spill code writes them, and checked by the
+   allocation checker, which rejects a virtual register or an inserted move
+   in a register the function reserved), a fallback that never fails: a value
    an instruction only defines shares a scratch register with one it only
    reads, and an instruction reading three spilled general registers (an
    indexed store's base, index and value) first computes its address into

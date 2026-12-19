@@ -269,7 +269,8 @@ unsigned call_defined(unsigned a, unsigned b) { return defined(a, b); }
     }
 
     /// Clang ignores GCC's pragma, and GCC Clang's: a function in either
-    /// region of the other compiler lacks the feature.
+    /// region of the other compiler lacks the feature. GCC 14 has not
+    /// declared the builtin then, so its call is an implicit declaration.
     #[test]
     fn each_compiler_ignores_the_others_pragma() {
         let body =
@@ -293,7 +294,8 @@ unsigned call_defined(unsigned a, unsigned b) { return defined(a, b); }
             &clang_region,
         );
         assert!(
-            stderr(&output).contains("needs isa option -mrdrnd"),
+            stderr(&output)
+                .contains("implicit declaration of function: `__builtin_ia32_rdrand32_step`"),
             "{}",
             stderr(&output)
         );
@@ -664,5 +666,141 @@ unsigned call_defined(unsigned a, unsigned b) { return defined(a, b); }
         );
         assert!(output.status.success(), "{}", stderr(&output));
         assert!(stdout(&output).contains("rdrand"));
+    }
+
+    /// GCC 14's x86 builtin declarations, measured by
+    /// `scripts/generate_x86_gcc_builtin_isa.py`: `__has_builtin` for every
+    /// x86 builtin of bcc's registry in each state of a translation unit
+    /// (options, target pragmas, `target` attributes of each spelling and
+    /// place, an ordinary call of a function named `target`, each intrinsic
+    /// header), compiled and under `-E`, and how a direct call of one
+    /// builtin of each extension fares in each context: as GCC answers,
+    /// with no disagreement. Under `-E` GCC reads no attribute.
+    #[test]
+    fn gcc_builtin_declarations_match_gcc_14() {
+        let matrix = include_str!("../fixtures/preprocessing/gcc-builtin-declarations.matrix");
+        let unescape = |field: &str| -> String {
+            if field == "-" {
+                return String::new();
+            }
+            let mut text = String::new();
+            let mut characters = field.chars();
+            while let Some(character) = characters.next() {
+                if character != '\\' {
+                    text.push(character);
+                    continue;
+                }
+                match characters.next() {
+                    | Some('n') => text.push('\n'),
+                    | Some('s') => text.push(' '),
+                    | Some(other) => text.push(other),
+                    | None => {},
+                }
+            }
+            text
+        };
+        let options = |field: &str| -> Vec<String> {
+            if field == "-" {
+                Vec::new()
+            } else {
+                field.split(',').map(str::to_owned).collect()
+            }
+        };
+        let mut names: Vec<&str> = Vec::new();
+        let mut states = Vec::new();
+        let mut calls = Vec::new();
+        for line in matrix.lines().filter(|line| !line.starts_with('#')) {
+            let fields: Vec<&str> = line.split(' ').collect();
+            match fields[0] {
+                | "names" => names = fields[1..].to_vec(),
+                | "state" => states.push(fields),
+                | _ => calls.push(fields),
+            }
+        }
+        let mut failures = Vec::new();
+        for state in &states {
+            let (label, mode, body) = (state[1], state[2], state[4] == "1");
+            let mut source = unescape(state[5]);
+            for (index, name) in names.iter().enumerate() {
+                let probe = if body {
+                    format!("__attribute__((used)) static int probe_{index};")
+                } else {
+                    format!("int probe_{index};")
+                };
+                _ = write!(source, "#if __has_builtin({name})\n{probe}\n#endif\n");
+            }
+            source.push_str(&unescape(state[6]));
+            let mut args = vec![
+                "--compiler-identity=gcc".to_owned(),
+                "-ffreestanding".to_owned(),
+            ];
+            args.extend(options(state[3]));
+            if mode == "preprocess" {
+                args.push("-E".to_owned());
+            } else {
+                args.extend(["-S".to_owned(), "-o".to_owned(), "-".to_owned()]);
+            }
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let output = bcc(&args, &source);
+            assert!(
+                output.status.success(),
+                "{label} {mode}:\n{}",
+                stderr(&output)
+            );
+            let text = stdout(&output);
+            let mut present = vec![false; names.len()];
+            for (at, _) in text.match_indices("probe_") {
+                let digits: String = text[at + 6..]
+                    .chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect();
+                if let Ok(index) = digits.parse::<usize>() {
+                    present[index] = true;
+                }
+            }
+            for (index, expected) in state[7].chars().enumerate() {
+                if present[index] != (expected == '1') {
+                    failures.push(format!("{label} {mode}: {} {expected}", names[index]));
+                }
+            }
+        }
+        for call in &calls {
+            let (label, expected, source) = (call[1], call[2], unescape(call[4]));
+            let mut args = vec![
+                "--compiler-identity=gcc".to_owned(),
+                "-ffreestanding".to_owned(),
+            ];
+            args.extend(options(call[3]));
+            args.extend(["-S".to_owned(), "-o".to_owned(), "-".to_owned()]);
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let output = bcc(&args, &source);
+            let messages = stderr(&output);
+            // bcc's lowering refuses some of these builtins by name in a
+            // direct call (`__builtin_ia32_addsubpd`, `phaddd128`,
+            // `crc32di`, `monitor`: their headers' intrinsics are C), which
+            // it reaches only once semantic analysis took the call.
+            let outcome = if output.status.success()
+                || messages.contains("not yet supported by lowering: this builtin")
+            {
+                "ok"
+            } else if messages.contains("implicit declaration of function") {
+                "implicit"
+            } else if messages.contains("needs isa option") {
+                "isa"
+            } else {
+                "error"
+            };
+            if outcome != expected {
+                failures.push(format!(
+                    "call {label}: {outcome}, GCC {expected}:\n{source}{messages}"
+                ));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} disagreements:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
     }
 }

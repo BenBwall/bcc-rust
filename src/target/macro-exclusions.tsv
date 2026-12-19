@@ -50,8 +50,8 @@ __STDC_EMBED_EMPTY__	Existing language-mode preprocessor builtin; not a target d
 __STDC_EMBED_FOUND__	Existing language-mode preprocessor builtin; not a target definition.
 __STDC_EMBED_NOT_FOUND__	Existing language-mode preprocessor builtin; not a target definition.
 __STDC_HOSTED__	Compiler identity/version or hosted-mode contract owned separately.
-__STDC_UTF_16__	Encoded literal syntax exists, but its semantic types and storage are not implemented.
-__STDC_UTF_32__	Encoded literal syntax exists, but its semantic types and storage are not implemented.
+__STDC_UTF_16__	Follows the language; written by the Clang identities' macros.
+__STDC_UTF_32__	Follows the language; written by the Clang identities' macros.
 __STDC_VERSION__	Existing language-mode preprocessor builtin; not a target definition.
 __STDC__	Existing language-mode preprocessor builtin; not a target definition.
 __STRICT_ANSI__	Existing language-mode preprocessor builtin; not a target definition.
