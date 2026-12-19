@@ -18516,6 +18516,28 @@ warn.c:34: warning: cast between pointer and integer of different size
         );
         succeeds(&output);
         assert!(stdout(&output).contains("@main"), "{}", stdout(&output));
+        // An assembly input is assembled to an object, as Clang 23 does:
+        // only C inputs become bitcode, and `-o` names either as given.
+        directory.write("a.s", "\t.text\n\t.globl h\nh:\n\tret\n");
+        directory.write("p.S", "#define R ret\n\t.text\n\t.globl k\nk:\n\tR\n");
+        for (args, written) in [
+            (&["a.s"][..], &[("a.o", false)][..]),
+            (&["p.S"], &[("p.o", false)]),
+            (&["-x", "assembler-with-cpp", "p.S"], &[("p.o", false)]),
+            (&["d.c", "a.s"], &[("d.bc", true), ("a.o", false)]),
+            (&["a.s", "-o", "z.bc"], &[("z.bc", false)]),
+            (&["d.c", "-o", "z.o"], &[("z.o", true)]),
+        ] {
+            let mut all = vec![target, "-c", "-emit-llvm"];
+            all.extend(args);
+            succeeds(&directory.bcc("--clang-mode", &all));
+            for &(name, bitcode) in written {
+                let bytes = std::fs::read(directory.path(name)).unwrap();
+                let magic: &[u8] = if bitcode { b"BC\xC0\xDE" } else { b"\x7fELF" };
+                assert!(bytes.starts_with(magic), "{args:?}: {name}");
+                std::fs::remove_file(directory.path(name)).unwrap();
+            }
+        }
     }
 
     /// `-static-pie` links a static position-independent executable, with

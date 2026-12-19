@@ -264,6 +264,9 @@ pub(super) fn run(args: &Cli, matches: &ArgMatches) -> Result<i32, MainError> {
             },
         | Stage::Assemble | Stage::Compile =>
             for input in &inputs {
+                // `--emit-llvm` names what a C input becomes; an assembly
+                // input is assembled to an object all the same, as Clang's
+                // `-emit-llvm` leaves it.
                 let extension = match (stage, generation.emit_llvm) {
                     | (Stage::Assemble, false) => "s",
                     | (Stage::Assemble, true) => "ll",
@@ -274,7 +277,7 @@ pub(super) fn run(args: &Cli, matches: &ArgMatches) -> Result<i32, MainError> {
                     | Input::Link(_) | Input::LinkerOperand(_) => {},
                     | Input::Assembly(assembly) =>
                         if stage == Stage::Compile {
-                            let object = output_or_stem(output, assembly.path, extension)?;
+                            let object = output_or_stem(output, assembly.path, "o")?;
                             let names = DependencyNames {
                                 file:   Some(&object),
                                 target: Some(&object),
