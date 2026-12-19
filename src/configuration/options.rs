@@ -1475,6 +1475,7 @@ impl CompilerConfiguration {
                 sibling_calls:              None,
                 shared_library:             false,
                 omit_unwind_tables:         false,
+                wasm_tail_call:             false,
             },
             standard,
             gnu: false,

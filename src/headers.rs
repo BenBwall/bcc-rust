@@ -94,6 +94,7 @@ pub(crate) fn wasi_text(name: &Path) -> Option<&'static str> {
         | "assert.h" => include_str!("headers/wasi/assert.h"),
         | "ctype.h" => include_str!("headers/wasi/ctype.h"),
         | "errno.h" => include_str!("headers/wasi/errno.h"),
+        | "fenv.h" => include_str!("headers/wasi/fenv.h"),
         | "inttypes.h" => include_str!("headers/wasi/inttypes.h"),
         | "math.h" => include_str!("headers/wasi/math.h"),
         | "setjmp.h" => include_str!("headers/wasi/setjmp.h"),

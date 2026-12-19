@@ -178,6 +178,8 @@ pub(crate) fn resolve_object_sizes(
 /// string with `strdup` and asks a dynamic query, which may need its
 /// length at run time; `None` otherwise, or when the name is taken by
 /// anything else. Its identifier is reserved with external linkage.
+/// `size_t` has the width of a pointer: 32 bits on wasm32, where an `i64`
+/// result made the module invalid.
 /// C99: §7.21.6.3, p. 334; PDF p. 346; §7.1.3p1, p. 166; PDF p. 178.
 fn library_strlen(module: &mut Module<'_>, library: bool) -> Option<FuncId> {
     let copies = module.functions().any(|(_, function)| {
@@ -197,9 +199,14 @@ fn library_strlen(module: &mut Module<'_>, library: bool) -> Option<FuncId> {
     if !library || !copies {
         return None;
     }
+    let size = if module.pointer_bytes() == 4 {
+        Type::I32
+    } else {
+        Type::I64
+    };
     let wanted = module.intern(crate::ir::Signature {
         params:           &[Type::Ptr],
-        result:           Some(Type::I64),
+        result:           Some(size),
         variadic:         false,
         variadic_fixed:   None,
         aggregates:       &[],
@@ -216,7 +223,7 @@ fn library_strlen(module: &mut Module<'_>, library: bool) -> Option<FuncId> {
             if module.function(func).linkage == Linkage::External
                 && module.function(func).body.is_none()
                 && module.function_signature(func).params == [Type::Ptr]
-                && module.function_signature(func).result == Some(Type::I64) =>
+                && module.function_signature(func).result == Some(size) =>
             Some(func),
         | Some(_) => None,
     }

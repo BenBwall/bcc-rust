@@ -26,14 +26,20 @@
 //! `codegen/ops.rs` (arithmetic, comparisons and conversions),
 //! `codegen/memory.rs` (loads, stores, atomics and the frame),
 //! `codegen/calls.rs` (calls, returns and runtime routines),
+//! `codegen/adapted_calls.rs` (calls whose type is not the callee's),
+//! `codegen/assembly.rs` (inline assembly with an empty template),
 //! `codegen/control.rs` (the stackifier's emitter: edges, branches and
 //! selections).
 
+mod adapted_calls;
+mod assembly;
 mod calls;
 mod control;
 mod memory;
 mod ops;
 mod values;
+
+use core::iter;
 
 pub(crate) use calls::{
     Routine,
@@ -41,6 +47,7 @@ pub(crate) use calls::{
     routines_of,
     wasm_signature,
 };
+use rustc_hash::FxBuildHasher;
 use values::Repr;
 
 use super::{
@@ -69,6 +76,7 @@ use crate::{
         Type,
     },
     util::bump::{
+        ArenaMap,
         ArenaString,
         ArenaVec,
         Bump,
@@ -81,6 +89,7 @@ pub(crate) fn generate<'a>(
     unit: usize,
     func: FuncId,
     jump_tables: bool,
+    tail_calls: bool,
     arena: &'a Bump,
     scratch: &Bump,
 ) -> Result<Function<'a>, &'static str> {
@@ -124,6 +133,7 @@ pub(crate) fn generate<'a>(
         block_labels: ArenaVec::new_in(scratch),
         dispatching: false,
         jump_tables,
+        tail_calls,
         error: None,
     };
     codegen.run(scratch)?;
@@ -182,6 +192,8 @@ pub(super) struct Codegen<'l, 'a, 'm, 'ir, 's> {
     /// (`codegen/control.rs`); `-fno-jump-tables` clears it. GCC manual,
     /// "Code Gen Options".
     jump_tables:    bool,
+    /// `-mtail-call`: a `musttail` call is a `return_call`.
+    tail_calls:     bool,
     /// The first construct the back end refused, reported after the walk.
     error:          Option<&'static str>,
 }
@@ -246,13 +258,14 @@ impl Codegen<'_, '_, '_, '_, '_> {
                     Exit::Branch
                 },
                 | InstData::Switch { default, cases, .. } => {
-                    let first = self.edge_calls.len();
-                    self.edge_calls.push(default);
-                    for (_, dest) in self.body.switch_cases(cases) {
-                        if !self.edge_calls[first..]
-                            .iter()
-                            .any(|&known| self.same_edge(known, dest))
-                        {
+                    // Each distinct edge once, found by its target and
+                    // arguments rather than by comparing it with every
+                    // earlier one, which cost the square of the cases.
+                    let mut known = ArenaMap::with_hasher_in(FxBuildHasher, scratch);
+                    for dest in iter::once(default)
+                        .chain(self.body.switch_cases(cases).map(|(_, dest)| dest))
+                    {
+                        if known.insert(self.body.block_call(dest), ()).is_none() {
                             self.edge_calls.push(dest);
                         }
                     }
@@ -272,11 +285,6 @@ impl Codegen<'_, '_, '_, '_, '_> {
         starts.push(u32_of(targets.len()));
         self.edge_starts.push(u32_of(self.edge_calls.len()));
         Ok((exits, starts, targets))
-    }
-
-    /// Whether two edges go to one block with the same arguments.
-    fn same_edge(&self, a: BlockCall, b: BlockCall) -> bool {
-        self.body.block_call(a) == self.body.block_call(b)
     }
 
     // Output helpers.

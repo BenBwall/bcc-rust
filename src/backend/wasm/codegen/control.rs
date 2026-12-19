@@ -2,6 +2,10 @@
 //! arguments, two-way branches, and the selection of a `switch` or an
 //! `indirect_br`.
 
+use core::iter;
+
+use rustc_hash::FxBuildHasher;
+
 use super::{
     Codegen,
     values::Repr,
@@ -26,6 +30,10 @@ use crate::{
         Entity,
         InstData,
         Type,
+    },
+    util::bump::{
+        ArenaMap,
+        ArenaVec,
     },
 };
 
@@ -136,17 +144,17 @@ impl Emitter for Codegen<'_, '_, '_, '_, '_> {
         match *self.body.inst(terminator) {
             | InstData::Switch { value, cases, .. } => {
                 let ty = self.ty(value);
-                let first = self.edge_starts[block.index()];
+                let edges = &self.edge_calls[self.edge_starts[block.index()] as usize
+                    ..self.edge_starts[block.index() + 1] as usize];
                 // Each case's edge, by the position its target and
                 // arguments have among the distinct edges.
-                let mut table = crate::util::bump::ArenaVec::new_in(self.arena);
+                let mut positions = ArenaMap::with_hasher_in(FxBuildHasher, self.arena);
+                for (position, &call) in edges.iter().enumerate() {
+                    _ = positions.insert(self.body.block_call(call), position);
+                }
+                let mut table = ArenaVec::new_in(self.arena);
                 for (bits, dest) in self.body.switch_cases(cases) {
-                    let call = self.body.block_call(dest);
-                    let edge = (first..self.edge_starts[block.index() + 1])
-                        .position(|index| {
-                            self.body.block_call(self.edge_calls[index as usize]) == call
-                        })
-                        .expect("every case's edge is listed");
+                    let edge = positions[&self.body.block_call(dest)];
                     table.push((bits & ty.mask(), depths[edge]));
                 }
                 self.switch(value, ty, &table, depths[0]);
@@ -209,13 +217,15 @@ impl Codegen<'_, '_, '_, '_, '_> {
             && range <= 4 * table.len() as u128 + 16;
         if dense {
             let start = u32_of(self.labels.len());
-            for index in 0..range {
-                let case = min + index;
-                let depth = table
-                    .iter()
-                    .find(|&&(bits, _)| bits == case)
-                    .map_or(default, |&(_, depth)| depth);
-                self.labels.push(depth);
+            self.labels.extend(iter::repeat_n(
+                default,
+                usize::try_from(range).expect("a dense range is small"),
+            ));
+            // In reverse, so that the first of two equal cases wins.
+            for &(bits, depth) in table.iter().rev() {
+                self.labels
+                    [start as usize + usize::try_from(bits - min).expect("within the range")] =
+                    depth;
             }
             if repr == Repr::I64 {
                 // Out-of-range values go to the default before the index

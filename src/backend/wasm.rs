@@ -162,12 +162,20 @@ pub(crate) fn compile<'a>(
             | link::Defined::Input(unit, func) => {
                 let unit = unit as usize;
                 let jump_tables = unit >= program || !code.no_jump_tables;
-                codegen::generate(&linked, unit, func, jump_tables, arena, &scratch).map_err(
-                    |construct| WasmError::Unsupported {
-                        function: Some(linked.symbol_name(unit, func)),
-                        construct,
-                    },
-                )?
+                let tail_calls = code.wasm_tail_call;
+                codegen::generate(
+                    &linked,
+                    unit,
+                    func,
+                    jump_tables,
+                    tail_calls,
+                    arena,
+                    &scratch,
+                )
+                .map_err(|construct| WasmError::Unsupported {
+                    function: Some(linked.symbol_name(unit, func)),
+                    construct,
+                })?
             },
             | link::Defined::Synthetic(kind) => linked.synthetic(kind, arena),
         };

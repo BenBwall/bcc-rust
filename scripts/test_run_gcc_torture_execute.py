@@ -396,6 +396,46 @@ class ExecuteClassifierTests(unittest.TestCase):
         stderr = "error: cannot build `test.exe`: clang failed:\nx.exe.bcc-1-0.s:12:3: error: invalid operand\n"
         self.assertEqual(classify(result(stderr, 1), "compile")["status"], "compiler-crash")
 
+    def test_webassembly_refusals_links_and_traps(self):
+        run = classify(result("error: the WebAssembly back end does not support inline assembly with "
+                              "instructions in its template (in function f)\n", 1), "compile")
+        self.assertEqual((run["status"], run["constructs"]),
+                         ("wasm-unsupported", ["inline assembly with instructions in its template"]))
+        self.assertEqual(classify(result("error: undefined symbol: longjmp, setjmp\n", 1), "compile")["status"],
+                         "link-error")
+        run = classify(result("trap: memory access out of bounds\n", 132), "execute")
+        self.assertEqual((run["status"], run["trap_kind"]), ("wrong-result", "memory access out of bounds"))
+        self.assertIsNone(classify(result("", 134), "execute")["trap_kind"])
+
+    def test_webassembly_arms_compile_for_wasi_and_run_under_node_uncapped(self):
+        import run_gcc_torture_execute as survey
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "test.c"
+            source.write_text("int main(void) { return 0; }", encoding="utf-8")
+            args = SimpleNamespace(output=root / "output", bcc=Path("bcc"), timeout=1,
+                                   target="x86_64-unknown-linux-gnu", memory_limit_mb=64, bcc_option=[])
+
+            def compiled(command, *rest):
+                if "-o" in command:
+                    Path(command[command.index("-o") + 1]).write_bytes(b"")
+                return {**result(), "seconds": 0}
+
+            arms = dict(survey.ARMS)
+            try:
+                survey.select_arms(["W0", "W1"])
+                with patch("run_gcc_torture_execute.invoke", side_effect=compiled) as call:
+                    row = survey_file(source, root, args, {})
+            finally:
+                survey.ARMS = arms
+            self.assertEqual(list(row["arms"]), ["W0", "W1"])
+            self.assertEqual(row["arms"]["W1"]["command"][2:], ["--target=wasm32-wasip1", "--opt=bcc", "-o",
+                                                               str(root / "output/work/test.c/W1/test.wasm")])
+            programs = [item.args for item in call.call_args_list if item.args[0][0] != "bcc"]
+            self.assertEqual([item[0][:3] for item in programs],
+                             [["node", "--no-warnings", str(survey.WASM_RUNNER)]] * 2)
+            self.assertEqual([item[4] for item in programs], [0, 0])
+
     def test_arm_selection_restricts_the_survey(self):
         import run_gcc_torture_execute as survey
         with patch("run_gcc_torture_execute.ARMS", dict(ARMS)):

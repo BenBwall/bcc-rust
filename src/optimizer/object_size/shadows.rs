@@ -300,7 +300,8 @@ impl Shadows<'_, '_, '_> {
                             | Object::Range { .. } | Object::Unknown => {
                                 let (strlen, source) = copied_string(draft, objects, inst)
                                     .expect("a traceable pointer reaches a sized object");
-                                string_size(draft, self.placement, inst, strlen, source)
+                                let size = objects.module.function_signature(strlen).result;
+                                string_size(draft, self.placement, inst, (strlen, size), source)
                             },
                         };
                         let zero = Placement::constant(draft, 0);
@@ -361,32 +362,50 @@ fn copied_string(
 }
 
 /// `strlen (source) + 1`, the bytes `strdup (source)` allocates, computed
-/// right after that call `inst`, while the string is what it copied.
+/// right after that call `inst`, while the string is what it copied, in
+/// `i64` whatever the width of `size_t`, `strlen`'s result type.
 /// C23: §7.26.2.6, p. 368 (`strdup`).
 fn string_size(
     draft: &mut Draft<'_, '_>,
     placement: &mut Placement<'_>,
     inst: Inst,
-    strlen: crate::ir::FuncId,
+    (strlen, size): (crate::ir::FuncId, Option<Type>),
     source: Value,
 ) -> Value {
-    let length = after(
-        draft,
-        placement,
-        inst,
-        InstData::Call {
-            func: strlen,
-            args: crate::ir::ValueList::EMPTY,
-            tail: crate::ir::TailCall::None,
-        },
-    );
+    let size = size.unwrap_or(Type::I64);
+    let mut length = placement
+        .after(
+            draft,
+            inst,
+            InstData::Call {
+                func: strlen,
+                args: crate::ir::ValueList::EMPTY,
+                tail: crate::ir::TailCall::None,
+            },
+            Some(size),
+        )
+        .expect("strlen has a result");
     let call = Placement::definition(draft, length);
     draft.set_call_args(call, &[source]);
+    let mut last = call;
+    if size != Type::I64 {
+        length = after(
+            draft,
+            placement,
+            call,
+            InstData::Unary {
+                opcode: Opcode::Zext,
+                ty:     Type::I64,
+                arg:    length,
+            },
+        );
+        last = Placement::definition(draft, length);
+    }
     let one = Placement::constant(draft, 1);
     after(
         draft,
         placement,
-        call,
+        last,
         InstData::Binary {
             opcode: Opcode::Iadd,
             ty:     Type::I64,
