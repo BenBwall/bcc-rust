@@ -14,6 +14,16 @@
 #ifndef __AVXINTRIN_H
 #define __AVXINTRIN_H
 
+/* GCC's header defines what follows in a `#pragma GCC target` region,
+   which declares the extension's builtins from there on, also under -E
+   (`ix86_add_new_builtins`). bcc's functions carry their own `target`
+   attributes, so the region holds nothing. */
+#if !defined(__clang__) && defined(__GNUC__) && !defined(__AVX__)
+#pragma GCC push_options
+#pragma GCC target("avx")
+#pragma GCC pop_options
+#endif
+
 typedef double __v4df __attribute__ ((__vector_size__ (32)));
 typedef float __v8sf __attribute__ ((__vector_size__ (32)));
 typedef long long __v4di __attribute__ ((__vector_size__ (32)));

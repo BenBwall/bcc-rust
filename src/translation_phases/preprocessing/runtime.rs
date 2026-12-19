@@ -48,6 +48,7 @@ mod lifecycle;
 // Input frames and output reading.
 mod frames;
 mod reader;
+mod target_attribute;
 
 // Locations, builtins, and macro-use diagnostics.
 mod builtins;
@@ -179,4 +180,9 @@ pub(super) struct PreprocessorState<'pp> {
     /// the command line's, and those `push_options` saved.
     pub(super) optimize_level:      Option<crate::configuration::OptimizeLevel>,
     pub(super) optimize_levels:     ArenaVec<'pp, Option<crate::configuration::OptimizeLevel>>,
+    /// How far the output tokens have spelled a GCC `target` attribute,
+    /// which declares GCC's builtins of its extensions
+    /// (`target_attribute.rs`,
+    /// [`Context::gcc_declared_isa`](crate::translation_phases::Context::gcc_declared_isa)).
+    pub(super) target_attribute:    target_attribute::TargetAttributeWatch,
 }

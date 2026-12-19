@@ -171,6 +171,9 @@ pub(super) struct State<'tu, 's> {
     pub(in crate::translation_phases::semantic_analysis) analyzer_noreturn: ArenaMap<'s, usize, ()>,
     /// The output-token ordinal past the root being analyzed.
     pub(super) root_end: usize,
+    /// The output-token ordinal of the first token of the root being
+    /// analyzed.
+    pub(super) root_start: usize,
     /// The weak names that apply to the code being analyzed: those before
     /// this ordinal. A retained or currently nondiscardable external body
     /// is emitted at its definition, so this is the root's end there and
@@ -288,6 +291,7 @@ impl<'s> State<'_, 's> {
             pure_functions: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             analyzer_noreturn: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             root_end: usize::MAX,
+            root_start: usize::MAX,
             weak_horizon: usize::MAX,
             weak_read: false,
             constant_initializers: ArenaMap::with_hasher_in(FxBuildHasher, scratch),

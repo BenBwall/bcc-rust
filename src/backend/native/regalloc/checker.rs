@@ -29,6 +29,15 @@
 //!   i, s)` became `d(r)` must find that address in `r`. Writing a new value of
 //!   `b` or `i` makes every address of the old one stale.
 //!
+//! Neither a program instruction's virtual register nor an inserted
+//! instruction's destination may be a register the allocator must leave
+//! alone: `%rsp`, the frame pointer, a global register variable's, or a
+//! default spill scratch register (`%r10`, `%r11`) that the function gave
+//! up because its inline assembly fixes an operand there
+//! (`MFunction::scratch`). The program may still read the value such a
+//! register holds later, as the caller reads a global register variable,
+//! so the state alone would not show the write.
+//!
 //! The unwind edge of a block that ends in `Try` leaves from its guarded
 //! call, not from the block's end: its landing pad starts from the state
 //! right after the call, so a move between the call and the `Try` that
@@ -71,21 +80,25 @@ use super::liveness::{
     transfer,
 };
 use crate::{
-    backend::native::mir::{
-        Base,
-        FrameObject,
-        Index,
-        MBlock,
-        MFunction,
-        MInst,
-        Mem,
-        Operand,
-        PReg,
-        Reg,
-        RegClass,
-        Role,
-        VReg,
-        Width,
+    backend::native::{
+        conv::SCRATCH,
+        mir::{
+            Base,
+            FrameObject,
+            Index,
+            MBlock,
+            MFunction,
+            MInst,
+            Mem,
+            Operand,
+            PReg,
+            PRegSet,
+            Reg,
+            RegClass,
+            Role,
+            VReg,
+            Width,
+        },
     },
     ir::Entity,
     util::bump::{
@@ -119,9 +132,19 @@ pub(crate) fn check<'a>(
     }
     let liveness = Liveness::of_program(func, original.iter().copied(), arena);
     let deaths = last_mentions(func, &liveness, original, arena);
+    let mut reserved = func.fixed.with(PReg::Rsp);
+    if func.frame_pointer() {
+        reserved = reserved.with(PReg::Rbp);
+    }
+    for register in SCRATCH {
+        if !func.scratch.contains(&register) {
+            reserved = reserved.with(register);
+        }
+    }
     let mut checker = Checker {
         arena,
         func,
+        reserved,
         original,
         origins,
         liveness,
@@ -263,6 +286,9 @@ pub(crate) enum ErrorKind {
     /// An instruction reads a location that does not hold the value the
     /// program read there.
     Missing { value: Value, loc: Loc },
+    /// A virtual register, or an inserted move's destination, is a
+    /// register the allocator must leave alone.
+    Reserved(PReg),
 }
 
 /// A value of the virtual-register program.
@@ -298,6 +324,8 @@ type Fact = (Loc, Value);
 struct Checker<'f, 'a> {
     arena:    &'a Bump,
     func:     &'f MFunction<'f>,
+    /// The registers no virtual register and no inserted move may take.
+    reserved: PRegSet,
     original: &'f [&'f [MInst]],
     origins:  &'f [&'f [u32]],
     /// The liveness of the program's virtual registers.
@@ -360,12 +388,16 @@ impl<'a> Checker<'_, 'a> {
         for (index, (&inst, &origin)) in insts.iter().zip(origins).enumerate() {
             self.largest = self.largest.max(self.state.len());
             if origin == INSERTED {
-                if let Some((dst, base, index, scale)) = as_address(inst) {
-                    self.address(dst, base, index, scale);
+                if let Some((dst, base, scaled, scale)) = as_address(inst) {
+                    self.check_reserved(dst)
+                        .map_err(|kind| error(index, kind, None))?;
+                    self.address(dst, base, scaled, scale);
                     continue;
                 }
                 let (dst, src) =
                     as_move(inst).ok_or_else(|| error(index, ErrorKind::NotAMove, None))?;
+                self.check_reserved(dst)
+                    .map_err(|kind| error(index, kind, None))?;
                 self.copy(dst, src, None);
                 continue;
             }
@@ -404,6 +436,9 @@ impl<'a> Checker<'_, 'a> {
             let (dst_loc, src_loc) = as_move(rewritten).ok_or(shape)?;
             if !self.placed(dst, dst_loc) || !self.placed(src, src_loc) {
                 return Err(shape);
+            }
+            if let Reg::Virt(_) = dst {
+                self.check_reserved(dst_loc)?;
             }
             let value = value(src);
             if checking && !self.holds(src_loc, value) {
@@ -479,6 +514,9 @@ impl<'a> Checker<'_, 'a> {
             if !self.placed(reg, Loc::Reg(register)) {
                 return Err(shape);
             }
+            if let Reg::Virt(_) = reg {
+                self.check_reserved(Loc::Reg(register))?;
+            }
         }
         if checking {
             for &(reg, register, role) in &self.pairs {
@@ -508,6 +546,15 @@ impl<'a> Checker<'_, 'a> {
                 register.class() == self.func.classes[vreg.index()]
                     && !matches!(register, PReg::Rsp),
             | (Reg::Virt(_), Loc::Spill(_)) => true,
+        }
+    }
+
+    /// Fails when `loc` is a register the allocator must leave alone.
+    fn check_reserved(&self, loc: Loc) -> Result<(), ErrorKind> {
+        match loc {
+            | Loc::Reg(register) if self.reserved.contains(register) =>
+                Err(ErrorKind::Reserved(register)),
+            | _ => Ok(()),
         }
     }
 
@@ -960,6 +1007,8 @@ impl fmt::Display for CheckError {
                 "the instruction is not the program's with registers replaced"
             )?,
             | ErrorKind::Missing { value, loc } => write!(f, "{loc:?} does not hold {value:?}")?,
+            | ErrorKind::Reserved(register) =>
+                write!(f, "{register:?} is reserved from the allocator")?,
         }
         if let Some(original) = self.original {
             write!(f, "; program: {original:?}")?;

@@ -15,6 +15,16 @@
 
 #include <emmintrin.h>
 
+/* GCC's header defines what follows in a `#pragma GCC target` region,
+   which declares the extension's builtins from there on, also under -E
+   (`ix86_add_new_builtins`). bcc's functions carry their own `target`
+   attributes, so the region holds nothing. */
+#if !defined(__clang__) && defined(__GNUC__) && !defined(__SSE3__)
+#pragma GCC push_options
+#pragma GCC target("sse3")
+#pragma GCC pop_options
+#endif
+
 /* An intrinsic of the x86 feature `feature`, which its caller needs. */
 #define __BCC_TARGET(feature)                                                   \
   static __inline__ __attribute__((__always_inline__, __nodebug__, __target__(feature)))

@@ -18,6 +18,16 @@
 #ifndef __FMAINTRIN_H
 #define __FMAINTRIN_H
 
+/* GCC's header defines what follows in a `#pragma GCC target` region,
+   which declares the extension's builtins from there on, also under -E
+   (`ix86_add_new_builtins`). bcc's functions carry their own `target`
+   attributes, so the region holds nothing. */
+#if !defined(__clang__) && defined(__GNUC__) && !defined(__FMA__)
+#pragma GCC push_options
+#pragma GCC target("fma")
+#pragma GCC pop_options
+#endif
+
 #define __BCC_FMA static __inline__ __attribute__((__always_inline__, __nodebug__, __target__("fma")))
 
 __BCC_FMA __m128 _mm_fmadd_ps(__m128 __a, __m128 __b, __m128 __c) {

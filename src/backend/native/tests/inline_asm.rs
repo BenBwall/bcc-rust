@@ -563,3 +563,158 @@ fn spilled_x87_operands_reach_the_statement() {
         }
     }
 }
+
+/// musl's system call of four arguments (`arch/x86_64/syscall_arch.h`): the
+/// fourth goes in `%r10` through a local register variable, and `syscall`
+/// clobbers `%rcx` and `%r11`. Storing the sum after the statement through
+/// a pointer makes spill code need both scratch registers.
+const SYSCALL4: &str = "abi lowered
+function @syscall4(i64, i64, i64, i64, i64, ptr) -> i64 external {
+    slot0 = stack_slot 8, align 8
+block0(v0: i64, v1: i64, v2: i64, v3: i64, v4: i64, v8: ptr):
+    v5 = stack_addr slot0
+    asm sideeffect \"syscall # $5\" (out \"{rax}\" i64 v5, in \"{rax}\" i64 v0, in \"{rdi}\" i64 \
+                        v1, in \"{rsi}\" i64 v2, in \"{rdx}\" i64 v3, in \"{r10}\" i64 v4) \
+                        clobber(rcx, r11)
+    v6 = load.i64 v5, align 8
+    v7 = iadd.i64 v6, v4
+    store.i64 v7, v8, align 8
+    return v7
+}
+";
+
+/// An operand fixed in `%r10` or `%r11` moves the function's spill scratch
+/// registers to `%r15` and `%r14`, which the prologue then saves, in both
+/// conventions; the allocation checker proves the spilled function.
+/// GNU extension: GCC manual, "Specifying Registers for Local Variables".
+#[test]
+fn operands_fixed_in_r10_move_the_spill_scratch_registers() {
+    for target in [Target::LinuxGnu, Target::WindowsMsvc] {
+        let text = listing(SYSCALL4, target);
+        assert_eq!(statements(&text), ["\tsyscall # %r10"], "{target:?}");
+        assert!(
+            !text.contains("%r15") && !text.contains("%r14"),
+            "{target:?}:\n{text}"
+        );
+        let text = spilled(SYSCALL4, target);
+        assert_eq!(statements(&text), ["\tsyscall # %r10"], "{target:?}");
+        let after = text.split("#NO_APP").nth(1).unwrap();
+        assert!(
+            after.contains("%r15") && after.contains("%r14"),
+            "{target:?}:\n{text}"
+        );
+        assert!(
+            !after.contains("%r11") && !after.contains("%r10"),
+            "{target:?}:\n{text}"
+        );
+        assert!(
+            text.contains("pushq\t%r15") && text.contains("pushq\t%r14"),
+            "{target:?}:\n{text}"
+        );
+    }
+    // Clobbering `%r11` alone keeps the usual pair.
+    let clobber_only = SYSCALL4
+        .replace(", in \"{r10}\" i64 v4", "")
+        .replace(" # $5", "");
+    let text = spilled(&clobber_only, Target::LinuxGnu);
+    assert!(text.contains("%r11") && !text.contains("%r15"), "{text}");
+}
+
+/// Fixed operands take the next free candidates, global register variables
+/// are passed over, and a function that leaves fewer than two is refused.
+#[test]
+fn spill_scratch_registers_avoid_fixed_operands() {
+    let module = |fixed: &str, operands: &str| {
+        format!(
+            "abi lowered\n{fixed}\nfunction @f(i64, i64) -> i64 external {{\nblock0(v0: i64, v1: \
+             i64):\n    asm sideeffect \"\" ({operands})\n    v2 = iadd.i64 v0, v1\n    return \
+             v2\n}}\n"
+        )
+    };
+    // The sum after the statement reloads one spilled value, into the
+    // first scratch register.
+    let text = spilled(
+        &module("", "in \"{r11}\" i64 v0, in \"{r15}\" i64 v1"),
+        Target::LinuxGnu,
+    );
+    let after = text.split("#NO_APP").nth(1).unwrap();
+    assert!(after.contains("%r14") && !after.contains("%r11"), "{text}");
+    let text = spilled(
+        &module("fixed registers r14", "in \"{r10}\" i64 v0"),
+        Target::LinuxGnu,
+    );
+    let after = text.split("#NO_APP").nth(1).unwrap();
+    assert!(after.contains("%r15") && !after.contains("%r14"), "{text}");
+    assert!(!text.contains("pushq\t%r14"), "{text}");
+    let message = refusal(
+        &module(
+            "",
+            "in \"{r10}\" i64 v0, in \"{r15}\" i64 v1, in \"{r14}\" i64 v1, in \"{r13}\" i64 v1, \
+             in \"{r12}\" i64 v1",
+        ),
+        Target::LinuxGnu,
+    );
+    assert!(
+        message.ends_with(
+            "inline assembly with operands fixed in %r10 or %r11 and fewer than two of %rbx and \
+             %r12-%r15 free for spill code (in @f)"
+        ),
+        "{message}"
+    );
+}
+
+/// With the spill scratch registers moved, `%r11` and `%r10` are free for
+/// operands, and an output that is not early-clobber may share a fixed
+/// input's register: a statement that fixes an input in `%r10` and
+/// clobbers every other register but the scratch registers still has a
+/// register for its output, as in GCC, Clang and bcc's LLVM back end.
+#[test]
+fn operands_take_the_registers_the_scratch_registers_left() {
+    let ir = |clobbers: &str| {
+        format!(
+            "abi lowered\nfunction @f(i64) -> i64 external {{\n    slot0 = stack_slot 8, align \
+             8\nblock0(v0: i64):\n    v1 = stack_addr slot0\n    asm sideeffect \"movq $1, $0\" \
+             (out \"r\" i64 v1, in \"{{r10}}\" i64 v0) clobber({clobbers})\n    v2 = load.i64 v1, \
+             align 8\n    return v2\n}}\n"
+        )
+    };
+    let text = listing(
+        &ir("rax, rcx, rdx, rsi, rdi, r8, r9, rbx, r12, r13"),
+        Target::LinuxGnu,
+    );
+    assert_eq!(statements(&text), ["\tmovq %r10, %r11"], "{text}");
+    // `%r11` clobbered too: the output shares the input's register.
+    let text = listing(
+        &ir("rax, rcx, rdx, rsi, rdi, r8, r9, rbx, r11, r12, r13"),
+        Target::LinuxGnu,
+    );
+    assert_eq!(statements(&text), ["\tmovq %r10, %r10"], "{text}");
+    // An early-clobber output may not share it.
+    let early =
+        ir("rax, rcx, rdx, rsi, rdi, r8, r9, rbx, r11, r12, r13").replace("\"r\"", "\"&r\"");
+    assert!(
+        refusal(&early, Target::LinuxGnu).contains("more register operands than free registers")
+    );
+}
+
+/// The spill scratch registers are none that an asm statement of the
+/// function clobbers or fixes an operand in.
+#[test]
+fn spill_scratch_registers_avoid_clobbered_registers() {
+    let text = spilled(
+        "abi lowered\nfunction @f(i64, i64) -> i64 external {\nblock0(v0: i64, v1: i64):\n    asm \
+         sideeffect \"\" (in \"{r10}\" i64 v0) clobber(r15)\n    v2 = iadd.i64 v0, v1\n    return \
+         v2\n}\n",
+        Target::LinuxGnu,
+    );
+    let after = text.split("#NO_APP").nth(1).unwrap();
+    assert!(after.contains("%r14"), "{text}");
+    // `%r15` is saved, as the statement clobbers it, and holds nothing.
+    assert!(
+        after
+            .lines()
+            .filter(|line| line.contains("%r15"))
+            .all(|line| line.starts_with("\tpopq") || line.contains(".cfi")),
+        "{text}"
+    );
+}

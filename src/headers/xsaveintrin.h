@@ -24,6 +24,16 @@
 #ifndef __XSAVEINTRIN_H
 #define __XSAVEINTRIN_H
 
+/* GCC's header defines what follows in a `#pragma GCC target` region,
+   which declares the extension's builtins from there on, also under -E
+   (`ix86_add_new_builtins`). bcc's functions carry their own `target`
+   attributes, so the region holds nothing. */
+#if !defined(__clang__) && defined(__GNUC__) && !defined(__XSAVE__)
+#pragma GCC push_options
+#pragma GCC target("xsave")
+#pragma GCC pop_options
+#endif
+
 #ifdef __clang__
 #define _xgetbv(A) __builtin_ia32_xgetbv((long long)(A))
 #else

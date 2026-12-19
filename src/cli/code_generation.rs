@@ -322,6 +322,12 @@ pub(super) struct CodeGeneration {
     #[arg(short = 'S', group = "generation", conflicts_with_all = ["emit", "interpret", "tokens", "semantic_types",
         "syntax_tree", "raw_syntax"])]
     pub(super) assembly: bool,
+    /// With -S, write LLVM IR as LLVM's IR pipeline leaves it instead of
+    /// assembly (the source's name with `.ll`), and with -c LLVM bitcode
+    /// (`.bc`), as Clang's -emit-llvm does; it cannot link.
+    #[arg(long, conflicts_with_all = ["emit", "interpret", "tokens", "semantic_types", "syntax_tree",
+        "raw_syntax"])]
+    pub(super) emit_llvm: bool,
     /// Where `--emit` text goes instead of stdout, as `-S` and `-o` set it.
     #[arg(skip)]
     pub(super) emit_path: Option<PathBuf>,
@@ -456,6 +462,12 @@ pub(super) enum Emit {
     IrAbi,
     /// LLVM IR.
     Llvm,
+    /// LLVM IR after LLVM's IR pipeline at the selected level, as Clang's
+    /// `-S -emit-llvm` writes it.
+    LlvmOpt,
+    /// The same in LLVM's bitcode format, as Clang's `-c -emit-llvm`
+    /// writes it.
+    LlvmBc,
     /// Assembly from the selected back end: LLVM's, or the native back
     /// end's with --backend=native (WebAssembly text for wasm32 targets).
     Asm,
@@ -620,8 +632,11 @@ impl CodeGeneration {
             return None;
         }
         let native = self.backend == BackEnd::Native;
-        if self.emit == Some(Emit::Llvm) && native {
+        if matches!(self.emit, Some(Emit::Llvm | Emit::LlvmOpt | Emit::LlvmBc)) && native {
             return Some("--emit=llvm prints LLVM IR, which --backend=native does not use");
+        }
+        if self.emit_llvm && native {
+            return Some("--emit-llvm writes LLVM IR, which --backend=native does not use");
         }
         if !native {
             if self.native_object {

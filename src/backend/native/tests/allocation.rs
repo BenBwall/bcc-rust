@@ -15,7 +15,10 @@ use super::{
 };
 use crate::{
     backend::native::{
-        conv::CallConv,
+        conv::{
+            self,
+            CallConv,
+        },
         mir::{
             Base,
             FrameObject,
@@ -1649,4 +1652,86 @@ block0:
         error.contains("a global register variable in %rax, which the generated code needs"),
         "{error}"
     );
+}
+
+/// The allocation checker knows each function's spill scratch registers: a
+/// function whose inline assembly fixes an operand in `%r10` has given that
+/// register and `%r11` up, so a virtual register placed in either, or an
+/// inserted reload into either, is rejected there and accepted where they
+/// are the scratch registers. So is a global register variable's register.
+#[test]
+fn the_checker_rejects_registers_the_function_reserves() {
+    let arena = Bump::new();
+    let check_with = |scratch: [PReg; 2], fixed: PRegSet, register: PReg, inserted: bool| {
+        let mut func = MFunction::new_in(&arena);
+        func.scratch = scratch;
+        func.fixed = fixed;
+        let entry = func.block(&arena);
+        let v = func.vreg();
+        let ret = MInst::Ret {
+            uses: PRegSet::of(&[PReg::Rax]),
+        };
+        let write = |dst| MInst::Mov {
+            width: Width::B64,
+            dst,
+            src: Operand::Imm(3),
+        };
+        let copy = |dst, src| MInst::Mov {
+            width: Width::B64,
+            dst,
+            src: Operand::Reg(src),
+        };
+        let original = [
+            write(Reg::Virt(v)),
+            copy(Reg::Phys(PReg::Rax), Reg::Virt(v)),
+            ret,
+        ];
+        let (rewritten, origins): (&[MInst], &[u32]) = if inserted {
+            // The value is computed in `%rcx` and moved by the allocator.
+            (
+                arena.alloc_slice_copy(&[
+                    write(Reg::Phys(PReg::Rcx)),
+                    copy(Reg::Phys(register), Reg::Phys(PReg::Rcx)),
+                    copy(Reg::Phys(PReg::Rax), Reg::Phys(register)),
+                    ret,
+                ]),
+                &[0, INSERTED, 1, 2],
+            )
+        } else {
+            (
+                arena.alloc_slice_copy(&[
+                    write(Reg::Phys(register)),
+                    copy(Reg::Phys(PReg::Rax), Reg::Phys(register)),
+                    ret,
+                ]),
+                &[0, 1, 2],
+            )
+        };
+        func.blocks[entry.index()]
+            .insts
+            .extend_from_slice(rewritten);
+        check(&func, &[&original], &[origins], &arena).map(|_| ())
+    };
+    let moved = [PReg::R15, PReg::R14];
+    for register in [PReg::R10, PReg::R11] {
+        for inserted in [false, true] {
+            check_with(conv::SCRATCH, PRegSet::EMPTY, register, inserted)
+                .unwrap_or_else(|error| panic!("{register:?}: {error}"));
+            let error = check_with(moved, PRegSet::EMPTY, register, inserted)
+                .expect_err("a register the function gave up");
+            assert_eq!(error.kind, ErrorKind::Reserved(register), "{error}");
+        }
+    }
+    for inserted in [false, true] {
+        check_with(moved, PRegSet::EMPTY, PReg::R15, inserted)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let error = check_with(
+            conv::SCRATCH,
+            PRegSet::of(&[PReg::R12]),
+            PReg::R12,
+            inserted,
+        )
+        .expect_err("a global register variable's register");
+        assert_eq!(error.kind, ErrorKind::Reserved(PReg::R12), "{error}");
+    }
 }

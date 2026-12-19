@@ -19,6 +19,26 @@
 #ifndef __BCC_GPRINTRIN_H
 #define __BCC_GPRINTRIN_H
 
+/* GCC's header defines what follows in a `#pragma GCC target` region,
+   which declares the extension's builtins from there on, also under -E
+   (`ix86_add_new_builtins`). bcc's functions carry their own `target`
+   attributes, so the region holds nothing. */
+#if !defined(__clang__) && defined(__GNUC__) && !defined(__RDRND__)
+#pragma GCC push_options
+#pragma GCC target("rdrnd")
+#pragma GCC pop_options
+#endif
+#if !defined(__clang__) && defined(__GNUC__) && !defined(__RDPID__)
+#pragma GCC push_options
+#pragma GCC target("rdpid")
+#pragma GCC pop_options
+#endif
+#if !defined(__clang__) && defined(__GNUC__) && !defined(__FSGSBASE__)
+#pragma GCC push_options
+#pragma GCC target("fsgsbase")
+#pragma GCC pop_options
+#endif
+
 #define __BCC_GPR_ATTRS(feature)                                               \
   __attribute__((__always_inline__, __nodebug__, __target__(feature)))
 

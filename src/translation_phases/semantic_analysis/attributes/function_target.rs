@@ -171,6 +171,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         self.apply_target(binding, pragma.text, pragma.literal, pragma.literal);
     }
 
+    /// The `target` the function `binding` has so far, from its attribute
+    /// or a pragma region.
+    pub(in crate::translation_phases::semantic_analysis) fn own_target(
+        &self,
+        binding: usize,
+    ) -> Option<&'tu crate::target::FunctionTarget> {
+        let entity = self
+            .correspondence
+            .existing_entity(binding, self.bindings[binding])?;
+        self.attributes
+            .entities
+            .get(&entity)
+            .and_then(|attributes| attributes.target)
+    }
+
     /// Carries out the target pragmas up to output token `until` and returns
     /// the `target` text they give the functions declared there. A GCC
     /// pragma within a function definition is refused, as GCC refuses it,
