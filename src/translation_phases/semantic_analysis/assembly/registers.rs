@@ -134,9 +134,16 @@ pub(in crate::translation_phases::semantic_analysis) fn register_variable(
 /// index of the compiler's own x86 register table, which GCC and Clang
 /// number differently from the flags on ([`numbered_clobber`]).
 pub(super) fn clobber(name: &str, rules: RuleSet, clobbers: &mut AsmClobbers) -> bool {
-    let name = name.strip_prefix('%').unwrap_or(name);
+    // Both compilers take a `%` or `#` before the name.
+    let name = name
+        .strip_prefix('%')
+        .or_else(|| name.strip_prefix('#'))
+        .unwrap_or(name);
     if name.starts_with(|first: char| first.is_ascii_digit()) {
         return numbered_clobber(name, rules, clobbers);
+    }
+    if rules == RuleSet::Clang && clang_unallocated(name) {
+        return true;
     }
     match name {
         | "memory" => clobbers.memory = true,
@@ -258,9 +265,37 @@ fn numbered_clobber(name: &str, rules: RuleSet, clobbers: &mut AsmClobbers) -> b
         | Some(TableEntry::Sse(register)) => clobbers.sse |= 1 << register,
         | Some(TableEntry::Mmx(register)) => clobbers.mmx |= 1 << register,
         | Some(TableEntry::Mask(register)) => clobbers.mask |= 1 << register,
-        | Some(TableEntry::Unnamed) | None => return false,
+        // Clang takes the registers its code never allocates and the
+        // pseudo-registers as clobbers that change nothing; GCC refuses them.
+        | Some(TableEntry::Unnamed) => return rules == RuleSet::Clang,
+        | None => return false,
     }
     true
+}
+
+/// Clang's register names that no code it generates allocates (`argp`,
+/// `frame`, the control, debug, bound and tile registers, and APX's `r16`
+/// to `r31`): a clobber of one changes nothing (`GCCRegNames` in
+/// `clang/lib/Basic/Targets/X86.cpp`).
+fn clang_unallocated(name: &str) -> bool {
+    matches!(
+        name,
+        "argp"
+            | "frame"
+            | "cr0"
+            | "cr2"
+            | "cr3"
+            | "cr4"
+            | "cr8"
+            | "dr0"
+            | "dr1"
+            | "dr2"
+            | "dr3"
+            | "dr6"
+            | "dr7"
+    ) || numbered(name, &["bnd"], 4).is_some()
+        || numbered(name, &["tmm"], 8).is_some()
+        || numbered(name, &["r"], 32).is_some_and(|register| register >= 16)
 }
 
 /// The hardware encoding of a general register named at any width.

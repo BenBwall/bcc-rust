@@ -1315,9 +1315,23 @@ fn clobbers_name_registers_by_their_number_in_each_compilers_table() {
             "{identity:?}"
         );
         assert_eq!(clobbers(identity, "17"), Some(flags), "{identity:?}");
-        // `argp` names no register a clobber reaches.
-        assert_eq!(clobbers(identity, "16"), None, "{identity:?}");
+        // Both take `%` or `#` before a number or a name.
+        assert_eq!(clobbers(identity, "#3"), Some(general(3)), "{identity:?}");
+        assert_eq!(clobbers(identity, "#rax"), Some(general(0)), "{identity:?}");
     }
+    // `argp`: GCC refuses it; Clang takes it, and the registers its code
+    // never allocates, as clobbers that change nothing.
+    assert_eq!(clobbers(Gcc, "16"), None);
+    for name in [
+        "16", "argp", "frame", "cr0", "dr7", "bnd3", "tmm7", "r16", "r31",
+    ] {
+        assert_eq!(
+            clobbers(Clang, name),
+            Some(AsmClobbers::default()),
+            "{name}"
+        );
+    }
+    assert_eq!(clobbers(Gcc, "cr0"), None);
     // GCC 14: `fpsr`, `frame`, `xmm0`, `mm0`, `r8`, `xmm8`, `xmm16`, `k1`,
     // then `r16`-`r31` and the end of the table.
     for (name, expected) in [
@@ -1353,7 +1367,7 @@ fn clobbers_name_registers_by_their_number_in_each_compilers_table() {
     for (name, expected) in [
         ("18", Some(flags)),
         ("20", Some(flags)),
-        ("21", None),
+        ("21", Some(AsmClobbers::default())),
         ("22", Some(sse(0))),
         (
             "30",
@@ -1375,7 +1389,8 @@ fn clobbers_name_registers_by_their_number_in_each_compilers_table() {
                 ..AsmClobbers::default()
             }),
         ),
-        ("142", None),
+        ("142", Some(AsmClobbers::default())),
+        ("180", Some(AsmClobbers::default())),
         ("181", None),
         ("0x16", Some(sse(0))),
         ("026", Some(sse(0))),
