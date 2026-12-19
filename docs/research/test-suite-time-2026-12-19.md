@@ -373,10 +373,24 @@ that remains a risk for any whose regression only just exceeded its bound.
 
 Runs of the final tree: `cargo test --all-targets --no-fail-fast` three
 times on this branch (before merging #549, after merging it, and again),
-each with only the four known host failures below; CI's Linux and Windows
-jobs passed. `compile_resources` (the resource tests) ran ten times in a
+each with only the four known host failures below, and a fourth after
+merging #551, which hit the flake described below (fixed); CI's Linux
+and Windows jobs passed. `compile_resources` (the resource tests) ran ten times in a
 row with four test threads at a load average of 10 to 12: 25 of 25 passed
 each time, in 11.3 to 12.9 s (45 to 48 s of processor time) per run.
+
+### A flake the faster tests uncovered
+
+`error_limit_cli::tests::personalities_read_their_own_compilers_limit`
+failed once in the full run after merging #551, with `Broken pipe` from
+writing the compiler's input. Under `--gcc-mode`, `-ferror-limit=2` is an
+unrecognized option, which the GCC personality reports before it reads its
+input, so when it exited before the test wrote, the write failed. Running
+the error-limit tests 30 times with 32 threads failed 1 time on `main`'s
+unoptimized build and 4 times on this branch's: the race is old, and faster
+tests made it likelier. The write now accepts a closed pipe, and the
+assertions on what the compiler said decide as before; 30 runs with 32
+threads passed.
 
 ## What was not changed, and why
 
