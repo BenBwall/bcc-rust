@@ -121,6 +121,12 @@ pub(crate) struct MFunction<'a> {
     /// caller reads what the function leaves there.
     /// GNU extension: GCC manual, "Global Register Variables".
     pub(crate) fixed:            PRegSet,
+    /// The general registers rewritten spill code loads spilled values
+    /// into for the one instruction that uses them, and that no value is
+    /// allocated: `%r11` and `%r10` ([`super::conv::SCRATCH`]), or two
+    /// callee-saved registers in a function whose inline assembly fixes an
+    /// operand in either (`isel/asm.rs`, `spill_scratch`).
+    pub(crate) scratch:          [PReg; 2],
     /// How the prologue checks the stack limit under `-fsplit-stack`, or
     /// `None` for a function that does not (`crate::ir::split_stack`).
     pub(crate) split_stack:      Option<SplitStack>,
@@ -175,6 +181,7 @@ impl<'a> MFunction<'a> {
             stack_protector:  false,
             slot_ranks:       ArenaVec::new_in(arena),
             fixed:            PRegSet::EMPTY,
+            scratch:          super::conv::SCRATCH,
             split_stack:      None,
         }
     }

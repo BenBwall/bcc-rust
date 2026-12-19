@@ -116,6 +116,36 @@ pub(crate) fn build_module_only<'m>(
     })
 }
 
+/// Writes the module as LLVM's IR pipeline that `options` selects leaves
+/// it, before code generation: as text, or with `bitcode` in LLVM's
+/// bitcode format. This is what Clang's `-S -emit-llvm` and `-c
+/// -emit-llvm` write (Clang's manual, "Command Line Options",
+/// `-emit-llvm`).
+pub(crate) fn emit_llvm_after_passes<'m>(
+    module: &'m Module<'_>,
+    options: LlvmOptions,
+    bitcode: bool,
+    out: &mut ArenaVec<'_, u8>,
+) -> Result<(), EmitError<'m>> {
+    let arena = Bump::new();
+    Session::with_code(&arena, options.target, options.code, |api| {
+        build_module(module, options.target, api, &arena)?;
+        let machine = api.prepare_checked(
+            options.target,
+            options.opt,
+            options.disable_llvm_passes,
+            |_| true,
+        )?;
+        if bitcode {
+            out.extend_from_slice(api.bitcode().bytes());
+        } else {
+            out.extend_from_slice(api.print().text().as_bytes());
+        }
+        drop(machine);
+        Ok(())
+    })
+}
+
 /// Writes the assembly LLVM generates for the module, through the IR pipeline
 /// and code generator `options` select, as `-S` prints it. LLVM's buffer is
 /// UTF-8 assembler text; a byte that is not is replaced.

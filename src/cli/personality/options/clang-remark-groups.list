@@ -1,0 +1,17 @@
+# pinned Clang's remark groups (DiagnosticGroups.inc), which -R takes; regenerate with scripts/update_driver_options.py --diagnostic-groups
+ctu-remarks
+module-build
+module-import
+module-include-translation
+module-lock
+module-map
+module-validation
+modules-driver
+pass
+pass-analysis
+pass-missed
+remark-backend-plugin
+round-trip-cc1-args
+sanitize-address
+search-path-usage
+sloc-usage

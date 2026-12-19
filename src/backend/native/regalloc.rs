@@ -143,12 +143,13 @@ pub(crate) fn allocate<'a>(
         block_starts: &block_starts,
         loops:        &loops,
     };
-    // A frame pointer's register and the module's fixed registers hold no
-    // interval.
+    // A frame pointer's register, the module's fixed registers and the
+    // function's spill scratch registers hold no interval.
+    let reserved = func.fixed.with(func.scratch[0]).with(func.scratch[1]);
     let unavailable = if func.frame_pointer() {
-        func.fixed.with(PReg::Rbp)
+        reserved.with(PReg::Rbp)
     } else {
-        func.fixed
+        reserved
     };
     let mut scan = Scan::new(
         intervals,

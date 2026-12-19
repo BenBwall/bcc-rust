@@ -41,6 +41,7 @@ mod source_map;
 mod source_vectors;
 
 // Literals and diagnostics
+mod declared_isa;
 mod diagnostic_pragmas;
 mod diagnostics;
 mod literals;
@@ -254,6 +255,12 @@ pub(crate) struct Context<'tu> {
     /// ordinal ([`Self::preprocessed_tokens`] before the next token) and
     /// where the pragma spells it.
     pub(crate) weak_pragmas: ArenaVec<'tu, (usize, StringCacheId, SourceVectors)>,
+    /// Under the GCC identity on an x86 target, the ISA extensions whose
+    /// builtins GCC has declared, each set from the output-token ordinal
+    /// it starts at, growing: the command line's from 0, and more after
+    /// each `#pragma GCC target` and `target` attribute that enables more
+    /// ([`crate::target::DeclaredIsa`]). Empty under the other identities.
+    pub(crate) gcc_declared_isa: ArenaVec<'tu, (usize, crate::target::DeclaredIsa)>,
     /// Each `#pragma weak NAME = TARGET`, which semantic analysis turns into
     /// a weak alias.
     pub(crate) weak_alias_pragmas: ArenaVec<'tu, WeakAliasPragma>,

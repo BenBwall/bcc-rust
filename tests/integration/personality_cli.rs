@@ -8446,7 +8446,6 @@ mod tests {
                         let name = name(line);
                         let ignored = name.starts_with("__GNUC")
                             || name.starts_with("__bcc")
-                            || name.starts_with("__STDC_EMBED_")
                             || matches!(
                                 name.as_str(),
                                 "__VERSION__"
@@ -8460,7 +8459,6 @@ mod tests {
                                     | "__pie__"
                                     | "__PIE__"
                                     | "_FORTIFY_SOURCE"
-                                    | "__STDC_MB_MIGHT_NEQ_WC__"
                             );
                         // An exclusion counts only where bcc defines it.
                         !ignored
@@ -18415,33 +18413,352 @@ warn.c:34: warning: cast between pointer and integer of different size
         let gcc = directory.bcc("--gcc-mode", &["-fsyntax-only", "suffixes.c"]);
         assert!(!gcc.status.success());
     }
-    /// `-emit-llvm` is refused by name and writes nothing, under both
-    /// personalities: it used to be read as `-e mit-llvm`, an entry point
-    /// for a link that then wrote a native object as `m.bc`, or an
-    /// executable that starts at address 0.
+
+    /// Long single-dash options that begin with a short option taking a
+    /// joined operand are read as each driver's option table reads them,
+    /// its longest name first, as measured with Clang 23 and GCC 13: never
+    /// as the short option with the rest as its operand.
     #[test]
-    fn emit_llvm_is_refused_by_name() {
+    fn long_single_dash_options_are_not_short_options() {
         let directory = Directory::new();
-        directory.write("m.c", "int main(void) { return 0; }\n");
-        for mode in ["--clang-mode", "--gcc-mode"] {
-            for args in [
-                &["-emit-llvm", "-c", "m.c", "-o", "m.bc"][..],
-                &["-S", "-emit-llvm", "m.c", "-o", "m.bc"],
-                &["-emit-llvm", "m.c", "-o", "m.bc"],
-            ] {
-                let mut command = vec!["--target=x86_64-unknown-linux-gnu"];
-                command.extend_from_slice(args);
-                let output = directory.bcc(mode, &command);
-                assert!(!output.status.success(), "{mode} {args:?}");
-                assert!(
-                    stderr(&output).contains("'-emit-llvm' is not supported"),
-                    "{mode} {args:?}: {}",
-                    stderr(&output)
-                );
-                assert!(!directory.path("m.bc").exists(), "{mode} {args:?}");
+        directory.write("d.c", "int main(void) { return 0; }\n");
+        let target = "--target=x86_64-unknown-linux-gnu";
+        let clang = |args: &[&str]| {
+            let mut all = vec![target];
+            all.extend(args);
+            directory.bcc("--clang-mode", &all)
+        };
+        let gcc = |args: &[&str]| {
+            let mut all = vec![target];
+            all.extend(args);
+            directory.bcc("--gcc-mode", &all)
+        };
+        // Clang reads these as options of their own.
+        for (args, error) in [
+            (&["-c", "d.c", "-efoo"][..], "unknown argument: '-efoo'"),
+            (&["-c", "d.c", "-zfoo"], "unknown argument: '-zfoo'"),
+            (
+                &["-c", "d.c", "-export-dynamic"],
+                "unknown argument: '-export-dynamic'",
+            ),
+            (
+                &["-c", "d.c", "-I-"],
+                "'-I-' not supported, please use -iquote instead",
+            ),
+            (
+                &["-c", "d.c", "-Gfoo"],
+                "unsupported option '-G' for target",
+            ),
+            (&["-c", "d.c", "-emit-ast"], "'-emit-ast' is not supported"),
+            (
+                &["d.c", "-emit-llvm", "-o", "d"],
+                "-emit-llvm cannot be used when linking",
+            ),
+        ] {
+            let output = clang(args);
+            assert!(!output.status.success(), "{args:?}");
+            assert!(
+                stderr(&output).contains(error),
+                "{args:?}: {}",
+                stderr(&output)
+            );
+        }
+        for (args, unused) in [
+            (&["-c", "d.c", "-object"][..], "'-object'"),
+            (&["-c", "d.c", "-use-spirv-backend"], "'-use-spirv-backend'"),
+            (
+                &["-c", "d.c", "-undefined", "dynamic_lookup"],
+                "'-undefined dynamic_lookup'",
+            ),
+        ] {
+            let output = clang(args);
+            succeeds(&output);
+            let text = stderr(&output);
+            assert!(
+                text.contains(&format!("argument unused during compilation: {unused}")),
+                "{args:?}: {text}"
+            );
+        }
+        // `-undef` predefines the standard macros alone, in both compilers;
+        // GCC's `-u ndef` and `-e mit-llvm` reading stays GCC's.
+        // `-nostdinc` leaves out `<stdc-predef.h>`, which GCC includes
+        // under `-undef` too.
+        for output in [
+            clang(&["-undef", "-nostdinc", "-dM", "-E", "d.c"]),
+            gcc(&["-undef", "-nostdinc", "-dM", "-E", "d.c"]),
+        ] {
+            succeeds(&output);
+            let text = stdout(&output);
+            assert!(text.contains("#define __STDC__ 1"), "{text}");
+            assert!(
+                text.lines().all(|line| line.starts_with("#define __STDC")),
+                "{text}"
+            );
+        }
+        let output = gcc(&["-###", "d.c", "-Ttext=0", "-export-dynamic", "-o", "d"]);
+        succeeds(&output);
+        let text = stderr(&output);
+        assert!(text.contains("-Wl,-Ttext=0"), "{text}");
+        assert!(text.contains("-Wl,-export-dynamic"), "{text}");
+        let output = gcc(&["-###", "d.c", "-emit-llvm", "-o", "d"]);
+        succeeds(&output);
+        assert!(
+            stderr(&output).contains("-Wl,-e,mit-llvm"),
+            "{}",
+            stderr(&output)
+        );
+        // A bare `-F` lacks its operand in both.
+        for (output, error) in [
+            (
+                clang(&["-c", "d.c", "-F"]),
+                "argument to '-F' is missing (expected 1 value)",
+            ),
+            (gcc(&["-c", "d.c", "-F"]), "missing path after '-F'"),
+        ] {
+            assert!(!output.status.success());
+            assert!(stderr(&output).contains(error), "{}", stderr(&output));
+        }
+        // Clang's remark options: its groups with remarks, which ask for
+        // remarks bcc does not write, and its unknown remark option, which
+        // `-Werror=unknown-warning-option` makes an error.
+        let output = clang(&["-c", "d.c", "-o", "d.o", "-Rpass=inline", "-Rno-pass"]);
+        succeeds(&output);
+        assert_eq!(
+            stderr(&output).matches("is ignored").count(),
+            1,
+            "{}",
+            stderr(&output)
+        );
+        let output = clang(&["-c", "d.c", "-o", "d.o", "-Rshadow"]);
+        succeeds(&output);
+        assert!(
+            stderr(&output).contains(
+                "unknown remark option '-Rshadow'; did you mean '-Rpass'? \
+                 [-Wunknown-warning-option]"
+            ),
+            "{}",
+            stderr(&output)
+        );
+        let output = clang(&[
+            "-c",
+            "d.c",
+            "-o",
+            "d.o",
+            "-Werror=unknown-warning-option",
+            "-Rnonexistent",
+        ]);
+        assert!(!output.status.success());
+        assert!(
+            stderr(&output).contains("error: unknown remark option '-Rnonexistent'"),
+            "{}",
+            stderr(&output)
+        );
+        // Clang passes Darwin's lazy libraries to the link, as linker inputs.
+        let output = clang(&["-###", "d.c", "-lazy_library", "script", "-o", "d"]);
+        succeeds(&output);
+        assert!(
+            stderr(&output).contains("-Wl,-lazy_library,script"),
+            "{}",
+            stderr(&output)
+        );
+        let output = clang(&["-c", "d.c", "-o", "d.o", "-lazy_library", "script"]);
+        succeeds(&output);
+        assert!(
+            stderr(&output).contains("-lazy_library script: 'linker' input unused"),
+            "{}",
+            stderr(&output)
+        );
+        // GCC's `-shared` and `-static-pie` cancel each other, the last one
+        // linking; Clang passes both to the linker, which LLD refuses.
+        for (order, kept, dropped) in [
+            (["-static-pie", "-shared"], "-shared", "-static-pie"),
+            (["-shared", "-static-pie"], "-static-pie", "-shared"),
+        ] {
+            let output = gcc(&["-###", "d.c", order[0], order[1], "-o", "d"]);
+            succeeds(&output);
+            let text = stderr(&output);
+            assert!(
+                text.contains(kept) && !text.contains(&format!("{dropped} ")),
+                "{text}"
+            );
+        }
+    }
+
+    /// Clang's `-emit-llvm` writes LLVM IR with `-S` and bitcode with `-c`,
+    /// named after the source by default, as Clang 23 does.
+    #[test]
+    fn emit_llvm_writes_ir_or_bitcode() {
+        let directory = Directory::new();
+        directory.write("d.c", "int main(void) { return 0; }\n");
+        let target = "--target=x86_64-unknown-linux-gnu";
+        succeeds(&directory.bcc("--clang-mode", &[target, "-S", "-emit-llvm", "d.c"]));
+        let text = std::fs::read_to_string(directory.path("d.ll")).unwrap();
+        assert!(text.contains("define") && text.contains("@main"), "{text}");
+        succeeds(&directory.bcc("--clang-mode", &[target, "-c", "-emit-llvm", "d.c", "-O2"]));
+        let bytes = std::fs::read(directory.path("d.bc")).unwrap();
+        assert!(
+            bytes.starts_with(b"BC\xC0\xDE"),
+            "{:?}",
+            &bytes[..bytes.len().min(8)]
+        );
+        let output = directory.bcc(
+            "--clang-mode",
+            &[target, "-S", "-emit-llvm", "d.c", "-o", "-"],
+        );
+        succeeds(&output);
+        assert!(stdout(&output).contains("@main"), "{}", stdout(&output));
+        // An assembly input is assembled to an object, as Clang 23 does:
+        // only C inputs become bitcode, and `-o` names either as given.
+        directory.write("a.s", "\t.text\n\t.globl h\nh:\n\tret\n");
+        directory.write("p.S", "#define R ret\n\t.text\n\t.globl k\nk:\n\tR\n");
+        for (args, written) in [
+            (&["a.s"][..], &[("a.o", false)][..]),
+            (&["p.S"], &[("p.o", false)]),
+            (&["-x", "assembler-with-cpp", "p.S"], &[("p.o", false)]),
+            (&["d.c", "a.s"], &[("d.bc", true), ("a.o", false)]),
+            (&["a.s", "-o", "z.bc"], &[("z.bc", false)]),
+            (&["d.c", "-o", "z.o"], &[("z.o", true)]),
+        ] {
+            let mut all = vec![target, "-c", "-emit-llvm"];
+            all.extend(args);
+            succeeds(&directory.bcc("--clang-mode", &all));
+            for &(name, bitcode) in written {
+                let bytes = std::fs::read(directory.path(name)).unwrap();
+                let magic: &[u8] = if bitcode { b"BC\xC0\xDE" } else { b"\x7fELF" };
+                assert!(bytes.starts_with(magic), "{args:?}: {name}");
+                std::fs::remove_file(directory.path(name)).unwrap();
             }
         }
     }
+
+    /// `-static-pie` links a static position-independent executable, with
+    /// `rcrt1.o`, on both back ends, as GCC and Clang link one on Linux; an
+    /// ifunc (`target_clones`) resolves at startup.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn static_pie_links_a_static_position_independent_executable() {
+        if !Path::new("/usr/lib/x86_64-linux-gnu/rcrt1.o").exists() {
+            eprintln!("skipping static PIE: no glibc rcrt1.o on this host");
+            return;
+        }
+        let directory = Directory::new();
+        directory.write(
+            "p.c",
+            "__attribute__((target_clones(\"avx2\", \"default\"))) int f(int x) { return x + 1; \
+             }\nint main(void) { return f(41); }\n",
+        );
+        for mode in ["--gcc-mode", "--clang-mode"] {
+            for backend in [&[][..], &["-Xbcc", "--backend=native"]] {
+                let mut args = vec!["-static-pie", "p.c", "-o", "p"];
+                args.extend(backend);
+                succeeds(&directory.bcc(mode, &args));
+                let run = Command::new(directory.path("p")).output().unwrap();
+                assert_eq!(run.status.code(), Some(42), "{mode} {backend:?}");
+                let elf = std::fs::read(directory.path("p")).unwrap();
+                // ET_DYN, and no program header of type PT_INTERP (3).
+                assert_eq!(elf[16], 3, "{mode} {backend:?}");
+                let phoff =
+                    usize::try_from(u64::from_le_bytes(elf[32..40].try_into().unwrap())).unwrap();
+                let count = usize::from(u16::from_le_bytes([elf[56], elf[57]]));
+                let size = usize::from(u16::from_le_bytes([elf[54], elf[55]]));
+                assert!(
+                    (0..count).all(|index| elf[phoff + index * size] != 3),
+                    "{mode} {backend:?}: an interpreter"
+                );
+            }
+        }
+    }
+
+    /// The standard's macros each compiler predefines, as `-dM -E` lists
+    /// them for Clang 23 and GCC 14 (with `-nostdinc`, which leaves out
+    /// `<stdc-predef.h>`): Clang says UTF-16 and UTF-32 in every mode, and
+    /// leaves `__STDC__` out under Microsoft compatibility; GCC 14 has no
+    /// `#embed`; neither defines `__STDC_MB_MIGHT_NEQ_WC__`; `-undef` drops
+    /// the target's macros such as `__STDC_NO_THREADS__`.
+    #[test]
+    fn standard_macros_follow_each_compiler() {
+        let directory = Directory::new();
+        directory.write("e.c", "");
+        let embed = "__STDC_EMBED_EMPTY__ 2,__STDC_EMBED_FOUND__ 1,__STDC_EMBED_NOT_FOUND__ 0";
+        let utf = "__STDC_UTF_16__ 1,__STDC_UTF_32__ 1";
+        let cases: [(&str, &str, &[&str], String); 9] = [
+            (
+                "--clang-mode",
+                "x86_64-unknown-linux-gnu",
+                &["-std=c89"],
+                format!("__STDC__ 1,{embed},__STDC_HOSTED__ 1,{utf}"),
+            ),
+            (
+                "--clang-mode",
+                "x86_64-unknown-linux-gnu",
+                &["-std=c17", "-undef"],
+                format!("__STDC__ 1,{embed},__STDC_HOSTED__ 1,{utf},__STDC_VERSION__ 201710L"),
+            ),
+            (
+                "--clang-mode",
+                "x86_64-unknown-linux-gnu",
+                &["-std=gnu23", "-ffreestanding"],
+                format!("__STDC__ 1,{embed},__STDC_HOSTED__ 0,{utf},__STDC_VERSION__ 202311L"),
+            ),
+            (
+                "--clang-mode",
+                "x86_64-pc-windows-msvc",
+                &["-std=c17"],
+                format!(
+                    "{embed},__STDC_HOSTED__ 1,__STDC_NO_THREADS__ 1,{utf},__STDC_VERSION__ \
+                     201710L"
+                ),
+            ),
+            (
+                "--clang-mode",
+                "x86_64-pc-windows-msvc",
+                &["-std=c17", "-undef"],
+                format!("{embed},__STDC_HOSTED__ 1,{utf},__STDC_VERSION__ 201710L"),
+            ),
+            (
+                "--gcc-mode",
+                "x86_64-unknown-linux-gnu",
+                &["-std=c89"],
+                "__STDC__ 1,__STDC_HOSTED__ 1".into(),
+            ),
+            (
+                "--gcc-mode",
+                "x86_64-unknown-linux-gnu",
+                &["-std=gnu17"],
+                format!("__STDC__ 1,__STDC_HOSTED__ 1,{utf},__STDC_VERSION__ 201710L"),
+            ),
+            (
+                "--gcc-mode",
+                "x86_64-unknown-linux-gnu",
+                &["-std=c23", "-ffreestanding"],
+                format!("__STDC__ 1,__STDC_HOSTED__ 0,{utf},__STDC_VERSION__ 202000L"),
+            ),
+            (
+                "--gcc-mode",
+                "x86_64-unknown-linux-gnu",
+                &["-std=gnu23", "-undef"],
+                format!("__STDC__ 1,__STDC_HOSTED__ 1,{utf},__STDC_VERSION__ 202000L"),
+            ),
+        ];
+        for (mode, target, options, expected) in cases {
+            let target = format!("--target={target}");
+            let mut args = vec![target.as_str(), "-nostdinc", "-dM", "-E", "e.c"];
+            args.extend_from_slice(options);
+            let output = directory.bcc(mode, &args);
+            succeeds(&output);
+            let mut names: Vec<String> = stdout(&output)
+                .lines()
+                .filter_map(|line| line.strip_prefix("#define "))
+                .filter(|line| line.starts_with("__STDC") || line.starts_with("_STDC"))
+                .map(str::to_owned)
+                .collect();
+            names.sort();
+            let mut expected: Vec<&str> = expected.split(',').collect();
+            expected.sort_unstable();
+            assert_eq!(names, expected, "{mode} {target} {options:?}");
+        }
+    }
+
     /// An output that names a directory is refused with the system's error,
     /// by both back ends, and the directory stays; the native back end's
     /// assembler used to replace an empty one with the object.

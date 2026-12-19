@@ -1107,6 +1107,9 @@ pub(super) fn language_builtin_defined(
     (configuration.accepts(feature) || configuration.always_tests_feature(feature))
         && (name != "__has_cpp_attribute"
             || configuration.compiler_identity() == CompilerIdentity::Gcc)
+        // GCC 14 has no `#embed` and defines none of its macros.
+        && (!name.starts_with("__STDC_EMBED_")
+            || configuration.compiler_identity() != CompilerIdentity::Gcc)
         && (!(name.starts_with("__is_target_") || name == "__has_warning")
             || matches!(
                 configuration.compiler_identity(),
@@ -1189,6 +1192,26 @@ pub(super) const LANGUAGE_BUILTINS: &[(&str, Feature)] = &[
     ("__STDC_EMBED_EMPTY__", Feature::Embed),
 ];
 
+/// The definitions among `definitions` that `-undef` keeps: those of the
+/// language's macros `__STDC_UTF_16__` and `__STDC_UTF_32__`. `__STDC__`,
+/// `__STDC_VERSION__`, `__STDC_HOSTED__` and the `#embed` macros are built
+/// in and stay; the target's macros, `__STDC_NO_THREADS__` among them, go.
+/// GCC 14 and Clang 23 predefine nothing else under it (`-undef -dM -E`).
+///
+/// C99 §6.10.8 "Predefined macro names", paragraphs 1-2, pp. 160-161; PDF
+/// pp. 172-173.
+pub(super) fn standard_macros<'a>(arena: &'a Bump, definitions: &str) -> &'a str {
+    let mut out = ArenaString::new_in(arena);
+    for line in definitions.split_inclusive('\n') {
+        if line.starts_with("#define __STDC_UTF_16__ ")
+            || line.starts_with("#define __STDC_UTF_32__ ")
+        {
+            out.push_str(line);
+        }
+    }
+    out.into_str()
+}
+
 /// Appends the compiler-identity macros to the target's predefined
 /// `definitions`, as source read before user input. Following Clang, every
 /// language mode claims GCC 4.2.1 with its inline-semantics macro, and
@@ -1258,6 +1281,11 @@ pub(super) fn with_identity_macros<'a>(
         identity,
         CompilerIdentity::Clang | CompilerIdentity::ClangCl
     ) {
+        // Clang's `char16_t` and `char32_t` literals are UTF-16 and UTF-32
+        // in every language mode, C89 included, and it says so
+        // (`InitPreprocessor.cpp`); GCC's identity writes them from C11.
+        // C11: §6.10.8.2 paragraph 1, p. 176; PDF p. 194.
+        out.push_str("#define __STDC_UTF_16__ 1\n#define __STDC_UTF_32__ 1\n");
         out.push_str(concat!(
             "#define __FPCLASS_SNAN 0x0001\n#define __FPCLASS_QNAN 0x0002\n",
             "#define __FPCLASS_NEGINF 0x0004\n#define __FPCLASS_NEGNORMAL 0x0008\n",
@@ -1963,7 +1991,8 @@ pub(super) fn overridable_gnu_builtin(name: &str) -> bool {
 /// backend support. A keyword form is advertised where the keyword is
 /// active; a reserved call spelling always, a Microsoft one with Microsoft
 /// compatibility, and a plain GNU library name or a spelling only bcc's
-/// headers call never.
+/// headers call never. Under the GCC identity an x86 builtin is there only
+/// once GCC would have declared it ([`crate::target::DeclaredIsa`]).
 /// Clang Language Extensions, Feature Checking Macros:
 /// <https://clang.llvm.org/docs/LanguageExtensions.html#has-builtin>
 /// Extension to C99 §6.10.1p4, p. 148; PDF p. 160.
@@ -1989,6 +2018,10 @@ fn has_builtin(context: &mut Context<'_>, spelling: &str) -> bool {
     if descriptor.syntax != SyntaxForm::OrdinaryCall {
         let id = context.string_cache.intern(spelling);
         return KeywordTokenType::classify(id, context.configuration).is_some();
+    }
+    // GCC declares an x86 builtin only once its extension is enabled.
+    if !context.gcc_declares_builtin_now(spelling) {
+        return false;
     }
     match descriptor.availability.naming {
         | NamingPolicy::Reserved => true,

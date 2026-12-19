@@ -172,6 +172,7 @@ pub(super) fn plan_translated(
         sysroot: None,
         stages: Vec::new(),
         syntax_only: false,
+        emit_llvm: false,
         outputs: Vec::new(),
         inputs: Vec::new(),
         language: None,
@@ -344,6 +345,7 @@ pub(super) fn plan_translated(
     for (group, message) in std::mem::take(&mut state.overrides) {
         state.clang_warning(group, format_args!("{message}"));
     }
+    state.read_emit_llvm();
     let target = state.target.unwrap_or_else(|| host_target(personality));
     let machine = state.machine_options(target, personality);
     state.check_inputs();
@@ -733,6 +735,8 @@ struct State<'a> {
     /// `-fsyntax-only`, which the preprocessing stages override and which
     /// overrides the others.
     syntax_only: bool,
+    /// Clang's `-emit-llvm`: `-S` writes LLVM IR and `-c` bitcode.
+    emit_llvm: bool,
     /// The `-o` operands.
     outputs: Vec<OsString>,
     /// The input files.
@@ -938,6 +942,8 @@ enum Unused {
     Link(String),
     /// An option Clang ignores, unused by every command line.
     Argument(&'static str),
+    /// The same, spelled with its joined value.
+    Joined(String),
 }
 
 /// Options bcc reads in GCC's spelling, which take their operand as the next
@@ -961,7 +967,7 @@ const OPERAND_OPTIONS: [&str; 15] = [
 ];
 
 /// Options bcc reads in GCC's spelling and that take no operand.
-const PLAIN_OPTIONS: [&str; 30] = [
+const PLAIN_OPTIONS: [&str; 31] = [
     "-r",
     "-w",
     "-pedantic",
@@ -971,6 +977,7 @@ const PLAIN_OPTIONS: [&str; 30] = [
     "-pie",
     "-no-pie",
     "-static",
+    "-static-pie",
     "-rdynamic",
     "-pthread",
     "-nostdlib",
@@ -997,11 +1004,12 @@ const PLAIN_OPTIONS: [&str; 30] = [
 /// The [`PLAIN_OPTIONS`] only the link uses, which Clang reports as unused
 /// when the command line does not link. It uses `-static`, `-pthread`,
 /// `-nostdlib` and `-nodefaultlibs` in every stage.
-const LINK_ONLY_OPTIONS: [&str; 8] = [
+const LINK_ONLY_OPTIONS: [&str; 9] = [
     "-r",
     "-shared",
     "-pie",
     "-no-pie",
+    "-static-pie",
     "-rdynamic",
     "-nostartfiles",
     "-static-libgcc",
@@ -1185,15 +1193,6 @@ impl State<'_> {
         if text == "-W" {
             return self.argument(OsStr::new("-Wextra"), rest);
         }
-        // Clang's LLVM IR and bitcode output, which the personalities do not
-        // write; refused by name, never read as `-e mit-llvm`.
-        if text == "-emit-llvm" {
-            self.unsupported(
-                text,
-                "bcc's driver personalities do not write LLVM IR or bitcode",
-            );
-            return None;
-        }
         let clang = self.compiler == Compiler::Clang;
         // Both compilers take `--print-` for `-print-`.
         let queried = text
@@ -1299,6 +1298,7 @@ impl State<'_> {
             | "-m32" | "-mx32" | "-m16" => self.unsupported(text, "bcc compiles for x86-64 only"),
             | "-traditional" | "-traditional-cpp" =>
                 self.unsupported(text, "bcc has no traditional preprocessor"),
+            | _ if self.long_option(text, rest) => {},
             | _ => match self.operand(text, rest) {
                 | Some((option, Some(operand))) => self.with_operand(option, operand),
                 | Some((_, None)) => {},
@@ -1322,6 +1322,12 @@ impl State<'_> {
     /// bcc's options and the inputs `inputs` takes, in order, without the
     /// link options when the command line does not link.
     fn arguments(&self, inputs: Inputs, links: bool) -> Vec<OsString> {
+        // GCC's `-shared` and `-static-pie` each cancel the other
+        // (`Negative` in `common.opt`): the last one links. Clang passes
+        // both on, which LLD refuses, as it refuses them from Clang.
+        let linkage =
+            |argument: &OsString| matches!(argument.to_str(), Some("-shared" | "-static-pie"));
+        let last_linkage = self.out.iter().rposition(linkage);
         // GCC's link makes what the last of `-shared`, `-pie` and `-no-pie`
         // asks for (`gcc -shared -pie` a position-independent executable,
         // `gcc -pie -shared` a shared library); whether `-shared` is last.
@@ -1340,6 +1346,9 @@ impl State<'_> {
         self.out
             .iter()
             .enumerate()
+            .filter(|&(at, argument)| {
+                self.compiler == Compiler::Clang || !linkage(argument) || Some(at) == last_linkage
+            })
             .filter(|(at, argument)| {
                 let input = self.inputs.iter().find(|input| input.at == *at);
                 match input {
@@ -1349,12 +1358,15 @@ impl State<'_> {
                     | None => {
                         let pie = matches!(argument.to_str(), Some("-pie" | "-no-pie"));
                         let shared = *argument == "-shared";
+                        let static_pie = *argument == "-static-pie";
                         let overridden = match shared_last {
                             | Some(true) => pie,
                             | Some(false) => shared,
                             | None => false,
                         };
-                        (links || !(pie || shared)) && !(pie && self.pie_unused) && !overridden
+                        (links || !(pie || shared || static_pie))
+                            && !(pie && self.pie_unused)
+                            && !overridden
                     },
                 }
             })
@@ -1630,6 +1642,7 @@ impl State<'_> {
                 | Unused::Link(option) if pie_unused && matches!(&**option, "-pie" | "-no-pie") =>
                     Some(option.clone()),
                 | Unused::Argument(option) => Some((*option).to_owned()),
+                | Unused::Joined(option) => Some(option.clone()),
                 | _ => None,
             })
             .collect();
@@ -2009,6 +2022,173 @@ impl State<'_> {
                     || word.starts_with("-Wl,")
                     || word.starts_with("-Xlinker ")
             })
+    }
+
+    /// Reads an option whose name is longer than a short option with a
+    /// joined operand that it begins with, which each driver's option table
+    /// matches first, its longest name winning (`-emit-llvm` is not `-e
+    /// mit-llvm` to Clang, `-undef` not `-u ndef` to either), as measured
+    /// against Clang 23's and GCC 13's drivers for every option of either
+    /// beginning `-e`, `-u`, `-l`, `-L`, `-o`, `-x`, `-T`, `-z`, `-A`,
+    /// `-B`, `-D`, `-U`, `-I`, `-F`, `-G` or `-R`. Options of Clang's table
+    /// that its driver does not take (`-load`, `-lang-asm`,
+    /// `-opt-record-file`, `-unoptimized-cfg`) stay the short options, as
+    /// they do there. Returns whether `text` was such an option.
+    fn long_option<'r>(&mut self, text: &str, rest: &mut impl Iterator<Item = &'r OsStr>) -> bool {
+        if self.compiler == Compiler::Gcc {
+            return self.gcc_long_option(text, rest);
+        }
+        match text {
+            | "-emit-llvm" => self.emit_llvm = true,
+            | "-emit-ast" | "-emit-cir" | "-emit-interface-stubs" | "-extract-api" => self
+                .unsupported(
+                    text,
+                    "bcc writes no Clang AST, ClangIR, interface stubs or API description",
+                ),
+            // Clang takes these and does nothing with them in a C
+            // compilation or a Linux link.
+            | "-A-" | "-emit-merged-ifs" | "-emit-symbol-graph" | "-object"
+            | "-use-spirv-backend" => self
+                .positions
+                .push((self.position, Unused::Joined(text.into()))),
+            | "-undef" => self.out.push(text.into()),
+            | "-I-" => self.error(format_args!(
+                "'-I-' not supported, please use -iquote instead"
+            )),
+            // Darwin's linker options, which Clang's Linux link ignores.
+            | "-exported_symbols_list"
+            | "-lazy_framework"
+            | "-lazy_library"
+            | "-object-file-name"
+            | "-umbrella"
+            | "-undefined"
+            | "-unexported_symbols_list" => match rest.next() {
+                // Linker inputs, which Clang passes to the link in their
+                // place, where a Linux linker refuses them.
+                | Some(operand) if matches!(text, "-lazy_framework" | "-lazy_library") => {
+                    let operand = operand.to_string_lossy();
+                    self.linker_word(format!("{text} {operand}"));
+                    self.out.push(format!("-Wl,{text},{operand}").into());
+                },
+                | Some(operand) => self.link_only(format!("{text} {}", operand.to_string_lossy())),
+                | None => self.error(format_args!(
+                    "argument to '{text}' is missing (expected 1 value)"
+                )),
+            },
+            | _ if text.starts_with("-lifetime-safety-lifetimebound-macro=")
+                || text.starts_with("-lifetime-safety-max-cfg-blocks=")
+                || text.starts_with("-object-file-name=") =>
+                self.positions
+                    .push((self.position, Unused::Joined(text.into()))),
+            | _ if text.starts_with("-unwindlib=") => self.unsupported(
+                text,
+                "bcc links with the unwinder the bundled Clang chooses",
+            ),
+            | _ if text.starts_with("-G") => {
+                // The bare name takes the next argument as its value.
+                if text == "-G" {
+                    _ = rest.next();
+                }
+                let target = self
+                    .target
+                    .unwrap_or_else(|| host_target(self.invocation.personality));
+                self.error(format_args!(
+                    "unsupported option '-G' for target '{}'",
+                    target.triple()
+                ));
+            },
+            | _ if text.starts_with("-R") => self.remark_option(text),
+            | _ if text.starts_with("-F") =>
+                if text != "-F" || rest.next().is_some() {
+                    self.unsupported(text, "bcc has no framework search");
+                } else {
+                    self.error(format_args!(
+                        "argument to '-F' is missing (expected 1 value)"
+                    ));
+                },
+            // `-e` and `-z` take their operand only as the next argument.
+            | _ if text.len() > 2 && (text.starts_with("-e") || text.starts_with("-z")) =>
+                self.unknown_argument(text),
+            | _ => return false,
+        }
+        true
+    }
+
+    /// Clang's remark options: `-Rpass=` and its kin, and `-R` with a
+    /// remark group or its `no-` form, which ask for remarks bcc does not
+    /// write; any other `-R` is Clang's unknown remark option, in the
+    /// `-Wunknown-warning-option` group.
+    fn remark_option(&mut self, text: &str) {
+        let driver = ["-Rpass=", "-Rpass-missed=", "-Rpass-analysis="]
+            .iter()
+            .any(|prefix| text.starts_with(prefix));
+        let arena = crate::util::bump::Bump::new();
+        if !driver
+            && let Some(complaint) =
+                crate::cli::warning_options::clang_remark_complaint(text, &arena)
+        {
+            self.clang_warning("unknown-warning-option", format_args!("{complaint}"));
+        } else if !text.starts_with("-Rno-") {
+            self.invocation.warning(format_args!(
+                "'{text}' is ignored: bcc writes no optimization remarks"
+            ));
+        }
+    }
+
+    /// The GCC identity's [`State::long_option`]: GCC 13's driver passes
+    /// `-export-dynamic` and the joined `-Tbss=`, `-Tdata=` and `-Ttext=` to
+    /// the linker whole (`ld` sets a section's address from them), and
+    /// gives `-undef` to its compiler. `-F DIR` adds a directory of Darwin
+    /// frameworks, which GCC searches only on Darwin.
+    fn gcc_long_option<'r>(
+        &mut self,
+        text: &str,
+        rest: &mut impl Iterator<Item = &'r OsStr>,
+    ) -> bool {
+        if text.starts_with("-F") {
+            if text == "-F" && rest.next().is_none() {
+                self.error(format_args!("missing path after '-F'"));
+            } else {
+                self.invocation.warning(format_args!(
+                    "'{text}' is ignored: GCC searches framework directories only on Darwin"
+                ));
+            }
+        } else if text == "-undef" {
+            self.out.push(text.into());
+        } else if text == "-export-dynamic"
+            || ["-Tbss=", "-Tdata=", "-Ttext="]
+                .iter()
+                .any(|prefix| text.starts_with(prefix))
+        {
+            self.link_only(text.into());
+            self.out.push(format!("-Wl,{text}").into());
+        } else if text == "-I-" {
+            self.unsupported(
+                text,
+                "bcc always searches the including file's directory for quoted names; use -iquote",
+            );
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Clang's `-emit-llvm` under `-S` or `-c` asks bcc for LLVM IR or
+    /// bitcode; Clang refuses it when linking, and `-E` and
+    /// `-fsyntax-only` leave it unused.
+    fn read_emit_llvm(&mut self) {
+        if !self.emit_llvm || self.syntax_only {
+            return;
+        }
+        if self.stages.is_empty() {
+            self.error(format_args!("-emit-llvm cannot be used when linking"));
+        } else if self
+            .stages
+            .iter()
+            .all(|stage| matches!(*stage, "-S" | "-c"))
+        {
+            self.out.push("--emit-llvm".into());
+        }
     }
 
     /// Records a linker option Clang reports as an unused linker input

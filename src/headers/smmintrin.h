@@ -15,6 +15,21 @@
 
 #include <tmmintrin.h>
 
+/* GCC's header defines what follows in a `#pragma GCC target` region,
+   which declares the extension's builtins from there on, also under -E
+   (`ix86_add_new_builtins`). bcc's functions carry their own `target`
+   attributes, so the region holds nothing. */
+#if !defined(__clang__) && defined(__GNUC__) && !defined(__SSE4_1__)
+#pragma GCC push_options
+#pragma GCC target("sse4.1")
+#pragma GCC pop_options
+#endif
+#if !defined(__clang__) && defined(__GNUC__) && !defined(__SSE4_2__)
+#pragma GCC push_options
+#pragma GCC target("sse4.2")
+#pragma GCC pop_options
+#endif
+
 #define __BCC_SSE4_1 __BCC_TARGET("sse4.1")
 #define __BCC_SSE4_2 __BCC_TARGET("sse4.2")
 /* GCC's `_mm_extract_epi32`, `_mm_extract_epi64` and `_mm_extract_ps` are
