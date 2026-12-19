@@ -3816,10 +3816,19 @@ follows.
   not given.
 - **Intrinsics.** bcc's own headers (`scripts/generate_avx512_headers.py`
   writes them), in C over GNU vectors and the 128- and 256-bit builtins bcc
-  already implements: the AVX512F core, AVX512BW's byte and word
-  operations, AVX512VL's masked forms of those and its masked loads and
-  stores, VNNI and AVX-VNNI, VPCLMULQDQ, VAES and VPOPCNTDQ, each with
-  Clang's signature and `target`. `<immintrin.h>` loads them only for a
+  already implements: the AVX512F core (arithmetic, logic, shifts and
+  rotates, comparisons into masks, blends, permutes, shuffles, broadcasts,
+  extracts and inserts, gathers and scatters, expansion and compression,
+  conversions, integer reductions, the mask operations, and the masked
+  scalar operations), AVX512BW's byte and word operations, AVX512VL's
+  masked forms of the integer ones and its masked loads and stores, CD,
+  BITALG, VBMI, VBMI2, IFMA, VNNI and AVX-VNNI, VPOPCNTDQ, VPCLMULQDQ, VAES
+  and GFNI, each with Clang's signature and `target`; the differential
+  checks each against the Clang-compiled run on every arm. Not yet: the
+  embedded-rounding and SAE (`_round`) forms, AVX512DQ, AVX512VL's
+  floating-point masked forms, the floating reductions, `getexp`, `getmant`,
+  `fixupimm`, `scalef`, `rcp14` and `rsqrt14`, FP16 and BF16
+  (`docs/design/avx512.md`). `<immintrin.h>` loads them only for a
   unit that names what they declare: the command line preprocesses lazily
   first and starts again with them when the unit does
   (`preprocessing/lazy_headers.rs`), so every other unit's tokens, text and
