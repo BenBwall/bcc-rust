@@ -145,7 +145,8 @@ APPROXIMATE = re.compile(r"^_mm(256)?_(rcp|rsqrt)_(ps|ss)$")
 # Negating FMAs: whether a NaN operand keeps its sign depends on whether the
 # compiler folds the negation into VFNMADD and its kin (Clang at -O1) or
 # negates first (Clang and GCC at -O0), so NaN lanes compare without it.
-NAN_SIGN_FREE = re.compile(r"^_mm(256)?_(fmsub|fnmadd|fnmsub|fmaddsub|fmsubadd)_(ps|pd|ss|sd)$")
+NAN_SIGN_FREE = re.compile(
+    r"^_mm(256|512)?_(mask_|mask3_|maskz_)?(fmsub|fnmadd|fnmsub|fmaddsub|fmsubadd)_(ps|pd|ss|sd)$")
 # Built by every arm but never run: they fault in user mode, change the
 # process's state for the cases after them, or free memory they did not get.
 COMPILE_ONLY = re.compile(
