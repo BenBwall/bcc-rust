@@ -33,21 +33,47 @@ const fn control_word(mode: u8) -> u16 {
 
 /// Runs `call` with the program's rounding `mode` in both units and no
 /// flag set, and returns its result with the flags it raised in either.
+///
+/// Rust and LLVM assume the default floating-point environment, in which a
+/// C library function LLVM knows, such as `rint`, reads no memory and has
+/// no effect, so nothing ties such a call to the two `asm!` blocks that
+/// change the mode: an optimized build moved it out of the program's mode
+/// (`rint` of 2.5 in `FE_UPWARD` gave 2, without `FE_INEXACT`). The call is
+/// kept between them by its data instead. The first block receives the
+/// address of `call`, the closure holding everything the call reads, and
+/// the second the address of `value`, where its result goes. Neither
+/// block is `nomem`, so the compiler must assume the first may rewrite the
+/// closure, whose contents the call may therefore read only after it, and
+/// that the second reads the result, which must therefore be written
+/// before it. Rust's inline assembly guarantees both: a block without
+/// `nomem` or `readonly` may read and write any memory its operands point
+/// to. The blocks name these operands only in an assembler comment.
+///
+/// Only what the closure holds is hidden so: a function its code names is
+/// known to the optimizer, which may evaluate a call of it on constants at
+/// compile time, in the default mode. So `call` calls the host through a
+/// function pointer it holds, which after the first block may be any
+/// function: the optimizer can neither evaluate nor move a call it cannot
+/// identify.
 pub(super) fn on_program<T>(mode: u8, call: impl FnOnce() -> T) -> (T, u8) {
     let control = mxcsr(mode);
     let word = control_word(mode);
     let mut saved_csr = 0_u32;
     let mut saved_word = 0_u16;
+    let mut call = Some(call);
     // SAFETY: The block reads and writes only the named locals and the
     // two control registers, which it leaves in the program's mode for the
-    // call below; the block after the call restores them.
+    // call below; the block after the call restores them. It does not touch
+    // `call`, whose address it takes only to order the call after it.
     unsafe {
         asm!(
+            "# the call reads {call} after this block",
             "stmxcsr dword ptr [{saved_csr}]",
             "fnstcw word ptr [{saved_word}]",
             "ldmxcsr dword ptr [{control}]",
             "fnclex",
             "fldcw word ptr [{word}]",
+            call = in(reg) &raw mut call,
             saved_csr = in(reg) &raw mut saved_csr,
             saved_word = in(reg) &raw mut saved_word,
             control = in(reg) &raw const control,
@@ -55,17 +81,21 @@ pub(super) fn on_program<T>(mode: u8, call: impl FnOnce() -> T) -> (T, u8) {
             options(nostack, preserves_flags),
         );
     }
-    let value = opaque_call(call);
+    let value = call.take().map(|call| call());
     let mut status_csr = 0_u32;
     let mut status_word = 0_u16;
-    // SAFETY: As above; this restores the host's registers.
+    // SAFETY: As above; this restores the host's registers. It does not
+    // touch `value`, whose address it takes only to order the call before
+    // it.
     unsafe {
         asm!(
+            "# the call wrote {value} before this block",
             "stmxcsr dword ptr [{status_csr}]",
             "fnstsw word ptr [{status_word}]",
             "fnclex",
             "ldmxcsr dword ptr [{saved_csr}]",
             "fldcw word ptr [{saved_word}]",
+            value = in(reg) &raw const value,
             status_csr = in(reg) &raw mut status_csr,
             status_word = in(reg) &raw mut status_word,
             saved_csr = in(reg) &raw const saved_csr,
@@ -74,24 +104,10 @@ pub(super) fn on_program<T>(mode: u8, call: impl FnOnce() -> T) -> (T, u8) {
         );
     }
     let flags = (status_csr | u32::from(status_word)) & 0x3F;
-    (value, u8::try_from(flags).unwrap_or(0))
-}
-
-/// Calls `call` where the optimizer cannot see what it does, so that it
-/// stays between [`on_program`]'s two `asm!` blocks. Rust and LLVM assume
-/// the default floating-point environment, in which a C library function
-/// LLVM knows, such as `rint`, reads no memory and has no effect: an
-/// optimized build moved such a call out of the program's mode (`rint`
-/// of 2.5 in `FE_UPWARD` gave 2). An `asm!` block keeps in place only what
-/// may touch memory, as a call through a pointer the optimizer cannot
-/// follow may.
-fn opaque_call<T>(call: impl FnOnce() -> T) -> T {
-    let mut call = Some(call);
-    let mut value = None;
-    let mut run = || value = call.take().map(|call| call());
-    let run: &mut dyn FnMut() = std::hint::black_box(&mut run);
-    run();
-    value.expect("the call ran")
+    (
+        value.expect("the call ran between the blocks"),
+        u8::try_from(flags).unwrap_or(0),
+    )
 }
 
 /// One SSE instruction on two operands of type `$ty` in `$mode`.

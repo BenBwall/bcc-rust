@@ -77,3 +77,70 @@ fn refusals_on_a_host_that_keeps_no_environment_say_why() {
         cfg!(all(target_arch = "x86_64", feature = "native"))
     );
 }
+
+/// A host C library call runs in the program's rounding mode and raises its
+/// flags there, in an optimized build too. The arguments are constants on
+/// purpose, and each call goes through a function pointer the closure
+/// holds, as the interpreter's do: an optimizer that could see through the
+/// pointer, as before [`hardware::on_program`] hid the closure from it,
+/// folds the calls in the default mode (`rint` of 2.5 gives 2, and raises
+/// nothing).
+#[cfg(all(target_arch = "x86_64", feature = "native"))]
+#[test]
+fn library_calls_run_in_the_programs_mode() {
+    unsafe extern "C" {
+        fn rint(x: f64) -> f64;
+        fn nearbyint(x: f64) -> f64;
+        fn lrint(x: f64) -> std::ffi::c_long;
+    }
+    const INEXACT: u8 = 0x20;
+    // x86's rounding control for "upward".
+    let upward = State {
+        rounding: 2,
+        flags:    0,
+        unknown:  None,
+    };
+    let _session = Session::kept(upward);
+    let round: unsafe extern "C" fn(f64) -> f64 = rint;
+    // SAFETY: `rint` takes and returns a double.
+    let rounded = on_program(|| unsafe { round(2.5) });
+    assert_eq!(rounded.to_bits(), 3.0_f64.to_bits(), "rint(2.5) upward");
+    assert_eq!(
+        current().unwrap().flags & INEXACT,
+        INEXACT,
+        "rint raises inexact"
+    );
+    set(upward);
+    let round: unsafe extern "C" fn(f64) -> f64 = nearbyint;
+    // SAFETY: As above.
+    let rounded = on_program(|| unsafe { round(2.5) });
+    assert_eq!(
+        rounded.to_bits(),
+        3.0_f64.to_bits(),
+        "nearbyint(2.5) upward"
+    );
+    assert_eq!(
+        current().unwrap().flags & INEXACT,
+        0,
+        "nearbyint raises nothing"
+    );
+    let round: unsafe extern "C" fn(f64) -> std::ffi::c_long = lrint;
+    // SAFETY: As above; `lrint` returns a long.
+    let rounded = on_program(|| unsafe { round(2.5) });
+    assert_eq!(rounded, 3, "lrint(2.5) upward");
+    // 0.3 lies between two doubles; to nearest gives the lower.
+    let parse: fn(&[u8]) -> (f64, usize) = crate::float_parsing::host_strtod;
+    let (parsed, read) = on_program(|| parse(b"0.3\0"));
+    assert_eq!(
+        (parsed.to_bits(), read),
+        (0x3FD3_3333_3333_3334, 3),
+        "strtod upward"
+    );
+    // The host's own mode came back: to nearest.
+    let (parsed, _) = crate::float_parsing::host_strtod(b"0.3\0");
+    assert_eq!(
+        parsed.to_bits(),
+        0x3FD3_3333_3333_3333,
+        "strtod on the host"
+    );
+}

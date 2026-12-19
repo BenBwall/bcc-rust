@@ -924,9 +924,12 @@ pub(super) mod native {
                 // reference names writable Rust storage, never guest memory.
                 // The call runs in the program's floating environment,
                 // where the interpreter keeps one, so glibc rounds in its
-                // mode and the flags it raises are the program's.
+                // mode and the flags it raises are the program's. It goes
+                // through a pointer the closure holds, which `on_program`
+                // makes opaque (see there).
+                let function: unsafe extern "C" fn($($ty),*) -> $result = ffi::$name;
                 crate::backend::interpreter::floating_environment::on_program(|| unsafe {
-                    ffi::$name($($arg),*)
+                    function($($arg),*)
                 })
             })*
         };

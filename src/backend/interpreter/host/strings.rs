@@ -522,27 +522,30 @@ impl DefaultHost<'_> {
         let text = &self.text[..];
         let ((value, consumed), code) = super::math::native::with_errno(|| match call.result {
             | Some(Type::F32) => {
-                let (value, consumed) =
-                    crate::backend::interpreter::floating_environment::on_program(|| {
-                        float_parsing::host_strtof(text)
-                    });
+                let (value, consumed) = {
+                    // Through a pointer `on_program` makes opaque.
+                    let parse: fn(&[u8]) -> _ = float_parsing::host_strtof;
+                    crate::backend::interpreter::floating_environment::on_program(|| parse(text))
+                };
                 (Some(RuntimeValue::F32(value)), consumed)
             },
             | Some(Type::F80) => {
-                let (parts, consumed) =
-                    crate::backend::interpreter::floating_environment::on_program(|| {
-                        float_parsing::host_strtold(text)
-                    });
+                let (parts, consumed) = {
+                    // Through a pointer `on_program` makes opaque.
+                    let parse: fn(&[u8]) -> _ = float_parsing::host_strtold;
+                    crate::backend::interpreter::floating_environment::on_program(|| parse(text))
+                };
                 let value = parts
                     .and_then(|parts| float_parsing::bits::constant_parts(parts, Type::F80))
                     .map(|bits| RuntimeValue::F80(X87::from_bits(bits)));
                 (value, consumed)
             },
             | _ => {
-                let (value, consumed) =
-                    crate::backend::interpreter::floating_environment::on_program(|| {
-                        float_parsing::host_strtod(text)
-                    });
+                let (value, consumed) = {
+                    // Through a pointer `on_program` makes opaque.
+                    let parse: fn(&[u8]) -> _ = float_parsing::host_strtod;
+                    crate::backend::interpreter::floating_environment::on_program(|| parse(text))
+                };
                 (Some(RuntimeValue::F64(value)), consumed)
             },
         });
