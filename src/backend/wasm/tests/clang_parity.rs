@@ -80,7 +80,8 @@ fn inline_assembly_with_instructions_is_refused_by_name() {
 /// A call whose type differs from the callee's reaches it directly, as
 /// LLVM's `WebAssemblyFixFunctionBitcasts` wrapper calls it, instead of
 /// trapping in `call_indirect` (`20051012-1.c`, `920501-1.c`, `921202-1.c`):
-/// extra arguments are dropped, `long double` and `__int128` ones too,
+/// extra arguments are dropped, `long double` and `__int128` ones too, an
+/// `int` passes for a pointer, which is its 32 bits (`20001101.c`),
 /// missing ones and a missing result are zero, and a variadic definition
 /// takes the extra arguments as its variadic ones, as with Clang 23. Any
 /// other difference, an integer for a `float` of its width or a result of
@@ -92,16 +93,17 @@ fn calls_of_another_type_reach_the_function() {
         eprintln!("note: node is not on the path; skipping the WebAssembly call adapter test");
         return;
     }
-    let source = "#include <stdarg.h>\nunsigned two() { return 2; }\nint add(int a, int b) { \
-                  return a + b; }\nvoid nothing() {}\nlong double ld(long double x) { return x; \
-                  }\n__int128 wide(__int128 x) { return x; }\nint sum(int n, ...) { va_list ap; \
-                  va_start(ap, n); int s = 0; while (n--) s += va_arg(ap, int); va_end(ap); \
-                  return s; }\nint main(void) {\n  if (two(1, 2.0) != 2) return 1;\n  if (((int \
-                  (*)(int))add)(40) != 40) return 2;\n  if (((int (*)(void))nothing)() != 0) \
-                  return 3;\n  ((void (*)(int))two)(5);\n  if (((long double (*)(long double, \
-                  int))ld)(4.5L, 1) != 4.5L) return 4;\n  if (((__int128 (*)(__int128, \
+    let source = "#include <stdarg.h>\nint isnull();\nunsigned two() { return 2; }\nint add(int \
+                  a, int b) { return a + b; }\nvoid nothing() {}\nlong double ld(long double x) { \
+                  return x; }\n__int128 wide(__int128 x) { return x; }\nint sum(int n, ...) { \
+                  va_list ap; va_start(ap, n); int s = 0; while (n--) s += va_arg(ap, int); \
+                  va_end(ap); return s; }\nint main(void) {\n  if (two(1, 2.0) != 2) return 1;\n  \
+                  if (((int (*)(int))add)(40) != 40) return 2;\n  if (((int (*)(void))nothing)() \
+                  != 0) return 3;\n  ((void (*)(int))two)(5);\n  if (((long double (*)(long \
+                  double, int))ld)(4.5L, 1) != 4.5L) return 4;\n  if (((__int128 (*)(__int128, \
                   int))wide)(7, 1) != 7) return 5;\n  if (((int (*)(int, int, int))sum)(2, 40, 2) \
-                  != 42) return 6;\n  return 0;\n}\n";
+                  != 42) return 6;\n  if (!isnull(0)) return 7;\n  return 0;\n}\nint isnull(p) \
+                  char *p; { return p == 0; }\n";
     runs_with_status("adapted", source, 0);
     for (name, source) in [
         (

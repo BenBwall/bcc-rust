@@ -90,18 +90,34 @@ impl<'ir> Codegen<'_, '_, '_, 'ir, '_> {
         let extension = |position: usize| {
             (position < call.fixed_count()).then(|| call.param_extension(position))
         };
+        // A pointer is an `i32` on wasm32, so an `int` passed for one (`0`
+        // in a K&R call, `20001101.c`) is its bits, as Clang passes them.
+        let same = |arg: Type, param: Type| {
+            arg == param
+                || matches!(
+                    (arg, param),
+                    (Type::I32, Type::Ptr) | (Type::Ptr, Type::I32)
+                )
+        };
         let matching = args
             .iter()
             .zip(params)
             .enumerate()
             .all(|(position, (&arg, &param))| {
-                self.ty(arg) == param
+                same(self.ty(arg), param)
                     && extension(position).flatten() == defined.param_extension(position)
             });
         // Every parameter has its argument and the results agree: the call
         // is the definition's own, with the extra arguments dropped or, for
         // a variadic definition, passed as its variadic arguments.
-        if matching && args.len() >= fixed && call.result == defined.result {
+        if matching
+            && args.len() >= fixed
+            && (call.result == defined.result
+                || call
+                    .result
+                    .zip(defined.result)
+                    .is_some_and(|(a, b)| same(a, b)))
+        {
             let args = if defined.variadic {
                 args
             } else {
@@ -111,7 +127,7 @@ impl<'ir> Codegen<'_, '_, '_, 'ir, '_> {
             return;
         }
         let compatible_result = match (defined.result, call.result) {
-            | (Some(returned), Some(expected)) => returned == expected,
+            | (Some(returned), Some(expected)) => same(returned, expected),
             | _ => true,
         };
         // The call's own arguments are values here, so only how either
