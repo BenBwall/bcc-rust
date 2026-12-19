@@ -72,22 +72,22 @@ __bcc_mask_gf2p8affine128(__m128i __S, __mmask16 __U, __m128i __A, __m128i __B, 
 }
 
 #define _mm_gf2p8affine_epi64_epi8(A, B, I) \
-  ((__m128i)__bcc_gf2p8affine128((__m128i)(A), (__m128i)(B), __BCC_IMM(I), 0))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 0, 88)), (__m128i)__bcc_gf2p8affine128((__m128i)(A), (__m128i)(B), __BCC_IMM(I), 0)))
 
 #define _mm_mask_gf2p8affine_epi64_epi8(S, U, A, B, I) \
-  ((__m128i)__bcc_mask_gf2p8affine128((__m128i)(S), (U), (__m128i)(A), (__m128i)(B), __BCC_IMM(I), 0))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 0, 188)), (__m128i)__bcc_mask_gf2p8affine128((__m128i)(S), (U), (__m128i)(A), (__m128i)(B), __BCC_IMM(I), 0)))
 
 #define _mm_maskz_gf2p8affine_epi64_epi8(U, A, B, I) \
-  ((__m128i)__bcc_mask_gf2p8affine128((__m128i){0}, (U), (__m128i)(A), (__m128i)(B), __BCC_IMM(I), 0))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 0, 188)), (__m128i)__bcc_mask_gf2p8affine128((__m128i){0}, (U), (__m128i)(A), (__m128i)(B), __BCC_IMM(I), 0)))
 
 #define _mm_gf2p8affineinv_epi64_epi8(A, B, I) \
-  ((__m128i)__bcc_gf2p8affine128((__m128i)(A), (__m128i)(B), __BCC_IMM(I), 1))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 0, 88)), (__m128i)__bcc_gf2p8affine128((__m128i)(A), (__m128i)(B), __BCC_IMM(I), 1)))
 
 #define _mm_mask_gf2p8affineinv_epi64_epi8(S, U, A, B, I) \
-  ((__m128i)__bcc_mask_gf2p8affine128((__m128i)(S), (U), (__m128i)(A), (__m128i)(B), __BCC_IMM(I), 1))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 0, 188)), (__m128i)__bcc_mask_gf2p8affine128((__m128i)(S), (U), (__m128i)(A), (__m128i)(B), __BCC_IMM(I), 1)))
 
 #define _mm_maskz_gf2p8affineinv_epi64_epi8(U, A, B, I) \
-  ((__m128i)__bcc_mask_gf2p8affine128((__m128i){0}, (U), (__m128i)(A), (__m128i)(B), __BCC_IMM(I), 1))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 0, 188)), (__m128i)__bcc_mask_gf2p8affine128((__m128i){0}, (U), (__m128i)(A), (__m128i)(B), __BCC_IMM(I), 1)))
 
 static __inline__ __m256i __BCC_ATTRS_AVX_GFNI_256
 _mm256_gf2p8mul_epi8(__m256i __A, __m256i __B) {
@@ -126,22 +126,22 @@ __bcc_mask_gf2p8affine256(__m256i __S, __mmask32 __U, __m256i __A, __m256i __B, 
 }
 
 #define _mm256_gf2p8affine_epi64_epi8(A, B, I) \
-  ((__m256i)__bcc_gf2p8affine256((__m256i)(A), (__m256i)(B), __BCC_IMM(I), 0))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 0, 88)), (__m256i)__bcc_gf2p8affine256((__m256i)(A), (__m256i)(B), __BCC_IMM(I), 0)))
 
 #define _mm256_mask_gf2p8affine_epi64_epi8(S, U, A, B, I) \
-  ((__m256i)__bcc_mask_gf2p8affine256((__m256i)(S), (U), (__m256i)(A), (__m256i)(B), __BCC_IMM(I), 0))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 0, 188)), (__m256i)__bcc_mask_gf2p8affine256((__m256i)(S), (U), (__m256i)(A), (__m256i)(B), __BCC_IMM(I), 0)))
 
 #define _mm256_maskz_gf2p8affine_epi64_epi8(U, A, B, I) \
-  ((__m256i)__bcc_mask_gf2p8affine256((__m256i){0}, (U), (__m256i)(A), (__m256i)(B), __BCC_IMM(I), 0))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 0, 188)), (__m256i)__bcc_mask_gf2p8affine256((__m256i){0}, (U), (__m256i)(A), (__m256i)(B), __BCC_IMM(I), 0)))
 
 #define _mm256_gf2p8affineinv_epi64_epi8(A, B, I) \
-  ((__m256i)__bcc_gf2p8affine256((__m256i)(A), (__m256i)(B), __BCC_IMM(I), 1))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 0, 88)), (__m256i)__bcc_gf2p8affine256((__m256i)(A), (__m256i)(B), __BCC_IMM(I), 1)))
 
 #define _mm256_mask_gf2p8affineinv_epi64_epi8(S, U, A, B, I) \
-  ((__m256i)__bcc_mask_gf2p8affine256((__m256i)(S), (U), (__m256i)(A), (__m256i)(B), __BCC_IMM(I), 1))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 0, 188)), (__m256i)__bcc_mask_gf2p8affine256((__m256i)(S), (U), (__m256i)(A), (__m256i)(B), __BCC_IMM(I), 1)))
 
 #define _mm256_maskz_gf2p8affineinv_epi64_epi8(U, A, B, I) \
-  ((__m256i)__bcc_mask_gf2p8affine256((__m256i){0}, (U), (__m256i)(A), (__m256i)(B), __BCC_IMM(I), 1))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 0, 188)), (__m256i)__bcc_mask_gf2p8affine256((__m256i){0}, (U), (__m256i)(A), (__m256i)(B), __BCC_IMM(I), 1)))
 
 static __inline__ __m512i __BCC_ATTRS_AVX512F_GFNI_512
 _mm512_gf2p8mul_epi8(__m512i __A, __m512i __B) {
@@ -180,21 +180,21 @@ __bcc_mask_gf2p8affine512(__m512i __S, __mmask64 __U, __m512i __A, __m512i __B, 
 }
 
 #define _mm512_gf2p8affine_epi64_epi8(A, B, I) \
-  ((__m512i)__bcc_gf2p8affine512((__m512i)(A), (__m512i)(B), __BCC_IMM(I), 0))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 0, 88)), (__m512i)__bcc_gf2p8affine512((__m512i)(A), (__m512i)(B), __BCC_IMM(I), 0)))
 
 #define _mm512_mask_gf2p8affine_epi64_epi8(S, U, A, B, I) \
-  ((__m512i)__bcc_mask_gf2p8affine512((__m512i)(S), (U), (__m512i)(A), (__m512i)(B), __BCC_IMM(I), 0))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 0, 188)), (__m512i)__bcc_mask_gf2p8affine512((__m512i)(S), (U), (__m512i)(A), (__m512i)(B), __BCC_IMM(I), 0)))
 
 #define _mm512_maskz_gf2p8affine_epi64_epi8(U, A, B, I) \
-  ((__m512i)__bcc_mask_gf2p8affine512((__m512i){0}, (U), (__m512i)(A), (__m512i)(B), __BCC_IMM(I), 0))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 0, 188)), (__m512i)__bcc_mask_gf2p8affine512((__m512i){0}, (U), (__m512i)(A), (__m512i)(B), __BCC_IMM(I), 0)))
 
 #define _mm512_gf2p8affineinv_epi64_epi8(A, B, I) \
-  ((__m512i)__bcc_gf2p8affine512((__m512i)(A), (__m512i)(B), __BCC_IMM(I), 1))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 0, 88)), (__m512i)__bcc_gf2p8affine512((__m512i)(A), (__m512i)(B), __BCC_IMM(I), 1)))
 
 #define _mm512_mask_gf2p8affineinv_epi64_epi8(S, U, A, B, I) \
-  ((__m512i)__bcc_mask_gf2p8affine512((__m512i)(S), (U), (__m512i)(A), (__m512i)(B), __BCC_IMM(I), 1))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 0, 188)), (__m512i)__bcc_mask_gf2p8affine512((__m512i)(S), (U), (__m512i)(A), (__m512i)(B), __BCC_IMM(I), 1)))
 
 #define _mm512_maskz_gf2p8affineinv_epi64_epi8(U, A, B, I) \
-  ((__m512i)__bcc_mask_gf2p8affine512((__m512i){0}, (U), (__m512i)(A), (__m512i)(B), __BCC_IMM(I), 1))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 0, 188)), (__m512i)__bcc_mask_gf2p8affine512((__m512i){0}, (U), (__m512i)(A), (__m512i)(B), __BCC_IMM(I), 1)))
 
 #endif /* __GFNIINTRIN_H */

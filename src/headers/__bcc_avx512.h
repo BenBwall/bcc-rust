@@ -21,6 +21,7 @@
 #define __BCC_ATTRS_AVX512F_256 __attribute__((__always_inline__, __nodebug__, __target__("avx512f"), __min_vector_width__(256)))
 #define __BCC_ATTRS_AVX512F_512 __attribute__((__always_inline__, __nodebug__, __target__("avx512f"), __min_vector_width__(512)))
 #define __BCC_ATTRS_AVX512F_GFNI_512 __attribute__((__always_inline__, __nodebug__, __target__("avx512f,gfni"), __min_vector_width__(512)))
+#define __BCC_ATTRS_AVX512F_VAES_512 __attribute__((__always_inline__, __nodebug__, __target__("avx512f,vaes"), __min_vector_width__(512)))
 #define __BCC_ATTRS_AVX512F_VAES_AES_512 __attribute__((__always_inline__, __nodebug__, __target__("avx512f,vaes,aes"), __min_vector_width__(512)))
 #define __BCC_ATTRS_AVX512IFMA_512 __attribute__((__always_inline__, __nodebug__, __target__("avx512ifma"), __min_vector_width__(512)))
 #define __BCC_ATTRS_AVX512IFMA_AVX512VL_128 __attribute__((__always_inline__, __nodebug__, __target__("avx512ifma,avx512vl"), __min_vector_width__(128)))
@@ -49,6 +50,7 @@
 #define __BCC_ATTRS_AVXVNNI_256 __attribute__((__always_inline__, __nodebug__, __target__("avxvnni"), __min_vector_width__(256)))
 #define __BCC_ATTRS_AVX_GFNI_256 __attribute__((__always_inline__, __nodebug__, __target__("avx,gfni"), __min_vector_width__(256)))
 #define __BCC_ATTRS_GFNI_128 __attribute__((__always_inline__, __nodebug__, __target__("gfni"), __min_vector_width__(128)))
+#define __BCC_ATTRS_VAES_256 __attribute__((__always_inline__, __nodebug__, __target__("vaes"), __min_vector_width__(256)))
 #define __BCC_ATTRS_VAES_AES_256 __attribute__((__always_inline__, __nodebug__, __target__("vaes,aes"), __min_vector_width__(256)))
 #define __BCC_ATTRS_VPCLMULQDQ_256 __attribute__((__always_inline__, __nodebug__, __target__("vpclmulqdq"), __min_vector_width__(256)))
 #define __BCC_ATTRS_VPCLMULQDQ_AVX512F_512 __attribute__((__always_inline__, __nodebug__, __target__("vpclmulqdq,avx512f"), __min_vector_width__(512)))
@@ -302,6 +304,7 @@ __bcc_avx512vl_256(__m256i __A) {
 #undef __BCC_ATTRS_AVX512F_256
 #undef __BCC_ATTRS_AVX512F_512
 #undef __BCC_ATTRS_AVX512F_GFNI_512
+#undef __BCC_ATTRS_AVX512F_VAES_512
 #undef __BCC_ATTRS_AVX512F_VAES_AES_512
 #undef __BCC_ATTRS_AVX512IFMA_512
 #undef __BCC_ATTRS_AVX512IFMA_AVX512VL_128
@@ -330,6 +333,7 @@ __bcc_avx512vl_256(__m256i __A) {
 #undef __BCC_ATTRS_AVXVNNI_256
 #undef __BCC_ATTRS_AVX_GFNI_256
 #undef __BCC_ATTRS_GFNI_128
+#undef __BCC_ATTRS_VAES_256
 #undef __BCC_ATTRS_VAES_AES_256
 #undef __BCC_ATTRS_VPCLMULQDQ_256
 #undef __BCC_ATTRS_VPCLMULQDQ_AVX512F_512

@@ -173,6 +173,106 @@ mod tests {
         }
     }
 
+    /// The arms of [`arms`] this host runs a program with AVX-512 in: every
+    /// one with AVX512F, BW and VL, else the interpreter's and the native
+    /// back end's, whose code has no AVX-512 instruction.
+    fn avx512_arms() -> Vec<&'static [&'static str]> {
+        let hardware = missing_features(&["avx512f", "avx512bw", "avx512vl"]).is_empty();
+        arms(&[])
+            .into_iter()
+            .map(|(_, flags)| flags)
+            .filter(|flags| hardware || flags[0] == "--interpret" || flags[0] == "--backend=native")
+            .collect()
+    }
+
+    /// The flags of every AVX-512 family bcc's headers give.
+    const AVX512_FLAGS: &[&str] = &[
+        "-mavx512f",
+        "-mavx512bw",
+        "-mavx512vl",
+        "-mavx512cd",
+        "-mavx512bitalg",
+        "-mavx512vbmi",
+        "-mavx512vbmi2",
+        "-mavx512ifma",
+        "-mavx512vnni",
+        "-mavxvnni",
+        "-mavx512vpopcntdq",
+        "-mvpclmulqdq",
+        "-mvaes",
+        "-maes",
+        "-mgfni",
+        "-mpclmul",
+    ];
+
+    /// Each floating comparison's predicate signals as Intel's table says,
+    /// at every width (bit 4 inverts it, `_CMP_FALSE_OS` and `_CMP_TRUE_US`
+    /// included), a masked comparison raises nothing for the lanes its mask
+    /// leaves out, and a macro intrinsic evaluates each operand once: the
+    /// pinned Clang's output, recorded in `x86_avx512_compares.expected`
+    /// and checked against Clang where the processor has AVX-512.
+    #[test]
+    fn avx512_comparisons_signal_and_evaluate_as_clang_does() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let source = fixture("x86_avx512_compares.c");
+        let expected = std::fs::read_to_string(fixture("x86_avx512_compares.expected")).unwrap();
+        if missing_features(&["avx512f", "avx512vl"]).is_empty() {
+            let clang = build_and_run(
+                "target/llvm/bin/clang",
+                &source,
+                &["-mavx512f", "-mavx512vl", "-lm"],
+            );
+            assert_lines(&clang, &expected, "the pinned Clang");
+        }
+        for identity in ["--compiler-identity=clang", "--compiler-identity=gcc"] {
+            for flags in avx512_arms() {
+                let flags = [&["-mavx512f", "-mavx512vl"][..], flags, &["-lm"]].concat();
+                let context = format!("{identity} {flags:?}");
+                let stdout = run_arm(identity, &source, &[], &flags, &context);
+                assert_lines(&stdout, &expected, &context);
+            }
+        }
+    }
+
+    /// Every AVX-512 intrinsic, function or macro, evaluates each operand
+    /// once, and every masked one raises no floating exception for the
+    /// lanes its mask leaves out: the generated programs of
+    /// `scripts/generate_avx512_headers.py`, which call each intrinsic.
+    #[test]
+    fn avx512_intrinsics_evaluate_once_and_mask_their_exceptions() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        for name in ["avx512_single_evaluation.c", "avx512_masked_flags.c"] {
+            let source = fixture(name);
+            // The interpreter does not model the flags of a fused
+            // multiply-add, and refuses to test them.
+            let flagged = name == "avx512_masked_flags.c";
+            for flags in avx512_arms()
+                .into_iter()
+                .filter(|flags| !(flagged && flags[0] == "--interpret"))
+            {
+                let flags = [AVX512_FLAGS, flags, &["-lm"]].concat();
+                let context = format!("{name} {flags:?}");
+                let stdout = run_arm("--compiler-identity=clang", &source, &[], &flags, &context);
+                assert!(
+                    stdout.trim_end().ends_with(", 0 failures"),
+                    "{context}: {stdout}"
+                );
+            }
+        }
+    }
+
     /// The named instructions in their SSE and VEX forms, and `_xgetbv`,
     /// print what GCC's and the pinned Clang's builds print, in every arm
     /// of [`arms`]. Without a processor feature they need, which
@@ -1705,7 +1805,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(SEED64(0)), STATUS), "");
                 );
                 assert!(
                     text(&refused.stderr)
-                        .contains("a named 32-byte vector parameter of a variadic"),
+                        .contains("a named vector parameter of 32 or 64 bytes of a variadic"),
                     "{context}: {}",
                     text(&refused.stderr)
                 );

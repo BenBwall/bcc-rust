@@ -11,6 +11,7 @@
 #ifndef __VAESINTRIN_H
 #define __VAESINTRIN_H
 
+#ifdef __clang__
 static __inline__ __m256i __BCC_ATTRS_VAES_AES_256
 _mm256_aesenc_epi128(__m256i __A, __m256i __B) {
   __v4di a = (__v4di)__A, b = (__v4di)__B, __r = a;
@@ -98,5 +99,118 @@ _mm512_aesdeclast_epi128(__m512i __A, __m512i __B) {
   }
   return (__m512i)__r;
 }
+
+#endif
+
+#ifndef __clang__
+static __inline__ __v2di __attribute__((__noinline__, __nodebug__, __target__("aes")))
+__bcc_vaes_aesenc(__v2di __a, __v2di __b) {
+  return (__v2di)__builtin_ia32_aesenc128(__a, __b);
+}
+
+static __inline__ __v2di __attribute__((__noinline__, __nodebug__, __target__("aes")))
+__bcc_vaes_aesenclast(__v2di __a, __v2di __b) {
+  return (__v2di)__builtin_ia32_aesenclast128(__a, __b);
+}
+
+static __inline__ __v2di __attribute__((__noinline__, __nodebug__, __target__("aes")))
+__bcc_vaes_aesdec(__v2di __a, __v2di __b) {
+  return (__v2di)__builtin_ia32_aesdec128(__a, __b);
+}
+
+static __inline__ __v2di __attribute__((__noinline__, __nodebug__, __target__("aes")))
+__bcc_vaes_aesdeclast(__v2di __a, __v2di __b) {
+  return (__v2di)__builtin_ia32_aesdeclast128(__a, __b);
+}
+
+static __inline__ __m256i __BCC_ATTRS_VAES_256
+_mm256_aesenc_epi128(__m256i __A, __m256i __B) {
+  __v4di a = (__v4di)__A, b = (__v4di)__B, __r = a;
+  for (int __i = 0; __i < 2; __i++) {
+    __v2di __x = __bcc_vaes_aesenc((__v2di){a[2 * __i], a[2 * __i + 1]}, (__v2di){b[2 * __i], b[2 * __i + 1]});
+    __r[2 * __i] = __x[0];
+    __r[2 * __i + 1] = __x[1];
+  }
+  return (__m256i)__r;
+}
+
+static __inline__ __m256i __BCC_ATTRS_VAES_256
+_mm256_aesenclast_epi128(__m256i __A, __m256i __B) {
+  __v4di a = (__v4di)__A, b = (__v4di)__B, __r = a;
+  for (int __i = 0; __i < 2; __i++) {
+    __v2di __x = __bcc_vaes_aesenclast((__v2di){a[2 * __i], a[2 * __i + 1]}, (__v2di){b[2 * __i], b[2 * __i + 1]});
+    __r[2 * __i] = __x[0];
+    __r[2 * __i + 1] = __x[1];
+  }
+  return (__m256i)__r;
+}
+
+static __inline__ __m256i __BCC_ATTRS_VAES_256
+_mm256_aesdec_epi128(__m256i __A, __m256i __B) {
+  __v4di a = (__v4di)__A, b = (__v4di)__B, __r = a;
+  for (int __i = 0; __i < 2; __i++) {
+    __v2di __x = __bcc_vaes_aesdec((__v2di){a[2 * __i], a[2 * __i + 1]}, (__v2di){b[2 * __i], b[2 * __i + 1]});
+    __r[2 * __i] = __x[0];
+    __r[2 * __i + 1] = __x[1];
+  }
+  return (__m256i)__r;
+}
+
+static __inline__ __m256i __BCC_ATTRS_VAES_256
+_mm256_aesdeclast_epi128(__m256i __A, __m256i __B) {
+  __v4di a = (__v4di)__A, b = (__v4di)__B, __r = a;
+  for (int __i = 0; __i < 2; __i++) {
+    __v2di __x = __bcc_vaes_aesdeclast((__v2di){a[2 * __i], a[2 * __i + 1]}, (__v2di){b[2 * __i], b[2 * __i + 1]});
+    __r[2 * __i] = __x[0];
+    __r[2 * __i + 1] = __x[1];
+  }
+  return (__m256i)__r;
+}
+
+static __inline__ __m512i __BCC_ATTRS_AVX512F_VAES_512
+_mm512_aesenc_epi128(__m512i __A, __m512i __B) {
+  __v8di a = (__v8di)__A, b = (__v8di)__B, __r = a;
+  for (int __i = 0; __i < 4; __i++) {
+    __v2di __x = __bcc_vaes_aesenc((__v2di){a[2 * __i], a[2 * __i + 1]}, (__v2di){b[2 * __i], b[2 * __i + 1]});
+    __r[2 * __i] = __x[0];
+    __r[2 * __i + 1] = __x[1];
+  }
+  return (__m512i)__r;
+}
+
+static __inline__ __m512i __BCC_ATTRS_AVX512F_VAES_512
+_mm512_aesenclast_epi128(__m512i __A, __m512i __B) {
+  __v8di a = (__v8di)__A, b = (__v8di)__B, __r = a;
+  for (int __i = 0; __i < 4; __i++) {
+    __v2di __x = __bcc_vaes_aesenclast((__v2di){a[2 * __i], a[2 * __i + 1]}, (__v2di){b[2 * __i], b[2 * __i + 1]});
+    __r[2 * __i] = __x[0];
+    __r[2 * __i + 1] = __x[1];
+  }
+  return (__m512i)__r;
+}
+
+static __inline__ __m512i __BCC_ATTRS_AVX512F_VAES_512
+_mm512_aesdec_epi128(__m512i __A, __m512i __B) {
+  __v8di a = (__v8di)__A, b = (__v8di)__B, __r = a;
+  for (int __i = 0; __i < 4; __i++) {
+    __v2di __x = __bcc_vaes_aesdec((__v2di){a[2 * __i], a[2 * __i + 1]}, (__v2di){b[2 * __i], b[2 * __i + 1]});
+    __r[2 * __i] = __x[0];
+    __r[2 * __i + 1] = __x[1];
+  }
+  return (__m512i)__r;
+}
+
+static __inline__ __m512i __BCC_ATTRS_AVX512F_VAES_512
+_mm512_aesdeclast_epi128(__m512i __A, __m512i __B) {
+  __v8di a = (__v8di)__A, b = (__v8di)__B, __r = a;
+  for (int __i = 0; __i < 4; __i++) {
+    __v2di __x = __bcc_vaes_aesdeclast((__v2di){a[2 * __i], a[2 * __i + 1]}, (__v2di){b[2 * __i], b[2 * __i + 1]});
+    __r[2 * __i] = __x[0];
+    __r[2 * __i + 1] = __x[1];
+  }
+  return (__m512i)__r;
+}
+
+#endif
 
 #endif /* __VAESINTRIN_H */

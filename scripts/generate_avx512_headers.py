@@ -18,6 +18,7 @@ checks every intrinsic against the Clang-compiled run.
 """
 import argparse
 from pathlib import Path
+import re
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -166,10 +167,13 @@ def attrs(target, width):
     return name
 
 
-def func(header, target, width, ret, name, params, body):
-    """A function: `params` are (type, name) pairs, `body` C statements."""
+def func(header, target, width, ret, name, params, body, record=True):
+    """A function: `params` are (type, name) pairs, `body` C statements;
+    `record` lists it among the intrinsics once."""
     plist = ", ".join(f"{t} {n}" for t, n in params) or "void"
     body = body.strip("\n")
+    if record and not name.startswith("__"):
+        INTRINSICS.append((name, "function", params, set()))
     header.items.append(f"static __inline__ {ret} {attrs(target, width)}\n{name}({plist}) {{\n"
                         f"{body}\n}}\n")
 
@@ -178,8 +182,110 @@ def ret(expr):
     return f"  return {expr};"
 
 
-def macro(header, name, params, body):
-    header.items.append(f"#define {name}({', '.join(params)}) \\\n  ({body})\n")
+# Every public intrinsic the headers define, for the single-evaluation test
+# (`single_evaluation`): (name, kind, parameters, immediates), each parameter
+# a (type, name) pair, the type `None` where a macro's operand has none.
+INTRINSICS = []
+
+
+def immediates(params, body):
+    """The parameters of a macro body that are immediates: those it checks
+    with `__BCC_IMM`, those its shuffle indices compute with, and those it
+    passes as an immediate to another macro intrinsic."""
+    found = {p for p in params
+             if f"{IMM}({p})" in body or re.search(rf"\(\({p}\) (>>|&) \d", body)}
+    for name, kind, inner, inner_imm in INTRINSICS:
+        if kind != "macro" or not inner_imm:
+            continue
+        for call in re.finditer(rf"\b{name}\(", body):
+            for (_, formal), actual in zip(inner, arguments(body, call.end())):
+                if formal in inner_imm and actual.strip("() ") in params:
+                    found.add(actual.strip("() "))
+    return found
+
+
+def arguments(text, start):
+    """The comma-separated arguments of the call whose `(` ends at `start`."""
+    args, depth, current = [], 0, ""
+    for c in text[start:]:
+        if c == "," and depth == 0:
+            args.append(current)
+            current = ""
+            continue
+        if c == ")" and depth == 0:
+            return args + [current]
+        depth += (c in "({") - (c in ")}")
+        current += c
+    return args
+
+
+# How Clang and GCC check each macro intrinsic's immediates, as
+# scripts/probe_avx512_immediates.py measured: (name, parameter) to the
+# codes `__bcc_builtin_ia32_immediate` takes (its doc in
+# `semantic_analysis/builtins/x86_builtins.rs`).
+RULES = {(name, param): (int(clang), int(gcc))
+         for name, param, clang, gcc in (line.split() for line in
+                                         (ROOT / "scripts/avx512_immediates.tsv").read_text().splitlines())}
+# The macro intrinsics that check an immediate: their unchecked bodies, for
+# the masked forms that pass an immediate on, which check it themselves
+# (one call, one diagnostic, as with Clang's and GCC's builtins).
+CHECKED = {}
+
+
+def macro(header, name, params, body, imm=None):
+    """A macro intrinsic, for an operand that must be an integer constant
+    (`imm`, by default what `immediates` finds). Each other operand the body
+    names more than once is evaluated once into a local of a GNU statement
+    expression, as a call evaluates its arguments: Clang's and GCC's macros
+    pass each operand to one builtin.
+    C99: §6.5.2.2 paragraph 4, p. 79; PDF p. 91 (an argument is evaluated
+    once); GNU extension: GCC manual, "Statement Exprs"."""
+    imm = immediates(params, body) if imm is None else set(imm)
+    bound = [p for p in params if p not in imm and len(re.findall(rf"\b{p}\b", body)) > 1]
+    if bound:
+        decls = []
+        for p in bound:
+            local = f"__bcc_{p}{name}"
+            assert len(re.findall(rf"\b{p}\b", body)) == body.count(f"({p})"), (name, p)
+            decls.append(f"__typeof__(({p})) {local} = ({p});")
+            body = body.replace(f"({p})", f"({local})")
+        body = f"__extension__ ({{ {' '.join(decls)} {body}; }})"
+    if not name.startswith("__"):
+        INTRINSICS.append((name, "macro", [(operand_type(p, body), p) for p in params], imm))
+    for inner in list(CHECKED):
+        if re.search(rf"\b{inner}\(", body):
+            body = re.sub(rf"\b{inner}\(", f"__bcc_unchecked{inner}(", body)
+            unchecked_twin(inner)
+    checks = [(p, RULES.get((name, p), (0, 0))) for p in params if p in imm]
+    checks = [f"(void)sizeof(__bcc_builtin_ia32_immediate(({p}), {clang}, {gcc}))"
+              for p, (clang, gcc) in checks if (clang, gcc) != (0, 0)]
+    if checks:
+        CHECKED[name] = (header, params, body, None)
+        text = f"({', '.join(checks)}, {body})"
+    else:
+        text = body
+    header.items.append(f"#define {name}({', '.join(params)}) \\\n  ({text})\n")
+    if checks:
+        CHECKED[name] = (header, params, body, len(header.items) - 1)
+
+
+def unchecked_twin(name):
+    """Define `__bcc_unchecked<name>`, macro `name` without its checks,
+    after `name` itself, once."""
+    header, params, body, index = CHECKED[name]
+    twin = f"__bcc_unchecked{name}"
+    if any(item.startswith(f"#define {twin}(") for item in header.items):
+        return
+    header.items.insert(index + 1, f"#define {twin}({', '.join(params)}) \\\n  ({body})\n")
+    for other, (h, p, b, i) in CHECKED.items():
+        if h is header and i is not None and i > index:
+            CHECKED[other] = (h, p, b, i + 1)
+
+
+def operand_type(param, body):
+    """The type a macro body converts operand `param` to, if it casts it."""
+    found = re.search(rf"\((\w+)\)\((?:__bcc_{param}\w*|{param})\)", body)
+    return found.group(1) if found else None
 
 
 def alias(header, name, target):
@@ -267,16 +373,57 @@ def mask_lane(lane):
             "q": "q", "uq": "q", "pd": "q"}[lane]
 
 
+FLOAT_TYPES = {ftype(lane, bits): (lane, bits) for lane in ("ps", "pd") for bits in (128, 256, 512)}
+
+
+def safe(operand, ty, mask="__U", one=True):
+    """`operand`, of type `ty`, with each lane its mask bit leaves out
+    replaced by 1.0 (`one`) or 0: a value no floating operation raises an
+    exception on, so that a masked form raises only what the selected lanes
+    do, as the instruction's fault suppression has it (Intel SDM Vol. 1,
+    "Floating-Point Exception Handling"; Vol. 2, "EVEX.aaa", masked-out
+    elements raise nothing)."""
+    if ty in FLOAT_TYPES:
+        lane, bits = FLOAT_TYPES[ty]
+    else:
+        # The conversions from integers take 32-bit lanes.
+        lane, bits = "d", {"__m128i": 128, "__m256i": 256, "__m512i": 512}[ty]
+    n = lanes(lane, bits)
+    it = itype(bits)
+    fill = "1" if one and lane in ("ps", "pd") else "0"
+    return (f"({ty})__bcc_sel_{mask_lane(lane)}{bits}({mask}, ({it}){operand}, "
+            f"({it})({vec(lane, bits)}){{{', '.join([fill] * n)}}})")
+
+
+# The lane-wise floating operations: lane i of the result reads lane i of
+# each operand, so a masked-out lane's operands may be replaced.
+LANEWISE = re.compile(r"(add|sub|mul|div|min|max|sqrt|cvt\w*|fn?m(add|sub))_(ps|pd|epi32)$")
+
+
+def safe_call(base, call, params, out):
+    """`call`, the full result of lane-wise operation `base`, with each
+    floating operand, and each integer operand of a conversion to floating,
+    made safe in the lanes the mask leaves out."""
+    if not LANEWISE.match(base):
+        return call
+    for ty, name in params:
+        if ty in FLOAT_TYPES or (out in ("ps", "pd") and ty in ("__m128i", "__m256i", "__m512i")):
+            call = re.sub(rf"\b{name}\b", lambda _: safe(name, ty), call)
+    return call
+
+
 def masked_forms(h, target, bits, name, out, params, call, zero=True, mask=True):
     """The `mask` and `maskz` forms of `name`, whose full result `call`
     computes: each lane where the mask bit is set, else the passthrough
-    (`__W`) lane or zero."""
+    (`__W`) lane or zero. The lanes the mask leaves out compute on operands
+    that raise no floating exception ([`safe`])."""
     t = vtype(out, bits)
     lane = mask_lane(out)
     m = mtype(lanes(lane, bits))
     p = prefix(bits)
     base = name.removeprefix("__bcc")[len(p) + 1:]
     it = itype(bits)
+    call = safe_call(base, call, params, out)
     if mask:
         func(h, target, bits, t, f"{p}_mask_{base}", [(t, "__W"), (m, "__U")] + params,
              ret(f"({t})__bcc_sel_{lane}{bits}(__U, ({it}){call}, ({it})__W)"))
@@ -627,12 +774,13 @@ def floating(h, target, bits):
             sel = f"__bcc_sel_{mask_lane(lane)}{bits}"
             it = itype(bits)
             m = mtype(lanes(lane, bits))
+            fused = f"{name}({safe('__A', t)}, {safe('__B', t)}, {safe('__C', t)})"
             func(h, target, bits, t, f"{p}_mask_{op}_{lane}", [(t, "__A"), (m, "__U"), (t, "__B"), (t, "__C")],
-                 ret(f"({t}){sel}(__U, ({it}){name}(__A, __B, __C), ({it})__A)"))
+                 ret(f"({t}){sel}(__U, ({it}){fused}, ({it})__A)"))
             func(h, target, bits, t, f"{p}_mask3_{op}_{lane}", [(t, "__A"), (t, "__B"), (t, "__C"), (m, "__U")],
-                 ret(f"({t}){sel}(__U, ({it}){name}(__A, __B, __C), ({it})__C)"))
+                 ret(f"({t}){sel}(__U, ({it}){fused}, ({it})__C)"))
             func(h, target, bits, t, f"{p}_maskz_{op}_{lane}", [(m, "__U"), (t, "__A"), (t, "__B"), (t, "__C")],
-                 ret(f"({t}){sel}(__U, ({it}){name}(__A, __B, __C), ({it}){{0}})"))
+                 ret(f"({t}){sel}(__U, ({it}){fused}, ({it}){{0}})"))
         # The sign bit cleared, NaNs included.
         uv = vec(UNSIGNED[INT_OF[lane]], bits)
         sign = "0x7fffffffu" if lane == "ps" else "0x7fffffffffffffffull"
@@ -651,27 +799,48 @@ def float_compares(h, target, bits, lane):
     v = vec(lane, bits)
     n = lanes(lane, bits)
     m = mtype(n)
-    hv = vec(lane, bits // 2)
     hn = n // 2
     hs = ", ".join(str(i) for i in range(hn))
     hh = ", ".join(str(i + hn) for i in range(hn))
     builtin = f"__builtin_ia32_cmp{lane}256"
     movmsk = f"__builtin_ia32_movmsk{lane}256"
-    cmp = (f"(({m})({movmsk}({builtin}(__builtin_shufflevector(({v})(A), ({v})(A), {hs}), "
-           f"__builtin_shufflevector(({v})(B), ({v})(B), {hs}), (P))) | "
-           f"{movmsk}({builtin}(__builtin_shufflevector(({v})(A), ({v})(A), {hh}), "
-           f"__builtin_shufflevector(({v})(B), ({v})(B), {hh}), (P))) << {hn}))")
+
+    def cmp(a, b, predicate):
+        return (f"(({m})({movmsk}({builtin}(__builtin_shufflevector({a}, {a}, {hs}), "
+                f"__builtin_shufflevector({b}, {b}, {hs}), {predicate})) | "
+                f"{movmsk}({builtin}(__builtin_shufflevector({a}, {a}, {hh}), "
+                f"__builtin_shufflevector({b}, {b}, {hh}), {predicate})) << {hn}))")
+
     fn = f"__bcc_cmp_{lane}_mask{bits}"
     # The gate: a call of a function with AVX512F, so that a function without
     # it is refused, as the instruction needs it.
     func(h, target, bits, m, fn, [(m, "__K")], ret("__K"))
-    macro(h, f"{p}_cmp_{lane}_mask", ["A", "B", "P"], f"({m}){fn}({cmp})")
-    macro(h, f"{p}_mask_cmp_{lane}_mask", ["U", "A", "B", "P"], f"({m})((U) & {fn}({cmp}))")
+    compare_macros(h, p, lane, t, v, m, fn, cmp)
+
+
+def compare_macros(h, p, lane, t, v, m, fn, cmp):
+    """The comparison macros of `lane` lanes over `cmp(a, b, predicate)`:
+    each operand evaluated once, and in the masked forms the lanes the mask
+    leaves out compared as zeros, which raise nothing (`safe`)."""
+    a, b, u = f"__bcc_a{p}{lane}", f"__bcc_b{p}{lane}", f"__bcc_u{p}{lane}"
+
+    def plain(predicate):
+        return (f"__extension__ ({{ {v} {a} = ({v})(A), {b} = ({v})(B); "
+                f"({m}){fn}({cmp(a, b, predicate)}); }})")
+
+    def masked(predicate):
+        return (f"__extension__ ({{ {m} {u} = (U); "
+                f"{v} {a} = ({v}){safe('(A)', t, u, one=False)}, {b} = ({v}){safe('(B)', t, u, one=False)}; "
+                f"({m})({u} & {fn}({cmp(a, b, predicate)})); }})")
+
+    macro(h, f"{p}_cmp_{lane}_mask", ["A", "B", "P"], plain(f"{IMM}(P)"))
+    macro(h, f"{p}_mask_cmp_{lane}_mask", ["U", "A", "B", "P"], masked(f"{IMM}(P)"))
+    if p != "_mm512":
+        return
     for name, predicate in (("eq", 0), ("lt", 1), ("le", 2), ("unord", 3), ("neq", 4), ("nlt", 5),
                             ("nle", 6), ("ord", 7)):
-        call = cmp.replace("(P)", str(predicate))
-        macro(h, f"{p}_cmp{name}_{lane}_mask", ["A", "B"], f"({m}){fn}({call})")
-        macro(h, f"{p}_mask_cmp{name}_{lane}_mask", ["U", "A", "B"], f"({m})((U) & {fn}({call}))")
+        macro(h, f"{p}_cmp{name}_{lane}_mask", ["A", "B"], plain(str(predicate)))
+        macro(h, f"{p}_mask_cmp{name}_{lane}_mask", ["U", "A", "B"], masked(str(predicate)))
 
 
 def permutes512(h, T):
@@ -1133,20 +1302,32 @@ def vpclmulqdq():
 
 def vaes():
     """VAES: the AES round instructions in each 128-bit lane, which AESENC
-    and its kin compute. Their `target` adds AES to Clang's, in which VAES
-    needs it, for GCC's, in which it does not: a function with VAES but
-    without AES is refused under the GCC identity."""
+    and its kin compute. Clang's VAES implies AES, so its functions call
+    AES's builtins; GCC's does not, so under the GCC identity, where a
+    function with VAES alone has them, each lane calls a helper of bcc's
+    with AES, never inlined into a function without it: every processor
+    with VAES has AES (Intel SDM Vol. 2, "VAESENC"; GCC's `-mvaes`)."""
     h = VAES
-    for bits, target in ((256, "vaes,aes"), (512, "avx512f,vaes,aes")):
-        t = itype(bits)
-        n = bits // 128
-        for op in ("aesenc", "aesenclast", "aesdec", "aesdeclast"):
-            func(h, target, bits, t, f"{prefix(bits)}_{op}_epi128", [(t, "__A"), (t, "__B")],
-                 f"  {vec('q', bits)} a = ({vec('q', bits)})__A, b = ({vec('q', bits)})__B, __r = a;\n"
-                 f"  for (int __i = 0; __i < {n}; __i++) {{\n"
-                 f"    __v2di __x = (__v2di)__builtin_ia32_{op}128((__v2di){{a[2 * __i], a[2 * __i + 1]}}, "
-                 f"(__v2di){{b[2 * __i], b[2 * __i + 1]}});\n"
-                 "    __r[2 * __i] = __x[0];\n    __r[2 * __i + 1] = __x[1];\n  }\n" + ret(f"({t})__r"))
+    for gcc in (False, True):
+        h.items.append("#ifndef __clang__" if gcc else "#ifdef __clang__")
+        if gcc:
+            for op in ("aesenc", "aesenclast", "aesdec", "aesdeclast"):
+                h.items.append(f"static __inline__ __v2di __attribute__((__noinline__, __nodebug__, "
+                               f"__target__(\"aes\")))\n__bcc_vaes_{op}(__v2di __a, __v2di __b) {{\n"
+                               f"  return (__v2di)__builtin_ia32_{op}128(__a, __b);\n}}\n")
+        for bits, target in ((256, "vaes" if gcc else "vaes,aes"), (512, "avx512f,vaes" if gcc else "avx512f,vaes,aes")):
+            t = itype(bits)
+            n = bits // 128
+            for op in ("aesenc", "aesenclast", "aesdec", "aesdeclast"):
+                call = f"__bcc_vaes_{op}" if gcc else f"(__v2di)__builtin_ia32_{op}128"
+                func(h, target, bits, t, f"{prefix(bits)}_{op}_epi128", [(t, "__A"), (t, "__B")],
+                     f"  {vec('q', bits)} a = ({vec('q', bits)})__A, b = ({vec('q', bits)})__B, __r = a;\n"
+                     f"  for (int __i = 0; __i < {n}; __i++) {{\n"
+                     f"    __v2di __x = {call}((__v2di){{a[2 * __i], a[2 * __i + 1]}}, "
+                     f"(__v2di){{b[2 * __i], b[2 * __i + 1]}});\n"
+                     "    __r[2 * __i] = __x[0];\n    __r[2 * __i + 1] = __x[1];\n  }\n" + ret(f"({t})__r"),
+                     record=not gcc)
+        h.items.append("#endif\n")
 
 
 def masked_macros(h, target, name, lane, params, out=None):
@@ -1594,12 +1775,13 @@ def vl_floating():
                 fused = f"__bcc_{op}_{lane}{bits}"
                 func(h, T, bits, t, fused, [(t, "__A"), (t, "__B"), (t, "__C")],
                      ret(f"({t})__bcc_builtin_elementwise_fma({a}({v})__A, ({v})__B, {c}({v})__C)"))
+                call = f"{fused}({safe('__A', t)}, {safe('__B', t)}, {safe('__C', t)})"
                 func(h, T, bits, t, f"{p}_mask_{op}_{lane}", [(t, "__A"), (m, "__U"), (t, "__B"), (t, "__C")],
-                     ret(f"({t}){sel}(__U, ({it}){fused}(__A, __B, __C), ({it})__A)"))
+                     ret(f"({t}){sel}(__U, ({it}){call}, ({it})__A)"))
                 func(h, T, bits, t, f"{p}_mask3_{op}_{lane}", [(t, "__A"), (t, "__B"), (t, "__C"), (m, "__U")],
-                     ret(f"({t}){sel}(__U, ({it}){fused}(__A, __B, __C), ({it})__C)"))
+                     ret(f"({t}){sel}(__U, ({it}){call}, ({it})__C)"))
                 func(h, T, bits, t, f"{p}_maskz_{op}_{lane}", [(m, "__U"), (t, "__A"), (t, "__B"), (t, "__C")],
-                     ret(f"({t}){sel}(__U, ({it}){fused}(__A, __B, __C), ({it}){{0}})"))
+                     ret(f"({t}){sel}(__U, ({it}){call}, ({it}){{0}})"))
             func(h, T, bits, t, f"{p}_mask_blend_{lane}", [(m, "__U"), (t, "__A"), (t, "__W")],
                  ret(f"({t}){sel}(__U, ({it})__W, ({it})__A)"))
             func(h, T, bits, t, f"{p}_mask_mov_{lane}", [(t, "__W"), (m, "__U"), (t, "__A")],
@@ -1613,11 +1795,10 @@ def vl_floating():
             suffix = "256" if bits == 256 else ""
             builtin = f"__builtin_ia32_cmp{lane}{suffix}"
             movmsk = f"__builtin_ia32_movmsk{lane}256" if bits == 256 else f"_mm_movemask_{lane}"
-            cmp = f"(({m}){movmsk}({builtin}(({v})(A), ({v})(B), (P))))"
             fn = f"__bcc_cmp_{lane}_mask{bits}"
             func(h, T, bits, m, fn, [(m, "__K")], ret("__K"))
-            macro(h, f"{p}_cmp_{lane}_mask", ["A", "B", "P"], f"({m}){fn}({cmp})")
-            macro(h, f"{p}_mask_cmp_{lane}_mask", ["U", "A", "B", "P"], f"({m})((U) & {fn}({cmp}))")
+            compare_macros(h, p, lane, t, v, m, fn,
+                           lambda a, b, predicate: f"(({m}){movmsk}({builtin}({a}, {b}, {predicate})))")
         # The conversions of AVX and SSE2, masked.
         for name, out, src in ((f"cvtepi32_ps", "ps", it), (f"cvtps_epi32", "d", vtype("ps", bits)),
                                (f"cvttps_epi32", "d", vtype("ps", bits))):
@@ -1808,11 +1989,133 @@ def generate():
     texts = {h.name: h.text() for h in HEADERS}
     names = sorted({name for text in texts.values() for name in declared_names(text)})
     texts[NAMES] = names_table(names)
+    texts[SINGLE] = single_evaluation()
+    texts[FLAGS] = masked_flags()
     return texts
 
 
 # The names the headers declare, which a lazy pass watches for.
 NAMES = "../translation_phases/preprocessing/lazy_headers/names.rs"
+# The generated tests of every intrinsic (`tests/integration/avx512.rs`).
+SINGLE = "../../tests/fixtures/programs/avx512_single_evaluation.c"
+FLAGS = "../../tests/fixtures/programs/avx512_masked_flags.c"
+WIDTHS = {"_mm512": 512, "_mm256": 256, "_mm": 128}
+
+
+def natural_type(name, param):
+    """The type of a macro operand its body does not cast: the intrinsic's
+    data vector, or the part an insert takes, or a scatter's base."""
+    width = WIDTHS["_" + name.split("_")[1]]
+    if "logather" in name or "loscatter" in name:
+        width = 512
+        if param == "I":
+            return "__m512i"
+    if "insert" in name and param == "B":
+        width = 256 if "x4" in name and "64" in name else 128
+    if name.endswith(("_ps", "_ps_mask")) or re.search(r"f32x[48]", name):
+        return ftype("ps", width)
+    if re.search(r"f64x[24]", name):
+        return ftype("pd", width)
+    if name.endswith(("_pd", "_pd_mask")):
+        return ftype("pd", width)
+    return itype(width)
+
+
+def operand(name, ty, param, kind):
+    """A value of type `ty` for operand `param` of intrinsic `name`, the
+    vector filled by `kind` ("zero", or "raise": a signaling NaN in floating
+    lanes and an integer no float holds exactly in integer lanes)."""
+    if param in ("U", "__U") and (ty is None or ty.startswith("__mmask")):
+        return f"({ty or '__mmask64'})" + ("0" if kind == "raise" else "-1")
+    if ty is None:
+        ty = "void *" if param == "P" else natural_type(name, param)
+    if "*" in ty:
+        return f"({ty})buffer"
+    if ty.startswith("__mmask"):
+        return f"({ty})-1"
+    if ty.startswith(("__m", "__v")):
+        if ty.endswith("sf") or ty in ("__m128", "__m256", "__m512"):
+            storage = "f"
+        elif ty.endswith(("df", "d")):
+            storage = "d"
+        else:
+            storage = "i"
+        return f"*({ty} *){kind}_{storage}"
+    return f"({ty})1"
+
+
+def call_text(name, params, imm, kind, wrap):
+    args = []
+    for ty, param in params:
+        if param in imm:
+            args.append("1")
+        else:
+            args.append(wrap(operand(name, ty, param, kind)))
+    return f"{name}({', '.join(args)})"
+
+
+TEST_PREAMBLE = """/* Generated by scripts/generate_avx512_headers.py; do not edit. */
+#include <immintrin.h>
+#include <stdio.h>
+#include <string.h>
+"""
+
+
+def single_evaluation():
+    """Every intrinsic called with each operand counted as it is evaluated:
+    each must be evaluated once, as a function call's arguments are."""
+    lines = [TEST_PREAMBLE, "static int count, failures;",
+             "static char buffer[4096] __attribute__((aligned(64)));",
+             "static char zero_f[64] __attribute__((aligned(64))), zero_d[64] __attribute__((aligned(64))),",
+             "    zero_i[64] __attribute__((aligned(64)));", "",
+             "static void check(const char *name, int expected) {",
+             "  if (count != expected) {",
+             '    printf("%s: %d evaluations of %d operands\\n", name, count, expected);',
+             "    failures++;", "  }", "  count = 0;", "}", "",
+             "int main(void) {"]
+    for name, _, params, imm in INTRINSICS:
+        operands = sum(1 for _, p in params if p not in imm)
+        lines.append(f"  (void){call_text(name, params, imm, 'zero', lambda v: f'(count++, {v})')};")
+        lines.append(f'  check("{name}", {operands});')
+    lines += ['  printf("%d intrinsics, %d failures\\n", ' + str(len(INTRINSICS)) + ', failures);',
+              "  return failures != 0;", "}", ""]
+    return "\n".join(lines)
+
+
+def masked_flags():
+    """Every masked intrinsic called with a mask that selects no lane on
+    operands that raise in every lane: it must raise nothing."""
+    lines = [TEST_PREAMBLE + "#include <fenv.h>", "#pragma STDC FENV_ACCESS ON", "",
+             "static int failures;",
+             "static char buffer[4096] __attribute__((aligned(64)));",
+             "static float raise_f[16] __attribute__((aligned(64)));",
+             "static double raise_d[8] __attribute__((aligned(64)));",
+             "static int raise_i[16] __attribute__((aligned(64)));", "",
+             "static void check(const char *name) {",
+             "  int raised = fetestexcept(FE_ALL_EXCEPT);",
+             "  if (raised) {",
+             '    printf("%s: raised %#x\\n", name, raised);',
+             "    failures++;", "  }", "  feclearexcept(FE_ALL_EXCEPT);", "}", "",
+             "int main(void) {",
+             "  unsigned snan_f = 0x7fa00000u;",
+             "  unsigned long long snan_d = 0x7ff4000000000000ull;",
+             "  for (int i = 0; i < 16; i++) {",
+             "    memcpy(&raise_f[i], &snan_f, 4);",
+             "    raise_i[i] = 0x7fffffbf;",
+             "  }",
+             "  for (int i = 0; i < 8; i++)",
+             "    memcpy(&raise_d[i], &snan_d, 8);",
+             "  feclearexcept(FE_ALL_EXCEPT);"]
+    count = 0
+    for name, _, params, imm in INTRINSICS:
+        if not re.search(r"_mask[z23]?_", name) or not any(p in ("U", "__U") for _, p in params):
+            continue
+        count += 1
+        lines.append(f"  (void){call_text(name, params, imm, 'raise', lambda v: v)};")
+        lines.append(f'  check("{name}");')
+    lines += ['  printf("%d masked intrinsics, %d failures\\n", ' + str(count) + ', failures);',
+              "  return failures != 0;", "}", ""]
+    return "\n".join(lines)
 
 
 def names_table(names):
