@@ -126,19 +126,24 @@ fn library_calls_run_in_the_programs_mode() {
     // SAFETY: As above; `lrint` returns a long.
     let rounded = on_program(move || unsafe { lrint(half) });
     assert_eq!(rounded, 3, "lrint(2.5) upward");
-    // 0.3 lies between two doubles; to nearest gives the lower.
-    let text = b"0.3\0";
-    let (parsed, read) = on_program(move || crate::float_parsing::host_strtod(text));
-    assert_eq!(
-        (parsed.to_bits(), read),
-        (0x3FD3_3333_3333_3334, 3),
-        "strtod upward"
-    );
-    // The host's own mode came back: to nearest.
-    let (parsed, _) = crate::float_parsing::host_strtod(text);
-    assert_eq!(
-        parsed.to_bits(),
-        0x3FD3_3333_3333_3333,
-        "strtod on the host"
-    );
+    // 0.3 lies between two doubles; to nearest gives the lower. glibc's
+    // `strtod` rounds in the current mode; the Windows C libraries' round
+    // to nearest in any mode, so there the result would say nothing of
+    // where the call ran.
+    if cfg!(all(target_os = "linux", target_env = "gnu")) {
+        let text = b"0.3\0";
+        let (parsed, read) = on_program(move || crate::float_parsing::host_strtod(text));
+        assert_eq!(
+            (parsed.to_bits(), read),
+            (0x3FD3_3333_3333_3334, 3),
+            "strtod upward"
+        );
+        // The host's own mode came back: to nearest.
+        let (parsed, _) = crate::float_parsing::host_strtod(text);
+        assert_eq!(
+            parsed.to_bits(),
+            0x3FD3_3333_3333_3333,
+            "strtod on the host"
+        );
+    }
 }
