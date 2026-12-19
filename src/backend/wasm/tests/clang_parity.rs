@@ -92,3 +92,17 @@ fn calls_of_another_type_reach_the_function() {
     let source = source.replace("return ((int (*)(int))wide)(7) == 7 ? 5 : 6;", "return 0;");
     runs_with_status("adapted-defined", &source, 0);
 }
+
+/// A program's definition of a name the bundled C library defines replaces
+/// the library's, as one in an object file replaces an archive member, and
+/// the library's own calls reach it (`20090711-1.c` defines `div`).
+#[test]
+fn program_definitions_replace_the_runtime_s() {
+    if !node_available() {
+        eprintln!("note: node is not on the path; skipping the WebAssembly runtime override test");
+        return;
+    }
+    let source = "#include <stdlib.h>\nint calls;\nint abs(int x) { calls++; return x < 0 ? -x : \
+                  x; }\nint main(void) { return abs(-4) == 4 && calls == 1 ? 0 : 1; }\n";
+    runs_with_status("override", source, 0);
+}

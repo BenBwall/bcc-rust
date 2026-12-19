@@ -2,7 +2,8 @@
 //! WebAssembly module.
 //!
 //! [`link`] first builds the table of external definitions (a strong one
-//! replaces a weak one; two strong ones are an error), then walks
+//! replaces a weak one; two strong ones are an error; the program's
+//! replaces the runtime's), then walks
 //! everything reachable from the roots, resolving each reference by name:
 //! to a definition, to a function the linker provides (WASI imports, the
 //! memory intrinsics, the constructor runners and the `main` adapter), to
@@ -345,6 +346,13 @@ impl<'a, 'ir> Linker<'a, 'ir> {
                     | None => {
                         _ = self.symbols.insert(name, (u32_of(unit), symbol));
                     },
+                    // The program's definition replaces the runtime's, as
+                    // one in an object replaces a C library archive's
+                    // member, which the linker then does not load for it
+                    // (`20021127-1.c` defines `llabs`). The runtime's own
+                    // references follow the name to the program's.
+                    | Some(&(other, _))
+                        if (other as usize) < self.program && unit >= self.program => {},
                     | Some(&(other, other_symbol)) => {
                         let other_weak = self.linkage(other, other_symbol) != Linkage::External;
                         if !weak && !other_weak {
