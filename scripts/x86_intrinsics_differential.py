@@ -147,6 +147,10 @@ APPROXIMATE = re.compile(r"^_mm(256)?_(rcp|rsqrt)_(ps|ss)$")
 # negates first (Clang and GCC at -O0), so NaN lanes compare without it.
 NAN_SIGN_FREE = re.compile(
     r"^_mm(256|512)?_(mask_|mask3_|maskz_)?(fmsub|fnmadd|fnmsub|fmaddsub|fmsubadd)_(ps|pd|ss|sd)$")
+# Clang 23 at -O1 miscompiles these: the zero-masking scalar FMAs give
+# another result than the instruction for some operands, where Clang at -O0,
+# GCC and bcc agree. Their reference is Clang's build at -O0.
+CLANG_O0_REFERENCE = re.compile(r"^_mm_maskz_fn?m(add|sub)_s[sd]$")
 # Built by every arm but never run: they fault in user mode, change the
 # process's state for the cases after them, or free memory they did not get.
 COMPILE_ONLY = re.compile(
@@ -162,7 +166,7 @@ FIXED_IMMEDIATES = {"_xgetbv": 0}
 # Names Clang's headers define that are no intrinsics: tool markers.
 EXCLUDED = re.compile(r"^__SSC_MARK$")
 # Inputs that index memory: only small lanes keep them inside the buffer.
-SMALL_ONLY = re.compile(r"gather")
+SMALL_ONLY = re.compile(r"gather|scatter")
 # Bit scans, undefined for zero, which the small and special inputs hold:
 # random operands only.
 RANDOM_ONLY = re.compile(r"^(__bs[fr][dq]|_bit_scan_(forward|reverse))$")
@@ -946,6 +950,15 @@ def audit_family(args, family, intrinsics, host_flags, workdir):
             raise RuntimeError(f"the Clang build of {stem} failed to run")
         stopped.unprobed = "the Clang build stops in it: " + (
             "timeout" if reference_run.returncode is None else f"exit {reference_run.returncode}")
+    unoptimized = [c for c in live if CLANG_O0_REFERENCE.match(c.intrinsic.name)]
+    if unoptimized:
+        source, _ = program_source(unoptimized, [runnable(c) for c in unoptimized])
+        path = workdir / f"{stem}-O0.c"
+        path.write_text(source)
+        binary = workdir / f"{stem}-clang-O0"
+        built = run([str(args.clang), "-O0", str(path), "-o", str(binary), "-lm"])
+        if built.returncode == 0:
+            reference.update(parse_output(run([str(binary)], timeout=30).stdout))
     path = workdir / f"{stem}.c"
     results = {case.tag: {} for case in cases}
     details = {case.tag: {} for case in cases}
