@@ -176,6 +176,9 @@ pub(crate) struct CompilerConfiguration {
     /// them (Clang's `-init-datetime-macros=literalone`).
     literal_one_date_macros: bool,
     hosted: bool,
+    /// `-undef`: only the standard `__STDC` macros are predefined
+    /// ([`CompilerConfiguration::standard_macros_only`]).
+    standard_macros_only: bool,
     optimization: (bool, bool),
     /// `-fno-inline`: no function is to be inlined, which defines
     /// `__NO_INLINE__` at every level.

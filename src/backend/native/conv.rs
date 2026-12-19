@@ -55,7 +55,9 @@ pub(crate) enum ConvKind {
 
 /// The general registers the allocator never assigns: rewritten spill code
 /// loads spilled values into them for the one instruction that uses them.
-/// Both are caller-saved and carry no argument in either convention.
+/// Both are caller-saved and carry no argument in either convention. A
+/// function whose inline assembly fixes an operand in either takes two
+/// callee-saved registers instead (`MFunction::scratch`).
 pub(crate) const SCRATCH: [PReg; 2] = [PReg::R11, PReg::R10];
 
 /// The SSE spill scratch registers. They carry no argument in either

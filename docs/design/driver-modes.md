@@ -545,6 +545,52 @@ both back ends, and `-fomit-frame-pointer` drops it. As in GCC, which turns
 `__OPTIMIZE__`) keeps them by default; see
 [middle-end.md](../../middle-end.md#outer-frame-addresses-2026-11-08).
 
+## Long options beside short ones
+
+Both drivers match an argument against their option tables longest name
+first, so a single-dash option longer than a short option with a joined
+operand is not that short option: Clang's `-emit-llvm` is not `-e mit-llvm`,
+nor either compiler's `-undef` `-u ndef`. `State::long_option` in
+`personality/gnu.rs` reads them before the short options, as measured with
+Clang 23 and GCC 13 (`-###`) for every option of either driver's table that
+begins `-e`, `-u`, `-l`, `-L`, `-o`, `-x`, `-T`, `-z`, `-A`, `-B`, `-D`,
+`-U`, `-I`, `-F`, `-G` or `-R` (Clang's `options/clang-driver.list`, GCC's
+`--help=common,driver,c` and its specs):
+
+| Spelling | Clang 23 | GCC 13 | bcc |
+| --- | --- | --- | --- |
+| `-emit-llvm` | LLVM IR with `-S`, bitcode with `-c`; an error when linking | `-e mit-llvm` | Clang's (`--emit-llvm`, below); GCC's |
+| `-emit-ast`, `-emit-cir`, `-emit-interface-stubs`, `-extract-api` | other outputs | `-e …` | refused by name under Clang |
+| `-emit-merged-ifs`, `-emit-symbol-graph`, `-object`, `-use-spirv-backend`, `-A-`, `-lifetime-safety-…=`, `-object-file-name=` | unused | short options | unused under Clang |
+| `-exported_symbols_list`, `-lazy_framework`, `-lazy_library`, `-object-file-name`, `-umbrella`, `-undefined`, `-unexported_symbols_list` (each with the next argument) | Darwin's linker options, unused on Linux | short options | unused under Clang |
+| `-undef` | only the `__STDC` macros predefined | the same | both, as `-undef` |
+| `-unwindlib=` | the link's unwinder | `-u nwindlib=` | refused by name under Clang |
+| `-I-` | an error | obsolete: quoted names only, no current directory | Clang's error; refused by name under GCC |
+| `-G…`, `-R…` | unsupported for the target; remarks | unknown | Clang's error; ignored with a warning under Clang (bcc writes no remarks) |
+| `-F…` | framework directories, searched | framework directories, searched only on Darwin | refused under Clang; ignored with a warning under GCC |
+| `-e…`, `-z…` joined | unknown (separate values only) | the linker's `-e`, `-z` | Clang's error; GCC's |
+| `-export-dynamic` | unknown | passed to the linker whole | Clang's error; `-Wl,-export-dynamic` |
+| `-Tbss=`, `-Tdata=`, `-Ttext=` | `-T bss=…` (a script) | passed to the linker whole | each compiler's |
+
+The names in Clang's table that its driver does not take (`-lang-asm`,
+`-load`, `-llvm-verify-each`, `-loader-replaceable-function=`,
+`-objc-isystem`, `-opt-record-file`, `-unoptimized-cfg`) stay the short
+options under both identities, as they do in Clang.
+
+**`-emit-llvm`** (Clang identity) passes bcc's `--emit-llvm`: with `-S` it
+writes the LLVM IR that LLVM's pipeline at the `-O` level leaves
+(`--emit=llvm-opt`), and with `-c` the same as bitcode (`--emit=llvm-bc`),
+named `.ll` and `.bc` after the source by default, as Clang does. A command
+line that links is refused in Clang's words; `-E` and `-fsyntax-only` leave
+the option unused. `--backend=native` has no LLVM IR to write.
+
+**`-static-pie`** is passed to the bundled Clang's link, which links a
+static position-independent executable as GCC and Clang do on Linux:
+`rcrt1.o`, `-static -pie --no-dynamic-linker -z text`, and the static C
+library, whose start-up code relocates the program and resolves its
+ifuncs (`target_clones`) before `main`. Like `-pie`, it is unused when the
+command line does not link.
+
 ## Options a compiler knows and bcc does not implement
 
 Each personality sorts these into three kinds (`personality/unimplemented.rs`

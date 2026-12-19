@@ -264,7 +264,12 @@ pub(super) fn run(args: &Cli, matches: &ArgMatches) -> Result<i32, MainError> {
             },
         | Stage::Assemble | Stage::Compile =>
             for input in &inputs {
-                let extension = if stage == Stage::Assemble { "s" } else { "o" };
+                let extension = match (stage, generation.emit_llvm) {
+                    | (Stage::Assemble, false) => "s",
+                    | (Stage::Assemble, true) => "ll",
+                    | (_, false) => "o",
+                    | (_, true) => "bc",
+                };
                 match *input {
                     | Input::Link(_) | Input::LinkerOperand(_) => {},
                     | Input::Assembly(assembly) =>
@@ -294,8 +299,12 @@ pub(super) fn run(args: &Cli, matches: &ArgMatches) -> Result<i32, MainError> {
                         let dependencies = dependencies::request(args, source, false, names)?;
                         let mut job = generation.clone();
                         job.output_path = Some(path.clone());
-                        if stage == Stage::Assemble {
-                            job.emit = Some(Emit::Asm);
+                        if stage == Stage::Assemble || generation.emit_llvm {
+                            job.emit = Some(match (stage, generation.emit_llvm) {
+                                | (Stage::Assemble, false) => Emit::Asm,
+                                | (Stage::Assemble, true) => Emit::LlvmOpt,
+                                | _ => Emit::LlvmBc,
+                            });
                             job.emit_path = Some(path);
                             job.output_path = None;
                         }
@@ -305,6 +314,8 @@ pub(super) fn run(args: &Cli, matches: &ArgMatches) -> Result<i32, MainError> {
                     },
                 }
             },
+        | Stage::Link if generation.emit_llvm =>
+            return Err(MainError::Driver("--emit-llvm cannot be used when linking")),
         | Stage::Link => status = link(args, &inputs)?,
     }
     Ok(status)

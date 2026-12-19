@@ -102,6 +102,17 @@ pub(super) fn prepare<'ir>(
                 .map_err(|e| message(arena, format_args!("error: {e}"), FAILURE_STATUS))?;
             Output::Text(text.into_str())
         },
+        | (Some(emit @ (Emit::LlvmOpt | Emit::LlvmBc)), _) => {
+            let mut bytes = ArenaVec::new_in(arena);
+            llvm::emit_llvm_after_passes(
+                module,
+                options.llvm_options(target, code, fast_math_runtime),
+                emit == Emit::LlvmBc,
+                &mut bytes,
+            )
+            .map_err(|e| message(arena, format_args!("error: {e}"), FAILURE_STATUS))?;
+            Output::Binary(bytes.leak())
+        },
         | (Some(Emit::Asm), _) => {
             let mut text = ArenaString::new_in(arena);
             if options.backend == BackEnd::Native {
@@ -288,7 +299,7 @@ fn wasm<'ir>(
     };
     match (options.emit, &options.output_path) {
         | (Some(Emit::Ir | Emit::IrAbi), _) => return Ok(None),
-        | (Some(Emit::Llvm), _) =>
+        | (Some(Emit::Llvm | Emit::LlvmOpt | Emit::LlvmBc), _) =>
             return refuse("--emit=llvm needs the LLVM back end, which has no wasm32 target here"),
         | (None, None) =>
             return refuse(

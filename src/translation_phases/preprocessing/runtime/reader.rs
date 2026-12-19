@@ -126,10 +126,70 @@ impl Expander<'_, '_, '_, '_> {
         // Count before string lookahead: a pragma read beyond a string belongs
         // after that output token, even while its concatenation is pending.
         self.context.preprocessed_tokens += 1;
-        if self.state.as_text {
-            return Some(token);
+        let token = if self.state.as_text {
+            token
+        } else {
+            self.concatenate_adjacent_strings(token)
+        };
+        if !self.context.gcc_declared_isa.is_empty() {
+            self.watch_target_attribute(token);
         }
-        Some(self.concatenate_adjacent_strings(token))
+        Some(token)
+    }
+
+    /// Follows the output toward a `target ( "..."` attribute, whose list
+    /// declares GCC's builtins of the extensions it enables from there on,
+    /// as GCC declares them once its parser has seen such an attribute,
+    /// even on a declaration (`ix86_valid_target_attribute_p`). Only under
+    /// the GCC identity, which keeps the record.
+    /// GNU extension: GCC manual, "x86 Function Attributes", `target`.
+    fn watch_target_attribute(&mut self, token: Token) {
+        use super::{
+            super::token::{
+                OperatorTokenType,
+                StringTokenType,
+                TokenType,
+            },
+            TargetAttributeWatch as Watch,
+        };
+        self.state.target_attribute = match (self.state.target_attribute, token.kind) {
+            | (_, TokenType::Identifier)
+                if matches!(
+                    self.context.string_cache.at(token.contents),
+                    "target" | "__target__"
+                ) =>
+                Watch::Name,
+            | (Watch::Name, TokenType::Operator(OperatorTokenType::OpeningParenthesis)) =>
+                Watch::Parenthesis,
+            | (Watch::Parenthesis, TokenType::String(StringTokenType::String(id))) => {
+                if let Some(text) = self.context.literal_text_in(self.scratch, id, false) {
+                    self.declare_target_isa(text);
+                }
+                Watch::Idle
+            },
+            // A text of phase 4 keeps a string literal's spelling.
+            | (Watch::Parenthesis, TokenType::Identifier) if self.state.as_text => {
+                let spelling = self.context.string_cache.at(token.contents);
+                if let Some(text) = spelling
+                    .strip_prefix('"')
+                    .and_then(|rest| rest.strip_suffix('"'))
+                {
+                    let text = self.scratch.alloc_str(text);
+                    self.declare_target_isa(text);
+                }
+                Watch::Idle
+            },
+            | _ => Watch::Idle,
+        };
+    }
+
+    /// Declares GCC's builtins of the extensions the `target` list `text`
+    /// enables.
+    fn declare_target_isa(&mut self, text: &str) {
+        let command_line = self.context.configuration.code_options().x86_features;
+        let target = command_line.target_attribute(text);
+        self.context
+            .declare_gcc_isa(crate::target::DeclaredIsa::of_target(&target));
     }
 }
 

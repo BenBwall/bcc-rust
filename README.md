@@ -40,6 +40,8 @@ Code generation runs only when asked for, after the same diagnostics:
 bcc-rust x.c --emit=ir                 # the bcc IR, to stdout
 bcc-rust x.c --emit=ir-abi             # the bcc IR after ABI lowering
 bcc-rust x.c --emit=llvm               # LLVM IR, to stdout
+bcc-rust x.c --emit=llvm-opt -O2       # LLVM IR after LLVM's IR pipeline
+bcc-rust -c --emit-llvm x.c            # x.bc, LLVM bitcode (Clang's -c -emit-llvm)
 bcc-rust x.c --interpret               # run main in the IR interpreter
 bcc-rust x.c --target=x86_64-w64-windows-gnu -o x.exe [--llvm-opt=O2]
 bcc-rust x.c --target=x86_64-w64-windows-gnu -c -o x.o

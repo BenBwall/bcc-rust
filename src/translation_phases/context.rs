@@ -41,6 +41,7 @@ mod source_map;
 mod source_vectors;
 
 // Literals and diagnostics
+mod declared_isa;
 mod diagnostic_pragmas;
 mod diagnostics;
 mod literals;
@@ -253,6 +254,12 @@ pub(crate) struct Context<'tu> {
     /// out of the values Clang's evaluator folds, each with its output-token
     /// ordinal ([`Self::preprocessed_tokens`] before the next token).
     pub(crate) weak_pragmas: ArenaVec<'tu, (usize, StringCacheId)>,
+    /// Under the GCC identity on an x86 target, the ISA extensions whose
+    /// builtins GCC has declared, each set from the output-token ordinal
+    /// it starts at, growing: the command line's from 0, and more after
+    /// each `#pragma GCC target` and `target` attribute that enables more
+    /// ([`crate::target::DeclaredIsa`]). Empty under the other identities.
+    pub(crate) gcc_declared_isa: ArenaVec<'tu, (usize, crate::target::DeclaredIsa)>,
     /// A pragma the identity's compiler hands to its parser was read,
     /// which keeps a translation unit that declares nothing from being
     /// empty.

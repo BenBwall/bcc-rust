@@ -1139,6 +1139,24 @@ pub(super) const LANGUAGE_BUILTINS: &[(&str, Feature)] = &[
     ("__STDC_EMBED_EMPTY__", Feature::Embed),
 ];
 
+/// The definitions among `definitions` that `-undef` keeps: those of the
+/// standard macros, whose names begin `__STDC` (`__STDC__`,
+/// `__STDC_VERSION__`, `__STDC_HOSTED__` and the conditional feature
+/// macros). GCC and Clang predefine nothing else under it (measured with
+/// GCC 13 and Clang 23: `-undef -dM -E`).
+///
+/// C99 §6.10.8 "Predefined macro names", paragraphs 1-2, pp. 160-161; PDF
+/// pp. 172-173.
+pub(super) fn standard_macros<'a>(arena: &'a Bump, definitions: &str) -> &'a str {
+    let mut out = ArenaString::new_in(arena);
+    for line in definitions.split_inclusive('\n') {
+        if line.starts_with("#define __STDC") {
+            out.push_str(line);
+        }
+    }
+    out.into_str()
+}
+
 /// Appends the compiler-identity macros to the target's predefined
 /// `definitions`, as source read before user input. Following Clang, every
 /// language mode claims GCC 4.2.1 with its inline-semantics macro, and
@@ -1908,7 +1926,8 @@ pub(super) fn overridable_gnu_builtin(name: &str) -> bool {
 /// backend support. A keyword form is advertised where the keyword is
 /// active; a reserved call spelling always, a Microsoft one with Microsoft
 /// compatibility, and a plain GNU library name or a spelling only bcc's
-/// headers call never.
+/// headers call never. Under the GCC identity an x86 builtin is there only
+/// once GCC would have declared it ([`crate::target::DeclaredIsa`]).
 /// Clang Language Extensions, Feature Checking Macros:
 /// <https://clang.llvm.org/docs/LanguageExtensions.html#has-builtin>
 /// Extension to C99 §6.10.1p4, p. 148; PDF p. 160.
@@ -1934,6 +1953,10 @@ fn has_builtin(context: &mut Context<'_>, spelling: &str) -> bool {
     if descriptor.syntax != SyntaxForm::OrdinaryCall {
         let id = context.string_cache.intern(spelling);
         return KeywordTokenType::classify(id, context.configuration).is_some();
+    }
+    // GCC declares an x86 builtin only once its extension is enabled.
+    if !context.gcc_declares_builtin_now(spelling) {
+        return false;
     }
     match descriptor.availability.naming {
         | NamingPolicy::Reserved => true,

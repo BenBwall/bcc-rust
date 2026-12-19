@@ -18398,4 +18398,161 @@ warn.c:34: warning: cast between pointer and integer of different size
         let gcc = directory.bcc("--gcc-mode", &["-fsyntax-only", "suffixes.c"]);
         assert!(!gcc.status.success());
     }
+
+    /// Long single-dash options that begin with a short option taking a
+    /// joined operand are read as each driver's option table reads them,
+    /// its longest name first, as measured with Clang 23 and GCC 13: never
+    /// as the short option with the rest as its operand.
+    #[test]
+    fn long_single_dash_options_are_not_short_options() {
+        let directory = Directory::new();
+        directory.write("d.c", "int main(void) { return 0; }\n");
+        let target = "--target=x86_64-unknown-linux-gnu";
+        let clang = |args: &[&str]| {
+            let mut all = vec![target];
+            all.extend(args);
+            directory.bcc("--clang-mode", &all)
+        };
+        let gcc = |args: &[&str]| {
+            let mut all = vec![target];
+            all.extend(args);
+            directory.bcc("--gcc-mode", &all)
+        };
+        // Clang reads these as options of their own.
+        for (args, error) in [
+            (&["-c", "d.c", "-efoo"][..], "unknown argument: '-efoo'"),
+            (&["-c", "d.c", "-zfoo"], "unknown argument: '-zfoo'"),
+            (
+                &["-c", "d.c", "-export-dynamic"],
+                "unknown argument: '-export-dynamic'",
+            ),
+            (
+                &["-c", "d.c", "-I-"],
+                "'-I-' not supported, please use -iquote instead",
+            ),
+            (
+                &["-c", "d.c", "-Gfoo"],
+                "unsupported option '-G' for target",
+            ),
+            (&["-c", "d.c", "-emit-ast"], "'-emit-ast' is not supported"),
+            (
+                &["d.c", "-emit-llvm", "-o", "d"],
+                "-emit-llvm cannot be used when linking",
+            ),
+        ] {
+            let output = clang(args);
+            assert!(!output.status.success(), "{args:?}");
+            assert!(
+                stderr(&output).contains(error),
+                "{args:?}: {}",
+                stderr(&output)
+            );
+        }
+        for (args, unused) in [
+            (&["-c", "d.c", "-object"][..], "'-object'"),
+            (&["-c", "d.c", "-use-spirv-backend"], "'-use-spirv-backend'"),
+            (
+                &["-c", "d.c", "-undefined", "dynamic_lookup"],
+                "'-undefined dynamic_lookup'",
+            ),
+        ] {
+            let output = clang(args);
+            succeeds(&output);
+            let text = stderr(&output);
+            assert!(
+                text.contains(&format!("argument unused during compilation: {unused}")),
+                "{args:?}: {text}"
+            );
+        }
+        // `-undef` predefines the standard macros alone, in both compilers;
+        // GCC's `-u ndef` and `-e mit-llvm` reading stays GCC's.
+        // `-nostdinc` leaves out `<stdc-predef.h>`, which GCC includes
+        // under `-undef` too.
+        for output in [
+            clang(&["-undef", "-nostdinc", "-dM", "-E", "d.c"]),
+            gcc(&["-undef", "-nostdinc", "-dM", "-E", "d.c"]),
+        ] {
+            succeeds(&output);
+            let text = stdout(&output);
+            assert!(text.contains("#define __STDC__ 1"), "{text}");
+            assert!(
+                text.lines().all(|line| line.starts_with("#define __STDC")),
+                "{text}"
+            );
+        }
+        let output = gcc(&["-###", "d.c", "-Ttext=0", "-export-dynamic", "-o", "d"]);
+        succeeds(&output);
+        let text = stderr(&output);
+        assert!(text.contains("-Wl,-Ttext=0"), "{text}");
+        assert!(text.contains("-Wl,-export-dynamic"), "{text}");
+        let output = gcc(&["-###", "d.c", "-emit-llvm", "-o", "d"]);
+        assert!(
+            stderr(&output).contains("-Wl,-e,mit-llvm"),
+            "{}",
+            stderr(&output)
+        );
+    }
+
+    /// Clang's `-emit-llvm` writes LLVM IR with `-S` and bitcode with `-c`,
+    /// named after the source by default, as Clang 23 does.
+    #[test]
+    fn emit_llvm_writes_ir_or_bitcode() {
+        let directory = Directory::new();
+        directory.write("d.c", "int main(void) { return 0; }\n");
+        let target = "--target=x86_64-unknown-linux-gnu";
+        succeeds(&directory.bcc("--clang-mode", &[target, "-S", "-emit-llvm", "d.c"]));
+        let text = std::fs::read_to_string(directory.path("d.ll")).unwrap();
+        assert!(text.contains("define") && text.contains("@main"), "{text}");
+        succeeds(&directory.bcc("--clang-mode", &[target, "-c", "-emit-llvm", "d.c", "-O2"]));
+        let bytes = std::fs::read(directory.path("d.bc")).unwrap();
+        assert!(
+            bytes.starts_with(b"BC\xC0\xDE"),
+            "{:?}",
+            &bytes[..bytes.len().min(8)]
+        );
+        let output = directory.bcc(
+            "--clang-mode",
+            &[target, "-S", "-emit-llvm", "d.c", "-o", "-"],
+        );
+        succeeds(&output);
+        assert!(stdout(&output).contains("@main"), "{}", stdout(&output));
+    }
+
+    /// `-static-pie` links a static position-independent executable, with
+    /// `rcrt1.o`, on both back ends, as GCC and Clang link one on Linux; an
+    /// ifunc (`target_clones`) resolves at startup.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn static_pie_links_a_static_position_independent_executable() {
+        if !Path::new("/usr/lib/x86_64-linux-gnu/rcrt1.o").exists() {
+            eprintln!("skipping static PIE: no glibc rcrt1.o on this host");
+            return;
+        }
+        let directory = Directory::new();
+        directory.write(
+            "p.c",
+            "__attribute__((target_clones(\"avx2\", \"default\"))) int f(int x) { return x + 1; \
+             }\nint main(void) { return f(41); }\n",
+        );
+        for mode in ["--gcc-mode", "--clang-mode"] {
+            for backend in [&[][..], &["-Xbcc", "--backend=native"]] {
+                let mut args = vec!["-static-pie", "p.c", "-o", "p"];
+                args.extend(backend);
+                succeeds(&directory.bcc(mode, &args));
+                let run = Command::new(directory.path("p")).output().unwrap();
+                assert_eq!(run.status.code(), Some(42), "{mode} {backend:?}");
+                let elf = std::fs::read(directory.path("p")).unwrap();
+                // ET_DYN, and no program header of type PT_INTERP (3).
+                assert_eq!(elf[16], 3, "{mode} {backend:?}");
+                let phoff =
+                    usize::try_from(u64::from_le_bytes(elf[32..40].try_into().unwrap())).unwrap();
+                let count = usize::from(u16::from_le_bytes([elf[56], elf[57]]));
+                let size = usize::from(u16::from_le_bytes([elf[54], elf[55]]));
+                assert!(
+                    (0..count).all(|index| elf[phoff + index * size] != 3),
+                    "{mode} {backend:?}: an interpreter"
+                );
+            }
+        }
+    }
 }
