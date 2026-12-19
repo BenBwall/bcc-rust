@@ -471,8 +471,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// it look for an added one. Clang (`DiagnoseCastQual` and
     /// `CastsAwayConstness` in `SemaCast.cpp`) also unwraps arrays to their
     /// element's qualifiers, counts `const`, `volatile` and `restrict`, and
-    /// reports at the operand. Each withholds a cast spelled in a system
-    /// header.
+    /// reports at the operand, warning only while each level unwrapped two
+    /// pointers or two arrays of one bound. Each withholds the warning where
+    /// its place is in a system header, unless `-Wsystem-headers` asks.
     /// C99: §6.5.4p3, p. 81; PDF p. 93 (a pointer cast needs no
     /// qualifiers in common); §6.7.3p5, p. 109; PDF p. 121 (writing a
     /// `const` object through a non-`const` lvalue is undefined).
@@ -507,10 +508,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 crate::translation_phases::Context::first_token_vector(operand.source_vectors),
             )
         };
-        if site.length() != 0
-            && self
-                .context
-                .in_system_header(self.context.first_source_vector(site))
+        // GCC also withholds a cast a system header's macro spells, unless
+        // `-Wsystem-headers` asks; Clang goes by the operand's place, which a
+        // system macro's argument leaves in the user's code.
+        if gcc
+            && !self.context.configuration.system_header_warnings()
+            && self.context.spelled_in_system_header(site)
         {
             return;
         }
@@ -572,7 +575,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         // A cast that adds a qualifier below a level that is not `const`,
         // between types that agree once unqualified, and only to a pointer
         // to a pointer.
-        if to.unqualified() != of.unqualified()
+        // GCC's `_Atomic` is a qualifier, so `TYPE_MAIN_VARIANT` drops it.
+        if self.types.non_atomic(to).unqualified() != self.types.non_atomic(of).unqualified()
             || self
                 .pointer_target(target)
                 .and_then(|inner| self.pointer_target(inner))
@@ -605,23 +609,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     }
 
     /// Clang's words for what the cast from `from` to `target` casts away,
-    /// if anything (`CastsAwayConstness`, C's similar levels: pointers and
-    /// arrays of a known or unknown size, whose element's qualifiers are
-    /// the level's).
+    /// if anything: `CastsAwayConstness` in `SemaCast.cpp`, which compares
+    /// each level's qualifiers (an array's are its elements') and warns only
+    /// while every level so far unwrapped two pointers or two arrays of one
+    /// bound (`CACK_Similar`), as `DiagnoseCastQual` asks.
     fn clang_cast_qual(&self, target: TypeId, from: TypeId) -> Option<&'s str> {
-        let unwrap = |ty: TypeId| -> Option<TypeId> {
-            if let Some(inner) = self.pointer_target(ty) {
-                return Some(inner);
-            }
-            match self.types.nodes[ty.index] {
-                | TypeKind::Array(
-                    element,
-                    crate::translation_phases::semantic_analysis::types::ArrayBound::Constant(_)
-                    | crate::translation_phases::semantic_analysis::types::ArrayBound::Incomplete,
-                ) => Some(element),
-                | _ => None,
-            }
-        };
         let qualifiers = |mut ty: TypeId| -> TypeQualifiers {
             let mut qualifiers = ty.qualifiers & Self::CAST_QUALIFIERS;
             while let TypeKind::Array(element, _) = self.types.nodes[ty.index] {
@@ -633,13 +625,21 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let arena = self.scratch;
         let (mut to, mut of) = (target, from);
         let (mut previous_to, mut previous_of) = (target, from);
+        let mut offending = (target, from);
+        let mut worst = CastLevel::Similar;
         let mut all_const = true;
-        while let (Some(inner_to), Some(inner_of)) = (unwrap(to), unwrap(of)) {
-            (to, of) = (inner_to, inner_of);
+        while let Some(kind) = self.clang_cast_level(&mut of, &mut to) {
+            worst = worst.max(kind);
             let (to_qualifiers, of_qualifiers) = (qualifiers(to), qualifiers(of));
             if to_qualifiers != of_qualifiers {
                 let dropped = of_qualifiers - to_qualifiers;
                 if !dropped.is_empty() || !all_const {
+                    if worst != CastLevel::Similar {
+                        return None;
+                    }
+                    if !dropped.is_empty() {
+                        offending = (previous_to, previous_of);
+                    }
                     let what = match (
                         dropped.contains(TypeQualifiers::CONST),
                         dropped.contains(TypeQualifiers::VOLATILE),
@@ -660,15 +660,85 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     return Some(crate::diagnostics::format_in!(
                         arena,
                         "cast from '{}' to '{}' {what}",
-                        self.type_spelling(previous_of, false)?,
-                        self.type_spelling(previous_to, false)?
+                        self.type_spelling(offending.1, false)?,
+                        self.type_spelling(offending.0, false)?
                     ));
                 }
             }
-            all_const &= to_qualifiers.contains(TypeQualifiers::CONST);
+            if all_const && !to_qualifiers.contains(TypeQualifiers::CONST) {
+                all_const = false;
+                offending = (previous_to, previous_of);
+            }
             (previous_to, previous_of) = (to, of);
         }
         None
+    }
+
+    /// One level of `unwrapCastAwayConstnessLevel`: two pointers, or two
+    /// arrays of one bound, unwrap as similar; another pointer or array
+    /// against a pointer or array unwraps too, and says so; then the
+    /// arrays left at the source are unwrapped against what the target
+    /// has, a pointer's own qualifiers going to what it points to. `None`
+    /// once either is neither. `_Atomic` types are neither.
+    fn clang_cast_level(&self, of: &mut TypeId, to: &mut TypeId) -> Option<CastLevel> {
+        use crate::translation_phases::semantic_analysis::types::ArrayBound;
+        #[derive(PartialEq)]
+        enum Shape {
+            Pointer,
+            Array,
+        }
+        let shape = |ty: TypeId| match self.types.nodes[ty.index] {
+            | TypeKind::Pointer(_) => Some(Shape::Pointer),
+            | TypeKind::Array(_, ArrayBound::Constant(_) | ArrayBound::Incomplete) =>
+                Some(Shape::Array),
+            | _ => None,
+        };
+        // The pointed-to type, or the element with the array's own
+        // qualifiers (`getAsArrayType`).
+        let unwrap = |ty: TypeId| match self.types.nodes[ty.index] {
+            | TypeKind::Pointer(inner) => inner,
+            | TypeKind::Array(element, _) => element.qualified(ty.qualifiers),
+            | _ => ty,
+        };
+        // `UnwrapSimilarArrayTypes`: arrays of one constant bound, or both
+        // of unknown bound.
+        let similar_arrays = |of: &mut TypeId, to: &mut TypeId| {
+            while let (TypeKind::Array(_, left), TypeKind::Array(_, right)) =
+                (self.types.nodes[of.index], self.types.nodes[to.index])
+            {
+                match (left, right) {
+                    | (ArrayBound::Constant(a), ArrayBound::Constant(b)) if a == b => {},
+                    | (ArrayBound::Incomplete, ArrayBound::Incomplete) => {},
+                    | _ => return,
+                }
+                (*of, *to) = (unwrap(*of), unwrap(*to));
+            }
+        };
+        similar_arrays(of, to);
+        let mut kind = match (shape(*of)?, shape(*to)?) {
+            | (Shape::Pointer, Shape::Pointer) => CastLevel::Similar,
+            | (left, right) if left == right => CastLevel::SimilarKind,
+            | _ => CastLevel::Incoherent,
+        };
+        (*of, *to) = (unwrap(*of), unwrap(*to));
+        loop {
+            similar_arrays(of, to);
+            if shape(*of) != Some(Shape::Array) {
+                break;
+            }
+            let Some(right) = shape(*to) else {
+                break;
+            };
+            if right != Shape::Array {
+                kind = CastLevel::Incoherent;
+            } else if kind != CastLevel::Incoherent {
+                kind = CastLevel::SimilarKind;
+            }
+            let pointer = *to;
+            *of = unwrap(*of);
+            *to = unwrap(pointer).qualified(pointer.qualifiers & Self::CAST_QUALIFIERS);
+        }
+        Some(kind)
     }
 
     /// GCC's `%v` for `qualifiers`, in the order of its words for a
@@ -1773,4 +1843,14 @@ enum GccAddress {
     Folded,
     /// Nothing, as for a pointer's value.
     Unknown,
+}
+
+/// How alike two levels of a cast's types are (`CastAwayConstnessKind`):
+/// Clang's `-Wcast-qual` warns only of a cast whose levels were all
+/// `Similar`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum CastLevel {
+    Similar,
+    SimilarKind,
+    Incoherent,
 }

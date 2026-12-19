@@ -1,0 +1,3 @@
+sema-cast-qual-system-gcc.c:5:2: warning: #warning end [-Wcpp]
+    5 | #warning end
+      |  ^~~~~~~
