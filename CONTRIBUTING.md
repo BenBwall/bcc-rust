@@ -79,15 +79,20 @@ and conventions below come from
   `opt-level = 1` with assertions and overflow checks on. Code whose result
   depends on the host's floating-point environment must not leave a
   floating-point operation, or a call of a C library function LLVM knows,
-  where the optimizer may move it out of the environment it set (see
-  `opaque_call` in `backend/interpreter/floating_environment/hardware.rs`).
-  A test that only holds in an unoptimized build tests the build, not the
-  compiler.
+  where the optimizer may move or fold it outside the environment it set:
+  tie it to the code that sets the environment by data the optimizer must
+  assume changed, never by an optimization hint such as
+  `std::hint::black_box` (see `on_program` in
+  `backend/interpreter/floating_environment/hardware.rs`). A test that only
+  holds in an unoptimized build tests the build, not the compiler.
 - **A test binary keeps transparent huge pages out of its processes.** The
   unit tests (`test_support.rs`), the integration tests (`tests/integration/main.rs`)
   and `tests/allocation_count.rs` include `tests/support/huge_pages.rs`; a new
   test binary includes it too. Without it each compilation zeroes a 2 MiB page
   for every arena region it touches.
+  `arena_regions_are_eligible_for_huge_pages` in
+  `tests/integration/compile_resources.rs` runs the compiler with them
+  allowed, as users do.
 - **Measure a test in processor time.** Time one test on its own with
   `/usr/bin/time -f '%U %S'` around the test binary with `--exact <name>`;
   user and system time count every child the test waits for, and a loaded

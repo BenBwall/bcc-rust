@@ -15,9 +15,10 @@
 //! starts, covers the test binary's own compilations and each compiler,
 //! reference compiler and program its tests run. It changes only how the
 //! kernel backs the pages: `madvise` still accepts the advice, so bcc
-//! commits whole huge pages as on any host, and no test checks the backing.
-//! `compile_resources` already ran its compilations this way, for peaks that
-//! do not depend on the host.
+//! commits whole huge pages as on any host. One test allows them for the
+//! compiler it runs, as users do (`arena_regions_are_eligible_for_huge_pages`
+//! in `compile_resources`), whose other compilations already ran without
+//! them, for peaks that do not depend on the host.
 
 /// Runs [`disable`] when the test binary loads, before libtest starts a
 /// test: the C runtime calls each `.init_array` entry ahead of `main`.
