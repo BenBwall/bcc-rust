@@ -256,6 +256,15 @@ mod tests {
                     child.wait_with_output()
                 })
                 .unwrap();
+            // Each invocation reports errors and exits with 1; a signal or
+            // any other status fails, whatever it printed first.
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "{arguments:?}: {:?}\n{}",
+                output.status,
+                stderr(&output)
+            );
             stderr(&output)
         };
         // Clang leaves GCC's spelling unused.
