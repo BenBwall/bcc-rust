@@ -287,7 +287,7 @@ corpus and by hand.
 | `-Wundef` group | both | the warning names `[-Wundef]` (`-Werror=undef`, `-Werror,-Wundef` promoted), in the compilers' words | realworld-strict: 8,459 (Clang) and 7,878 (GCC) regrouped in BearSSL → 0 | `pragma-diagnostic-*` |
 | `#import` | both | accepted, including a header once; GCC's `-Wdeprecated` (or `-pedantic` extension) for `#import`, `#assert`, `#unassert` | bcc refused `#import` with an error both compilers do not give | `pp-import-*` |
 | `-Wcast-qual` | both | GCC: `handle_warn_cast_qual` (qualifiers incl. `restrict` and `_Atomic`, arrays none, at the cast); Clang: `CastsAwayConstness` (arrays unwrapped, at the operand) | realworld-strict: 26 → 10 files missed (273 → 73; the rest need `-Wwrite-strings`) | `sema-cast-qual-*` |
-| `-Wstrict-prototypes` | both | GCC: `grokparms` at `input_location` (first token of the line or a tag's name), definitions in `start_function`; Clang: every `()` at its `(`, enabled by `-pedantic` from C99 on (an extension warning) | testsuite (Clang, mostly the `-pedantic` sets): 326 → 22 files missed, 1 extra | `sema-prototypes-*` |
+| `-Wstrict-prototypes` | both | GCC: `grokparms` at `input_location` (first token of the line or a tag's name), definitions in `start_function`; Clang: every `()` at its `(`, enabled by `-pedantic` (an extension warning) | testsuite (Clang, mostly the `-pedantic` sets): 326 → 22 files missed, 1 extra | `sema-prototypes-*` |
 | `-Wmissing-prototypes`, GCC `-Wmissing-declarations` | both | external, not `main`, not `inline`, no earlier file-scope prototype; GCC at `start_function`, Clang after the body (after unused parameters) with its notes | flow: 151 (Clang) and 148 (GCC) → 1 file missed each; realworld-strict: 3 → 0 | `sema-prototypes-*`, `sema-missing-declarations-gcc` |
 | `-Wstring-plus-int` | Clang | an unparenthesized string literal plus an integer or enumeration, any value, at the `+`, with its note | testsuite: 40 → 0 files missed | `sema-string-plus-int-clang`, `sema-format-review-clang` |
 | Unused parameter order | Clang | unused parameters after the scope's unused variables (`ActOnFinishFunctionBody`), set-only ones with the variables | the known item from the unused-variables golden | `sema-unused-variables-clang` |
@@ -302,9 +302,12 @@ limited output is still the unlimited output cut at the limit.
 
 ## After (this branch)
 
-The GCC testsuite rows were measured on the branch before `origin/main`
-(PR #546) was merged into it and before `#import`; the others on the merged
-branch. "Not compared" counts units whose reference timed out or ran out of
+The GCC testsuite rows were measured at `beec8cc76`, before `origin/main`
+(PRs #546 and #547) was merged in and before the `#import` change and the
+review round below; the other rows at `81a63fa3d`, after #546. Neither
+reflects the review round's corrections, which narrow or correct what these
+tables count as fixed (they remove false positives and acceptance changes;
+see "Review round"). "Not compared" counts units whose reference timed out or ran out of
 memory, or whose output was cut at 2,000 diagnostics (one `fixtures` unit,
 `sema-runtime-order-kept-clang`, which Clang's 65,536-element range makes
 65,535 diagnostics long, was compared before the cut existed).
@@ -515,6 +518,47 @@ memory, or whose output was cut at 2,000 diagnostics (one `fixtures` unit,
 | `-Wunused-value` | 1 | 0 | 0 | 4 | 0 | 0 | m: src/emitter.c:28 (-Wall -Wextra -pedantic -Wshadow -Wmi...) |
 | `-Wfloat-conversion` | 1 | 0 | 0 | 3 | 0 | 0 | m: sqlite3.c:25103 (-Wall -Wextra -pedantic -Wshadow -Wmi...) |
 
+## Review round (2026-12-19)
+
+The review of `6f743bd` found five changes in whether a program is
+accepted, each now fixed with a fixture that fails on `6f743bd`:
+
+| Finding | Rule now | Fixture |
+| --- | --- | --- |
+| A `puts` call after a pragma silenced the first was accepted under Clang's identity with `-Werror=implicit-function-declaration` | Clang has no `puts`, `putchar`, `strnlen` or `nanfN` builtin (measured for every library name bcc knows), so their implicit declarations are ordinary, reported at every call; the names Clang does declare lazily are reported once whatever a pragma said of the first, as Clang and GCC do (GCC for every name) | `sema-implicit-pragma-clang` |
+| `#import` read again a header `#include`, `-include` or a self-import had read | a file read by any means is not read again by `#import`, and one `#import` read is not read again by `#include`; GCC also skips a once-only header's copy of one size, modification time and text, Clang only the same file | `pp-import-reinclude-*` |
+| `#import` passed Clang's `-pedantic-errors` | Clang's `-Wimport-preprocessor-directive-pedantic` (an extension `-pedantic` reports) | `pp-import-pedantic-errors-clang` |
+| `int f(void); int f(); int f() {…}` failed `-Werror=missing-prototypes` | a redeclaration keeps the composite type's prototype | `sema-prototypes-composite-*` |
+| `-Wcast-qual` warned under Clang where it does not (`const int (*)[2]` to `int **`) | Clang's `unwrapCastAwayConstnessLevel`, ported level for level: warn only while every level is `CACK_Similar`; GCC's `_Atomic` is a qualifier its main variant drops | `cast_qual_matrix` (1,681 casts, both identities, `c17` and `c23`: no extra, no miss) |
+
+And the should-fix items: `-M`/`-MM` imply `-w`, as in both compilers;
+Clang's `-Wmissing-prototypes` in C23; the place and report point of
+`-Wstrict-prototypes` (both compilers report once the declarator's `)` and
+GCC the token after it were read: `sema-strict-limit-*`, `sema-strict-order-*`);
+Clang's `-Wstrict-prototypes` holds `-Wdeprecated-non-prototype` and
+`-pedantic` enables it in every revision; `-Wcast-qual` in a system header
+under `-Wsystem-headers` and Clang's at a system macro's user operand
+(`sema-cast-qual-system-*`); GCC's C89 mismatch under
+`-Wbuiltin-declaration-mismatch` and `-Wimplicit-function-declaration` apart
+(`sema-implicit-c89-mismatch-gcc`); GCC's `-Wstrict-prototypes` at a nested
+definition (`sema-prototypes-nested-gcc`); and in the tool, a compiler that
+did not start is not compared, and diagnostics of one message class pair
+first within a key.
+
+An acceptance differential (`fix/accept.py` in the evidence directory)
+compiled 55 units shaped for each new diagnostic (strict and missing
+prototypes, missing declarations, cast qualifiers, string plus integer,
+implicit declarations and builtin mismatches, `-Wundef`, deprecated
+directives) under `c89`, `gnu89`, `c99`, `gnu17` and `c23` and nine option
+sets (none, `-Wall`, `-Wextra`, `-pedantic`, `-pedantic-errors`, `-W`,
+`-Wno-`, `-Werror=` of the group, and `-W` with `-w`), against Clang and GCC:
+0 of 3,978 disagree on the exit status or the lines of the group. Left out
+there: GCC 14 still takes an identifier list in C23, which bcc refuses, as
+`main` does, and `inline` before C99, which both compilers refuse. The
+review's `#import` matrix (14 programs, 9 option sets, both identities,
+`-E`) agrees but for two `-M` rules where bcc writes `./x.h` for `#import
+"./x.h"`, as `main` does for `#include`.
+
 ## What remains
 
 Ranked as above; counts are files missed or extra after this change, under
@@ -628,7 +672,8 @@ first measurement found Clang's missing-prototype words prepared for every
 such definition whether or not the warning was on (+20% CPU on
 `funcs50k.c`); they are now prepared only where it is. `--gcc-mode` and the
 audit's `onefunc100k.c` and `nest14.c` showed no change beyond noise in the
-first, contended, round. The assembly (`-S`) of the 289 units of
-`tests/fixtures/programs`, zlib, cJSON and lz4 that compile without a
-diagnostic under either identity is byte for byte the same from both
-binaries.
+first, contended, round. The assembly (`-S`) of 289 source and identity
+pairs of `tests/fixtures/programs`, zlib, cJSON and lz4 is byte for byte the
+same from both binaries; 288 of them compile without a diagnostic on both
+sides (`builtin_setjmp.c` under Clang's identity now gives Clang's
+`-Wstring-plus-int`).

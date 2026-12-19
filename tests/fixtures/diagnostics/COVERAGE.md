@@ -25,7 +25,20 @@ once; GCC's `-Wdeprecated` for it and `#assert` and `#unassert`; under
 `#import is a GCC extension` with no option). The `-Wundef` warnings of
 `pragma-diagnostic-*` now name their option, in each compiler's words, and
 `sema-unused-variables-clang` lists the unused parameter after the unused
-variables, as Clang does.
+variables, as Clang does. The review round of 19 December 2026 added, each
+matching its compiler's diagnostics and exit status:
+`sema-implicit-pragma-clang` (a call after a pragma silenced the first is
+reported again for a name Clang has no builtin of), `sema-implicit-c89-mismatch-gcc`,
+`pp-import-reinclude-*` (no header read twice through `#import`, a
+self-import included), `pp-import-pedantic-errors-clang`,
+`sema-prototypes-composite-*`, `sema-prototypes-c23-clang`,
+`sema-prototypes-nested-gcc`, `sema-strict-limit-*` and `sema-strict-order-*`
+(the report point of `-Wstrict-prototypes` against a directive inside the
+declarator, at an error limit of one and without), and
+`sema-cast-qual-system-*` and `sema-cast-qual-system-headers-*` (a system
+header's cast only under `-Wsystem-headers`; Clang's at a system macro's
+user operand). `tests/integration/cast_qual_matrix.rs` pins `-Wcast-qual`
+over 1,681 casts against both compilers' recorded lines.
 
 `musttail` (2026-12-13): `sema-musttail-clang` pins Clang's checks of the
 attribute: a statement that is not a `return`, a value that is not a call
