@@ -172,6 +172,14 @@ pub(crate) fn text(name: &Path) -> Option<&'static str> {
         | "intrin0.h" => include_str!("headers/intrin0.h"),
         | "adcintrin.h" => include_str!("headers/adcintrin.h"),
         | "__bcc_msvc_intrinsics.h" => include_str!("headers/__bcc_msvc_intrinsics.h"),
+        | "__bcc_avx512.h" => include_str!("headers/__bcc_avx512.h"),
+        | "avx512fintrin.h" => include_str!("headers/avx512fintrin.h"),
+        | "avx512bwintrin.h" => include_str!("headers/avx512bwintrin.h"),
+        | "avx512vlintrin.h" => include_str!("headers/avx512vlintrin.h"),
+        | "avx512vnniintrin.h" => include_str!("headers/avx512vnniintrin.h"),
+        | "avx512vpopcntdqintrin.h" => include_str!("headers/avx512vpopcntdqintrin.h"),
+        | "vpclmulqdqintrin.h" => include_str!("headers/vpclmulqdqintrin.h"),
+        | "vaesintrin.h" => include_str!("headers/vaesintrin.h"),
         | _ => return None,
     })
 }
