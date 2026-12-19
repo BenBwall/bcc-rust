@@ -156,6 +156,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     ) -> ExpressionInfo<'tu> {
         let result = Self::expression_result(e, self.types.scalar(Scalar::Int));
         let &[value, clang, gcc] = args else {
+            self.error(
+                SemanticErrorKind::InvalidArgumentCount,
+                e.source_vectors,
+                None,
+                None,
+            );
             return result;
         };
         let code = |this: &Self, arg: &'tu Expression<'tu>| {
