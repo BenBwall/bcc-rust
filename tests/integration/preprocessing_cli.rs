@@ -868,28 +868,37 @@ mod tests {
             .unwrap();
         }
         source.push_str("int x;\n");
-        let mut args = vec!["--clang-mode".to_owned(), "-fsyntax-only".to_owned()];
-        for name in &names {
-            args.push(format!("-W{name}"));
-            args.push(format!("-Wno-{name}"));
-            args.push(format!("-Werror={name}"));
-        }
-        args.extend(["-x".to_owned(), "c".to_owned(), "-".to_owned()]);
-        let mut child = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
-            .args(&args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(source.as_bytes())
-            .unwrap();
-        let output = child.wait_with_output().unwrap();
         assert!(names.len() > 1000, "{}", names.len());
-        clean(&output);
+        // A few hundred groups to a command line, which stays under
+        // Windows' 32,767 characters; the pragmas go with the first.
+        for (batch, chunk) in names.chunks(200).enumerate() {
+            let mut args = vec!["--clang-mode".to_owned(), "-fsyntax-only".to_owned()];
+            for name in chunk {
+                args.push(format!("-W{name}"));
+                args.push(format!("-Wno-{name}"));
+                args.push(format!("-Werror={name}"));
+            }
+            args.extend(["-x".to_owned(), "c".to_owned(), "-".to_owned()]);
+            let mut child = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .args(&args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let input = if batch == 0 {
+                source.as_str()
+            } else {
+                "int x;\n"
+            };
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(input.as_bytes())
+                .unwrap();
+            let output = child.wait_with_output().unwrap();
+            clean(&output);
+        }
     }
 }
