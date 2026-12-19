@@ -100,7 +100,8 @@ ATTRS = {}
 # (`internal`).
 LAZY = ("__bcc_avx512.h", "avx512fintrin.h", "avx512bwintrin.h", "avx512vlintrin.h",
         "avx512vnniintrin.h", "avx512vpopcntdqintrin.h", "vpclmulqdqintrin.h", "vaesintrin.h",
-        "avx512cdintrin.h", "avx512bitalgintrin.h", "avx512vbmiintrin.h", "avx512ifmaintrin.h")
+        "avx512cdintrin.h", "avx512bitalgintrin.h", "avx512vbmiintrin.h", "avx512ifmaintrin.h",
+        "gfniintrin.h")
 
 
 def declared_names(text):
@@ -209,7 +210,8 @@ CD = Header("avx512cdintrin.h", "__AVX512CDINTRIN_H", "AVX512CD: VPCONFLICTD/Q, 
 BITALG = Header("avx512bitalgintrin.h", "__AVX512BITALGINTRIN_H", "AVX512BITALG: VPOPCNTB/W, VPSHUFBITQMB.")
 VBMI = Header("avx512vbmiintrin.h", "__AVX512VBMIINTRIN_H", "AVX512VBMI: VPERMB, VPERMT2B, VPMULTISHIFTQB.")
 IFMA = Header("avx512ifmaintrin.h", "__AVX512IFMAINTRIN_H", "AVX512IFMA: VPMADD52LUQ, VPMADD52HUQ.")
-HEADERS = [COMMON, F, BW, VL, VNNI, POPCNT, CLMUL, VAES, CD, BITALG, VBMI, IFMA]
+GFNI = Header("gfniintrin.h", "__GFNIINTRIN_H", "GFNI: GF2P8MULB, GF2P8AFFINEQB, GF2P8AFFINEINVQB.")
+HEADERS = [COMMON, F, BW, VL, VNNI, POPCNT, CLMUL, VAES, CD, BITALG, VBMI, IFMA, GFNI]
 
 
 def common():
@@ -1456,6 +1458,58 @@ def small_families():
 
 
 
+def gfni():
+    """GFNI: GF2P8MULB multiplies bytes in GF(2^8) modulo x^8 + x^4 + x^3 +
+    x + 1; GF2P8AFFINEQB multiplies each byte by the 8x8 bit matrix of its
+    quadword of B and adds the immediate, and GF2P8AFFINEINVQB first takes
+    the byte's inverse (zero for zero)."""
+    h = GFNI
+    func(h, "gfni", 128, "unsigned char", "__bcc_gf2p8mul_byte", [("unsigned char", "__a"), ("unsigned char", "__b")],
+         "  unsigned __r = 0, __x = __a;\n  for (int __i = 0; __i < 8; __i++) {\n"
+         "    if (__b >> __i & 1)\n      __r ^= __x;\n    __x <<= 1;\n    if (__x & 0x100)\n      __x ^= 0x11b;\n  }\n"
+         + ret("(unsigned char)__r"))
+    # x^254, the inverse of x, by repeated squaring.
+    func(h, "gfni", 128, "unsigned char", "__bcc_gf2p8inv_byte", [("unsigned char", "__a")],
+         "  unsigned char __r = 1, __x = __a;\n  for (int __e = 254; __e; __e >>= 1) {\n"
+         "    if (__e & 1)\n      __r = __bcc_gf2p8mul_byte(__r, __x);\n    __x = __bcc_gf2p8mul_byte(__x, __x);\n  }\n"
+         + ret("__r"))
+    for bits, target, masked in ((128, "gfni", "avx512bw,avx512vl,gfni"), (256, "avx,gfni", "avx512bw,avx512vl,gfni"),
+                                 (512, "avx512f,gfni", "avx512bw,gfni")):
+        p = prefix(bits)
+        t = itype(bits)
+        b = vec("ub", bits)
+        q = vec("uq", bits)
+        n = bits // 8
+        m = mtype(n)
+        fn = f"{p}_gf2p8mul_epi8"
+        func(h, target, bits, t, fn, [(t, "__A"), (t, "__B")],
+             f"  {b} a = ({b})__A, b = ({b})__B;\n"
+             + loop(n, "a[__i] = __bcc_gf2p8mul_byte(a[__i], b[__i]);") + "\n" + ret(f"({t})a"))
+        sel = f"__bcc_sel_b{bits}"
+        func(h, masked, bits, t, f"{p}_mask_gf2p8mul_epi8", [(t, "__S"), (m, "__U"), (t, "__A"), (t, "__B")],
+             ret(f"{sel}(__U, {fn}(__A, __B), __S)"))
+        func(h, masked, bits, t, f"{p}_maskz_gf2p8mul_epi8", [(m, "__U"), (t, "__A"), (t, "__B")],
+             ret(f"{sel}(__U, {fn}(__A, __B), ({t}){{0}})"))
+        affine = f"__bcc_gf2p8affine{bits}"
+        func(h, target, bits, t, affine, [(t, "__A"), (t, "__B"), ("int", "__I"), ("int", "__V")],
+             f"  {b} a = ({b})__A;\n  {q} m = ({q})__B;\n"
+             f"  for (int __i = 0; __i < {n}; __i++) {{\n"
+             "    unsigned char __x = __V ? __bcc_gf2p8inv_byte(a[__i]) : a[__i], __y = 0;\n"
+             "    for (int __k = 0; __k < 8; __k++)\n"
+             "      __y |= (unsigned char)((__builtin_popcount((unsigned)(m[__i / 8] >> 8 * (7 - __k) & 0xff) & __x) & 1) ^ (__I >> __k & 1)) << __k;\n"
+             "    a[__i] = __y;\n  }\n" + ret(f"({t})a"))
+        mfn = f"__bcc_mask_gf2p8affine{bits}"
+        func(h, masked, bits, t, mfn, [(t, "__S"), (m, "__U"), (t, "__A"), (t, "__B"), ("int", "__I"), ("int", "__V")],
+             ret(f"{sel}(__U, {affine}(__A, __B, __I, __V), __S)"))
+        for name, inverse in (("gf2p8affine_epi64_epi8", 0), ("gf2p8affineinv_epi64_epi8", 1)):
+            macro(h, f"{p}_{name}", ["A", "B", "I"], f"({t}){affine}(({t})(A), ({t})(B), {IMM}(I), {inverse})")
+            macro(h, f"{p}_mask_{name}", ["S", "U", "A", "B", "I"],
+                  f"({t}){mfn}(({t})(S), (U), ({t})(A), ({t})(B), {IMM}(I), {inverse})")
+            macro(h, f"{p}_maskz_{name}", ["U", "A", "B", "I"],
+                  f"({t}){mfn}(({t}){{0}}, (U), ({t})(A), ({t})(B), {IMM}(I), {inverse})")
+
+
+
 def generate():
     common()
     selects()
@@ -1469,6 +1523,7 @@ def generate():
     vpclmulqdq()
     vaes()
     small_families()
+    gfni()
     public = {name for h in HEADERS for item in h.items for name in declared_names(item)
               if not name.startswith("__")}
     clashes = sorted(public & EXISTING)
