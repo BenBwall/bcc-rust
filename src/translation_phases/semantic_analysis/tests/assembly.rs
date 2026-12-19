@@ -1283,7 +1283,7 @@ fn clobbers_name_registers_by_their_number_in_each_compilers_table() {
                 result = (context.pending_error_count() == 0)
                     .then(|| s.assembly.iter().next().map(|facts| facts.clobbers))
                     .flatten();
-                _ = context.take_pending_errors();
+                drop(context.take_pending_errors());
             },
         );
         result
