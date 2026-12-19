@@ -170,13 +170,14 @@ jobs:
         with:
           llvm-key: ${{ needs.llvm.outputs.key }}
       # Building and running the tests took 32 to 41 minutes on 18 and 19
-      # December 2026, and 14 once the test profile was optimized and huge
-      # pages kept out of the tests (docs/research/test-suite-time-2026-12-19.md).
-      # Some runs instead hung and lost the runner, which leaves no log. Under
-      # a deadline a hang ends the step with libtest's "has been running for
-      # over 60 seconds" lines, and the processes still alive at 25 minutes
-      # are listed. The deadline is about twice the usual time. `timeout`
-      # also runs the tests in a process group of their own.
+      # December 2026, and 13.8 and 18.1 once the test profile was optimized
+      # and huge pages kept out of the tests
+      # (docs/research/test-suite-time-2026-12-19.md). Some runs instead hung
+      # and lost the runner, which leaves no log. Under a deadline a hang ends
+      # the step with libtest's "has been running for over 60 seconds" lines,
+      # and every process still alive at 32 minutes is listed, oldest first.
+      # The deadline is about twice the slowest run. `timeout` also runs the
+      # tests in a process group of their own.
       # Compiling the tests links several fat-LTO test binaries while rustc
       # still builds the library: at four jobs a measured run left 657 MB of
       # the runner's 16 GB (rustc 4.5 GB, three ld.lld links of 1.5-2.5 GB
@@ -188,8 +189,8 @@ jobs:
         env:
           CARGO_BUILD_JOBS: 2
         run: |
-          (sleep 1500 && echo "::group::Processes after 25 minutes" && ps -eo pid,ppid,rss,etime,stat,args --sort=-etime | tail -30 && echo "::endgroup::") &
-          timeout --signal=INT --kill-after=60 30m cargo test --all-targets --no-fail-fast
+          (sleep 1920 && echo "::group::Processes after 32 minutes" && ps -eo pid,ppid,rss,etime,stat,args --sort=start_time && echo "::endgroup::") &
+          timeout --signal=INT --kill-after=60 37m cargo test --all-targets --no-fail-fast
       # The site (web/) compiles every stage live in the browser except LLVM
       # IR, which it carries precomputed by the native compiler for each
       # lesson. Regenerate it with this commit's compiler and fail if it
