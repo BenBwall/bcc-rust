@@ -3471,13 +3471,24 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// an undeclared builtin retains an unmodeled result rather than implicit
     /// int. TCC knows only its own few: any other `__builtin_` name outside
     /// a system header is an ordinary identifier there, which a call
-    /// declares implicitly and a program may define.
+    /// declares implicitly and a program may define. GCC declares an x86
+    /// builtin of an ISA extension only once something before has enabled
+    /// that extension ([`crate::target::DeclaredIsa`]): before, it is an
+    /// ordinary identifier too, which GCC 14 refuses to declare implicitly.
+    /// The root that holds the name counts as before it.
     /// C99: §7.1.3 paragraph 1, p. 166; PDF p. 178.
     pub(in crate::translation_phases::semantic_analysis) fn builtin_name(
         &self,
         name: Identifier,
     ) -> bool {
         let spelling = self.context.string_cache.at(name.name);
+        if crate::target::DeclaredIsa::gated(spelling)
+            && !self
+                .context
+                .gcc_declares_builtin(spelling, self.functions.emission.root_end.saturating_sub(1))
+        {
+            return false;
+        }
         if self.context.configuration.compiler_identity()
             == crate::configuration::CompilerIdentity::Tcc
             && spelling.starts_with("__builtin_")

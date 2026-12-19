@@ -1926,7 +1926,8 @@ pub(super) fn overridable_gnu_builtin(name: &str) -> bool {
 /// backend support. A keyword form is advertised where the keyword is
 /// active; a reserved call spelling always, a Microsoft one with Microsoft
 /// compatibility, and a plain GNU library name or a spelling only bcc's
-/// headers call never.
+/// headers call never. Under the GCC identity an x86 builtin is there only
+/// once GCC would have declared it ([`crate::target::DeclaredIsa`]).
 /// Clang Language Extensions, Feature Checking Macros:
 /// <https://clang.llvm.org/docs/LanguageExtensions.html#has-builtin>
 /// Extension to C99 §6.10.1p4, p. 148; PDF p. 160.
@@ -1952,6 +1953,10 @@ fn has_builtin(context: &mut Context<'_>, spelling: &str) -> bool {
     if descriptor.syntax != SyntaxForm::OrdinaryCall {
         let id = context.string_cache.intern(spelling);
         return KeywordTokenType::classify(id, context.configuration).is_some();
+    }
+    // GCC declares an x86 builtin only once its extension is enabled.
+    if !context.gcc_declares_builtin_now(spelling) {
+        return false;
     }
     match descriptor.availability.naming {
         | NamingPolicy::Reserved => true,

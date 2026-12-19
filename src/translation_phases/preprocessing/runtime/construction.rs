@@ -29,6 +29,7 @@ use super::{
     OutputPurpose,
     PreprocessorState,
     Resting,
+    TargetAttributeWatch,
     frames::FileFrame,
 };
 #[cfg(test)]
@@ -122,6 +123,7 @@ impl<'tu, 'pp> Preprocessor<'tu, 'pp> {
             });
             index
         });
+        context.start_gcc_declared_isa();
         let target = context.configuration.target();
         let gnu = context.configuration.gnu_extensions();
         let table = match context.configuration.compiler_identity() {
@@ -133,11 +135,11 @@ impl<'tu, 'pp> Preprocessor<'tu, 'pp> {
             table.unwrap_or_else(|| target.predefined_macros(context.tu_arena(), gnu)),
             context.configuration,
         );
-        let builtin_index =
-            context.add_synthetic_source_file(Path::new("<built-in>/predefined.h"), definitions);
         if context.configuration.standard_macros_only() {
             definitions = language_features::standard_macros(context.tu_arena(), definitions);
         }
+        let builtin_index =
+            context.add_synthetic_source_file(Path::new("<built-in>/predefined.h"), definitions);
         let tokenizer = lexed_files.open(context, builtin_index, definitions);
         file_frames.push(FileFrame {
             conditional_base:           0,
@@ -177,6 +179,7 @@ impl<'tu, 'pp> Preprocessor<'tu, 'pp> {
                     feature_macro_value: None,
                     optimize_level: None,
                     optimize_levels: ArenaVec::new_in(pp),
+                    target_attribute: TargetAttributeWatch::Idle,
                 },
                 tokenizer,
                 last_was_newline: true,

@@ -136,6 +136,13 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
         if before != after {
             self.redefine_feature_macros(before, after, name.source_vectors);
         }
+        // GCC declares the builtins of what the pragma enables, for good.
+        if let Some(text) = after {
+            let command_line = self.context.configuration.code_options().x86_features;
+            let target = command_line.target_attribute(text);
+            self.context
+                .declare_gcc_isa(crate::target::DeclaredIsa::of_target(&target));
+        }
     }
 
     /// Reads `#pragma GCC optimize`, whose `optimize` was just read, up to

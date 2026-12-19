@@ -269,7 +269,8 @@ unsigned call_defined(unsigned a, unsigned b) { return defined(a, b); }
     }
 
     /// Clang ignores GCC's pragma, and GCC Clang's: a function in either
-    /// region of the other compiler lacks the feature.
+    /// region of the other compiler lacks the feature. GCC 14 has not
+    /// declared the builtin then, so its call is an implicit declaration.
     #[test]
     fn each_compiler_ignores_the_others_pragma() {
         let body =
@@ -293,7 +294,8 @@ unsigned call_defined(unsigned a, unsigned b) { return defined(a, b); }
             &clang_region,
         );
         assert!(
-            stderr(&output).contains("needs isa option -mrdrnd"),
+            stderr(&output)
+                .contains("implicit declaration of function: `__builtin_ia32_rdrand32_step`"),
             "{}",
             stderr(&output)
         );
@@ -664,5 +666,98 @@ unsigned call_defined(unsigned a, unsigned b) { return defined(a, b); }
         );
         assert!(output.status.success(), "{}", stderr(&output));
         assert!(stdout(&output).contains("rdrand"));
+    }
+
+    /// The answers of GCC 14's `__has_builtin` for an AVX2 builtin under
+    /// the GCC identity: declared once the command line, a `#pragma GCC
+    /// target` (even one popped since), a `target` attribute (even on a
+    /// declaration) or an intrinsic header has enabled AVX2, as GCC
+    /// declares its builtins, and not before; an SSE2 builtin always, and
+    /// Clang's name for an AVX2 gather, which GCC lacks, never. The Clang
+    /// identity knows every one.
+    #[test]
+    fn gcc_declares_an_isa_s_builtins_once_something_enables_it() {
+        let query = "#if __has_builtin(__builtin_ia32_pshufb256)\nyes\n#else\nno\n#endif\n";
+        let cases: [(&[&str], &str, &str); 7] = [
+            (&[], "", "no"),
+            (&["-mavx2"], "", "yes"),
+            (&[], "#include <immintrin.h>\n", "yes"),
+            (&[], "#include <emmintrin.h>\n", "no"),
+            (
+                &[],
+                "#pragma GCC push_options\n#pragma GCC target(\"avx2\")\n#pragma GCC pop_options\n",
+                "yes",
+            ),
+            (
+                &[],
+                "__attribute__((target(\"avx2\"))) void f(void);\n",
+                "yes",
+            ),
+            (
+                &[],
+                "__attribute__((target(\"sse4.2\"))) void f(void);\n",
+                "no",
+            ),
+        ];
+        for (options, before, expected) in cases {
+            let mut args = vec!["--compiler-identity=gcc", "-E", "-P"];
+            args.extend_from_slice(options);
+            let output = bcc(&args, &format!("{before}{query}"));
+            let text = stdout(&output);
+            let answer = text.lines().rfind(|line| !line.trim().is_empty());
+            assert_eq!(
+                answer,
+                Some(expected),
+                "{options:?} {before:?}:\n{text}{}",
+                stderr(&output)
+            );
+            let output = bcc(&["-E", "-P"], &format!("{before}{query}"));
+            let text = stdout(&output);
+            assert!(
+                text.trim_end().ends_with("yes"),
+                "Clang: {before:?}:\n{text}"
+            );
+        }
+        for (builtin, expected) in [
+            ("__builtin_ia32_movmskpd", "yes"),
+            ("__builtin_ia32_gatherd_d", "no"),
+        ] {
+            let program = format!("#if __has_builtin({builtin})\nyes\n#else\nno\n#endif\n");
+            let text = stdout(&bcc(&["--compiler-identity=gcc", "-E", "-P"], &program));
+            assert_eq!(text.trim(), expected, "{builtin}");
+        }
+    }
+
+    /// GCC 14 refuses a call of a builtin it has not declared as an implicit
+    /// declaration, and one it has declared, outside a function with its
+    /// extension, by the option it needs.
+    #[test]
+    fn gcc_refuses_a_builtin_it_has_not_declared() {
+        let call = "typedef char v32 __attribute__((vector_size(32)));\nv32 f(v32 a, v32 b) { \
+                    return __builtin_ia32_pshufb256(a, b); }\n";
+        let output = bcc(&["--compiler-identity=gcc", "-fsyntax-only"], call);
+        let text = stderr(&output);
+        assert!(!output.status.success(), "{text}");
+        assert!(
+            text.contains("implicit declaration of function: `__builtin_ia32_pshufb256`"),
+            "{text}"
+        );
+        let popped = format!(
+            "#pragma GCC push_options\n#pragma GCC target(\"avx2\")\n#pragma GCC \
+             pop_options\n{call}"
+        );
+        let output = bcc(
+            &["--compiler-identity=gcc", "-O0", "-c", "-o", "-"],
+            &popped,
+        );
+        let text = stderr(&output);
+        assert!(!output.status.success(), "{text}");
+        assert!(!text.contains("implicit declaration"), "{text}");
+        assert!(text.contains("needs isa option -mavx2"), "{text}");
+        let output = bcc(
+            &["--compiler-identity=gcc", "-fsyntax-only", "-mavx2"],
+            call,
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
     }
 }

@@ -172,4 +172,19 @@ pub(super) struct PreprocessorState<'pp> {
     /// the command line's, and those `push_options` saved.
     pub(super) optimize_level:      Option<crate::configuration::OptimizeLevel>,
     pub(super) optimize_levels:     ArenaVec<'pp, Option<crate::configuration::OptimizeLevel>>,
+    /// How far the output tokens have spelled a `target ( "..."` attribute,
+    /// which declares GCC's builtins of its extensions
+    /// (`reader.rs`,
+    /// [`Context::gcc_declared_isa`](crate::translation_phases::Context::gcc_declared_isa)).
+    pub(super) target_attribute:    TargetAttributeWatch,
+}
+
+/// The output tokens read toward a GCC `target` attribute's list: the
+/// attribute's name, then its opening parenthesis; the string after that is
+/// the list.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum TargetAttributeWatch {
+    Idle,
+    Name,
+    Parenthesis,
 }
