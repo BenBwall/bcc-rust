@@ -185,6 +185,7 @@ pub(crate) fn text(name: &Path) -> Option<&'static str> {
         | "avx512vbmiintrin.h" => include_str!("headers/avx512vbmiintrin.h"),
         | "avx512ifmaintrin.h" => include_str!("headers/avx512ifmaintrin.h"),
         | "gfniintrin.h" => include_str!("headers/gfniintrin.h"),
+        | "avx512vbmi2intrin.h" => include_str!("headers/avx512vbmi2intrin.h"),
         | _ => return None,
     })
 }
@@ -196,7 +197,7 @@ pub(crate) fn text(name: &Path) -> Option<&'static str> {
 pub(crate) const LAZY_INTRINSICS: &str = "__bcc_avx512.h";
 
 /// [`LAZY_INTRINSICS`] and the headers it includes.
-const LAZY_INTRINSIC_HEADERS: [&str; 13] = [
+const LAZY_INTRINSIC_HEADERS: [&str; 14] = [
     LAZY_INTRINSICS,
     "avx512fintrin.h",
     "avx512bwintrin.h",
@@ -210,6 +211,7 @@ const LAZY_INTRINSIC_HEADERS: [&str; 13] = [
     "avx512vbmiintrin.h",
     "avx512ifmaintrin.h",
     "gfniintrin.h",
+    "avx512vbmi2intrin.h",
 ];
 
 /// Whether `path` is the embedded [`LAZY_INTRINSICS`].

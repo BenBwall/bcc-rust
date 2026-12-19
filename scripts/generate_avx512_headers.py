@@ -101,7 +101,7 @@ ATTRS = {}
 LAZY = ("__bcc_avx512.h", "avx512fintrin.h", "avx512bwintrin.h", "avx512vlintrin.h",
         "avx512vnniintrin.h", "avx512vpopcntdqintrin.h", "vpclmulqdqintrin.h", "vaesintrin.h",
         "avx512cdintrin.h", "avx512bitalgintrin.h", "avx512vbmiintrin.h", "avx512ifmaintrin.h",
-        "gfniintrin.h")
+        "gfniintrin.h", "avx512vbmi2intrin.h")
 
 
 def declared_names(text):
@@ -211,7 +211,9 @@ BITALG = Header("avx512bitalgintrin.h", "__AVX512BITALGINTRIN_H", "AVX512BITALG:
 VBMI = Header("avx512vbmiintrin.h", "__AVX512VBMIINTRIN_H", "AVX512VBMI: VPERMB, VPERMT2B, VPMULTISHIFTQB.")
 IFMA = Header("avx512ifmaintrin.h", "__AVX512IFMAINTRIN_H", "AVX512IFMA: VPMADD52LUQ, VPMADD52HUQ.")
 GFNI = Header("gfniintrin.h", "__GFNIINTRIN_H", "GFNI: GF2P8MULB, GF2P8AFFINEQB, GF2P8AFFINEINVQB.")
-HEADERS = [COMMON, F, BW, VL, VNNI, POPCNT, CLMUL, VAES, CD, BITALG, VBMI, IFMA, GFNI]
+VBMI2 = Header("avx512vbmi2intrin.h", "__AVX512VBMI2INTRIN_H",
+               "AVX512VBMI2: VPCOMPRESSB/W, VPEXPANDB/W, VPSHLD, VPSHRD.")
+HEADERS = [COMMON, F, BW, VL, VNNI, POPCNT, CLMUL, VAES, CD, BITALG, VBMI, IFMA, GFNI, VBMI2]
 
 
 def common():
@@ -1510,6 +1512,66 @@ def gfni():
 
 
 
+def avx512vbmi2():
+    """AVX512VBMI2: byte and word expansion and compression, and the funnel
+    shifts VPSHLD and VPSHRD (by an immediate, or lane by lane with V), each
+    count modulo the lane's width."""
+    h = VBMI2
+    for bits in (512, 256, 128):
+        p = prefix(bits)
+        t = itype(bits)
+        target = "avx512vbmi2" if bits == 512 else "avx512vbmi2,avx512vl"
+        for kind, lane in (("epi8", "b"), ("epi16", "w")):
+            v = vec(lane, bits)
+            n = lanes(lane, bits)
+            m = mtype(n)
+            el = f"__bcc_{lane}_u"
+            for zero in (False, True):
+                first = [(m, "__U")] if zero else [(t, "__S"), (m, "__U")]
+                init = f"({v}){{0}}" if zero else f"({v})__S"
+                which = "maskz" if zero else "mask"
+                func(h, target, bits, t, f"{p}_{which}_compress_{kind}", first + [(t, "__D")],
+                     f"  {v} a = ({v})__D, __r = {init};\n  int __k = 0;\n"
+                     + loop(n, "if (__U >> __i & 1)\n      __r[__k++] = a[__i];") + "\n" + ret(f"({t})__r"))
+                func(h, target, bits, t, f"{p}_{which}_expand_{kind}", first + [(t, "__D")],
+                     f"  {v} a = ({v})__D, __r = {init};\n  int __k = 0;\n"
+                     + loop(n, "if (__U >> __i & 1)\n      __r[__i] = a[__k++];") + "\n" + ret(f"({t})__r"))
+                func(h, target, bits, t, f"{p}_{which}_expandloadu_{kind}", first + [("void const *", "__P")],
+                     f"  {v} __r = {init};\n  const {el} *__p = (const {el} *)__P;\n"
+                     + loop(n, "if (__U >> __i & 1)\n      __r[__i] = *__p++;") + "\n" + ret(f"({t})__r"))
+            func(h, target, bits, "void", f"{p}_mask_compressstoreu_{kind}", [("void *", "__P"), (m, "__U"), (t, "__D")],
+                 f"  {v} a = ({v})__D;\n  {el} *__p = ({el} *)__P;\n"
+                 + loop(n, "if (__U >> __i & 1)\n      *__p++ = a[__i];"))
+        for kind, lane in (("epi16", "uw"), ("epi32", "ud"), ("epi64", "uq")):
+            v = vec(lane, bits)
+            n = lanes(lane, bits)
+            w = 8 * LANE[lane][1]
+            m = mtype(n)
+            sel = f"__bcc_sel_{mask_lane(lane)}{bits}"
+            left = f"(a[__i] << __c | (__c ? b[__i] >> ({w} - __c) : 0))"
+            right = f"(a[__i] >> __c | (__c ? b[__i] << ({w} - __c) : 0))"
+            for op, expr in (("shld", left), ("shrd", right)):
+                fn = f"__bcc_{op}i_{kind}{bits}"
+                func(h, target, bits, t, fn, [(t, "__A"), (t, "__B"), ("int", "__I")],
+                     f"  {v} a = ({v})__A, b = ({v})__B, __r = a;\n  unsigned __c = __I & {w - 1};\n"
+                     + loop(n, f"__r[__i] = {expr};") + "\n" + ret(f"({t})__r"))
+                macro(h, f"{p}_{op}i_{kind}", ["A", "B", "I"], f"({t}){fn}(({t})(A), ({t})(B), {IMM}(I))")
+                macro(h, f"{p}_mask_{op}i_{kind}", ["S", "U", "A", "B", "I"],
+                      f"({t}){sel}((U), {fn}(({t})(A), ({t})(B), {IMM}(I)), ({t})(S))")
+                macro(h, f"{p}_maskz_{op}i_{kind}", ["U", "A", "B", "I"],
+                      f"({t}){sel}((U), {fn}(({t})(A), ({t})(B), {IMM}(I)), ({t}){{0}})")
+                vfn = f"{p}_{op}v_{kind}"
+                func(h, target, bits, t, vfn, [(t, "__A"), (t, "__B"), (t, "__C")],
+                     f"  {v} a = ({v})__A, b = ({v})__B, c = ({v})__C, __r = a;\n"
+                     + loop(n, f"{{\n      unsigned __c = c[__i] & {w - 1};\n      __r[__i] = {expr};\n    }}")
+                     + "\n" + ret(f"({t})__r"))
+                func(h, target, bits, t, f"{p}_mask_{op}v_{kind}", [(t, "__A"), (m, "__U"), (t, "__B"), (t, "__C")],
+                     ret(f"{sel}(__U, {vfn}(__A, __B, __C), __A)"))
+                func(h, target, bits, t, f"{p}_maskz_{op}v_{kind}", [(m, "__U"), (t, "__A"), (t, "__B"), (t, "__C")],
+                     ret(f"{sel}(__U, {vfn}(__A, __B, __C), ({t}){{0}})"))
+
+
+
 def generate():
     common()
     selects()
@@ -1524,6 +1586,7 @@ def generate():
     vaes()
     small_families()
     gfni()
+    avx512vbmi2()
     public = {name for h in HEADERS for item in h.items for name in declared_names(item)
               if not name.startswith("__")}
     clashes = sorted(public & EXISTING)
