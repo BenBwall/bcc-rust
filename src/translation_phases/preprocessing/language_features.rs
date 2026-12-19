@@ -107,6 +107,7 @@ impl<'pp: 'x, 'x> Expander<'_, '_, 'pp, 'x> {
                 "__has_include"
                     | "__has_embed"
                     | "__has_c_attribute"
+                    | "__has_warning"
                     | "__is_target_arch"
                     | "__is_target_vendor"
                     | "__is_target_os"
@@ -614,12 +615,10 @@ impl<'tu, 'pp: 'x, 'x> Expander<'_, 'tu, 'pp, 'x> {
         let mut in_header = false;
         let mut depth = 1usize;
         // Clang reads a target query's component as written, unexpanded:
-        // `linux` is a macro in the GNU modes.
-        let written = self
-            .context
-            .string_cache
-            .at(operator.contents)
-            .starts_with("__is_target_");
+        // `linux` is a macro in the GNU modes. So it reads `__has_warning`'s
+        // string literals (`FinishLexStringLiteral` without macro expansion).
+        let operator_name = self.context.string_cache.at(operator.contents);
+        let written = operator_name.starts_with("__is_target_") || operator_name == "__has_warning";
         while let Some(mut token) = if written {
             self.expand_macros::<false>()
         } else {
