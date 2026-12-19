@@ -412,7 +412,10 @@ impl Cli {
             .with_stack_locals(self.stack_locals())
             .with_source_date_epoch(self.source_date_epoch.and_then(|epoch| epoch.0))
             .with_literal_one_date_macros(self.literal_one_date_macros)
-            .with_suppress_warnings(self.suppress_warnings)
+            // `-M` and `-MM` imply `-w` in GCC and Clang alike, which list
+            // the dependencies without a warning (GCC manual, "Preprocessor
+            // Options").
+            .with_suppress_warnings(self.suppress_warnings || self.driver.dependencies.is_some())
             .with_syntax_only(self.driver.syntax_only)
             .with_compiler_identity(self.compiler_identity.into())
             .with_compiler_extensions(self.compiler_extensions)
