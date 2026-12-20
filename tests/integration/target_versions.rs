@@ -286,32 +286,46 @@ mod tests {
         }
     }
 
-    /// Where bcc makes no versions, the default version runs, with a
-    /// warning naming why: off GNU/Linux with glibc, where Clang calls a
-    /// resolver, and for a function passing a vector of 32 bytes or more.
+    /// Where bcc makes no versions of a `static` function, its default
+    /// version runs, with a warning naming why: off GNU/Linux with glibc,
+    /// where Clang calls a resolver, and for a function passing a vector of
+    /// 32 bytes or more. An external function's versions another unit's
+    /// resolver names, so bcc refuses them by name there instead.
     #[test]
     fn the_default_version_runs_where_bcc_makes_none() {
+        let statics = "__attribute__((target(\"default\"))) static int f(int x) { return x; \
+                       }\n__attribute__((target(\"avx2\"))) static int f(int x) { return x + 1; \
+                       }\nint h(int x) { return f(x); }\n";
         for target in [
             "--target=x86_64-unknown-linux-musl",
             "--target=x86_64-pc-windows-msvc",
         ] {
-            let output = run(target, &["-w"], VERSIONS);
+            let output = run(target, &["-w"], statics);
             assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
             let ir = text(&output.stdout);
             assert!(!ir.contains("resolver"), "{target}\n{ir}");
             assert!(!ir.contains("f.avx2"), "{target}\n{ir}");
             assert!(ir.contains("call @f("), "{target}\n{ir}");
-            let output = run(target, &[], VERSIONS);
+            let output = run(target, &[], statics);
             assert!(
                 text(&output.stderr).contains("bcc makes no versions of a function on a target"),
+                "{}",
+                text(&output.stderr)
+            );
+            let output = run(target, &[], VERSIONS);
+            assert_eq!(output.status.code(), Some(1), "{target}");
+            assert!(
+                text(&output.stderr).contains(
+                    "bcc does not implement versions of an external function on a target"
+                ),
                 "{}",
                 text(&output.stderr)
             );
         }
         let vectors = "typedef long long v4 \
                        __attribute__((vector_size(32)));\n__attribute__((target(\"default\"))) \
-                       int f(v4 x) { return 0; }\n__attribute__((target(\"avx2\"))) int f(v4 x) { \
-                       return 1; }\nint g(v4 x) { return f(x); }\n";
+                       static int f(v4 x) { return 0; }\n__attribute__((target(\"avx2\"))) static \
+                       int f(v4 x) { return 1; }\nint g(v4 x) { return f(x); }\n";
         let output = compile(&[], vectors);
         assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
         assert!(
@@ -320,6 +334,287 @@ mod tests {
             text(&output.stderr)
         );
         assert!(!text(&output.stdout).contains("f.avx2"));
+    }
+
+    /// What bcc does not implement of Clang's multiversioning it refuses by
+    /// name, where reading every version alike would be wrong: versions
+    /// whose parameter types differ (Clang's separate overloads, each with
+    /// its own resolver), attributes that belong to one version's
+    /// declaration, versions of a non-`static` inline function (emitted by
+    /// each declaration's policy), block-scope declarations, an external
+    /// function's versions bcc cannot make (another unit's resolver names
+    /// them).
+    #[test]
+    fn refuses_by_name_what_bcc_does_not_implement() {
+        let default = "__attribute__((target(\"default\"))) int f(int x) { return x; }\n";
+        let cases: &[(&str, &str)] = &[
+            (
+                "__attribute__((target(\"avx2\"))) int f(double x) { return 2; }\n",
+                "versions of a multiversioned function with different parameter types",
+            ),
+            (
+                "__attribute__((target(\"avx2\"), nothrow)) int f(int x) { return 2; }\n",
+                "attribute 'nothrow' on a multiversioned function",
+            ),
+            (
+                "__attribute__((target(\"avx2\"), used)) int f(int x) { return 2; }\n",
+                "attribute 'used' on a multiversioned function",
+            ),
+            (
+                "__attribute__((target(\"avx2\"), nonnull)) int f(int x) { return 2; }\n",
+                "attribute 'nonnull' on a multiversioned function",
+            ),
+            (
+                "void g(void) { __attribute__((target(\"avx2\"))) int f(int); (void)&f; }\n",
+                "a block-scope declaration of a multiversioned function",
+            ),
+        ];
+        for &(case, expected) in cases {
+            let source = format!("{default}{case}");
+            let output = diagnose(&source);
+            assert_eq!(output.status.code(), Some(1), "{source}");
+            assert!(
+                text(&output.stderr).contains(&format!("error: bcc does not implement {expected}")),
+                "{source}\nexpected {expected}\n{}",
+                text(&output.stderr)
+            );
+        }
+        let inline = "__attribute__((target(\"default\"))) inline int f(void) { return 11; \
+                      }\n__attribute__((target(\"avx2\"))) extern inline int f(void) { return 22; \
+                      }\n";
+        let vectors = "typedef int v8 \
+                       __attribute__((vector_size(32)));\n__attribute__((target(\"default\"))) \
+                       int f(v8 x) { return x[3]; }\n__attribute__((target(\"avx2\"))) int f(v8 \
+                       x) { return x[4]; }\n";
+        for (source, expected) in [
+            (
+                inline,
+                "a multiversioned function declared 'inline' without 'static'",
+            ),
+            (
+                vectors,
+                "versions of an external function passing or returning a vector of 32 bytes or \
+                 more",
+            ),
+        ] {
+            let output = diagnose(source);
+            assert_eq!(output.status.code(), Some(1), "{source}");
+            assert!(
+                text(&output.stderr).contains(expected),
+                "{source}\n{}",
+                text(&output.stderr)
+            );
+        }
+    }
+
+    /// Clang's overload set of two versions or more is resolved only by a
+    /// call or a conversion to a function pointer: `sizeof`, `typeof` and
+    /// `_Generic` refuse it. A name that already denotes an object or a
+    /// typedef is no function to version, unlike an object of an enclosing
+    /// block, and an empty `tune=` reads as the default.
+    #[test]
+    fn clang_refuses_unresolved_sets_and_other_names() {
+        let versions = "__attribute__((target(\"default\"))) int f(void) { return 11; \
+                        }\n__attribute__((target(\"avx2\"))) int f(void) { return 22; }\n";
+        for (tail, expected) in [
+            (
+                "int s = sizeof(f);\n",
+                "reference to overloaded function could not be resolved",
+            ),
+            (
+                "int g(void) { return _Generic(f, int (*)(void): 1, default: 2); }\n",
+                "reference to overloaded function could not be resolved",
+            ),
+            (
+                "__typeof__(f) *p = &f;\n",
+                "reference to overloaded function could not be resolved",
+            ),
+        ] {
+            let source = format!("{versions}{tail}");
+            let output = diagnose(&source);
+            assert_eq!(output.status.code(), Some(1), "{source}");
+            assert!(
+                text(&output.stderr).contains(expected),
+                "{source}\n{}",
+                text(&output.stderr)
+            );
+        }
+        // An object of an enclosing block hides the function, which the
+        // inner declaration redeclares all the same, and which its block
+        // then calls without a further error.
+        let source = format!(
+            "{versions}int g(void) {{ int f = 0; {{ extern int f(void); return f(); }} }}\n"
+        );
+        let stderr = text(&diagnose(&source).stderr);
+        assert!(
+            stderr.contains(
+                "3:39: error: function declaration is missing 'target' attribute in a \
+                 multiversioned function"
+            ),
+            "{stderr}"
+        );
+        assert_eq!(stderr.matches("error:").count(), 1, "{stderr}");
+        for source in [
+            "int f;\n__attribute__((target(\"default\"))) int f(void) { return 11; }\n",
+            "typedef int f;\n__attribute__((target(\"default\"))) int f(void) { return 11; }\n",
+        ] {
+            assert_eq!(diagnose(source).status.code(), Some(1), "{source}");
+        }
+        let tune = "__attribute__((target(\"default\"))) int f(void) { return 1; \
+                    }\n__attribute__((target(\"tune=\"))) int f(void) { return 2; }\n";
+        let output = diagnose(tune);
+        assert!(
+            text(&output.stderr)
+                .contains("2:38: error: multiversioned function redeclarations require identical"),
+            "{}",
+            text(&output.stderr)
+        );
+    }
+
+    /// Clang takes `_Generic`'s controlling expression as no use of the
+    /// function, keeps a valid `target` after one it ignores, and ignores
+    /// attributes it does not know (`optimize`) beside versions.
+    #[test]
+    fn clang_takes_what_it_ignores() {
+        for source in [
+            "int f(void);\nint v = _Generic(f, int (*)(void): 1, default: \
+             0);\n__attribute__((target(\"default\"))) int f(void) { return 11; \
+             }\n__attribute__((target(\"avx2\"))) int f(void) { return 22; }\n",
+            "__attribute__((target(\"no-such-feature\"), target(\"default\"))) int f(void) { \
+             return 11; }\n__attribute__((target(\"avx2\"))) int f(void) { return 22; }\nint \
+             g(void) { return f(); }\n",
+            "__attribute__((optimize(\"O2\"))) int f(void);\n__attribute__((target(\"default\"))) \
+             int f(void) { return 11; }\nint g(void) { return f(); }\n",
+        ] {
+            let output = diagnose(source);
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{source}\n{}",
+                text(&output.stderr)
+            );
+        }
+    }
+
+    /// An external version's body read before the function was
+    /// multiversioned keeps the function's own symbol while nothing in the
+    /// unit renames it, as Clang emits it; an alias of the function names
+    /// that symbol, and one whose plain symbol the unit does not define, or
+    /// that names a version's symbol, is refused by name.
+    #[test]
+    fn early_bodies_and_aliases_name_clangs_symbols() {
+        let early = "__attribute__((target(\"avx2\"))) int f(void) { return 7; \
+                     }\n__attribute__((target(\"default\"))) int f(void);\n";
+        let ir = emit_ir(&[], early);
+        assert!(ir.contains("function @f() -> i32 external target"), "{ir}");
+        assert!(!ir.contains("f.avx2"), "{ir}");
+        let aliased = format!("{early}int g(void) __attribute__((alias(\"f\")));\n");
+        let ir = emit_ir(&[], &aliased);
+        assert!(ir.contains("@g() -> i32 external alias @f"), "{ir}");
+        let hot = "__attribute__((target(\"avx2\"))) int f(void) { return 11; \
+                   }\n__attribute__((target(\"popcnt\"))) int f(void) { return 22; \
+                   }\n__attribute__((alias(\"f\"))) int g(void);\n";
+        let output = compile(&[], hot);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            text(&output.stderr)
+                .contains("an alias of a multiversioned function whose plain symbol"),
+            "{}",
+            text(&output.stderr)
+        );
+        let suffix = "__attribute__((target(\"default\"))) int f(void) { return 11; \
+                      }\n__attribute__((target(\"avx2\"))) int f(void) { return 22; }\nint \
+                      g(void) __attribute__((alias(\"f.avx2\")));\n";
+        let output = compile(&[], suffix);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            text(&output.stderr)
+                .contains("bcc does not implement an alias of a version of a multiversioned"),
+            "{}",
+            text(&output.stderr)
+        );
+    }
+
+    /// Clang marks an indirect function `dso_local` in code for an
+    /// executable, so its address is the PLT entry every unit sees, for
+    /// `target_clones` too; not in code for a shared library. A `used`
+    /// indirect function keeps its resolver, as LLVM takes no indirect
+    /// function in `llvm.compiler.used`.
+    #[test]
+    fn indirect_functions_are_local_to_an_executable() {
+        let clones = "__attribute__((target_clones(\"avx2\", \"default\"))) int h(void) { return \
+                      2; }\nint (*q(void))(void) { return h; }\n";
+        let llvm = |args: &[&str], source: &str| {
+            let path = temporary("unit.c");
+            std::fs::write(&path, source).unwrap();
+            let mut all = vec![TARGET, "-ffreestanding", "--emit=llvm"];
+            all.extend_from_slice(args);
+            all.push(path.to_str().unwrap());
+            let output = bcc(&all);
+            std::fs::remove_file(&path).unwrap();
+            assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+            text(&output.stdout)
+        };
+        let ir = llvm(&[], VERSIONS);
+        assert!(ir.contains("@f.ifunc = weak dso_local ifunc"), "{ir}");
+        assert!(llvm(&[], clones).contains("@h = weak dso_local ifunc"));
+        let ir = llvm(&["-fPIC"], VERSIONS);
+        assert!(ir.contains("@f.ifunc = weak ifunc"), "{ir}");
+        let used = "__attribute__((target_clones(\"avx2\", \"default\"), used)) int h(void) { \
+                    return 2; }\nint g(void) { return h(); }\n";
+        let ir = llvm(&["--compiler-identity=gcc"], used);
+        let used = ir
+            .lines()
+            .find(|line| line.starts_with("@llvm.compiler.used"))
+            .unwrap();
+        assert!(used.contains("ptr @h.resolver"), "{used}");
+        assert!(
+            !used.contains("ptr @h,") && !used.contains("ptr @h]"),
+            "{used}"
+        );
+    }
+
+    /// Clang names a version that only tunes `f.` and tests nothing for it:
+    /// the resolver returns it or the default, whichever was declared first,
+    /// once no version of a higher priority matched.
+    #[test]
+    fn a_version_that_only_tunes_stands_beside_the_default() {
+        for (first, second, chosen) in [
+            ("tune=haswell", "default", "@f."),
+            ("default", "tune=haswell", "@f"),
+        ] {
+            let source = format!(
+                "__attribute__((target(\"{first}\"))) int f(void) {{ return 1; \
+                 }}\n__attribute__((target(\"{second}\"))) int f(void) {{ return 2; \
+                 }}\n__attribute__((target(\"avx2\"))) int f(void) {{ return 3; }}\nint g(void) \
+                 {{ return f(); }}\n"
+            );
+            let ir = emit_ir(&[], &source);
+            let resolver = &ir[ir.find("function @f.resolver").unwrap()..];
+            let returned: Vec<&str> = resolver
+                .lines()
+                .filter_map(|line| line.split("func_addr ").nth(1))
+                .collect();
+            assert_eq!(returned.len(), 2, "{resolver}");
+            assert_eq!(returned[0], "@f.avx2", "{resolver}");
+            assert_eq!(returned[1], chosen, "{resolver}");
+        }
+    }
+
+    /// Clang reports a fault of an earlier declaration once it reads the
+    /// declaration that makes the function multiversioned, after a
+    /// directive between them.
+    #[test]
+    fn earlier_declaration_faults_follow_what_comes_before_the_trigger() {
+        let source = "__attribute__((noinline)) __attribute__((target(\"avx2\"))) int \
+                      f(void);\n#warning reached\n__attribute__((target(\"default\"))) int \
+                      f(void);\n";
+        let stderr = text(&diagnose(source).stderr);
+        let warning = stderr.find("reached").unwrap();
+        let error = stderr
+            .find("cannot be combined with attribute 'noinline'")
+            .unwrap();
+        assert!(warning < error, "{stderr}");
     }
 
     /// GCC knows `target` multiversioning in C++ only: its identity keeps
