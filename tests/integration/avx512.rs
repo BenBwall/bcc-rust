@@ -654,6 +654,7 @@ typedef int W __attribute__((vector_size(32)));
     /// refused by name.
     #[test]
     fn wide_vector_shapes_never_reach_an_internal_error() {
+        use std::fmt::Write as _;
         let head = "typedef int V32 __attribute__((vector_size(32)));\ntypedef int V64 \
                     __attribute__((vector_size(64)));\ntypedef float F64 \
                     __attribute__((vector_size(64)));\ntypedef double D32 \
@@ -678,7 +679,8 @@ typedef int W __attribute__((vector_size(32)));
                 .collect::<Vec<_>>()
                 .join(", ");
             let args = (0..10).map(|_| "*p").collect::<Vec<_>>().join(", ");
-            text.push_str(&format!(
+            _ = write!(
+                text,
                 "{ty} r{index}({ty} *p) {{ return *p; }}\nint n{index}(int k, {ty} a, double d, \
                  {ty} b) {{ return k + (int)d + (int)sizeof a + (int)sizeof b; }}\nint \
                  v{index}(int n, ...) {{ __builtin_va_list ap; __builtin_va_start(ap, n); {ty} x \
@@ -686,7 +688,7 @@ typedef int W __attribute__((vector_size(32)));
                  }}\nint t{index}(int k, {ten}) {{ return k + (int)sizeof a9; }}\nint \
                  c{index}({ty} *p) {{ {ty} x = r{index}(p); return n{index}(1, x, 2.0, *p) + \
                  v{index}(1, *p) + t{index}(3, {args}); }}\n"
-            ));
+            );
         }
         for target in ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"] {
             for options in [&[][..], &["-mavx2"], &["-mavx512f"]] {

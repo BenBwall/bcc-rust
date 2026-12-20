@@ -2837,22 +2837,13 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             call.fixed + hidden_count + usize::from(frame_argument)
         };
         let variadic = open_variadic || (call.prototype && call.variadic);
-        // Among the `...`, LLVM passes a Win64 vector the caller's registers
-        // split as one reference per piece, but Clang's `va_arg` reads one
-        // reference, so Clang's own build of such a call is wrong.
         if variadic {
-            let (avx, avx512) = self.unit.vector_features(self.record.binding);
-            let split = items[fixed.min(items.len())..].iter().any(|item| {
-                self.unit.win64_whole_vector(item.ty)
-                    && super::vectors::shape(&self.unit.sema.types, item.ty)
-                        .is_some_and(|shape| if shape.size == 32 { !avx } else { !avx512 })
-            });
-            if split {
-                return Err(LoweringError::unsupported(
-                    Construct::Win64VariadicVector,
-                    source,
-                ));
-            }
+            self.unit
+                .check_win64_unnamed_vectors(
+                    self.record.binding,
+                    items[fixed.min(items.len())..].iter().map(|item| item.ty),
+                )
+                .map_err(|kind| at(kind, source))?;
         }
         // Under Clang's rules `check_call_features` decides a direct call
         // as Clang does; the caller's attribute alone refuses the others.
@@ -2884,10 +2875,12 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                     variadic && !open_external,
                     items[named..].iter().map(|item| item.ty),
                     target_threshold,
-                    vectors,
-                    self.record
-                        .binding
-                        .map_or(command_line, |binding| self.unit.target_vectors(binding)),
+                    (
+                        vectors,
+                        self.record
+                            .binding
+                            .map_or(command_line, |binding| self.unit.target_vectors(binding)),
+                    ),
                 )
                 .map_err(|kind| at(kind, source))?;
         }

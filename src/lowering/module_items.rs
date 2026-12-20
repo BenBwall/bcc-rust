@@ -867,8 +867,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             core::iter::empty(),
             self.target_vector_threshold(binding)
                 .filter(|_| !self.own_vectors(binding)),
-            self.function_vectors(binding),
-            self.target_vectors(binding),
+            (self.function_vectors(binding), self.target_vectors(binding)),
         )
     }
 
@@ -1341,8 +1340,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         variadic: bool,
         unnamed: impl Iterator<Item = TypeId>,
         target_threshold: Option<u64>,
-        vectors: VectorAvx,
-        attributed: VectorAvx,
+        (vectors, attributed): (VectorAvx, VectorAvx),
     ) -> Result<(), LoweringErrorKind> {
         let types = &self.sema.types;
         let unknown = self
@@ -1502,6 +1500,30 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         crate::abi::Convention::of(self.target) == crate::abi::Convention::Win64
             && super::vectors::shape(types, ty).is_some_and(|shape| matches!(shape.size, 32 | 64))
             && !super::wide_vectors::int128_lanes(types, ty)
+    }
+
+    /// Refuses a Win64 call from function `caller` whose `...` hold a vector
+    /// of type among `unnamed` that the caller's registers split (32 bytes
+    /// without AVX, 64 without AVX512F): LLVM passes it as one reference per
+    /// piece, but Clang's `va_arg` reads one reference, so Clang's own build
+    /// of such a call is wrong.
+    pub(super) fn check_win64_unnamed_vectors(
+        &self,
+        caller: Option<usize>,
+        mut unnamed: impl Iterator<Item = TypeId>,
+    ) -> Result<(), LoweringErrorKind> {
+        let (avx, avx512) = self.vector_features(caller);
+        let split = unnamed.any(|ty| {
+            self.win64_whole_vector(ty)
+                && super::vectors::shape(&self.sema.types, ty)
+                    .is_some_and(|shape| if shape.size == 32 { !avx } else { !avx512 })
+        });
+        if split {
+            return Err(LoweringErrorKind::Unsupported(
+                Construct::Win64VariadicVector,
+            ));
+        }
+        Ok(())
     }
 
     /// AVX and AVX512F in function `binding`'s code, or the command line's.
