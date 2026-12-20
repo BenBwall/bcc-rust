@@ -407,6 +407,44 @@ mod tests {
         }
     }
 
+    /// Clang carries out `#pragma weak` on the declaration it finds where it
+    /// reads the pragma: the default version becomes weak, a later version
+    /// is an error, or the overload set is never declared. bcc refuses a
+    /// pragma naming an external multiversioned function by name, before,
+    /// between or after its versions, as `NAME` or as `TARGET`; a `static`
+    /// one is never declared in both.
+    #[test]
+    fn weak_pragmas_of_a_multiversioned_function_are_refused_by_name() {
+        let default = "__attribute__((target(\"default\"))) int f(void) { return 11; }\n";
+        let avx2 = "__attribute__((target(\"avx2\"))) int f(void) { return 22; }\n";
+        for (pragma, line) in [("#pragma weak f\n", 1), ("#pragma weak a = f\n", 1)] {
+            for (source, line) in [
+                (format!("{pragma}{default}{avx2}"), line),
+                (format!("{pragma}{avx2}{default}"), line),
+                (format!("{default}{pragma}{avx2}"), line + 1),
+                (format!("{default}{avx2}{pragma}"), line + 2),
+            ] {
+                let stderr = text(&diagnose(&source).stderr);
+                assert!(
+                    stderr.contains(&format!(
+                        "unit.c:{line}:14: error: bcc does not implement '#pragma weak' naming a \
+                         multiversioned function"
+                    )),
+                    "{source}\n{stderr}"
+                );
+            }
+        }
+        let source =
+            format!("#pragma weak f\nstatic {default}static {avx2}int g(void) {{ return f(); }}\n");
+        let output = diagnose(&source);
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        assert!(
+            text(&output.stderr).contains("weak identifier 'f' never declared"),
+            "{}",
+            text(&output.stderr)
+        );
+    }
+
     /// Clang's overload set of two versions or more is resolved only by a
     /// call or a conversion to a function pointer: `sizeof`, `typeof` and
     /// `_Generic` refuse it. A name that already denotes an object or a
