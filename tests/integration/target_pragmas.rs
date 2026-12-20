@@ -184,6 +184,34 @@ mod tests {
             "{}",
             stderr(&output)
         );
+        // `-Werror` makes the warning an error, of the attribute and of the
+        // pragma alike, which fails the unit and writes no object.
+        for program in [
+            "__attribute__((optimize(\"Ofast\"))) double f(double x) { return x * 2; }\n",
+            "#pragma GCC optimize \"fast-math\"\ndouble f(double x) { return x * 2; }\n",
+        ] {
+            let object = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+                "optimize-werror-{}-{}.o",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            let object_text = object.to_str().unwrap();
+            let mut args = gcc.to_vec();
+            args.extend_from_slice(&["-Werror", "-c", "-o", object_text]);
+            let output = bcc(&args, program);
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "{program}: {}",
+                stderr(&output)
+            );
+            assert!(
+                stderr(&output).contains("error: bcc ignores"),
+                "{}",
+                stderr(&output)
+            );
+            assert!(!object.exists(), "{program}");
+        }
         // Under -ffast-math the same options ask for nothing more, and
         // `math-errno` asks for more than the command line gives.
         let (_, warnings) = ir("__attribute__((optimize(\"Ofast\")))", &["-ffast-math"]);
