@@ -486,14 +486,11 @@ fn assert_within_budget(usage: crate::util::vm::accounting::Usage, what: &str) {
 }
 
 /// Commit a small compilation may hold at once. Commit starts at 64 KiB per
-/// region and grows with use, so 1 MiB holds every region's first step. On
-/// Linux a region commits whole 2 MiB huge pages, so each region in use
-/// holds at least one, and the bound is one per region the budget allows.
-const MAX_SMALL_COMPILATION_COMMIT: usize = if cfg!(all(target_os = "linux", not(miri))) {
-    MAX_REGIONS_PER_COMPILATION * crate::util::vm::HUGE_PAGE
-} else {
-    1 << 20
-};
+/// region and grows with use, so 1 MiB holds every region's first step. A
+/// region commits whole 2 MiB huge pages only once it needs more than
+/// `vm::HUGE_PAGES_AFTER`, so on Linux too a small compilation commits no
+/// huge page, which made the kernel zero 2 MiB for every region it used.
+const MAX_SMALL_COMPILATION_COMMIT: usize = 1 << 20;
 
 #[test]
 fn small_compilations_hold_few_regions_and_commit_little() {
