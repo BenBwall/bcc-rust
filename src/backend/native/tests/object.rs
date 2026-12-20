@@ -1074,6 +1074,48 @@ fn vector_extension_encodings() {
     }
 }
 
+/// EVEX's `vmovups` between each ZMM register the back end names and memory
+/// whose base or index needs `B` or `X`, with displacements on both sides
+/// of the compressed form's bounds (disp8*64: a multiple of 64 within
+/// -8192..=8128 takes one byte, any other four) and RIP-relative.
+/// Intel SDM Vol. 2A, §2.7.5.
+#[test]
+fn zmm_moves_encode_as_the_assembler_does() {
+    use std::fmt::Write as _;
+    let mut text = String::from(".text\nhere:\n");
+    let bases = ["%rax", "%rsp", "%rbp", "%r12", "%r13", "%r9"];
+    let indexes = ["", ",%rcx,2", ",%r11,8"];
+    let displacements = [
+        "", "64", "-64", "128", "8128", "-8192", "8192", "-8256", "16", "100", "-1", "4096",
+    ];
+    for register in 0..16 {
+        for base in bases {
+            for index in indexes {
+                for displacement in displacements {
+                    let mem = format!("{displacement}({base}{index})");
+                    _ = write!(
+                        text,
+                        "vmovups {mem},%zmm{register}\nvmovups %zmm{register},{mem}\n"
+                    );
+                }
+            }
+        }
+        _ = write!(
+            text,
+            "vmovups here(%rip),%zmm{register}\nvmovups %zmm{register},here+64(%rip)\n"
+        );
+    }
+    equivalent(&text).unwrap();
+    for text in [
+        "vmovups %zmm16,(%rax)",
+        "vmovups %zmm0,%zmm1",
+        "vmovups %zmm0,%ymm1",
+        "vmovups (%rax),%zmm0,%zmm1",
+    ] {
+        refuses(text, "native object emission");
+    }
+}
+
 #[test]
 fn operand_counts_classes_and_widths_are_checked() {
     equivalent("retq $8\nshldl $3,%eax,%ebx\nshldw %cl,%ax,%bx\nshrdq %cl,%rax,%rbx\n").unwrap();
@@ -1791,6 +1833,7 @@ fn every_instruction_form_encodes_as_the_assembler_does() {
                 keep_frame_pointer:     false,
                 stack_protector:        crate::target::StackProtector::Off,
                 avx:                    true,
+                avx512:                 true,
                 fma:                    false,
                 jump_tables:            true,
                 split_stack:            false,

@@ -1022,26 +1022,33 @@ impl XOp {
     }
 }
 
-/// How a vector instruction is encoded: the SSE form on 16 bytes, or the
-/// VEX form on 16 or 32 bytes. A function whose features include AVX uses
-/// VEX for 16 bytes too, as GCC and Clang do there; 32 bytes need it. VEX
-/// zeroes the destination's bits above the vector, SSE keeps them. Intel SDM
-/// Vol. 2A, §2.3, "Intel Advanced Vector Extensions (Intel AVX)".
+/// How a vector instruction is encoded: the SSE form on 16 bytes, the VEX
+/// form on 16 or 32 bytes, or the EVEX form on 64. A function whose
+/// features include AVX uses VEX for 16 bytes too, as GCC and Clang do
+/// there; 32 bytes need it, and 64 bytes, in a ZMM register of a function
+/// with AVX512F, need EVEX, which only moves use so far
+/// (`docs/design/avx512.md`). VEX and EVEX zero the destination's bits
+/// above the vector, SSE keeps them. Intel SDM Vol. 2A, §2.3, "Intel
+/// Advanced Vector Extensions (Intel AVX)", and §2.7, "Intel AVX-512
+/// Encoding".
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum VectorForm {
     Sse,
     Vex128,
     Vex256,
+    Evex512,
 }
 
 impl VectorForm {
+    /// Whether the instruction takes the `v` of its VEX or EVEX name.
     pub(crate) const fn vex(self) -> bool {
         !matches!(self, Self::Sse)
     }
 
-    /// The register name prefix of the vectors: `xmm` or `ymm`.
+    /// The register name prefix of the vectors: `xmm`, `ymm` or `zmm`.
     pub(crate) const fn register(self) -> &'static str {
         match self {
+            | Self::Evex512 => "zmm",
             | Self::Vex256 => "ymm",
             | Self::Sse | Self::Vex128 => "xmm",
         }
@@ -1586,7 +1593,7 @@ pub(crate) enum MInst {
         dst:  Reg,
         src:  Reg,
     },
-    /// `movups`/`vmovups`: a whole vector register, 16 or 32 bytes by
+    /// `movups`/`vmovups`: a whole vector register, 16, 32 or 64 bytes by
     /// `form`, loaded from or stored to memory at any alignment.
     VectorMove {
         form: VectorForm,
