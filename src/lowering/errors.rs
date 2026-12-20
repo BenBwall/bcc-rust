@@ -177,6 +177,10 @@ pub(crate) enum Construct {
     /// register (GCC's "AVX vector argument without AVX enabled changes the
     /// ABI").
     AvxCallee,
+    /// A vector of 32 or 64 bytes among the `...` of a Win64 call whose
+    /// caller's features split it over more than one XMM or YMM register:
+    /// LLVM then passes a reference to each piece, where `va_arg` reads one.
+    Win64VariadicVector,
     /// MSVC `__asm` blocks.
     InlineAssembly,
     /// A GNU `asm` operand in a register class or of a type lowering does
@@ -388,6 +392,10 @@ impl Construct {
                 "a named vector parameter of 32 or 64 bytes of a variadic function other objects \
                  can call, which GCC passes in a YMM or ZMM register and LLVM can only pass on the \
                  stack",
+            | Self::Win64VariadicVector =>
+                "a vector of 32 or 64 bytes as a variadic argument on Windows x64 where the caller \
+                 lacks AVX (AVX512F): Clang passes a reference to each 16-byte (32-byte) piece, \
+                 but va_arg reads one",
             | Self::InlineAssembly => "MSVC inline assembly",
             | Self::InlineAssemblyOperand =>
                 "inline assembly operands of this register class or type",

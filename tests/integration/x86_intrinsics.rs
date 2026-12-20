@@ -1994,6 +1994,29 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(SEED64(0)), STATUS), "");
         link_avx512_halves("avx512_vector_abi.c", true);
     }
 
+    /// GNU vectors of 32 and 64 bytes, and the records and unions wrapping
+    /// one, as named arguments, results, unnamed arguments and ten arguments
+    /// (`wide_vector_abi.c`), with no vector features, with AVX2 and with
+    /// AVX512F: each half bcc builds links with GCC's and Clang's build of
+    /// the other under that identity, in both directions, through LLVM and,
+    /// where it has the registers, the native back end; the interpreter runs
+    /// both halves as one unit. Without the features Clang returns a vector
+    /// whole and GCC in memory.
+    #[test]
+    fn wide_vectors_link_with_gcc_and_clang() {
+        for feature in ["-mno-avx", "-mavx2", "-mavx512f"] {
+            let mut arms: Vec<&[&str]> = vec![&["-O0"], &["-O2"], &["--opt=bcc", "-O2"]];
+            // The native back end refuses ZMM registers by name (`avx512.rs`).
+            if feature != "-mavx512f" {
+                arms.extend([
+                    &["--backend=native"][..],
+                    &["--backend=native", "--opt=bcc"],
+                ]);
+            }
+            link_halves("wide_vector_abi.c", feature, &arms, true);
+        }
+    }
+
     /// A `static` function passing a 64-byte vector that another object
     /// reaches through a table its forward declaration fills, a returned
     /// pointer, a callback, an alias or an assembler name passes it in ZMM
@@ -2010,6 +2033,19 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(SEED64(0)), STATUS), "");
     /// and runs the whole in bcc's interpreter where `interpret` says it can
     /// (`-DWHOLE -DALWAYS_FAST`).
     fn link_avx512_halves(name: &str, interpret: bool) {
+        link_halves(
+            name,
+            "-mavx512f",
+            &[&["-O0"], &["-O2"], &["--opt=bcc", "-O2"]],
+            interpret,
+        );
+    }
+
+    /// Links each half of fixture `name` (`-DCALLEE` and not) built by bcc
+    /// through each of `arms` with the other built by GCC or the pinned
+    /// Clang, all with `feature`, and runs the whole in bcc's interpreter
+    /// where `interpret` says it can (`-DWHOLE -DALWAYS_FAST`).
+    fn link_halves(name: &str, feature: &str, arms: &[&[&str]], interpret: bool) {
         if !cfg!(all(
             target_arch = "x86_64",
             target_os = "linux",
@@ -2026,7 +2062,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(SEED64(0)), STATUS), "");
             let object = temporary("zmm-part.o");
             let built = match bcc_flags {
                 | Some((identity, flags)) => bcc(&[
-                    &[identity, "-mavx512f", "-w", "-c", &source, "-o"][..],
+                    &[identity, feature, "-w", "-c", &source, "-o"][..],
                     &[object.to_str().unwrap()],
                     defines,
                     flags,
@@ -2034,7 +2070,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(SEED64(0)), STATUS), "");
                 .concat()),
                 | None => Command::new(compiler)
                     .args(defines)
-                    .args(["-mavx512f", "-O0", "-w", "-c", &source, "-o"])
+                    .args([feature, "-O0", "-w", "-c", &source, "-o"])
                     .arg(&object)
                     .output()
                     .unwrap(),
@@ -2048,12 +2084,11 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(SEED64(0)), STATUS), "");
         };
         for (identity, compiler) in references {
             let callee = object(compiler, &["-DCALLEE"], None);
-            let expected =
-                build_and_run(compiler, &source, &["-mavx512f", callee.to_str().unwrap()]);
+            let expected = build_and_run(compiler, &source, &[feature, callee.to_str().unwrap()]);
             std::fs::remove_file(&callee).unwrap();
-            for flags in [&["-O0"][..], &["-O2"], &["--opt=bcc", "-O2"]] {
+            for &flags in arms {
                 for (half, other) in [(&["-DCALLEE"][..], &[][..]), (&[], &["-DCALLEE"])] {
-                    let context = format!("{identity} {flags:?} {half:?}");
+                    let context = format!("{identity} {feature} {flags:?} {half:?}");
                     let mine = object(compiler, half, Some((identity, flags)));
                     let theirs = object(compiler, other, None);
                     let output = build_and_run(
@@ -2070,9 +2105,9 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(SEED64(0)), STATUS), "");
                 continue;
             }
             for flags in [&["--opt=none"][..], &["--opt=bcc"]] {
-                let context = format!("{identity} --interpret {flags:?}");
+                let context = format!("{identity} {feature} --interpret {flags:?}");
                 let output = bcc(&[
-                    &[identity, "-mavx512f", "-w", "-DWHOLE", "-DALWAYS_FAST"][..],
+                    &[identity, feature, "-w", "-DWHOLE", "-DALWAYS_FAST"][..],
                     &["--interpret", &source],
                     flags,
                 ]

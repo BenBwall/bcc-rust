@@ -75,7 +75,12 @@ pub(crate) fn plan_signature<'ir: 's, 's>(
                         .is_none_or(|fixed| index < fixed as usize);
                     sysv::argument(layout, &mut registers, named)?
                 },
-                | Convention::Win64 => win64::argument(layout),
+                | Convention::Win64 => win64::argument(
+                    layout,
+                    signature
+                        .variadic_fixed
+                        .is_none_or(|fixed| index < fixed as usize),
+                ),
                 | Convention::Wasm32 => wasm::argument(layout),
             },
             | _ if convention == Convention::Win64 && ty == Type::I128 => ArgPlan::IndirectI128,
@@ -192,7 +197,7 @@ impl<'s> ResultPlan<'s> {
                 second:        Some(Type::F128),
                 second_offset: 16,
                 align:         raised(layout, Align::from_bytes(16).expect("a power of two")).align,
-                whole:         u8::try_from(layout.size).expect("a vector register's size"),
+                whole:         u16::try_from(layout.size).expect("four vector registers' size"),
             },
         }
     }

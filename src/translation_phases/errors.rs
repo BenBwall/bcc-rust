@@ -210,6 +210,7 @@ impl TranslationError<'_> {
                 | semantic_analysis::SemanticErrorKind::Format(..) => error.kind.group(),
                 | semantic_analysis::SemanticErrorKind::CallAttributeWarning =>
                     Some(G::AttributeWarning),
+                | semantic_analysis::SemanticErrorKind::PsAbi => Some(G::Psabi),
                 | semantic_analysis::SemanticErrorKind::PredefinedOutsideFunction =>
                     Some(G::PredefinedOutsideFunction),
                 | semantic_analysis::SemanticErrorKind::UnusedStaticFunction =>

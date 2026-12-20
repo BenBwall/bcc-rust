@@ -367,7 +367,12 @@ fn emit<'m>(
     }
     let stubs = Bump::new();
     let references = support::GlobalReferences::collect(module, &stubs);
-    support::check_module(module, target, &references, code.x86_features.avx512())?;
+    support::check_module(
+        module,
+        target,
+        &references,
+        (code.x86_features.avx(), code.x86_features.avx512()),
+    )?;
     // The personality finds a landing pad through the frame's unwind
     // table, so a unit with landing pads keeps its tables, as
     // `-fexceptions` does on the command line.

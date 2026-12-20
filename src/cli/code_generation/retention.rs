@@ -268,7 +268,13 @@ pub(super) fn prepare<'ir>(
 pub(super) enum Failure<'ir> {
     MiddleEnd(MiddleEndError<'ir>),
     Calls(&'ir [CallDiagnostic]),
-    Message { text: &'ir str, status: i32 },
+    /// `-Wpsabi` warnings of which `-Werror` or a pragma made one an error,
+    /// found before any output is written.
+    Psabi(&'ir [crate::lowering::AbiWarning<'ir>]),
+    Message {
+        text:   &'ir str,
+        status: i32,
+    },
 }
 
 pub(super) enum Output<'ir> {
