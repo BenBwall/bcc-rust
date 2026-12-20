@@ -129,8 +129,8 @@ pub(super) fn generate_code<'tu>(
         RenderColor::for_stderr(context.configuration.diagnostic_color()),
     );
     let stderr = &mut DiagnosticStream;
-    drop(reporter.report_pending(context, stderr));
     if !sema.lowerable(context) {
+        drop(reporter.report_pending(context, stderr));
         drop(reporter.finish(context, stderr));
         return Generated::status(FAILURE_STATUS);
     }
@@ -162,6 +162,14 @@ pub(super) fn generate_code<'tu>(
             (copies, retain_locals),
         )
         .map_err(retention::Failure::MiddleEnd)?;
+        // An error fails the compilation before anything is written.
+        if diagnosed
+            .abi_warnings
+            .iter()
+            .any(|warning| warning.is_error(context))
+        {
+            return Err(retention::Failure::Psabi(diagnosed.abi_warnings));
+        }
         let prepared = retention::prepare(&diagnosed, context, &ir, target, code, options)?;
         Ok((diagnosed, prepared))
     });
@@ -170,6 +178,7 @@ pub(super) fn generate_code<'tu>(
     let (diagnosed, prepared) = match prepared {
         | Ok(value) => value,
         | Err(retention::Failure::MiddleEnd(MiddleEndError::Lowering(errors))) => {
+            drop(reporter.report_pending(context, stderr));
             for error in errors.errors {
                 reporter.report_late(error, error.source, context);
             }
@@ -177,11 +186,19 @@ pub(super) fn generate_code<'tu>(
             return Generated::status(FAILURE_STATUS);
         },
         | Err(retention::Failure::MiddleEnd(MiddleEndError::Abi { error, source })) => {
+            drop(reporter.report_pending(context, stderr));
             reporter.report_late(&error, source, context);
             drop(reporter.finish(context, stderr));
             return Generated::status(FAILURE_STATUS);
         },
+        | Err(retention::Failure::Psabi(warnings)) => {
+            crate::lowering::report_abi_warnings(warnings, context);
+            drop(reporter.report_pending(context, stderr));
+            drop(reporter.finish(context, stderr));
+            return Generated::status(FAILURE_STATUS);
+        },
         | Err(retention::Failure::Calls(diagnostics)) => {
+            drop(reporter.report_pending(context, stderr));
             for diagnostic in diagnostics {
                 diagnostic.report(context);
                 drop(reporter.report_pending(context, stderr));
@@ -190,15 +207,16 @@ pub(super) fn generate_code<'tu>(
             return Generated::status(FAILURE_STATUS);
         },
         | Err(retention::Failure::Message { text, status }) => {
+            drop(reporter.report_pending(context, stderr));
             drop(reporter.finish(context, stderr));
             report_stderr(format_args!("{text}"));
             return Generated::status(status);
         },
     };
-    for warning in diagnosed.abi_warnings {
-        warning.report(context);
-        drop(reporter.report_pending(context, stderr));
-    }
+    // With semantic analysis's own, in reading order, as the compilers
+    // give them while they read the unit.
+    crate::lowering::report_abi_warnings(diagnosed.abi_warnings, context);
+    drop(reporter.report_pending(context, stderr));
     for diagnostic in prepared.diagnostics {
         diagnostic.report(context);
         drop(reporter.report_pending(context, stderr));

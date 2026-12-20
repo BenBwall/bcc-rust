@@ -633,6 +633,90 @@ typedef int W __attribute__((vector_size(32)));
         }
     }
 
+    /// A `-Wpsabi` warning that `-Werror`, `-Werror=psabi` or a pragma
+    /// makes an error fails the compilation with status 1 before it writes
+    /// any output, as both compilers do; Clang's identity warns once per
+    /// definition, for the result and the first parameter that needs the
+    /// feature, and the warnings sit among the other warnings in reading
+    /// order. Measured with the pinned Clang 23.1.5 and GCC 14.
+    #[test]
+    fn psabi_errors_fail_the_compilation() {
+        let source = "typedef int V __attribute__((vector_size(32)));\nint two(V a, V b) { return \
+                      a[0] + b[1]; }\nint unused(void) { int x; return 0; }\n";
+        for identity in ["clang", "gcc"] {
+            for options in [
+                &["-Werror"][..],
+                &["-Werror=psabi"],
+                &["-Wall", "-Werror=psabi"],
+            ] {
+                let object = std::env::temp_dir().join(format!(
+                    "bcc-psabi-{}-{identity}-{}.o",
+                    std::process::id(),
+                    options.len()
+                ));
+                let output = bcc(
+                    &[
+                        &[
+                            &format!("--compiler-identity={identity}")[..],
+                            "-c",
+                            "-o",
+                            object.to_str().unwrap(),
+                        ][..],
+                        options,
+                    ]
+                    .concat(),
+                    source,
+                );
+                assert_eq!(
+                    output.status.code(),
+                    Some(1),
+                    "{identity} {options:?}: {}",
+                    stderr(&output)
+                );
+                assert!(stderr(&output).contains("psabi"), "{}", stderr(&output));
+                assert!(!object.exists(), "{identity} {options:?}");
+            }
+            let pragma = format!("#pragma GCC diagnostic error \"-Wpsabi\"\n{source}");
+            let output = bcc(
+                &[
+                    &format!("--compiler-identity={identity}")[..],
+                    "-c",
+                    "-o",
+                    "-",
+                ],
+                &pragma,
+            );
+            assert_eq!(output.status.code(), Some(1), "{identity} pragma");
+        }
+        let output = bcc(
+            &[
+                "--compiler-identity=clang",
+                "--diagnostic-format=clang",
+                "-Wall",
+                "-c",
+                "-o",
+                "-",
+            ],
+            source,
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+        let warnings: Vec<String> = stderr(&output)
+            .lines()
+            .filter(|line| line.contains("warning:"))
+            .map(|line| {
+                line.split_once(".c:")
+                    .map_or(line, |(_, rest)| rest)
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(warnings.len(), 2, "{warnings:#?}");
+        assert!(
+            warnings[0].starts_with("2:11: warning: AVX vector argument"),
+            "{warnings:#?}"
+        );
+        assert!(warnings[1].contains("-Wunused-variable"), "{warnings:#?}");
+    }
+
     /// No shape of wide vector reaches an internal error: vectors of 32 and
     /// 64 bytes, of integer, `float` and `double` lanes, and the records and
     /// unions wrapping one, as named parameters, results, unnamed arguments

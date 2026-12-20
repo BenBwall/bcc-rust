@@ -146,7 +146,10 @@ pub(crate) use errors::{
     LoweringErrors,
 };
 use module_items::Unit;
-pub(crate) use psabi::AbiWarning;
+pub(crate) use psabi::{
+    AbiWarning,
+    report_abi_warnings,
+};
 use ssa::Draft;
 pub(crate) use wide_bit_int::runtime as wide_bit_int_runtime;
 use work::{

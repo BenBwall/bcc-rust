@@ -792,7 +792,10 @@ pub(super) fn member_leaf(
 /// to GCC; and without AVX, a 32-byte result comes back in XMM0 and XMM1
 /// from Clang (LLVM legalizes `<8 x float>`) but through memory from GCC,
 /// and a 64-byte result comes back whole from Clang, in XMM0 to XMM3, and
-/// through memory from GCC.
+/// through memory from GCC. Clang returns any vector whole that four of the
+/// function's widest registers hold (128 bytes in YMM0 to YMM3 with AVX, 256
+/// in ZMM0 to ZMM3 with AVX512F) and a larger one through memory; GCC
+/// returns one of more than 64 bytes through memory.
 /// With AVX (`avx`), a 32-byte vector travels whole in a YMM register for both,
 /// as a named argument and as a result, and Clang returns a 64-byte result in
 /// YMM0 and YMM1. With AVX512F (`zmm`), a 64-byte vector travels whole in a
@@ -802,11 +805,12 @@ pub(super) fn member_leaf(
 ///
 /// Microsoft x64, as Clang passes GNU vectors there (MSVC has none): an
 /// argument by reference, except a lone `float` or `double` in its XMM
-/// register, and one of 32 or 64 bytes that the function's registers split
-/// whole, which LLVM passes as one reference for each XMM or YMM register's
-/// worth (a 64-byte vector without AVX is four); a result of up to 16 bytes
-/// in XMM0 and of 32 bytes in XMM0 and XMM1, or with AVX in YMM0, and of 64
-/// bytes whole: XMM0 to XMM3, YMM0 and YMM1, or ZMM0.
+/// register, and one of 32 bytes or more that the function's registers split
+/// whole, which LLVM passes as one reference for each XMM, YMM or ZMM
+/// register's worth (a 64-byte vector without AVX is four); a result of up
+/// to 16 bytes in XMM0 and of 32 bytes in XMM0 and XMM1, or with AVX in
+/// YMM0, and a larger one whole where four of the function's widest
+/// registers hold it, as on System V.
 /// Measured with the pinned Clang 23.1.5 (`--target=x86_64-pc-windows-msvc
 /// -S`, with and without `-mavx2` and `-mavx512f`).
 ///
@@ -828,24 +832,39 @@ pub(super) fn abi_layout<'s>(
     ))?;
     let gcc = rules == RuleSet::Gcc;
     let int128 = super::wide_vectors::int128_lanes(types, ty);
-    // What travels whole: what AVX gives a register of its own, and a
-    // 64-byte result under Clang's rules, which Clang returns as one vector
-    // and LLVM splits over the registers the target has.
+    // The widest vector register the function has.
+    let width = if zmm == Zmm::Whole {
+        64
+    } else if avx {
+        32
+    } else {
+        16
+    };
+    // What travels whole: what AVX gives a register of its own, and under
+    // Clang's convention a result of up to four of the function's widest
+    // registers, which Clang returns as one vector and LLVM splits over them
+    // (more goes through memory, as LLVM demotes it).
     let wide = !int128
-        && match convention {
-            | Convention::SystemV => match shape.size {
+        && match (convention, result) {
+            | (Convention::SystemV, false) => match shape.size {
                 | 32 => avx,
-                | 64 => (avx && zmm == Zmm::Whole) || (result && !gcc),
+                | 64 => avx && zmm == Zmm::Whole,
                 | _ => false,
+            },
+            | (Convention::SystemV, true) => match shape.size {
+                | 32 => avx,
+                | 64 if gcc => avx && zmm == Zmm::Whole,
+                | size => !gcc && size > 32 && size <= 4 * width,
             },
             // Win64: an argument the function's registers split into more
-            // than one piece, a 64-byte result, and a 32-byte one with AVX.
-            | Convention::Win64 => match shape.size {
-                | 32 => avx == result,
-                | 64 => result || zmm != Zmm::Whole,
-                | _ => false,
+            // than one piece, which LLVM passes as one reference each, and
+            // the results as System V's under Clang's rules.
+            | (Convention::Win64, false) => shape.size >= 32 && shape.size > width,
+            | (Convention::Win64, true) => match shape.size {
+                | 32 => avx,
+                | size => size > 32 && size <= 4 * width,
             },
-            | Convention::Wasm32 => false,
+            | (Convention::Wasm32, _) => false,
         };
     if wide {
         return Ok(AggregateLayout {

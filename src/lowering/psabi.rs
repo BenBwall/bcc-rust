@@ -6,18 +6,24 @@
 //! 23.1.5 and GCC 14 (`-c`, `-mavx2`, `-mavx512f`, `-Wno-psabi`):
 //!
 //! - Clang warns at each definition of a function other objects can call, for
-//!   its result at the result type and for each parameter at its name, and once
-//!   at each direct call of such a function, at the call, for the first
-//!   argument (the `...` too) that needs the feature, or else for the result:
-//!   "AVX vector argument of type 'T' (vector of N 'E' values) without 'avx'
-//!   enabled changes the ABI". bcc spells `T` as Clang spells a vector type
-//!   without its typedef name, since bcc keeps none.
+//!   its result at the result type and for the first parameter that needs the
+//!   feature at its name, and once at each direct call of such a function, at
+//!   the call, for the first argument (the `...` too) that needs the feature,
+//!   or else for the result, each where it reads it: "AVX vector argument of
+//!   type 'T' (vector of N 'E' values) without 'avx' enabled changes the ABI".
+//!   bcc spells `T` as Clang spells a vector type without its typedef name,
+//!   since bcc keeps none.
 //! - GCC warns once per unit for each of its four messages ("AVX vector return
 //!   without AVX enabled changes the ABI", the argument's, and their AVX512F
 //!   forms), at the first definition (the result at the declaration, the
-//!   parameters at the function's name, `static` ones too) or call (the result
-//!   first) that needs it. Its note on the alignment change in GCC 4.6 is not
-//!   given.
+//!   parameters at the function's name, `static` ones too) or call that needs
+//!   it and that no system header or pragma silences, after reading the unit,
+//!   its warnings for results first. Its note on the alignment change in GCC
+//!   4.6 is not given, and neither are its warnings under `-fsyntax-only`,
+//!   where bcc generates no code.
+//!
+//! A warning `-Werror` or a pragma makes an error fails the compilation
+//! before any output is written.
 //!
 //! Clang `X86_64TargetCodeGenInfo::checkFunctionABI` and
 //! `checkFunctionCallABI` (`clang/lib/CodeGen/Targets/X86.cpp`); GCC
@@ -33,6 +39,7 @@ use crate::{
     diagnostics::format_in,
     translation_phases::{
         Context,
+        ErrorSeverity,
         SourceVectors,
         TranslationError,
         semantic_analysis::{
@@ -48,22 +55,51 @@ use crate::{
     },
 };
 
-/// One `-Wpsabi` warning: its place and its words.
+/// Reports `warnings` as the claimed compiler orders them: Clang's where
+/// they arise as it reads the unit, GCC's once it has read the unit, its
+/// warnings for results before those for arguments.
+pub(crate) fn report_abi_warnings(warnings: &[AbiWarning<'_>], context: &mut Context<'_>) {
+    let clang = warnings.iter().filter(|warning| !warning.gcc);
+    let gcc_results = warnings
+        .iter()
+        .filter(|warning| warning.gcc && warning.result);
+    let gcc_arguments = warnings
+        .iter()
+        .filter(|warning| warning.gcc && !warning.result);
+    for warning in clang.chain(gcc_results).chain(gcc_arguments) {
+        warning.report(context);
+    }
+}
+
+/// One `-Wpsabi` warning: its place and its words, under GCC's rules or
+/// Clang's, and whether it is for a result.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AbiWarning<'ir> {
     pub(crate) source:  SourceVectors,
     pub(crate) message: &'ir str,
+    gcc:                bool,
+    result:             bool,
 }
 
 impl AbiWarning<'_> {
+    /// Whether `-Werror` or a pragma makes the warning an error, which fails
+    /// the compilation before any output is written, as both compilers fail
+    /// it.
+    pub(crate) fn is_error(self, context: &Context<'_>) -> bool {
+        self.severity(context) == Some(ErrorSeverity::Error)
+    }
+
+    /// The warning's severity where it arises, unless it is silenced.
+    fn severity(self, context: &Context<'_>) -> Option<ErrorSeverity> {
+        let severity = context.group_severity(DiagnosticGroup::Psabi, self.source)?;
+        (!context.withholds(severity, false, self.source)).then_some(severity)
+    }
+
     /// Reports the warning unless `-Wno-psabi` or `-w` silences it.
-    pub(crate) fn report(self, context: &mut Context<'_>) {
-        let Some(severity) = context.group_severity(DiagnosticGroup::Psabi, self.source) else {
+    fn report(self, context: &mut Context<'_>) {
+        let Some(severity) = self.severity(context) else {
             return;
         };
-        if context.withholds(severity, false, self.source) {
-            return;
-        }
         let name = context.string_cache.intern(self.message);
         context.classified_error(
             self.source,
@@ -76,7 +112,11 @@ impl AbiWarning<'_> {
                 previous:           None,
                 highlights:         Default::default(),
                 origin:             SourceVectors::default(),
-                order:              ReportOrder::AtSite,
+                order:              if self.gcc {
+                    ReportOrder::UnitEnd
+                } else {
+                    ReportOrder::AtSite
+                },
                 parameter:          None,
                 related:            RelatedNotes::default(),
                 fix_it:             None,
@@ -122,12 +162,17 @@ impl Unit<'_, '_, '_> {
             record.syntax.declaration_specifiers.source_vectors
         };
         self.warn(record.result, Position::Result, features, result_at);
+        // Clang warns for the first parameter that needs the feature.
         for parameter in record.parameter_facts {
             let at = match parameter.body_binding {
                 | Some(body) if !gcc => self.sema.bindings[body].name.source_vectors,
                 | _ => name,
             };
+            let needed = self.needed(parameter.declared, features).is_some();
             self.warn(parameter.declared, Position::Argument, features, at);
+            if needed && !gcc {
+                break;
+            }
         }
     }
 
@@ -173,7 +218,8 @@ impl Unit<'_, '_, '_> {
 
     /// Warns for a vector of type `ty` in `position` of a function whose
     /// AVX and AVX512F are `features`, at `source`, as the claimed compiler
-    /// does: Clang each time, GCC once per unit for each message.
+    /// does: Clang each time, GCC once per unit for each message, which a
+    /// warning a system header or a pragma silences does not use up.
     fn warn(
         &mut self,
         ty: TypeId,
@@ -184,7 +230,15 @@ impl Unit<'_, '_, '_> {
         let Some(feature) = self.needed(ty, features) else {
             return;
         };
-        let message = if self.rules() == RuleSet::Gcc {
+        let gcc = self.rules() == RuleSet::Gcc;
+        let message = if gcc {
+            let silenced = self
+                .context
+                .group_severity(DiagnosticGroup::Psabi, source)
+                .is_none_or(|severity| self.context.withholds(severity, false, source));
+            if silenced {
+                return;
+            }
             let bit = 1
                 << (2 * u8::from(feature == Feature::Avx512f)
                     + u8::from(position == Position::Result));
@@ -223,7 +277,12 @@ impl Unit<'_, '_, '_> {
                 },
             )
         };
-        self.abi_warnings.push(AbiWarning { source, message });
+        self.abi_warnings.push(AbiWarning {
+            source,
+            message,
+            gcc,
+            result: position == Position::Result,
+        });
     }
 
     /// The feature a vector of type `ty` needs in a function whose AVX and

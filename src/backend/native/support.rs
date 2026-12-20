@@ -79,6 +79,7 @@ pub(super) fn check_module<'m>(
     module: &'m Module<'_>,
     target: Target,
     references: &GlobalReferences<'_>,
+    (avx, avx512): (bool, bool),
 ) -> Result<(), Unsupported<'m>> {
     let refuse = |function: Option<&'m str>, construct| Unsupported {
         function,
@@ -147,6 +148,8 @@ pub(super) fn check_module<'m>(
         let checker = Checker {
             module,
             win64: matches!(target, Target::WindowsGnu | Target::WindowsMsvc),
+            avx: function.target.map_or(avx, |features| features.avx()),
+            avx512: function.target.map_or(avx512, |features| features.avx512()),
         };
         checker
             .function(function, body)
@@ -227,6 +230,12 @@ struct Checker<'c, 'ir> {
     /// Win64 passes `__int128` arguments and results only by reference or
     /// in `%xmm0` (`registers(i128)`), never as plain `i128` positions.
     win64:  bool,
+    /// The function has AVX, so a Win64 vector of 32 bytes is one YMM
+    /// register's worth, passed by one reference.
+    avx:    bool,
+    /// The function has AVX512F, so a Win64 vector of 64 bytes is one ZMM
+    /// register's worth, passed by one reference.
+    avx512: bool,
 }
 
 impl Checker<'_, '_> {
@@ -338,18 +347,30 @@ impl Checker<'_, '_> {
                     return Err(Construct::SlotAlignment(layout.align.bytes())),
                 | ParamAbi::Sret(_) | ParamAbi::ByVal(_) | ParamAbi::Indirect(_) => {},
                 // Win64 passes a whole vector as a reference to each piece
-                // the function's registers hold, which the selector does not
-                // split.
-                | ParamAbi::VectorRegister(layout) if self.win64 =>
-                    return Err(Construct::Win64VectorPieces(layout.size)),
+                // the function's registers hold: one reference, the
+                // selector's pointer, when its features hold it whole, and
+                // otherwise several, which the selector does not split.
+                | ParamAbi::VectorRegister(layout) if self.win64 => {
+                    let width = if self.avx512 {
+                        64
+                    } else if self.avx {
+                        32
+                    } else {
+                        16
+                    };
+                    let whole = layout.size <= width;
+                    if !whole {
+                        return Err(Construct::Win64VectorPieces(layout.size));
+                    }
+                },
                 // One YMM register, or one ZMM register under AVX512F.
                 | ParamAbi::VectorRegister(layout) if matches!(layout.size, 32 | 64) => {},
                 | ParamAbi::VectorRegister(layout) =>
                     return Err(Construct::VectorRegister(layout.size)),
-                // `%zmm0` with AVX512F, else `%ymm0`, or `%ymm0` and `%ymm1`;
-                // without AVX, `%xmm0` to `%xmm3`.
+                // `%zmm0` and on with AVX512F, else `%ymm0` and on, up to
+                // `%ymm3`; without AVX, `%xmm0` to `%xmm3`.
                 | ParamAbi::Registers(registers)
-                    if registers.whole != 0 && !matches!(registers.whole, 32 | 64) =>
+                    if registers.whole != 0 && !matches!(registers.whole, 32 | 64 | 128 | 256) =>
                     return Err(Construct::VectorRegister(u64::from(registers.whole))),
                 | ParamAbi::Registers(registers) if registers.whole != 0 => {},
                 // Win64's `__int128` result and System V's `__float128` one

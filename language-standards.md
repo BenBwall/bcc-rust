@@ -3367,11 +3367,14 @@ Calls pass vectors as the claimed compiler does (middle-end.md), and
 `-Wpsabi` (on by default, System V only, where code is generated) warns as
 each compiler does where a function without AVX passes or returns a vector
 of 32 bytes, or one without AVX512F a vector of 64 bytes
-(`lowering/psabi.rs`): under Clang's identity at each definition other
-objects can call and once at each direct call of one, under GCC's once per
-unit for each of GCC's four messages. Clang names the vector's typedef,
-which bcc spells as Clang spells the vector type without one, and GCC's note
-on the alignment change in GCC 4.6 is not given. Known
+(`lowering/psabi.rs`): under Clang's identity once per definition other
+objects can call (the result and the first parameter that needs the
+feature) and once at each direct call of one, in reading order, under GCC's
+once per unit for each of GCC's four messages, after the unit, results
+first. Made an error, it fails the compilation before any output is
+written. Clang names the vector's typedef, which bcc spells as Clang spells
+the vector type without one; GCC's note on the alignment change in GCC 4.6
+is not given, nor are GCC's warnings under `-fsyntax-only`. Known
 differences: GCC's `_Alignof` of a vector or structure aligned above 16
 bytes reports 16 without `-mavx` (`__alignof__` reports the alignment, and
 bcc reports it for both spellings); on Win64 a vector of 32 or 64 bytes
@@ -3894,7 +3897,7 @@ follows.
   pass (`docs/design/driver-modes.md`).
   `va_arg` reads a 64-byte vector from the overflow area, as for 32 bytes.
   Both compilers' `-Wpsabi` warnings for a vector passed without its
-  feature are not given.
+  feature are given (`lowering/psabi.rs`).
 - **Intrinsics.** bcc's own headers (`scripts/generate_avx512_headers.py`
   writes them), in C over GNU vectors and the 128- and 256-bit builtins bcc
   already implements: the AVX512F core (arithmetic, logic, shifts and

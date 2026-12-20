@@ -233,7 +233,10 @@ impl<'a> Selector<'a, '_, '_> {
             .signature
             .aggregates
             .iter()
-            .filter(|param| matches!(param.abi, ParamAbi::VectorRegister(_)))
+            .filter(|param| {
+                matches!(param.abi, ParamAbi::VectorRegister(_))
+                    && self.conv.kind == ConvKind::SystemV
+            })
             .count();
         for (index, &param) in params.iter().enumerate() {
             if chain == Some(index) {
@@ -293,7 +296,10 @@ impl<'a> Selector<'a, '_, '_> {
                         self.fresh_object(dst, registers.area_bytes(), registers.align.bytes());
                     self.result = ResultArea::Registers { area, registers };
                 },
-                | Some(ParamAbi::VectorRegister(layout)) => {
+                // A Win64 vector the function's registers hold whole travels
+                // by one reference, the parameter's pointer, as `Indirect`
+                // does (the support check refuses the split ones).
+                | Some(ParamAbi::VectorRegister(layout)) if self.conv.kind == ConvKind::SystemV => {
                     // ABI lowering gave it a register only while one was free.
                     let register = assigner
                         .vector()
@@ -631,7 +637,7 @@ impl<'a> Selector<'a, '_, '_> {
                     size:  byval_size(layout.size)?,
                     align: align(layout.align.bytes()),
                 }),
-                | Some(ParamAbi::VectorRegister(layout)) =>
+                | Some(ParamAbi::VectorRegister(layout)) if self.conv.kind == ConvKind::SystemV =>
                     passed.push(Passed::Ymm(self.address(arg), wide_form(layout.size))),
                 | _ => {
                     let extension = signature.param_extension(index).filter(|_| fixed);
@@ -1146,7 +1152,7 @@ impl Selector<'_, '_, '_> {
     /// The move of one register of a whole vector result to or from its
     /// return area (`load` reads the area): a ZMM, YMM or XMM register by
     /// its width in `bytes` ([`whole_registers`]).
-    fn whole_move(load: bool, register: PReg, mem: Mem, bytes: u8) -> MInst {
+    fn whole_move(load: bool, register: PReg, mem: Mem, bytes: u16) -> MInst {
         if bytes == 16 {
             MInst::Move128 {
                 load,
@@ -1315,18 +1321,20 @@ fn result_registers(registers: ResultRegisters) -> impl Iterator<Item = (i32, Ty
 }
 
 /// The registers a whole vector result fills, each with its offset in the
-/// return area and its width in bytes. With AVX512F (`avx512`) a 64-byte
-/// result is all of `%zmm0`. With AVX (`avx`) they are YMM registers:
-/// `%ymm0` for 32 bytes, then `%ymm1` for 64, as LLVM splits a 64-byte
-/// vector without AVX-512 (psABI §3.2.3, "Returning of Values": the SSEUP
-/// eightbytes follow their SSE one in the same register). Without AVX they
-/// are `%xmm0` to `%xmm3`, 16 bytes each, as LLVM legalizes the vector
-/// Clang returns whole.
+/// return area and its width in bytes, up to four of them. With AVX512F
+/// (`avx512`) a result of 64 bytes or more is in ZMM registers: `%zmm0` for
+/// 64 bytes, `%zmm0` and `%zmm1` for 128, `%zmm0` to `%zmm3` for 256. With
+/// AVX (`avx`) they are YMM registers: `%ymm0` for 32 bytes, then `%ymm1`
+/// for 64 and up to `%ymm3` for 128, as LLVM splits a vector without
+/// AVX-512 (psABI §3.2.3, "Returning of Values": the SSEUP eightbytes
+/// follow their SSE one in the same register). Without AVX they are
+/// `%xmm0` to `%xmm3`, 16 bytes each, as LLVM legalizes the vector Clang
+/// returns whole.
 fn whole_registers(
     registers: ResultRegisters,
     (avx, avx512): (bool, bool),
-) -> impl Iterator<Item = (PReg, i32, u8)> {
-    let piece: u8 = if avx512 && registers.whole == 64 {
+) -> impl Iterator<Item = (PReg, i32, u16)> {
+    let piece: u16 = if avx512 && registers.whole >= 64 {
         64
     } else if avx {
         32

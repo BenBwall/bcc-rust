@@ -2,9 +2,10 @@
  * with no vector features, with -mavx2 or with -mavx512f: named arguments
  * between scalars, a result, unnamed arguments that `va_arg` reads, ten
  * arguments that outrun the registers, and the records and unions wrapping
- * one. Without the features the System V psABI passes them in memory and
- * Clang returns a vector whole (XMM0-XMM3, or YMM0 and YMM1 under AVX),
- * where GCC returns it in memory. With CALLEE the definitions, otherwise the
+ * one, and vectors of 128 and 256 bytes. Without the features the System V
+ * psABI passes them in memory, and Clang returns a vector whole in up to
+ * four of the function's widest registers (XMM0-XMM3, YMM0-YMM3 under AVX,
+ * ZMM0-ZMM3 under AVX512F), where GCC returns it in memory. With CALLEE the definitions, otherwise the
  * calls; with WHOLE both. Each half links with the other compiler's build
  * of the other. ALWAYS_FAST skips the processor check, which the
  * interpreter cannot make. */
@@ -15,6 +16,8 @@ typedef int V32 __attribute__((vector_size(32)));
 typedef int V64 __attribute__((vector_size(64)));
 typedef float F64 __attribute__((vector_size(64)));
 typedef double D32 __attribute__((vector_size(32)));
+typedef int V128 __attribute__((vector_size(128)));
+typedef int V256 __attribute__((vector_size(256)));
 struct S32 { V32 v; };
 struct S64 { V64 v; };
 union U32 { V32 v; int i; };
@@ -31,7 +34,9 @@ struct P32 { V32 v; int tail; };
   SHAPE(s64, struct S64, 16, int, x.v)      \
   SHAPE(u32, union U32, 8, int, x.v)        \
   SHAPE(u64, union U64, 16, int, x.v)       \
-  SHAPE(p32, struct P32, 8, int, x.v)
+  SHAPE(p32, struct P32, 8, int, x.v)       \
+  SHAPE(v128, V128, 32, int, x)             \
+  SHAPE(v256, V256, 64, int, x)
 
 #define HELPERS(name, T, LANES, E, path)                                               \
   static T make_##name(int seed) {                                                 \

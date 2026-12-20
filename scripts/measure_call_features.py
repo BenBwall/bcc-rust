@@ -171,6 +171,11 @@ def outcome(compiler, signature, position, feature, pairing, directory):
         run = subprocess.run([str(exe)], capture_output=True, text=True, check=False)
         return run.stdout if run.returncode == 0 else f"crash {run.returncode}"
     want = build(units(signature, position, feature, "none"), "plain")
+    # The featureless build is the expectation: it must compile and exit
+    # zero, so a paired build that fails as it does is never "ok".
+    if want in ("caller", "callee") or want.startswith("crash"):
+        raise SystemExit(f"{compiler}: the featureless build of {signature} {position} "
+                         f"{feature} fails: {want}")
     got = build(units(signature, position, feature, pairing), "paired")
     if got == "caller":
         return "refused"
