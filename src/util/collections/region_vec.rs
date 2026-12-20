@@ -3,7 +3,8 @@
 //! Its capacity is the region's whole reservation from the start, so it
 //! never grows, reallocates, or moves its elements. Pages are committed a
 //! step at a time just ahead of the last element written (on Linux, whole
-//! 2 MiB huge pages), so the commit charge follows the vector's length
+//! 2 MiB huge pages once the vector outgrows a few), so the commit charge
+//! follows the vector's length
 //! rather than a doubled capacity.
 //! This is why it is its own type rather than an `allocator_api2` vector over
 //! an arena: such a vector asks its allocator for whole capacities, and an

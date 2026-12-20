@@ -1413,32 +1413,38 @@ void f(int x, unsigned v)                  {{
     }
 
     /// The test binaries keep transparent huge pages out of their processes
-    /// (`tests/support/huge_pages.rs`), so this one test runs the compiler
-    /// as users do, with them allowed, and checks that bcc advised the
-    /// region holding the source text as huge pages and that the region is
-    /// eligible for them; the same with them refused is
-    /// the control. The compiler reads its source from a pipe this test
-    /// keeps open, which holds it after the region's first commits for
+    /// (`tests/support/huge_pages.rs`), so this test and
+    /// [`small_compilations_ask_for_no_huge_pages`] run the compiler as
+    /// users do, with them allowed. An arena region asks for huge pages
+    /// only once it needs more than 8 MiB (`vm::HUGE_PAGES_AFTER`):
+    /// the region holding a 4 MiB source is not advised, the one holding a
+    /// 12 MiB source is, and is eligible for them; the same with them
+    /// refused is the control. The compiler reads its source from a pipe
+    /// this test keeps open, which holds it after the region's commits for
     /// `/proc/<pid>/smaps` to be read. Whether the kernel then backs the
     /// region with huge pages depends on its free memory, so that is only
     /// reported. A host whose kernel offers no huge pages skips, and says so.
     #[test]
     fn arena_regions_are_eligible_for_huge_pages() {
-        let setting =
-            fs::read_to_string("/sys/kernel/mm/transparent_hugepage/enabled").unwrap_or_default();
-        if !setting.contains("[always]") && !setting.contains("[madvise]") {
-            eprintln!("skipping: transparent huge pages are off on this host ({setting:?})");
+        if !huge_pages_offered() {
             return;
         }
-        let mut source = String::new();
-        let mut index = 0;
-        while source.len() < 4 << 20 {
-            writeln!(source, "int v{index};").unwrap();
-            index += 1;
-        }
-        let allowed = held_source_region(&source, true);
-        let refused = held_source_region(&source, false);
-        eprintln!("allowed: {allowed:?}; refused: {refused:?}");
+        // A comment lexes fast in any build, so the sources are large but
+        // their compilations short.
+        let source = |bytes: usize| {
+            let mut source = String::from("int v;\n/*");
+            source.extend(std::iter::repeat_n(' ', bytes));
+            source.push_str("*/\n");
+            source
+        };
+        let small = held_source_region(&source(4 << 20), true);
+        let allowed = held_source_region(&source(12 << 20), true);
+        let refused = held_source_region(&source(12 << 20), false);
+        eprintln!("4 MiB: {small:?}; 12 MiB allowed: {allowed:?}; refused: {refused:?}");
+        assert!(
+            !small.advised,
+            "the region holding a 4 MiB source asked for huge pages: {small:?}"
+        );
         if allowed.eligible.is_none() {
             eprintln!("skipping: this kernel's smaps report no THPeligible field");
             return;
@@ -1457,15 +1463,224 @@ void f(int x, unsigned v)                  {{
         );
     }
 
-    /// What `/proc/<pid>/smaps` says of an arena region: whether bcc
-    /// advised it as huge pages (`hg`), whether it may take them (`None`
-    /// where smaps has no `THPeligible` field), and the KiB it holds in
-    /// them.
+    /// A small compilation asks for no huge pages in any phase. Stopped as
+    /// it writes the preprocessed text, the IR, or the assembly of either
+    /// back end, with the regions of the phases before live, the compiler
+    /// has advised no mapping as huge pages (the `hg` flag in smaps): a
+    /// region asking for them as soon as it was reserved made each
+    /// compilation of a small file fault in a 2 MiB page per region. The
+    /// huge pages it holds are only reported, since the kernel decides them.
+    #[test]
+    fn small_compilations_ask_for_no_huge_pages() {
+        if !huge_pages_offered() {
+            return;
+        }
+        let scratch = Scratch::new();
+        let input = scratch.0.join("input.c");
+        let mut source = String::from(concat!(
+            "#include <stddef.h>\n",
+            "static int square(int x) { return x * x; }\n",
+            "int sum_squares(const int *values, size_t count)\n",
+            "{\n",
+            "    int total = 0;\n",
+            "    for (size_t i = 0; i < count; i++)\n",
+            "        if (values[i] > 0)\n",
+            "            total += square(values[i]);\n",
+            "    return total;\n",
+            "}\n",
+        ));
+        // Enough definitions that every mode writes more than the output
+        // pipe holds (`stopped_at_output`).
+        for index in 0..400 {
+            writeln!(source, "int defined_{index} = {index};").unwrap();
+        }
+        fs::write(&input, source).unwrap();
+        for args in [
+            &["-E"][..],
+            &["--emit=ir"],
+            &["-S", "-o", "-"],
+            &["-S", "--backend=native", "-o", "-"],
+        ] {
+            let Some((advised, huge_kibs)) = stopped_at_output(&input, args) else {
+                continue;
+            };
+            // Only the advice is bcc's: a kernel that backs memory with
+            // huge pages unasked (`enabled=always`) may give some to
+            // mappings bcc never advised, such as the C library's heap.
+            eprintln!("{args:?}: {advised} mappings advised, {huge_kibs} KiB in huge pages");
+            assert_eq!(
+                advised, 0,
+                "{args:?}: a small compilation advised mappings as huge pages"
+            );
+        }
+    }
+
+    /// Whether this kernel offers transparent huge pages to a process that
+    /// asks and shows the advice in `/proc/<pid>/smaps` (`VmFlags`); a test
+    /// on a host where it does not says so and passes.
+    fn huge_pages_offered() -> bool {
+        let setting =
+            fs::read_to_string("/sys/kernel/mm/transparent_hugepage/enabled").unwrap_or_default();
+        if !setting.contains("[always]") && !setting.contains("[madvise]") {
+            eprintln!("skipping: transparent huge pages are off on this host ({setting:?})");
+            return false;
+        }
+        let smaps = fs::read_to_string("/proc/self/smaps").unwrap_or_default();
+        if !smaps.lines().any(|line| line.starts_with("VmFlags:")) {
+            eprintln!("skipping: this kernel's smaps report no VmFlags");
+            return false;
+        }
+        true
+    }
+
+    /// How long a huge-page test waits for the compiler to reach the point
+    /// it stops it at, a small compilation or the reading of a source: far
+    /// more than either takes, and far less than the suite's time limit.
+    const PAUSE_GUARD: Duration = Duration::from_secs(30);
+
+    /// Sets the child's transparent huge pages to `allowed` before it
+    /// executes the compiler; a kernel that refuses fails the spawn.
+    fn allow_huge_pages(command: &mut Command, allowed: bool) {
+        let disable = libc::c_ulong::from(!allowed);
+        let switch = move || {
+            // SAFETY: `PR_SET_THP_DISABLE` takes integer arguments only.
+            if unsafe { libc::prctl(libc::PR_SET_THP_DISABLE, disable, 0, 0, 0) } == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        };
+        // SAFETY: the hook calls only `prctl`, which is async-signal-safe
+        // and touches no memory of the forked child.
+        unsafe {
+            _ = command.pre_exec(switch);
+        }
+    }
+
+    /// Runs the compiler on `input` with `args` and huge pages allowed, its
+    /// standard output a pipe of one page that this test does not read
+    /// until it has looked: the compiler writes more than a page, so once
+    /// its first bytes arrive it is writing its output and cannot finish,
+    /// with every region of the phases before it live. Returns how many of
+    /// its mappings were advised as huge pages (`hg`) and the KiB it held in
+    /// them then, or `None`, and says so, where the kernel keeps a larger
+    /// pipe or the compiler writes nothing within [`PAUSE_GUARD`]. The
+    /// compilation must succeed.
+    fn stopped_at_output(input: &std::path::Path, args: &[&str]) -> Option<(usize, u64)> {
+        use std::{
+            io::Read as _,
+            os::fd::AsRawFd as _,
+        };
+
+        let (read, write) = one_page_pipe()?;
+        let mut command = Command::new(env!("CARGO_BIN_EXE_bcc-rust"));
+        _ = command
+            .args(args)
+            .arg(input)
+            .stdout(Stdio::from(write))
+            .stderr(Stdio::piped());
+        allow_huge_pages(&mut command, true);
+        let mut child = command.spawn().unwrap();
+        // The command's copy of the write end goes with it, so the pipe
+        // ends when the child exits.
+        drop(command);
+        let start = Instant::now();
+        while pipe_bytes(read.as_raw_fd()) == 0 {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("{args:?}: the compiler exited ({status:?}) before writing its output");
+            }
+            if start.elapsed() > PAUSE_GUARD {
+                drop(child.kill());
+                drop(child.wait());
+                eprintln!(
+                    "skipping {args:?}: the compiler wrote nothing to its output pipe in \
+                     {PAUSE_GUARD:?}"
+                );
+                return None;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        let smaps = fs::read_to_string(format!("/proc/{}/smaps", child.id())).unwrap();
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "{args:?}: the compiler finished with its output unread"
+        );
+        let mut advised = 0;
+        let mut huge_kibs = 0;
+        for line in smaps.lines() {
+            if let Some(flags) = line.strip_prefix("VmFlags:") {
+                advised += usize::from(flags.split_whitespace().any(|flag| flag == "hg"));
+            } else if let Some(kibs) = line.strip_prefix("AnonHugePages:") {
+                huge_kibs += kibs
+                    .split_whitespace()
+                    .next()
+                    .and_then(|kibs| kibs.parse::<u64>().ok())
+                    .unwrap_or(0);
+            }
+        }
+        let mut output = Vec::new();
+        _ = fs::File::from(read).read_to_end(&mut output).unwrap();
+        let result = child.wait_with_output().unwrap();
+        assert!(
+            result.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(
+            output.len() > 4096,
+            "{args:?}: the compiler wrote only {} bytes, which the pipe holds",
+            output.len()
+        );
+        Some((advised, huge_kibs))
+    }
+
+    /// An empty pipe that holds one page of 4 KiB, its read and write ends;
+    /// `None`, and says so, where the kernel keeps a larger buffer.
+    fn one_page_pipe() -> Option<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
+        use std::os::fd::{
+            AsRawFd as _,
+            FromRawFd as _,
+            OwnedFd,
+        };
+
+        let mut fds = [0; 2];
+        // SAFETY: `fds` has room for the two descriptors pipe2 writes.
+        let piped = unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) };
+        assert_eq!(piped, 0, "{}", std::io::Error::last_os_error());
+        let [read, write] = fds.map(|fd| {
+            // SAFETY: pipe2 succeeded, so both are open descriptors that
+            // only this function owns, and each is taken once.
+            unsafe { OwnedFd::from_raw_fd(fd) }
+        });
+        // SAFETY: F_SETPIPE_SZ takes an integer argument.
+        let capacity = unsafe { libc::fcntl(write.as_raw_fd(), libc::F_SETPIPE_SZ, 4096) };
+        if capacity != 4096 {
+            eprintln!("skipping: the kernel keeps a pipe of {capacity} bytes, not one page");
+            return None;
+        }
+        Some((read, write))
+    }
+
+    /// The bytes waiting in the pipe whose read end is `fd` (`FIONREAD`).
+    fn pipe_bytes(fd: std::os::fd::RawFd) -> usize {
+        let mut bytes: libc::c_int = 0;
+        // SAFETY: FIONREAD writes one int through the pointer.
+        let status = unsafe { libc::ioctl(fd, libc::FIONREAD, &raw mut bytes) };
+        assert_eq!(status, 0, "{}", std::io::Error::last_os_error());
+        usize::try_from(bytes).unwrap()
+    }
+
+    /// What `/proc/<pid>/smaps` says of the arena region holding the
+    /// source: whether bcc advised any of it as huge pages (`hg`), whether
+    /// the advised part may take them (`None` where smaps has no
+    /// `THPeligible` field), the KiB it holds in them, and the bytes of its
+    /// largest mapping.
     #[derive(Debug, Clone, Copy)]
     struct HugePages {
-        advised:   bool,
-        eligible:  Option<bool>,
-        huge_kibs: u64,
+        advised:        bool,
+        eligible:       Option<bool>,
+        huge_kibs:      u64,
+        resident_bytes: u64,
     }
 
     /// Runs the compiler on `source` from a pipe, with transparent huge
@@ -1481,36 +1696,27 @@ void f(int x, unsigned v)                  {{
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
-        let disable = libc::c_ulong::from(!allowed);
-        let switch = move || {
-            // SAFETY: `PR_SET_THP_DISABLE` takes integer arguments only.
-            if unsafe { libc::prctl(libc::PR_SET_THP_DISABLE, disable, 0, 0, 0) } == 0 {
-                Ok(())
-            } else {
-                Err(std::io::Error::last_os_error())
-            }
-        };
-        // SAFETY: the hook calls only `prctl`, which is async-signal-safe
-        // and touches no memory of the forked child.
-        unsafe {
-            _ = command.pre_exec(switch);
-        }
+        allow_huge_pages(&mut command, allowed);
         let mut child = command.spawn().unwrap();
         let mut input = child.stdin.take().unwrap();
         input.write_all(source.as_bytes()).unwrap();
         let smaps = format!("/proc/{}/smaps", child.id());
         let start = Instant::now();
+        // The compiler has read all but what the pipe still buffers.
+        let read = u64::try_from(source.len().saturating_sub(256 << 10)).unwrap();
         let region = loop {
             let text = fs::read_to_string(&smaps).unwrap_or_default();
-            if let Some(region) = arena_region(&text) {
+            if let Some(region) = arena_region(&text, read)
+                && (region.advised || region.resident_bytes >= read)
+            {
                 break region;
             }
             if let Some(status) = child.try_wait().unwrap() {
                 panic!("the compiler exited with {status:?} before reading its input");
             }
             assert!(
-                start.elapsed() < Duration::from_secs(HANG_GUARD),
-                "no arena region of 2 MiB appeared in {smaps}"
+                start.elapsed() < PAUSE_GUARD,
+                "no arena region holding the source appeared in {smaps} within {PAUSE_GUARD:?}"
             );
             thread::sleep(Duration::from_millis(10));
         };
@@ -1525,11 +1731,13 @@ void f(int x, unsigned v)                  {{
         region
     }
 
-    /// The mapping in `smaps` reserved without commit charge (`nr`), as
-    /// bcc reserves its regions, that holds the most, once it holds at least
-    /// 2 MiB; `None` while there is no such mapping. A region's committed
-    /// part is a mapping of its own, whose flags it keeps.
-    fn arena_region(smaps: &str) -> Option<HugePages> {
+    /// The arena regions in `smaps`: its mappings reserved without commit
+    /// charge (`nr`), as bcc reserves its regions. A region that has asked
+    /// for huge pages is two writable mappings, its ordinary first pages and
+    /// the advised rest; what this reports of advice and eligibility comes
+    /// from the advised mappings, and its size from the largest mapping.
+    /// `None` until some region holds at least 2 MiB, or `bytes` if less.
+    fn arena_region(smaps: &str, bytes: u64) -> Option<HugePages> {
         let field = |lines: &[&str], name: &str| {
             lines.iter().find_map(|line| {
                 line.strip_prefix(name)?
@@ -1546,15 +1754,33 @@ void f(int x, unsigned v)                  {{
                 .is_some_and(|flags| flags.split_whitespace().any(|name| name == flag))
         };
         let lines: Vec<&str> = smaps.lines().collect();
-        lines
+        let regions: Vec<&[&str]> = lines
             .split_inclusive(|line| line.starts_with("VmFlags:"))
             .filter(|mapping| flags(mapping, "nr"))
-            .max_by_key(|mapping| field(mapping, "Rss:").unwrap_or(0))
-            .filter(|mapping| field(mapping, "Rss:").is_some_and(|kibs| kibs >= 2048))
-            .map(|mapping| HugePages {
-                advised:   flags(mapping, "hg"),
-                eligible:  field(mapping, "THPeligible:").map(|eligible| eligible == 1),
-                huge_kibs: field(mapping, "AnonHugePages:").unwrap_or(0),
-            })
+            .collect();
+        let resident_bytes = regions
+            .iter()
+            .map(|mapping| field(mapping, "Rss:").unwrap_or(0) * 1024)
+            .max()?;
+        if resident_bytes < bytes.min(2 << 20) {
+            return None;
+        }
+        let advised: Vec<&&[&str]> = regions
+            .iter()
+            .filter(|mapping| flags(mapping, "hg"))
+            .collect();
+        Some(HugePages {
+            advised: !advised.is_empty(),
+            eligible: advised
+                .iter()
+                .map(|mapping| field(mapping, "THPeligible:").map(|eligible| eligible == 1))
+                .reduce(|all, each| all.zip(each).map(|(all, each)| all && each))
+                .unwrap_or(Some(false)),
+            huge_kibs: regions
+                .iter()
+                .map(|mapping| field(mapping, "AnonHugePages:").unwrap_or(0))
+                .sum(),
+            resident_bytes,
+        })
     }
 }

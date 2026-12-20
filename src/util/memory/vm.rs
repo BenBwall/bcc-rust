@@ -6,10 +6,14 @@
 //! every allocation and raw pointer obtained from the region.
 //!
 //! On Linux a region of at least one huge page starts on a
-//! transparent-huge-page boundary, is advised as huge pages
-//! (`MADV_HUGEPAGE`), and commits whole, aligned [`HUGE_PAGE`]s, so the
+//! transparent-huge-page boundary. Once it needs more than
+//! [`HUGE_PAGES_AFTER`] bytes, the rest of it is advised as huge pages
+//! (`MADV_HUGEPAGE`) and commits whole, aligned [`HUGE_PAGE`]s, so the
 //! kernel can back each 2 MiB with one page and one fault instead of 512.
-//! Other platforms commit ordinary pages in smaller steps.
+//! Below that, and on other platforms, regions commit ordinary pages in
+//! smaller steps: a small compilation touches about a dozen regions, and a
+//! huge page for each made the kernel zero some 40 MiB it never used
+//! (`docs/research/startup-cost-2026-12-20.md`).
 //!
 //! Tests can make reservations and commits fail ([`faults`]). Under Miri,
 //! the OS is modelled by one allocation whose uncommitted bytes are
@@ -33,15 +37,19 @@ use std::{
 /// A fixed reservation whose writable prefix grows in page-aligned steps.
 /// The untouched tail remains inaccessible on native platforms.
 pub(crate) struct GrowingRegion {
-    region:     Region,
-    committed:  usize,
+    region:              Region,
+    committed:           usize,
     /// Whether commits cover whole huge pages.
-    huge_pages: bool,
+    huge_pages:          bool,
+    /// Whether the region may still ask for huge pages, which it does once
+    /// it needs more than [`HUGE_PAGES_AFTER`] bytes: a Linux region of at
+    /// least one huge page that starts on a huge-page boundary.
+    huge_page_candidate: bool,
     /// Under Miri, the base as seen through the committed prefix only, so an
     /// access past it is reported as undefined behavior, as the inaccessible
     /// pages would fault natively.
     #[cfg(miri)]
-    view:       NonNull<u8>,
+    view:                NonNull<u8>,
 }
 
 impl GrowingRegion {
@@ -52,6 +60,9 @@ impl GrowingRegion {
     /// step cannot be committed, only the pages `needed` reaches are tried
     /// before reporting failure.
     pub(crate) fn ensure_committed(&mut self, needed: usize) -> io::Result<()> {
+        if self.huge_page_candidate && needed > HUGE_PAGES_AFTER {
+            self.start_huge_pages();
+        }
         let page = self.region.page;
         let target = next_commit(
             self.committed,
@@ -90,25 +101,40 @@ impl GrowingRegion {
         Ok(())
     }
 
-    /// Reserves `bytes`. On Linux, a region of at least one huge page asks
-    /// for transparent huge pages and commits whole ones; if the kernel
-    /// refuses the advice, the region commits ordinary pages instead.
+    /// Reserves `bytes`. The region commits ordinary pages; on Linux, one
+    /// of at least one huge page asks for transparent huge pages once it
+    /// needs more than [`HUGE_PAGES_AFTER`] bytes ([`Self::ensure_committed`]).
     pub(crate) fn reserve(bytes: usize) -> io::Result<Self> {
         let region = Region::reserve(bytes)?;
         #[cfg(all(target_os = "linux", not(miri)))]
-        let huge_pages = region.advise_huge_pages();
+        let candidate = region.may_use_huge_pages();
         #[cfg(not(all(target_os = "linux", not(miri))))]
-        let huge_pages = false;
-        Ok(Self::with_huge_pages(region, huge_pages))
+        let candidate = false;
+        Ok(Self::with_huge_pages(region, false, candidate))
     }
 
-    fn with_huge_pages(region: Region, huge_pages: bool) -> Self {
+    fn with_huge_pages(region: Region, huge_pages: bool, huge_page_candidate: bool) -> Self {
         Self {
             #[cfg(miri)]
             view: committed_view(region.as_ptr(), 0),
             region,
             committed: 0,
             huge_pages,
+            huge_page_candidate,
+        }
+    }
+
+    /// Advises the region from the first huge-page boundary not yet
+    /// committed to its end as transparent huge pages; from then on it
+    /// commits whole huge pages, unless the kernel refused the advice. The
+    /// pages already committed stay ordinary ones, so the kernel does not
+    /// later gather the small prefix into huge pages it never needed.
+    fn start_huge_pages(&mut self) {
+        self.huge_page_candidate = false;
+        #[cfg(all(target_os = "linux", not(miri)))]
+        {
+            self.huge_pages = round_up(self.committed, HUGE_PAGE)
+                .is_some_and(|from| self.region.advise_huge_pages(from));
         }
     }
 
@@ -117,7 +143,11 @@ impl GrowingRegion {
     /// either commit pattern (under Miri too) wherever they run.
     #[cfg(test)]
     pub(crate) fn reserve_with_huge_pages(bytes: usize, huge_pages: bool) -> io::Result<Self> {
-        Ok(Self::with_huge_pages(Region::reserve(bytes)?, huge_pages))
+        Ok(Self::with_huge_pages(
+            Region::reserve(bytes)?,
+            huge_pages,
+            false,
+        ))
     }
 
     /// The bytes committed from the region's start.
@@ -239,25 +269,34 @@ impl Region {
         self.reserved
     }
 
-    /// Advises the whole region as transparent huge pages, reporting whether
-    /// the kernel accepted the advice. The region must span at least one huge
-    /// page and start on a huge-page boundary; a page size other than 4 KiB,
-    /// where a huge page may not be 2 MiB, gets no advice.
+    /// Whether the region can be backed by transparent huge pages: it spans
+    /// at least one huge page and starts on a huge-page boundary, with a
+    /// page size of 4 KiB (with another, a huge page may not be 2 MiB).
     #[cfg(all(target_os = "linux", not(miri)))]
-    fn advise_huge_pages(&self) -> bool {
-        if self.page != 4096
-            || self.reserved < HUGE_PAGE
-            || !(self.base.as_ptr() as usize).is_multiple_of(HUGE_PAGE)
+    fn may_use_huge_pages(&self) -> bool {
+        self.page == 4096
+            && self.reserved >= HUGE_PAGE
+            && (self.base.as_ptr() as usize).is_multiple_of(HUGE_PAGE)
+    }
+
+    /// Advises the region from `offset`, a huge-page boundary, to its end as
+    /// transparent huge pages, reporting whether the kernel accepted the
+    /// advice. The region must satisfy [`Self::may_use_huge_pages`].
+    #[cfg(all(target_os = "linux", not(miri)))]
+    fn advise_huge_pages(&self, offset: usize) -> bool {
+        if !self.may_use_huge_pages()
+            || !offset.is_multiple_of(HUGE_PAGE)
+            || offset >= self.reserved
         {
             return false;
         }
-        // SAFETY: the range is this region's own mapping, and MADV_HUGEPAGE
-        // only changes how the kernel backs its pages, not their contents or
-        // protection.
+        // SAFETY: the range lies in this region's own mapping, and
+        // MADV_HUGEPAGE only changes how the kernel backs its pages, not
+        // their contents or protection.
         let advised = unsafe {
             libc::madvise(
-                self.base.as_ptr().cast(),
-                self.reserved,
+                self.base.as_ptr().wrapping_add(offset).cast(),
+                self.reserved - offset,
                 libc::MADV_HUGEPAGE,
             )
         };
@@ -355,22 +394,32 @@ const FIRST_COMMIT_STEP: usize = 64 * 1024;
 /// hundreds of first-touch page faults, which cost far more, and the
 /// ten-odd regions of a compilation together leave at most about 10 MiB
 /// committed ahead of use. Doubling without a cap left up to half of a large
-/// region committed but never written. A huge-page region instead commits
-/// up to the next [`HUGE_PAGE`] boundary, under one huge page beyond what
-/// was asked for.
+/// region committed but never written. A region past [`HUGE_PAGES_AFTER`]
+/// instead commits up to the next [`HUGE_PAGE`] boundary, under one huge
+/// page beyond what was asked for.
 pub(crate) const MAX_COMMIT_STEP: usize = 1024 * 1024;
 
 /// A transparent huge page: one page-table entry maps 2 MiB on x86-64 and
-/// 64-bit Arm with 4 KiB pages. A Linux region commits whole, aligned huge
-/// pages, because the kernel backs a range with one only when all 2 MiB of
-/// it are mapped with the same protection. A huge page is backed in full
-/// once any byte of it is touched, so on Linux every region in use holds at
-/// least 2 MiB.
+/// 64-bit Arm with 4 KiB pages. A Linux region past [`HUGE_PAGES_AFTER`]
+/// commits whole, aligned huge pages, because the kernel backs a range with
+/// one only when all 2 MiB of it are mapped with the same protection. A huge
+/// page is backed in full once any byte of it is touched.
 pub(crate) const HUGE_PAGE: usize = 2 * 1024 * 1024;
 
+/// How many bytes a region commits in ordinary pages before it asks for
+/// transparent huge pages. Asking at once made every region of a small
+/// compilation cost a 2 MiB page the kernel had to find and zero (or, with
+/// memory fragmented, a failed compaction) for a few KiB of use. At 8 MiB a
+/// configure probe or a source file with the C library's headers asks for
+/// at most one, while a large unit's biggest regions (the token array, the
+/// translation-unit arena, semantic analysis's tables) still get them;
+/// thresholds from 4 to 32 MiB measured alike on large inputs
+/// (`docs/research/startup-cost-2026-12-20.md`).
+pub(crate) const HUGE_PAGES_AFTER: usize = 4 * HUGE_PAGE;
+
 /// The most a region can commit beyond what it was asked for: one commit
-/// step, or on Linux, where regions may commit whole huge pages, just under
-/// one huge page.
+/// step, or on Linux, where a large region commits whole huge pages, just
+/// under one huge page.
 #[cfg(all(test, target_os = "linux", not(miri)))]
 pub(crate) const MAX_COMMIT_AHEAD: usize = HUGE_PAGE;
 
@@ -1209,36 +1258,105 @@ mod tests {
         None
     }
 
+    #[test]
+    fn regions_commit_ordinary_pages_up_to_the_huge_page_threshold() {
+        let mut region = GrowingRegion::reserve(REGION_BYTES).unwrap();
+        region.ensure_committed(1).unwrap();
+        assert_eq!(region.committed(), FIRST_COMMIT_STEP);
+        region.ensure_committed(HUGE_PAGES_AFTER).unwrap();
+        assert_eq!(region.committed(), HUGE_PAGES_AFTER);
+        assert!(!region.huge_pages);
+        region.ensure_committed(HUGE_PAGES_AFTER + 1).unwrap();
+        if region.huge_pages {
+            // Past the threshold the next commit ends on a huge-page
+            // boundary, at most one huge page beyond what was needed.
+            assert_eq!(region.committed(), HUGE_PAGES_AFTER + HUGE_PAGE);
+        } else {
+            assert_eq!(region.committed(), HUGE_PAGES_AFTER + MAX_COMMIT_STEP);
+        }
+        // Elsewhere, and under Miri, regions never commit huge pages.
+        #[cfg(not(all(target_os = "linux", not(miri))))]
+        assert!(!region.huge_pages);
+    }
+
     #[cfg(all(target_os = "linux", not(miri)))]
     #[test]
-    fn linux_regions_start_on_a_huge_page_and_commit_whole_advised_huge_pages() {
+    fn linux_regions_advise_huge_pages_only_past_the_threshold() {
         let mut region = GrowingRegion::reserve(REGION_BYTES).unwrap();
         let base = region.as_ptr().as_ptr() as usize;
         assert!(base.is_multiple_of(HUGE_PAGE), "{base:#x}");
+        let has = |flags: &str, flag: &str| flags.split(' ').any(|each| each == flag);
+        region.ensure_committed(HUGE_PAGES_AFTER).unwrap();
+        // Below the threshold the region is one writable mapping of ordinary
+        // pages and one inaccessible rest, neither advised.
+        let (small_end, small_flags) = mapping_at(base).unwrap();
+        assert_eq!(small_end, base + HUGE_PAGES_AFTER);
+        assert!(!has(&small_flags, "hg"), "{small_flags}");
+        let (_, rest_flags) = mapping_at(small_end).unwrap();
+        assert!(!has(&rest_flags, "hg"), "{rest_flags}");
+        region.ensure_committed(HUGE_PAGES_AFTER + 1).unwrap();
         if !std::path::Path::new("/sys/kernel/mm/transparent_hugepage").exists() {
             // A kernel without transparent huge pages refuses the advice.
             assert!(!region.huge_pages);
             return;
         }
         assert!(region.huge_pages);
-        region.ensure_committed(HUGE_PAGE + 1).unwrap();
-        assert_eq!(region.committed(), 2 * HUGE_PAGE);
-        let byte = region.as_ptr().as_ptr().wrapping_add(HUGE_PAGE);
+        assert_eq!(region.committed(), HUGE_PAGES_AFTER + HUGE_PAGE);
+        let byte = region.as_ptr().as_ptr().wrapping_add(HUGE_PAGES_AFTER);
         // SAFETY: the byte lies in the committed prefix.
         unsafe {
             byte.write_volatile(1);
         }
-        let has = |flags: &str, flag: &str| flags.split(' ').any(|each| each == flag);
-        // The committed huge pages are one writable, advised mapping, and the
-        // reserved rest of the region another, inaccessible one.
-        let (committed_end, committed_flags) = mapping_at(base).unwrap();
-        assert_eq!(committed_end, base + 2 * HUGE_PAGE);
-        assert!(has(&committed_flags, "hg"), "{committed_flags}");
-        assert!(has(&committed_flags, "wr"), "{committed_flags}");
-        let (rest_end, rest_flags) = mapping_at(committed_end).unwrap();
+        // The ordinary pages committed first stay unadvised; the first huge
+        // page past them and the reserved rest are advised.
+        let (small_end, small_flags) = mapping_at(base).unwrap();
+        assert_eq!(small_end, base + HUGE_PAGES_AFTER);
+        assert!(!has(&small_flags, "hg"), "{small_flags}");
+        assert!(has(&small_flags, "wr"), "{small_flags}");
+        let (huge_end, huge_flags) = mapping_at(small_end).unwrap();
+        assert_eq!(huge_end, base + HUGE_PAGES_AFTER + HUGE_PAGE);
+        assert!(has(&huge_flags, "hg"), "{huge_flags}");
+        assert!(has(&huge_flags, "wr"), "{huge_flags}");
+        let (rest_end, rest_flags) = mapping_at(huge_end).unwrap();
         assert_eq!(rest_end, base + REGION_BYTES);
         assert!(has(&rest_flags, "hg"), "{rest_flags}");
         assert!(!has(&rest_flags, "wr"), "{rest_flags}");
+    }
+
+    /// A prefix that ends inside a huge page, as a failed commit step can
+    /// leave it, is not advised: the advice starts at the next boundary.
+    #[cfg(all(target_os = "linux", not(miri)))]
+    #[test]
+    fn huge_page_advice_starts_at_the_boundary_after_the_committed_prefix() {
+        let mut region = GrowingRegion::reserve(REGION_BYTES).unwrap();
+        let base = region.as_ptr().as_ptr() as usize;
+        let page = region.region.page;
+        region
+            .ensure_committed(HUGE_PAGES_AFTER - HUGE_PAGE)
+            .unwrap();
+        {
+            let _limited = faults::limit_commits(page);
+            region
+                .ensure_committed(HUGE_PAGES_AFTER - HUGE_PAGE + 1)
+                .unwrap();
+        }
+        let committed = region.committed();
+        assert_eq!(committed, HUGE_PAGES_AFTER - HUGE_PAGE + page);
+        region.ensure_committed(HUGE_PAGES_AFTER + 1).unwrap();
+        if !region.huge_pages {
+            return;
+        }
+        let boundary = committed.next_multiple_of(HUGE_PAGE);
+        assert_eq!(region.committed(), HUGE_PAGES_AFTER + HUGE_PAGE);
+        let has = |flags: &str, flag: &str| flags.split(' ').any(|each| each == flag);
+        let (end, flags) = mapping_at(base).unwrap();
+        assert_eq!(end, base + boundary);
+        assert!(!has(&flags, "hg"), "{flags}");
+        assert!(has(&flags, "wr"), "{flags}");
+        let (huge_end, huge_flags) = mapping_at(end).unwrap();
+        assert_eq!(huge_end, base + region.committed());
+        assert!(has(&huge_flags, "hg"), "{huge_flags}");
+        assert!(has(&huge_flags, "wr"), "{huge_flags}");
     }
 
     #[test]
