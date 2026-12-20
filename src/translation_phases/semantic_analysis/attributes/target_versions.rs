@@ -676,27 +676,49 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
 
     /// bcc's refusal, by name, of `what` at `source`.
     /// Refuses by name each `#pragma weak` whose `NAME` or `TARGET` is the
-    /// external multiversioned function `name`. Clang carries a pragma out
-    /// on the declaration it finds where it reads it: one before a first
-    /// `default` declaration makes the default version weak, one before
-    /// another version is `attribute 'target' multiversioning cannot be
-    /// combined with attribute 'weak'`, and one after the second version
-    /// finds an overload set and reports `weak identifier 'f' never
-    /// declared`; bcc does not follow it there.
-    fn refuse_weak_pragmas_of(&mut self, name: crate::util::string_cache::StringCacheId) {
+    /// multiversioned function `name`: every one of an external function,
+    /// and those of a `static` one after its first declaration, binding
+    /// `after`. Clang carries a pragma out on the declaration it finds where
+    /// it reads it: one before a first `default` declaration makes the
+    /// default version weak, one before another version is `attribute
+    /// 'target' multiversioning cannot be combined with attribute 'weak'`,
+    /// and one after the second version finds an overload set and reports
+    /// `weak identifier 'f' never declared`; bcc does not follow it there.
+    /// A `static` function's pragma before all its declarations is never
+    /// declared in both.
+    fn refuse_weak_pragmas_of(
+        &mut self,
+        name: crate::util::string_cache::StringCacheId,
+        external: bool,
+        after: Option<usize>,
+    ) {
+        let first = after.and_then(|binding| {
+            self.context
+                .token_position(self.bindings[binding].name.source_vectors)
+        });
+        let follows = |source: SourceVectors| {
+            external
+                || first.is_some_and(|first| {
+                    self.context
+                        .token_position(source)
+                        .is_none_or(|pragma| pragma > first)
+                })
+        };
         let mut sources = ArenaVec::new_in(self.scratch);
         sources.extend(
             self.context
                 .weak_pragmas
                 .iter()
-                .filter(|&&(_, pragma, _)| pragma == name)
+                .filter(|&&(_, pragma, source)| pragma == name && follows(source))
                 .map(|&(.., source)| source),
         );
         sources.extend(
             self.context
                 .weak_alias_pragmas
                 .iter()
-                .filter(|pragma| pragma.name == name || pragma.target == name)
+                .filter(|pragma| {
+                    (pragma.name == name || pragma.target == name) && follows(pragma.source)
+                })
                 .map(|pragma| pragma.source),
         );
         for source in sources {
@@ -1439,6 +1461,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             if fallback.is_none() && self.versions_pass_wide_vector(set) {
                 fallback = Some("passing or returning a vector of 32 bytes or more");
             }
+            // Another unit's resolver names the versions of an external
+            // function, so only a `static` one may run its default alone.
+            let external = self.bindings[first.latest].linkage != Linkage::Internal;
             let mut bindings = ArenaVec::new_in(self.types.tu);
             bindings.extend(
                 self.attributes
@@ -1449,12 +1474,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     .map(|(&binding, &(_, version))| (binding, version)),
             );
             bindings.sort_unstable();
-            // Another unit's resolver names the versions of an external
-            // function, so only a `static` one may run its default alone.
-            let external = self.bindings[first.latest].linkage != Linkage::Internal;
-            if external {
-                self.refuse_weak_pragmas_of(self.bindings[first.latest].name.name);
-            }
+            // A `static` function's pragma before all its declarations is
+            // never declared, in Clang as in bcc.
+            let after = (!external)
+                .then(|| bindings.first().map(|&(binding, _)| binding))
+                .flatten();
+            self.refuse_weak_pragmas_of(self.bindings[first.latest].name.name, external, after);
             if external && let Some(reason) = fallback {
                 let what = format_in!(self.scratch, "versions of an external function {reason}");
                 self.with_report_order(

@@ -411,8 +411,9 @@ mod tests {
     /// reads the pragma: the default version becomes weak, a later version
     /// is an error, or the overload set is never declared. bcc refuses a
     /// pragma naming an external multiversioned function by name, before,
-    /// between or after its versions, as `NAME` or as `TARGET`; a `static`
-    /// one is never declared in both.
+    /// between or after its versions, as `NAME` or as `TARGET`, and one of a
+    /// `static` function after its first declaration; a `static` one's
+    /// pragma before all its declarations is never declared in both.
     #[test]
     fn weak_pragmas_of_a_multiversioned_function_are_refused_by_name() {
         let default = "__attribute__((target(\"default\"))) int f(void) { return 11; }\n";
@@ -434,6 +435,15 @@ mod tests {
                 );
             }
         }
+        let between = format!("static {avx2}#pragma weak f\nstatic {default}");
+        let stderr = text(&diagnose(&between).stderr);
+        assert!(
+            stderr.contains(
+                "unit.c:2:14: error: bcc does not implement '#pragma weak' naming a \
+                 multiversioned function"
+            ),
+            "{stderr}"
+        );
         let source =
             format!("#pragma weak f\nstatic {default}static {avx2}int g(void) {{ return f(); }}\n");
         let output = diagnose(&source);
