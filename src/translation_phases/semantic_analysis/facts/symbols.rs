@@ -153,6 +153,8 @@ pub(crate) struct TargetVersion<'tu> {
     /// Clang emitted its body as the plain function's, so its static
     /// objects are named after the function's own symbol.
     pub(crate) plain_statics: bool,
+    /// The unit defines it.
+    pub(crate) defined:       bool,
 }
 
 /// Attributes merged over every declaration of one entity.
@@ -455,8 +457,10 @@ impl UnsupportedAttribute {
             | Self::CallingConvention => "calling conventions",
             | Self::Naked => "naked functions",
             | Self::Multiversioning =>
-                "function multiversioning other than `target_clones` (`target(\"default\")`, \
-                 `target` on several definitions, `cpu_dispatch`, `cpu_specific`, `target_version`)",
+                "function multiversioning bcc does not implement (`target_clones` lists that \
+                 differ between declarations, a `#pragma clang attribute` region's `target` on a \
+                 redeclaration, an alias of a multiversioned function whose plain symbol the unit \
+                 does not define, `cpu_dispatch`, `cpu_specific`, `target_version`)",
             | Self::OptimizeMeaning =>
                 "an `optimize` attribute option that would change what the program means, such as \
                  `wrapv`, `fast-math` or `no-builtin`",

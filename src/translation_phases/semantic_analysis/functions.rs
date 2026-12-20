@@ -2383,6 +2383,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             name,
             initializer_value: self.functions.initializer_value,
             sizeof: self.functions.sizeof,
+            unevaluated: self.unevaluated_operands > 0,
             inline_function,
             dll_import,
             // Elision also removes static initializer data. Otherwise #117's
@@ -2813,7 +2814,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// used, with the function whose body names each, if a function's does.
     pub(super) fn evaluated_uses(&self) -> impl Iterator<Item = (usize, Option<usize>)> + '_ {
         self.functions.uses.iter().filter_map(|usage| {
-            if usage.sizeof.is_some() {
+            if usage.sizeof.is_some() || usage.unevaluated {
                 return None;
             }
             let owner = match usage.owner {
@@ -3573,6 +3574,9 @@ struct Use {
     name:              Identifier,
     initializer_value: Option<usize>,
     sizeof:            Option<usize>,
+    /// Named in an unevaluated operand (`_Generic`'s controlling
+    /// expression, `sizeof`, `typeof`).
+    unevaluated:       bool,
     inline_function:   Option<usize>,
     /// Whether the reference named an imported declaration, for an entity
     /// with linkage.

@@ -1912,6 +1912,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     self.error(SemanticErrorKind::IfuncTarget, request.source, None, None);
                     continue;
                 },
+                // A version's symbol, which Clang's alias may name.
+                | Err(SemanticErrorKind::AliasTarget) if self.names_version(request.target) => {
+                    self.refuse_version_alias(request.source);
+                    continue;
+                },
                 | Err(kind) => {
                     self.error(kind, request.source, None, None);
                     continue;

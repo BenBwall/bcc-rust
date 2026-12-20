@@ -1575,6 +1575,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // A version of a multiversioned function redeclares only its own
         // version's declarations, and one Clang refuses redeclares nothing.
         let version = self.attributes.versions.pending.take();
+        let linked = previous;
         let (previous, composite_prior) = match version {
             | Some(super::attributes::VersionBinding::Version { previous, .. }) =>
                 (previous, previous),
@@ -1725,8 +1726,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             value,
         });
         // Retain the rejected occurrence without changing ordinary or linkage
-        // lookup.
+        // lookup, except that a rejected block-scope declaration of a
+        // multiversioned function still makes the function visible in its
+        // block, over an object of an enclosing block that hid it, so its
+        // uses report nothing more, as in Clang.
         if !compatible || version == Some(super::attributes::VersionBinding::Rejected) {
+            if compatible
+                && let Some(linked) = linked
+                && self
+                    .lookup(Namespace::Ordinary, name.name)
+                    .is_some_and(|entry| entry.binding != linked && entry.scope != self.scope)
+            {
+                self.install(name, Namespace::Ordinary, linked);
+            }
             return;
         }
         self.install(name, Namespace::Ordinary, index);

@@ -125,6 +125,9 @@ pub(in crate::translation_phases::semantic_analysis) struct VersionState<'s> {
     /// The first attribute each function was given that Clang refuses
     /// beside `target` multiversioning, and where.
     pub(super) blockers: ArenaMap<'s, EntityId, (&'s str, SourceVectors)>,
+    /// The first attribute of [`VERSION_ATTRIBUTES`] each function's
+    /// declarations wrote, and where.
+    pub(super) companions: ArenaMap<'s, EntityId, (&'s str, SourceVectors)>,
     /// The calling convention each function's declarations first wrote.
     conventions: ArenaMap<'s, EntityId, &'s str>,
     /// Whether any declaration has met Clang's multiversioning, which the
@@ -138,6 +141,9 @@ pub(in crate::translation_phases::semantic_analysis) struct VersionState<'s> {
     /// Whether the declaration being bound has an assembler label, which
     /// Clang refuses beside multiversioning as its `asm` attribute.
     labelled: bool,
+    /// The name of the declaration being classified, which Clang's errors
+    /// about earlier declarations are reported after.
+    trigger: Option<SourceVectors>,
 }
 
 /// One version of a multiversioned function as analysis reads it.
@@ -164,11 +170,13 @@ impl<'s> VersionState<'s> {
             chains:      ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
             inline:      ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
             blockers:    ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
+            companions:  ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
             conventions: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
             active:      false,
             pending:     None,
             callees:     ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
             labelled:    false,
+            trigger:     None,
         }
     }
 }
@@ -193,10 +201,15 @@ fn parse_text<'t, 'a>(text: &'t str, arena: &'a Bump) -> ParsedText<'t, 'a> {
         return parsed;
     }
     for part in text.split(',').map(str::trim) {
+        // Clang reads an empty `arch=` or `tune=` as none.
         if let Some(arch) = part.strip_prefix("arch=") {
-            parsed.arch = parsed.arch.or(Some(arch.trim()));
+            parsed.arch = parsed
+                .arch
+                .or(Some(arch.trim()).filter(|arch| !arch.is_empty()));
         } else if let Some(tune) = part.strip_prefix("tune=") {
-            parsed.tune = parsed.tune.or(Some(tune.trim()));
+            parsed.tune = parsed
+                .tune
+                .or(Some(tune.trim()).filter(|tune| !tune.is_empty()));
         } else if part.starts_with("fpmath=") || part.starts_with("branch-protection=") {
         } else if let Some(feature) = part.strip_prefix("no-") {
             parsed.features.push((false, feature));
@@ -210,6 +223,10 @@ fn parse_text<'t, 'a>(text: &'t str, arena: &'a Bump) -> ParsedText<'t, 'a> {
         .sort_by(|left, right| (!left.0, left.1).cmp(&(!right.0, right.1)));
     parsed
 }
+
+/// The attributes Clang keeps beside multiversioning that belong to the
+/// declaration they are written on, which bcc refuses on a version.
+const VERSION_ATTRIBUTES: &[&str] = &["nothrow", "nonnull", "used", "noreturn"];
 
 /// The attributes Clang takes beside `target` multiversioning
 /// (`AttrCompatibleWithMultiVersion` and `checkNonMultiVersionCompatAttributes`
@@ -284,6 +301,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         } else {
             linkage
         };
+        self.attributes.versions.trigger = Some(name.source_vectors);
         let outcome = self.classify_text(
             name,
             text,
@@ -294,6 +312,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             specifiers,
             declarator,
         );
+        self.attributes.versions.trigger = None;
         (outcome, text.is_some())
     }
 
@@ -312,6 +331,19 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         specifiers: Option<&'tu SpecifierExtension<'tu>>,
         declarator: Declarator<'tu>,
     ) -> VersionBinding {
+        // A name that this scope declares as an object, a typedef or an
+        // enumerator: `bind` reports the redeclaration as a different kind
+        // of symbol. One an enclosing block declares hides the function,
+        // which a block-scope `extern` declaration still redeclares.
+        if let Some(entry) = self.lookup(
+            crate::translation_phases::semantic_analysis::Namespace::Ordinary,
+            name.name,
+        ) && entry.scope == self.scope
+            && self.bindings[entry.binding].kind
+                != crate::translation_phases::semantic_analysis::BindingKind::Function
+        {
+            return VersionBinding::Plain;
+        }
         let previous = self.version_previous_declaration(name.name);
         let set = previous.map(|old| (old, self.entity_of(old)));
         let multiversioned = set.and_then(|(_, entity)| {
@@ -322,6 +354,22 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 .then_some(entity)
         });
         if text.is_none() && multiversioned.is_none() {
+            // `target_clones` after a declaration with a `target` of its own:
+            // Clang's two kinds of multiversioning on one function.
+            if let Some((old, entity)) = set
+                && self.attributes.targets.contains_key(&entity)
+                && self.writes_clones(specifiers, declarator)
+            {
+                self.version_error(
+                    "multiversioning attributes cannot be combined",
+                    name.source_vectors,
+                    Some((
+                        self.bindings[old].name.source_vectors,
+                        VersionNote::Previous,
+                    )),
+                );
+                return VersionBinding::Rejected;
+            }
             return VersionBinding::Plain;
         }
         let source = name.source_vectors;
@@ -364,12 +412,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
         }
         let Some((old, entity)) = set else {
-            if text != Some("default") || self.check_additional_rules(None, &new, true) {
-                return if text == Some("default") {
-                    VersionBinding::Rejected
-                } else {
-                    VersionBinding::Plain
-                };
+            if text != Some("default") {
+                return VersionBinding::Plain;
+            }
+            if self.check_additional_rules(None, &new, true) || self.unsupported_version(&new, None)
+            {
+                return VersionBinding::Rejected;
             }
             return self.open_versions(None, "default");
         };
@@ -382,6 +430,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             return VersionBinding::Rejected;
         };
         if multiversioned.is_some() {
+            if self.unsupported_version(&new, Some((old, entity))) {
+                return VersionBinding::Rejected;
+            }
             return self.add_version(old, entity, text, &new);
         }
         let old_text = self
@@ -392,6 +443,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         // A simple redeclaration, which leaves the function as it was.
         if text != "default" && old_text.is_none_or(|old_text| old_text == text) {
             return VersionBinding::Plain;
+        }
+        if self.unsupported_version(&new, Some((old, entity))) {
+            return VersionBinding::Rejected;
         }
         self.cause_versions(old, entity, old_text, text, &new)
     }
@@ -429,6 +483,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 new.source,
                 Some((old_source, VersionNote::Previous)),
             );
+            return VersionBinding::Rejected;
+        }
+        if self.differing_parameters(old, new) {
             return VersionBinding::Rejected;
         }
         // Clang allows declarations without `target` before the first
@@ -540,6 +597,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         if self.check_version_value(text, new.source, None)
             || self.check_additional_rules(Some(old), new, false)
+            || self.differing_parameters(old, new)
         {
             return VersionBinding::Rejected;
         }
@@ -556,6 +614,91 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             version: u32::try_from(versions).unwrap_or(u32::MAX),
             previous: None,
         }
+    }
+
+    /// What bcc does not implement of a declaration Clang takes as a version
+    /// of a multiversioned function, refused by name: one at block scope, a
+    /// non-`static` `inline` one (whose versions Clang emits by the policy
+    /// of each declaration), and the attributes Clang keeps beside
+    /// multiversioning, which belong to the declaration they are written
+    /// on, written on it or on an earlier declaration of the function.
+    /// Returns whether it refused the declaration.
+    fn unsupported_version(
+        &mut self,
+        new: &NewDeclaration<'tu>,
+        old: Option<(usize, EntityId)>,
+    ) -> bool {
+        let refusal = if self.scope != 0 {
+            Some("a block-scope declaration of a multiversioned function")
+        } else if new.inline && new.linkage != Linkage::Internal {
+            Some("a multiversioned function declared 'inline' without 'static'")
+        } else {
+            let written = self.new_companion(new).or_else(|| {
+                old.and_then(|(_, entity)| {
+                    self.attributes
+                        .versions
+                        .companions
+                        .get(&entity)
+                        .map(|&(name, _)| name)
+                })
+            });
+            written.map(|name| {
+                &*format_in!(
+                    self.scratch,
+                    "attribute '{name}' on a multiversioned function"
+                )
+            })
+        };
+        let Some(what) = refusal else {
+            return false;
+        };
+        self.version_refusal(what, new.source);
+        true
+    }
+
+    /// Refuses a new version whose parameter types differ from the earlier
+    /// declaration `old`'s: Clang makes it an overload with a resolver of
+    /// its own, which bcc does not. Returns whether it refused it.
+    fn differing_parameters(&mut self, old: usize, new: &NewDeclaration<'tu>) -> bool {
+        if self
+            .types
+            .composite(self.bindings[old].ty, new.ty)
+            .is_some()
+        {
+            return false;
+        }
+        self.version_refusal(
+            "versions of a multiversioned function with different parameter types",
+            new.source,
+        );
+        true
+    }
+
+    /// bcc's refusal, by name, of `what` at `source`.
+    fn version_refusal(&mut self, what: &str, source: SourceVectors) {
+        let message = format_in!(self.scratch, "bcc does not implement {what}");
+        self.version_error(message, source, None);
+    }
+
+    /// The first attribute of the new declaration that Clang keeps beside
+    /// multiversioning and bcc does not implement on a version.
+    fn new_companion(&self, new: &NewDeclaration<'tu>) -> Option<&'s str> {
+        for list in self.declaration_attribute_lists(new.specifiers, Some(new.declarator)) {
+            for attribute in written::written(list, self.context) {
+                if VERSION_ATTRIBUTES.contains(&attribute.name)
+                    && super::catalog::rule(
+                        list.syntax,
+                        attribute.namespace,
+                        attribute.name,
+                        self.context.configuration,
+                    )
+                    .is_some()
+                {
+                    return Some(self.scratch.alloc_str(attribute.name));
+                }
+            }
+        }
+        None
     }
 
     /// Makes every earlier declaration of `entity` one of version `index`.
@@ -639,6 +782,30 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.attributes.versions.active = true;
             },
         }
+    }
+
+    /// Whether the symbol `name` is one of a version of a multiversioned
+    /// function of the unit: the function's name, a dot and more.
+    pub(super) fn names_version(&self, name: crate::util::string_cache::StringCacheId) -> bool {
+        if !self.attributes.versions.active {
+            return false;
+        }
+        let Some((base, _)) = self.context.string_cache.at(name).split_once('.') else {
+            return false;
+        };
+        self.attributes.versions.sets.values().any(|set| {
+            set.first().is_some_and(|entry| {
+                self.context
+                    .string_cache
+                    .at(self.bindings[entry.latest].name.name)
+                    == base
+            })
+        })
+    }
+
+    /// bcc's refusal of an alias of a version's symbol.
+    pub(super) fn refuse_version_alias(&mut self, source: SourceVectors) {
+        self.version_refusal("an alias of a version of a multiversioned function", source);
     }
 
     /// Whether `binding` is a declaration Clang refused as a version.
@@ -728,13 +895,22 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let Some((entity, _)) = self.version_of(binding) else {
             return false;
         };
-        let has_default = self
+        let (has_default, versions) = self
             .attributes
             .versions
             .sets
             .get(&entity)
-            .is_some_and(|set| set.iter().any(|entry| entry.text == "default"));
-        if has_default {
+            .map_or((false, 0), |set| {
+                (set.iter().any(|entry| entry.text == "default"), set.len())
+            });
+        // Two versions or more make the name an overload set, which only a
+        // call or a conversion to a function pointer resolves: an
+        // unevaluated operand (`sizeof`, `typeof`, `_Generic`'s controlling
+        // expression) resolves nothing.
+        let unresolved = !callee
+            && versions >= 2
+            && (self.unevaluated_operand() || self.unevaluated_operands > 0);
+        if has_default && !unresolved {
             return false;
         }
         let message = if callee {
@@ -773,25 +949,37 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 {
                     continue;
                 }
-                let tokens = &list.tokens[attribute.index + 2..][..attribute.arguments?.len()];
-                let mut text = None::<&str>;
-                for token in tokens {
-                    let TokenType::String(StringTokenType::String(id)) = token.kind else {
-                        return None;
-                    };
-                    let decoded = self.context.literal_text_in(self.scratch, id, false)?;
-                    text = Some(
-                        text.map_or(decoded, |text| format_in!(self.scratch, "{text}{decoded}")),
-                    );
+                // Clang drops a `target` it cannot read, with its warning or
+                // error, and keeps the next.
+                if let Some(text) =
+                    self.version_attribute_text(list, attribute.index, attribute.arguments)
+                    && (text == "default" || target_attribute_faults(text, true).next().is_none())
+                {
+                    return Some(text);
                 }
-                let text = text?;
-                if text != "default" && target_attribute_faults(text, true).next().is_some() {
-                    return None;
-                }
-                return Some(text);
             }
         }
         None
+    }
+
+    /// The text of the `target` attribute at `index` of `list`, whose
+    /// arguments are `arguments`, if they are string literals.
+    fn version_attribute_text(
+        &self,
+        list: &'tu crate::translation_phases::parsing::AttributeSpecifier<'tu>,
+        index: usize,
+        arguments: Option<&[crate::translation_phases::preprocessing::Token]>,
+    ) -> Option<&'s str> {
+        let tokens = &list.tokens[index + 2..][..arguments?.len()];
+        let mut text = None::<&str>;
+        for token in tokens {
+            let TokenType::String(StringTokenType::String(id)) = token.kind else {
+                return None;
+            };
+            let decoded = self.context.literal_text_in(self.scratch, id, false)?;
+            text = Some(text.map_or(decoded, |text| format_in!(self.scratch, "{text}{decoded}")));
+        }
+        text
     }
 
     /// Whether the declaration writes `target_clones`.
@@ -1019,7 +1207,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         for list in self.declaration_attribute_lists(new.specifiers, Some(new.declarator)) {
             for attribute in written::written(list, self.context) {
-                if blocks_versions(list.syntax, attribute.namespace, attribute.name, self) {
+                let rule = super::catalog::rule(
+                    list.syntax,
+                    attribute.namespace,
+                    attribute.name,
+                    self.context.configuration,
+                );
+                if clang_blocks(rule, attribute.name, new.inline, self) {
                     return Some(self.scratch.alloc_str(attribute.name));
                 }
             }
@@ -1058,14 +1252,22 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         source: SourceVectors,
     ) {
         let convention = matches!(rule, Rule::Convention(_));
-        let blocks =
-            !convention && !matches!(rule, Rule::Ignored) && !VERSION_COMPANIONS.contains(&name);
-        if !convention && !blocks {
+        let inline = self.attributes.versions.inline.contains(&binding);
+        let blocks = clang_blocks(Some(rule), name, inline, self);
+        let companion = VERSION_ATTRIBUTES.contains(&name);
+        if !convention && !blocks && !companion {
             return;
         }
         let entity = self.entity_of(binding);
         let name: &str = self.scratch.alloc_str(name);
-        if convention {
+        if companion {
+            _ = self
+                .attributes
+                .versions
+                .companions
+                .entry(entity)
+                .or_insert((name, source));
+        } else if convention {
             _ = self
                 .attributes
                 .versions
@@ -1106,12 +1308,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         note: Option<(SourceVectors, VersionNote)>,
     ) {
         let text = self.context.string_cache.intern(message);
-        self.error(
-            SemanticErrorKind::Multiversion(note.map_or(VersionNote::Previous, |(_, note)| note)),
-            source,
-            Some(text),
-            note.map(|(place, _)| place),
-        );
+        let kind =
+            SemanticErrorKind::Multiversion(note.map_or(VersionNote::Previous, |(_, note)| note));
+        let place = note.map(|(place, _)| place);
+        match self.attributes.versions.trigger {
+            // Clang reports an earlier declaration's fault once it reads the
+            // declaration that makes the function multiversioned.
+            | Some(trigger) if trigger != source => self.with_report_order(
+                crate::translation_phases::semantic_analysis::ReportOrder::ReadAt(trigger),
+                |analyzer| analyzer.error(kind, source, Some(text), place),
+            ),
+            | _ => self.error(kind, source, Some(text), place),
+        }
     }
 
     /// Settles each multiversioned function once the unit is analyzed:
@@ -1150,14 +1358,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         features:      &[],
                         priority:      0,
                         plain_statics: entry.early,
+                        defined:       entry.definition.is_some(),
                     });
                     continue;
                 }
+                // A version that only tunes Clang names `f.` and tests nothing.
                 let parsed = parse_text(entry.text, self.scratch);
-                if parsed.arch.is_none() && parsed.features.is_empty() {
-                    // Clang names such a version `f.` and never chooses it.
-                    _ = fallback.get_or_insert("with a version that only tunes (`tune=`)");
-                }
                 let mut ordered = ArenaVec::new_in(self.scratch);
                 ordered.extend(parsed.features.iter().map(|&(_, feature)| feature));
                 // Clang orders the features of the symbol by priority.
@@ -1192,6 +1398,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     priority:      clang_version_priority(ordered.iter().copied(), parsed.arch)
                         .unwrap_or(0),
                     plain_statics: entry.early,
+                    defined:       entry.definition.is_some(),
                 });
             }
             if fallback.is_none() && self.versions_pass_wide_vector(set) {
@@ -1207,7 +1414,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     .map(|(&binding, &(_, version))| (binding, version)),
             );
             bindings.sort_unstable();
-            if let Some(reason) = fallback {
+            // Another unit's resolver names the versions of an external
+            // function, so only a `static` one may run its default alone.
+            let external = self.bindings[first.latest].linkage != Linkage::Internal;
+            if external && let Some(reason) = fallback {
+                let what = format_in!(self.scratch, "versions of an external function {reason}");
+                self.with_report_order(
+                    crate::translation_phases::semantic_analysis::ReportOrder::AtOwnPlace,
+                    |analyzer| analyzer.version_refusal(what, source),
+                );
+            } else if let Some(reason) = fallback {
                 let message = format_in!(
                     self.scratch,
                     "'target' multiversioning ignored: bcc makes no versions of a function \
@@ -1260,16 +1476,23 @@ struct NewDeclaration<'tu> {
     declarator: Declarator<'tu>,
 }
 
-/// Whether an attribute written `name` blocks `target` multiversioning.
-fn blocks_versions(
-    syntax: crate::translation_phases::parsing::AttributeSyntax,
-    namespace: Option<&str>,
+/// Whether Clang refuses an attribute written `name`, whose rule is `rule`,
+/// beside `target` multiversioning: one it keeps on the declaration, other
+/// than the few it takes and those of the function's type. Clang ignores an
+/// attribute it does not know, and `gnu_inline` and `artificial` on a
+/// function that is not `inline`, with its warning.
+fn clang_blocks(
+    rule: Option<Rule>,
     name: &str,
+    inline: bool,
     analyzer: &Analyzer<'_, '_, '_>,
 ) -> bool {
-    match super::catalog::rule(syntax, namespace, name, analyzer.context.configuration) {
+    match rule {
         | None | Some(Rule::Ignored | Rule::Convention(_)) => false,
-        | Some(_) => !VERSION_COMPANIONS.contains(&name),
+        | Some(_) =>
+            !VERSION_COMPANIONS.contains(&name)
+                && super::catalog::clang_knows(name, analyzer.context.configuration.target())
+                && (inline || !matches!(name, "gnu_inline" | "artificial")),
     }
 }
 
