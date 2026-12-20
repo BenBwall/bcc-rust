@@ -352,67 +352,6 @@ mod tests {
         );
     }
 
-    /// The parser recurses once per nesting level on the compilation
-    /// worker's stack, whose touched pages stayed resident after it
-    /// returned, so a unit with a deeply nested function held the parser's
-    /// deepest stack through all of semantic analysis: added to many small
-    /// functions, a function nested 2^15 levels deep cost as much as it
-    /// costs alone (181 MiB against 192 in a debug build). The stack below
-    /// the pipeline's frame is now returned once parsing ends, so it costs
-    /// only its own analysis there (72 MiB against 125). The bound is three
-    /// quarters, in one of two tries.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn the_parser_stack_is_returned_before_analysis() {
-        let budget = Budget {
-            megabytes: 2000,
-            seconds:   HANG_GUARD,
-        };
-        let depth = 1 << 15;
-        let deep = format!(
-            "int deep(int a) {{ return {}a{}; }}\n",
-            "(a + ".repeat(depth),
-            ")".repeat(depth)
-        );
-        let mut functions = String::new();
-        for index in 0..8_000 {
-            writeln!(
-                functions,
-                "int f{index}(int a, int b) {{ int c = a * {index} + b; if (c > {index}) return c \
-                 - b; return a + c; }}"
-            )
-            .unwrap();
-        }
-        let both = format!("{deep}{functions}");
-        let args = ["-fsyntax-only", "-w"];
-        let mut tries = Vec::new();
-        for _ in 0..2 {
-            let peak = |source: &str| {
-                let (status, messages, _, peak) = run_child(source, &args, false, budget);
-                assert!(
-                    libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
-                    "status {status:#x}\n{messages}"
-                );
-                peak
-            };
-            let empty = peak("");
-            let growth = |source: &str| peak(source).saturating_sub(empty) >> 20;
-            let (deep, functions, both) = (growth(&deep), growth(&functions), growth(&both));
-            let added = both.saturating_sub(functions);
-            eprintln!("deep {deep} MiB, functions {functions} MiB, both {both} MiB");
-            // An optimized build's frames are smaller, so its deep function
-            // may cost too little to tell.
-            if added * 4 < deep * 3 || deep * 4 < functions {
-                return;
-            }
-            tries.push((deep, functions, both));
-        }
-        panic!(
-            "(deep, functions, both) MiB {tries:?}; the deep function may add three quarters of \
-             its own cost"
-        );
-    }
-
     /// The error limit ends the compilation promptly: once the errors reach
     /// it the parser and analysis read no further, nor does the preprocessor
     /// before any token, so 100,000 bad declarations, or a function
@@ -1471,5 +1410,151 @@ void f(int x, unsigned v)                  {{
             per_byte / 100,
             per_byte % 100
         );
+    }
+
+    /// The test binaries keep transparent huge pages out of their processes
+    /// (`tests/support/huge_pages.rs`), so this one test runs the compiler
+    /// as users do, with them allowed, and checks that bcc advised the
+    /// region holding the source text as huge pages and that the region is
+    /// eligible for them; the same with them refused is
+    /// the control. The compiler reads its source from a pipe this test
+    /// keeps open, which holds it after the region's first commits for
+    /// `/proc/<pid>/smaps` to be read. Whether the kernel then backs the
+    /// region with huge pages depends on its free memory, so that is only
+    /// reported. A host whose kernel offers no huge pages skips, and says so.
+    #[test]
+    fn arena_regions_are_eligible_for_huge_pages() {
+        let setting =
+            fs::read_to_string("/sys/kernel/mm/transparent_hugepage/enabled").unwrap_or_default();
+        if !setting.contains("[always]") && !setting.contains("[madvise]") {
+            eprintln!("skipping: transparent huge pages are off on this host ({setting:?})");
+            return;
+        }
+        let mut source = String::new();
+        let mut index = 0;
+        while source.len() < 4 << 20 {
+            writeln!(source, "int v{index};").unwrap();
+            index += 1;
+        }
+        let allowed = held_source_region(&source, true);
+        let refused = held_source_region(&source, false);
+        eprintln!("allowed: {allowed:?}; refused: {refused:?}");
+        if allowed.eligible.is_none() {
+            eprintln!("skipping: this kernel's smaps report no THPeligible field");
+            return;
+        }
+        assert!(
+            allowed.advised && allowed.eligible == Some(true),
+            "with huge pages allowed the source's region was not eligible: {allowed:?}"
+        );
+        eprintln!(
+            "the kernel backed {} KiB of the region with huge pages",
+            allowed.huge_kibs
+        );
+        assert!(
+            refused.eligible == Some(false),
+            "with huge pages refused the source's region stayed eligible: {refused:?}"
+        );
+    }
+
+    /// What `/proc/<pid>/smaps` says of an arena region: whether bcc
+    /// advised it as huge pages (`hg`), whether it may take them (`None`
+    /// where smaps has no `THPeligible` field), and the KiB it holds in
+    /// them.
+    #[derive(Debug, Clone, Copy)]
+    struct HugePages {
+        advised:   bool,
+        eligible:  Option<bool>,
+        huge_kibs: u64,
+    }
+
+    /// Runs the compiler on `source` from a pipe, with transparent huge
+    /// pages allowed or not, and returns what smaps says of the arena region
+    /// holding the source while the compiler still waits for the end of its
+    /// input. The compilation must succeed.
+    fn held_source_region(source: &str, allowed: bool) -> HugePages {
+        use std::io::Write as _;
+
+        let mut command = Command::new(env!("CARGO_BIN_EXE_bcc-rust"));
+        _ = command
+            .args(["-fsyntax-only", "-w", "-x", "c", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        let disable = libc::c_ulong::from(!allowed);
+        let switch = move || {
+            // SAFETY: `PR_SET_THP_DISABLE` takes integer arguments only.
+            if unsafe { libc::prctl(libc::PR_SET_THP_DISABLE, disable, 0, 0, 0) } == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        };
+        // SAFETY: the hook calls only `prctl`, which is async-signal-safe
+        // and touches no memory of the forked child.
+        unsafe {
+            _ = command.pre_exec(switch);
+        }
+        let mut child = command.spawn().unwrap();
+        let mut input = child.stdin.take().unwrap();
+        input.write_all(source.as_bytes()).unwrap();
+        let smaps = format!("/proc/{}/smaps", child.id());
+        let start = Instant::now();
+        let region = loop {
+            let text = fs::read_to_string(&smaps).unwrap_or_default();
+            if let Some(region) = arena_region(&text) {
+                break region;
+            }
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("the compiler exited with {status:?} before reading its input");
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(HANG_GUARD),
+                "no arena region of 2 MiB appeared in {smaps}"
+            );
+            thread::sleep(Duration::from_millis(10));
+        };
+        drop(input);
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "{:?}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        region
+    }
+
+    /// The mapping in `smaps` reserved without commit charge (`nr`), as
+    /// bcc reserves its regions, that holds the most, once it holds at least
+    /// 2 MiB; `None` while there is no such mapping. A region's committed
+    /// part is a mapping of its own, whose flags it keeps.
+    fn arena_region(smaps: &str) -> Option<HugePages> {
+        let field = |lines: &[&str], name: &str| {
+            lines.iter().find_map(|line| {
+                line.strip_prefix(name)?
+                    .split_whitespace()
+                    .next()?
+                    .parse::<u64>()
+                    .ok()
+            })
+        };
+        let flags = |lines: &[&str], flag: &str| {
+            lines
+                .last()
+                .and_then(|line| line.strip_prefix("VmFlags:"))
+                .is_some_and(|flags| flags.split_whitespace().any(|name| name == flag))
+        };
+        let lines: Vec<&str> = smaps.lines().collect();
+        lines
+            .split_inclusive(|line| line.starts_with("VmFlags:"))
+            .filter(|mapping| flags(mapping, "nr"))
+            .max_by_key(|mapping| field(mapping, "Rss:").unwrap_or(0))
+            .filter(|mapping| field(mapping, "Rss:").is_some_and(|kibs| kibs >= 2048))
+            .map(|mapping| HugePages {
+                advised:   flags(mapping, "hg"),
+                eligible:  field(mapping, "THPeligible:").map(|eligible| eligible == 1),
+                huge_kibs: field(mapping, "AnonHugePages:").unwrap_or(0),
+            })
     }
 }

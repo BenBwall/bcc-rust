@@ -349,7 +349,9 @@ pub(crate) fn rounding_control() -> u8 {
 
 /// Runs `call`, a call of the host's C library, in the program's
 /// environment: with its mode, and with the flags the call raises added to
-/// the program's.
+/// the program's. `call` must reach the host through a function pointer it
+/// holds, not one its code names, so that the optimizer cannot evaluate the
+/// call outside the mode (`hardware::on_program`).
 pub(crate) fn on_program<T>(call: impl FnOnce() -> T) -> T {
     let Some(state) = STATE.get() else {
         return call();
