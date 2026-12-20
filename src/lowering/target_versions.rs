@@ -144,7 +144,7 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
             .set_symbol_attributes(Symbol::Function(func), attributes);
         _ = self.indirect_definitions.insert(Symbol::Function(func));
         let source = self.sema.bindings[binding].name.source_vectors;
-        self.define_version_resolver(resolver, versions.versions, &functions, default, source)?;
+        self.define_version_resolver(resolver, versions.versions, &functions, source)?;
         Ok(func)
     }
 
@@ -160,6 +160,7 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
         let version = versions.versions[index];
         let base = self.symbol_name(binding);
         let name = match version.suffix {
+            | Some(_) if self.plain_version(binding, versions) == Some(index) => base,
             | Some(suffix) => format_in!(self.tables, "{base}.{suffix}"),
             | None => base,
         };
@@ -197,6 +198,65 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
         );
         _ = self.version_bodies.insert(func, index);
         Ok(func)
+    }
+
+    /// The version whose function has the function's own symbol: the
+    /// default, unless an external version's body was read before the
+    /// function was multiversioned and the unit makes nothing that renames
+    /// it (no other version's body, no resolver), as Clang emits that body
+    /// as the plain function when it reads it and renames it only then
+    /// (`UpdateMultiVersionNames`).
+    pub(super) fn plain_version(
+        &self,
+        binding: usize,
+        versions: &'tu TargetVersions<'tu>,
+    ) -> Option<usize> {
+        let early = versions
+            .versions
+            .iter()
+            .position(|version| version.plain_statics && version.defined);
+        if let Some(early) = early
+            && self.sema.bindings[binding].linkage != Linkage::Internal
+            && !self.inline_versions(binding)
+            && versions
+                .versions
+                .iter()
+                .enumerate()
+                .all(|(index, version)| index == early || !version.defined)
+            && !(versions.dispatch && self.refers_to(binding))
+        {
+            return Some(early);
+        }
+        versions.default_version()
+    }
+
+    /// Whether the versions of the function `binding` declares are C99
+    /// inline definitions.
+    fn inline_versions(&self, binding: usize) -> bool {
+        self.sema.bindings[binding].linkage == Linkage::External
+            && self.sema.function_policy(binding).is_some_and(|policy| {
+                matches!(
+                    policy.body,
+                    BodyEmission::InlineOnly | BodyEmission::PrivateInline
+                )
+            })
+    }
+
+    /// The function an alias of the multiversioned function `binding`
+    /// declares names: the version with the function's own symbol, which
+    /// the unit must define.
+    pub(super) fn aliased_version(
+        &mut self,
+        binding: usize,
+        versions: &'tu TargetVersions<'tu>,
+    ) -> Result<FuncId, LoweringErrorKind> {
+        match self.plain_version(binding, versions) {
+            | Some(index) if versions.versions[index].defined =>
+                self.version_function(binding, versions, index),
+            | _ => Err(LoweringErrorKind::Unsupported(Construct::Attribute(
+                crate::translation_phases::semantic_analysis::UnsupportedAttribute::Multiversioning,
+            ))),
+        }
     }
 
     /// The function the body of the definition `binding` is lowered into,
@@ -281,7 +341,6 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
         resolver: FuncId,
         versions: &[TargetVersion<'tu>],
         functions: &[FuncId],
-        default: usize,
         source: crate::translation_phases::SourceVectors,
     ) -> Result<(), LoweringErrorKind> {
         let caller = RuntimeCaller::Operation("the resolver of a multiversioned function");
@@ -339,9 +398,11 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
             }
         }
         // Clang's stable order: by priority, highest first, and in the
-        // order of the versions' first declarations.
+        // order of the versions' first declarations. A version that tests
+        // nothing, the default or one that only tunes, is returned where it
+        // stands, and nothing after it is tested.
         let mut order: ArenaVec<'_, usize> = ArenaVec::new_in(self.tables);
-        order.extend((0..versions.len()).filter(|&index| index != default));
+        order.extend(0..versions.len());
         order.sort_by_key(|&index| std::cmp::Reverse(versions[index].priority));
         let missing =
             LoweringErrorKind::MissingFact("a resolver reads an undeclared processor object");
@@ -357,6 +418,11 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
         }
         for index in order {
             let version = versions[index];
+            if version.processor.is_none() && version.features.is_empty() {
+                let address = builder.func_addr(functions[index]);
+                builder.ret(Some(address));
+                break;
+            }
             let mut tests = ArenaVec::new_in(self.tables);
             if let Some((field, value)) = version.processor {
                 tests.push((
@@ -398,8 +464,6 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
             builder.ret(Some(address));
             builder.switch_to_block(next);
         }
-        let address = builder.func_addr(functions[default]);
-        builder.ret(Some(address));
         builder.finish();
         self.defines_symbol(Symbol::Function(resolver));
         Ok(())
