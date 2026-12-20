@@ -55,7 +55,8 @@ counted apart. Every bcc arm must print the same:
 
 under both identities (`--identities`). The references are `gcc
 -frounding-math` at `-O0` and `-O2` and `clang -ffp-model=strict` at `-O0`
-and `-O2` (`--references`); GCC ignores the pragma and has known
+and `-O2` (`--references`), where `clang` is `--clang`: the pinned
+`target/llvm/bin/clang` when it is built, else the one on `PATH`; GCC ignores the pragma and has known
 `-frounding-math` gaps, so where its two levels disagree with each other it
 is no oracle for that line, and a line where bcc agrees with neither
 reference is a three-way disagreement, reported apart. A disagreement among
@@ -99,6 +100,8 @@ ARMS = {
     "B0-obj": ["--backend=native", "--native-object"],
     "B1-obj": ["--opt=bcc", "--backend=native", "--native-object"],
 }
+# The pinned Clang the repository builds, the reference `--clang` defaults to.
+PINNED_CLANG = Path(__file__).resolve().parent.parent / "target" / "llvm" / "bin" / "clang"
 REFERENCES = {
     "gcc-O0": ["gcc", "-O0", "-frounding-math"],
     "gcc-O2": ["gcc", "-O2", "-frounding-math"],
@@ -526,12 +529,30 @@ def run(command, timeout=120, cwd=None):
     return result, None
 
 
-def build_and_run(bcc, source_path, workdir, name, command):
-    """Builds (or interprets) the program with `command`, returning its
-    output lines or an error string."""
+def default_clang():
+    """The Clang the references run: the pinned one when it is built, else
+    `clang` from `PATH`."""
+    for candidate in (PINNED_CLANG, PINNED_CLANG.with_suffix(".exe")):
+        if candidate.is_file():
+            return str(candidate)
+    return "clang"
+
+
+def reference_command(name, clang):
+    """The command of reference `name`, with its Clang `clang`."""
+    command = list(REFERENCES[name])
+    if command[0] == "clang":
+        command[0] = clang
+    return command
+
+
+def build_and_run(bcc, source_path, workdir, name, command, reference=False):
+    """Builds (or interprets) the program with `command`, bcc's options or,
+    for a `reference`, a whole compiler command, returning its output lines
+    or an error string."""
     binary = workdir / f"{source_path.stem}-{name}"
     interpret = "--interpret" in command
-    if command[0] in ("gcc", "clang"):
+    if reference:
         full = command + [str(source_path), "-o", str(binary), "-lm"]
     else:
         full = [str(bcc), str(source_path), *command]
@@ -583,12 +604,12 @@ def compare_program(args, seed, access, identity):
     reference_outputs = {}
     for name in args.references:
         lines, error = build_and_run(args.bcc, reference_path, workdir, f"{identity}-{name}",
-                                     list(REFERENCES[name]))
+                                     reference_command(name, args.clang), reference=True)
         if not error:
             reference_outputs[name] = lines
     if access == "round" and identity == "clang" and "clang-O0" in args.references:
         lines, error = build_and_run(args.bcc, path, workdir, f"{identity}-clang-pragma",
-                                     ["clang", "-O0", "-w"])
+                                     [args.clang, "-O0", "-w"], reference=True)
         if not error:
             reference_outputs["clang-pragma-O0"] = lines
     return program, outputs, errors, reference_outputs
@@ -651,6 +672,9 @@ def main():
     parser.add_argument("--identities", default="clang,gcc")
     parser.add_argument("--arms", default=",".join(ARMS))
     parser.add_argument("--references", default=",".join(REFERENCES))
+    parser.add_argument("--clang", default=default_clang(),
+                        help="the Clang of the clang references (default: the pinned "
+                             "target/llvm/bin/clang when built, else clang from PATH)")
     parser.add_argument("--types", default="",
                         help="add __float128 (f128), _Float16 (f16) and __bf16 (bf16) cases, "
                              "as a comma-separated list")
