@@ -778,47 +778,101 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
         text.into_str()
     }
 
-    /// `#pragma weak name` and `#pragma weak name = target` make `name`
-    /// weak: semantic analysis keeps the name and where it appears, which
-    /// decides its symbol and keeps Clang's evaluator from folding it, and
-    /// refuses the alias form by name. Clang macro-replaces the operands, as
-    /// for `pack`; GCC does not (with `#define N m`, GCC 13's `#pragma weak
-    /// N` leaves `m` strong and Clang 23's makes it weak).
+    /// `#pragma weak NAME` makes `NAME` weak, and `#pragma weak NAME =
+    /// TARGET` makes `NAME` a weak alias of `TARGET`: semantic analysis keeps
+    /// the names and where they appear, which decides their symbols and
+    /// keeps Clang's evaluator from folding them. Clang macro-replaces the
+    /// operands, as for `pack`; GCC does not (with `#define N m`, GCC 13's
+    /// `#pragma weak N` leaves `m` strong and Clang 23's makes it weak, and
+    /// the same holds for both operands of the alias form). A pragma without
+    /// an identifier where one belongs is ignored with each compiler's
+    /// warning; tokens after the operands make Clang ignore it too, while
+    /// GCC warns and carries it out.
+    /// Clang: `PragmaWeakHandler` in `clang/lib/Parse/ParsePragma.cpp`; GCC:
+    /// `handle_pragma_weak` in `gcc/c-family/c-pragma.cc`.
     /// GNU extension: GCC manual, "Weak Pragmas".
     fn weak_pragma(&mut self, source: SourceVectors) {
         let mut operands = crate::util::bump::ArenaVec::new_in(self.scratch);
-        let expanded = self.context.configuration.compiler_identity() != CompilerIdentity::Gcc;
-        if expanded {
-            _ = self.expand_pragma_line(source, |_, token| {
+        let gcc = self.context.configuration.compiler_identity() == CompilerIdentity::Gcc;
+        let end = if gcc {
+            let mut end = None;
+            while let Some(token) = Self::next_ignore_whitespace(&mut self.tokenizer, self.context)
+            {
+                if token.kind == PreprocessorTokenType::Newline {
+                    end = Some(token.source_vectors);
+                    break;
+                }
+                operands.push(token);
+            }
+            end
+        } else {
+            self.expand_pragma_line(source, |_, token| {
                 if token.kind != PreprocessorTokenType::Whitespace {
                     operands.push(token);
                 }
+            })
+            .0
+        };
+        let identifier = |index: usize| {
+            operands
+                .get(index)
+                .copied()
+                .filter(|token: &PreprocessorToken| token.kind.is_identifier())
+        };
+        let equals = operands
+            .get(1)
+            .is_some_and(|next| self.context.string_cache.at(next.contents) == "=");
+        let (name, target, rest) = match (identifier(0), equals, identifier(2)) {
+            | (Some(name), false, _) => (name, None, 1),
+            | (Some(name), true, Some(target)) => (name, Some(target), 3),
+            | (name, ..) => {
+                // GCC reports at `weak`, Clang at what it found instead.
+                let at = if gcc {
+                    source
+                } else {
+                    let missing = if name.is_some() { 2 } else { 0 };
+                    operands
+                        .get(missing)
+                        .map_or(end.unwrap_or(source), |token| token.source_vectors)
+                };
+                self.context.preprocessor_error(PreprocessorError {
+                    error_type:     PreprocessorErrorType::WeakPragma {
+                        gcc,
+                        extra_tokens: false,
+                    },
+                    source_vectors: at,
+                });
+                return;
+            },
+        };
+        if let Some(extra) = operands.get(rest) {
+            self.context.preprocessor_error(PreprocessorError {
+                error_type:     PreprocessorErrorType::WeakPragma {
+                    gcc,
+                    extra_tokens: true,
+                },
+                source_vectors: if gcc { source } else { extra.source_vectors },
             });
-        } else {
-            while let Some(token) = Self::next_ignore_whitespace(&mut self.tokenizer, self.context)
-                && token.kind != PreprocessorTokenType::Newline
-            {
-                operands.push(token);
+            if !gcc {
+                return;
             }
         }
-        let Some(&name) = operands.first().filter(|name| name.kind.is_identifier()) else {
-            return;
-        };
         let id = name.identifier_id(self.context);
         let position = self.context.preprocessed_tokens;
-        self.context.weak_pragmas.push((position, id));
-        if operands
-            .get(1)
-            .is_some_and(|next| self.context.string_cache.at(next.contents) == "=")
-        {
-            let at = if expanded {
-                source
-            } else {
-                name.source_vectors
-            };
-            let at = self.context.retain_preprocessor_range(at);
-            self.context.weak_alias_pragmas.push(at);
-        }
+        let name_source = self.context.retain_token_source(name.source_vectors);
+        let Some(target) = target else {
+            self.context.weak_pragmas.push((position, id, name_source));
+            return;
+        };
+        let target_id = target.identifier_id(self.context);
+        self.context
+            .weak_alias_pragmas
+            .push(crate::translation_phases::context::WeakAliasPragma {
+                position,
+                name: id,
+                target: target_id,
+                source: name_source,
+            });
     }
 
     /// Pass a pack pragma's tokens and output boundary to phase 7 for

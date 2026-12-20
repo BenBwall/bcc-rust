@@ -1156,7 +1156,7 @@ fn bss_initializers_scale_with_written_operations_not_range_extent() {
 /// (gnulib's `gl_cv_have_weak` links a call of an undefined function only
 /// the pragma makes weak). Clang leaves strong a definition it emitted
 /// before the pragma; GCC applies the pragma wherever it is. The weak
-/// alias form is refused by name. Each answer is what `nm` shows for the
+/// alias form makes a weak alias. Each answer is what `nm` shows for the
 /// bundled Clang 23's and GCC 13's objects.
 #[test]
 fn weak_pragmas_make_their_entities_weak() {
@@ -1221,12 +1221,19 @@ fn weak_pragmas_make_their_entities_weak() {
             true,
             false,
         ),
-        // A `static` declared after the pragma stays local, silently.
+        // A `static` declared after the pragma stays local.
         (
             "#pragma weak f\nstatic void f(void) {}\nvoid g(void) { f(); }",
             "f",
             false,
             false,
+        ),
+        // Clang emitted the reference strong before the pragma.
+        (
+            "extern void f(void);\nvoid g(void) { f(); }\n#pragma weak f",
+            "f",
+            false,
+            true,
         ),
     ] {
         assert_eq!(weak(source, Clang, name), clang, "Clang: {source}");
@@ -1252,18 +1259,30 @@ fn weak_pragmas_make_their_entities_weak() {
         );
         assert_eq!(kinds, expected, "{identity:?}");
     }
-    with_configuration(
-        "void b(void) {}\n#pragma weak a = b\n",
-        gnu(Target::LinuxGnu),
-        |_, s| {
-            assert_eq!(
-                s.symbols
-                    .refusals
-                    .iter()
-                    .map(|refusal| refusal.capability)
-                    .collect::<Vec<_>>(),
-                [UnsupportedAttribute::WeakPragmaAlias]
-            );
-        },
-    );
+    // The alias form makes `a` a weak alias of `b` (`weak_pragmas.rs`).
+    for identity in [Clang, Gcc] {
+        with_configuration(
+            "void b(void) {}\n#pragma weak a = b\n",
+            gnu(Target::LinuxGnu).with_compiler_identity(identity),
+            |context, s| {
+                assert_eq!(context.error_count(), 0, "{identity:?}");
+                assert!(s.symbols.refusals.is_empty(), "{identity:?}");
+                let a = binding(context, s, "a");
+                assert!(
+                    s.entity_attributes(a)
+                        .is_some_and(|attributes| attributes.weak),
+                    "{identity:?}"
+                );
+                assert_eq!(
+                    s.symbols
+                        .aliases
+                        .iter()
+                        .map(|alias| (alias.binding, alias.target))
+                        .collect::<Vec<_>>(),
+                    [(a, binding(context, s, "b"))],
+                    "{identity:?}"
+                );
+            },
+        );
+    }
 }

@@ -40,11 +40,12 @@ CMake. Reproducers for what is left are under
     `-fno-tree-loop-distribute-patterns` under the Clang identity (musl, F8).
 - **Left, with reproducers and estimates:** AVX-512, VPCLMULQDQ and AVX-VNNI
   intrinsics (libdeflate did not build; L1, since resolved by #553's first
-  phase), a Clang 23 warning bcc does not
-  give (L2), `#pragma weak NAME = TARGET`, now refused by name (L3), Clang's
+  phase), a Clang 23 warning bcc did not
+  give (L2), `#pragma weak NAME = TARGET`, refused by name (L3), Clang's
   order for a use before `#pragma weak` (L4), the native back end's refusal of
-  asm operands fixed in `%r10` or `%r11` (musl's system calls; L5), and two
-  driver options no project passed (L6).
+  asm operands fixed in `%r10` or `%r11` (musl's system calls; L5), two
+  driver options no project passed (L6), and `-fcf-protection` for assembly
+  sources (L7). L2-L4 and L7 were fixed after the campaign.
 - **No by-name refusal of the front end or the LLVM back end** was met by any
   build (L5 is the native back end's).
 - **Compile time and memory.** The debug bcc takes a median 2.0 to 16.6 times
@@ -481,34 +482,69 @@ plus `vpternlogd` on 256-bit vectors (about 10 intrinsics, 1,500-2,500
 lines with both back ends), but libdeflate also compiles its 512-bit
 variants, so a usable subset still needs `__m512i` and `__mmask` types.
 
-### L2. Clang 23's `-Wunterminated-string-initialization` (left)
+### L2. Clang 23's `-Wunterminated-string-initialization` (fixed after the campaign)
 
 [`unterminated-string-initialization.c`](real-world-builds-reproducers-2026-12-18/unterminated-string-initialization.c):
 Clang 23 warns under `-Wextra` of a character array initialized by a string
 whose terminating null does not fit (`char a[5] = "\x84\xaa\x63\x55\xe7"`);
-bcc does not. nginx (which configures `-Werror` for Clang) and Mbed TLS
-(`MBEDTLS_FATAL_WARNINGS`) stop with Clang 23 itself and build with bcc; the
-campaign turns `-Werror` off for every arm. Left to the diagnostic-parity
-work, which owns which warnings bcc reports.
+bcc did not. nginx (which configures `-Werror` for Clang) and Mbed TLS
+(`MBEDTLS_FATAL_WARNINGS`) stop with Clang 23 itself and built with bcc; the
+campaign turns `-Werror` off for every arm. bcc's Clang identities now give
+the warning as Clang does, in `-Wextra`, at the string, except where the last
+character kept is a null character or GNU `nonstring` marks the array.
+GCC 14 has no such warning in C. With
+`-Werror` left on (the manifest's `-Wno-error` and `MBEDTLS_FATAL_WARNINGS=OFF`
+removed in a copy), Clang 23 and bcc's Clang personality now stop at the same
+units: nginx's `ngx_http_v2_filter_module.c` and Mbed TLS's
+`tests/src/psa_exercise_key.c`, with the same lines and columns. The manifest
+keeps `-Werror` off, so the projects' tests still run.
+Regression tests: `tests/integration/unterminated_strings.rs`.
 
-### L3. `#pragma weak NAME = TARGET` (refused)
+### L3. `#pragma weak NAME = TARGET` (fixed after the campaign)
 
 [`weak-pragma-alias.c`](real-world-builds-reproducers-2026-12-18/weak-pragma-alias.c):
-a weak alias (`W a` beside `T b` with Clang and GCC). bcc now refuses it by
-name rather than emitting nothing. No project of either campaign uses it.
-Implementing it means declaring `NAME` with `TARGET`'s type when it is not
-declared, as Clang does, and handing the pair to the existing `alias`
-machinery with `weak`: about 150 lines.
+a weak alias (`W a` beside `T b` with Clang and GCC). bcc refused it by name.
+It is now a weak alias on every target, back end and the interpreter, through
+the `alias` machinery, each identity as its compiler does: GCC applies the
+pragma to `NAME`'s declaration wherever it is and declares a `NAME` the unit
+does not; Clang carries the pragma out where it is read when a file-scope
+declaration answers `TARGET`, and otherwise at `TARGET`'s first later
+declaration with external linkage, declaring `NAME` with `TARGET`'s type
+(`semantic_analysis/attributes/weak_pragmas.rs`). A generated differential of
+222 units (the alias against a defined, declared, static or tentative
+function or object, `NAME` undeclared, declared, defined or called, in six
+orders, and fourteen plain-form placements) compares `readelf -s` of Clang
+23's and GCC 14's objects (accept or reject, binding, and which symbol each
+weak alias shares its address with) with bcc's under each identity on the
+LLVM and native back ends: no disagreement under GCC, and under Clang only
+the cases bcc refuses by name, an alias whose `NAME` is declared with
+another kind than `TARGET` (`extern int a;` beside a function `b`), which
+Clang declares twice over and accepts. An independent review's matrix of
+155 units (GCC 14.2 and Clang 23, three arms) then found an `inline` `NAME`
+reaching the IR verifier, Clang's second declaration of a `NAME` declared
+already (whose later use is ambiguous there, and whose label, visibility and
+`static` linkage are its own), pragmas carried out within a body or a
+declaration, and code Clang emits as it reads it (`extern inline`, `used`);
+after the fixes it disagrees with GCC 14.2 nowhere but in a pre-existing
+section difference of the native back end, and with Clang only where bcc
+refuses by name (`NAME` declared `static`, or with another kind than
+`TARGET`). Regression tests: `tests/integration/weak_pragmas.rs`.
 
-### L4. Clang's order for a use before `#pragma weak` (left)
+### L4. Clang's order for a use before `#pragma weak` (fixed after the campaign)
 
 [`weak-pragma-order.c`](real-world-builds-reproducers-2026-12-18/weak-pragma-order.c):
 Clang 23 leaves an undefined reference strong when a function that uses it
-is emitted before the pragma (`U f`); GCC makes it weak (`w f`), and so does
-bcc now under both identities. Following Clang would need the place of each
-entity's first use in emitted code. bcc also gives neither Clang's `weak
-identifier 'x' never declared` warning nor its `-Wmalformed-warning-check`
-(F4).
+is emitted before the pragma (`U f`); GCC makes it weak (`w f`). bcc now
+follows each: under the Clang identities an undefined entity that an external
+function's body or an external object's initializer referenced before the
+pragma stays strong, as Clang generates those as it reads them; a static
+function's body, which Clang defers to the end of the unit, and a pragma
+inside the function that uses the entity leave it weak. A declaration only
+in a block before the pragma does not answer it under Clang either (`U f`,
+with the warning below). bcc now also gives Clang's `weak identifier 'x' never
+declared` (no group: `-w`, `-Wno-everything` or a pragma ignoring
+`-Weverything` silence it) after the unit, before Clang's other reports
+there, and its `-Wmalformed-warning-check` for `__has_warning("foo")`.
 
 ### L5. The native back end's scratch registers (left)
 
@@ -539,16 +575,22 @@ whose entry point is 0 (Clang: `-emit-llvm cannot be used when linking`).
 Both personalities now refuse `-emit-llvm` by name and write nothing
 (`personality_cli::emit_llvm_is_refused_by_name`), until it is implemented.
 
-### L7. Control-flow Enforcement in assembly sources (left, pre-existing)
+### L7. Control-flow Enforcement in assembly sources (fixed after the campaign)
 
 [`cet-assembly.S`](real-world-builds-reproducers-2026-12-18/cet-assembly.S):
 `clang -fcf-protection -c cet-assembly.S` defines `__CET__` while
 preprocessing the source, so `<cet.h>` adds the IBT and SHSTK property note;
-bcc hands a `.S` file to the bundled assembler without
-`-fcf-protection`, so `__CET__` is undefined there and the object lacks the
-note, which makes a program that links it lose CET. The same on `main`.
-Passing the option through with the file is a driver change of a few
-lines plus a test.
+bcc handed a `.S` file to the bundled assembler without
+`-fcf-protection`, so `__CET__` was undefined there and the object lacked
+the note. bcc now passes the identity's reading of the options (Clang's last
+`-fcf-protection` replaces the earlier ones, GCC 14's adds to them) to the
+preprocessing of an assembly input, so `__CET__` is 3, 1 or 2 as with each
+compiler and the object has the note; a `.s` input takes nothing from the
+option, as in Clang. For C, the LLVM back end already put `endbr64` at
+function entries, indirect-jump targets and `setjmp` return points and
+`notrack` on jump-table jumps as Clang 23 does, and the native back end
+refuses `-fcf-protection` by name. Regression test:
+`assembler_cli::tests::cf_protection_defines_cet_for_preprocessed_assembly`.
 
 ### Fixed after the review, beyond the findings
 
@@ -573,7 +615,7 @@ ranked by the projects it stopped or changed:
 | --- | --- | --- |
 | AVX-512, VPCLMULQDQ, AVX-VNNI intrinsics (implicit declarations, L1; resolved by #553) | libdeflate; zlib-ng, libsodium, xxHash | libdeflate did not build; three probe answers in zlib-ng, one in libsodium; xxHash dispatched to AVX2. Since #553: all build and pass as Clang's on the LLVM arm; on the native arm zlib-ng's three probes answer no and libsodium does not build (ZMM registers, phase 2) |
 | Native back end: asm operands fixed in `%r10`/`%r11` (by name, L5) | musl | the native arm does not build |
-| `-Wunterminated-string-initialization` not given (L2) | nginx, Mbed TLS | bcc builds where Clang 23 stops under `-Werror` |
+| `-Wunterminated-string-initialization` not given (L2, since fixed) | nginx, Mbed TLS | bcc built where Clang 23 stops under `-Werror` |
 | Fixed in this campaign: numbered clobbers (F1), `__has_warning` (F4), opaque-pointer alignment (F5) | Mbed TLS; Opus (3 configurations); libuv | did not build or link |
 | Fixed in this campaign: `<cet.h>`, `-pie` beside `-static`, `/dev/null` links, `#pragma weak`, `-fno-tree-loop-distribute-patterns` (F2, F3, F6-F8) | libsodium; musl; grep | wrong configure answers |
 

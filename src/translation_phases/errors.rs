@@ -136,7 +136,8 @@ impl TranslationError<'_> {
                 | P::WarningDirective(_) => Some(G::Cpp),
                 | P::C23DirectiveExtension(_) => Some(G::C23Extensions),
                 | P::PragmaMessage { error: false, .. } => Some(G::PragmaMessages),
-                | P::StorageOrderPragmaOperand { .. } => Some(G::Pragmas),
+                | P::StorageOrderPragmaOperand { .. } | P::WeakPragma { gcc: true, .. } =>
+                    Some(G::Pragmas),
                 | P::PragmaDiagnostic(problem) => problem.group(),
                 | P::TargetPragma(problem) => problem.group(),
                 | P::ExtraTokensAfterPragmaOnce(..)
@@ -169,7 +170,9 @@ impl TranslationError<'_> {
                 )
                 | P::MsStructPragma { .. }
                 | P::MsStructPragmaNotApplied
+                | P::WeakPragma { gcc: false, .. }
                 | P::ClangFpPragmaNotApplied(..) => Some(G::IgnoredPragmas),
+                | P::MalformedWarningCheck => Some(G::MalformedWarningCheck),
                 | P::ForcedSignedPromotion { .. } | P::ForcedUnsignedPromotion { .. } =>
                     Some(G::ConstantPromotion),
                 | _ => None,

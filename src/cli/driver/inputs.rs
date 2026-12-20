@@ -223,6 +223,14 @@ fn by_extension(path: &Path) -> Input<'_> {
     }
 }
 
+/// Whether the command line compiles any C input, whose code a back end
+/// writes; an assembly input goes to the assembler whatever the back end.
+pub(in crate::cli) fn compiles_c(args: &Cli, matches: &ArgMatches) -> bool {
+    ordered_inputs(args, matches).map_or(true, |inputs| {
+        inputs.iter().any(|input| matches!(input, Input::C(_)))
+    })
+}
+
 /// What the driver does with an input, for the personalities.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::cli) enum InputKind {

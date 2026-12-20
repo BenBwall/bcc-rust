@@ -182,6 +182,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
             self.prototypes.definition = None;
             self.prototype_warnings.definition_declarator = None;
+            // Clang declares a `#pragma weak` alias of the function here,
+            // before its body, which may call it.
+            if self.scopes[self.scope].kind == ScopeKind::File {
+                self.weak_alias_targets_declared();
+            }
         }
         let binding = name
             .and_then(|n| self.lookup(Namespace::Ordinary, n.name))
@@ -1390,6 +1395,57 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// The latest binding of the linked entity `name` and whether the
     /// translation unit defines it, including completed tentative objects.
     /// C99: §6.9p5, p. 140; PDF p. 152; §6.9.2p2, p. 143; PDF p. 155.
+    /// How many uses of named entities analysis has recorded, a mark for
+    /// [`Self::eagerly_emitted_uses`].
+    pub(super) fn use_count(&self) -> usize {
+        self.functions.uses.len()
+    }
+
+    /// Whether the unit has any definition of `binding`'s entity: a body,
+    /// an `inline` one included, or an object's, a tentative one included.
+    pub(super) fn has_any_definition(&self, binding: usize) -> bool {
+        self.functions
+            .entities
+            .get(&self.function_identity(binding))
+            .is_some_and(|entity| {
+                entity.definition.is_some()
+                    || entity.tentative.is_some()
+                    || entity.function_body.is_some()
+            })
+    }
+
+    /// Whether the unit gives `binding`'s entity a body or an initializer,
+    /// an `inline` body included.
+    pub(super) fn has_body_or_initializer(&self, binding: usize) -> bool {
+        self.functions
+            .entities
+            .get(&self.function_identity(binding))
+            .is_some_and(|entity| entity.definition.is_some() || entity.function_body.is_some())
+    }
+
+    /// Whether Clang emits a definition of `binding`'s entity in the
+    /// module: an external one that is no inline-only body, or one `used`
+    /// or a constructor attribute retains.
+    /// C99: §6.7.4 paragraph 6, pp. 112-113; PDF pp. 124-125.
+    pub(super) fn emits_definition(&mut self, binding: usize) -> bool {
+        if !self.has_any_definition(binding) {
+            return false;
+        }
+        let entity = self.entity_of(binding);
+        if self.retained_by_used(entity) || self.attributes.init_function(entity) {
+            return true;
+        }
+        if self.bindings[binding].linkage != Linkage::External {
+            return false;
+        }
+        self.bindings[binding].kind != BindingKind::Function
+            || self
+                .functions
+                .entities
+                .get(&self.function_identity(binding))
+                .is_some_and(|entity| self.body_external(entity))
+    }
+
     pub(super) fn linked_entity(&self, name: StringCacheId) -> Option<(usize, bool)> {
         self.functions
             .entities
@@ -3228,7 +3284,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// or a non-discardable external definition by the declarations seen
     /// so far (`CodeGenModule::EmitGlobal`, `MustBeEmitted`).
     /// C99: §6.7.4 paragraph 6, pp. 112-113; PDF pp. 124-125.
-    fn emitted_where_defined(&mut self, binding: usize, _f: &FunctionDefinition<'tu>) -> bool {
+    pub(super) fn emitted_where_defined(
+        &mut self,
+        binding: usize,
+        _f: &FunctionDefinition<'tu>,
+    ) -> bool {
         let entity = self.entity_of(binding);
         self.retained_by_used(entity)
             || self.attributes.init_function(entity)
@@ -3488,6 +3548,43 @@ pub(super) enum FunctionWork<'tu> {
     },
     /// After a statement expression, given the skipped state around it.
     StatementExpressionEnd(bool),
+}
+
+impl<'s> Analyzer<'_, '_, 's> {
+    /// The bindings the uses since `mark` reference in code Clang emits as
+    /// soon as it has read it: the initializer of an external object or of
+    /// one `used` retains, and the body of the function being defined when
+    /// `function_emitted` ([`Self::emitted_where_defined`]). Clang defers
+    /// the rest to the end of the unit (`CodeGenModule::EmitGlobal`).
+    pub(super) fn eagerly_emitted_uses(
+        &mut self,
+        mark: usize,
+        function_emitted: bool,
+    ) -> ArenaVec<'s, usize> {
+        let mut uses = ArenaVec::new_in(self.scratch);
+        for index in mark.min(self.functions.uses.len())..self.functions.uses.len() {
+            let usage = self.functions.uses[index];
+            if usage.dead || usage.unlowered || usage.sizeof.is_some() {
+                continue;
+            }
+            let emitted = match usage.owner {
+                | Some(ReferenceOwner::Function(_)) => function_emitted,
+                // A function's static object's initializer goes with the
+                // function.
+                | Some(ReferenceOwner::Object(binding)) => {
+                    let entity = self.entity_of(binding);
+                    self.bindings[binding].linkage == Linkage::External
+                        || self.retained_by_used(entity)
+                        || function_emitted && self.bindings[binding].scope != 0
+                },
+                | None => false,
+            };
+            if emitted {
+                uses.push(usage.binding);
+            }
+        }
+        uses
+    }
 }
 
 /// Definition and tentative-definition state for an identifier with linkage.

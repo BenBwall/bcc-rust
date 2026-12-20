@@ -113,6 +113,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 let (found, self_reference) = self.identifier_lookup(name);
                 if let Some(index) = found {
                     self.ambiguous_enumerator(index, name.source_vectors);
+                    self.weak_alias_ambiguity(index, name);
                     let binding = self.bindings[index];
                     info.ty = binding.ty;
                     self.version_reference(index, e, &mut info);

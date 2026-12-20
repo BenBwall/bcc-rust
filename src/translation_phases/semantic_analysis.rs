@@ -333,10 +333,12 @@ pub(crate) fn analyze<'tu>(
                 .fenv_functions
                 .insert(std::ptr::from_ref(definition).addr(), direction);
         }
+        analyzer.reach_weak_pragmas(start);
         analyzer.work.push(Work::Root(root));
         while let Some(work) = analyzer.work.pop() {
             analyzer.step(work);
         }
+        analyzer.leave_weak_pragma_root(root);
     }
     analyzer.assert_balanced();
     analyzer.finish_target_pragmas(&mut target_regions);
@@ -1843,6 +1845,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     d.declarator,
                 );
                 self.member_specifier_alloc_size(named, member.extensions);
+                self.member_specifier_nonstring(tag, member.extensions);
                 // A member's own specifiers mark it too.
                 self.attributes.availability.specifiers_start = member.source_vectors;
                 self.member_specifier_availability(named, member.extensions);

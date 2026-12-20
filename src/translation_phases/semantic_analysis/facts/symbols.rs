@@ -446,8 +446,18 @@ pub(crate) enum UnsupportedAttribute {
     /// GNU `mode` on an enumeration with a C23 fixed underlying type, which
     /// Clang gives the mode's width and GCC ignores.
     FixedEnumMode,
-    /// `#pragma weak NAME = TARGET`: `NAME` a weak alias of `TARGET`.
+    /// `#pragma weak NAME = TARGET` where Clang makes a symbol `NAME` beside
+    /// another entity of the name: one declared before with another kind,
+    /// type or linkage, or with a definition it does not emit (and GCC's
+    /// `static` `NAME` declared after the pragma), or GCC's alias of a GNU
+    /// `ifunc`, which names the resolver's code as a function.
     WeakPragmaAlias,
+    /// `#pragma weak NAME = TARGET` and a declaration of `NAME` with an
+    /// assembler label that the alias does not take: Clang's anywhere, GCC's
+    /// at block scope or after the pragma. The
+    /// compiler names the alias by the pragma and the declaration by its
+    /// label.
+    WeakPragmaAliasLabel,
 }
 
 impl UnsupportedAttribute {
@@ -476,7 +486,12 @@ impl UnsupportedAttribute {
             | Self::FixedEnumMode =>
                 "the `mode` attribute on an enumeration with a fixed underlying type",
             | Self::WeakPragmaAlias =>
-                "`#pragma weak NAME = TARGET`, which makes NAME a weak alias of TARGET",
+                "`#pragma weak NAME = TARGET` where the compiler makes a second symbol of NAME \
+                 (NAME declared with another kind, type or linkage, or with a definition that is \
+                 not emitted) or, under GCC, an alias of an indirect function",
+            | Self::WeakPragmaAliasLabel =>
+                "`#pragma weak NAME = TARGET` with a declaration of NAME whose assembler label the \
+                 compiler keeps apart from the alias",
             | Self::TargetX87Math =>
                 "a `target` attribute whose `fpmath=` asks for x87 floating-point arithmetic, with \
                  its excess precision",

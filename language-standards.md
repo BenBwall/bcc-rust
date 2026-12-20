@@ -2068,10 +2068,61 @@ consistent with the
 translation order for semantic record layout. Numeric caps, reset, nested
 push/pop, identifiers, optional pop alignment and `show` are supported on all
 targets. Malformed directives warn and preserve state; unknown pragmas retain
-the existing ignore policy. `#pragma weak name` (and `name = target`) does not
-make `name` weak in emitted code, but semantic analysis keeps the name, so the
-values Clang's evaluator would not fold for a weak entity stay unfolded where
-the dead-code model reads them (`semantic-analysis.md`). Under the GCC
+the existing ignore policy. `#pragma weak name` makes the external entity
+`name` weak, and `#pragma weak name = target` makes `name` a weak alias of
+`target`, a function or an object, on every target and back end and in the
+interpreter (through the `alias` machinery), each identity as its compiler
+does (`semantic_analysis/attributes/weak_pragmas.rs`). GCC applies both forms
+to `name`'s declaration wherever it is, and declares a `name` the unit does
+not; Clang carries a pragma out where it reads it if a file-scope
+declaration answers the name it looks up (`name`, or `target` in the alias
+form), and otherwise at the first later declaration with external linkage.
+The alias form then declares `name` with `target`'s type, so later code may
+call it, even within the function body or declaration that holds the pragma
+or declares `target`; a `name` declared already stays declared beside it, so
+a later use of it is ambiguous (`reference to 'a' is ambiguous`). Clang drops
+the alias of a `name` whose definition it emits, and an alias of an alias
+where it reads the pragma after the `alias` declaration of `target` (carried
+out later, at that declaration, the pragma makes the alias of the alias),
+keeps the first of two aliases of one name, reports an alias of itself as a
+cycle where it generates code (not under `-fsyntax-only`, nor after another
+error) and takes a later tentative definition of `name` into the alias,
+where GCC refuses any definition of `name` (an `inline` one included), makes
+the alias of an alias in either order of the pragmas, keeps the last, and
+leaves a `name` declared only in a block weak and undefined. A later use of
+a `name` declared before Clang's alias is ambiguous for two objects, or two
+functions with prototypes; a function `name` declared without one stays
+usable. Clang leaves strong a definition it emitted before the pragma and an
+undefined entity it referenced before it from code it generates as it reads
+it: an external definition's body (an `extern inline` one included) with its
+`static` objects' initializers, an external object's initializer, and what
+`used` retains. Clang replaces macros in
+both operands and GCC in neither. A name no declaration answers gets Clang's
+`weak identifier 'x' never declared` after the unit; a malformed pragma each
+compiler's warning (Clang ignores a pragma with tokens after its operands,
+GCC carries it out). bcc carries out the Clang identities' pragmas between
+external declarations (one in a function body after it), at a use of `name`
+that follows the pragma within one, and before a function's body for an
+alias whose target it defines. It refuses by name, under Clang, an alias
+whose `name` names another entity, which Clang makes a second symbol of the
+name beside: one declared before with another kind, type or linkage (a
+`static` one included), with an assembler label, or with a definition Clang
+does not emit (an `inline` one); and under GCC a `static` `name` declared
+after the pragma, which GCC makes a global alias under the pragma's name. Both
+identities refuse by name, with their own reason, a `name` with an assembler
+label whose symbol the compiler keeps apart from the alias: under Clang
+anywhere, under GCC at block scope or after the pragma. Under Clang an alias
+refused beside a block-scope declaration of `name` still declares `name` at
+file scope, so a later use reaches the refusal, not an undeclared identifier. Known differences: bcc does not give Clang's
+`-Wignored-attributes` warning that an alias of a weak alias resolves to its
+final target, accepts a repeated identical alias pragma, which GCC 14 writes
+twice and its assembler then refuses, and says `reference to 'a' is
+ambiguous` where Clang says `call to` for a call. On WebAssembly a function's
+alias is exported beside it as another name of the function, as a
+freestanding module exports its external functions (`middle-end.md`, where
+Clang's default hidden visibility exports neither). Semantic analysis also keeps the
+names, so the values Clang's evaluator would not fold for a weak entity stay
+unfolded where the dead-code model reads them (`semantic-analysis.md`). Under the GCC
 identity, `#pragma scalar_storage_order big-endian` (GCC reads only `big`),
 `little-endian` and `default` are retained in the same way: a structure or
 union definition that ends while one is in effect, without its own
@@ -4358,7 +4409,7 @@ Implemented meanings, with Clang's applicability diagnostics:
 | Implemented (function multiversioning, x86-64 Linux with glibc) | `target_clones("avx2", "sse4.2", "default")`, and under Clang's identity `target` on several declarations of one function, each a version with its own body (`target("default")`, `target("avx2")`, `target("arch=skylake")`): see [Function multiversioning](#function-multiversioning-2026-12-18) |
 | Dropped with a warning | `common` (bcc emits ordinary definitions), `weak_import` (still weak where the dead-code model folds), `copy` |
 | Supported | `dllimport` and `dllexport`: Clang's diagnostics, `__imp_name` references, export directives, and inline-body retention with COMDAT linkage |
-| Accepted, nothing to honor | hints, diagnostics and optimization promises: `access` (no diagnostics, and object sizes do not read it: its size bounds the access, not the object), `alloc_align`, `artificial`, `assume`, `assume_aligned`, `cold`, `const`, `counted_by`, `designated_init`, `fallthrough`, `flag_enum`, `flatten`, `format`, `format_arg`, `hot`, `leaf`, `malloc`, `maybe_unused`, `may_alias` (no type-based alias analysis), `no_*` instrumentation and sanitizer controls (`no_sanitize` and its spellings keep a function out of the sanitizers bcc has), `noclone`, `nocommon`, `nonstring`, `noreturn` (its only effect is on which code counts as emitted; see `semantic-analysis.md`), `nothrow`, `optimize` (options that change only speed or size; the others are refused under GCC's identity, see [target pragmas](#target-pragmas-2026-12-18)), `pure`, `retain`, `returns_nonnull` (which `-fsanitize=returns-nonnull-attribute` checks), `sentinel`, `simd`, `tls_model`, `unused`, the thread-safety capability attributes, and the C23 standard attributes; see the catalog for the full list |
+| Accepted, nothing to honor | hints, diagnostics and optimization promises: `access` (no diagnostics, and object sizes do not read it: its size bounds the access, not the object), `alloc_align`, `artificial`, `assume`, `assume_aligned`, `cold`, `const`, `counted_by`, `designated_init`, `fallthrough`, `flag_enum`, `flatten`, `format`, `format_arg`, `hot`, `leaf`, `malloc`, `maybe_unused`, `may_alias` (no type-based alias analysis), `no_*` instrumentation and sanitizer controls (`no_sanitize` and its spellings keep a function out of the sanitizers bcc has), `noclone`, `nocommon`, `nonstring` (it silences `-Wunterminated-string-initialization`), `noreturn` (its only effect is on which code counts as emitted; see `semantic-analysis.md`), `nothrow`, `optimize` (options that change only speed or size; the others are refused under GCC's identity, see [target pragmas](#target-pragmas-2026-12-18)), `pure`, `retain`, `returns_nonnull` (which `-fsanitize=returns-nonnull-attribute` checks), `sentinel`, `simd`, `tls_model`, `unused`, the thread-safety capability attributes, and the C23 standard attributes; see the catalog for the full list |
 | Implemented (statement) | `musttail` (`__attribute__((musttail))`, `[[clang::musttail]]`) on a `return` of a call, under Clang's identity: Clang's checks (a `return` whose value is a call, a callee with a prototype, neither function variadic, the same result and parameter types up to qualifiers at every pointer level); the call is marked `musttail` in the IR, its structure or complex result goes straight to the caller's own result object, a variable length array's storage goes with the frame, and a `cleanup` it would skip is refused as Clang refuses it. Every back end makes it a sibling call or refuses it by name; never an ordinary call (`middle-end.md`, "Sibling calls"). On a WebAssembly target Clang 23 knows the attribute only with `-mtail-call` (the tail-call proposal), and so does bcc (2026-12-19): with it the call is a `return_call` or `return_call_indirect` (refused by name when an argument or the result travels through either frame's memory, as LLVM refuses such a WebAssembly tail call) and `__has_attribute (musttail)` is 1; without it `musttail` is an unknown attribute, ignored with a warning, `__has_attribute` answers 0 and the call is an ordinary one, where bcc refused the call before. Not checked: `not_tail_called` and calling-convention mismatches. GCC 14 has no `musttail` (GCC 15 added it): `__has_attribute (musttail)` is 0, `[[gnu::musttail]]` and `[[clang::musttail]]` are ignored with a warning and `__attribute__((musttail)) return` is a syntax error, so under GCC's identity no spelling requires a tail call and the call is an ordinary one (which `-foptimize-sibling-calls` may still make a sibling call). Under GCC's identity bcc gives GCC's error for a `return` after a GNU attribute list that opens a block item ("expected identifier or '(' before 'return'"), `musttail` or any other, as GCC 14 parses those attributes as a declaration's; GCC 14 knows no attribute in the `clang::` namespace either, so under GCC's identity bcc takes both standard spellings of `musttail`, and every `clang::` attribute, as unknown, and warns as GCC 14 does: in GCC's format, on a statement by the attribute's name alone, as GCC words every attribute it leaves on one (`'musttail' attribute ignored [-Wattributes]`, `c_warn_unused_attributes`), and on a declaration with its scope (`'clang::musttail' scoped attribute directive ignored`). Clang's identity keeps its words and groups in every format |
 
 | GCC identity only | `scalar_storage_order` on a structure or union definition, with `#pragma scalar_storage_order` and `-fsso-struct`: implemented ("Scalar storage order" below); a typedef that changes a record's order is refused; ignored with a warning elsewhere; unknown under the other identities |
@@ -5697,6 +5748,18 @@ characters that fit and is a warning in both compilers that
 `-pedantic-errors` makes an error (GCC prints it without an option, Clang
 under `-Wexcess-initializers`); bcc rejected it before. This covers string
 literals inside a compound literal (`(char[3]){"abcd"}`) too.
+
+One whose null character alone does not fit (`char a[3] = "abc"`) gets
+Clang's `-Wunterminated-string-initialization` under the Clang identities,
+which `-Wextra` holds, at the string, unless the last character kept is
+itself a null character (`"ab\0"`); for every character array and literal
+kind, in braces, members and nested arrays, as Clang 23 gives it. GNU
+`nonstring` on the object silences it; bcc does not follow which member a
+string initializes, so a member declared `nonstring` silences it for every
+string in an object whose type holds that member's record. Clang's
+`-Wc++-unterminated-string-initialization` (`-Wc++-compat`) is not given,
+and GCC 14 has no such warning in C (GCC 15's is not imitated).
+`tests/integration/unterminated_strings.rs` pins it.
 
 So does an element beyond the object (`int a[2] = {1, 2, 3}`): the element is
 dropped unevaluated. GCC reports each such element and goes on applying the
