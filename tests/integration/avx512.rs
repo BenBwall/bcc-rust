@@ -238,40 +238,28 @@ mod tests {
         assert!(!stdout(&output).contains("define <8 x i64> @add(<8 x i64>"));
     }
 
-    /// The native back end has no ZMM registers: it refuses a function that
-    /// passes a 64-byte vector in one by name, and compiles one whose
-    /// intrinsics stay inside it.
+    /// The native back end passes a 64-byte vector, and a record wrapping
+    /// one, whole in ZMM registers and returns it in `%zmm0`, as Clang and
+    /// GCC do with AVX512F: the callee stores each incoming ZMM argument to
+    /// its copy and the caller loads it from its copy, with EVEX's
+    /// `vmovups`, and a `vzeroupper` follows; a `static` helper does the
+    /// same, as libsodium's Argon2 `muladd` passes them.
     #[test]
-    fn native_back_end_refuses_the_zmm_convention_by_name() {
+    fn native_back_end_passes_64_byte_vectors_in_zmm_registers() {
         let output = bcc(&["-mavx512f", "--backend=native", "-S", "-o", "-"], WIDE);
-        assert!(!output.status.success());
-        assert!(
-            stderr(&output).contains(
-                "not yet supported by the native back end: a 64-byte vector in a ZMM register, as \
-                 a function with AVX512F passes it (in @add)"
-            ),
-            "{}",
-            stderr(&output)
-        );
-        let inside = bcc(
-            &["--backend=native", "-c", "-o", "-"],
-            "#include <immintrin.h>\n__attribute__((target(\"avx512f\"))) int sum(const int *p) { \
-             return _mm512_reduce_add_epi32(_mm512_loadu_si512(p)); }\n",
-        );
-        assert!(inside.status.success(), "{}", stderr(&inside));
-        // A `static` helper passes them in ZMM registers too, as libsodium's
-        // Argon2 `muladd` does, so the native back end refuses it as well.
+        assert!(output.status.success(), "{}", stderr(&output));
+        let assembly = stdout(&output);
+        for operand in ["vmovups\t%zmm0, ", "vmovups\t%zmm1, ", "), %zmm0\n"] {
+            assert!(assembly.contains(operand), "{operand}\n{assembly}");
+        }
+        assert!(assembly.contains("vzeroupper"), "{assembly}");
         let helper = bcc(
             &["-mavx512f", "--backend=native", "-c", "-o", "-"],
             "#include <immintrin.h>\nstatic __m512i muladd(__m512i x, __m512i y) { return \
              _mm512_add_epi64(x, _mm512_mul_epu32(x, y)); }\nvoid fill(__m512i *s) { s[0] = \
              muladd(s[0], s[1]); }\n",
         );
-        assert!(
-            stderr(&helper).contains("as a function with AVX512F passes it (in @muladd)"),
-            "{}",
-            stderr(&helper)
-        );
+        assert!(helper.status.success(), "{}", stderr(&helper));
     }
 
     /// Without AVX the native back end returns Clang's whole 64-byte vector

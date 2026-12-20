@@ -233,9 +233,8 @@ struct Checker<'c, 'ir> {
     /// The function has AVX, so a Win64 vector of 32 bytes is one YMM
     /// register's worth, passed by one reference.
     avx:    bool,
-    /// The function has AVX512F, so its 64-byte vectors travel whole in ZMM
-    /// registers, which the back end does not allocate
-    /// (`docs/design/avx512.md`, phase 2).
+    /// The function has AVX512F, so a Win64 vector of 64 bytes is one ZMM
+    /// register's worth, passed by one reference.
     avx512: bool,
 }
 
@@ -364,20 +363,14 @@ impl Checker<'_, '_> {
                         return Err(Construct::Win64VectorPieces(layout.size));
                     }
                 },
-                // One YMM register.
-                | ParamAbi::VectorRegister(layout) if layout.size == 32 => {},
-                // One ZMM register, under AVX512F.
-                | ParamAbi::VectorRegister(layout) if layout.size == 64 =>
-                    return Err(Construct::ZmmVector),
+                // One YMM register, or one ZMM register under AVX512F.
+                | ParamAbi::VectorRegister(layout) if matches!(layout.size, 32 | 64) => {},
                 | ParamAbi::VectorRegister(layout) =>
                     return Err(Construct::VectorRegister(layout.size)),
-                // `%zmm0` and on with AVX512F.
-                | ParamAbi::Registers(registers) if registers.whole >= 64 && self.avx512 =>
-                    return Err(Construct::ZmmVector),
-                // `%ymm0` and on, up to `%ymm3`; without AVX, `%xmm0` to
-                // `%xmm3`.
+                // `%zmm0` and on with AVX512F, else `%ymm0` and on, up to
+                // `%ymm3`; without AVX, `%xmm0` to `%xmm3`.
                 | ParamAbi::Registers(registers)
-                    if registers.whole != 0 && !matches!(registers.whole, 32 | 64 | 128) =>
+                    if registers.whole != 0 && !matches!(registers.whole, 32 | 64 | 128 | 256) =>
                     return Err(Construct::VectorRegister(u64::from(registers.whole))),
                 | ParamAbi::Registers(registers) if registers.whole != 0 => {},
                 // Win64's `__int128` result and System V's `__float128` one
@@ -494,9 +487,6 @@ pub(crate) enum Construct {
     /// A vector of this many bytes in YMM registers other than one argument
     /// of 32 bytes or a result of 32 or 64.
     VectorRegister(u64),
-    /// A 64-byte vector argument or result in a ZMM register, as a function
-    /// with AVX512F passes it.
-    ZmmVector,
     /// A Win64 vector argument of this many bytes, which LLVM and Clang pass
     /// as a reference to each XMM, YMM or ZMM register's worth.
     Win64VectorPieces(u64),
@@ -614,10 +604,6 @@ impl fmt::Display for Unsupported<'_> {
             | Construct::VectorRegister(bytes) => write!(
                 f,
                 "a {bytes}-byte vector in YMM registers, as AVX passes it"
-            )?,
-            | Construct::ZmmVector => write!(
-                f,
-                "a 64-byte vector in a ZMM register, as a function with AVX512F passes it"
             )?,
             | Construct::Win64VectorPieces(bytes) => write!(
                 f,

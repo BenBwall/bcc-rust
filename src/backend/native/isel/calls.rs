@@ -21,7 +21,9 @@
 //!
 //! With AVX a vector of 32 bytes, or a record wrapping one, travels whole in
 //! a YMM register (`vector_register`), and a result of 32 or 64 bytes comes
-//! back whole in `%ymm0`, then `%ymm1` (`registers` with `whole`). ABI
+//! back whole in `%ymm0`, then `%ymm1` (`registers` with `whole`); with
+//! AVX512F one of 64 bytes travels whole in a ZMM register and comes back in
+//! `%zmm0`, moved with EVEX's `vmovups` (`docs/design/avx512.md`). ABI
 //! lowering decided which, by the claimed compiler's rules and the features
 //! of the caller and callee; both sides are memory in the IR, so the
 //! register is loaded from the copy right before the call or `return` and
@@ -157,8 +159,9 @@ pub(in crate::backend::native) enum Passed {
     /// slot.
     Vector(Reg, Reg),
     /// A vector, or a record wrapping one, loaded whole into the next YMM
-    /// register from its copy (System V `vector_register`).
-    Ymm(Mem),
+    /// or ZMM register, by `form`, from its copy (System V
+    /// `vector_register`).
+    Ymm(Mem, VectorForm),
 }
 
 /// An argument of a runtime routine.
@@ -303,7 +306,7 @@ impl<'a> Selector<'a, '_, '_> {
                         .expect("a YMM argument has a free register");
                     let copy = self.fresh_object(dst, layout.size, layout.align.bytes());
                     self.emit(MInst::VectorMove {
-                        form: VectorForm::Vex256,
+                        form: wide_form(layout.size),
                         load: false,
                         reg:  Reg::Phys(register),
                         mem:  copy,
@@ -634,8 +637,8 @@ impl<'a> Selector<'a, '_, '_> {
                     size:  byval_size(layout.size)?,
                     align: align(layout.align.bytes()),
                 }),
-                | Some(ParamAbi::VectorRegister(_)) if self.conv.kind == ConvKind::SystemV =>
-                    passed.push(Passed::Ymm(self.address(arg))),
+                | Some(ParamAbi::VectorRegister(layout)) if self.conv.kind == ConvKind::SystemV =>
+                    passed.push(Passed::Ymm(self.address(arg), wide_form(layout.size))),
                 | _ => {
                     let extension = signature.param_extension(index).filter(|_| fixed);
                     let ty = self.ty(arg);
@@ -709,8 +712,9 @@ impl<'a> Selector<'a, '_, '_> {
         if let Some((arg, registers)) = area {
             let mem = self.address(arg);
             if registers.whole != 0 {
-                for (register, offset) in whole_registers(registers, self.avx) {
-                    self.emit(self.whole_move(false, register, mem.offset(offset)));
+                for (register, offset, bytes) in whole_registers(registers, (self.avx, self.avx512))
+                {
+                    self.emit(Self::whole_move(false, register, mem.offset(offset), bytes));
                 }
                 if self.avx {
                     self.emit(MInst::VZero { all: false });
@@ -856,11 +860,12 @@ impl<'a> Selector<'a, '_, '_> {
                     },
                 },
                 // ABI lowering gave it a register only while one was free.
-                | Passed::Ymm(mem) => ymm.push((
+                | Passed::Ymm(mem, form) => ymm.push((
                     assigner
                         .vector()
                         .expect("a YMM argument has a free register"),
                     mem,
+                    form,
                 )),
             }
         }
@@ -982,11 +987,11 @@ impl<'a> Selector<'a, '_, '_> {
             }
             uses = uses.with(register);
         }
-        // The YMM arguments last, so that no SSE instruction runs while
-        // their upper halves are in use.
-        for (register, mem) in ymm {
+        // The YMM and ZMM arguments last, so that no SSE instruction runs
+        // while their upper halves are in use.
+        for (register, mem, form) in ymm {
             self.emit(MInst::VectorMove {
-                form: VectorForm::Vex256,
+                form,
                 load: true,
                 reg: Reg::Phys(register),
                 mem,
@@ -1055,8 +1060,9 @@ impl<'a> Selector<'a, '_, '_> {
                 uses = uses.with(PReg::Rax);
             },
             | ResultArea::Registers { area, registers } if registers.whole != 0 =>
-                for (register, offset) in whole_registers(registers, self.avx) {
-                    self.emit(self.whole_move(true, register, area.offset(offset)));
+                for (register, offset, bytes) in whole_registers(registers, (self.avx, self.avx512))
+                {
+                    self.emit(Self::whole_move(true, register, area.offset(offset), bytes));
                     uses = uses.with(register);
                 },
             | ResultArea::Registers { area, registers }
@@ -1144,18 +1150,18 @@ impl<'a> Selector<'a, '_, '_> {
 
 impl Selector<'_, '_, '_> {
     /// The move of one register of a whole vector result to or from its
-    /// return area (`load` reads the area): a YMM register with AVX, an XMM
-    /// one without ([`whole_registers`]).
-    fn whole_move(&self, load: bool, register: PReg, mem: Mem) -> MInst {
-        if self.avx {
-            MInst::VectorMove {
-                form: VectorForm::Vex256,
+    /// return area (`load` reads the area): a ZMM, YMM or XMM register by
+    /// its width in `bytes` ([`whole_registers`]).
+    fn whole_move(load: bool, register: PReg, mem: Mem, bytes: u16) -> MInst {
+        if bytes == 16 {
+            MInst::Move128 {
                 load,
                 reg: Reg::Phys(register),
                 mem,
             }
         } else {
-            MInst::Move128 {
+            MInst::VectorMove {
+                form: wide_form(u64::from(bytes)),
                 load,
                 reg: Reg::Phys(register),
                 mem,
@@ -1315,18 +1321,41 @@ fn result_registers(registers: ResultRegisters) -> impl Iterator<Item = (i32, Ty
 }
 
 /// The registers a whole vector result fills, each with its offset in the
-/// return area. With AVX (`avx`) they are YMM registers: `%ymm0` for 32
-/// bytes, then `%ymm1` for 64, as LLVM splits a 64-byte vector without
+/// return area and its width in bytes, up to four of them. With AVX512F
+/// (`avx512`) a result of 64 bytes or more is in ZMM registers: `%zmm0` for
+/// 64 bytes, `%zmm0` and `%zmm1` for 128, `%zmm0` to `%zmm3` for 256. With
+/// AVX (`avx`) they are YMM registers: `%ymm0` for 32 bytes, then `%ymm1`
+/// for 64 and up to `%ymm3` for 128, as LLVM splits a vector without
 /// AVX-512 (psABI §3.2.3, "Returning of Values": the SSEUP eightbytes
 /// follow their SSE one in the same register). Without AVX they are
 /// `%xmm0` to `%xmm3`, 16 bytes each, as LLVM legalizes the vector Clang
 /// returns whole.
-fn whole_registers(registers: ResultRegisters, avx: bool) -> impl Iterator<Item = (PReg, i32)> {
-    let piece = if avx { 32 } else { 16 };
+fn whole_registers(
+    registers: ResultRegisters,
+    (avx, avx512): (bool, bool),
+) -> impl Iterator<Item = (PReg, i32, u16)> {
+    let piece: u16 = if avx512 && registers.whole >= 64 {
+        64
+    } else if avx {
+        32
+    } else {
+        16
+    };
     [PReg::Xmm0, PReg::Xmm1, PReg::Xmm2, PReg::Xmm3]
         .into_iter()
-        .zip((0..).step_by(piece))
-        .take(usize::from(registers.whole).div_ceil(piece))
+        .zip((0..).step_by(usize::from(piece)))
+        .take(usize::from(registers.whole.div_ceil(piece)))
+        .map(move |(register, offset)| (register, offset, piece))
+}
+
+/// The form that moves a whole vector register of `bytes` (32 or 64) to or
+/// from memory: a YMM register's VEX form or a ZMM register's EVEX one.
+const fn wide_form(bytes: u64) -> VectorForm {
+    if bytes == 64 {
+        VectorForm::Evex512
+    } else {
+        VectorForm::Vex256
+    }
 }
 
 /// A `byval` size, which the support check bounds with the frame.

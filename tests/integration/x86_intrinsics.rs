@@ -1985,9 +1985,9 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(SEED64(0)), STATUS), "");
     /// registers and on the stack, returns them in ZMM0, and reads unnamed
     /// ones with `va_arg`, as both compilers do: each half bcc builds through
     /// LLVM links with that compiler's build of the other, in both
-    /// directions, and the interpreter runs both halves as one unit. The
-    /// native back end refuses the convention (`avx512.rs`). A processor
-    /// without AVX512F prints "skip" in every build and runs no interpreter
+    /// directions, through LLVM and the native back end, and the
+    /// interpreter runs both halves as one unit. A processor without
+    /// AVX512F prints "skip" in every build and runs no interpreter
     /// comparison.
     #[test]
     fn avx512_vectors_link_with_gcc_and_clang() {
@@ -1998,22 +1998,13 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(SEED64(0)), STATUS), "");
     /// one, as named arguments, results, unnamed arguments and ten arguments
     /// (`wide_vector_abi.c`), with no vector features, with AVX2 and with
     /// AVX512F: each half bcc builds links with GCC's and Clang's build of
-    /// the other under that identity, in both directions, through LLVM and,
-    /// where it has the registers, the native back end; the interpreter runs
-    /// both halves as one unit. Without the features Clang returns a vector
-    /// whole and GCC in memory.
+    /// the other under that identity, in both directions, through LLVM and
+    /// the native back end; the interpreter runs both halves as one unit.
+    /// Without the features Clang returns a vector whole and GCC in memory.
     #[test]
     fn wide_vectors_link_with_gcc_and_clang() {
         for feature in ["-mno-avx", "-mavx2", "-mavx512f"] {
-            let mut arms: Vec<&[&str]> = vec![&["-O0"], &["-O2"], &["--opt=bcc", "-O2"]];
-            // The native back end refuses ZMM registers by name (`avx512.rs`).
-            if feature != "-mavx512f" {
-                arms.extend([
-                    &["--backend=native"][..],
-                    &["--backend=native", "--opt=bcc"],
-                ]);
-            }
-            link_halves("wide_vector_abi.c", feature, &arms, true);
+            link_halves("wide_vector_abi.c", feature, &ARMS, true);
         }
     }
 
@@ -2029,17 +2020,23 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(SEED64(0)), STATUS), "");
     }
 
     /// Links each half of fixture `name` (`-DCALLEE` and not) built by bcc
-    /// with the other built by GCC or the pinned Clang, under `-mavx512f`,
-    /// and runs the whole in bcc's interpreter where `interpret` says it can
-    /// (`-DWHOLE -DALWAYS_FAST`).
+    /// through each of [`ARMS`] with the other built by GCC or the pinned
+    /// Clang, under `-mavx512f`, and runs the whole in bcc's interpreter
+    /// where `interpret` says it can (`-DWHOLE -DALWAYS_FAST`).
     fn link_avx512_halves(name: &str, interpret: bool) {
-        link_halves(
-            name,
-            "-mavx512f",
-            &[&["-O0"], &["-O2"], &["--opt=bcc", "-O2"]],
-            interpret,
-        );
+        link_halves(name, "-mavx512f", &ARMS, interpret);
     }
+
+    /// The arms the halves are built through: LLVM at -O0 and -O2, with and
+    /// without bcc's optimizer, and the native back end, with and without
+    /// it.
+    const ARMS: [&[&str]; 5] = [
+        &["-O0"],
+        &["-O2"],
+        &["--opt=bcc", "-O2"],
+        &["--backend=native"],
+        &["--backend=native", "--opt=bcc"],
+    ];
 
     /// Links each half of fixture `name` (`-DCALLEE` and not) built by bcc
     /// through each of `arms` with the other built by GCC or the pinned
