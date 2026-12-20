@@ -177,7 +177,7 @@ mod tests {
     /// back end's, whose code has no AVX-512 instruction.
     fn avx512_arms() -> Vec<&'static [&'static str]> {
         let hardware = !skips_without_avx512(
-            &missing_features(&["avx512f", "avx512bw", "avx512vl"]),
+            &missing_features(&["avx512f", "avx512bw", "avx512vl", "avx512dq"]),
             "the LLVM arms",
         );
         arms(&[])
@@ -209,6 +209,7 @@ mod tests {
         "-mavx512f",
         "-mavx512bw",
         "-mavx512vl",
+        "-mavx512dq",
         "-mavx512cd",
         "-mavx512bitalg",
         "-mavx512vbmi",
@@ -324,6 +325,49 @@ mod tests {
                     stdout.trim_end().ends_with(", 0 failures"),
                     "{context}: {stdout}"
                 );
+            }
+        }
+    }
+
+    /// The AVX-512 operations bcc's headers compute in C (VGETEXP,
+    /// VGETMANT, VRNDSCALE, VFIXUPIMM, VFPCLASS, the embedded-rounding and
+    /// 64-bit conversions, the floating reductions, VFMADDSUB) give the
+    /// hardware's values and MXCSR flags in every rounding mode: the pinned
+    /// Clang's output, recorded in `avx512_exact.expected` and checked
+    /// against Clang where the processor has AVX512F, VL and DQ. The
+    /// optimizing arms build under `-frounding-math`, where the flags are
+    /// observable; the interpreter, which runs no MXCSR access, and the
+    /// direct object writer, which encodes no inline assembly, are left out
+    /// (`scripts/avx512_exact_check.py` covers the interpreter's values).
+    #[test]
+    fn avx512_exact_operations_match_the_hardware() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let missing = missing_features(&["avx512f", "avx512vl", "avx512dq"]);
+        if skips_without_avx512(&missing, "the exact AVX-512 operations") {
+            return;
+        }
+        let source = fixture("avx512_exact.c");
+        let expected = std::fs::read_to_string(fixture("avx512_exact.expected")).unwrap();
+        let features = ["-mavx512f", "-mavx512vl", "-mavx512dq"];
+        let clang = build_and_run("target/llvm/bin/clang", &source, &features);
+        assert_lines(&clang, &expected, "the pinned Clang");
+        let arms: [&[&str]; 4] = [
+            &["-O0"],
+            &["-O2", "-frounding-math"],
+            &["--backend=native"],
+            &["--backend=native", "--opt=bcc", "-frounding-math"],
+        ];
+        for identity in ["--compiler-identity=clang", "--compiler-identity=gcc"] {
+            for flags in arms {
+                let context = format!("{identity} {flags:?}");
+                let stdout = run_arm(identity, &source, &features, flags, &context);
+                assert_lines(&stdout, &expected, &context);
             }
         }
     }
