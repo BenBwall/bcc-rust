@@ -37,7 +37,8 @@ use crate::util::vm::{
 /// input, so at 16 MiB their outgrown copies were most of its peak (220 MiB
 /// of the SQLite amalgamation's 500); at 1 MiB a compilation's regions
 /// still stay few (under 100 at once for that unit), and the rest of the
-/// huge page a region's block ends in costs far less than the copies did
+/// commit step a region's block ends in (up to a huge page, once the block
+/// outgrows a few) costs far less than the copies did
 /// (`docs/research/compile-memory-audit-2026-12-17.md`).
 pub(super) const LARGE_BLOCK_BYTES: usize = 1024 * 1024;
 
