@@ -24,6 +24,7 @@ import shlex
 import shutil
 import string
 import subprocess
+import sys
 import time
 
 from run_gcc_torture import ANSI, bcc_status
@@ -454,6 +455,15 @@ def compare(old_path, new_report):
     return {"old": str(old_path), "newly_accepted": gained, "newly_rejected": lost}
 
 
+
+def pinned_clang():
+    """The pinned Clang the repository builds; never a `clang` from PATH,
+    whose version could differ (pass --clang for another)."""
+    bundled = ROOT / "target/llvm/bin" / ("clang.exe" if os.name == "nt" else "clang")
+    if not bundled.is_file():
+        sys.exit(f"libc_header_survey.py: no pinned Clang at {bundled}; pass --clang")
+    return bundled
+
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -463,7 +473,7 @@ def main():
                "placeholder is empty is dropped; the translation unit is appended unless "
                "{input} appears. Default: " + DEFAULT_BCC_ARGS)
     parser.add_argument("--bcc", type=Path, help="bcc-rust binary (defaults to Cargo's host-target debug build)")
-    parser.add_argument("--clang", type=Path, help="Clang (defaults to target/llvm/bin/clang, then PATH)")
+    parser.add_argument("--clang", type=Path, help="Clang (defaults to the pinned target/llvm/bin/clang)")
     parser.add_argument("--gcc", default="gcc", help="MinGW-w64 GCC that reports its include directories")
     parser.add_argument("--sysroots", type=Path, default=ROOT / "target/sysroots")
     parser.add_argument("--output", type=Path, default=ROOT / "target/libc-survey/results")
@@ -496,8 +506,7 @@ def main():
                     if line.startswith("host: "))
         args.bcc = ROOT / "target" / host / "debug" / ("bcc-rust.exe" if os.name == "nt" else "bcc-rust")
     if args.clang is None:
-        bundled = ROOT / "target/llvm/bin" / ("clang.exe" if os.name == "nt" else "clang")
-        args.clang = bundled if bundled.exists() else Path(shutil.which("clang") or "clang")
+        args.clang = pinned_clang()
     args.bcc = args.bcc.resolve(strict=True)
     args.clang = args.clang.resolve(strict=True)
     args.sysroots = args.sysroots.resolve()
