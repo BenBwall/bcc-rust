@@ -609,3 +609,71 @@ fn elementwise_builtins_expand_lane_by_lane() {
         assert!(text.contains(wanted), "{source}\n{text}");
     }
 }
+
+/// Brace elision reaches a vector member's lanes as it reaches an array's
+/// elements, as GCC and Clang initialize them, in every form an initializer
+/// takes: a compound literal, an automatic or `static` object, designators,
+/// nested records, arrays of records, assignment of a compound literal and
+/// a record returned by value. Each identity lowers the program, and each
+/// check sets its own bit of the status if it fails.
+/// C99: §6.7.8 paragraph 20, p. 127; PDF p. 139.
+#[test]
+fn brace_elision_places_vector_lanes_as_array_elements() {
+    use crate::{
+        backend::interpreter::{
+            Outcome,
+            RuntimeValue,
+            Termination,
+            run_text,
+        },
+        configuration::CompilerIdentity,
+    };
+    let source = "typedef int V4 __attribute__((vector_size(16)));
+typedef int V8 __attribute__((vector_size(32)));
+typedef int V16 __attribute__((vector_size(64)));
+struct A { V16 v; int x; };
+struct B { V8 v; int x; };
+struct C { V4 v; int x; };
+struct N { int k; struct A a; };
+static struct A s = {1, 2, 3};
+struct A arr[2] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18};
+struct A ret(int k) { return (struct A){k, k + 1}; }
+int main(void) {
+  struct A z = (struct A){0};
+  struct B b = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+  struct C c4 = {1, 2, 3, 4, 5};
+  struct A d = {.v = {1, 2}, .x = 3};
+  struct N n = {1, 2, 3};
+  static struct B sb = {1};
+  struct A c;
+  c = (struct A){5, 6};
+  struct A r = ret(7);
+  int bad = 0;
+  bad |= (z.v[0] | z.v[15] | z.x) != 0;
+  bad |= ((b.v[7] != 8) | (b.x != 9)) << 1;
+  bad |= ((c4.v[3] != 4) | (c4.x != 5)) << 2;
+  bad |= ((d.v[1] != 2) | (d.v[2] != 0) | (d.x != 3)) << 3;
+  bad |= ((n.k != 1) | (n.a.v[0] != 2) | (n.a.v[1] != 3) | (n.a.x != 0)) << 4;
+  bad |= ((s.v[2] != 3) | (s.x != 0)) << 5;
+  bad |= ((arr[0].v[15] != 16) | (arr[0].x != 17) | (arr[1].v[0] != 18)) << 6;
+  bad |= ((sb.v[0] != 1) | (sb.v[1] != 0)) << 7;
+  bad |= ((c.v[1] != 6) | (c.v[2] != 0)) << 8;
+  bad |= ((r.v[0] != 7) | (r.v[1] != 8) | (r.x != 0)) << 9;
+  return bad;
+}";
+    for identity in [CompilerIdentity::Clang, CompilerIdentity::Gcc] {
+        for options in [&[][..], &["-mavx2"], &["-mavx512f"]] {
+            let ir = lower_with(source, with_options(identity, options))
+                .unwrap_or_else(|errors| panic!("{identity:?} {options:?}: {errors:?}"));
+            let run = run_text(&ir, "main");
+            let status = match run.result {
+                | Ok(Outcome {
+                    termination: Termination::Returned(Some(RuntimeValue::Int(bits))),
+                    ..
+                }) => bits,
+                | other => panic!("{identity:?} {options:?}: {other:?}\n{ir}"),
+            };
+            assert_eq!(status, 0, "{identity:?} {options:?}\n{ir}");
+        }
+    }
+}
