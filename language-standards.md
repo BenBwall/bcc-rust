@@ -3830,9 +3830,17 @@ in `SemaDecl.cpp`, `emitMultiVersionFunctions` in `CodeGenModule.cpp`):
   returns one in YMM where the default does not). An external function in
   either case is refused by name, since a caller Clang builds would reach
   `f.ifunc`, which bcc would not define.
-- The indirect function is `dso_local` in an executable (not under
-  `-fPIC` and not with default visibility in a shared object), so a taken
-  address is the one Clang's units compare equal to; `used` on a set keeps
+- Every unit reads the indirect function's address from the GOT, on both
+  back ends, as it reads that of one it only declares, for a plain `ifunc`
+  and `target_clones` too: GNU ld fills the GOT and initialized data of a
+  position-independent executable with the chosen function but gives a
+  PC-relative reference the PLT entry, so Clang's units, which reference
+  `f.ifunc` PC-relative in an executable, compare two addresses of it
+  unequal there, and so do theirs mixed with bcc's; under LLD, bcc's
+  default linker, every mix agrees. Clang's symbols make an executable's
+  `f.ifunc` preempt a shared library's, which glibc refuses to load under
+  GNU ld (`unsatisfiable circular dependency`), for Clang's programs and
+  bcc's alike. `used` on a set keeps
   its resolver in `llvm.compiler.used`, which cannot hold an indirect
   function. An external version defined before the function became
   multiversioned keeps the plain symbol `f` when no other version is
