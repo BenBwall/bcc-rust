@@ -1393,6 +1393,46 @@
    "{top}/config.log"
   ]
  },
+ "blake3": {
+  "version": "1.5.4",
+  "summary": "BLAKE3's C implementation; its testing Makefile, run-time dispatch over SSE2/SSE4.1/AVX2/AVX-512 (AVX512F and VL intrinsics); test.py, which runs every test vector under each of the 128 forced feature sets",
+  "archives": [
+   {
+    "file": "BLAKE3-1.5.4.tar.gz",
+    "sha256": "ddd24f26a31d23373e63d9be2e723263ac46c8b6d49902ab08024b573fd2a416",
+    "url": "https://github.com/BLAKE3-team/BLAKE3/archive/refs/tags/1.5.4.tar.gz"
+   }
+  ],
+  "top": "BLAKE3-1.5.4",
+  "steps": [
+   {
+    "name": "build",
+    "kind": "build",
+    "cwd": "{top}/c",
+    "argv": [
+     "make",
+     "-f",
+     "Makefile.testing",
+     "CC={cc}",
+     "CFLAGS=-O2 -std=c11 -DBLAKE3_TESTING",
+     "EXTRAFLAGS=",
+     "LDFLAGS=",
+     "all"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "test",
+    "kind": "test",
+    "cwd": "{top}/c",
+    "argv": [
+     "python3",
+     "test.py"
+    ],
+    "timeout": 1800
+   }
+  ]
+ },
  "mbedtls": {
   "version": "3.6.2",
   "summary": "Mbed TLS; CMake (-Werror off: with it on, Clang 23 and bcc's Clang personality both stop at a test's unterminated string), AES-NI/PCLMUL/SHA intrinsics or assembly with run-time detection; ctest (its ~100 suites) and the self-test",
