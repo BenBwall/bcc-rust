@@ -1464,8 +1464,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     defined:       entry.definition.is_some(),
                 });
             }
-            if fallback.is_none() && self.versions_pass_wide_vector(set) {
-                fallback = Some("passing or returning a vector of 32 bytes or more");
+            if fallback.is_none() && self.versions_return_apart(set) {
+                fallback = Some(
+                    "returning a vector of 64 bytes or more in registers its versions' features \
+                     change",
+                );
             }
             // Another unit's resolver names the versions of an external
             // function, so only a `static` one may run its default alone.
@@ -1509,26 +1512,36 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
     }
 
-    /// Whether a version of the function passes or returns a vector of 32
-    /// bytes or more, whose registers would differ between versions.
-    fn versions_pass_wide_vector(&self, set: &[VersionEntry<'_>]) -> bool {
-        set.iter().any(|entry| {
-            let TypeKind::Function {
-                result, parameters, ..
-            } = self.types.nodes[self.bindings[entry.latest].ty.index]
-            else {
-                return false;
-            };
-            parameters.iter().copied().chain([result]).any(|mut ty| {
-                while let TypeKind::Array(element, _) = self.types.nodes[ty.index] {
-                    ty = element;
-                }
-                matches!(self.types.nodes[ty.index], TypeKind::Vector { .. })
-                    && self
-                        .types
-                        .layout(ty)
-                        .is_some_and(|layout| layout.size >= 32)
-            })
+    /// Whether the versions return a vector of 64 bytes or more in other
+    /// registers than the unit's own calls expect: a version whose features
+    /// change how vectors travel (AVX, AVX512F) returns it in the widest
+    /// registers they give, while the callers, which reach the indirect
+    /// function, read the unit's. Arguments, and results of 32 bytes,
+    /// travel as the unit's features have them in every version, as Clang
+    /// passes them. Measured on every back end, linked with Clang's units
+    /// both ways: Clang's own versions disagree there too, and also return
+    /// 32-byte and 128-byte vectors apart in a unit without AVX, which
+    /// bcc's do not.
+    fn versions_return_apart(&self, set: &[VersionEntry<'_>]) -> bool {
+        let Some(first) = set.first() else {
+            return false;
+        };
+        let TypeKind::Function { result, .. } =
+            self.types.nodes[self.bindings[first.latest].ty.index]
+        else {
+            return false;
+        };
+        let wide = matches!(self.types.nodes[result.index], TypeKind::Vector { .. })
+            && self
+                .types
+                .layout(result)
+                .is_some_and(|layout| layout.size >= 64);
+        let command_line = self.context.configuration.code_options().x86_features;
+        wide && set.iter().any(|entry| {
+            entry.text != "default"
+                && command_line
+                    .target_vector_threshold(&command_line.target_attribute(entry.text))
+                    .is_some()
         })
     }
 }
