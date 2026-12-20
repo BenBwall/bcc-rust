@@ -3315,11 +3315,11 @@ Where GCC 15.2 and Clang 23 differ, each identity follows its compiler
 Calls pass vectors as the claimed compiler does (middle-end.md). Known
 differences: GCC's `_Alignof` of a vector or structure aligned above 16
 bytes reports 16 without `-mavx` (`__alignof__` reports the alignment, and
-bcc reports it for both spellings); Clang returns a 64-byte vector in
-XMM0-XMM3, bcc through memory as GCC does; on Win64 Clang passes a 32- or
-64-byte vector argument as one pointer per 16 bytes, bcc as one pointer;
-on wasm32 Clang splits a vector argument into its lanes, bcc passes it by
-reference. The elementwise and non-temporal builtins
+bcc reports it for both spellings); on Win64 a vector of 32 or 64 bytes
+among a variadic call's `...` that the caller's registers split (32 bytes
+without AVX, 64 without AVX512F) is refused, since Clang passes one
+pointer per piece there and its `va_arg` reads one; on wasm32 Clang splits
+a vector argument into its lanes, bcc passes it by reference. The elementwise and non-temporal builtins
 (`__builtin_elementwise_*`, `__builtin_nontemporal_*`) are checked but not
 lowered (refused by name), as are the `__builtin_ia32_*` builtins.
 GCC accepts a braced initializer for an `_Atomic` vector and refuses a

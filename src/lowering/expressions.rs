@@ -2823,9 +2823,11 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         // such a call an ordinary one as well.
         let open_variadic = open_external
             && !items.iter().any(|item| {
-                self.unit
-                    .travels_whole_with(item.ty, vectors)
-                    .unwrap_or(false)
+                self.unit.win64_whole_vector(item.ty)
+                    || self
+                        .unit
+                        .travels_whole_with(item.ty, vectors)
+                        .unwrap_or(false)
             });
         let fixed = if open_variadic {
             0
@@ -2835,6 +2837,23 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             call.fixed + hidden_count + usize::from(frame_argument)
         };
         let variadic = open_variadic || (call.prototype && call.variadic);
+        // Among the `...`, LLVM passes a Win64 vector the caller's registers
+        // split as one reference per piece, but Clang's `va_arg` reads one
+        // reference, so Clang's own build of such a call is wrong.
+        if variadic {
+            let (avx, avx512) = self.unit.vector_features(self.record.binding);
+            let split = items[fixed.min(items.len())..].iter().any(|item| {
+                self.unit.win64_whole_vector(item.ty)
+                    && super::vectors::shape(&self.unit.sema.types, item.ty)
+                        .is_some_and(|shape| if shape.size == 32 { !avx } else { !avx512 })
+            });
+            if split {
+                return Err(LoweringError::unsupported(
+                    Construct::Win64VariadicVector,
+                    source,
+                ));
+            }
+        }
         // Under Clang's rules `check_call_features` decides a direct call
         // as Clang does; the caller's attribute alone refuses the others.
         let clang_direct =
@@ -2863,8 +2882,12 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                     items[..named].iter().map(|item| item.ty),
                     result,
                     variadic && !open_external,
+                    items[named..].iter().map(|item| item.ty),
                     target_threshold,
                     vectors,
+                    self.record
+                        .binding
+                        .map_or(command_line, |binding| self.unit.target_vectors(binding)),
                 )
                 .map_err(|kind| at(kind, source))?;
         }
@@ -2879,7 +2902,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             .map(|item| item.ty);
         let mut signature = self
             .unit
-            .signature_of(parameters.clone(), result, variadic, vectors, self.scratch)
+            .signature_of(parameters, result, variadic, vectors, self.scratch)
             .map_err(|kind| at(kind, source))?;
         // A caller and callee whose features give a vector they exchange
         // different registers cannot call each other, as in Clang.
@@ -2888,7 +2911,16 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 .check_call_features(
                     self.record.binding,
                     callee,
-                    items[..fixed.min(items.len())].iter().map(|item| item.ty),
+                    // Clang checks the `...` too: an unnamed vector of 32
+                    // bytes is refused between functions of which only one
+                    // has AVX, though it travels on the stack.
+                    items[..if self.unit.rules() == crate::configuration::RuleSet::Gcc {
+                        fixed.min(items.len())
+                    } else {
+                        items.len()
+                    }]
+                        .iter()
+                        .map(|item| item.ty),
                     result,
                     vectors,
                 )
@@ -2897,11 +2929,16 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         // LLVM gives YMM and ZMM registers only to the vectors of a function
         // with AVX or AVX512F, so a caller without them cannot pass them as
         // the callee takes them.
+        // The `...` travel on the stack whatever the features.
+        let named = items[..fixed.min(items.len())].iter().map(|item| item.ty);
         if own_avx.is_some()
-            && signature
+            && self
+                .unit
+                .signature_of(named.clone(), result, variadic, vectors, self.scratch)
+                .map_err(|kind| at(kind, source))?
                 != self
                     .unit
-                    .signature_of(parameters, result, variadic, caller_vectors, self.scratch)
+                    .signature_of(named, result, variadic, caller_vectors, self.scratch)
                     .map_err(|kind| at(kind, source))?
         {
             return Err(LoweringError::unsupported(Construct::AvxCallee, source));

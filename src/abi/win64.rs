@@ -37,7 +37,18 @@ use crate::ir::{
 /// 32, or 64 bits, and __m64 types, are passed as if they were integers of
 /// the same size. Structs or unions of other sizes are passed as a pointer
 /// to memory allocated by the caller."
-pub(super) fn argument(layout: AggregateLayout<'_>) -> ArgPlan<'_> {
+pub(super) fn argument(layout: AggregateLayout<'_>, named: bool) -> ArgPlan<'_> {
+    // A named vector of 32 or 64 bytes whole, as Clang passes it: LLVM then
+    // passes each piece the function's registers hold by reference, one
+    // pointer per XMM, YMM or ZMM register's worth. Among the `...` it is
+    // one reference, as Clang's `va_arg` reads it (`vectors.rs`).
+    if layout.flags.contains(AggregateFlags::WIDE) {
+        return if named {
+            ArgPlan::Vector(layout)
+        } else {
+            ArgPlan::Keep
+        };
+    }
     // A vector by reference, or a lone `float` or `double` lane in its XMM
     // register, as Clang passes GNU vectors (`vectors.rs`).
     if layout.flags.contains(AggregateFlags::VECTOR) {

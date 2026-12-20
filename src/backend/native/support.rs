@@ -343,6 +343,11 @@ impl Checker<'_, '_> {
                 | ParamAbi::ByVal(layout) if layout.align.bytes() > 4096 =>
                     return Err(Construct::SlotAlignment(layout.align.bytes())),
                 | ParamAbi::Sret(_) | ParamAbi::ByVal(_) | ParamAbi::Indirect(_) => {},
+                // Win64 passes a whole vector as a reference to each piece
+                // the function's registers hold, which the selector does not
+                // split.
+                | ParamAbi::VectorRegister(layout) if self.win64 =>
+                    return Err(Construct::Win64VectorPieces(layout.size)),
                 // One YMM register.
                 | ParamAbi::VectorRegister(layout) if layout.size == 32 => {},
                 // One ZMM register, under AVX512F.
@@ -353,7 +358,8 @@ impl Checker<'_, '_> {
                 // `%zmm0` with AVX512F.
                 | ParamAbi::Registers(registers) if registers.whole == 64 && self.avx512 =>
                     return Err(Construct::ZmmVector),
-                // `%ymm0`, or `%ymm0` and `%ymm1`.
+                // `%ymm0`, or `%ymm0` and `%ymm1`; without AVX, `%xmm0` to
+                // `%xmm3`.
                 | ParamAbi::Registers(registers)
                     if registers.whole != 0 && !matches!(registers.whole, 32 | 64) =>
                     return Err(Construct::VectorRegister(u64::from(registers.whole))),
@@ -475,6 +481,9 @@ pub(crate) enum Construct {
     /// A 64-byte vector argument or result in a ZMM register, as a function
     /// with AVX512F passes it.
     ZmmVector,
+    /// A Win64 vector argument of this many bytes, which LLVM and Clang pass
+    /// as a reference to each XMM, YMM or ZMM register's worth.
+    Win64VectorPieces(u64),
     /// `__builtin_return_address` or `__builtin_frame_address` in a handler
     /// or a naked function, neither of which has a return address and frame
     /// at a fixed place.
@@ -593,6 +602,11 @@ impl fmt::Display for Unsupported<'_> {
             | Construct::ZmmVector => write!(
                 f,
                 "a 64-byte vector in a ZMM register, as a function with AVX512F passes it"
+            )?,
+            | Construct::Win64VectorPieces(bytes) => write!(
+                f,
+                "a {bytes}-byte vector argument on Windows x64, passed as a reference to each \
+                 register's worth of it"
             )?,
             | Construct::MachineEntryFrameQuery => write!(
                 f,

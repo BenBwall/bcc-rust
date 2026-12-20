@@ -1759,7 +1759,7 @@ block0:
     return v9
 }
 ";
-    let text = assembly(ir, Target::LinuxGnu);
+    let text = with_avx(ir, Target::LinuxGnu);
     let add = function_text(&text, "add");
     let first = add
         .find("vmovups\t%ymm0, (")
@@ -1795,8 +1795,28 @@ block0:
         let stored = after[..clear].matches("vmovups\t%ymm").count();
         assert_eq!(stored, stores, "{callee}:\n{caller}");
     }
+    // Without AVX a whole result is `%xmm0` to `%xmm3`, as LLVM legalizes
+    // the 64-byte vector Clang returns, with no upper halves to clear.
+    let text = assembly(ir, Target::LinuxGnu);
+    let wide = function_text(&text, "wide");
+    for (register, offset) in [
+        ("%xmm0", ""),
+        ("%xmm1", "16"),
+        ("%xmm2", "32"),
+        ("%xmm3", "48"),
+    ] {
+        assert!(
+            wide.contains(&format!("movups\t{offset}("))
+                && wide.contains(&format!(", {register}\n")),
+            "{register}:\n{wide}"
+        );
+    }
+    assert!(
+        !wide.contains("%ymm") && !wide.contains("vzeroupper"),
+        "{wide}"
+    );
     // Win64 returns a whole vector in the same registers.
-    let text = assembly(
+    let text = with_avx(
         "abi lowered
 function @wide(ptr registers(f128, f128, offset 16, whole 32, align 32)) external {
 block0(v0: ptr):
@@ -1812,6 +1832,13 @@ block0(v0: ptr):
         wide.contains(", %ymm0\n") && !wide.contains("vzeroupper"),
         "{wide}"
     );
+}
+
+/// [`assembly`] for a processor with AVX2.
+fn with_avx(ir: &str, target: Target) -> String {
+    let mut code = crate::target::CodeOptions::default();
+    code.x86_features = crate::target::X86Features::from_options(&["-mavx2"].into_iter(), true);
+    assembly_with(ir, target, code)
 }
 
 /// A stack object aligned above the stack's 16 bytes gets spare room and

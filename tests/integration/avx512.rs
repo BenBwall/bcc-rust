@@ -274,6 +274,67 @@ mod tests {
         );
     }
 
+    /// Without AVX the native back end returns Clang's whole 64-byte vector
+    /// in XMM0 to XMM3, as LLVM legalizes it, and refuses by name a Win64
+    /// vector argument of 32 or 64 bytes, which Clang passes as a reference
+    /// to each register's worth.
+    #[test]
+    fn native_back_end_splits_whole_results_over_xmm_registers() {
+        let source = "typedef int W __attribute__((vector_size(64)));\nW g(W *p) { return *p; \
+                      }\nint h(W x) { return x[1]; }\n";
+        let output = bcc(
+            &[
+                "--compiler-identity=clang",
+                "--backend=native",
+                "-S",
+                "-o",
+                "-",
+            ],
+            source,
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+        let assembly = stdout(&output);
+        for register in ["%xmm0", "%xmm1", "%xmm2", "%xmm3"] {
+            assert!(assembly.contains(register), "{register}\n{assembly}");
+        }
+        assert!(!assembly.contains("%ymm"), "{assembly}");
+        for options in [&[][..], &["-mavx2"]] {
+            let output = bcc(
+                &[
+                    &[
+                        "--target=x86_64-pc-windows-msvc",
+                        "--backend=native",
+                        "-c",
+                        "-o",
+                        "-",
+                    ][..],
+                    options,
+                ]
+                .concat(),
+                source,
+            );
+            assert!(!output.status.success(), "{options:?}");
+            assert!(
+                stderr(&output).contains("a 64-byte vector argument on Windows x64"),
+                "{options:?}: {}",
+                stderr(&output)
+            );
+        }
+        // One YMM register's worth is one reference, as before.
+        let output = bcc(
+            &[
+                "--target=x86_64-pc-windows-msvc",
+                "--backend=native",
+                "-mavx2",
+                "-c",
+                "-o",
+                "-",
+            ],
+            "typedef int V __attribute__((vector_size(32)));\nint h(V x) { return x[1]; }\n",
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+
     /// A 64-byte vector's convention in LLVM IR: whole (`<16 x i32>`) or
     /// through memory (`ptr`), for function `name` of `--emit=llvm` output.
     fn definition<'a>(ir: &'a str, name: &str) -> &'a str {
@@ -584,16 +645,92 @@ typedef int W __attribute__((vector_size(32)));
         }
     }
 
+    /// No shape of wide vector reaches an internal error: vectors of 32 and
+    /// 64 bytes, of integer, `float` and `double` lanes, and the records and
+    /// unions wrapping one, as named parameters, results, unnamed arguments
+    /// and ten arguments, defined and called in one unit, with no vector
+    /// features, AVX2 or AVX512F, for System V and Windows x64, through LLVM
+    /// and the native back end, under both identities. Each compiles or is
+    /// refused by name.
+    #[test]
+    fn wide_vector_shapes_never_reach_an_internal_error() {
+        let head = "typedef int V32 __attribute__((vector_size(32)));\ntypedef int V64 \
+                    __attribute__((vector_size(64)));\ntypedef float F64 \
+                    __attribute__((vector_size(64)));\ntypedef double D32 \
+                    __attribute__((vector_size(32)));\nstruct S32 { V32 v; };\nstruct S64 { V64 \
+                    v; };\nunion U32 { V32 v; int i; };\nunion U64 { V64 v; int i; };\nstruct P32 \
+                    { V32 v; int tail; };\n";
+        let shapes = [
+            "V32",
+            "V64",
+            "F64",
+            "D32",
+            "struct S32",
+            "struct S64",
+            "union U32",
+            "union U64",
+            "struct P32",
+        ];
+        let mut text = String::from(head);
+        for (index, ty) in shapes.iter().enumerate() {
+            let ten = (0..10)
+                .map(|n| format!("{ty} a{n}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let args = (0..10).map(|_| "*p").collect::<Vec<_>>().join(", ");
+            text.push_str(&format!(
+                "{ty} r{index}({ty} *p) {{ return *p; }}\nint n{index}(int k, {ty} a, double d, \
+                 {ty} b) {{ return k + (int)d + (int)sizeof a + (int)sizeof b; }}\nint \
+                 v{index}(int n, ...) {{ __builtin_va_list ap; __builtin_va_start(ap, n); {ty} x \
+                 = __builtin_va_arg(ap, {ty}); __builtin_va_end(ap); return n + (int)sizeof x; \
+                 }}\nint t{index}(int k, {ten}) {{ return k + (int)sizeof a9; }}\nint \
+                 c{index}({ty} *p) {{ {ty} x = r{index}(p); return n{index}(1, x, 2.0, *p) + \
+                 v{index}(1, *p) + t{index}(3, {args}); }}\n"
+            ));
+        }
+        for target in ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"] {
+            for options in [&[][..], &["-mavx2"], &["-mavx512f"]] {
+                for back_end in [&[][..], &["--backend=native"]] {
+                    for identity in ["clang", "gcc"] {
+                        let output = bcc(
+                            &[
+                                &[
+                                    &format!("--compiler-identity={identity}")[..],
+                                    &format!("--target={target}"),
+                                    "-w",
+                                    "-c",
+                                    "-o",
+                                    "-",
+                                ][..],
+                                options,
+                                back_end,
+                            ]
+                            .concat(),
+                            &text,
+                        );
+                        let errors = stderr(&output);
+                        let context = format!("{identity} {target} {options:?} {back_end:?}");
+                        assert!(!errors.contains("internal error"), "{context}: {errors}");
+                        assert!(
+                            output.status.success() || errors.contains("not yet supported"),
+                            "{context}: {errors}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// A direct call between functions of other vector features, over the
-    /// callee signatures, positions and pairings that
-    /// `scripts/measure_call_features.py` measured with the pinned Clang
-    /// and GCC 14 (`tests/fixtures/lowering/call-features.matrix`): under
-    /// the Clang identity bcc compiles exactly what Clang does; under GCC's,
-    /// which compiles every one (with a `-Wpsabi` warning), bcc compiles
-    /// each but where the vector would travel in other registers in the
-    /// two functions, which it refuses by name (as a mixed-feature call, or
-    /// as a vector a `target` attribute moves for another object); and
-    /// never an internal error.
+    /// signatures, positions and pairings that
+    /// `scripts/measure_call_features.py` built, linked and ran with the
+    /// pinned Clang and GCC 14
+    /// (`tests/fixtures/lowering/call-features.matrix`): under each identity
+    /// bcc compiles the call exactly where that compiler's own build is right,
+    /// refuses by name where the compiler refuses it or its build returns wrong
+    /// values (a mixed-feature call, or a vector a `target` attribute moves for
+    /// another object), and never reaches an internal error, also where GCC
+    /// crashes on the callee.
     #[test]
     fn calls_between_features_match_the_compilers() {
         let matrix = fs::read_to_string(
@@ -604,7 +741,8 @@ typedef int W __attribute__((vector_size(32)));
         let head = "struct S { int a, b; };\ntypedef int V16 \
                     __attribute__((vector_size(16)));\ntypedef int V32 \
                     __attribute__((vector_size(32)));\ntypedef int V64 \
-                    __attribute__((vector_size(64)));\n";
+                    __attribute__((vector_size(64)));\nstruct S32 { V32 v; };\nstruct S64 { V64 \
+                    v; };\nunion U32 { V32 v; int i; };\nunion U64 { V64 v; int i; };\n";
         let mut rows = 0;
         for line in matrix.lines().filter(|line| !line.starts_with('#')) {
             let [signature, position, feature, pairing, clang, gcc] =
@@ -619,7 +757,11 @@ typedef int W __attribute__((vector_size(32)));
                 | "struct" => "struct S",
                 | "v16" => "V16",
                 | "v32" => "V32",
-                | _ => "V64",
+                | "v64" => "V64",
+                | "s32" => "struct S32",
+                | "s64" => "struct S64",
+                | "u32" => "union U32",
+                | _ => "union U64",
             };
             let target = format!("__attribute__((target(\"{feature}\"))) ");
             let of_f = if pairing == "caller" {
@@ -632,14 +774,21 @@ typedef int W __attribute__((vector_size(32)));
             } else {
                 target.as_str()
             };
-            let text = if position == "parameter" {
-                format!("{head}{of_f}void f({ty} x);\n{of_g}void g({ty} *p) {{ f(*p); }}\n")
-            } else if signature == "void" {
-                format!("{head}{of_f}void f(int *o);\n{of_g}void g(int *p) {{ f(p); }}\n")
-            } else {
-                format!("{head}{of_f}{ty} f(void);\n{of_g}void g({ty} *p) {{ *p = f(); }}\n")
+            let text = match position {
+                | "parameter" => format!(
+                    "{head}{ty} G;\n{of_f}unsigned f({ty} x);\n{of_g}unsigned g(void) {{ return \
+                     f(G); }}\n"
+                ),
+                | "variadic" => format!(
+                    "{head}{ty} G;\n{of_f}unsigned f(int n, ...);\n{of_g}unsigned g(void) {{ \
+                     return f(1, G); }}\n"
+                ),
+                | _ if signature == "void" =>
+                    format!("{head}{of_f}void f(int *o);\n{of_g}void g(int *p) {{ f(p); }}\n"),
+                | _ =>
+                    format!("{head}{of_f}{ty} f(int s);\n{of_g}void g({ty} *p) {{ *p = f(3); }}\n"),
             };
-            for (identity, expected) in [("clang", clang), ("gcc", gcc)] {
+            for (identity, measured) in [("clang", clang), ("gcc", gcc)] {
                 let output = bcc(
                     &[
                         &format!("--compiler-identity={identity}"),
@@ -655,41 +804,23 @@ typedef int W __attribute__((vector_size(32)));
                     !errors.contains("internal error"),
                     "{identity} {line}: {errors}"
                 );
-                let compiled = if output.status.success() {
-                    "ok"
-                } else {
-                    "refused"
-                };
-                // Clang compiles a 64-byte result from an AVX2 callee to a
-                // caller without AVX with a `-Wpsabi` warning, and its build
-                // returns wrong values: the callee returns it in YMM0 and
-                // YMM1, the caller reads XMM0 to XMM3 (measured: `1 17748 0`
-                // for `1 9 16`). bcc refuses it by name under Clang's rules;
-                // GCC's return it in memory, as GCC compiles it.
-                let clang_wrong = identity == "clang"
-                    && (signature, position, feature, pairing)
-                        == ("v64", "result", "avx2", "callee");
-                if clang_wrong {
+                if measured == "ok" {
+                    assert!(output.status.success(), "{identity} {line}: {errors}");
+                } else if measured != "crashes" {
                     assert!(
-                        errors.contains("between functions of which only one has AVX (AVX512F)"),
-                        "{identity} {line}: {errors}"
-                    );
-                } else if identity == "clang" || compiled == expected {
-                    assert_eq!(compiled, expected, "{identity} {line}: {errors}");
-                } else {
-                    assert!(
-                        errors.contains("between functions of which only one has AVX (AVX512F)")
-                            || errors.contains(
-                                "a target attribute, or a -march= or -m option that bcc ignores, \
-                                 changes how it travels"
-                            ),
-                        "{identity} {line}: {errors}"
+                        !output.status.success()
+                            && (errors.contains("between functions of which only one has AVX")
+                                || errors.contains(
+                                    "a target attribute, or a -march= or -m option that bcc \
+                                     ignores, changes how it travels"
+                                )),
+                        "{identity} {line} ({measured}): {errors}"
                     );
                 }
             }
             rows += 1;
         }
-        assert_eq!(rows, 78);
+        assert_eq!(rows, 186);
         // The review's shapes: a baseline dispatcher calling `void` kernels
         // with AVX, AVX2 and AVX512F, which the GCC identity stopped on.
         for feature in ["avx", "avx2", "avx512f"] {

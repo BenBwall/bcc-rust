@@ -677,3 +677,86 @@ int main(void) {
         }
     }
 }
+
+/// Without AVX Clang still returns a 64-byte vector whole, as LLVM returns
+/// `<16 x i32>` in XMM0 to XMM3, and GCC returns it in memory; records
+/// holding one stay in memory for both.
+/// Measured with the pinned Clang 23.1.5 and GCC 14 (`-S`).
+#[test]
+fn clang_returns_64_byte_vectors_whole_without_avx() {
+    use crate::configuration::CompilerIdentity;
+    let source = "typedef int W __attribute__((vector_size(64))); struct S { W v; }; W g(W *p) { \
+                  return *p; } struct S h(struct S *p) { return *p; }";
+    let clang = lower_with(source, with_options(CompilerIdentity::Clang, &[])).expect("lowers");
+    assert!(
+        clang.contains("ptr result(size 64, align 64, vector, wide)"),
+        "{clang}"
+    );
+    assert_eq!(clang.matches("wide").count(), 1, "{clang}");
+    let gcc = lower_with(source, with_options(CompilerIdentity::Gcc, &[])).expect("lowers");
+    assert!(!gcc.contains("wide"), "{gcc}");
+}
+
+/// On Windows x64 a named vector of 32 or 64 bytes that the function's
+/// registers split travels whole, as Clang passes it and LLVM then passes
+/// one reference per XMM or YMM register's worth, under either identity, and
+/// one they don't split stays one reference, as LLVM passes it too; a
+/// 64-byte result travels whole. Among the `...` a call is refused where the
+/// caller's registers split the vector, since Clang's `va_arg` reads one
+/// reference there, and compiles where they do not.
+/// Measured with the pinned Clang 23.1.5 (`--target=x86_64-pc-windows-msvc
+/// -S`).
+#[test]
+fn win64_vectors_travel_whole_as_clang_passes_them() {
+    use crate::configuration::CompilerIdentity;
+    let windows = |identity, options: &[&str]| {
+        with_options(identity, options).with_target(Target::WindowsMsvc)
+    };
+    let named = "typedef int V __attribute__((vector_size(32))); typedef int W \
+                 __attribute__((vector_size(64))); int f(V a, W b) { return a[0] + b[0]; } W g(W \
+                 *p) { return *p; }";
+    let variadic = |ty: &str| {
+        format!(
+            "typedef int V __attribute__((vector_size(32))); typedef int W \
+             __attribute__((vector_size(64))); int h(int, ...); int c({ty} *p) {{ return h(1, \
+             *p); }}"
+        )
+    };
+    for identity in [CompilerIdentity::Clang, CompilerIdentity::Gcc] {
+        for options in [&[][..], &["-mavx2"], &["-mavx512f"]] {
+            let text = lower_with(named, windows(identity, options))
+                .unwrap_or_else(|errors| panic!("{identity:?} {options:?}: {errors:?}"));
+            // The 32-byte argument without AVX, the 64-byte one without
+            // AVX512F, and the result.
+            let wide = match options.first() {
+                | None => 3,
+                | Some(&"-mavx2") => 2,
+                | _ => 1,
+            };
+            assert_eq!(
+                text.matches("vector, wide)").count(),
+                wide,
+                "{identity:?} {options:?}\n{text}"
+            );
+            for (ty, split) in [
+                ("V", options.is_empty()),
+                ("W", options.first() != Some(&"-mavx512f")),
+            ] {
+                let lowered = lower_with(&variadic(ty), windows(identity, options));
+                if split {
+                    let errors = lowered.expect_err(&format!("{identity:?} {options:?} {ty}"));
+                    assert!(
+                        errors
+                            .iter()
+                            .any(|error| error.contains("variadic argument on Windows x64")),
+                        "{errors:?}"
+                    );
+                } else {
+                    lowered.unwrap_or_else(|errors| {
+                        panic!("{identity:?} {options:?} {ty}: {errors:?}")
+                    });
+                }
+            }
+        }
+    }
+}

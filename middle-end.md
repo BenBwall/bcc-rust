@@ -4068,8 +4068,14 @@ back end loads into a `<4 x i64>`) and a result `registers(f128, f128, offset
 on the stack, as psABI §3.5.7 says, and when the eight vector registers are
 used so does a named one. A call of a function without a prototype passes it
 in YMM as well, as an ordinary call, as Clang's `isNoProtoCallVariadic` does.
-A 64-byte result is `whole 64` for Clang, which LLVM splits over YMM0 and YMM1,
-and memory for GCC. `__int128` lanes stay in memory for both. A named
+A 64-byte result is `whole 64` for Clang with AVX or without, which LLVM
+splits over YMM0 and YMM1, or XMM0 to XMM3 (the native back end too), and
+memory for GCC. On Win64 a named vector of 32 or 64 bytes travels whole
+(`ParamAbi::VectorRegister`) under either identity, as Clang passes it: LLVM
+then passes one pointer for each XMM, YMM or ZMM register's worth, which the
+native back end refuses by name; among the `...` it is one pointer, as
+Clang's `va_arg` reads it, and a call whose caller would split it is
+refused. `__int128` lanes stay in memory for both. A named
 vector in a variadic function is on the stack for Clang, since LLVM's
 `CC_X86_64_C` says `CCIfNotVarArg`, and in YMM for GCC, which bcc can't write,
 so GCC's identity refuses it where another object could reach the function.

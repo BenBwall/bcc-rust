@@ -790,8 +790,9 @@ pub(super) fn member_leaf(
 /// `double` argument in memory but its result in XMM0; a lone `long double`
 /// is x87 data to Clang (memory as an argument, ST0 as a result) and memory
 /// to GCC; and without AVX, a 32-byte result comes back in XMM0 and XMM1
-/// from Clang (LLVM legalizes `<8 x float>`) but through memory from GCC.
-/// A 64-byte result, which Clang returns in XMM0-XMM3, takes GCC's memory.
+/// from Clang (LLVM legalizes `<8 x float>`) but through memory from GCC,
+/// and a 64-byte result comes back whole from Clang, in XMM0 to XMM3, and
+/// through memory from GCC.
 /// With AVX (`avx`), a 32-byte vector travels whole in a YMM register for both,
 /// as a named argument and as a result, and Clang returns a 64-byte result in
 /// YMM0 and YMM1. With AVX512F (`zmm`), a 64-byte vector travels whole in a
@@ -801,8 +802,13 @@ pub(super) fn member_leaf(
 ///
 /// Microsoft x64, as Clang passes GNU vectors there (MSVC has none): an
 /// argument by reference, except a lone `float` or `double` in its XMM
-/// register; a result of up to 16 bytes in XMM0 and of 32 bytes in XMM0
-/// and XMM1, or with AVX in YMM0, and of 64 bytes with AVX in YMM0 and YMM1.
+/// register, and one of 32 or 64 bytes that the function's registers split
+/// whole, which LLVM passes as one reference for each XMM or YMM register's
+/// worth (a 64-byte vector without AVX is four); a result of up to 16 bytes
+/// in XMM0 and of 32 bytes in XMM0 and XMM1, or with AVX in YMM0, and of 64
+/// bytes whole: XMM0 to XMM3, YMM0 and YMM1, or ZMM0.
+/// Measured with the pinned Clang 23.1.5 (`--target=x86_64-pc-windows-msvc
+/// -S`, with and without `-mavx2` and `-mavx512f`).
 ///
 /// WebAssembly: Clang passes a lone `float` or `double` as that value and
 /// splits every other vector argument into its lanes, which bcc does not:
@@ -822,18 +828,23 @@ pub(super) fn abi_layout<'s>(
     ))?;
     let gcc = rules == RuleSet::Gcc;
     let int128 = super::wide_vectors::int128_lanes(types, ty);
-    // What AVX gives a register of its own.
-    let wide = avx
-        && !int128
+    // What travels whole: what AVX gives a register of its own, and a
+    // 64-byte result under Clang's rules, which Clang returns as one vector
+    // and LLVM splits over the registers the target has.
+    let wide = !int128
         && match convention {
-            | Convention::SystemV =>
-                shape.size == 32
-                    || (shape.size == 64
-                        && match zmm {
-                            | Zmm::Whole => true,
-                            | Zmm::Memory => result && !gcc,
-                        }),
-            | Convention::Win64 => result && (shape.size == 32 || shape.size == 64),
+            | Convention::SystemV => match shape.size {
+                | 32 => avx,
+                | 64 => (avx && zmm == Zmm::Whole) || (result && !gcc),
+                | _ => false,
+            },
+            // Win64: an argument the function's registers split into more
+            // than one piece, a 64-byte result, and a 32-byte one with AVX.
+            | Convention::Win64 => match shape.size {
+                | 32 => avx == result,
+                | 64 => result || zmm != Zmm::Whole,
+                | _ => false,
+            },
             | Convention::Wasm32 => false,
         };
     if wide {
