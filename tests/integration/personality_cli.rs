@@ -2529,10 +2529,12 @@ mod tests {
             ] {
                 assert!(listing.contains(line), "{mode}: {line:?} in {listing}");
             }
+            // Local to the executable, as GCC's `leaq g(%rip)` and Clang's
+            // `dso_local` make it.
             let ir = stdout(&directory.bcc("", &[identity, "--emit=llvm", "a.c"]));
             for line in [
-                "@g = ifunc i32 (), ptr @r",
-                "@h = weak ifunc i32 (), ptr @r",
+                "@g = dso_local ifunc i32 (), ptr @r",
+                "@h = weak dso_local ifunc i32 (), ptr @r",
             ] {
                 assert!(ir.contains(line), "{mode}: {line} in {ir}");
             }
