@@ -1444,6 +1444,18 @@ pub(crate) enum SemanticErrorKind {
     DllExportHidden,
     /// Clang: an imported symbol has default visibility.
     DllImportVisibility,
+    /// Clang: no declaration answered a `#pragma weak` name.
+    /// GNU extension: GCC manual, "Weak Pragmas".
+    WeakUndeclared,
+    /// Clang: a use of a name `#pragma weak NAME = TARGET` declared again
+    /// where it was declared already, which finds both declarations.
+    /// GNU extension: GCC manual, "Weak Pragmas".
+    AmbiguousWeakAlias,
+    /// Clang: a string literal fills a character array but for its null
+    /// character, which the array drops; the message, with the sizes, is
+    /// the name.
+    /// C99: §6.7.8p14, p. 126; PDF p. 138.
+    UnterminatedString,
 }
 
 impl SemanticErrorKind {
@@ -1585,6 +1597,9 @@ impl SemanticErrorKind {
             | Self::WeakrefAlias => "no target named",
             | Self::WeakrefWithoutAlias => "no alias names its target",
             | Self::WeakAfterStatic => "an earlier declaration is static",
+            | Self::WeakUndeclared => "no declaration answers this name",
+            | Self::AmbiguousWeakAlias => "the pragma declared this name again",
+            | Self::UnterminatedString => "the array drops the null character",
             | Self::AliasCycle => "alias is part of a cycle",
             | Self::AliasTypeMismatch => "alias type differs from its target's",
             | Self::SectionMismatch => "different section",
@@ -1937,7 +1952,14 @@ impl SemanticErrorKind {
             | Self::DllImportFunctionDefinition
             | Self::DllImportDataDefinition
             | Self::DllExportHidden
-            | Self::DllImportVisibility => self.attribute_explanation(),
+            | Self::DllImportVisibility
+            | Self::WeakUndeclared
+            | Self::AmbiguousWeakAlias => self.attribute_explanation(),
+            | Self::UnterminatedString => (
+                "initializer-string for character array is too long for its null character",
+                "C99 §6.7.8p14: an array whose size is known stores the characters of the string \
+                 literal that fit, its null character included only when there is room",
+            ),
             | Self::FoldedArrayBound => (
                 "variable length array folded to constant array as an extension",
                 "C99 §6.7.5.2p4: a non-ICE bound declares a variable length array",
@@ -2015,6 +2037,9 @@ impl SemanticErrorKind {
                     | crate::configuration::DiagnosticGroup::UnusedFunction
                     | crate::configuration::DiagnosticGroup::UndefinedInternal
                     | crate::configuration::DiagnosticGroup::GccUndefinedInternal
+                    | crate::configuration::DiagnosticGroup::WeakUndeclared
+                    | crate::configuration::DiagnosticGroup::MalformedWarningCheck
+                    | crate::configuration::DiagnosticGroup::UnterminatedStringInitialization
                     | crate::configuration::DiagnosticGroup::InitializerOverrides
                     | crate::configuration::DiagnosticGroup::GnuFoldingConstant
                     | crate::configuration::DiagnosticGroup::GnuNullPointerArithmetic
@@ -3649,6 +3674,16 @@ impl SemanticErrorKind {
                 "GCC x86 Function Attributes, target: the text lists features and options GCC \
                  knows, separated by commas",
             ),
+            | Self::AmbiguousWeakAlias => (
+                "reference to a name `#pragma weak` declared again is ambiguous",
+                "Clang: #pragma weak NAME = TARGET declares NAME beside its earlier declaration, \
+                 and a later use finds both",
+            ),
+            | Self::WeakUndeclared => (
+                "weak identifier never declared",
+                "Clang: #pragma weak applies to a declaration of the name, before or after it; \
+                 none answered this one",
+            ),
             | Self::WeakInternal => (
                 "weak declaration cannot have internal linkage",
                 "GCC Common Function Attributes: weak makes an external symbol overridable; \
@@ -3916,6 +3951,8 @@ impl SemanticErrorKind {
             | Self::Prototype(group, _)
             | Self::Nonnull(group, _) => Some(group),
             | Self::UndefinedInternal(group) => group,
+            | Self::WeakUndeclared => Some(G::WeakUndeclared),
+            | Self::UnterminatedString => Some(G::UnterminatedStringInitialization),
             | Self::Unused(rule) => Some(rule.group()),
             | Self::BoolOperation(_) => Some(G::BoolOperation),
             | Self::SignCompare => Some(G::SignCompare),
@@ -4102,6 +4139,23 @@ impl SemanticError {
                 };
                 return Some((message, None));
             },
+            // No option controls it, so `-Werror` names only itself.
+            | (F::Clang, SemanticErrorKind::WeakUndeclared) => {
+                let message = format_in!(arena, "weak identifier '{name}' never declared");
+                let message = if self.severity() == ErrorSeverity::Error {
+                    format_in!(arena, "{message} [-Werror]")
+                } else {
+                    message
+                };
+                return Some((message, None));
+            },
+            | (F::Clang, SemanticErrorKind::AmbiguousWeakAlias) =>
+                format_in!(arena, "reference to '{name}' is ambiguous"),
+            | (F::Clang, SemanticErrorKind::UnterminatedString) if self.name.is_some() =>
+                return Some((
+                    arena.alloc_str(name),
+                    Some("unterminated-string-initialization"),
+                )),
             | (F::Clang, SemanticErrorKind::UndefinedInternal(Some(_))) => format_in!(
                 arena,
                 "function '{name}' has internal linkage but is not defined"

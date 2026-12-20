@@ -2869,8 +2869,72 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 None,
                 None,
             );
+        } else if let ArrayBound::Constant(extent) = bound
+            && extent == count - 1
+        {
+            self.unterminated_string(value, extent, e);
         }
         Some(count)
+    }
+
+    /// Clang's `-Wunterminated-string-initialization` (in `-Wextra`): the
+    /// array holds every character of string literal `value` but its null
+    /// character, which it drops, and the last it keeps is no null
+    /// character either. GNU `nonstring` on the declared entity the array
+    /// belongs to says it is meant to hold no string, and silences it:
+    /// the object when only arrays lead from it to the array, which bcc
+    /// knows, and otherwise the member, which bcc does not follow, so any
+    /// member declared `nonstring` silences it for every string in a
+    /// structure or union. GCC 14 has no such warning in C.
+    /// Clang: `CheckStringInit` in `clang/lib/Sema/SemaInit.cpp`.
+    /// C99: §6.7.8p14, p. 126; PDF p. 138.
+    fn unterminated_string(
+        &mut self,
+        value: StringTokenType,
+        extent: u64,
+        e: &'tu Expression<'tu>,
+    ) {
+        if self.context.configuration.compiler_identity().rules()
+            != crate::configuration::RuleSet::Clang
+        {
+            return;
+        }
+        if self.nonstring_silences(self.cl_initialized) {
+            return;
+        }
+        let last = match value {
+            | StringTokenType::String(id) => match self.context.literal_units(id).last() {
+                | Some(crate::translation_phases::preprocessing::LiteralUnit::Character(c)) =>
+                    Some(u32::from(*c)),
+                | Some(crate::translation_phases::preprocessing::LiteralUnit::Numeric(n)) =>
+                    Some(*n),
+                | None => None,
+            },
+            | StringTokenType::WideString(id) => self.context.wide_literal_units(id).last(),
+            | StringTokenType::EncodedString(id, encoding) =>
+                self.context.encoded_literal_units(id, encoding).last(),
+        };
+        if extent > 0 && last == Some(0) {
+            return;
+        }
+        let message = crate::diagnostics::format_in!(
+            self.scratch,
+            "initializer-string for character array is too long, array size is {extent} but \
+             initializer has size {} (including the null terminating character); did you mean to \
+             use the 'nonstring' attribute?",
+            extent + 1
+        );
+        // Clang's words carry the sizes; bcc's own headline stands alone.
+        let message = (self.context.configuration.diagnostic_format()
+            == crate::configuration::DiagnosticFormat::Clang)
+            .then(|| self.context.string_cache.intern(message));
+        self.group_diagnostic(
+            crate::configuration::DiagnosticGroup::UnterminatedStringInitialization,
+            SemanticErrorKind::UnterminatedString,
+            e.source_vectors,
+            message,
+            None,
+        );
     }
 
     /// Whether an element brace elision took down to `target`, an aggregate

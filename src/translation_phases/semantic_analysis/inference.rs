@@ -441,6 +441,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if self.inferred_self_reference(name) {
             return (None, true);
         }
+        // Clang: an alias pragma earlier in the same external declaration
+        // may declare the name.
+        if self.lookup(Namespace::Ordinary, name.name).is_none() {
+            _ = self.weak_alias_on_demand(name);
+        }
         let found = self
             .lookup(Namespace::Ordinary, name.name)
             .map(|entry| entry.binding)

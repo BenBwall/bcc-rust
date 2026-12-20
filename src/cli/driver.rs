@@ -27,6 +27,7 @@
 
 // Inputs and jobs
 mod inputs;
+pub(super) use inputs::compiles_c;
 mod job;
 
 // Outputs

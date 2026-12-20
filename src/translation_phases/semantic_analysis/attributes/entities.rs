@@ -206,6 +206,21 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 let entity = self.entity_of(binding);
                 self.attributes.entity(entity).weak_reference = true;
             }
+            // What `-Wunterminated-string-initialization` reads
+            // (`Analyzer::unterminated_string`).
+            if attribute.name == "nonstring" {
+                match subject {
+                    | Subject::Object { binding, .. } => {
+                        let entity = self.entity_of(binding);
+                        _ = self
+                            .attributes
+                            .nonstring
+                            .insert(Nonstring::Object(entity), ());
+                    },
+                    | Subject::Member(member) => self.member_nonstring(member.map(|(tag, ..)| tag)),
+                    | _ => {},
+                }
+            }
             if matches!(attribute.name, "const" | "pure")
                 && let Subject::Function { binding, .. } = subject
             {
@@ -1028,6 +1043,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             // diagnostics, but Clang never emits or resolves their targets.
             emitted: self.scopes[self.scope].kind == ScopeKind::File,
             ifunc,
+            pragma: false,
         });
     }
 
@@ -1574,6 +1590,80 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             .is_some_and(|attributes| attributes.naked)
     }
 
+    /// Notes GNU `nonstring` on a member of record `tag`, or of a record
+    /// bcc does not know.
+    pub(super) fn member_nonstring(&mut self, tag: Option<usize>) {
+        _ = self
+            .attributes
+            .nonstring
+            .insert(tag.map_or(Nonstring::AnyRecord, Nonstring::Record), ());
+    }
+
+    /// Whether GNU `nonstring` silences `-Wunterminated-string-initialization`
+    /// for a string in the object `binding` is being initialized as (`None`
+    /// for one with no declaration): the object's own when only arrays lead
+    /// to the string, and otherwise a member's, of a record the object's
+    /// type holds, as bcc does not follow which member the string fills.
+    pub(in crate::translation_phases::semantic_analysis) fn nonstring_silences(
+        &mut self,
+        binding: Option<usize>,
+    ) -> bool {
+        if self.attributes.nonstring.is_empty() {
+            return false;
+        }
+        if self
+            .attributes
+            .nonstring
+            .contains_key(&Nonstring::AnyRecord)
+        {
+            return true;
+        }
+        let Some(binding) = binding else {
+            return self
+                .attributes
+                .nonstring
+                .keys()
+                .any(|holder| matches!(holder, Nonstring::Record(_)));
+        };
+        let mut ty = self.bindings[binding].ty;
+        while let TypeKind::Array(element, _) = self.types.nodes[ty.index] {
+            ty = element;
+        }
+        let TypeKind::Tag(tag) = self.types.nodes[ty.index] else {
+            let entity = self.entity_of(binding);
+            return self
+                .attributes
+                .nonstring
+                .contains_key(&Nonstring::Object(entity));
+        };
+        // The records the object holds, nested ones included.
+        let mut records = ArenaVec::new_in(self.scratch);
+        records.push(tag);
+        let mut next = 0;
+        while let Some(&record) = records.get(next) {
+            next += 1;
+            if self
+                .attributes
+                .nonstring
+                .contains_key(&Nonstring::Record(record))
+            {
+                return true;
+            }
+            for member in self.types.tags[record].members.get() {
+                let mut ty = member.ty;
+                while let TypeKind::Array(element, _) = self.types.nodes[ty.index] {
+                    ty = element;
+                }
+                if let TypeKind::Tag(inner) = self.types.nodes[ty.index]
+                    && !records.contains(&inner)
+                {
+                    records.push(inner);
+                }
+            }
+        }
+        false
+    }
+
     /// A declaration of object `binding` specifies its alignment.
     pub(super) fn declares_alignment(&mut self, binding: usize) {
         let entity = self.entity_of(binding);
@@ -1587,7 +1677,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         &mut self,
     ) -> SymbolFacts<'tu> {
         let tu = self.types.tu;
-        self.apply_weak_pragmas();
+        self.finish_weak_pragmas();
         self.finish_clones();
         self.finish_call_diagnostics();
         self.external_returns_twice();
@@ -1677,19 +1767,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// whether imported symbols can be declared weak links a call of an
     /// undefined function that only the pragma makes weak). GCC applies the
     /// pragma wherever it appears; Clang leaves strong a definition it has
-    /// emitted before the pragma (`void f(void) {}` then `#pragma weak f`).
-    /// An undefined entity is weak under both, although Clang leaves strong
-    /// one it has referenced in a function emitted before the pragma.
+    /// emitted before the pragma (`void f(void) {}` then `#pragma weak f`),
+    /// and applies only the pragmas in `applied` (`weak_pragmas.rs`).
     /// GNU extension: GCC manual, "Weak Pragmas".
     /// <https://gcc.gnu.org/onlinedocs/gcc/Weak-Pragmas.html>
-    fn apply_weak_pragmas(&mut self) {
-        for index in 0..self.context.weak_alias_pragmas.len() {
-            let source = self.context.weak_alias_pragmas[index];
-            self.refuse(UnsupportedAttribute::WeakPragmaAlias, source);
-        }
+    pub(super) fn apply_weak_pragmas(&mut self, applied: Option<&ArenaMap<'_, StringCacheId, ()>>) {
         let gcc = self.gcc_identity();
         for index in 0..self.context.weak_pragmas.len() {
-            let (_, name) = self.context.weak_pragmas[index];
+            let (_, name, _) = self.context.weak_pragmas[index];
+            if applied.is_some_and(|applied| !applied.contains_key(&name)) {
+                continue;
+            }
             if !gcc
                 && self
                     .functions
@@ -1869,12 +1957,23 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let tu = self.types.tu;
         let mut aliases = ArenaVec::new_in(tu);
         let names = self.alias_symbols();
+        let clang_rules = self.context.configuration.compiler_identity().rules() == RuleSet::Clang;
+        let labels = self.assembler_labels();
         for index in 0..self.attributes.aliases.len() {
             let request = self.attributes.aliases[index];
             let alias = self.bindings[request.binding];
+            // A pragma's alias whose name the unit defines, an `inline` body
+            // included; Clang's alias takes a tentative definition after it
+            // in, as GCC does not.
             if self
                 .linked_entity(self.function_identity(request.binding))
                 .is_some_and(|(_, defined)| defined)
+                || request.pragma
+                    && if clang_rules {
+                        self.has_body_or_initializer(request.binding)
+                    } else {
+                        self.has_any_definition(request.binding)
+                    }
             {
                 self.error(
                     SemanticErrorKind::AliasDefinition,
@@ -1882,6 +1981,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     Some(alias.name.name),
                     None,
                 );
+                continue;
+            }
+            // Clang's alias of a pragma keeps its own name where a later
+            // declaration gives the name an assembler label, which bcc
+            // refuses by name.
+            if request.pragma
+                && clang_rules
+                && labels.contains_key(&self.function_identity(request.binding))
+            {
+                self.refuse(UnsupportedAttribute::WeakPragmaAliasLabel, request.source);
                 continue;
             }
             // Both compilers resolve an alias as they generate code.
@@ -1899,6 +2008,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | Ok(resolved) => resolved,
                 | Err(SemanticErrorKind::AliasTarget) if request.ifunc && clang => {
                     self.error(SemanticErrorKind::IfuncTarget, request.source, None, None);
+                    continue;
+                },
+                // An alias of a pragma's alias bcc refused by name is
+                // refused with it.
+                | Err(SemanticErrorKind::AliasTarget)
+                    if request.pragma && self.weak_alias_refused(request.target) =>
+                {
+                    self.refuse(UnsupportedAttribute::WeakPragmaAlias, request.source);
                     continue;
                 },
                 | Err(kind) => {
@@ -2097,7 +2214,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// The assembler label of each linked entity that has one, by its
     /// identity: the first, as entity facts keep it; `None` for a label no
     /// alias names, whose text was never interned.
-    fn assembler_labels(&self) -> ArenaMap<'s, StringCacheId, Option<StringCacheId>> {
+    pub(super) fn assembler_labels(&self) -> ArenaMap<'s, StringCacheId, Option<StringCacheId>> {
         let mut labels = ArenaMap::with_hasher_in(FxBuildHasher, self.scratch);
         for request in &self.symbol_requests {
             let Some((declarator, name)) = request.label() else {
@@ -2205,11 +2322,16 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     sections: ArenaMap<'s, EntityId, SourceVectors>,
     /// Constructor and destructor priorities requested for an entity.
     initializers: ArenaMap<'s, EntityId, (Option<u16>, Option<u16>)>,
-    aliases: ArenaVec<'s, AliasRequest>,
+    pub(super) aliases: ArenaVec<'s, AliasRequest>,
     weakrefs: ArenaVec<'s, WeakrefRequest>,
     bare_weakrefs: ArenaVec<'s, (usize, SourceVectors)>,
     /// Stable linked semantic identities with an alias request, one each.
-    alias_names: ArenaMap<'s, StringCacheId, usize>,
+    pub(super) alias_names: ArenaMap<'s, StringCacheId, usize>,
+    /// The objects declared GNU `nonstring`, and the records with a member
+    /// that is.
+    pub(super) nonstring: ArenaMap<'s, Nonstring, ()>,
+    /// The `#pragma weak` lines analysis has reached (`weak_pragmas.rs`).
+    pub(super) weak: super::weak_pragmas::WeakPragmaState<'s>,
     /// Validated cleanups by declarator identity, waiting for the end of
     /// their declarator's initializer, with the attribute's use of the
     /// function.
@@ -2312,6 +2434,8 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             weakrefs:            ArenaVec::new_in(scratch),
             bare_weakrefs:       ArenaVec::new_in(scratch),
             alias_names:         ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            weak:                super::weak_pragmas::WeakPragmaState::new_in(scratch),
+            nonstring:           ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             pending_cleanups:    ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             before_definition:   ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             initializing_jumps:  ArenaVec::new_in(scratch),
@@ -2354,12 +2478,24 @@ struct WeakrefRequest {
     target:  StringCacheId,
 }
 
+/// What GNU `nonstring` was written on (`Analyzer::nonstring_silences`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Nonstring {
+    Object(EntityId),
+    /// A member of the record with this tag.
+    Record(usize),
+    /// A member of a record bcc does not know.
+    AnyRecord,
+}
+
 /// An alias declaration and the name of its target.
 #[derive(Debug, Clone, Copy)]
-struct AliasRequest {
-    binding: usize,
-    target:  StringCacheId,
-    source:  SourceVectors,
-    emitted: bool,
-    ifunc:   bool,
+pub(super) struct AliasRequest {
+    pub(super) binding: usize,
+    pub(super) target:  StringCacheId,
+    pub(super) source:  SourceVectors,
+    pub(super) emitted: bool,
+    pub(super) ifunc:   bool,
+    /// `#pragma weak NAME = TARGET` asked for it.
+    pub(super) pragma:  bool,
 }

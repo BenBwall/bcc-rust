@@ -252,17 +252,18 @@ pub(crate) struct Context<'tu> {
     pub(crate) pack_pragmas: ArenaVec<'tu, super::pragma_pack::PackPragma<'tu>>,
     /// The names `#pragma weak` makes weak, which semantic analysis keeps
     /// out of the values Clang's evaluator folds, each with its output-token
-    /// ordinal ([`Self::preprocessed_tokens`] before the next token).
-    pub(crate) weak_pragmas: ArenaVec<'tu, (usize, StringCacheId)>,
+    /// ordinal ([`Self::preprocessed_tokens`] before the next token) and
+    /// where the pragma spells it.
+    pub(crate) weak_pragmas: ArenaVec<'tu, (usize, StringCacheId, SourceVectors)>,
     /// Under the GCC identity on an x86 target, the ISA extensions whose
     /// builtins GCC has declared, each set from the output-token ordinal
     /// it starts at, growing: the command line's from 0, and more after
     /// each `#pragma GCC target` and `target` attribute that enables more
     /// ([`crate::target::DeclaredIsa`]). Empty under the other identities.
     pub(crate) gcc_declared_isa: ArenaVec<'tu, (usize, crate::target::DeclaredIsa)>,
-    /// Where each `#pragma weak NAME = TARGET` names its alias, which
-    /// semantic analysis refuses by name.
-    pub(crate) weak_alias_pragmas: ArenaVec<'tu, SourceVectors>,
+    /// Each `#pragma weak NAME = TARGET`, which semantic analysis turns into
+    /// a weak alias.
+    pub(crate) weak_alias_pragmas: ArenaVec<'tu, WeakAliasPragma>,
     /// A pragma the identity's compiler hands to its parser was read,
     /// which keeps a translation unit that declares nothing from being
     /// empty.
@@ -420,6 +421,18 @@ pub(crate) struct SystemRegion {
     physical: u32,
     start:    u32,
     end:      u32,
+}
+
+/// A `#pragma weak NAME = TARGET`: from output-token ordinal `position`,
+/// `name` is a weak alias of `target`. `source` is `NAME` where the pragma
+/// spells it, where both compilers report what they find of the alias.
+/// GNU extension: GCC manual, "Weak Pragmas".
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WeakAliasPragma {
+    pub(crate) position: usize,
+    pub(crate) name:     StringCacheId,
+    pub(crate) target:   StringCacheId,
+    pub(crate) source:   SourceVectors,
 }
 
 // Tests
