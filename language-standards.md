@@ -3715,8 +3715,9 @@ in `SemaDecl.cpp`, `emitMultiVersionFunctions` in `CodeGenModule.cpp`):
   default ahead of it. From then on the same text redeclares its version,
   a new text adds one, and a declaration without `target` is Clang's error.
   The versions share their return type, calling convention, linkage and
-  `inline`, but not their parameter types, as in Clang; their bodies, and
-  so their static objects, are their own.
+  `inline` (Clang does not require the same parameter types; bcc refuses
+  different ones by name, below); their bodies, and so their static
+  objects, are their own.
 - Clang's errors, in its words and at its places: a version with a feature
   or processor the resolver cannot test (`function multiversioning doesn't
   support feature 'f16c'`, `'no-avx2'`, `architecture 'x86-64-v3'`; the 36
@@ -3766,24 +3767,48 @@ in `SemaDecl.cpp`, `emitMultiVersionFunctions` in `CodeGenModule.cpp`):
   as `__builtin_cpu_supports` does, and the default is returned last. The
   interpreter runs the resolver against its modeled processor, which no
   `arch=` names.
-- Where bcc makes no versions, the default version runs alone, one of the
-  program's executions, with a warning that names why: off x86-64 Linux
-  with glibc (Clang calls a resolver directly on Windows and musl, through
-  `f.resolver`), a function passing or returning a vector of 32 bytes or
-  more (Clang passes such arguments in memory in every version, by the
-  unit's features, but a version with AVX returns one in YMM where the
-  default does not), and a version that only tunes (`tune=`, which Clang
-  names `f.` and never chooses). Under GCC's identity nothing changes: GCC
-  14 knows `target` multiversioning in C++ only, reads a second definition
-  as a redefinition and `target("default")` as no options.
+- A version that only tunes (`tune=`, which Clang names `f.`) has no test:
+  the resolver returns the first version without one in priority and
+  declaration order, the default or the tuning version, as Clang's does.
+- Where bcc makes no versions of a `static` function, its default version
+  runs alone, one of the program's executions, with a warning that names
+  why: off x86-64 Linux with glibc (Clang calls a resolver directly on
+  Windows and musl, through `f.resolver`), or a function passing or
+  returning a vector of 32 bytes or more (Clang passes such arguments in
+  memory in every version, by the unit's features, but a version with AVX
+  returns one in YMM where the default does not). An external function in
+  either case is refused by name, since a caller Clang builds would reach
+  `f.ifunc`, which bcc would not define.
+- The indirect function is `dso_local` in an executable (not under
+  `-fPIC` and not with default visibility in a shared object), so a taken
+  address is the one Clang's units compare equal to; `used` on a set keeps
+  its resolver in `llvm.compiler.used`, which cannot hold an indirect
+  function. An external version defined before the function became
+  multiversioned keeps the plain symbol `f` when no other version is
+  defined and nothing refers to the function afterwards, as Clang emits
+  it; an alias of the function names that version, and an alias of a
+  version the unit does not define is refused by name.
+- bcc refuses by name (`bcc does not implement ...`) what Clang accepts but
+  bcc does not yet lower faithfully: a block-scope declaration of a
+  multiversioned function, a version declared `inline` without `static`,
+  `nothrow`, `nonnull`, `used` and `noreturn` on a version (Clang lets
+  some of them reach other versions' declarations), versions with
+  different parameter types (Clang leaves such a version out of the
+  resolver), and an alias of one version by its mangled name. Attributes
+  Clang ignores (an unknown name, `optimize`, `gnu_inline` or `artificial`
+  on a function that is not inline) do not block versioning, and of two
+  `target` attributes the valid one counts, as in Clang. A non-call
+  reference to a set of two or more versions inside `sizeof`, `typeof` or
+  `_Generic` is Clang's `reference to overloaded function could not be
+  resolved`.
 - Known differences: Clang 23 miscompiles a plain declaration followed by
   `target("default")` and two more versions whose address the unit takes
   (`f` becomes the indirect function, without the default's body or a
-  resolver, and the link fails); bcc emits the default version. Clang
-  marks a version with different parameter types multiversioned but
-  leaves it out of the resolver; bcc reports its types as conflicting.
-  Clang's second error at an invalid first declaration (a default without a
-  prototype that a later version redeclares) is not given.
+  resolver, and the link fails); bcc emits the default version. Clang's
+  second error at an invalid first declaration (a default without a
+  prototype that a later version redeclares) is not given. A static
+  object's number in a repeated name follows bcc's count for each name,
+  where LLVM counts over the whole module.
 - Evidence: `scripts/multiversion_differential.py --attribute target`
   generates programs with two to five versions of each function (single
   features, pairs, processors and processors with a feature, AVX-512
@@ -3800,21 +3825,30 @@ in `SemaDecl.cpp`, `emitMultiVersionFunctions` in `CodeGenModule.cpp`):
   linked with Clang's caller and the other way round, must agree.
   Evidence (2026-12-20, seeds 1-300, on a host with AVX2 and AVX-512):
   587 multiversioned functions with 1,911 versions (400 for a processor,
-  334 with an AVX-512 feature, 430 with several parts; 136 `static`, 62
-  `static inline`, 69 `inline`, 229 recursive); all 15 arms (LLVM at
-  three levels, `-finstrument-functions`, `-fvisibility=hidden` and
-  `-fPIC`; native assembly and direct objects with and without
-  `--opt=bcc`, the stack protector, `-fPIC` and `-finstrument-functions`;
-  the interpreter twice) print what Clang 23 at `-O0` prints and run the
-  version Clang's priority picks, on the host and against each program's
-  own processor (8,400 runs; there the resolvers chose 95 AVX-512, 15
-  processor and 182 other feature versions); Clang at `-O2` agrees (1,200
-  oracle checks); bcc's objects have Clang's symbols on both back ends,
-  with and without `-fvisibility=hidden` (1,200 comparisons; a local
-  static object's number is left out, which LLVM counts over the whole
-  module and bcc for each name, as also outside multiversioning); and
-  448 links of bcc's versions with Clang's caller and the other way round
-  run alike.
+  363 with an AVX-512 feature, 430 with several parts; 137 `static` and
+  95 `static inline`); all 15 arms (LLVM at three levels,
+  `-finstrument-functions`, `-fvisibility=hidden` and `-fPIC`; native
+  assembly and direct objects with and without `--opt=bcc`, the stack
+  protector, `-fPIC` and `-finstrument-functions`; the interpreter twice)
+  print what Clang 23 at `-O0` prints and run the version Clang's
+  priority picks, on the host and against each program's own processor
+  (8,400 runs); Clang at `-O2` agrees (1,200 oracle checks); bcc's
+  objects have Clang's symbols on both back ends, with and without
+  `-fvisibility=hidden` (1,200 comparisons; a local static object's
+  number is left out, which LLVM counts over the whole module and bcc for
+  each name, as also outside multiversioning); and 476 links of bcc's
+  versions with Clang's caller and the other way round run alike. The
+  generator makes no non-`static` inline versions, which bcc refuses.
+  Generated redeclarations (4,264 units of two to five declarations with
+  every `target` text pair, attributes, storage, uses, other kinds of the
+  name, block scopes and parameter types): none that Clang rejects does
+  bcc accept, none panics, and each of the 378 Clang accepts and bcc
+  rejects is refused by name (162 block scope, 86 parameter types, 44
+  `inline` without `static`, 86 kept attributes); the 423 of them that
+  link with a `main` in both run alike. Two-unit and three-unit links of
+  versions, callers and taken addresses built by Clang and by each of
+  bcc's back ends, as executables, under `-fPIC` and as shared objects,
+  return what the all-Clang build returns (285 links).
 
 ### Target pragmas (2026-12-18)
 
