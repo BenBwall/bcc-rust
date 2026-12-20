@@ -640,6 +640,81 @@ mod tests {
         );
     }
 
+    /// Clang's AVX versions return a 32-byte vector in YMM, where a unit
+    /// without AVX reads two XMM registers, so a call or address of an
+    /// external function whose versions another unit may define is refused
+    /// by name, at each reference: the program would compute a wrong value.
+    /// A unit with the versions' features reads YMM too; one that defines
+    /// every version calls bcc's, which return the unit's way; arguments,
+    /// and a 16-byte vector, travel alike in every version.
+    #[test]
+    fn calls_of_versions_returning_vectors_apart_are_refused_by_name() {
+        let declared = "typedef int V \
+                        __attribute__((vector_size(32)));\n__attribute__((target(\"default\"))) V \
+                        f(V x);\n__attribute__((target(\"avx2\"))) V f(V x);\n";
+        let uses = "V g(V x) { return f(x); }\nV (*p)(V) = f;\n";
+        let check = |args: &[&str], source: &str| {
+            let path = temporary("unit.c");
+            std::fs::write(&path, source).unwrap();
+            let mut all = vec![
+                TARGET,
+                "-ffreestanding",
+                "-fsyntax-only",
+                "--diagnostic-format=clang",
+                "-ferror-limit=0",
+                "-Wno-psabi",
+            ];
+            all.extend_from_slice(args);
+            all.push(path.to_str().unwrap());
+            let output = bcc(&all);
+            std::fs::remove_file(&path).unwrap();
+            output
+        };
+        let output = check(&[], &format!("{declared}{uses}"));
+        assert_eq!(output.status.code(), Some(1));
+        let stderr = text(&output.stderr);
+        for place in ["4:19: error", "5:13: error"] {
+            assert!(
+                stderr.contains(&format!(
+                    "{place}: bcc does not implement a call or address of a multiversioned \
+                     function whose versions return a 32-byte vector in other registers than this \
+                     unit reads"
+                )),
+                "{place}\n{stderr}"
+            );
+        }
+        for (args, source) in [
+            // The unit reads YMM too.
+            (&["-mavx2"][..], format!("{declared}{uses}")),
+            // No reference.
+            (&[][..], declared.to_owned()),
+            // bcc's own versions, which return the unit's way.
+            (
+                &[][..],
+                format!(
+                    "{}{uses}",
+                    declared.replace("V f(V x);", "V f(V x) { return x; }")
+                ),
+            ),
+            // An argument travels alike in every version.
+            (
+                &[][..],
+                format!(
+                    "{}int g(V x) {{ return f(x); }}\n",
+                    declared.replace(") V f(", ") int f(")
+                ),
+            ),
+        ] {
+            let output = check(args, &source);
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{source}\n{}",
+                text(&output.stderr)
+            );
+        }
+    }
+
     /// Versions passing and returning vectors of 32 bytes, and returning
     /// 64-byte ones where no version changes their registers, return what
     /// they compute on every back end, whichever version the resolver
