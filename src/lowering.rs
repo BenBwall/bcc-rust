@@ -132,6 +132,7 @@ mod types;
 // Diagnostics
 mod call_diagnostics;
 mod errors;
+mod psabi;
 
 use std::fmt;
 
@@ -146,6 +147,10 @@ pub(crate) use errors::{
     LoweringErrors,
 };
 use module_items::Unit;
+pub(crate) use psabi::{
+    AbiWarning,
+    report_abi_warnings,
+};
 use ssa::Draft;
 pub(crate) use wide_bit_int::runtime as wide_bit_int_runtime;
 use work::{
@@ -394,8 +399,10 @@ fn lower_unit<'tu, 'ir>(
     );
     let result = if errors.is_empty() {
         let call_diagnostics = arena.alloc_slice_copy(&unit.call_diagnostics);
+        let abi_warnings = arena.alloc_slice_copy(&unit.abi_warnings);
         Ok(LoweredUnit {
             call_diagnostics,
+            abi_warnings,
             module: unit.into_module(),
             function_sources: arena.alloc_slice_copy(&function_sources),
         })
@@ -413,6 +420,8 @@ fn lower_unit<'tu, 'ir>(
 pub(crate) struct LoweredUnit<'ir> {
     pub(crate) module:           Module<'ir>,
     pub(crate) call_diagnostics: &'ir [CallDiagnostic],
+    /// `-Wpsabi`'s warnings, which code generation reports.
+    pub(crate) abi_warnings:     &'ir [AbiWarning<'ir>],
     pub(crate) function_sources: &'ir [(&'ir str, SourceVectors)],
 }
 
@@ -441,6 +450,10 @@ impl<'u, 'a, 'tu, 'ir, 's> FunctionLowerer<'u, 'a, 'tu, 'ir, 's> {
         scratch: &'s Bump,
         options: &mut LoweringOptions,
     ) -> Result<(), LoweringError> {
+        // A copy for one call's argument pack is not a definition of its own.
+        if copy.is_none() {
+            unit.warn_definition(record);
+        }
         let mut lowerer = Self::new(unit, record, func, copy, scratch)?;
         #[cfg(feature = "recursive-lowering-study")]
         {

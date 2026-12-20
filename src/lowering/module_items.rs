@@ -159,6 +159,12 @@ pub(super) struct Unit<'a, 'tu, 'ir> {
     pub(super) sema: &'a SemanticTranslationUnit<'tu>,
     pub(super) module: Module<'ir>,
     pub(super) call_diagnostics: ArenaVec<'ir, super::CallDiagnostic>,
+    /// The `-Wpsabi` warnings, in the order lowering met their places
+    /// (`psabi.rs`), with their words in `abi_arena`.
+    pub(super) abi_warnings: ArenaVec<'ir, super::AbiWarning<'ir>>,
+    pub(super) abi_arena: &'ir Bump,
+    /// GCC's four `-Wpsabi` messages this unit gave, one bit each.
+    pub(super) gcc_psabi_warned: u8,
     pub(super) tables: &'a Bump,
     pub(super) target: Target,
     /// Completed types of linked object definitions, including tentative ones,
@@ -866,9 +872,10 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             parameters.iter().copied(),
             result,
             variadic && prototype,
+            core::iter::empty(),
             self.target_vector_threshold(binding)
                 .filter(|_| !self.own_vectors(binding)),
-            self.function_vectors(binding),
+            (self.function_vectors(binding), self.target_vectors(binding)),
         )
     }
 
@@ -1332,8 +1339,11 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
     /// Clang's convention says (`CC_X86_64_C` has `CCIfNotVarArg`). `avx`
     /// says whether the function's convention passes vectors whole, from the
     /// command line or from its own `target` attribute
-    /// ([`Self::function_vectors`]). An internal function whose address
-    /// nothing takes has only bcc's callers and keeps bcc's convention.
+    /// ([`Self::function_vectors`]), and `attributed` how the function whose
+    /// `target` attribute sets `target_threshold` would pass them by its own
+    /// features ([`Self::target_vectors`]): a vector that travels alike in
+    /// both is not refused. An internal function whose address nothing
+    /// takes has only bcc's callers and keeps bcc's convention.
     /// C99 §6.7.5.3p9 (a variadic function's named parameters); GCC
     /// `classify_argument` and `function_arg_64`; System V AMD64 psABI
     /// §3.2.3.
@@ -1342,8 +1352,9 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         named: impl Iterator<Item = TypeId> + Clone,
         result: TypeId,
         variadic: bool,
+        unnamed: impl Iterator<Item = TypeId>,
         target_threshold: Option<u64>,
-        vectors: VectorAvx,
+        (vectors, attributed): (VectorAvx, VectorAvx),
     ) -> Result<(), LoweringErrorKind> {
         let types = &self.sema.types;
         let unknown = self
@@ -1352,11 +1363,31 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             .code_options()
             .x86_features
             .unknown_vector_abi();
-        let smallest = [target_threshold, unknown].into_iter().flatten().min();
-        if let Some(smallest) = smallest {
-            for ty in named.clone().chain([result]) {
-                let bytes = super::wide_vectors::widest_vector(types, ty)?;
-                if bytes >= smallest {
+        let positions = named.clone().map(|ty| (ty, false)).chain([(result, true)]);
+        // Measuring a type can walk a deep tree of records, so only a
+        // threshold pays for it.
+        let thresholds = unknown.is_some() || target_threshold.is_some();
+        for (ty, is_result) in positions.filter(|_| thresholds) {
+            let bytes = super::wide_vectors::widest_vector(types, ty)?;
+            let moved = || -> Result<bool, LoweringErrorKind> {
+                Ok(self.travel(ty, is_result, vectors)?
+                    != self.travel(ty, is_result, attributed)?)
+            };
+            if unknown.is_some_and(|smallest| bytes >= smallest)
+                || target_threshold.is_some_and(|smallest| bytes >= smallest) && moved()?
+            {
+                return Err(LoweringErrorKind::Unsupported(Construct::ForeignVectorAbi));
+            }
+        }
+        // Among the `...` a vector is on the stack whatever the features,
+        // but GCC passes a record wrapping one as the calling function's
+        // features classify it.
+        if target_threshold.is_some() && self.rules() == crate::configuration::RuleSet::Gcc {
+            for ty in unnamed {
+                if super::vectors::shape(types, ty).is_none()
+                    && self.travels_whole_with(ty, vectors)?
+                        != self.travels_whole_with(ty, attributed)?
+                {
                     return Err(LoweringErrorKind::Unsupported(Construct::ForeignVectorAbi));
                 }
             }
@@ -1371,6 +1402,49 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             }
         }
         Ok(())
+    }
+
+    /// How a named argument (`result` false) or result of type `ty` travels
+    /// in a function whose convention is `vectors`: in memory or the
+    /// registers its classification gives (`None`), or whole in XMM, YMM or
+    /// ZMM registers (16, 32 or 64, the widest the function's features give
+    /// the value).
+    fn travel(
+        &self,
+        ty: TypeId,
+        result: bool,
+        vectors: VectorAvx,
+    ) -> Result<Option<u8>, LoweringErrorKind> {
+        let avx = if result {
+            vectors.result
+        } else {
+            vectors.arguments
+        };
+        let width = vector_width(avx, vectors.in_zmm());
+        // A vector: whole in the registers of the function's width (on
+        // Win64, as an argument, a reference to each), in the registers its
+        // classification gives, or in memory.
+        if let Some(shape) = super::vectors::shape(&self.sema.types, ty) {
+            let layout = self.vector_abi_layout(ty, result, avx, vectors.zmm, self.tables)?;
+            return Ok(if layout.flags.contains(AggregateFlags::WIDE) {
+                Some(u8::try_from(width.min(shape.size)).unwrap_or(u8::MAX))
+            } else {
+                (!layout.scalars.is_empty()).then_some(0)
+            });
+        }
+        let whole = if result {
+            self.result_travels_whole(ty, vectors)?
+        } else {
+            self.travels_whole_with(ty, vectors)?
+        };
+        let bytes = super::wide_vectors::widest_vector(&self.sema.types, ty)?;
+        Ok(whole.then_some(if vectors.in_zmm() && bytes >= 64 {
+            64
+        } else if avx {
+            32
+        } else {
+            16
+        }))
     }
 
     /// Whether an argument of type `ty` travels whole in a YMM or ZMM register
@@ -1422,8 +1496,42 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             )?)
     }
 
+    /// Whether `ty` is a vector of 32 or 64 bytes that the Win64 convention
+    /// passes whole as Clang does, one reference for each piece the
+    /// function's registers hold ([`super::vectors::abi_layout`]).
+    pub(super) fn win64_whole_vector(&self, ty: TypeId) -> bool {
+        let types = &self.sema.types;
+        crate::abi::Convention::of(self.target) == crate::abi::Convention::Win64
+            && super::vectors::shape(types, ty).is_some_and(|shape| shape.size >= 32)
+            && !super::wide_vectors::int128_lanes(types, ty)
+    }
+
+    /// Refuses a Win64 call from function `caller` whose `...` hold a vector
+    /// of type among `unnamed` that the caller's registers split (more than
+    /// the widest of them holds): LLVM passes it as one reference per
+    /// piece, but Clang's `va_arg` reads one reference, so Clang's own build
+    /// of such a call is wrong.
+    pub(super) fn check_win64_unnamed_vectors(
+        &self,
+        caller: Option<usize>,
+        mut unnamed: impl Iterator<Item = TypeId>,
+    ) -> Result<(), LoweringErrorKind> {
+        let (avx, avx512) = self.vector_features(caller);
+        let split = unnamed.any(|ty| {
+            self.win64_whole_vector(ty)
+                && super::vectors::shape(&self.sema.types, ty)
+                    .is_some_and(|shape| shape.size > vector_width(avx, avx512))
+        });
+        if split {
+            return Err(LoweringErrorKind::Unsupported(
+                Construct::Win64VariadicVector,
+            ));
+        }
+        Ok(())
+    }
+
     /// AVX and AVX512F in function `binding`'s code, or the command line's.
-    fn vector_features(&self, binding: Option<usize>) -> (bool, bool) {
+    pub(super) fn vector_features(&self, binding: Option<usize>) -> (bool, bool) {
         binding
             .and_then(|binding| self.attribute_target(binding))
             .map_or_else(
@@ -1462,26 +1570,52 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             .entity_attributes(callee)
             .and_then(|attributes| attributes.clones)
             .unwrap_or(&[]);
+        let versions = || {
+            core::iter::once(self.vector_features(Some(callee))).chain(clones.iter().map(
+                |version| {
+                    version.target.map_or_else(
+                        || self.vector_features(None),
+                        |target| (target.code().avx(), target.code().avx512()),
+                    )
+                },
+            ))
+        };
         let mut differ = (false, false);
-        for (version_avx, version_avx512) in core::iter::once(self.vector_features(Some(callee)))
-            .chain(clones.iter().map(|version| {
-                version.target.map_or_else(
-                    || self.vector_features(None),
-                    |target| (target.code().avx(), target.code().avx512()),
-                )
-            }))
-        {
+        for (version_avx, version_avx512) in versions() {
             differ.0 |= version_avx != avx;
             differ.1 |= version_avx512 != avx512;
         }
         if !differ.0 && !differ.1 {
             return Ok(());
         }
-        let refused = |this: &Self, ty: TypeId| -> Result<bool, LoweringErrorKind> {
-            let bytes = super::wide_vectors::widest_vector(&this.sema.types, ty)?;
-            Ok(bytes >= 64 && differ.1 || bytes == 32 && differ.0)
+        // Under Clang's rules a result of up to four vector registers comes
+        // back whole, in the registers the function's features give, so AVX
+        // alone moves one of 64 bytes or more where the two functions' return
+        // it differently; Clang compiles such a call (with a `-Wpsabi`
+        // warning) and its build returns wrong values. One that neither
+        // returns in registers travels alike.
+        let whole_result = self.rules() != crate::configuration::RuleSet::Gcc;
+        let returned_alike = |this: &Self, ty: TypeId| -> Result<bool, LoweringErrorKind> {
+            let own = this.travel(ty, true, VectorAvx::of(avx, avx512))?;
+            for (version_avx, version_avx512) in versions() {
+                if this.travel(ty, true, VectorAvx::of(version_avx, version_avx512))? != own {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
         };
-        let by_type = self.rules() != crate::configuration::RuleSet::Gcc;
+        let refused = |this: &Self, ty: TypeId, result: bool| -> Result<bool, LoweringErrorKind> {
+            let bytes = super::wide_vectors::widest_vector(&this.sema.types, ty)?;
+            Ok(bytes >= 64 && differ.1
+                || bytes == 32 && differ.0
+                || result && whole_result && bytes >= 64 && differ.0 && !returned_alike(this, ty)?)
+        };
+        // Win64 vectors follow Clang's convention under either identity, and
+        // pass by reference as many pointers as the function's registers
+        // split them into, so a vector type is refused there under GCC's
+        // rules too.
+        let by_type = self.rules() != crate::configuration::RuleSet::Gcc
+            || crate::abi::Convention::of(self.target) == crate::abi::Convention::Win64;
         // `void`, a function type, an incomplete type or an array adjusted
         // away travels in no register; only a complete object can.
         let object =
@@ -1490,13 +1624,15 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             by_type && super::vectors::shape(&this.sema.types, ty).is_some()
         };
         for ty in arguments.filter(|&ty| object(self, ty)) {
-            if (typed(self, ty) || self.travels_whole_with(ty, vectors)?) && refused(self, ty)? {
+            if (typed(self, ty) || self.travels_whole_with(ty, vectors)?)
+                && refused(self, ty, false)?
+            {
                 return Err(LoweringErrorKind::Unsupported(Construct::AvxCallee));
             }
         }
         if object(self, result)
             && (typed(self, result) || self.result_travels_whole(result, vectors)?)
-            && refused(self, result)?
+            && refused(self, result, true)?
         {
             return Err(LoweringErrorKind::Unsupported(Construct::AvxCallee));
         }
@@ -1648,7 +1784,10 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
                             vectors.in_zmm(),
                         )?
                     };
-                    let layout = if variadic && self.rules() == crate::configuration::RuleSet::Clang
+                    let layout = if variadic
+                        && self.rules() == crate::configuration::RuleSet::Clang
+                        && crate::abi::Convention::of(self.target)
+                            == crate::abi::Convention::SystemV
                     {
                         variadic_stack_argument(layout)
                     } else {
@@ -3539,6 +3678,17 @@ pub(super) enum Zmm {
 
 impl VectorAvx {
     /// Whether vectors of 64 bytes travel whole in ZMM registers.
+    /// Every vector of a function whose AVX and AVX512F are these, as its
+    /// own definition passes them.
+    pub(super) const fn of(avx: bool, avx512: bool) -> Self {
+        Self {
+            arguments:     avx,
+            result:        avx,
+            record_result: avx,
+            zmm:           if avx512 { Zmm::Whole } else { Zmm::Memory },
+        }
+    }
+
     pub(super) const fn in_zmm(self) -> bool {
         matches!(self.zmm, Zmm::Whole)
     }
@@ -3626,6 +3776,9 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             sema,
             module,
             call_diagnostics: ArenaVec::new_in(arena),
+            abi_warnings: ArenaVec::new_in(arena),
+            abi_arena: arena,
+            gcc_psabi_warned: 0,
             tables,
             target,
             defined_objects,
@@ -3685,4 +3838,16 @@ fn integer_destination(representation: Repr) -> (u32, bool) {
         | None => representation.value_type().map_or(128, Type::bits),
     };
     (width, representation.signed())
+}
+
+/// The widest vector register, in bytes, of a function whose AVX and
+/// AVX512F are these: ZMM, YMM or XMM.
+pub(super) const fn vector_width(avx: bool, avx512: bool) -> u64 {
+    if avx512 {
+        64
+    } else if avx {
+        32
+    } else {
+        16
+    }
 }
