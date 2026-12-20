@@ -583,13 +583,14 @@ mod tests {
         );
     }
 
-    /// Clang marks an indirect function `dso_local` in code for an
-    /// executable, so its address is the PLT entry every unit sees, for
-    /// `target_clones` too; not in code for a shared library. A `used`
-    /// indirect function keeps its resolver, as LLVM takes no indirect
-    /// function in `llvm.compiler.used`.
+    /// No indirect function is `dso_local`, `target` versions' `f.ifunc`
+    /// included, so every unit reads its address from the GOT, as it reads
+    /// one it only declares
+    /// (`every_unit_sees_one_address_of_an_indirect_function`).
+    /// A `used` indirect function keeps its resolver, as LLVM takes no
+    /// indirect function in `llvm.compiler.used`.
     #[test]
-    fn indirect_functions_are_local_to_an_executable() {
+    fn indirect_functions_are_reached_through_the_got() {
         let clones = "__attribute__((target_clones(\"avx2\", \"default\"))) int h(void) { return \
                       2; }\nint (*q(void))(void) { return h; }\n";
         let llvm = |args: &[&str], source: &str| {
@@ -603,11 +604,12 @@ mod tests {
             assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
             text(&output.stdout)
         };
-        let ir = llvm(&[], VERSIONS);
-        assert!(ir.contains("@f.ifunc = weak dso_local ifunc"), "{ir}");
-        assert!(llvm(&[], clones).contains("@h = weak dso_local ifunc"));
-        let ir = llvm(&["-fPIC"], VERSIONS);
-        assert!(ir.contains("@f.ifunc = weak ifunc"), "{ir}");
+        for args in [&[][..], &["-fPIE"], &["-fPIC"], &["-fno-pic"]] {
+            let ir = llvm(args, VERSIONS);
+            assert!(ir.contains("@f.ifunc = weak ifunc"), "{args:?}\n{ir}");
+            let ir = llvm(args, clones);
+            assert!(ir.contains("@h = weak ifunc"), "{args:?}\n{ir}");
+        }
         let used = "__attribute__((target_clones(\"avx2\", \"default\"), used)) int h(void) { \
                     return 2; }\nint g(void) { return h(); }\n";
         let ir = llvm(&["--compiler-identity=gcc"], used);
@@ -620,6 +622,107 @@ mod tests {
             !used.contains("ptr @h,") && !used.contains("ptr @h]"),
             "{used}"
         );
+    }
+
+    /// A function has one address in a program: in each unit that takes
+    /// it, in code or in initialized data, whether the unit defines the
+    /// indirect function or only declares it, under GNU ld and the bundled
+    /// LLD, in a position-independent executable and in one at a fixed
+    /// address, on every back end, for a plain `ifunc`, `target_clones` and
+    /// Clang's `target` versions. GNU ld fills the GOT and initialized data
+    /// of a position-independent executable with the chosen function and
+    /// gives a PC-relative reference the PLT entry, so every unit takes the
+    /// address from the GOT. Clang's own units, which reference an indirect
+    /// function they define PC-relative, compare unequal there.
+    #[test]
+    fn every_unit_sees_one_address_of_an_indirect_function() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            eprintln!("skipping: indirect functions link on x86-64 GNU/Linux");
+            return;
+        }
+        let gnu_ld = std::path::Path::new("/usr/bin/ld.bfd").is_file();
+        if !gnu_ld {
+            eprintln!("skipping the GNU ld links: no /usr/bin/ld.bfd");
+        }
+        let uses = "int (*lib_pointer(void))(void) { return f; }\nint lib_call(void) { return \
+                    f(); }\nint (*lib_data)(void) = f;\n";
+        let main = "int (*lib_pointer(void))(void);\nint lib_call(void);\nextern int \
+                    (*lib_data)(void);\nint (*exe_data)(void) = f;\nint main(void) { int \
+                    (*p)(void) = f; return p == lib_pointer() && p == lib_data && p == exe_data \
+                    && p() == 7 && lib_call() == 7 ? 0 : 99; }\n";
+        let plain = "typedef int Fn(void);\nstatic int body(void) { return 7; }\nstatic Fn \
+                     *resolve(void) { return body; }\nint f(void) \
+                     __attribute__((ifunc(\"resolve\")));\n";
+        let clones =
+            "__attribute__((target_clones(\"avx2\", \"default\"))) int f(void) { return 7; }\n";
+        let versions = "__attribute__((target(\"default\"))) int f(void) { return 7; \
+                        }\n__attribute__((target(\"avx2\"))) int f(void) { return 7; }\n";
+        let declared = "__attribute__((target(\"default\"))) int \
+                        f(void);\n__attribute__((target(\"avx2\"))) int f(void);\n";
+        let kinds = [
+            ("plain", format!("{plain}{uses}"), "int f(void);\n"),
+            ("clones", format!("{clones}{uses}"), "int f(void);\n"),
+            ("versions", format!("{versions}{uses}"), declared),
+        ];
+        let arms: &[&[&str]] = &[
+            &[],
+            &["--backend=native"],
+            &["--backend=native", "--native-object"],
+        ];
+        let modes: &[(&str, &str)] = &[("-fPIE", "-pie"), ("-fno-pic", "-no-pie")];
+        let mut linkers: Vec<&[&str]> = vec![&[]];
+        if gnu_ld {
+            linkers.push(&["--linker=bfd"]);
+        }
+        let mut failures = Vec::new();
+        for (kind, library, header) in &kinds {
+            let lib = temporary("lib.c");
+            std::fs::write(&lib, library).unwrap();
+            let exe = temporary("exe.c");
+            std::fs::write(&exe, format!("{header}{main}")).unwrap();
+            for arm in arms {
+                for &(code, link) in modes {
+                    let objects = [&lib, &exe].map(|source| {
+                        let object = source.with_extension("o");
+                        let mut args = vec![
+                            code,
+                            "-c",
+                            source.to_str().unwrap(),
+                            "-o",
+                            object.to_str().unwrap(),
+                        ];
+                        args.extend_from_slice(arm);
+                        let output = bcc(&args);
+                        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+                        object
+                    });
+                    for linker in &linkers {
+                        let program = temporary("program.exe");
+                        let mut args = vec![link];
+                        args.extend_from_slice(linker);
+                        args.extend(objects.iter().map(|object| object.to_str().unwrap()));
+                        args.extend(["-o", program.to_str().unwrap()]);
+                        let output = bcc(&args);
+                        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+                        let run = run_native(&mut Command::new(&program)).unwrap();
+                        if run.status.code() != Some(0) {
+                            failures.push(format!("{kind} {arm:?} {code} {linker:?}"));
+                        }
+                        std::fs::remove_file(&program).unwrap();
+                    }
+                    for object in objects {
+                        std::fs::remove_file(object).unwrap();
+                    }
+                }
+            }
+            std::fs::remove_file(lib).unwrap();
+            std::fs::remove_file(exe).unwrap();
+        }
+        assert!(failures.is_empty(), "unequal addresses: {failures:#?}");
     }
 
     /// Clang names a version that only tunes `f.` and tests nothing for it:
