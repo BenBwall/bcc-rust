@@ -18,6 +18,7 @@ mod processor_time;
 
 mod assembler_cli;
 mod atomic_compound;
+mod avx512;
 mod bench_corpus;
 mod binary128;
 mod bit_int;

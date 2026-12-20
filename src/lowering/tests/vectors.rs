@@ -320,7 +320,7 @@ fn foreign_vector_conventions_are_refused() {
             &format!("typedef int V __attribute__((vector_size(32))); {source}"),
             with_options(compiler, options),
         )
-        .expect_err(source);
+        .expect_err(&format!("{source} {compiler:?} {options:?}"));
         assert!(
             errors.iter().any(|error| error.contains(part)),
             "{errors:?}"
@@ -336,7 +336,10 @@ fn foreign_vector_conventions_are_refused() {
     for compiler in [CompilerIdentity::Gcc, CompilerIdentity::Clang] {
         let foreign = "ignores, changes how it travels";
         let definition = "V f(V a) { return a; }";
-        refused(definition, compiler, &["-mavx512f"], foreign);
+        // AVX512F is the command line's (`docs/design/avx512.md`); FP16 is an
+        // option bcc only warns about.
+        accepted(definition, compiler, &["-mavx512f"]);
+        refused(definition, compiler, &["-mavx512fp16"], foreign);
         refused(definition, compiler, &["-march=haswell"], foreign);
         accepted(definition, compiler, &["-mavx512f", "-mno-avx"]);
         accepted(definition, compiler, &["-march=haswell", "-march=x86-64"]);
@@ -348,25 +351,26 @@ fn foreign_vector_conventions_are_refused() {
             "static V f(V a) { return a; } V (*g(void))(V) { return f; }",
             "void e(V (*)(V)); static V f(V a) { return a; } void g(void) { e(&f); }",
         ] {
-            refused(escaping, compiler, &["-mavx512f"], foreign);
+            refused(escaping, compiler, &["-mavx512fp16"], foreign);
             accepted(escaping, compiler, &["-mavx2"]);
+            accepted(escaping, compiler, &["-mavx512f"]);
         }
         // An option outside the table leaves AVX on until AVX goes, or until
         // its own later opposite.
         for options in [
-            &["-mavx512f", "-mno-avx512bw"][..],
-            &["-mavx512bw", "-mno-avx512f"],
-            &["-mavx512f", "-mavx512bw", "-mno-avx512f"],
+            &["-mavx512fp16", "-mno-avx512bw"][..],
             &["-mxop", "-mno-fma4"],
-            &["-mavx512f", "-mno-avx2"],
-            &["-mavx512f", "-mno-avx", "-mavx"],
-            &["-mno-avx", "-mavx512f"],
+            &["-mavx512fp16", "-mno-avx2"],
+            &["-mavx512fp16", "-mno-avx", "-mavx"],
+            &["-mno-avx", "-mavx512fp16"],
         ] {
             refused(definition, compiler, options, foreign);
         }
         for options in [
             &["-mavx512f", "-mno-avx512f"][..],
             &["-mavx512f", "-mno-sse4.2"],
+            &["-mavx512f", "-mno-avx512bw"],
+            &["-mavx512bw", "-mno-avx512f"],
             &["-mavx256-split-unaligned-load"],
         ] {
             accepted(definition, compiler, options);
@@ -396,7 +400,7 @@ fn foreign_vector_conventions_are_refused() {
             &format!("{declared} V *g(V *p) {{ *p = f(*p); return p; }}"),
             compiler,
             &[],
-            "from a function without AVX",
+            "between functions of which only one has AVX",
         );
         accepted(
             &format!("{declared} __attribute__((target(\"avx\"))) void g(V *p) {{ *p = f(*p); }}"),
@@ -411,9 +415,20 @@ fn foreign_vector_conventions_are_refused() {
         let target = "__attribute__((target(\"no-avx\"))) V f(V a) { return a; }";
         refused(target, compiler, &["-mavx2"], foreign);
         accepted(target, compiler, &[]);
+        // A static callee's vectors travel in memory, which GCC's rule lets
+        // be; Clang's refuses the call by the vector's type.
         let local = "__attribute__((target(\"avx2\"))) static V f(V a) { return a; } V *g(V *p) { \
                      *p = f(*p); return p; }";
-        accepted(local, compiler, &[]);
+        if compiler == CompilerIdentity::Gcc {
+            accepted(local, compiler, &[]);
+        } else {
+            refused(
+                local,
+                compiler,
+                &[],
+                "between functions of which only one has AVX",
+            );
+        }
         // Turning AVX off moves a static function's vectors out of the YMM
         // registers bcc's own calls pass them in.
         let narrowed = "__attribute__((target(\"no-avx\"))) static V f(V a) { return a; } V *g(V \
@@ -422,14 +437,25 @@ fn foreign_vector_conventions_are_refused() {
             narrowed,
             compiler,
             &["-mavx2"],
-            "turns AVX off or AVX-512 on",
+            "turns AVX off (of 32 bytes or more)",
         );
         accepted(narrowed, compiler, &[]);
         let escaping =
             "__attribute__((target(\"avx2\"))) static V f(V a) { return a; } V (*p)(V) = f;";
         accepted(escaping, compiler, &[]);
         let call = "V e(V); __attribute__((target(\"avx2\"))) void g(V *p) { *p = e(*p); }";
-        refused(call, compiler, &[], foreign);
+        // Clang's rule refuses the call by the vector's type; GCC's, which
+        // only warns, by the caller's attribute moving the vector.
+        if compiler == CompilerIdentity::Gcc {
+            refused(call, compiler, &[], foreign);
+        } else {
+            refused(
+                call,
+                compiler,
+                &[],
+                "between functions of which only one has AVX",
+            );
+        }
         accepted(
             "__attribute__((target(\"avx2\"))) int f(int a) { return a; }",
             compiler,
@@ -437,7 +463,7 @@ fn foreign_vector_conventions_are_refused() {
         );
     }
     let variadic = "int f(int n, V a, ...) { return a[n]; }";
-    let named = "a named 32-byte vector parameter";
+    let named = "a named vector parameter of 32 or 64 bytes";
     refused(variadic, CompilerIdentity::Gcc, &["-mavx2"], named);
     accepted(variadic, CompilerIdentity::Clang, &["-mavx2"]);
     accepted(variadic, CompilerIdentity::Gcc, &[]);
@@ -488,13 +514,13 @@ fn foreign_vector_conventions_are_refused() {
     refused(
         definition,
         CompilerIdentity::Clang,
-        &["-mavx512f", "-mno-xsave"],
+        &["-mavx512fp16", "-mno-xsave"],
         foreign,
     );
     accepted(
         definition,
         CompilerIdentity::Gcc,
-        &["-mavx512f", "-mno-xsave"],
+        &["-mavx512fp16", "-mno-xsave"],
     );
     // A `target` string ends at a NUL, as GCC reads it.
     refused(

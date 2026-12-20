@@ -145,6 +145,9 @@ pub(super) struct PreprocessorState<'pp> {
     /// GCC compares a header read under another name with.
     pub(super) once_files:          ArenaVec<'pp, u32>,
     pub(super) macro_definitions:   ArenaMap<'pp, StringCacheId, MacroDefinition<'pp>>,
+    /// A lazy pass has left out the intrinsic headers and watches for the
+    /// names they declare (`lazy_headers.rs`).
+    pub(super) lazy_watch:          bool,
     /// Implementation-defined pragma markers (C99 §6.10.6p1).
     pub(super) deprecated_macros:   ArenaMap<'pp, StringCacheId, MacroDeprecation<'pp>>,
     /// `#pragma push_macro` saves: each name with its definition then, or

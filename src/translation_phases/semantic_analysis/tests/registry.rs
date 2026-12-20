@@ -43,7 +43,7 @@ fn m4_registry_ids_suffixes_and_preprocessing_support_agree() {
             .unwrap();
         }
     }
-    assert_eq!(ids.len(), 1342);
+    assert_eq!(ids.len(), 1343);
     source.push_str("int following;\n");
     for target in [
         Target::LinuxGnu,
@@ -366,6 +366,7 @@ fn m6_family_descriptors_retain_no_instance_and_keep_their_contracts() {
                 | TypeRule::TypeClassify
                 | TypeRule::Math128(_)
                 | TypeRule::Tgmath
+                | TypeRule::X86ImmediateRules
         );
         assert_eq!(
             family,

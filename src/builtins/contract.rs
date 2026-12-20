@@ -245,6 +245,10 @@ pub(crate) enum TypeRule {
     /// GCC's and Clang's `__builtin_call_with_static_chain`: a call
     /// expression, then a pointer, its static chain; typed as the call.
     StaticChainCall,
+    /// bcc's `__bcc_builtin_ia32_immediate(value, clang, gcc)`: the check
+    /// its AVX-512 headers make of an intrinsic's immediate, by each
+    /// compiler's rule for it, which the two constant codes give.
+    X86ImmediateRules,
 }
 
 /// Clang's operand-overloaded vector builtins; the operand types select the

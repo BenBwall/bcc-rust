@@ -74,6 +74,7 @@ impl<'x> Expander<'_, '_, '_, 'x> {
         token: PreprocessorToken,
     ) -> Option<PreprocessorToken> {
         let white = self.spacing.token_white();
+        self.note_lazy_name(token.identifier_id(self.context));
         if let Some(md) = self
             .state
             .macro_definitions

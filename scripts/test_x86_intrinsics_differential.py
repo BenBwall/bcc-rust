@@ -135,6 +135,21 @@ class GenerationTests(unittest.TestCase):
         cast = intrinsic("_mm256_castps128_ps256", [("value", "__m128")], "__m256", "avx")
         source, _ = audit.program_source(audit.make_cases(cast), [audit.RUN] * 3)
         self.assertIn('dump("_mm256_castps128_ps256#0", &r, 16);', source)
+        wide = intrinsic("_mm512_castsi256_si512", [("value", "__m256i")], "__m512i", "avx512f")
+        source, _ = audit.program_source(audit.make_cases(wide), [audit.RUN] * 3)
+        self.assertIn('dump("_mm512_castsi256_si512#0", &r, 32);', source)
+
+    def test_avx512_operands_and_features(self):
+        add = intrinsic("_mm512_mask_add_ps", [("value", "__m512"), ("value", "__mmask16"),
+                                               ("value", "__m512"), ("value", "__m512")],
+                        "__m512", "avx512f")
+        source, _ = audit.program_source(audit.make_cases(add), [audit.RUN] * 3)
+        self.assertIn("__m512 a0; fill(&a0, sizeof a0,", source)
+        self.assertIn("'f');", source)
+        self.assertIn('target("avx512f")', source)
+        self.assertEqual(audit.HOST_FLAGS["avx512vnni"], "avx512_vnni")
+        self.assertEqual(audit.vector_type("vector of 16 'float' values"), "__m512")
+        self.assertEqual(audit.vector_type("vector of 8 'long long' values"), "__m512i")
 
 
 class JudgementTests(unittest.TestCase):
@@ -209,6 +224,10 @@ class JudgementTests(unittest.TestCase):
         nan_plus = "000000000000f87f000000000000d8c3"
         nan_minus = "000000000000f8ff000000000000d8c3"
         self.assertTrue(audit.same_but_nan_signs(nan_plus, nan_minus, 8))
+        # Two NaNs of other payloads compare equal too; a NaN and a number
+        # do not.
+        self.assertTrue(audit.same_but_nan_signs("ffffffff", "fdffffff", 4))
+        self.assertFalse(audit.same_but_nan_signs("0000c07f", "0000803f", 4))
         self.assertFalse(audit.same_but_nan_signs("0000803f", "000080bf", 4))
         fnmsub = audit.make_cases(intrinsic("_mm_fnmsub_pd", [("value", "__m128d")] * 3,
                                             "__m128d", "fma"))[0]

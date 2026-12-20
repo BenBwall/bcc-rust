@@ -47,6 +47,8 @@ jobs:
         run: cargo +nightly fmt --check --manifest-path web/Cargo.toml
       - name: Builtin index matches its shards
         run: python3 scripts/generate_builtin_index.py --check
+      - name: AVX-512 headers match their generator
+        run: python3 scripts/generate_avx512_headers.py --check
       # The runner image ships GCC 14 beside its default GCC 13.
       - name: GCC immediate table matches GCC 14
         run: |

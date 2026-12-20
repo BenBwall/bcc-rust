@@ -39,7 +39,8 @@ CMake. Reproducers for what is left are under
     (musl, ten answers, F6), `#pragma weak` (gnulib, F7) and GCC's
     `-fno-tree-loop-distribute-patterns` under the Clang identity (musl, F8).
 - **Left, with reproducers and estimates:** AVX-512, VPCLMULQDQ and AVX-VNNI
-  intrinsics (libdeflate does not build; L1), a Clang 23 warning bcc does not
+  intrinsics (libdeflate did not build; L1, since resolved by #553's first
+  phase), a Clang 23 warning bcc does not
   give (L2), `#pragma weak NAME = TARGET`, now refused by name (L3), Clang's
   order for a use before `#pragma weak` (L4), the native back end's refusal of
   asm operands fixed in `%r10` or `%r11` (musl's system calls; L5), and two
@@ -431,7 +432,8 @@ pinned the GCC mapping).
   GCC 14.2, which ships `<stdckdint.h>` (grep's `HAVE_STDCKDINT_H`).
 - **AVX-512** (L1): zlib-ng's `HAVE_AVX512_INTRIN`, `HAVE_AVX512VNNI_INTRIN`
   and `HAVE_VPCLMULQDQ_INTRIN`, libsodium's `HAVE_AVX512FINTRIN_H`, and the
-  dispatch path xxHash selects.
+  dispatch path xxHash selects; since #553 only zlib-ng's three, on the
+  native arm.
 - **Reference failures, the same tests in every arm**: libuv's 11 (`fs_chown`,
   `fs_copyfile`, `fs_event_watch_file_twice`, `fs_read_bufs`,
   `fs_readdir_file`, `fs_scandir_early_exit`, `fs_scandir_file`,
@@ -441,7 +443,25 @@ pinned the GCC mapping).
   3.13 no longer has, and `test_os`), and Mbed TLS's `psa_crypto` suite
   (persistent keys under `ctest -j3`).
 
-### L1. AVX-512, VPCLMULQDQ and AVX-VNNI intrinsics (left)
+### L1. AVX-512, VPCLMULQDQ and AVX-VNNI intrinsics (resolved: #553, phase 1)
+
+**Resolved (2026-12-19).** #553 gives the intrinsics these projects use
+(`docs/design/avx512.md`: bcc's own generated headers, loaded only for a
+unit that names them, the ZMM convention, the features and macros). Rerun
+through this tool and its manifest, Clang personality, against the pinned
+Clang:
+
+| Project | bcc | bcc-native |
+| --- | --- | --- |
+| libdeflate | pass: test, test-no-avx512, test-sse2-only, test-generic 8/8 each; 0 configure differences | the same |
+| zlib-ng | pass 69/69; 0 configure differences | pass 69/69; its `HAVE_AVX512_INTRIN`, `HAVE_AVX512VNNI_INTRIN` and `HAVE_VPCLMULQDQ_INTRIN` probes answer no: each returns `__m512i` from an external function, which the native back end refuses by name until it has ZMM registers (the design note's phase 2) |
+| libsodium | pass 80/80; `HAVE_AVX512FINTRIN_H` as Clang's; only the linker's path differs | build-fail: the Argon2 AVX512F file passes `__m512i` to its `static` helper `muladd` in ZMM registers, which the native back end refuses by name (phase 2) |
+| xxHash | pass; dispatch `SSE2, AVX2, AVX512F` as Clang's | the same |
+
+What phase 1 leaves (the `_round` forms, AVX512DQ, FP16, BF16) none of
+these projects uses; the native back end's ZMM registers (phase 2) are
+what libsodium's native build and zlib-ng's native probes wait for. The
+original finding follows.
 
 [`avx512-intrinsics.c`](real-world-builds-reproducers-2026-12-18/avx512-intrinsics.c):
 libdeflate 1.22 compiles its CRC-32 and Adler-32 variants for
@@ -551,7 +571,7 @@ ranked by the projects it stopped or changed:
 
 | Gap | Projects | Effect |
 | --- | --- | --- |
-| AVX-512, VPCLMULQDQ, AVX-VNNI intrinsics (implicit declarations, L1) | libdeflate; zlib-ng, libsodium, xxHash | libdeflate does not build; three probe answers in zlib-ng, one in libsodium; xxHash dispatches to AVX2 |
+| AVX-512, VPCLMULQDQ, AVX-VNNI intrinsics (implicit declarations, L1; resolved by #553) | libdeflate; zlib-ng, libsodium, xxHash | libdeflate did not build; three probe answers in zlib-ng, one in libsodium; xxHash dispatched to AVX2. Since #553: all build and pass as Clang's on the LLVM arm; on the native arm zlib-ng's three probes answer no and libsodium does not build (ZMM registers, phase 2) |
 | Native back end: asm operands fixed in `%r10`/`%r11` (by name, L5) | musl | the native arm does not build |
 | `-Wunterminated-string-initialization` not given (L2) | nginx, Mbed TLS | bcc builds where Clang 23 stops under `-Werror` |
 | Fixed in this campaign: numbered clobbers (F1), `__has_warning` (F4), opaque-pointer alignment (F5) | Mbed TLS; Opus (3 configurations); libuv | did not build or link |
