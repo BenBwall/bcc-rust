@@ -18,6 +18,17 @@
 //! name. LAHF/SAHF, CMPXCHG8B, CMPXCHG16B and CMOV have no intrinsic; the
 //! interpreter executes what compiled code would do with them.
 //!
+//! The rule for AVX-512 and its kin (VPCLMULQDQ, VAES, GFNI, AVX-VNNI): the
+//! model advertises a family only once the interpreter executes every
+//! intrinsic Intel defines for it. bcc's headers give only part of each
+//! family so far (`docs/design/avx512.md`: no embedded rounding, gathers or
+//! scatters), so the model reports none of them, and a program that checks
+//! takes its other path. The parts bcc's headers do give are plain C that
+//! the interpreter executes exactly, so code compiled with `-mavx512f` (or a
+//! `target` attribute) that calls them without checking runs; the opmask and
+//! ZMM state in XCR0 (bits 5 to 7) stays clear, as on a processor without
+//! AVX-512.
+//!
 //! Every answer comes from [`FEATURES`]: CPUID's leaves ([`cpuid`]), the
 //! bits of `__cpu_model` and `__cpu_features2` that `__builtin_cpu_supports`
 //! reads ([`cpu_model`]), so that the two agree, and XCR0 ([`XCR0`]). The

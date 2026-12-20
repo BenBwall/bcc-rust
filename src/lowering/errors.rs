@@ -378,14 +378,16 @@ impl Construct {
                  target attribute, or a -march= or -m option that bcc ignores, changes how it \
                  travels",
             | Self::TargetVectorRegisters =>
-                "passing a vector of 32 bytes or more by value to or from a function whose target \
-                 attribute turns AVX off or AVX-512 on, under the command line's AVX",
+                "passing a vector by value to or from a function whose target attribute turns AVX \
+                 off (of 32 bytes or more), or AVX-512 off (of 64 bytes), under the command line's \
+                 AVX",
             | Self::AvxCallee =>
-                "passing a vector of 32 bytes or more by value from a function without AVX to one \
-                 whose target attribute turns AVX on, which takes it in a YMM register",
+                "passing or returning a vector of 32 bytes (64 bytes) by value between functions \
+                 of which only one has AVX (AVX512F), which give it different registers",
             | Self::VariadicNamedVector =>
-                "a named 32-byte vector parameter of a variadic function other objects can call, \
-                 which GCC passes in a YMM register and LLVM can only pass on the stack",
+                "a named vector parameter of 32 or 64 bytes of a variadic function other objects \
+                 can call, which GCC passes in a YMM or ZMM register and LLVM can only pass on the \
+                 stack",
             | Self::InlineAssembly => "MSVC inline assembly",
             | Self::InlineAssemblyOperand =>
                 "inline assembly operands of this register class or type",

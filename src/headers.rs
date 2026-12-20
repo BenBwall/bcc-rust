@@ -177,6 +177,32 @@ pub(crate) fn text(name: &Path) -> Option<&'static str> {
         | "intrin0.h" => include_str!("headers/intrin0.h"),
         | "adcintrin.h" => include_str!("headers/adcintrin.h"),
         | "__bcc_msvc_intrinsics.h" => include_str!("headers/__bcc_msvc_intrinsics.h"),
+        | "__bcc_avx512.h" => include_str!("headers/__bcc_avx512.h"),
+        | "avx512fintrin.h" => include_str!("headers/avx512fintrin.h"),
+        | "avx512bwintrin.h" => include_str!("headers/avx512bwintrin.h"),
+        | "avx512vlintrin.h" => include_str!("headers/avx512vlintrin.h"),
+        | "avx512vnniintrin.h" => include_str!("headers/avx512vnniintrin.h"),
+        | "avx512vpopcntdqintrin.h" => include_str!("headers/avx512vpopcntdqintrin.h"),
+        | "vpclmulqdqintrin.h" => include_str!("headers/vpclmulqdqintrin.h"),
+        | "vaesintrin.h" => include_str!("headers/vaesintrin.h"),
+        | "avx512cdintrin.h" => include_str!("headers/avx512cdintrin.h"),
+        | "avx512bitalgintrin.h" => include_str!("headers/avx512bitalgintrin.h"),
+        | "avx512vbmiintrin.h" => include_str!("headers/avx512vbmiintrin.h"),
+        | "avx512ifmaintrin.h" => include_str!("headers/avx512ifmaintrin.h"),
+        | "gfniintrin.h" => include_str!("headers/gfniintrin.h"),
+        | "avx512vbmi2intrin.h" => include_str!("headers/avx512vbmi2intrin.h"),
         | _ => return None,
     })
+}
+
+/// The header `<immintrin.h>` ends with, which includes the AVX-512 family's
+/// headers: a lazy pass of the command line leaves it out until the
+/// translation unit names what they declare
+/// (`translation_phases/preprocessing/lazy_headers.rs`).
+pub(crate) const LAZY_INTRINSICS: &str = "__bcc_avx512.h";
+
+/// Whether `path` is the embedded [`LAZY_INTRINSICS`].
+pub(crate) fn is_lazy_intrinsics(path: &Path) -> bool {
+    path.strip_prefix(DIRECTORY)
+        .is_ok_and(|name| name == Path::new(LAZY_INTRINSICS))
 }

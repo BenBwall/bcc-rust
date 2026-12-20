@@ -168,6 +168,7 @@ impl<'tu, 'pp> Preprocessor<'tu, 'pp> {
                         entered
                     },
                     macro_definitions,
+                    lazy_watch: false,
                     deprecated_macros: ArenaMap::with_hasher_in(FxBuildHasher, pp),
                     pushed_macros: ArenaVec::new_in(pp),
                     lexed_files,

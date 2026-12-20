@@ -73,6 +73,7 @@ impl<'tu> Context<'tu> {
             pack_pragmas: ArenaVec::new_in(tu),
             pragma_content: false,
             parsing_started: false,
+            intrinsic_headers: crate::translation_phases::preprocessing::IntrinsicHeaders::Eager,
             stopped_at_error_limit: false,
             input_cut_at_error_limit: false,
             error_limit_queue_cut: None,

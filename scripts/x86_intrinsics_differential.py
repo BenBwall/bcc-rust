@@ -79,8 +79,9 @@ ARMS = {
     "B1": ["--opt=bcc", "--backend=native", "--native-object"],
 }
 
-# The families this audit builds and runs: x86-64-v1 to v3 and the common
-# extras. Everything else in Clang's headers (AVX-512, AMX, AVX10, ...) is
+# The families this audit builds and runs: x86-64-v1 to v4, the common
+# extras, and the AVX-512 families of bcc's phase 1 (docs/design/avx512.md).
+# Everything else in Clang's headers (FP16, BF16, AMX, AVX10, ...) is
 # inventoried and counted, not run.
 IN_SCOPE = (
     "mmx", "sse", "sse2", "sse3", "ssse3", "sse4.1", "sse4.2", "crc32", "popcnt",
@@ -88,6 +89,12 @@ IN_SCOPE = (
     "sha", "rdrnd", "rdseed", "ia32", "rdtscp", "clflushopt", "clwb", "xsave",
     "xsaveopt", "xsavec", "xsaves", "fsgsbase", "adx", "prfchw", "fxsr",
     "mm_malloc", "cpuid", "rdpid",
+) + (
+    "avx512f", "avx512bw", "avx512vl", "avx512vlbw", "avx512dq", "avx512vldq",
+    "avx512cd", "avx512vlcd", "avx512vnni", "avx512vlvnni", "avxvnni",
+    "avx512vpopcntdq", "avx512vpopcntdqvl", "avx512bitalg", "avx512vlbitalg",
+    "avx512vbmi", "avx512vbmivl", "avx512vbmi2", "avx512vlvbmi2", "avx512ifma",
+    "avx512ifmavl", "vpclmulqdq", "vaes", "gfni",
 )
 
 # Clang headers whose intrinsics form one family whatever their `target`.
@@ -117,13 +124,17 @@ HOST_FLAGS = {
     "rdtscp": "rdtscp", "clflushopt": "clflushopt", "clwb": "clwb", "xsave": "xsave",
     "xsaveopt": "xsaveopt", "xsavec": "xsavec", "xsaves": "xsaves",
     "fsgsbase": "fsgsbase", "adx": "adx", "prfchw": "3dnowprefetch", "fxsr": "fxsr",
-    "rdpid": "rdpid",
+    "rdpid": "rdpid", "avx512f": "avx512f", "avx512vl": "avx512vl", "avx512bw": "avx512bw",
+    "avx512dq": "avx512dq", "avx512cd": "avx512cd", "avx512vnni": "avx512_vnni",
+    "avx512vpopcntdq": "avx512_vpopcntdq", "avx512bitalg": "avx512_bitalg",
+    "avx512vbmi": "avx512vbmi", "avx512vbmi2": "avx512_vbmi2", "avx512ifma": "avx512ifma",
+    "vpclmulqdq": "vpclmulqdq", "vaes": "vaes", "gfni": "gfni", "avxvnni": "avx_vnni",
 }
 # Results that are no function of the operands: only the success flag (the
 # return value of a `_step`), or nothing, is compared.
 NONDETERMINISTIC = re.compile(
     r"^(_rdrand\d+_step|_rdseed\d+_step|__rdtsc|__rdtscp|_rdtsc|_rdpid_u32|__cpuid.*|"
-    r"__get_cpuid.*|_xgetbv|_mm\d*_undefined_.*|_readfsbase_u\d+|_readgsbase_u\d+|"
+    r"__get_cpuid.*|_xgetbv|_mm\d*_undefined(_.*)?|_readfsbase_u\d+|_readgsbase_u\d+|"
     r"_mm_getcsr|_MM_GET_.*|__readeflags|_mm_malloc|_xsave.*|_fxsave.*|__rdpmc|_rdpmc)$")
 # RDRAND and RDSEED: each run is judged against the instruction's contract
 # (status 1 with any number, or status 0 with the destination zero), not
@@ -133,30 +144,40 @@ RANDOM_STEP = re.compile(r"^_rd(?:rand|seed)(\d+)_step$")
 APPROXIMATE = re.compile(r"^_mm(256)?_(rcp|rsqrt)_(ps|ss)$")
 # Negating FMAs: whether a NaN operand keeps its sign depends on whether the
 # compiler folds the negation into VFNMADD and its kin (Clang at -O1) or
-# negates first (Clang and GCC at -O0), so NaN lanes compare without it.
-NAN_SIGN_FREE = re.compile(r"^_mm(256)?_(fmsub|fnmadd|fnmsub|fmaddsub|fmsubadd)_(ps|pd|ss|sd)$")
+# negates first (Clang and GCC at -O0), and which operand's NaN a lane
+# returns where two are NaN on how the compiler orders the operands of the
+# instruction it picks (VFNMADD132 against 213 or 231: Intel returns the
+# first NaN source operand); IEEE 754 leaves the NaN unspecified. So a lane
+# that is NaN in both results compares equal whatever its sign and payload.
+NAN_SIGN_FREE = re.compile(
+    r"^_mm(256|512)?_(mask_|mask3_|maskz_)?(fmsub|fnmadd|fnmsub|fmaddsub|fmsubadd)_(ps|pd|ss|sd)$")
+# Clang 23 at -O1 miscompiles these: the zero-masking scalar FMAs give
+# another result than the instruction for some operands, where Clang at -O0,
+# GCC and bcc agree. Their reference is Clang's build at -O0.
+CLANG_O0_REFERENCE = re.compile(r"^_mm_maskz_fn?m(add|sub)_s[sd]$")
 # Built by every arm but never run: they fault in user mode, change the
 # process's state for the cases after them, or free memory they did not get.
 COMPILE_ONLY = re.compile(
     r"^(_mm_setcsr|_MM_SET_.*|_mm_monitor|_mm_mwait|_xrstor.*|_fxrstor.*|_xsetbv|"
     r"_writefsbase_u\d+|_writegsbase_u\d+|__writeeflags|_mm_free|__rdpmc|_rdpmc|"
     r"_wbinvd|_xsave.*|_fxsave.*)$")
-# Results whose upper 16 bytes Intel leaves undefined: only the lower half
-# is compared.
-UPPER_UNDEFINED = re.compile(r"^_mm256_cast(ps|pd|si)128_(ps|pd|si)256$")
+# Results whose upper bytes Intel leaves undefined: only the lower 16 or 32
+# bytes, the operand's, are compared.
+UPPER_UNDEFINED = re.compile(r"^_mm(256|512)_cast(ps|pd|si)(128|256)_(ps|pd|si)(256|512)$")
 # Operands that must take one value: an index the processor faults on
 # otherwise.
 FIXED_IMMEDIATES = {"_xgetbv": 0}
 # Names Clang's headers define that are no intrinsics: tool markers.
 EXCLUDED = re.compile(r"^__SSC_MARK$")
 # Inputs that index memory: only small lanes keep them inside the buffer.
-SMALL_ONLY = re.compile(r"gather")
+SMALL_ONLY = re.compile(r"gather|scatter")
 # Bit scans, undefined for zero, which the small and special inputs hold:
 # random operands only.
 RANDOM_ONLY = re.compile(r"^(__bs[fr][dq]|_bit_scan_(forward|reverse))$")
 
-FLOAT_VECTORS = {"__m128": "f", "__m256": "f", "__m128d": "d", "__m256d": "d",
-                 "__m128_u": "f", "__m256_u": "f", "__m128d_u": "d", "__m256d_u": "d"}
+FLOAT_VECTORS = {"__m128": "f", "__m256": "f", "__m512": "f", "__m128d": "d", "__m256d": "d",
+                 "__m512d": "d", "__m128_u": "f", "__m256_u": "f", "__m512_u": "f",
+                 "__m128d_u": "d", "__m256d_u": "d", "__m512d_u": "d"}
 MODES = ("random", "small", "special")
 # How a case runs: it runs, or is only compiled (`COMPILE_ONLY`), or its
 # feature is missing on the host; the last two are statuses of their own.
@@ -176,6 +197,7 @@ class Intrinsic:
     feature: str = ""             # Clang's `target` string ("" if none)
     result: str = ""              # result type (functions)
     params: list = field(default_factory=list)  # [(kind, type)], kind value/pointer/immediate/lvalue
+    forwards: object = None       # a macro's `forwarded` call, if any
 
 
 # --------------------------------------------------------------------------
@@ -320,8 +342,43 @@ def parse_macros(defines, resource):
         else:
             for param in params:
                 item.params.append(classify_macro_parameter(param, body))
+        item.forwards = forwarded(params, body)
         macros[name] = item
+    # A macro that forwards its operands to another, uncast
+    # (`_mm512_mask_cmpeq_epi16_mask(k, A, B)` to `_mm512_mask_cmp_epi16_mask`),
+    # takes their kinds from that one.
+    for _ in range(2):
+        for item in macros.values():
+            target, positions = item.forwards or (None, {})
+            if target in macros:
+                for index, position in positions.items():
+                    if position < len(macros[target].params):
+                        item.params[index] = list(macros[target].params[position])
     return list(macros.values())
+
+
+def forwarded(params, body):
+    """`(callee, {parameter index: argument position})` when `body` is one call
+    of a macro with parameters among its arguments, as `(k)` or `k`."""
+    call = re.match(r"^\s*(\w+)\s*\((.*)\)\s*$", body)
+    if not call:
+        return None
+    arguments, depth, current = [], 0, ""
+    for c in call[2]:
+        if c == "," and depth == 0:
+            arguments.append(current.strip())
+            current = ""
+            continue
+        depth += c in "([{"
+        depth -= c in ")]}"
+        current += c
+    arguments.append(current.strip())
+    positions = {}
+    for index, param in enumerate(params):
+        for position, argument in enumerate(arguments):
+            if argument in (param, f"({param})"):
+                positions[index] = position
+    return call[1], positions
 
 
 # Macros whose operands their expansion does not cast: lvalues they assign.
@@ -349,6 +406,9 @@ def classify_macro_parameter(param, body):
         cast = casts[-1].strip()
         if "*" in cast:
             return ["pointer", cast]
+        # An AVX-512 mask is an integer operand of its type.
+        if cast.startswith("__mmask"):
+            return ["value", cast]
         if cast.startswith("__m") or cast.startswith("__v"):
             # The innermost `__m` cast is the documented operand type.
             outer = [c.strip() for c in casts if c.strip().startswith("__m")]
@@ -539,7 +599,8 @@ def case_source(case, index, lines):
         else:
             out.append(f'  dump("{case.tag}", "", 0);')
     elif deterministic:
-        size = "16" if UPPER_UNDEFINED.match(name) else "sizeof r"
+        undefined = UPPER_UNDEFINED.match(name)
+        size = undefined[3] and str(int(undefined[3]) // 8) if undefined else "sizeof r"
         if writes:
             out.append(f'  dump("{case.tag}", &r, {size}); dump("{case.tag}+m", buf, {writes});')
         else:
@@ -667,6 +728,12 @@ def settle_with_clang(clang, cases, workdir, stem, runnable):
                 case.params[argument] = ["pointer" if type_.endswith("*") else "value", type_]
                 case.immediates.pop(argument, None)
                 changed = True
+            elif "invalid rounding argument" in message and case.immediates and \
+                    case.immediates[max(case.immediates)] != 8:
+                # Embedded rounding or SAE: round to nearest, exceptions
+                # suppressed, which every such operand takes; it is the last.
+                case.immediates[max(case.immediates)] = 8
+                changed = True
             elif argument is not None and "scale" in message:
                 case.immediates[argument] = 4
                 changed = True
@@ -681,13 +748,39 @@ def settle_with_clang(clang, cases, workdir, stem, runnable):
             elif not case.unprobed:
                 case.unprobed = message
                 changed = True
+        if not changed and not ERROR_LINE.search(result.stderr.decode(errors="replace")):
+            # Clang itself failed (a crash in its back end) on no line of
+            # ours: the case it fails on is unprobed, found by halving.
+            for crashing in crashing_cases(clang, live, workdir, stem, runnable):
+                crashing.unprobed = "Clang fails to build it: " + \
+                    result.stderr.decode(errors="replace").strip().splitlines()[0][:200]
+                changed = True
         if not changed:
             raise RuntimeError(f"clang cannot build {path}:\n" + result.stderr.decode()[-3000:])
     raise RuntimeError(f"clang did not settle {stem}")
 
 
+def crashing_cases(clang, cases, workdir, stem, runnable):
+    """The cases whose programs Clang fails to build without a diagnostic on
+    their lines, found by halving."""
+    def fails(subset):
+        source, _ = program_source(subset, [runnable(c) for c in subset])
+        path = workdir / f"{stem}-halving.c"
+        path.write_text(source)
+        result = run([str(clang), "-O1", "-c", "-w", str(path), "-o", str(workdir / f"{stem}-halving.o")])
+        return result.returncode != 0 and not ERROR_LINE.search(result.stderr.decode(errors="replace"))
+    if not fails(cases):
+        return []
+    if len(cases) == 1:
+        return cases
+    half = len(cases) // 2
+    return crashing_cases(clang, cases[:half], workdir, stem, runnable) + \
+        crashing_cases(clang, cases[half:], workdir, stem, runnable)
+
+
 VECTOR_NAMES = {("float", 16): "__m128", ("float", 32): "__m256", ("double", 16): "__m128d",
-                ("double", 32): "__m256d", ("float", 8): "__m64"}
+                ("double", 32): "__m256d", ("float", 8): "__m64", ("float", 64): "__m512",
+                ("double", 64): "__m512d"}
 LANE_BYTES = {"float": 4, "double": 8, "char": 1, "short": 2, "int": 4, "long long": 8}
 
 
@@ -702,7 +795,7 @@ def vector_type(message):
         return None
     lane = re.sub(r"^(unsigned |signed )", "", lanes[2])
     size = int(lanes[1]) * LANE_BYTES.get(lane, 4)
-    return VECTOR_NAMES.get((lane, size), "__m256i" if size == 32 else "__m128i" if size == 16 else "__m64")
+    return VECTOR_NAMES.get((lane, size), {64: "__m512i", 32: "__m256i", 16: "__m128i"}.get(size, "__m64"))
 
 
 def parse_output(stdout):
@@ -718,7 +811,9 @@ def arm_build_and_run(bcc, arm, path, binary, identity):
     """`(phase, output, text)`: phase `build` with the diagnostics when bcc
     cannot build the program, `run` with the partial output when the
     program (or the interpreter) stops, else `ok` with the output."""
-    command = [str(bcc), f"--compiler-identity={identity}", str(path), *ARMS[arm], "-lm"]
+    # Every error, so that one build finds every case bcc refuses.
+    command = [str(bcc), f"--compiler-identity={identity}", "-ferror-limit=0", str(path),
+               *ARMS[arm], "-lm"]
     if arm != "I0":
         command += ["-o", str(binary)]
     result = run(command)
@@ -801,17 +896,16 @@ def lanes_close(expected, actual):
 
 def same_but_nan_signs(expected, actual, width):
     """Whether two dumps of floating lanes of `width` bytes differ only in
-    the sign of lanes that are NaN in both."""
+    lanes that are NaN in both, by sign or payload (`NAN_SIGN_FREE`)."""
     raw_e, raw_a = bytes.fromhex(expected), bytes.fromhex(actual)
     if len(raw_e) != len(raw_a) or len(raw_e) % width:
         return False
     exponent = 0x7F800000 if width == 4 else 0x7FF0000000000000
-    sign = 1 << (8 * width - 1)
     for k in range(0, len(raw_e), width):
         e = int.from_bytes(raw_e[k:k + width], "little")
         a = int.from_bytes(raw_a[k:k + width], "little")
         nan = lambda bits: bits & exponent == exponent and bits & (exponent - 1) & ~exponent
-        if e != a and not (nan(e) and nan(a) and (e ^ a) == sign):
+        if e != a and not (nan(e) and nan(a)):
             return False
     return True
 
@@ -865,6 +959,15 @@ def audit_family(args, family, intrinsics, host_flags, workdir):
             raise RuntimeError(f"the Clang build of {stem} failed to run")
         stopped.unprobed = "the Clang build stops in it: " + (
             "timeout" if reference_run.returncode is None else f"exit {reference_run.returncode}")
+    unoptimized = [c for c in live if CLANG_O0_REFERENCE.match(c.intrinsic.name)]
+    if unoptimized:
+        source, _ = program_source(unoptimized, [runnable(c) for c in unoptimized])
+        path = workdir / f"{stem}-O0.c"
+        path.write_text(source)
+        binary = workdir / f"{stem}-clang-O0"
+        built = run([str(args.clang), "-O0", str(path), "-o", str(binary), "-lm"])
+        if built.returncode == 0:
+            reference.update(parse_output(run([str(binary)], timeout=30).stdout))
     path = workdir / f"{stem}.c"
     results = {case.tag: {} for case in cases}
     details = {case.tag: {} for case in cases}

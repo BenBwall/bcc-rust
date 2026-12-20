@@ -4105,14 +4105,18 @@ them into lanes.
 
 A function with a `target` attribute keeps the command line's convention,
 although its code takes the attribute's features ("x86 `target` attributes"
-below), unless the attribute turns AVX on and another object can call it: then
-its vectors travel as its own compiler passes them ("x86 intrinsics" below).
-Where GCC or Clang would pass a vector of 32 bytes or more otherwise (the
-attribute turns AVX off or AVX-512 on, or an option bcc only warns about such
-as `-mavx512f`), `check_foreign_vectors` refuses it for a function another
-object can reach, and a call of one. `static` functions, whose callers are all bcc's,
-stay as they are, unless the attribute turns AVX off or AVX-512 on under the
-command line's AVX, where LLVM would give their vectors other registers.
+below), unless the attribute turns AVX or AVX512F on, turns neither off, and
+something other than this unit's calls can reach the function: then its
+vectors travel as its own compiler passes them ("x86 intrinsics" below).
+Where GCC or Clang would pass a vector otherwise (the attribute turns AVX off,
+for 32 bytes or more, or AVX512F off, for 64; or an option bcc only warns
+about), `check_foreign_vectors` refuses it for a function another object can
+reach, and a call of one. `static` functions, whose callers are all bcc's,
+stay as they are, unless the attribute turns AVX off under the command line's
+AVX, where LLVM would give their vectors other registers. A direct call
+whose vector travels in registers between functions of which only one has
+AVX (32 bytes) or AVX512F (64 bytes) is refused, as Clang refuses it
+(`check_call_features`, `docs/design/avx512.md`).
 
 The native back end (`isel/calls.rs`) passes a `vector_register` argument
 in the next YMM register, which it loads from the copy last before the call
@@ -5406,9 +5410,11 @@ enabled changes the ABI"). A call through a pointer from a function whose
 attribute turns AVX on uses that convention too, as both compilers classify
 by the calling function. An internal function whose address nothing takes
 keeps the command line's convention, and so do its calls. An attribute that
-turns AVX off or AVX-512 on stays refused, and so does a direct call from a
-function with AVX to an external one without it, which GCC passes in YMM
-registers and Clang refuses.
+turns AVX512F on is followed the same way (GCC passes 64-byte vectors in ZMM
+by the function's features; Clang classifies the arguments by the unit's and
+returns the vector whole); one that turns AVX or AVX512F off stays refused,
+and so does a direct call from a function with AVX to an external one without
+it, which GCC passes in YMM registers and Clang refuses.
 
 **Evidence.** `tests/fixtures/programs/x86_intrinsics_avx2.c` runs every AVX,
 AVX2, AES-NI and PCLMULQDQ intrinsic of bcc's headers that calls these

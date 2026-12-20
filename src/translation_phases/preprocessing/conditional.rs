@@ -552,6 +552,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
         if end.is_none() {
             self.skip_until_newline();
         }
+        self.note_lazy_name(name.identifier_id(self.context));
         let defined = self
             .state
             .macro_definitions

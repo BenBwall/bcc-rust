@@ -142,7 +142,9 @@ fn designated_object<'tu>(
 
 /// The functions whose designator the unit uses other than as the callee of
 /// a direct call: their address may reach another object, which calls them
-/// with the convention their own compiler would give them.
+/// with the convention their own compiler would give them. Every binding of
+/// such a function counts, whichever declaration the designator named, so
+/// that the definition and each declaration agree on the convention.
 /// C99: §6.3.2.1 paragraph 4, p. 46; PDF p. 58 (function designators).
 pub(super) fn addressed_functions<'a>(
     sema: &SemanticTranslationUnit<'_>,
@@ -175,6 +177,17 @@ pub(super) fn addressed_functions<'a>(
             && sema.bindings[binding].kind == BindingKind::Function
             && !callees.contains(&(core::ptr::from_ref(info.expression) as usize))
         {
+            _ = addressed.insert(binding);
+        }
+    }
+    let entity = |binding: usize| {
+        sema.correspondence
+            .entity_of(binding, sema.bindings[binding])
+    };
+    let mut entities = ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, arena);
+    entities.extend(addressed.iter().map(|&binding| entity(binding).0));
+    for (binding, data) in sema.bindings.iter().enumerate() {
+        if data.kind == BindingKind::Function && entities.contains(&entity(binding).0) {
             _ = addressed.insert(binding);
         }
     }

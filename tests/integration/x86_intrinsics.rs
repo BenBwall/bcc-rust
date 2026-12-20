@@ -22,10 +22,13 @@
 //! attribute turns AVX on, linked with either compiler's half, as
 //! `avx_target_variadic.c` does for a variadic one, and `avx_vector_abi.c`
 //! the vectors of a unit built with `-mavx2` in every place the psABI
-//! gives them. `x86_wide_immediates.c` passes immediates that change value
+//! gives them, and `avx512_vector_abi.c` those of a unit built with
+//! `-mavx512f`. `x86_wide_immediates.c` passes immediates that change value
 //! when they convert to their builtin's parameter type. `x86_random.c`
-//! draws numbers from RDRAND and RDSEED, and `x86_cpu_queries.c` asks which
-//! features the processor has in every way a program can.
+//! draws numbers from RDRAND and RDSEED, `x86_cpu_queries.c` asks which
+//! features the processor has in every way a program can, and
+//! `x86_intrinsics_avx512.c` runs the AVX-512 family's intrinsics real
+//! projects use.
 
 #[cfg(test)]
 #[expect(
@@ -116,6 +119,211 @@ mod tests {
                 let context = format!("{identity} {defines:?} {flags:?}");
                 let stdout = run_arm(identity, &source, defines, flags, &context);
                 assert_lines(&stdout, &expected, &context);
+            }
+        }
+    }
+
+    /// The AVX-512, VPCLMULQDQ, VAES, VNNI and AVX-VNNI intrinsics real
+    /// projects use, with masked forms and masked accesses beside an
+    /// unmapped page, print what the pinned Clang's and the host GCC's builds
+    /// print, in every arm of [`arms`]; the interpreter's arms call them
+    /// unasked and leave the page out. Without a processor feature they
+    /// need, which `/proc/cpuinfo` lists, the test says so and checks
+    /// nothing (`docs/design/avx512.md`).
+    #[test]
+    fn avx512_intrinsics_match_gcc_and_clang() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let missing = missing_features(&[
+            "avx512f",
+            "avx512bw",
+            "avx512vl",
+            "avx512_vnni",
+            "avx512_vpopcntdq",
+            "vpclmulqdq",
+            "vaes",
+            "avx_vnni",
+        ]);
+        if skips_without_avx512(&missing, "the AVX-512 intrinsics") {
+            return;
+        }
+        let source = fixture("x86_intrinsics_avx512.c");
+        let mut references = vec![("--compiler-identity=clang", "target/llvm/bin/clang")];
+        if Command::new("gcc").arg("--version").output().is_ok() {
+            references.push(("--compiler-identity=gcc", "gcc"));
+        }
+        for (identity, compiler) in references {
+            let expected = build_and_run(compiler, &source, &[]);
+            for (defines, flags) in arms(&["-DALWAYS_FAST", "-DNO_GUARD"]) {
+                let expected = if defines.is_empty() {
+                    expected.clone()
+                } else {
+                    build_and_run(compiler, &source, defines)
+                };
+                let context = format!("{identity} {defines:?} {flags:?}");
+                let stdout = run_arm(identity, &source, defines, flags, &context);
+                assert_lines(&stdout, &expected, &context);
+            }
+        }
+    }
+
+    /// The arms of [`arms`] this host runs a program with AVX-512 in: every
+    /// one with AVX512F, BW and VL, else the interpreter's and the native
+    /// back end's, whose code has no AVX-512 instruction.
+    fn avx512_arms() -> Vec<&'static [&'static str]> {
+        let hardware = !skips_without_avx512(
+            &missing_features(&["avx512f", "avx512bw", "avx512vl"]),
+            "the LLVM arms",
+        );
+        arms(&[])
+            .into_iter()
+            .map(|(_, flags)| flags)
+            .filter(|flags| hardware || flags[0] == "--interpret" || flags[0] == "--backend=native")
+            .collect()
+    }
+
+    /// Whether an AVX-512 test leaves out `what` on a processor that lacks
+    /// the features `missing`, saying so on stderr, which libtest shows only
+    /// with `--nocapture`. With `BCC_REQUIRE_AVX512` set, as a run on an
+    /// AVX-512 machine sets it to be sure the tests ran, a missing feature
+    /// fails the test instead.
+    fn skips_without_avx512(missing: &[&str], what: &str) -> bool {
+        if missing.is_empty() {
+            return false;
+        }
+        assert!(
+            std::env::var_os("BCC_REQUIRE_AVX512").is_none(),
+            "BCC_REQUIRE_AVX512 is set, but the processor lacks {missing:?} for {what}"
+        );
+        eprintln!("note: the processor lacks {missing:?}; skipping {what}");
+        true
+    }
+
+    /// The flags of every AVX-512 family bcc's headers give.
+    const AVX512_FLAGS: &[&str] = &[
+        "-mavx512f",
+        "-mavx512bw",
+        "-mavx512vl",
+        "-mavx512cd",
+        "-mavx512bitalg",
+        "-mavx512vbmi",
+        "-mavx512vbmi2",
+        "-mavx512ifma",
+        "-mavx512vnni",
+        "-mavxvnni",
+        "-mavx512vpopcntdq",
+        "-mvpclmulqdq",
+        "-mvaes",
+        "-maes",
+        "-mgfni",
+        "-mpclmul",
+    ];
+
+    /// Each floating comparison's predicate signals as Intel's table says,
+    /// at every width (bit 4 inverts it, `_CMP_FALSE_OS` and `_CMP_TRUE_US`
+    /// included), a masked comparison raises nothing for the lanes its mask
+    /// leaves out, and a macro intrinsic evaluates each operand once: the
+    /// pinned Clang's output, recorded in `x86_avx512_compares.expected`
+    /// and checked against Clang where the processor has AVX-512.
+    #[test]
+    fn avx512_comparisons_signal_and_evaluate_as_clang_does() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let source = fixture("x86_avx512_compares.c");
+        let expected = std::fs::read_to_string(fixture("x86_avx512_compares.expected")).unwrap();
+        if missing_features(&["avx512f", "avx512vl"]).is_empty() {
+            let clang = build_and_run(
+                "target/llvm/bin/clang",
+                &source,
+                &["-mavx512f", "-mavx512vl", "-lm"],
+            );
+            assert_lines(&clang, &expected, "the pinned Clang");
+        }
+        for identity in ["--compiler-identity=clang", "--compiler-identity=gcc"] {
+            for flags in avx512_arms() {
+                let context = format!("{identity} {flags:?}");
+                let features = ["-mavx512f", "-mavx512vl", "-lm"];
+                let stdout = run_arm(identity, &source, &features, flags, &context);
+                assert_lines(&stdout, &expected, &context);
+            }
+        }
+    }
+
+    /// A `static` function passing a 64-byte vector that a table its forward
+    /// declaration fills calls passes it as its definition takes it, on every
+    /// arm that runs AVX-512 code here but the native back end, which refuses
+    /// the ZMM convention by name.
+    #[test]
+    fn avx512_forward_declared_tables_call_their_function() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let source = fixture("avx512_forward_table.c");
+        for flags in avx512_arms()
+            .into_iter()
+            .filter(|flags| flags[0] != "--backend=native")
+        {
+            let context = format!("{flags:?}");
+            let stdout = run_arm(
+                "--compiler-identity=clang",
+                &source,
+                &["-mavx512f"],
+                flags,
+                &context,
+            );
+            assert_lines(&stdout, "5 10\n", &context);
+        }
+    }
+
+    /// Every AVX-512 intrinsic, function or macro, evaluates each operand
+    /// once, and every masked one raises no floating exception for the
+    /// lanes its mask leaves out: the generated programs of
+    /// `scripts/generate_avx512_headers.py`, which call each intrinsic.
+    #[test]
+    fn avx512_intrinsics_evaluate_once_and_mask_their_exceptions() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        for name in ["avx512_single_evaluation.c", "avx512_masked_flags.c"] {
+            let source = fixture(name);
+            // The interpreter does not model the flags of a fused
+            // multiply-add, and refuses to test them.
+            let flagged = name == "avx512_masked_flags.c";
+            for flags in avx512_arms()
+                .into_iter()
+                .filter(|flags| !(flagged && flags[0] == "--interpret"))
+            {
+                let context = format!("{name} {flags:?}");
+                let features = [AVX512_FLAGS, &["-lm"]].concat();
+                let stdout = run_arm(
+                    "--compiler-identity=clang",
+                    &source,
+                    &features,
+                    flags,
+                    &context,
+                );
+                assert!(
+                    stdout.trim_end().ends_with(", 0 failures"),
+                    "{context}: {stdout}"
+                );
             }
         }
     }
@@ -1652,7 +1860,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(SEED64(0)), STATUS), "");
                 );
                 assert!(
                     text(&refused.stderr)
-                        .contains("a named 32-byte vector parameter of a variadic"),
+                        .contains("a named vector parameter of 32 or 64 bytes of a variadic"),
                     "{context}: {}",
                     text(&refused.stderr)
                 );
@@ -1758,6 +1966,113 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(SEED64(0)), STATUS), "");
                 let context = format!("{identity} --interpret {flags:?}");
                 let output = bcc(&[
                     &[identity, "-mavx2", "-w", "-DWHOLE", "-DALWAYS_FAST"][..],
+                    &["--interpret", &source],
+                    flags,
+                ]
+                .concat());
+                assert_eq!(
+                    output.status.code(),
+                    Some(0),
+                    "{context}: {}",
+                    text(&output.stderr)
+                );
+                assert_lines(&text(&output.stdout), &expected, &context);
+            }
+        }
+    }
+
+    /// A unit built with `-mavx512f` passes its 64-byte vectors in ZMM
+    /// registers and on the stack, returns them in ZMM0, and reads unnamed
+    /// ones with `va_arg`, as both compilers do: each half bcc builds through
+    /// LLVM links with that compiler's build of the other, in both
+    /// directions, and the interpreter runs both halves as one unit. The
+    /// native back end refuses the convention (`avx512.rs`). A processor
+    /// without AVX512F prints "skip" in every build and runs no interpreter
+    /// comparison.
+    #[test]
+    fn avx512_vectors_link_with_gcc_and_clang() {
+        link_avx512_halves("avx512_vector_abi.c", true);
+    }
+
+    /// A `static` function passing a 64-byte vector that another object
+    /// reaches through a table its forward declaration fills, a returned
+    /// pointer, a callback, an alias or an assembler name passes it in ZMM
+    /// registers, as GCC's and Clang's callers expect: each half of
+    /// `avx512_escapes_link.c` links with the other compiler's build of the
+    /// other, as [`avx512_vectors_link_with_gcc_and_clang`] links its own.
+    #[test]
+    fn avx512_escaping_functions_link_with_gcc_and_clang() {
+        link_avx512_halves("avx512_escapes_link.c", false);
+    }
+
+    /// Links each half of fixture `name` (`-DCALLEE` and not) built by bcc
+    /// with the other built by GCC or the pinned Clang, under `-mavx512f`,
+    /// and runs the whole in bcc's interpreter where `interpret` says it can
+    /// (`-DWHOLE -DALWAYS_FAST`).
+    fn link_avx512_halves(name: &str, interpret: bool) {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let source = fixture(name);
+        let mut references = vec![("--compiler-identity=clang", "target/llvm/bin/clang")];
+        if Command::new("gcc").arg("--version").output().is_ok() {
+            references.push(("--compiler-identity=gcc", "gcc"));
+        }
+        let object = |compiler: &str, defines: &[&str], bcc_flags: Option<(&str, &[&str])>| {
+            let object = temporary("zmm-part.o");
+            let built = match bcc_flags {
+                | Some((identity, flags)) => bcc(&[
+                    &[identity, "-mavx512f", "-w", "-c", &source, "-o"][..],
+                    &[object.to_str().unwrap()],
+                    defines,
+                    flags,
+                ]
+                .concat()),
+                | None => Command::new(compiler)
+                    .args(defines)
+                    .args(["-mavx512f", "-O0", "-w", "-c", &source, "-o"])
+                    .arg(&object)
+                    .output()
+                    .unwrap(),
+            };
+            assert!(
+                built.status.success(),
+                "{compiler} {bcc_flags:?}: {}",
+                text(&built.stderr)
+            );
+            object
+        };
+        for (identity, compiler) in references {
+            let callee = object(compiler, &["-DCALLEE"], None);
+            let expected =
+                build_and_run(compiler, &source, &["-mavx512f", callee.to_str().unwrap()]);
+            std::fs::remove_file(&callee).unwrap();
+            for flags in [&["-O0"][..], &["-O2"], &["--opt=bcc", "-O2"]] {
+                for (half, other) in [(&["-DCALLEE"][..], &[][..]), (&[], &["-DCALLEE"])] {
+                    let context = format!("{identity} {flags:?} {half:?}");
+                    let mine = object(compiler, half, Some((identity, flags)));
+                    let theirs = object(compiler, other, None);
+                    let output = build_and_run(
+                        compiler,
+                        mine.to_str().unwrap(),
+                        &[theirs.to_str().unwrap()],
+                    );
+                    std::fs::remove_file(mine).unwrap();
+                    std::fs::remove_file(theirs).unwrap();
+                    assert_lines(&output, &expected, &context);
+                }
+            }
+            if expected == "skip\n" || !interpret {
+                continue;
+            }
+            for flags in [&["--opt=none"][..], &["--opt=bcc"]] {
+                let context = format!("{identity} --interpret {flags:?}");
+                let output = bcc(&[
+                    &[identity, "-mavx512f", "-w", "-DWHOLE", "-DALWAYS_FAST"][..],
                     &["--interpret", &source],
                     flags,
                 ]

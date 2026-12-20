@@ -271,6 +271,10 @@ pub(crate) struct Context<'tu> {
     /// The parser has started: an extension diagnostic now reports syntax
     /// or semantics of translation phase 7 rather than the preprocessor's.
     pub(crate) parsing_started: bool,
+    /// Whether `<immintrin.h>` includes the AVX-512 headers, or this is a
+    /// lazy pass that watches for their names
+    /// (`preprocessing/lazy_headers.rs`).
+    pub(crate) intrinsic_headers: super::preprocessing::IntrinsicHeaders,
     /// A phase stopped early because the errors it queued reached the error
     /// limit ([`Self::stop_at_error_limit`]), so the reporter ends the
     /// diagnostics with the limit's message even if errors it folds leave
