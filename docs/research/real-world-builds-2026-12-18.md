@@ -499,8 +499,16 @@ weak alias shares its address with) with bcc's under each identity on the
 LLVM and native back ends: no disagreement under GCC, and under Clang only
 the cases bcc refuses by name, an alias whose `NAME` is declared with
 another kind than `TARGET` (`extern int a;` beside a function `b`), which
-Clang declares twice over and accepts. Regression tests:
-`tests/integration/weak_pragmas.rs`.
+Clang declares twice over and accepts. An independent review's matrix of
+155 units (GCC 14.2 and Clang 23, three arms) then found an `inline` `NAME`
+reaching the IR verifier, Clang's second declaration of a `NAME` declared
+already (whose later use is ambiguous there, and whose label, visibility and
+`static` linkage are its own), pragmas carried out within a body or a
+declaration, and code Clang emits as it reads it (`extern inline`, `used`);
+after the fixes it disagrees with GCC 14.2 nowhere but in a pre-existing
+section difference of the native back end, and with Clang only where bcc
+refuses by name (`NAME` declared `static`, or with another kind than
+`TARGET`). Regression tests: `tests/integration/weak_pragmas.rs`.
 
 ### L4. Clang's order for a use before `#pragma weak` (fixed after the campaign)
 
