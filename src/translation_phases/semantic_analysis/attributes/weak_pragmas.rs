@@ -50,6 +50,7 @@ use crate::{
         semantic_analysis::{
             Analyzer,
             BindingKind,
+            BindingOrigin,
             Linkage,
             Namespace,
             ReportOrder,
@@ -804,6 +805,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 // only weak.
                 | Some(binding)
                     if self.bindings[binding].scope != 0
+                        && !matches!(
+                            self.bindings[binding].origin,
+                            BindingOrigin::ImplicitOrdinary | BindingOrigin::ImplicitLibrary
+                        )
                         && !self.declared_before_pragma(binding, pragma.source) =>
                 {
                     let entity = self.entity_of(binding);
@@ -922,12 +927,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
                 return true;
             }
-            // GCC's alias of an indirect function names the resolver's code
-            // as a function, which bcc refuses by name.
-            if self
-                .external
-                .get(&pragma.target)
-                .is_some_and(|&target| self.is_indirect_function(target))
+            // GCC's alias of an indirect function by a declared `NAME`
+            // names the resolver's code as a function, which bcc refuses by
+            // name; one it declares itself is another indirect function.
+            if !self.attributes.weak.clones.contains_key(&binding)
+                && self
+                    .external
+                    .get(&pragma.target)
+                    .is_some_and(|&target| self.is_indirect_function(target))
             {
                 self.refuse_weak_alias(pragma.source);
                 self.attributes.weak.refused.push(pragma.name);

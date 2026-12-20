@@ -276,12 +276,18 @@ mod tests {
                 None,
                 None,
             ),
-            // GCC's pragma alias of an `ifunc` is an ordinary function symbol
-            // at the resolver's code, which bcc refuses by name; Clang's is
-            // another indirect function.
+            // An alias of an `ifunc` is another indirect function, but
+            // GCC's by a declared `NAME` is an ordinary function symbol at
+            // the resolver's code, which bcc refuses by name.
             (
                 "static int i(void) { return 71; }\nstatic int (*r(void))(void) { return i; \
                  }\nint b(void) __attribute__((ifunc(\"r\")));\n#pragma weak a = b\n",
+                Some(&["function @a() -> i32 weak ifunc @r"]),
+                Some(&["function @a() -> i32 weak ifunc @r"]),
+            ),
+            (
+                "int a(void);\nstatic int i(void) { return 71; }\nstatic int (*r(void))(void) { \
+                 return i; }\nint b(void) __attribute__((ifunc(\"r\")));\n#pragma weak a = b\n",
                 Some(&["function @a() -> i32 weak ifunc @r"]),
                 None,
             ),
@@ -533,6 +539,20 @@ mod tests {
             "{stderr}"
         );
         assert_eq!(output.status.code(), Some(1));
+    }
+
+    /// GCC's implicit declaration of `NAME` (gnu89) is a file-scope one,
+    /// which the pending pragma makes the alias, as a block-scope `extern`
+    /// declaration after the pragma is not.
+    #[test]
+    fn gcc_aliases_an_implicit_declaration() {
+        let output = compile(
+            &["--compiler-identity=gcc", "-std=gnu89", "-w"],
+            "#pragma weak a = b\nint u(void) { return a(); }\nint b(void) { return 7; }\n",
+        );
+        let ir = text(&output.stdout);
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        assert!(ir.contains("weak alias @b"), "{ir}");
     }
 
     /// Clang's code generator reports an alias pragma naming itself, so
