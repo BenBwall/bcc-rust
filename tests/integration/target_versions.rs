@@ -288,9 +288,11 @@ mod tests {
 
     /// Where bcc makes no versions of a `static` function, its default
     /// version runs, with a warning naming why: off GNU/Linux with glibc,
-    /// where Clang calls a resolver, and for a function passing a vector of
-    /// 32 bytes or more. An external function's versions another unit's
-    /// resolver names, so bcc refuses them by name there instead.
+    /// where Clang calls a resolver, and for a function returning a vector
+    /// of 64 bytes or more whose registers a version's features change. An
+    /// external function's versions another unit's resolver names, so bcc
+    /// refuses them by name there instead. Vector arguments, and results
+    /// the versions return alike, make versions.
     #[test]
     fn the_default_version_runs_where_bcc_makes_none() {
         let statics = "__attribute__((target(\"default\"))) static int f(int x) { return x; \
@@ -322,18 +324,31 @@ mod tests {
                 text(&output.stderr)
             );
         }
-        let vectors = "typedef long long v4 \
-                       __attribute__((vector_size(32)));\n__attribute__((target(\"default\"))) \
-                       static int f(v4 x) { return 0; }\n__attribute__((target(\"avx2\"))) static \
-                       int f(v4 x) { return 1; }\nint g(v4 x) { return f(x); }\n";
-        let output = compile(&[], vectors);
+        let vectors = "typedef long long v8 \
+                       __attribute__((vector_size(64)));\n__attribute__((target(\"default\"))) \
+                       static v8 f(v8 x) { return x; }\n__attribute__((target(\"avx512f\"))) \
+                       static v8 f(v8 x) { return x + 1; }\nv8 g(v8 x) { return f(x); }\n";
+        let output = compile(&["-w"], vectors);
         assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        assert!(!text(&output.stdout).contains("f.avx512f"));
+        let output = compile(&["-Wno-psabi"], vectors);
         assert!(
-            text(&output.stderr).contains("passing or returning a vector of 32 bytes or more"),
+            text(&output.stderr).contains(
+                "returning a vector of 64 bytes or more in registers its versions' features change"
+            ),
             "{}",
             text(&output.stderr)
         );
-        assert!(!text(&output.stdout).contains("f.avx2"));
+        // With AVX512F on the command line the version changes nothing.
+        let ir = emit_ir(&["-w", "-mavx512f"], vectors);
+        assert!(ir.contains("f.avx512f"), "{ir}");
+        // Arguments travel alike in every version.
+        let arguments = "typedef long long v4 \
+                         __attribute__((vector_size(32)));\n__attribute__((target(\"default\"))) \
+                         static int f(v4 x) { return 0; }\n__attribute__((target(\"avx2\"))) \
+                         static int f(v4 x) { return 1; }\nint g(v4 x) { return f(x); }\n";
+        let ir = emit_ir(&["-w"], arguments);
+        assert!(ir.contains("f.avx2"), "{ir}");
     }
 
     /// What bcc does not implement of Clang's multiversioning it refuses by
@@ -382,10 +397,10 @@ mod tests {
         let inline = "__attribute__((target(\"default\"))) inline int f(void) { return 11; \
                       }\n__attribute__((target(\"avx2\"))) extern inline int f(void) { return 22; \
                       }\n";
-        let vectors = "typedef int v8 \
-                       __attribute__((vector_size(32)));\n__attribute__((target(\"default\"))) \
-                       int f(v8 x) { return x[3]; }\n__attribute__((target(\"avx2\"))) int f(v8 \
-                       x) { return x[4]; }\n";
+        let vectors = "typedef int v16 \
+                       __attribute__((vector_size(64)));\n__attribute__((target(\"default\"))) \
+                       v16 f(v16 x) { return x; }\n__attribute__((target(\"avx2\"))) v16 f(v16 x) \
+                       { return x + 1; }\n";
         for (source, expected) in [
             (
                 inline,
@@ -393,8 +408,8 @@ mod tests {
             ),
             (
                 vectors,
-                "versions of an external function passing or returning a vector of 32 bytes or \
-                 more",
+                "versions of an external function returning a vector of 64 bytes or more in \
+                 registers its versions' features change",
             ),
         ] {
             let output = diagnose(source);
@@ -622,6 +637,67 @@ mod tests {
             !used.contains("ptr @h,") && !used.contains("ptr @h]"),
             "{used}"
         );
+    }
+
+    /// Versions passing and returning vectors of 32 bytes, and returning
+    /// 64-byte ones where no version changes their registers, return what
+    /// they compute on every back end, whichever version the resolver
+    /// picks: every version passes and returns them as the unit does, where
+    /// Clang's AVX versions return a 32-byte vector in a YMM register the
+    /// caller does not read.
+    #[test]
+    fn versions_pass_and_return_wide_vectors_as_their_callers_do() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            eprintln!("skipping: indirect functions run on x86-64 GNU/Linux");
+            return;
+        }
+        let program = |bytes: usize, texts: &[&str]| {
+            let mut source = format!("typedef int V __attribute__((vector_size({bytes})));\n");
+            for text in texts {
+                source.push_str(&format!(
+                    "__attribute__((target(\"{text}\"))) V f(V x) {{ return x * 2; }}\n"
+                ));
+            }
+            source.push_str(&format!(
+                "int main(void) {{ V x; for (int i = 0; i < {lanes}; i++) x[i] = i + 1; V y = \
+                 f(x); for (int i = 0; i < {lanes}; i++) if (y[i] != 2 * x[i]) return 1; return \
+                 0; }}\n",
+                lanes = bytes / 4
+            ));
+            source
+        };
+        let cases = [
+            (32, &["default", "avx2", "avx512f"][..]),
+            (64, &["default", "sse4.2", "popcnt"][..]),
+        ];
+        for (bytes, texts) in cases {
+            let source = temporary("wide.c");
+            std::fs::write(&source, program(bytes, texts)).unwrap();
+            for arm in [
+                &[][..],
+                &["--backend=native"],
+                &["--backend=native", "--native-object"],
+            ] {
+                let executable = temporary("wide.exe");
+                let mut args = vec![
+                    "-w",
+                    source.to_str().unwrap(),
+                    "-o",
+                    executable.to_str().unwrap(),
+                ];
+                args.extend_from_slice(arm);
+                let output = bcc(&args);
+                assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+                let run = run_native(&mut Command::new(&executable)).unwrap();
+                assert_eq!(run.status.code(), Some(0), "{bytes} {texts:?} {arm:?}");
+                std::fs::remove_file(executable).unwrap();
+            }
+            std::fs::remove_file(source).unwrap();
+        }
     }
 
     /// A function has one address in a program: in each unit that takes
