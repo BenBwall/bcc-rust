@@ -3835,12 +3835,20 @@ in `SemaDecl.cpp`, `emitMultiVersionFunctions` in `CodeGenModule.cpp`):
 - Where bcc makes no versions of a `static` function, its default version
   runs alone, one of the program's executions, with a warning that names
   why: off x86-64 Linux with glibc (Clang calls a resolver directly on
-  Windows and musl, through `f.resolver`), or a function passing or
-  returning a vector of 32 bytes or more (Clang passes such arguments in
-  memory in every version, by the unit's features, but a version with AVX
-  returns one in YMM where the default does not). An external function in
-  either case is refused by name, since a caller Clang builds would reach
-  `f.ifunc`, which bcc would not define.
+  Windows and musl, through `f.resolver`), or a function returning a
+  vector of 64 bytes or more whose registers a version's features (AVX,
+  AVX512F) change from the unit's. An external function in either case is
+  refused by name, since a caller Clang builds would reach `f.ifunc`,
+  which bcc would not define. Every version passes vector arguments, and
+  returns 32-byte vectors, as the unit's features have them, so those make
+  versions: Clang passes arguments so too, but its AVX versions return a
+  32-byte vector in YMM where a caller without AVX reads two XMM registers,
+  and its versions return 64-byte and 128-byte vectors apart as well (its
+  own programs then compute wrong results; a Clang-built caller of bcc's
+  versions gets the right ones). Measured by linking bcc's and Clang's
+  units both ways on every back end, for 32, 64 and 128-byte vectors, with
+  and without `-mavx2` and `-mavx512f`: of 432 builds 372 ran right and 60
+  were refused by name, none ran wrong.
 - Every unit reads the indirect function's address from the GOT, on both
   back ends, as it reads that of one it only declares, for a plain `ifunc`
   and `target_clones` too: GNU ld fills the GOT and initialized data of a
