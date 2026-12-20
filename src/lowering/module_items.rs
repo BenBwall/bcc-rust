@@ -159,6 +159,12 @@ pub(super) struct Unit<'a, 'tu, 'ir> {
     pub(super) sema: &'a SemanticTranslationUnit<'tu>,
     pub(super) module: Module<'ir>,
     pub(super) call_diagnostics: ArenaVec<'ir, super::CallDiagnostic>,
+    /// The `-Wpsabi` warnings, in the order lowering met their places
+    /// (`psabi.rs`), with their words in `abi_arena`.
+    pub(super) abi_warnings: ArenaVec<'ir, super::AbiWarning<'ir>>,
+    pub(super) abi_arena: &'ir Bump,
+    /// GCC's four `-Wpsabi` messages this unit gave, one bit each.
+    pub(super) gcc_psabi_warned: u8,
     pub(super) tables: &'a Bump,
     pub(super) target: Target,
     /// Completed types of linked object definitions, including tentative ones,
@@ -858,17 +864,17 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             parameters.iter().copied(),
             result,
             variadic && prototype,
+            core::iter::empty(),
             self.target_vector_threshold(binding)
                 .filter(|_| !self.own_vectors(binding)),
             self.function_vectors(binding),
+            self.target_vectors(binding),
         )
     }
 
-            core::iter::empty(),
     /// The function a function binding names, declaring it on first use
     /// with the signature of the binding's type.
     pub(super) fn function(&mut self, binding: usize) -> Result<FuncId, LoweringErrorKind> {
-            self.target_vectors(binding),
         let data = self.sema.bindings[binding];
         if let Some(func) = self.nested_function(binding) {
             return Ok(func);
@@ -1333,16 +1339,16 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         named: impl Iterator<Item = TypeId> + Clone,
         result: TypeId,
         variadic: bool,
+        unnamed: impl Iterator<Item = TypeId>,
         target_threshold: Option<u64>,
         vectors: VectorAvx,
+        attributed: VectorAvx,
     ) -> Result<(), LoweringErrorKind> {
         let types = &self.sema.types;
         let unknown = self
             .context
-        unnamed: impl Iterator<Item = TypeId>,
             .configuration
             .code_options()
-        attributed: VectorAvx,
             .x86_features
             .unknown_vector_abi();
         let positions = named.clone().map(|ty| (ty, false)).chain([(result, true)]);
@@ -1386,12 +1392,6 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         Ok(())
     }
 
-    /// Whether an argument of type `ty` travels whole in a YMM or ZMM register
-    /// when it is named and one is free, in a function whose convention passes
-    /// arguments as `vectors` says.
-    pub(super) fn travels_whole_with(
-        &self,
-        ty: TypeId,
     /// How a named argument (`result` false) or result of type `ty` travels
     /// in a function whose convention is `vectors`: in memory or the
     /// registers its classification gives (`None`), or whole in XMM, YMM or
@@ -1445,6 +1445,12 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         }))
     }
 
+    /// Whether an argument of type `ty` travels whole in a YMM or ZMM register
+    /// when it is named and one is free, in a function whose convention passes
+    /// arguments as `vectors` says.
+    pub(super) fn travels_whole_with(
+        &self,
+        ty: TypeId,
         vectors: VectorAvx,
     ) -> Result<bool, LoweringErrorKind> {
         let types = &self.sema.types;
@@ -1488,12 +1494,6 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             )?)
     }
 
-    /// AVX and AVX512F in function `binding`'s code, or the command line's.
-    pub(super) fn vector_features(&self, binding: Option<usize>) -> (bool, bool) {
-        binding
-            .and_then(|binding| self.attribute_target(binding))
-            .map_or_else(
-                || {
     /// Whether `ty` is a vector of 32 or 64 bytes that the Win64 convention
     /// passes whole as Clang does, one reference for each piece the
     /// function's registers hold ([`super::vectors::abi_layout`]).
@@ -1504,6 +1504,12 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             && !super::wide_vectors::int128_lanes(types, ty)
     }
 
+    /// AVX and AVX512F in function `binding`'s code, or the command line's.
+    pub(super) fn vector_features(&self, binding: Option<usize>) -> (bool, bool) {
+        binding
+            .and_then(|binding| self.attribute_target(binding))
+            .map_or_else(
+                || {
                     let features = self.context.configuration.code_options().x86_features;
                     (features.avx(), features.avx512())
                 },
@@ -3720,6 +3726,9 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             sema,
             module,
             call_diagnostics: ArenaVec::new_in(arena),
+            abi_warnings: ArenaVec::new_in(arena),
+            abi_arena: arena,
+            gcc_psabi_warned: 0,
             tables,
             target,
             defined_objects,

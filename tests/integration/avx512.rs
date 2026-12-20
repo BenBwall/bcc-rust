@@ -721,6 +721,132 @@ typedef int W __attribute__((vector_size(32)));
         }
     }
 
+    /// `-Wpsabi` as each compiler gives it, by default and only where code
+    /// is generated: under Clang's identity at each definition other objects
+    /// can call (the result at its type, each parameter at its name) and
+    /// once at each direct call of one, for the first vector that needs the
+    /// feature; under GCC's once per unit for each of its four messages, at
+    /// the first definition or call that needs it, `static` functions too.
+    /// Measured with the pinned Clang 23.1.5 and GCC 14 (`-c`), which name
+    /// the typedef where bcc spells the vector type as Clang spells it
+    /// without one. `-Wno-psabi` and `-w` silence it, and Windows x64 has
+    /// none.
+    #[test]
+    fn psabi_warnings_follow_each_compiler() {
+        let source = "typedef int V32 __attribute__((vector_size(32)));\ntypedef float V64 \
+                      __attribute__((vector_size(64)));\nV32 r32(V32 *p) { return *p; }\nint \
+                      a64(int k, V64 x) { return (int)x[k]; }\nstatic int s32(V32 x) { return \
+                      x[1]; }\nV32 e32(V32 x);\nint use(V32 *p, V64 *q) { return e32(*p)[0] + \
+                      s32(*p) + a64(1, *q); }\nint vf(int, ...);\nint many(V64 *q) { return vf(1, \
+                      *q); }\n";
+        let int8 = "of type '__attribute__((__vector_size__(8 * sizeof(int)))) int' (vector of 8 \
+                    'int' values) without 'avx'";
+        let float16 = "of type '__attribute__((__vector_size__(16 * sizeof(float)))) float' \
+                       (vector of 16 'float' values) without 'avx512f'";
+        let clang = |options: &[&str]| -> Vec<String> {
+            let mut lines = vec![];
+            if options.is_empty() {
+                lines.push(format!("3:1: warning: AVX vector return {int8}"));
+            }
+            lines.push(format!("4:20: warning: AVX vector argument {float16}"));
+            if options.is_empty() {
+                lines.push(format!("7:34: warning: AVX vector argument {int8}"));
+            }
+            lines.push(format!("7:57: warning: AVX vector argument {float16}"));
+            lines.push(format!("9:27: warning: AVX vector argument {float16}"));
+            lines
+                .into_iter()
+                .map(|line| format!("{line} enabled changes the ABI [-Wpsabi]"))
+                .collect()
+        };
+        let gcc = |options: &[&str]| -> Vec<String> {
+            let mut lines = vec![];
+            if options.is_empty() {
+                lines.push("3:1: warning: AVX vector return without AVX enabled changes the ABI");
+            }
+            lines.push(
+                "4:5: warning: AVX512F vector argument without AVX512F enabled changes the ABI",
+            );
+            if options.is_empty() {
+                lines
+                    .push("5:12: warning: AVX vector argument without AVX enabled changes the ABI");
+            }
+            lines
+                .into_iter()
+                .map(|line| format!("{line} [-Wpsabi]"))
+                .collect()
+        };
+        for options in [&[][..], &["-mavx2"], &["-mavx512f"]] {
+            for (identity, format, expected) in [
+                ("clang", "clang", clang(options)),
+                ("gcc", "gcc", gcc(options)),
+            ] {
+                let output = bcc(
+                    &[
+                        &[
+                            &format!("--compiler-identity={identity}")[..],
+                            &format!("--diagnostic-format={format}"),
+                            "-c",
+                            "-o",
+                            "-",
+                        ][..],
+                        options,
+                    ]
+                    .concat(),
+                    source,
+                );
+                assert!(
+                    output.status.success(),
+                    "{identity} {options:?}: {}",
+                    stderr(&output)
+                );
+                let warnings: Vec<String> = stderr(&output)
+                    .lines()
+                    .filter(|line| line.contains("warning:"))
+                    .map(|line| {
+                        line.split_once(".c:")
+                            .map_or(line, |(_, rest)| rest)
+                            .to_owned()
+                    })
+                    .collect();
+                if options == ["-mavx512f"] {
+                    assert!(warnings.is_empty(), "{identity}: {warnings:#?}");
+                } else {
+                    assert_eq!(warnings, expected, "{identity} {options:?}");
+                }
+                for silence in ["-Wno-psabi", "-w"] {
+                    let output = bcc(
+                        &[
+                            &format!("--compiler-identity={identity}")[..],
+                            silence,
+                            "-c",
+                            "-o",
+                            "-",
+                        ],
+                        source,
+                    );
+                    assert!(!stderr(&output).contains("psabi"), "{identity} {silence}");
+                }
+                let output = bcc(
+                    &[
+                        &format!("--compiler-identity={identity}")[..],
+                        "--target=x86_64-pc-windows-msvc",
+                        "-c",
+                        "-o",
+                        "-",
+                    ],
+                    source,
+                );
+                assert!(!stderr(&output).contains("psabi"), "{identity} Windows");
+                let output = bcc(&[&format!("--compiler-identity={identity}")[..]], source);
+                assert!(
+                    !stderr(&output).contains("psabi"),
+                    "{identity} without code"
+                );
+            }
+        }
+    }
+
     /// A direct call between functions of other vector features, over the
     /// signatures, positions and pairings that
     /// `scripts/measure_call_features.py` built, linked and ran with the

@@ -1420,6 +1420,9 @@ diagnostic_groups! {
     ExcessiveRegsave => Some("excessive-regsave"), Warning, false;
     /// A surviving direct call carries a GNU `warning` attribute.
     AttributeWarning => Some("attribute-warning"), Warning, false;
+    /// A vector of 32 or 64 bytes passed or returned by a function without
+    /// the AVX or AVX512F feature that would give it a register of its own.
+    Psabi => Some("psabi"), Warning, false;
     /// A redeclaration that adds `dllimport` or `dllexport`.
     DllAttributeOnRedeclaration => Some("dll-attribute-on-redeclaration"), Warning, false;
     /// A redeclaration of an imported entity without `dllimport`.

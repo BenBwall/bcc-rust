@@ -180,7 +180,9 @@ pub(crate) struct CompilerConfiguration {
     /// ([`CompilerConfiguration::standard_macros_only`]).
     predefined_macro_flags: u8,
     hosted: bool,
-    optimization: (bool, bool),
+    /// The pair [`Self::optimization`] returns, in bits 0 and 1 of one
+    /// byte, which keeps the configuration small enough to pass by value.
+    optimization: u8,
     /// [`INLINE_NONE`] (`-fno-inline`: no function is to be inlined, which
     /// defines `__NO_INLINE__` at every level) and [`INLINE_LIBRARY`] (the
     /// unit is a C library whose external functions a program may replace,

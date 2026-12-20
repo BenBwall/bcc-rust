@@ -2943,6 +2943,13 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         {
             return Err(LoweringError::unsupported(Construct::AvxCallee, source));
         }
+        self.unit.warn_call(
+            self.record.binding,
+            direct,
+            items.iter().map(|item| item.ty),
+            result,
+            source,
+        );
         if described {
             signature.variadic_fixed = Some(
                 u32::try_from(

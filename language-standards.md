@@ -3312,7 +3312,15 @@ Where GCC 15.2 and Clang 23 differ, each identity follows its compiler
 | Atomic vector operands | read first, also with a scalar operand, which a compound assignment converts as a variable (`b += 1` into `float` lanes is refused); `++`/`--` only where an `int` variable splats into the lanes; `v[i]` of an lvalue is an `_Atomic` lane lvalue (`v[1] = 2`, `&v[1]` of type `_Atomic int *`) | no scalar operand; two atomic operands only in a comparison; no `++`/`--`; `v[i]` is a value |
 | Lane types besides integers and real floating types | `_Float16`, `__bf16`, enumerations; through pointer, array and function declarators to their element | `_Float16`, `__bf16`, `_BitInt(N)` of a power-of-two width of at least 8; never a pointer, array or function |
 
-Calls pass vectors as the claimed compiler does (middle-end.md). Known
+Calls pass vectors as the claimed compiler does (middle-end.md), and
+`-Wpsabi` (on by default, System V only, where code is generated) warns as
+each compiler does where a function without AVX passes or returns a vector
+of 32 bytes, or one without AVX512F a vector of 64 bytes
+(`lowering/psabi.rs`): under Clang's identity at each definition other
+objects can call and once at each direct call of one, under GCC's once per
+unit for each of GCC's four messages. Clang names the vector's typedef,
+which bcc spells as Clang spells the vector type without one, and GCC's note
+on the alignment change in GCC 4.6 is not given. Known
 differences: GCC's `_Alignof` of a vector or structure aligned above 16
 bytes reports 16 without `-mavx` (`__alignof__` reports the alignment, and
 bcc reports it for both spellings); on Win64 a vector of 32 or 64 bytes

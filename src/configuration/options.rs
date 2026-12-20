@@ -260,12 +260,12 @@ impl CompilerConfiguration {
     }
 
     pub(crate) const fn with_optimization(mut self, optimization: (bool, bool)) -> Self {
-        self.optimization = optimization;
+        self.optimization = optimization.0 as u8 | (optimization.1 as u8) << 1;
         self
     }
 
     pub(crate) const fn optimization(self) -> (bool, bool) {
-        self.optimization
+        (self.optimization & 1 != 0, self.optimization & 2 != 0)
     }
 
     /// `-fno-inline` (true) or `-finline`: the last one decides.
@@ -1546,7 +1546,7 @@ impl CompilerConfiguration {
             source_date_epoch: None,
             predefined_macro_flags: 0,
             hosted: true,
-            optimization: (false, false),
+            optimization: 0,
             inlining: 0,
             strict_flex_arrays: 0,
             debug_info: None,

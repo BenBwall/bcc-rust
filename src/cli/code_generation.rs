@@ -195,6 +195,10 @@ pub(super) fn generate_code<'tu>(
             return Generated::status(status);
         },
     };
+    for warning in diagnosed.abi_warnings {
+        warning.report(context);
+        drop(reporter.report_pending(context, stderr));
+    }
     for diagnostic in prepared.diagnostics {
         diagnostic.report(context);
         drop(reporter.report_pending(context, stderr));
