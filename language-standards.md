@@ -3908,10 +3908,17 @@ follows.
   masked forms and its masked loads and stores, CD, BITALG, VBMI, VBMI2,
   IFMA, VNNI and AVX-VNNI, VPOPCNTDQ, VPCLMULQDQ, VAES and GFNI, each with
   Clang's signature and `target`; the differential checks each against the
-  Clang-compiled run on every arm. Not yet: the embedded-rounding and SAE
-  (`_round`) forms, AVX512DQ, the floating reductions, `getexp`,
-  `getmant`, `fixupimm`, `scalef`, `rcp14` and `rsqrt14`, FP16 and BF16
-  (`docs/design/avx512.md`). `<immintrin.h>` loads them only for a
+  Clang-compiled run on every arm. Phase 3 adds what real projects use of
+  the rest: AVX512DQ and its VL forms, the floating reductions (Clang's
+  `-O0` order and flags at every level), `getexp`, `getmant`,
+  `roundscale`, `fixupimm`, `fmaddsub`, `cvt_roundps_epi32` and
+  `cvt_roundpd_epi32` (rounding operand 4 or 8 to 11, checked in each
+  compiler's words), the 16-bit `permutex2var`, and VL's narrowing
+  conversions, each exact in values and MXCSR flags against the hardware
+  (`scripts/avx512_exact_check.py`). Not yet: the other embedded-rounding
+  and SAE (`_round`) forms, `scalef`, `range`, `reduce`, `rcp14` and
+  `rsqrt14`, the unsigned 64-bit conversions, FP16 and BF16
+  (`docs/design/avx512.md`, "Phase 3"). `<immintrin.h>` loads them only for a
   unit that names what they declare: the command line preprocesses lazily
   first and starts again with them when the unit does
   (`preprocessing/lazy_headers.rs`), so every other unit's tokens, text and

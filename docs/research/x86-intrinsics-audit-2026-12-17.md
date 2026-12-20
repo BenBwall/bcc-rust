@@ -709,3 +709,86 @@ scripts/generate_x86_gcc_builtin_isa.py gcc-14`) to give the new builtins
 their gates and the matrix its new names, and add GCC's regions to the
 new headers; a builtin missing from the table is treated as always
 declared.
+
+## Follow-up: AVX-512, phase 3 (2026-12-20)
+
+**Use.** `usage` over the manifest's x86 projects and six AVX-512-heavy
+candidates (SLEEF 3.6.1, BLAKE3 1.5.4, OpenBLAS 0.3.28, FFTW 3.3.10,
+libpopcnt 3.1, SIMDe 0.8.2, archives pinned by SHA-256), then a compile
+probe of every used name against bcc's headers: 509 used names were
+missing, 460 of them (1,294 uses) only in SIMDe; 49 (681 uses) elsewhere:
+OpenBLAS (`_mm512_extractf32x8_ps` 74, `_mm512_and_ps`/`_pd` 44 each,
+`_mm512_permutex2var_epi16` 34, `_mm512_inserti32x8` 32,
+`_mm256_permutex2var_epi16` 17, `_mm512_shuffle_ps` 17,
+`_mm512_insertf32x8` 14, `_mm512_reduce_add_ps`/`_pd` 9 each, the 32x8
+and 32x2 broadcasts and extracts, the masked `set1` and `permutexvar`,
+`_mm_cvtepi32_epi16`; and BF16, 282), SLEEF (`roundscale` and
+`fixupimm` 5 each per type, `getexp` 3, `cvt_roundpd_epi32` 2, `getmant`
+and `fmaddsub` 1; FMA4 macros), BLAKE3 (`_mm256_cvtepi64_epi32` 6) and
+libsodium (XOP's `_mm_roti_epi64` 35, behind its own probe).
+
+**Filled.** Every one of those but BF16 and FMA4/XOP (30 of the 49, 362
+uses), 148 of the 509 names in all (717 uses), and AVX512DQ and its VL
+forms beyond what was used (`docs/design/avx512.md`, "Phase 3"). Still
+missing, 361 names (1,258 uses): BF16 (12 names, 282 uses, all but a few
+in OpenBLAS), FMA4 and XOP outside SIMDe (13 names, 55 uses), and 336
+names only SIMDe uses (921 uses; `scalef` 54, `range` 54, `dbsad_epu8`
+27, the scalar and `_round` forms of `roundscale` and `fixupimm`,
+`cvtepi16_epi8`, the VP2INTERSECT pair).
+
+**Differential.** `audit` per family and arm (dev-profile build of this
+branch; the same AVX-512 host), against the phase-1 record above:
+
+| Family | Intrinsics | Before | After (I0, A0, A3, B0, B1) |
+| --- | ---: | --- | --- |
+| avx512f | 1408 | 896 (494 missing, 18 unprobed) | 958 (430 missing, 20 unprobed) |
+| avx512bw | 318 | 272 (46 missing) | 276 (42 missing) |
+| avx512vl | 1226 | 778 (445 missing, 3 unprobed) | 918 (305 missing, 3 unprobed) |
+| avx512vlbw | 510 | 380 (130 missing) | 388 (122 missing) |
+| avx512dq | 224 | 0 (224 missing) | 118 (106 missing) |
+| avx512vldq | 177 | 0 (177 missing) | 117 (60 missing) |
+
+449 more intrinsics pass on every arm; none is wrong or an error on any.
+The unprobed ones are the `getmant` forms, whose two 2-bit fields the
+tool's immediate candidates overflow (Clang refuses them), and the ones
+recorded before.
+
+**Exactness.** `scripts/avx512_exact_check.py` (new) checks the operations
+the headers compute in C (`getexp`, `getmant`, `roundscale`, `fixupimm`,
+`fpclass`, the embedded-rounding and 64-bit conversions, the floating
+reductions, `fmaddsub`) on edge and random operands, in all four rounding
+modes, with all, no and some lanes selected and boundary immediates,
+comparing values and the six MXCSR flags with the pinned Clang's build:
+185,856 lines, 0 different at `-O0`, under `--opt=bcc -O2
+-frounding-math`, and on the native back end; the interpreter's values to
+nearest equal too. On the way it found the hardware's behavior where the
+SDM's pseudocode is silent or ordered otherwise (`getmant` of a zero
+before the sign control, of an infinity after it; `fixupimm`'s
+QNaN(src) response sets the exponent of any source), and that Clang's
+`reduce_add` raises the denormal flag for the high half's lanes through
+its zero-padded 512-bit first step. It also showed that bcc's SSE
+`_mm_max_ps` and kin do not raise the invalid flag for a quiet NaN
+(`maxps` does): a pre-existing difference, outside this change, which the
+reductions avoid by computing their own steps.
+
+**Real projects.** BLAKE3 1.5.4 (its testing Makefile; `test.py` runs
+every test vector under each of the 128 forced feature sets) and SLEEF
+3.6.1 (CMake, one library per ISA; ctest's `tester3` suites compare every
+function's outputs with recorded hashes) join the manifest. With
+`scripts/real_world_builds.py --personality clang`, on the LLVM arm and
+the native back end alike: BLAKE3 builds and `test.py` passes; xxHash
+builds, its checks pass and it dispatches to AVX512F; libdeflate's ctest
+passes 8/8 with each forced dispatch level; zlib-ng's 69/69; libsodium's
+`make check` 80/80; SLEEF's ctest 14/14, `tester3avx512f` and
+`tester3avx512fnofma` (whose AVX-512 helpers use `getexp`, `getmant`,
+`fixupimm`, `roundscale` and `cvt_roundpd_epi32`) among them. OpenBLAS, the largest user, needs BF16
+for its AVX-512 kernels and was not added.
+
+**Cost.** A unit that includes `<immintrin.h>` and names no AVX-512
+intrinsic preprocesses to the same tokens in the same time as on `main`
+(dev builds of both, best of 15: 0.31 s), and 200 program fixtures compile
+to byte-identical LLVM IR and native assembly, with and without `-mavx2`
+(800 of 800). A unit that names one loads the AVX-512 headers, now 15%
+larger (1,178,564 bytes preprocessed against 1,021,409; 1.54 s against
+1.34 s, 154 MB against 138 MB peak), since the lazy pass loads them
+together.
