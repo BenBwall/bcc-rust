@@ -1844,6 +1844,46 @@ semantic tests check each ISO and GNU revision and extension policy. The text of
 `semantic/predefined-function-names.c` end-to-end program and by
 `semantic_analysis/tests/predefined_identifiers.rs`.
 
+### `#pragma weak`, `__has_warning` and unterminated strings
+
+These have no golden fixtures; integration tests pin their words, places
+and controls against Clang 23.1.5 and GCC 14.2.
+
+- `WeakUndeclared` (`tests/integration/weak_pragmas.rs`): Clang's
+  `weak identifier 'x' never declared`, for a `#pragma weak` name no
+  declaration answers (`TARGET` in the alias form), at the name in the
+  pragma, once the unit is read and before Clang's other reports there
+  (`ReportOrder::UnitEnd`). It has no group: `-w`, `-Wno-everything`, a
+  pragma ignoring `-Weverything` there and a system header silence it,
+  and `-Werror` makes it `error: ... [-Werror]`. bcc does not give it
+  where a block-scope declaration with external linkage names the
+  entity, nor Clang's `-Wignored-attributes` warning for a typedef or
+  enumeration constant of the name. GCC has no such warning.
+- `AmbiguousWeakAlias` (`tests/integration/weak_pragmas.rs`): Clang's
+  `reference to 'a' is ambiguous` for a use of a name `#pragma weak NAME =
+  TARGET` declared a second time, after the pragma. Clang writes `call to
+  'a' is ambiguous` for a call, which bcc does not tell apart.
+- `WeakPragma` (preprocessor; the same file): a malformed `#pragma weak`,
+  `expected identifier in '#pragma weak' - ignored` and `extra tokens at
+  end of '#pragma weak' - ignored` (`-Wignored-pragmas`) under Clang,
+  `malformed '#pragma weak', ignored` and `junk at end of '#pragma weak'`
+  (`-Wpragmas`, the pragma still carried out) under GCC.
+- `MalformedWarningCheck` (preprocessor; `tests/integration/weak_pragmas.rs`):
+  Clang's `__has_warning expected option name (e.g. "-Wundef")`
+  (`-Wmalformed-warning-check`) at the first string literal of a
+  `__has_warning` operand that is not `-W` and a name; the operator
+  answers 0.
+- `UnterminatedString` (`tests/integration/unterminated_strings.rs`):
+  Clang's `-Wunterminated-string-initialization` (in `-Wextra`) at the
+  string, with its sizes, for character, wide and UTF arrays, in braces,
+  members, designators and nested arrays, but not where the last element
+  kept is a null character, nor for an object declared `nonstring`; bcc
+  does not follow which member a string initializes, so a member declared
+  `nonstring` silences it for every string in an object whose type holds
+  that member's record.
+  Clang's `-Wc++-unterminated-string-initialization` (`-Wc++-compat`) is
+  not given. GCC 14 has no such warning in C.
+
 ## C type-safety permerrors
 
 The `sema-permerrors-*` fixtures run one source through each identity and

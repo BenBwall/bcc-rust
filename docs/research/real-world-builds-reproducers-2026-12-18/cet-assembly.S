@@ -4,9 +4,10 @@
      clang -fcf-protection -c cet-assembly.S && readelf -n cet-assembly.o
 
    lists `x86 feature: IBT, SHSTK`: Clang defines __CET__ while
-   preprocessing the file. bcc --clang-mode -fcf-protection hands the file to
-   the bundled assembler without the option, so __CET__ is undefined, the
-   macro below is empty, and the object has no such note (the same on main). */
+   preprocessing the file. bcc --clang-mode -fcf-protection handed the file to
+   the bundled assembler without the option, so __CET__ was undefined, the
+   macro below empty, and the object had no such note; it now passes the
+   option on (L7). */
 #include <cet.h>
 	.text
 	.globl	answer

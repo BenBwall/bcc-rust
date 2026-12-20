@@ -3271,6 +3271,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return;
         }
         let e = self.selected_designator(e);
+        // Clang: an alias pragma earlier in the same external declaration
+        // may declare the name.
+        if let ExpressionType::Identifier(name) = e.kind
+            && self.weak_alias_on_demand(name)
+        {
+            return;
+        }
         if let ExpressionType::Identifier(name) = e.kind
             && self.lookup(Namespace::Ordinary, name.name).is_none()
             && self.builtin_name(name)

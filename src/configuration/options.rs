@@ -330,25 +330,46 @@ impl CompilerConfiguration {
         self
     }
 
-    pub(crate) const fn with_stack_locals(mut self, stack_locals: bool) -> Self {
-        self.stack_locals = stack_locals;
-        self
+    pub(crate) const fn with_stack_locals(self, stack_locals: bool) -> Self {
+        self.with_switch(super::STACK_LOCALS, stack_locals)
     }
 
     /// Whether every named local object lives in memory.
     pub(crate) const fn stack_locals(self) -> bool {
-        self.stack_locals
+        self.switches & super::STACK_LOCALS != 0
     }
 
-    pub(crate) const fn with_denormals_flushed_in_main(mut self, flushes: bool) -> Self {
-        self.flushes_denormals_in_main = flushes;
-        self
+    pub(crate) const fn with_denormals_flushed_in_main(self, flushes: bool) -> Self {
+        self.with_switch(super::FLUSHES_DENORMALS_IN_MAIN, flushes)
     }
 
     /// Whether a hosted program's `main` makes the processor flush subnormal
     /// results and operands to zero (MXCSR's FTZ and DAZ) when it starts.
     pub(crate) const fn flushes_denormals_in_main(self) -> bool {
-        self.flushes_denormals_in_main
+        self.switches & super::FLUSHES_DENORMALS_IN_MAIN != 0
+    }
+
+    /// GCC's `-fcf-protection=check`.
+    pub(crate) const fn with_cf_check(self, check: bool) -> Self {
+        self.with_switch(super::CF_CHECK, check)
+    }
+
+    /// Whether GCC's `-fcf-protection=check` was given, which adds 8 to
+    /// `__CET__` and otherwise asks only link-time optimization, which bcc
+    /// does not do, to check that the objects agree (GCC manual,
+    /// "Instrumentation Options").
+    pub(crate) const fn cf_check(self) -> bool {
+        self.switches & super::CF_CHECK != 0
+    }
+
+    /// Sets or clears `switch` in the switches byte.
+    const fn with_switch(mut self, switch: u8, on: bool) -> Self {
+        if on {
+            self.switches |= switch;
+        } else {
+            self.switches &= !switch;
+        }
+        self
     }
 
     /// What `-g` asks for, where the selected back end writes it.
@@ -1180,22 +1201,21 @@ impl CompilerConfiguration {
     }
 
     /// `-Wfatal-errors` or `-Wno-fatal-errors`.
-    pub(crate) const fn with_fatal_errors(mut self, enabled: bool) -> Self {
-        self.fatal_errors = enabled;
-        self
+    pub(crate) const fn with_fatal_errors(self, enabled: bool) -> Self {
+        self.with_switch(super::FATAL_ERRORS, enabled)
     }
 
     /// Whether compilation stops at the first error, as GCC's
     /// `-Wfatal-errors` asks; Clang's is [`Self::errors_fatal`].
     pub(crate) fn fatal_errors(self) -> bool {
-        self.fatal_errors && self.identity == super::CompilerIdentity::Gcc
+        self.switches & super::FATAL_ERRORS != 0 && self.identity == super::CompilerIdentity::Gcc
     }
 
     /// Whether Clang's `-Wfatal-errors` makes every error fatal, which ends
     /// the compilation as its `#pragma clang diagnostic fatal` does
     /// (`DiagnosticsEngine::setErrorsAsFatal`).
     pub(crate) fn errors_fatal(self) -> bool {
-        self.fatal_errors && self.identity.rules() == super::RuleSet::Clang
+        self.switches & super::FATAL_ERRORS != 0 && self.identity.rules() == super::RuleSet::Clang
     }
 
     /// `-ferror-limit=N` or `-fmax-errors=N`; 0 for no limit.
@@ -1206,9 +1226,8 @@ impl CompilerConfiguration {
 
     /// `-fno-dwarf2-cfi-asm`, or `--native-object`, whose in-process object
     /// writer encodes no inline assembly (true).
-    pub(crate) const fn without_inline_cfi(mut self, without: bool) -> Self {
-        self.no_inline_cfi = without;
-        self
+    pub(crate) const fn without_inline_cfi(self, without: bool) -> Self {
+        self.with_switch(super::NO_INLINE_CFI, without)
     }
 
     /// Whether inline assembly may write `.cfi_*` directives within the
@@ -1221,7 +1240,7 @@ impl CompilerConfiguration {
     /// either way; the option only takes away the promise.
     pub(crate) fn inline_cfi_directives(self) -> bool {
         let code = self.code_options;
-        !self.no_inline_cfi
+        self.switches & super::NO_INLINE_CFI == 0
             && matches!(
                 self.target,
                 crate::target::Target::LinuxGnu | crate::target::Target::LinuxMusl
@@ -1535,9 +1554,7 @@ impl CompilerConfiguration {
             pedantic_disabled: false,
             pedantic_flag: false,
             extension_mappings: super::extension_mapping::ExtensionMappings::NONE,
-            fatal_errors: false,
             error_limit: 0,
-            no_inline_cfi: false,
             accepted: 0,
             native: 0,
             system_header_warnings: false,
@@ -1550,8 +1567,7 @@ impl CompilerConfiguration {
             inlining: 0,
             strict_flex_arrays: 0,
             debug_info: None,
-            stack_locals: false,
-            flushes_denormals_in_main: false,
+            switches: 0,
             gnu89_inline: None,
             char_signed: None,
             short_wchar: false,

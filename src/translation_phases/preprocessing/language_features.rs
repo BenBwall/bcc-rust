@@ -493,8 +493,9 @@ impl<'tu, 'pp: 'x, 'x> Expander<'_, 'tu, 'pp, 'x> {
     /// Clang's `__has_warning("-Wgroup")`: whether its front end has the
     /// warning group the option names. The operand is one or more ordinary
     /// string literals, concatenated and not macro-expanded; anything else
-    /// is Clang's error. An option that is not `-W` and a group is 0, which
-    /// Clang also warns of (`-Wmalformed-warning-check`, not reported here).
+    /// is Clang's error. An option that is not `-W` and a group is 0; one
+    /// that is not `-W` and a name at all also gets Clang's warning, at the
+    /// first literal (`-Wmalformed-warning-check`).
     /// Clang extension: Clang Language Extensions, "`__has_warning`".
     /// <https://clang.llvm.org/docs/LanguageExtensions.html#has-warning>
     #[inline(never)]
@@ -516,6 +517,16 @@ impl<'tu, 'pp: 'x, 'x> Expander<'_, 'tu, 'pp, 'x> {
         if literals == 0 {
             self.language_error("expected string literal in '__has_warning'", source);
             return 0;
+        }
+        if option.len() < 3 || !option.starts_with("-W") {
+            let at = tokens
+                .iter()
+                .find(|t| t.kind != T::Whitespace)
+                .map_or(source, |t| t.source_vectors);
+            self.context.preprocessor_error(PreprocessorError {
+                error_type:     PreprocessorErrorType::MalformedWarningCheck,
+                source_vectors: at,
+            });
         }
         u64::from(
             option
@@ -1476,7 +1487,9 @@ pub(super) fn with_identity_macros<'a>(
     if hardening.sanitize_thread {
         out.push_str("#define __SANITIZE_THREAD__ 1\n");
     }
-    let cet = u8::from(hardening.branch_protection) + 2 * u8::from(hardening.return_protection);
+    let cet = u8::from(hardening.branch_protection)
+        + 2 * u8::from(hardening.return_protection)
+        + 8 * u8::from(configuration.cf_check());
     if cet != 0 {
         _ = writeln!(out, "#define __CET__ {cet}");
     }
