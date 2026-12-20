@@ -72,6 +72,7 @@
 -fassociative-math
 -fasynchronous-unwind-tables
 -fbuiltin
+-fcf-protection=check
 -fcf-protection=none
 -fcommon
 -fcx-fortran-rules
