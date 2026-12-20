@@ -65,8 +65,7 @@ mod tests {
     /// `#pragma clang diagnostic` and a system header control it, as in
     /// Clang. `nonstring` on the object silences it, but not a macro that
     /// spells the attribute, as glibc's `<sys/cdefs.h>` defines one; on a
-    /// member it silences it for the unit's structures. GCC 14's identity
-    /// gives none.
+    /// member it silences it for that member. GCC 14's identity gives none.
     #[test]
     fn the_warning_has_clangs_controls() {
         let plain = "char a[3] = \"abc\";\n";
@@ -192,6 +191,105 @@ mod tests {
                 "{identity} {args:?}: {source}\n{stderr}"
             );
         }
+    }
+
+    /// `nonstring` silences the warning for the member or object it is
+    /// written on, wherever that member stands (nested records, arrays of
+    /// records, designators), and not for its neighbours; a standard
+    /// attribute after a type specifier or an array declarator appertains to
+    /// the type, which Clang refuses or ignores, and warns on; a declaration
+    /// of no character array type gets Clang's `-Wignored-attributes`
+    /// warning. Each place is Clang 23's.
+    #[test]
+    fn nonstring_silences_only_its_own_declaration() {
+        let source = "char a1[4] = \"abcd\";\n[[gnu::nonstring]] char a2[4] = \"abcd\";\nchar \
+                      [[gnu::nonstring]] a3[4] = \"abcd\";\nchar a4 [[gnu::nonstring]] [4] = \
+                      \"abcd\";\nchar a5[4] [[gnu::nonstring]] = \"abcd\";\nstruct S { char \
+                      m1[4]; __attribute__((nonstring)) char m2[4], m3[4]; char m4[4] \
+                      __attribute__((nonstring)), m5[4]; };\nstruct S v = { \"abcd\", \"abcd\", \
+                      \"abcd\", \"abcd\", \"abcd\" };\nstruct O { struct S s; char t[4]; } o[2] = \
+                      { [1].s.m2 = \"abcd\", [1].s.m1 = \"abcd\", [0].t = \"abcd\" };\nstruct { \
+                      int i __attribute__((nonstring)); } w;\n";
+        let output = bcc(&["-std=c23", "-Wextra", "--input", source]);
+        let stderr = text(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        let places: Vec<String> = stderr
+            .lines()
+            .filter(|line| line.starts_with("<input>:"))
+            .map(|line| {
+                let (place, rest) = line.split_once(": ").unwrap();
+                let kind = if rest.contains("[-Wunterminated-string-initialization]") {
+                    "unterminated"
+                } else if rest.contains("cannot be applied to types") {
+                    "type error"
+                } else if rest.contains("cannot be applied to a type [-Wignored-attributes]") {
+                    "type ignored"
+                } else if rest.contains("character array type; type is 'int'") {
+                    "not an array"
+                } else {
+                    rest
+                };
+                format!("{place} {kind}")
+            })
+            .collect();
+        assert_eq!(
+            places,
+            [
+                "<input>:1:14 unterminated",
+                "<input>:3:8 type error",
+                "<input>:3:33 unterminated",
+                "<input>:5:14 type ignored",
+                "<input>:5:33 unterminated",
+                "<input>:7:16 unterminated",
+                "<input>:7:48 unterminated",
+                "<input>:8:76 unterminated",
+                "<input>:8:92 unterminated",
+                "<input>:9:10 not an array",
+            ],
+            "{stderr}"
+        );
+    }
+
+    /// Clang's `-Wc++-unterminated-string-initialization`, in `-Weverything`
+    /// alone of the groups bcc models, warns of every array a string fills
+    /// to the last element, whatever `nonstring` or the last character says,
+    /// after the C warning at the same place.
+    #[test]
+    fn the_cxx_compatibility_warning_ignores_nonstring() {
+        let source = "char a[3] = \"abc\";\nchar b[3] = \"ab\\0\";\nchar c[3] \
+                      __attribute__((nonstring)) = \"abc\";\nchar d[4] = \"abc\";\n";
+        let output = bcc(&[
+            "-Wc++-unterminated-string-initialization",
+            "-Wextra",
+            "--input",
+            source,
+        ]);
+        let stderr = text(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{stderr}");
+        let wanted = [
+            ("<input>:1:13", "-Wunterminated-string-initialization]"),
+            ("<input>:1:13", "-Wc++-unterminated-string-initialization]"),
+            ("<input>:2:13", "-Wc++-unterminated-string-initialization]"),
+            ("<input>:3:40", "-Wc++-unterminated-string-initialization]"),
+        ];
+        let lines: Vec<&str> = stderr
+            .lines()
+            .filter(|line| line.starts_with("<input>:"))
+            .collect();
+        assert_eq!(lines.len(), wanted.len(), "{stderr}");
+        for (line, (place, group)) in lines.iter().zip(wanted) {
+            assert!(
+                line.starts_with(&format!("{place}: warning")),
+                "{line}\n{stderr}"
+            );
+            assert!(line.ends_with(group), "{line}\n{stderr}");
+        }
+        let plain = bcc(&["-Wextra", "--input", source]);
+        assert!(
+            !text(&plain.stderr).contains("c++"),
+            "{}",
+            text(&plain.stderr)
+        );
     }
 
     fn bcc(args: &[&str]) -> Output {

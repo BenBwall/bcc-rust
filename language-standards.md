@@ -5626,11 +5626,22 @@ Clang's `-Wunterminated-string-initialization` under the Clang identities,
 which `-Wextra` holds, at the string, unless the last character kept is
 itself a null character (`"ab\0"`); for every character array and literal
 kind, in braces, members and nested arrays, as Clang 23 gives it. GNU
-`nonstring` on the object silences it; bcc does not follow which member a
-string initializes, so a member declared `nonstring` silences it for every
-string in an object whose type holds that member's record. Clang's
-`-Wc++-unterminated-string-initialization` (`-Wc++-compat`) is not given,
-and GCC 14 has no such warning in C (GCC 15's is not imitated).
+`nonstring` silences it for the declaration it is written on, the object
+or the member whose array the string fills, reached through arrays only,
+as Clang's `CheckStringInit` walks the initialized entity's parents: not
+for the member's neighbours, nor for a member of a record the object
+holds. As in Clang, a standard `[[gnu::nonstring]]` after a declaration
+specifier appertains to the type and is an error ("cannot be applied to
+types"), one after an array declarator is ignored with
+`-Wignored-attributes`, and one on a declaration of no character array or
+pointer type gets Clang's `-Wignored-attributes` warning; none of these
+silences the warning (`-Werror` makes them errors and leaves the declaration
+valid, as Clang goes on checking it). Clang's
+`-Wc++-unterminated-string-initialization` follows at the same string,
+whatever `nonstring` or the last character says; bcc models it under its
+own option and `-Weverything`, not under `-Wc++-compat`, whose other
+warnings it does not give. GCC 14 has no such warning in C (GCC 15's is
+not imitated).
 `tests/integration/unterminated_strings.rs` pins it.
 
 So does an element beyond the object (`int a[2] = {1, 2, 3}`): the element is

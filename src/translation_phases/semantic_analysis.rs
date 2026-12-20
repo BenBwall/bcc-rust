@@ -1844,7 +1844,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     d.declarator,
                 );
                 self.member_specifier_alloc_size(named, member.extensions);
-                self.member_specifier_nonstring(tag, member.extensions);
+                self.member_specifier_nonstring(named, member.extensions);
                 // A member's own specifiers mark it too.
                 self.attributes.availability.specifiers_start = member.source_vectors;
                 self.member_specifier_availability(named, member.extensions);

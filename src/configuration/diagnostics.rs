@@ -1436,6 +1436,9 @@ diagnostic_groups! {
     /// Clang: a character array a string literal fills without its null
     /// character, under `-Wextra`.
     UnterminatedStringInitialization => Some("unterminated-string-initialization"), Ignored, false;
+    /// Clang: the same array, which C++ refuses with or without
+    /// `nonstring`, under `-Wc++-compat` and `-Weverything` only.
+    CxxUnterminatedStringInitialization => Some("c++-unterminated-string-initialization"), Ignored, false;
     /// A static function declared but neither defined nor used.
     UnusedFunction => Some("unused-function"), Ignored, false;
     /// An initializer that replaces an earlier one for the same subobject

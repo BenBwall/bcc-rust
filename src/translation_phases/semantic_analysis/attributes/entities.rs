@@ -60,8 +60,10 @@ use super::{
 use crate::{
     configuration::{
         CompilerIdentity,
+        DiagnosticGroup,
         RuleSet,
     },
+    diagnostics::format_in,
     translation_phases::{
         SourceVectors,
         parsing::syntax::Expression,
@@ -208,7 +210,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
             // What `-Wunterminated-string-initialization` reads
             // (`Analyzer::unterminated_string`).
-            if attribute.name == "nonstring" {
+            if attribute.name == "nonstring" && self.nonstring_applies(subject, attribute) {
                 match subject {
                     | Subject::Object { binding, .. } => {
                         let entity = self.entity_of(binding);
@@ -217,7 +219,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             .nonstring
                             .insert(Nonstring::Object(entity), ());
                     },
-                    | Subject::Member(member) => self.member_nonstring(member.map(|(tag, ..)| tag)),
+                    | Subject::Member(Some((tag, name, _))) =>
+                        self.member_nonstring(tag, name.name),
                     | _ => {},
                 }
             }
@@ -1590,78 +1593,127 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             .is_some_and(|attributes| attributes.naked)
     }
 
-    /// Notes GNU `nonstring` on a member of record `tag`, or of a record
-    /// bcc does not know.
-    pub(super) fn member_nonstring(&mut self, tag: Option<usize>) {
+    /// Whether GNU `nonstring` applies to `subject` as Clang applies it,
+    /// reporting under Clang's rules where it does not: a standard
+    /// `[[...]]` sequence after a declaration specifier appertains to the
+    /// type, an error; one after an array declarator appertains to the
+    /// array type, ignored with `-Wignored-attributes`; and a variable or
+    /// member of no character array or pointer type is ignored with the
+    /// same warning, at the declaration. GCC's identity notes it wherever
+    /// written, as before.
+    /// Clang: `handleNonStringAttr` in `clang/lib/Sema/SemaDeclAttr.cpp`.
+    fn nonstring_applies(&mut self, subject: Subject, attribute: WrittenAttribute<'_>) -> bool {
+        let clang = self.context.configuration.compiler_identity().rules() == RuleSet::Clang;
+        let spelled = match attribute.namespace {
+            | Some(namespace) => format_in!(self.scratch, "{namespace}::{}", attribute.name),
+            | None => attribute.name,
+        };
+        if let Some(after_specifier) = self.attributes.type_position {
+            if clang {
+                let (message, group) = if after_specifier {
+                    (
+                        format_in!(
+                            self.scratch,
+                            "'{spelled}' attribute cannot be applied to types"
+                        ),
+                        None,
+                    )
+                } else {
+                    (
+                        format_in!(
+                            self.scratch,
+                            "attribute '{spelled}' ignored, because it cannot be applied to a type"
+                        ),
+                        Some(DiagnosticGroup::IgnoredAttributes),
+                    )
+                };
+                self.nonstring_placement(message, group, attribute.scope_source);
+            }
+            return false;
+        }
+        let ty = match subject {
+            | Subject::Object { binding, .. } => self.bindings[binding].ty,
+            | Subject::Member(Some((_, _, ty))) => ty,
+            | _ => return true,
+        };
+        let mut element = ty;
+        while let TypeKind::Array(inner, _) = self.types.nodes[element.index] {
+            element = inner;
+        }
+        let element = match self.types.nodes[ty.index] {
+            | TypeKind::Pointer(pointee) => pointee,
+            | _ => element,
+        };
+        let character = matches!(
+            self.types.nodes[element.index],
+            TypeKind::Scalar(Scalar::Char | Scalar::SignedChar | Scalar::UnsignedChar)
+        ) && (element != ty);
+        if !character && clang {
+            if let Some(spelling) = self.type_spelling(ty, false) {
+                let message = format_in!(
+                    self.scratch,
+                    "'{spelled}' attribute only applies to fields or variables of character array \
+                     type; type is '{spelling}'"
+                );
+                let at = self
+                    .attributes
+                    .declaration_start
+                    .unwrap_or(attribute.source);
+                self.nonstring_placement(message, Some(DiagnosticGroup::IgnoredAttributes), at);
+            }
+            return false;
+        }
+        character || !clang
+    }
+
+    /// Reports GNU `nonstring` where Clang does not apply it, in Clang's
+    /// words: a warning in `group`, or an error.
+    fn nonstring_placement(
+        &mut self,
+        message: &str,
+        group: Option<DiagnosticGroup>,
+        source: SourceVectors,
+    ) {
+        let message = self.context.string_cache.intern(message);
+        let kind = SemanticErrorKind::NonstringPlacement(group);
+        match group {
+            // A warning `-Werror` promotes still fails the unit, but leaves
+            // the declaration valid, as Clang goes on checking it.
+            | Some(group) => {
+                let errors = self.semantic_errors;
+                self.group_diagnostic(group, kind, source, Some(message), None);
+                self.semantic_errors = errors;
+            },
+            | None => self.error(kind, source, Some(message), None),
+        }
+    }
+
+    /// Notes GNU `nonstring` on member `name` of record `tag`.
+    pub(super) fn member_nonstring(&mut self, tag: usize, name: StringCacheId) {
         _ = self
             .attributes
             .nonstring
-            .insert(tag.map_or(Nonstring::AnyRecord, Nonstring::Record), ());
+            .insert(Nonstring::Member(tag, name), ());
     }
 
     /// Whether GNU `nonstring` silences `-Wunterminated-string-initialization`
-    /// for a string in the object `binding` is being initialized as (`None`
-    /// for one with no declaration): the object's own when only arrays lead
-    /// to the string, and otherwise a member's, of a record the object's
-    /// type holds, as bcc does not follow which member the string fills.
+    /// for a string that initializes `holder`'s array or an element of it:
+    /// the declaration the string's array belongs to, through arrays only,
+    /// says it holds no string, the object's own or the member's. A string
+    /// in a compound literal, or in a member no name reaches, has none.
+    /// Clang: `CheckStringInit` in `clang/lib/Sema/SemaInit.cpp`, which walks
+    /// up the initialized entity's array parents to a declaration.
     pub(in crate::translation_phases::semantic_analysis) fn nonstring_silences(
         &mut self,
-        binding: Option<usize>,
+        holder: crate::translation_phases::semantic_analysis::cl_warnings::ClTarget,
     ) -> bool {
-        if self.attributes.nonstring.is_empty() {
-            return false;
-        }
-        if self
-            .attributes
-            .nonstring
-            .contains_key(&Nonstring::AnyRecord)
-        {
-            return true;
-        }
-        let Some(binding) = binding else {
-            return self
-                .attributes
-                .nonstring
-                .keys()
-                .any(|holder| matches!(holder, Nonstring::Record(_)));
+        use crate::translation_phases::semantic_analysis::cl_warnings::ClTarget;
+        let key = match holder {
+            | ClTarget::Binding(binding, _) => Nonstring::Object(self.entity_of(binding)),
+            | ClTarget::Member(tag, name, _) => Nonstring::Member(tag, name),
+            | ClTarget::Unknown => return false,
         };
-        let mut ty = self.bindings[binding].ty;
-        while let TypeKind::Array(element, _) = self.types.nodes[ty.index] {
-            ty = element;
-        }
-        let TypeKind::Tag(tag) = self.types.nodes[ty.index] else {
-            let entity = self.entity_of(binding);
-            return self
-                .attributes
-                .nonstring
-                .contains_key(&Nonstring::Object(entity));
-        };
-        // The records the object holds, nested ones included.
-        let mut records = ArenaVec::new_in(self.scratch);
-        records.push(tag);
-        let mut next = 0;
-        while let Some(&record) = records.get(next) {
-            next += 1;
-            if self
-                .attributes
-                .nonstring
-                .contains_key(&Nonstring::Record(record))
-            {
-                return true;
-            }
-            for member in self.types.tags[record].members.get() {
-                let mut ty = member.ty;
-                while let TypeKind::Array(element, _) = self.types.nodes[ty.index] {
-                    ty = element;
-                }
-                if let TypeKind::Tag(inner) = self.types.nodes[ty.index]
-                    && !records.contains(&inner)
-                {
-                    records.push(inner);
-                }
-            }
-        }
-        false
+        self.attributes.nonstring.contains_key(&key)
     }
 
     /// A declaration of object `binding` specifies its alignment.
@@ -2366,6 +2418,12 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// Where the declaration whose attributes apply begins, which GCC
     /// reports a `format` attribute's faults at.
     pub(in crate::translation_phases::semantic_analysis) declaration_start: Option<SourceVectors>,
+    /// Whether the attribute list being applied is a standard `[[...]]`
+    /// sequence that appertains to a type rather than to the declared
+    /// entity (`Analyzer::type_attribute_lists`), where Clang does not
+    /// apply `nonstring`: `Some(true)` after a declaration specifier,
+    /// `Some(false)` after an array or function declarator.
+    pub(super) type_position: Option<bool>,
     /// Whether the declaration whose attributes apply writes `static`,
     /// which GCC's `weak` and `weakref` rules read.
     pub(in crate::translation_phases::semantic_analysis) declaration_static: bool,
@@ -2444,6 +2502,7 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             clone_blockers:      ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             dll:                 ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             declaration_start:   None,
+            type_position:       None,
             declaration_static:  false,
             pointer_formats:     ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             alloc_sizes:         ArenaMap::with_hasher_in(FxBuildHasher, scratch),
@@ -2482,10 +2541,8 @@ struct WeakrefRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Nonstring {
     Object(EntityId),
-    /// A member of the record with this tag.
-    Record(usize),
-    /// A member of a record bcc does not know.
-    AnyRecord,
+    /// Member `name` of the record with tag `.0`.
+    Member(usize, StringCacheId),
 }
 
 /// An alias declaration and the name of its target.

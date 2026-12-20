@@ -31,16 +31,19 @@ use crate::{
 #[derive(Clone, Copy)]
 pub(super) struct WrittenAttribute<'a> {
     /// `gnu` in `[[gnu::weak]]`, without surrounding underscores.
-    pub(super) namespace: Option<&'a str>,
+    pub(super) namespace:    Option<&'a str>,
     /// The name without surrounding underscores: `weak` for `__weak__`.
     /// A `__declspec` name keeps its spelling, as Clang matches it.
-    pub(super) name:      &'a str,
+    pub(super) name:         &'a str,
     /// The name's position in the specifier's tokens, which keys parsed
     /// argument expressions.
-    pub(super) index:     usize,
+    pub(super) index:        usize,
     /// The tokens between the argument parentheses, if there are any.
-    pub(super) arguments: Option<&'a [Token]>,
-    pub(super) source:    SourceVectors,
+    pub(super) arguments:    Option<&'a [Token]>,
+    pub(super) source:       SourceVectors,
+    /// Where the attribute begins: its namespace, if written, else its
+    /// name, where Clang reports some of its faults.
+    pub(super) scope_source: SourceVectors,
 }
 
 impl WrittenAttribute<'_> {
@@ -279,6 +282,7 @@ pub(super) fn written<'a>(
                         index: name_index,
                         arguments,
                         source: tokens[name_index].source_vectors,
+                        scope_source: tokens[current].source_vectors,
                     });
                 },
                 | _ => {},

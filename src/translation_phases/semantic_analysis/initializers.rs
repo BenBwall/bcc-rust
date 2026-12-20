@@ -34,6 +34,7 @@ use super::{
     SemanticErrorKind,
     Subobject,
     WideStore,
+    cl_warnings::ClTarget,
     comma_initializers::{
         CommaSite,
         GccComma,
@@ -268,7 +269,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                                 }
                                 continue;
                             }
-                            if let Some(extent) = self.initialize_string(target, e) {
+                            if let Some(extent) = self.initialize_string(target, e, &site) {
                                 plan.string(e, destination, completion, site.string_extent(extent));
                                 if std::ptr::eq(init, initializer) {
                                     count = count.max(extent);
@@ -348,7 +349,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             // any other list (§6.7.8p17), as in Clang. What
                             // follows the string in the braces is excess.
                             if let Some((e, extent)) =
-                                self.braced_string(target, list, writes, node)
+                                self.braced_string(target, list, writes, node, site.cl_target)
                             {
                                 plan.string(e, destination, completion, site.string_extent(extent));
                                 if std::ptr::eq(init, initializer) {
@@ -2764,9 +2765,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         Some(element.initializer)
     }
 
-    /// The string that initializes the whole array `target` from its first
-    /// element in braces, with the array's extent, reporting what follows it
-    /// and recording the string as the value of `target`'s node `node`.
+    /// The string that initializes the whole array `target`, the array of
+    /// `holder` ([`Self::initialize_string`]), from its first element in
+    /// braces, with the array's extent, reporting what follows it and
+    /// recording the string as the value of `target`'s node `node`.
     /// C99: §6.7.8 paragraphs 14-15, pp. 126-127; PDF pp. 138-139.
     fn braced_string(
         &mut self,
@@ -2774,6 +2776,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         list: &BracedInitializerList<'tu>,
         writes: &mut Writes<'_>,
         node: u32,
+        holder: ClTarget,
     ) -> Option<(&'tu Expression<'tu>, u64)> {
         let [element, rest @ ..] = list.elements.as_slice() else {
             return None;
@@ -2787,7 +2790,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if !self.braced_string_fits(target, e) {
             return None;
         }
-        let extent = self.initialize_string(target, e)?;
+        let extent = self.string_initialization(target, e, holder)?;
         self.excess_after_string(rest);
         writes.hold(node, std::ptr::from_ref(e).addr());
         self.hold_excess(writes, Some(rest));
@@ -2834,9 +2837,27 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
     }
 
+    /// The subobject is at `site`, which names the declaration `target`'s
+    /// array belongs to ([`Self::unterminated_string`]).
     /// C99: §6.7.8p14-15, p. 126; PDF p. 138; §6.5.1p5,
     /// p. 69; PDF p. 81. Parentheses retain the literal's type and value.
-    fn initialize_string(&mut self, target: TypeId, e: &'tu Expression<'tu>) -> Option<u64> {
+    fn initialize_string(
+        &mut self,
+        target: TypeId,
+        e: &'tu Expression<'tu>,
+        site: &Site<'s>,
+    ) -> Option<u64> {
+        self.string_initialization(target, e, site.cl_target)
+    }
+
+    /// [`Self::initialize_string`] for the array of `holder`: the object's,
+    /// a member's, or none, reached through arrays only.
+    fn string_initialization(
+        &mut self,
+        target: TypeId,
+        e: &'tu Expression<'tu>,
+        holder: ClTarget,
+    ) -> Option<u64> {
         let ExpressionType::StringLiteral(value) = unparenthesized(e).kind else {
             return None;
         };
@@ -2872,7 +2893,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         } else if let ArrayBound::Constant(extent) = bound
             && extent == count - 1
         {
-            self.unterminated_string(value, extent, e);
+            self.unterminated_string(value, extent, e, holder);
         }
         Some(count)
     }
@@ -2880,12 +2901,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Clang's `-Wunterminated-string-initialization` (in `-Wextra`): the
     /// array holds every character of string literal `value` but its null
     /// character, which it drops, and the last it keeps is no null
-    /// character either. GNU `nonstring` on the declared entity the array
-    /// belongs to says it is meant to hold no string, and silences it:
-    /// the object when only arrays lead from it to the array, which bcc
-    /// knows, and otherwise the member, which bcc does not follow, so any
-    /// member declared `nonstring` silences it for every string in a
-    /// structure or union. GCC 14 has no such warning in C.
+    /// character either. GNU `nonstring` on the declaration the array
+    /// belongs to (`holder`: the object, or the member, reached through
+    /// arrays only) says it is meant to hold no string, and silences it.
+    /// GCC 14 has no such warning in C.
     /// Clang: `CheckStringInit` in `clang/lib/Sema/SemaInit.cpp`.
     /// C99: §6.7.8p14, p. 126; PDF p. 138.
     fn unterminated_string(
@@ -2893,13 +2912,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         value: StringTokenType,
         extent: u64,
         e: &'tu Expression<'tu>,
+        holder: ClTarget,
     ) {
         if self.context.configuration.compiler_identity().rules()
             != crate::configuration::RuleSet::Clang
         {
-            return;
-        }
-        if self.nonstring_silences(self.cl_initialized) {
             return;
         }
         let last = match value {
@@ -2914,23 +2931,38 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | StringTokenType::EncodedString(id, encoding) =>
                 self.context.encoded_literal_units(id, encoding).last(),
         };
-        if extent > 0 && last == Some(0) {
-            return;
+        // Clang's words carry the sizes; bcc's own headline stands alone.
+        let clang_format = self.context.configuration.diagnostic_format()
+            == crate::configuration::DiagnosticFormat::Clang;
+        if (extent == 0 || last != Some(0)) && !self.nonstring_silences(holder) {
+            let message = crate::diagnostics::format_in!(
+                self.scratch,
+                "initializer-string for character array is too long, array size is {extent} but \
+                 initializer has size {} (including the null terminating character); did you mean \
+                 to use the 'nonstring' attribute?",
+                extent + 1
+            );
+            let message = clang_format.then(|| self.context.string_cache.intern(message));
+            self.group_diagnostic(
+                crate::configuration::DiagnosticGroup::UnterminatedStringInitialization,
+                SemanticErrorKind::UnterminatedString,
+                e.source_vectors,
+                message,
+                None,
+            );
         }
+        // Clang gives C++'s compatibility warning whatever `nonstring` says,
+        // and whatever the last character kept is.
         let message = crate::diagnostics::format_in!(
             self.scratch,
-            "initializer-string for character array is too long, array size is {extent} but \
-             initializer has size {} (including the null terminating character); did you mean to \
-             use the 'nonstring' attribute?",
+            "initializer-string for character array is too long for C++, array size is {extent} \
+             but initializer has size {} (including the null terminating character)",
             extent + 1
         );
-        // Clang's words carry the sizes; bcc's own headline stands alone.
-        let message = (self.context.configuration.diagnostic_format()
-            == crate::configuration::DiagnosticFormat::Clang)
-            .then(|| self.context.string_cache.intern(message));
+        let message = clang_format.then(|| self.context.string_cache.intern(message));
         self.group_diagnostic(
-            crate::configuration::DiagnosticGroup::UnterminatedStringInitialization,
-            SemanticErrorKind::UnterminatedString,
+            crate::configuration::DiagnosticGroup::CxxUnterminatedStringInitialization,
+            SemanticErrorKind::CxxUnterminatedString,
             e.source_vectors,
             message,
             None,

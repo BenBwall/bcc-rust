@@ -284,14 +284,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             written::written(specifier, self.context).filter(|attribute| wanted(attribute.name))
         {
             list.push(written::WrittenAttribute {
-                namespace: attribute.namespace.map(|n| &*scratch.alloc_str(n)),
-                name:      scratch.alloc_str(attribute.name),
-                index:     attribute.index,
+                namespace:    attribute.namespace.map(|n| &*scratch.alloc_str(n)),
+                name:         scratch.alloc_str(attribute.name),
+                index:        attribute.index,
                 // The arguments follow the name and its opening parenthesis.
-                arguments: attribute
+                arguments:    attribute
                     .arguments
                     .map(|arguments| &tokens[attribute.index + 2..][..arguments.len()]),
-                source:    attribute.source,
+                source:       attribute.source,
+                scope_source: attribute.scope_source,
             });
         }
         list
@@ -416,12 +417,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             chain = item.next;
         }
         let lists = self.declaration_attribute_lists(specifiers, declarator);
+        let typed = self.type_attribute_lists(specifiers, declarator);
         self.pragma_target_attribute(subject, true);
         for &specifier in &lists {
             if !specifier.recovered {
+                self.attributes.type_position = typed
+                    .iter()
+                    .find(|(list, _)| std::ptr::eq(*list, specifier))
+                    .map(|&(_, after_specifier)| after_specifier);
                 self.entity_attribute_list(subject, specifier);
             }
         }
+        self.attributes.type_position = None;
         self.pragma_target_attribute(subject, false);
         if let (Subject::Function { binding, .. }, Some(declarator)) = (subject, declarator) {
             self.keep_parameter_nonnull(binding, declarator);
@@ -519,31 +526,102 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 }
 
-impl<'tu> Analyzer<'_, 'tu, '_> {
+impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Applies GNU `alloc_size` written in a member declaration's
     /// specifiers to the member `named`, as GCC gives the attribute to the
     /// member's function type (`struct S { __attribute__ ((alloc_size (1)))
     /// void *(*get) (size_t); }`); other specifier attributes describe the
     /// member's type, which type construction reads.
     /// GNU extension: GCC manual, "Common Function Attributes", `alloc_size`.
-    /// Notes GNU `nonstring` written in a member declaration's specifiers,
-    /// which `-Wunterminated-string-initialization` reads; one written
-    /// after the declarator is an entity attribute.
+    /// Notes GNU `nonstring` written in a member declaration's specifiers
+    /// for the member `named` declares, which
+    /// `-Wunterminated-string-initialization` reads: GNU's applies to every
+    /// declarator, and a leading standard one too, but not one after a
+    /// specifier, which appertains to the type. One written after the
+    /// declarator is an entity attribute.
     pub(super) fn member_specifier_nonstring(
         &mut self,
-        tag: usize,
+        named: Option<(
+            usize,
+            crate::translation_phases::parsing::syntax::Identifier,
+            super::TypeId,
+        )>,
         specifiers: Option<&'tu SpecifierExtension<'tu>>,
     ) {
+        let Some((tag, name, _)) = named else {
+            return;
+        };
         let lists = self.declaration_attribute_lists(specifiers, None);
+        let typed = self.type_attribute_lists(specifiers, None);
         for &specifier in &lists {
             if !specifier.recovered
+                && !typed.iter().any(|(list, _)| std::ptr::eq(*list, specifier))
                 && !self
                     .written_attributes_named(specifier, &["nonstring"])
                     .is_empty()
             {
-                self.member_nonstring(Some(tag));
+                self.member_nonstring(tag, name.name);
             }
         }
+    }
+
+    /// The attribute lists of a declaration's `specifiers` and `declarator`
+    /// that appertain to a type rather than to the declared entity, each
+    /// with whether it follows a declaration specifier: a
+    /// standard `[[...]]` sequence after a declaration specifier, which
+    /// appertains to the type the specifiers give (C23 §6.7.2 paragraph 3,
+    /// p. 99; PDF p. 112), or after an array or function declarator, which
+    /// appertains to that type (§6.7.7.3 paragraph 1 and §6.7.7.4
+    /// paragraph 1, pp. 129-131; PDF pp. 142-144). The declaration begins
+    /// where `declaration_start` says; without it no specifier's position is
+    /// known, and none counts.
+    pub(super) fn type_attribute_lists(
+        &self,
+        specifiers: Option<&'tu SpecifierExtension<'tu>>,
+        declarator: Option<Declarator<'tu>>,
+    ) -> ArenaVec<'s, (*const AttributeSpecifier<'tu>, bool)> {
+        let mut typed = ArenaVec::new_in(self.scratch);
+        let start = self
+            .attributes
+            .declaration_start
+            .map(|start| self.context.first_source_vector_or_default(start));
+        let mut chain = specifiers;
+        while let Some(item) = chain {
+            if let SpecifierExtensionKind::Attributes(specifier) = item.kind
+                && specifier.syntax == AttributeSyntax::Standard
+                && let Some(start) = &start
+            {
+                let at = self
+                    .context
+                    .first_source_vector_or_default(specifier.source_vectors);
+                if at.source_file_index == start.source_file_index && at.index > start.index {
+                    typed.push((std::ptr::from_ref(specifier), true));
+                }
+            }
+            chain = item.next;
+        }
+        let mut declarators = ArenaVec::new_in(self.scratch);
+        declarators.extend(declarator);
+        while let Some(declarator) = declarators.pop() {
+            let mut after_suffix = false;
+            for direct in declarator.kind {
+                match *direct {
+                    | DirectDeclarator::Attributes(specifier) =>
+                        if after_suffix && specifier.syntax == AttributeSyntax::Standard {
+                            typed.push((std::ptr::from_ref(specifier), false));
+                        },
+                    | DirectDeclarator::Parenthesized(group) => {
+                        declarators.push(group.declarator);
+                        after_suffix = false;
+                    },
+                    | DirectDeclarator::Array { .. }
+                    | DirectDeclarator::Function { .. }
+                    | DirectDeclarator::KAndRStyleFunction { .. } => after_suffix = true,
+                    | _ => after_suffix = false,
+                }
+            }
+        }
+        typed
     }
 
     pub(super) fn member_specifier_alloc_size(

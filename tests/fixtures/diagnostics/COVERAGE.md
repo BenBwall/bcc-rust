@@ -1877,12 +1877,12 @@ and controls against Clang 23.1.5 and GCC 14.2.
   Clang's `-Wunterminated-string-initialization` (in `-Wextra`) at the
   string, with its sizes, for character, wide and UTF arrays, in braces,
   members, designators and nested arrays, but not where the last element
-  kept is a null character, nor for an object declared `nonstring`; bcc
-  does not follow which member a string initializes, so a member declared
-  `nonstring` silences it for every string in an object whose type holds
-  that member's record.
-  Clang's `-Wc++-unterminated-string-initialization` (`-Wc++-compat`) is
-  not given. GCC 14 has no such warning in C.
+  kept is a null character, nor for the object or member declared
+  `nonstring` whose array the string fills (`NonstringPlacement` gives
+  Clang's diagnostics where the attribute does not apply).
+  `CxxUnterminatedString`: Clang's `-Wc++-unterminated-string-initialization`
+  at the same string, under its own option and `-Weverything` (not
+  `-Wc++-compat`). GCC 14 has no such warning in C.
 
 ## C type-safety permerrors
 
