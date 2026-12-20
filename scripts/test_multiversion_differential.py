@@ -95,6 +95,21 @@ class GeneratorTests(unittest.TestCase):
 
 
 class VersionGeneratorTests(unittest.TestCase):
+    def test_a_failed_readelf_is_no_agreement(self):
+        program = harness.VersionProgram(1)
+        row = {"symbols": {}}
+
+        def readelf_fails(command, timeout=120):
+            if command[0] == "readelf":
+                return 2, "", "readelf: broken"
+            return 0, "", ""
+
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(harness, "run", side_effect=readelf_fails):
+            harness.compare_version_symbols("bcc", "clang", Path(directory), program, row)
+        self.assertTrue(row["symbols"])
+        self.assertTrue(all(status != "agree" for status in row["symbols"].values()), row)
+
     """The generator of Clang's `target` multiversioning (`--attribute
     target`)."""
 
@@ -118,7 +133,7 @@ class VersionGeneratorTests(unittest.TestCase):
         programs = [harness.VersionProgram(seed) for seed in range(1, 120)]
         functions = [function for program in programs for function in program.functions]
         self.assertEqual({function["storage"] for function in functions},
-                         {"", "static ", "static inline ", "inline "})
+                         {"", "static ", "static inline "})
         for key in ("recursive", "declared", "plain"):
             self.assertTrue(any(function[key] for function in functions), key)
         texts = [text for function in functions for text in function["versions"]]

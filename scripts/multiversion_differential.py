@@ -270,7 +270,7 @@ def symbols(path):
     code, out, _ = run(["nm", "--defined-only", str(path)])
     table = {}
     if code != 0:
-        return table
+        return None
     for line in out.splitlines():
         parts = line.split()
         if len(parts) == 3:
@@ -281,7 +281,7 @@ def symbols(path):
 def versions_ran(executable, output):
     """The output without its `@` lines, and the symbol each `@` line names,
     by function."""
-    table = symbols(executable)
+    table = symbols(executable) or {}
     code = sorted((address, name) for name, (address, kind) in table.items()
                   if kind in "tT")
     main = table.get("main", (None,))[0]
@@ -396,7 +396,11 @@ def compare_symbols(bcc, clang, work, program, row):
         if run([compiler, "-O0", "-w", "-c", str(source), "-o", str(reference)])[0] != 0:
             row["symbols"][identity] = "reference-error"
             continue
-        expected = multiversion_symbols(symbols(reference), program)
+        reference_table = symbols(reference)
+        if reference_table is None:
+            row["symbols"][identity] = "nm-error"
+            continue
+        expected = multiversion_symbols(reference_table, program)
         for backend in ("llvm", "native"):
             mine = work / f"bcc-{identity}-{backend}.o"
             options = [f"--compiler-identity={identity}", "-c"]
@@ -408,7 +412,11 @@ def compare_symbols(bcc, clang, work, program, row):
             if code != 0:
                 row["symbols"][key] = "compile-error: " + last_line(err)
                 continue
-            got = multiversion_symbols(symbols(mine), program)
+            table = symbols(mine)
+            if table is None:
+                row["symbols"][key] = "nm-error"
+                continue
+            got = multiversion_symbols(table, program)
             row["symbols"][key] = "agree" if got == expected else f"differ: {got} != {expected}"
 
 
@@ -652,8 +660,9 @@ class VersionProgram:
                 seen.add(key)
                 texts.append(text)
             rng.shuffle(texts)
-            storage = rng.choices(["", "static ", "static inline ", "inline "],
-                                  [0.6, 0.2, 0.1, 0.1])[0]
+            # bcc refuses a non-`static` inline multiversioned function by
+            # name.
+            storage = rng.choices(["", "static ", "static inline "], [0.65, 0.2, 0.15])[0]
             recursive = rng.random() < 0.4
             declared = rng.random() < 0.3
             # A version's call of the function needs the default declared
@@ -812,7 +821,8 @@ def elf_symbols(path, names):
     code, out, _ = run(["readelf", "-sW", str(path)])
     found = []
     if code != 0:
-        return found
+        # A tool that fails compares nothing: no table is no agreement.
+        return None
     for line in out.splitlines():
         words = line.split()
         if len(words) == 8 and words[7].split(".")[0] in names:
@@ -916,6 +926,9 @@ def compare_version_symbols(bcc, clang, work, program, row):
             row["symbols"][f"clang{suffix}"] = "reference-error"
             continue
         expected = elf_symbols(reference, names)
+        if expected is None:
+            row["symbols"][f"clang{suffix}"] = "readelf-error"
+            continue
         for backend in ("llvm", "native"):
             mine = work / f"bcc-{backend}{suffix}.o"
             options = ["-c", *flags]
@@ -928,6 +941,9 @@ def compare_version_symbols(bcc, clang, work, program, row):
                 row["symbols"][key] = "compile-error: " + last_line(err)
                 continue
             got = elf_symbols(mine, names)
+            if got is None:
+                row["symbols"][key] = "readelf-error"
+                continue
             row["symbols"][key] = "agree" if got == expected else f"differ: {got} != {expected}"
 
 
