@@ -94,5 +94,80 @@ class GeneratorTests(unittest.TestCase):
                 self.assertEqual(ran, harness.expected_versions(program, host, True), seed)
 
 
+class VersionGeneratorTests(unittest.TestCase):
+    """The generator of Clang's `target` multiversioning (`--attribute
+    target`)."""
+
+    def test_a_seed_always_gives_the_same_program(self):
+        for seed in (1, 17, 4242):
+            self.assertEqual(harness.VersionProgram(seed).source(),
+                             harness.VersionProgram(seed).source())
+
+    def test_every_function_has_one_default_and_distinct_versions(self):
+        for seed in range(1, 200):
+            for function in harness.VersionProgram(seed).functions:
+                versions = function["versions"]
+                self.assertEqual(versions.count("default"), 1, seed)
+                keys = set()
+                for text in versions:
+                    arch, features = harness.parse_version(text)
+                    keys.add((arch, tuple(sorted(features))))
+                self.assertEqual(len(keys), len(versions), seed)
+
+    def test_every_shape_occurs(self):
+        programs = [harness.VersionProgram(seed) for seed in range(1, 120)]
+        functions = [function for program in programs for function in program.functions]
+        self.assertEqual({function["storage"] for function in functions},
+                         {"", "static ", "static inline ", "inline "})
+        for key in ("recursive", "declared", "plain"):
+            self.assertTrue(any(function[key] for function in functions), key)
+        texts = [text for function in functions for text in function["versions"]]
+        self.assertTrue(any(text.startswith("arch=") and "," in text for text in texts))
+        self.assertTrue(any("," in text and "arch=" not in text for text in texts))
+        self.assertTrue(any(text.startswith("avx512") for text in texts))
+        source = "".join(program.source() for program in programs)
+        for text in ('target("default")', "FAKE_MODEL", "stored_tv0", "taken_tv0",
+                     "static int calls;"):
+            self.assertIn(text, source)
+
+    def test_symbols_are_clangs(self):
+        self.assertEqual(harness.version_suffix("default"), "")
+        self.assertEqual(harness.version_suffix("sse4.2,popcnt"), ".popcnt_sse4.2")
+        self.assertEqual(harness.version_suffix("arch=skylake-avx512"),
+                         ".arch_skylake-avx512")
+        self.assertEqual(harness.version_suffix("avx2,arch=haswell"), ".arch_haswell_avx2")
+
+    def test_the_resolver_order_is_clangs(self):
+        # Measured from Clang 23: `arch=nehalem` between `popcnt` and
+        # `sse4.2`, a processor just above its key feature, and versions of
+        # equal priority in the order of their first declarations.
+        order = sorted(["sse4.2", "arch=nehalem", "popcnt"],
+                       key=lambda text: -harness.version_priority(text))
+        self.assertEqual(order, ["popcnt", "arch=nehalem", "sse4.2"])
+        model = {"type": 0, "subtype": 13, "features": {"avx2", "bmi", "popcnt"}}
+        self.assertEqual(harness.expected_version(["default", "avx2", "arch=haswell"], model),
+                         "arch=haswell")
+        self.assertEqual(harness.expected_version(["avx2,bmi", "avx2"], model), "avx2,bmi")
+        self.assertEqual(harness.expected_version(["avx2", "avx2,bmi"], model), "avx2")
+        self.assertEqual(harness.expected_version(["arch=skylake", "default"], model),
+                         "default")
+        self.assertEqual(harness.expected_version(["avx512f", "default"], model), "default")
+
+    def test_a_fake_processor_sets_the_runtime_bits(self):
+        model = {"type": 3, "subtype": 0, "features": {"avx2", "avx512vnni"}}
+        macros = harness.model_macros(model)
+        self.assertIn("-DFAKE_TYPE=3", macros)
+        self.assertIn(f"-DFAKE_F0={1 << 10}u", macros)
+        self.assertIn(f"-DFAKE_F1={1 << 2}u", macros)
+
+    def test_versions_ran_are_read_from_the_output(self):
+        program = next(harness.VersionProgram(seed) for seed in range(1, 50)
+                       if len(harness.VersionProgram(seed).functions) == 1)
+        function = program.functions[0]
+        text = function["versions"][1]
+        output = f"{function['name']} 12 1003\n{function['name']} same 1\n"
+        self.assertEqual(program.ran(output), {function["name"]: text})
+
+
 if __name__ == "__main__":
     unittest.main()

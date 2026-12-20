@@ -39,6 +39,26 @@ compiler's definitions with bcc's caller, and runs both.
     python3 scripts/multiversion_differential.py --bcc <bcc-rust> \\
         --clang <clang> --output <dir> --count 200 --seed 1
 
+With `--attribute target`, each seed makes a program of Clang's `target`
+multiversioning instead: functions with two to five versions, each a body
+of its own written in the program (`target("default")`, single features,
+pairs, processors as `arch=` and processors with a feature), declared in
+random order, some ahead of their definitions or after a plain
+declaration, some `static`, `static inline` or `inline`, some recursive.
+Each version returns a value of its own and records which version ran.
+The reference is the pinned Clang at `-O0`, Clang at `-O2` an oracle, and
+bcc's arms are those of Clang's identity. Each program runs twice: on the
+host, as the runtime's `__cpu_indicator_init` describes it, and against a
+processor the program describes itself (`-DFAKE_MODEL`: its own
+`__cpu_model`, `__cpu_features2` and an empty `__cpu_indicator_init`,
+which the linker takes before libgcc's), random features and a random
+processor, so that every arm, the interpreter too, chooses for the same
+processor, which also tests the versions this host cannot run. The
+version each arm runs must be the one Clang's priority picks
+(`expected_version`), and the symbol tables (`readelf`: name, type,
+binding, visibility), with and without `-fvisibility=hidden`, and links
+across the compilers must agree too.
+
 Linux x86-64 with glibc only: the programs run on the host.
 """
 
@@ -445,6 +465,518 @@ def interlink(bcc, clang, work, program, row):
             row["interlink"][f"{identity}-{name}"] = status
 
 
+# Clang's `target` multiversioning (`--attribute target`).
+
+# Clang 23's multiversioning priority of each feature
+# (`X86TargetParser.def`; bcc's `target::cpu_model`), and the bit
+# `__builtin_cpu_supports` tests.
+FMV_FEATURES = {
+    "mmx": (1, 1), "sse": (2, 3), "sse2": (3, 4), "sse3": (4, 5), "ssse3": (5, 6),
+    "sse4a": (6, 11), "sse4.1": (7, 7), "sse4.2": (8, 8), "popcnt": (9, 2), "aes": (10, 18),
+    "pclmul": (11, 19), "avx": (12, 9), "bmi": (13, 16), "fma4": (14, 12), "xop": (15, 13),
+    "fma": (16, 14), "bmi2": (17, 17), "avx2": (18, 10), "avx512f": (19, 15),
+    "avx512vl": (20, 20), "avx512bw": (21, 21), "avx512dq": (22, 22), "avx512cd": (23, 23),
+    "avx512vbmi": (24, 26), "avx512ifma": (25, 27), "avx512vpopcntdq": (26, 30),
+    "avx512vbmi2": (27, 31), "gfni": (28, 32), "vpclmulqdq": (29, 33),
+    "avx512vnni": (30, 34), "avx512bitalg": (31, 35), "avx512bf16": (32, 36),
+    "avx512vp2intersect": (33, 37),
+}
+# The features the generator gives versions.
+VERSION_FEATURES = ["mmx", "sse", "sse2", "sse3", "ssse3", "sse4a", "sse4.1", "sse4.2",
+                    "popcnt", "aes", "pclmul", "avx", "bmi", "fma4", "xop", "fma", "bmi2",
+                    "avx2", "avx512f", "avx512vl", "avx512bw", "avx512dq", "avx512cd",
+                    "avx512vbmi", "avx512vnni", "gfni", "vpclmulqdq"]
+# Processors: the `__cpu_model` field `__builtin_cpu_is` compares (type at
+# offset 4 or subtype at 8), its value, and the key feature whose priority
+# Clang ranks the processor's version just above (measured from Clang 23).
+PROCESSORS = {
+    "atom": ("type", 1, "ssse3"), "core2": ("type", 2, "ssse3"),
+    "corei7": ("type", 3, "sse4.2"), "goldmont": ("type", 12, "sse4.2"),
+    "nehalem": ("subtype", 1, "sse4.2"), "westmere": ("subtype", 2, "pclmul"),
+    "sandybridge": ("subtype", 3, "avx"), "haswell": ("subtype", 13, "avx2"),
+    "skylake": ("subtype", 15, "avx2"), "skylake-avx512": ("subtype", 16, "avx512f"),
+    "icelake-server": ("subtype", 19, "avx512vbmi2"), "znver2": ("subtype", 20, "avx2"),
+    "cascadelake": ("subtype", 21, "avx512vnni"),
+    "sapphirerapids": ("subtype", 24, None), "znver3": ("subtype", 26, "avx2"),
+    "znver4": ("subtype", 29, "avx512vbmi2"),
+}
+TARGET_ORACLES = {"clang-O0": ["{clang}", "-O0"], "clang-O2": ["{clang}", "-O2"]}
+TARGET_REFERENCE = "clang-O0"
+TARGET_ARMS = {
+    "A0": ["--llvm-opt=O0"],
+    "A1": ["--opt=bcc"],
+    "A2": ["--llvm-opt=O2"],
+    "A0-instr": ["--llvm-opt=O0", "-finstrument-functions", "-DHOOKS"],
+    "A1-hidden": ["--opt=bcc", "-fvisibility=hidden"],
+    "A1-pic": ["--opt=bcc", "-fPIC"],
+    "I0": ["--interpret"],
+    "I1": ["--interpret", "--opt=bcc"],
+    "B0": ["--backend=native"],
+    "B1": ["--backend=native", "--opt=bcc"],
+    "B0-obj": ["--backend=native", "--native-object"],
+    "B1-obj": ["--backend=native", "--opt=bcc", "--native-object"],
+    "B1-ssp": ["--backend=native", "--opt=bcc", "-fstack-protector-all"],
+    "B1-pic": ["--backend=native", "--opt=bcc", "-fPIC"],
+    "B1-instr": ["--backend=native", "--opt=bcc", "-finstrument-functions", "-DHOOKS"],
+}
+FAKE_MODEL = """\
+#ifdef FAKE_MODEL
+struct cpu_model { unsigned vendor, type, subtype, features[1]; };
+struct cpu_model __cpu_model = {1, FAKE_TYPE, FAKE_SUBTYPE, {FAKE_F0}};
+unsigned __cpu_features2[3] = {FAKE_F1, FAKE_F2, FAKE_F3};
+void __cpu_indicator_init(void) {}
+#endif
+"""
+
+
+def parse_version(text):
+    """A version's processor and features, as Clang reads its text."""
+    if text == "default":
+        return None, []
+    arch, features = None, []
+    for part in text.split(","):
+        if part.startswith("arch="):
+            arch = part[len("arch="):]
+        else:
+            features.append(part)
+    return arch, features
+
+
+def version_priority(text):
+    """Clang's priority of a version (`X86TargetInfo::getFMVPriority`): a
+    feature's twice its own, a processor's twice its key feature's and one."""
+    arch, features = parse_version(text)
+    priority = 0
+    if arch is not None:
+        key = PROCESSORS[arch][2]
+        priority = (FMV_FEATURES[key][0] if key else 0) * 2 + 1
+    for feature in features:
+        priority = max(priority, FMV_FEATURES[feature][0] * 2)
+    return priority
+
+
+def version_suffix(text):
+    """Clang's symbol for a version, after the function's name: the
+    processor, then the features by priority."""
+    if text == "default":
+        return ""
+    arch, features = parse_version(text)
+    parts = [f"arch_{arch}"] if arch else []
+    parts += sorted(features, key=lambda feature: -FMV_FEATURES[feature][0])
+    return "." + "_".join(parts)
+
+
+def expected_version(texts, model):
+    """The version Clang's resolver runs on a processor `model` (a dict
+    with the processor's type, subtype and feature names), from texts in
+    the order of their first declarations: the highest priority whose
+    processor and features match, the earlier first, else the default."""
+    ranked = sorted((text for text in texts if text != "default"),
+                    key=lambda text: -version_priority(text))
+    for text in ranked:
+        arch, features = parse_version(text)
+        if arch is not None:
+            field, value, _ = PROCESSORS[arch]
+            if model[field] != value:
+                continue
+        if all(feature in model["features"] for feature in features):
+            return text
+    return "default"
+
+
+def model_macros(model):
+    """The `-D` options that describe processor `model` to `FAKE_MODEL`."""
+    words = [0, 0, 0, 0]
+    for feature in model["features"]:
+        bit = FMV_FEATURES[feature][1]
+        words[bit // 32] |= 1 << (bit % 32)
+    return [f"-DFAKE_TYPE={model['type']}", f"-DFAKE_SUBTYPE={model['subtype']}",
+            *(f"-DFAKE_F{index}={word}u" for index, word in enumerate(words)),
+            "-DFAKE_MODEL"]
+
+
+# The names `/proc/cpuinfo` gives the AVX-512 features whose names differ.
+CPUINFO_AVX512 = {"avx512vnni": "avx512_vnni", "avx512vbmi2": "avx512_vbmi2",
+                  "avx512bitalg": "avx512_bitalg", "avx512vpopcntdq": "avx512_vpopcntdq",
+                  "avx512bf16": "avx512_bf16", "avx512vp2intersect": "avx512_vp2intersect"}
+
+
+def host_model(host, clang, work):
+    """This host's processor as `__cpu_indicator_init` sees it: the features
+    `/proc/cpuinfo` lists and the type and subtype a probe reads."""
+    names = {**CPUINFO, **CPUINFO_AVX512}
+    features = {feature for feature in FMV_FEATURES if names.get(feature, feature) in host}
+    model = {"type": 0, "subtype": 0, "features": features}
+    probe = work / "cpu_model.c"
+    probe.write_text(
+        "#include <stdio.h>\nextern struct { unsigned vendor, type, subtype, f[1]; } "
+        "__cpu_model;\nvoid __cpu_indicator_init(void);\nint main(void) {\n"
+        "    __cpu_indicator_init();\n"
+        '    printf("%u %u\\n", __cpu_model.type, __cpu_model.subtype);\n    return 0;\n}\n')
+    executable = work / "cpu_model.exe"
+    if clang and run([clang, "-w", str(probe), "-o", str(executable)])[0] == 0:
+        code, out, _ = run([str(executable)])
+        if code == 0 and len(out.split()) == 2:
+            model["type"], model["subtype"] = (int(word) for word in out.split())
+    return model
+
+
+class VersionProgram:
+    """One generated program of Clang's `target` multiversioning."""
+
+    def __init__(self, seed, host=None):
+        """`host` names the features the processor this host runs has: a
+        processor the program describes itself has no others, so that the
+        version it selects runs here."""
+        self.seed = seed
+        rng = random.Random(seed)
+        self.functions = []
+        for number in range(rng.randint(1, 3)):
+            texts = ["default"]
+            seen = set()
+            while len(texts) < rng.randint(2, 5):
+                shape = rng.random()
+                if shape < 0.45:
+                    text = rng.choice(VERSION_FEATURES)
+                elif shape < 0.7:
+                    text = ",".join(rng.sample(VERSION_FEATURES, 2))
+                elif shape < 0.9:
+                    text = "arch=" + rng.choice(sorted(PROCESSORS))
+                else:
+                    text = ("arch=" + rng.choice(sorted(PROCESSORS)) + ","
+                            + rng.choice(VERSION_FEATURES))
+                arch, features = parse_version(text)
+                key = (arch, tuple(sorted(features)))
+                if key in seen or len(set(features)) != len(features):
+                    continue
+                seen.add(key)
+                texts.append(text)
+            rng.shuffle(texts)
+            storage = rng.choices(["", "static ", "static inline ", "inline "],
+                                  [0.6, 0.2, 0.1, 0.1])[0]
+            recursive = rng.random() < 0.4
+            declared = rng.random() < 0.3
+            # A version's call of the function needs the default declared
+            # once the function is multiversioned.
+            if recursive and not declared:
+                texts.remove("default")
+                texts.insert(0, "default")
+            self.functions.append({
+                "name": f"tv{number}",
+                "versions": texts,
+                "storage": storage,
+                "static": storage.startswith("static"),
+                "recursive": recursive,
+                "kind": rng.choice(["int", "long", "double"]),
+                "declared": declared,
+                # Clang 23 makes the function's own symbol its indirect
+                # function, without the default's body or a resolver, when a
+                # plain declaration precedes a first `target("default")` and
+                # two more versions: a miscompile bcc does not repeat.
+                "plain": rng.random() < 0.2
+                and (declared and texts[-1] != "default" or not declared and texts[0] != "default"),
+                "constants": [rng.randint(1, 1000) for _ in texts],
+            })
+        model_rng = random.Random(seed * 7919 + 1)
+        processor = model_rng.choice([None, *sorted(PROCESSORS)])
+        model = {"type": 0, "subtype": 0,
+                 "features": {feature for feature in FMV_FEATURES
+                              if model_rng.random() < 0.5
+                              and (host is None or feature in host)}}
+        if processor is not None:
+            field, value, _ = PROCESSORS[processor]
+            model[field] = value
+        self.model = model
+        self.facts = {
+            "seed": seed,
+            "functions": [{key: function[key] for key in ("name", "versions", "storage")}
+                          for function in self.functions],
+            "model": {"type": model["type"], "subtype": model["subtype"],
+                      "features": sorted(model["features"])},
+        }
+
+    def prototype(self, function, text):
+        kind = function["kind"]
+        storage = function["storage"]
+        return (f'__attribute__((target("{text}")))\n'
+                f"{storage}{kind} {function['name']}(int n, {kind} seed)")
+
+    def version(self, function, index):
+        text = function["versions"][index]
+        kind, name = function["kind"], function["name"]
+        constant = function["constants"][index]
+        if function["recursive"]:
+            body = (f"    if (n <= 0)\n        return ({kind})seed + {index};\n"
+                    f"    return {name}(n - 1, seed * 3 + n) + ({kind})(n * {constant});\n")
+        else:
+            body = (f"    {kind} total = ({kind})seed;\n"
+                    f"    for (int i = 0; i < n; i++)\n"
+                    f"        total = total * 2 + ({kind})(i ^ {constant});\n"
+                    f"    return total + {index};\n")
+        # A C99 inline definition may not keep a modifiable static object.
+        if function["storage"] == "inline ":
+            count = f"    ran_{name} = {index} * 1000;\n"
+        else:
+            count = (f"    static int calls;\n    calls++;\n"
+                     f"    ran_{name} = {index} * 1000 + (calls > 999 ? 999 : calls);\n")
+        return f"{self.prototype(function, text)} {{\n{count}{body}}}\n"
+
+    def definitions(self, function):
+        parts = []
+        if function["plain"]:
+            parts.append(f"{function['storage']}{function['kind']} {function['name']}"
+                         f"(int n, {function['kind']} seed);\n")
+        if function["declared"]:
+            for text in reversed(function["versions"]):
+                parts.append(self.prototype(function, text) + ";\n")
+        for index in range(len(function["versions"])):
+            parts.append(self.version(function, index))
+        return parts
+
+    def source(self):
+        parts = ["#include <stdio.h>\n", HOOKS, FAKE_MODEL]
+        for function in self.functions:
+            name, kind = function["name"], function["kind"]
+            parts.append(f"int ran_{name};\n")
+            parts.extend(self.definitions(function))
+            parts.append(f"static {kind} (*const stored_{name})(int, {kind}) = {name};\n")
+            parts.append(f"static {kind} call_{name}(int n) {{ return {name}(n, 3); }}\n")
+        parts.append("int main(void) {\n")
+        for function in self.functions:
+            name, kind = function["name"], function["kind"]
+            form = "%.1f" if kind == "double" else "%ld"
+            cast = "(double)" if kind == "double" else "(long)"
+            parts.append(f"    {kind} (*volatile taken_{name})(int, {kind}) = {name};\n")
+            for call in (f"{name}(5, 2)", f"call_{name}(4)", f"stored_{name}(3, 1)",
+                         f"taken_{name}(2, 7)"):
+                parts.append(f'    printf("{name} {form} %d\\n", {cast}{call}, ran_{name});\n')
+            parts.append(f'    printf("{name} same %d\\n", stored_{name} == taken_{name});\n')
+        parts.append("    return 0;\n}\n")
+        return "".join(parts)
+
+    def ran(self, output):
+        """The version each function ran last, by the `ran_` value its
+        calls printed."""
+        ran = {}
+        for line in output.splitlines():
+            words = line.split()
+            if len(words) == 3 and words[1] != "same":
+                function = next(f for f in self.functions if f["name"] == words[0])
+                ran[words[0]] = function["versions"][int(words[2]) // 1000]
+        return ran
+
+    def expected(self, model):
+        return {function["name"]: expected_version(self.first_order(function), model)
+                for function in self.functions}
+
+    def first_order(self, function):
+        """The versions in the order of their first declarations."""
+        if function["declared"]:
+            return list(reversed(function["versions"]))
+        return list(function["versions"])
+
+    def caller(self):
+        parts = []
+        for function in self.functions:
+            if function["static"] or function["storage"] == "inline ":
+                continue
+            for text in function["versions"]:
+                parts.append(self.prototype(function, text) + ";\n")
+        parts.append("double call_all(void) {\n    double total = 0;\n")
+        for function in self.functions:
+            if not function["static"] and function["storage"] != "inline ":
+                parts.append(f"    total += (double){function['name']}(3, 2);\n")
+        parts.append("    return total;\n}\n")
+        return "".join(parts)
+
+    def library(self):
+        parts = ["#include <stdio.h>\ndouble call_all(void);\n", FAKE_MODEL]
+        for function in self.functions:
+            if not function["static"] and function["storage"] != "inline ":
+                parts.append(f"int ran_{function['name']};\n")
+                parts.extend(self.definitions(function))
+        parts.append('int main(void) { printf("%.1f\\n", call_all()); return 0; }\n')
+        return "".join(parts)
+
+    def exported(self):
+        return any(not function["static"] and function["storage"] != "inline "
+                   for function in self.functions)
+
+
+def elf_symbols(path, names):
+    """The symbols of the multiversioned functions in an object: name, type,
+    binding and visibility (`readelf -sW`). A local static object's number
+    is left out: LLVM numbers a repeated name with one counter for the
+    whole module (`ValueSymbolTable::LastUnique`) and bcc with one for each
+    name, also outside multiversioning (`f.n.1`, then `g.m.2` or `g.m.1`)."""
+    code, out, _ = run(["readelf", "-sW", str(path)])
+    found = []
+    if code != 0:
+        return found
+    for line in out.splitlines():
+        words = line.split()
+        if len(words) == 8 and words[7].split(".")[0] in names:
+            name = words[7]
+            if words[3] == "OBJECT" and words[4] == "LOCAL":
+                name = re.sub(r"\.[0-9]+$", "", name)
+            found.append((name, words[3], words[4], words[5], words[6] == "UND"))
+    return sorted(found)
+
+
+def check_versions(bcc, clang, work, seed, host, arms=None):
+    program = VersionProgram(seed, host["features"])
+    work.mkdir(parents=True, exist_ok=True)
+    source = work / "tv.c"
+    source.write_text(program.source())
+    row = dict(program.facts, oracles={}, arms={}, symbols={}, interlink={})
+    models = {"host": ([], host), "fake": (model_macros(program.model), program.model)}
+    references = {}
+    for mode, (macros, model) in models.items():
+        expected = program.expected(model)
+        outputs = {}
+        for name, command in TARGET_ORACLES.items():
+            executable = work / f"{name}-{mode}.exe"
+            code, _, err = run([clang, *command[1:], "-w", *macros, str(source), "-o",
+                                str(executable)])
+            if code != 0:
+                row["oracles"][f"{name}-{mode}"] = "compile-error: " + last_line(err)
+                continue
+            code, out, _ = run([str(executable)], timeout=30)
+            if code != 0:
+                row["oracles"][f"{name}-{mode}"] = f"run-error: exit {code}"
+                continue
+            outputs[name] = out
+            if program.ran(out) != expected:
+                row["oracles"][f"{name}-{mode}"] = f"version: {program.ran(out)} != {expected}"
+        reference = outputs.get(TARGET_REFERENCE)
+        references[mode] = reference
+        for name, output in outputs.items():
+            row["oracles"].setdefault(f"{name}-{mode}",
+                                      "agree" if output == reference else "disagree")
+        for arm, options in TARGET_ARMS.items():
+            if arms is not None and arm not in arms:
+                continue
+            interpreted = "--interpret" in options
+            # The interpreter models a processor of its own: only one the
+            # program describes is the host's for it.
+            if interpreted and mode == "host":
+                continue
+            key = f"{arm}-{mode}"
+            if interpreted:
+                code, out, err = run([bcc, str(source), f"--target={TARGET}", *options,
+                                      *macros])
+                if code != 0:
+                    row["arms"][key] = {"status": "error", "detail": last_line(err)}
+                    continue
+            else:
+                executable = work / f"{key}.exe"
+                code, _, err = run([bcc, str(source), f"--target={TARGET}", *options,
+                                    *macros, "-o", str(executable)])
+                if code != 0:
+                    row["arms"][key] = {"status": "compile-error", "detail": last_line(err)}
+                    continue
+                code, out, _ = run([str(executable)], timeout=30)
+                if code != 0:
+                    row["arms"][key] = {"status": "run-error", "detail": f"exit {code}"}
+                    continue
+            if interpreted:
+                # The interpreter gives code that takes an indirect
+                # function's address an address of its own (a known
+                # difference, `language-standards.md`), so the stored
+                # pointer and the taken one differ there.
+                out = "\n".join(line for line in out.splitlines()
+                                if " same " not in line) + "\n"
+                compared = "\n".join(line for line in (reference or "").splitlines()
+                                     if " same " not in line) + "\n"
+            else:
+                compared = reference
+            if reference is None:
+                status = {"status": "no-reference"}
+            elif out != compared:
+                status = {"status": "wrong", "detail": out[:400]}
+            elif program.ran(out) != expected:
+                status = {"status": "version", "detail": json.dumps(program.ran(out))}
+            else:
+                status = {"status": "pass"}
+            row["arms"][key] = status
+    row["reference"] = references.get("fake")
+    compare_version_symbols(bcc, clang, work, program, row)
+    interlink_versions(bcc, clang, work, program, row)
+    return row
+
+
+def compare_version_symbols(bcc, clang, work, program, row):
+    """bcc's object against Clang's, with and without `-fvisibility=hidden`."""
+    source = work / "tv.c"
+    names = {function["name"] for function in program.functions}
+    for flags in ([], ["-fvisibility=hidden"]):
+        suffix = "-hidden" if flags else ""
+        reference = work / f"ref{suffix}.o"
+        if run([clang, "-O0", "-w", "-c", *flags, str(source), "-o", str(reference)])[0] != 0:
+            row["symbols"][f"clang{suffix}"] = "reference-error"
+            continue
+        expected = elf_symbols(reference, names)
+        for backend in ("llvm", "native"):
+            mine = work / f"bcc-{backend}{suffix}.o"
+            options = ["-c", *flags]
+            if backend == "native":
+                options += ["--backend=native", "--native-object"]
+            code, _, err = run([bcc, str(source), f"--target={TARGET}", *options, "-o",
+                                str(mine)])
+            key = f"{backend}{suffix}"
+            if code != 0:
+                row["symbols"][key] = "compile-error: " + last_line(err)
+                continue
+            got = elf_symbols(mine, names)
+            row["symbols"][key] = "agree" if got == expected else f"differ: {got} != {expected}"
+
+
+def interlink_versions(bcc, clang, work, program, row):
+    """bcc's versions with Clang's caller, and the other way round, on the
+    program's own processor."""
+    if not program.exported():
+        return
+    library, caller = work / "library.c", work / "caller.c"
+    library.write_text(program.library())
+    caller.write_text(program.caller())
+    macros = model_macros(program.model)
+    outputs = {}
+    for name, (defining, calling) in {"bcc-defines": ("bcc", clang),
+                                      "bcc-calls": (clang, "bcc"),
+                                      "reference": (clang, clang)}.items():
+        objects = []
+        for unit, who in ((library, defining), (caller, calling)):
+            obj = work / f"{name}-{unit.stem}.o"
+            if who == "bcc":
+                command = [bcc, str(unit), f"--target={TARGET}", *macros, "-c", "-o", str(obj)]
+            else:
+                command = [who, "-w", *macros, "-c", str(unit), "-o", str(obj)]
+            code, _, err = run(command)
+            if code != 0:
+                outputs[name] = "compile-error: " + last_line(err)
+                break
+            objects.append(str(obj))
+        else:
+            executable = work / f"{name}.exe"
+            code, _, err = run([clang, *objects, "-o", str(executable)])
+            if code != 0:
+                outputs[name] = "link-error: " + last_line(err)
+                continue
+            code, out, _ = run([str(executable)], timeout=30)
+            outputs[name] = f"exit {code}\n{out}"
+    reference = outputs.get("reference")
+    for name in ("bcc-defines", "bcc-calls"):
+        if name not in outputs:
+            continue
+        if reference is None or not reference.startswith("exit 0\n"):
+            status = "reference-error: " + (reference or "missing")[:200]
+        elif outputs[name] == reference:
+            status = "agree"
+        else:
+            status = outputs[name][:200]
+        row["interlink"][name] = status
+
+
 def cache_key(bcc, clang, arms):
     """What a kept row was made with: the compilers, by path, size and
     time, and the arms; a row made otherwise is made again."""
@@ -457,15 +989,18 @@ def cache_key(bcc, clang, arms):
     return [stamp(bcc), stamp(clang) if clang else None, sorted(arms) if arms else None]
 
 
-def one(bcc, clang, directory, seed, host, arms=None):
+def one(bcc, clang, directory, seed, host, arms=None, attribute="target_clones"):
     work = directory / f"seed-{seed}"
     done = work / "row.json"
-    key = cache_key(bcc, clang, arms)
+    key = cache_key(bcc, clang, arms) + [attribute]
     if done.exists():
         row = json.loads(done.read_text())
         if row.get("key") == key:
             return row
-    row = check(bcc, clang, work, seed, host, arms)
+    if attribute == "target":
+        row = check_versions(bcc, clang, work, seed, host, arms)
+    else:
+        row = check(bcc, clang, work, seed, host, arms)
     row["key"] = key
     done.write_text(json.dumps(row) + "\n")
     return row
@@ -481,20 +1016,30 @@ def main():
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--arms", help="comma-separated arms to run (default: all of "
-                        + ",".join(ARMS) + ")")
+                        + ",".join(ARMS) + ", or with --attribute target of "
+                        + ",".join(TARGET_ARMS) + ")")
+    parser.add_argument("--attribute", choices=["target_clones", "target"],
+                        default="target_clones",
+                        help="GNU target_clones, or Clang's target multiversioning")
     args = parser.parse_args()
+    known = TARGET_ARMS if args.attribute == "target" else ARMS
+    if args.attribute == "target" and not args.clang:
+        parser.error("--attribute target needs --clang, the reference")
     arms = None
     if args.arms:
         arms = args.arms.split(",")
-        unknown = [arm for arm in arms if arm not in ARMS]
+        unknown = [arm for arm in arms if arm not in known]
         if unknown:
             parser.error(f"unknown arms: {unknown}")
     host = host_features()
     args.output.mkdir(parents=True, exist_ok=True)
+    if args.attribute == "target":
+        host = host_model(host, args.clang, args.output)
     seeds = range(args.seed, args.seed + args.count)
     with ThreadPoolExecutor(args.jobs) as pool:
         rows = list(pool.map(
-            lambda seed: one(args.bcc, args.clang, args.output, seed, host, arms), seeds))
+            lambda seed: one(args.bcc, args.clang, args.output, seed, host, arms,
+                             args.attribute), seeds))
     with open(args.output / "results.jsonl", "w") as out:
         for row in rows:
             out.write(json.dumps(row) + "\n")
