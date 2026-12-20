@@ -2081,14 +2081,21 @@ The alias form then declares `name` with `target`'s type, so later code may
 call it, even within the function body or declaration that holds the pragma
 or declares `target`; a `name` declared already stays declared beside it, so
 a later use of it is ambiguous (`reference to 'a' is ambiguous`). Clang drops
-the alias of a `name` whose definition it emits and an alias of an alias,
-keeps the first of two aliases of one name, refuses an alias of itself (a
-cycle) and takes a later tentative definition of `name` into the alias,
+the alias of a `name` whose definition it emits, and an alias of an alias
+where it reads the pragma after the `alias` declaration of `target` (carried
+out later, at that declaration, the pragma makes the alias of the alias),
+keeps the first of two aliases of one name, reports an alias of itself as a
+cycle where it generates code (not under `-fsyntax-only`, nor after another
+error) and takes a later tentative definition of `name` into the alias,
 where GCC refuses any definition of `name` (an `inline` one included), makes
-the alias of an alias and keeps the last. Clang leaves strong a definition it
-emitted before the pragma and an undefined entity it referenced before it
-from code it generates as it reads it: an external definition's body (an
-`extern inline` one included), an external object's initializer, and what
+the alias of an alias in either order of the pragmas, keeps the last, and
+leaves a `name` declared only in a block weak and undefined. A later use of
+a `name` declared before Clang's alias is ambiguous for two objects, or two
+functions with prototypes; a function `name` declared without one stays
+usable. Clang leaves strong a definition it emitted before the pragma and an
+undefined entity it referenced before it from code it generates as it reads
+it: an external definition's body (an `extern inline` one included) with its
+`static` objects' initializers, an external object's initializer, and what
 `used` retains. Clang replaces macros in
 both operands and GCC in neither. A name no declaration answers gets Clang's
 `weak identifier 'x' never declared` after the unit; a malformed pragma each
@@ -2100,8 +2107,13 @@ alias whose target it defines. It refuses by name, under Clang, an alias
 whose `name` names another entity, which Clang makes a second symbol of the
 name beside: one declared before with another kind, type or linkage (a
 `static` one included), with an assembler label, or with a definition Clang
-does not emit (an `inline` one); and under GCC a `static` `name` declared
-after the pragma, which GCC makes a global alias. On WebAssembly a function's
+does not emit (an `inline` one); and under GCC a `static` `name`, or one with
+an assembler label, declared after the pragma, which GCC makes a global
+alias under the pragma's name. Known differences: bcc does not give Clang's
+`-Wignored-attributes` warning that an alias of a weak alias resolves to its
+final target, accepts a repeated identical alias pragma, which GCC 14 writes
+twice and its assembler then refuses, and says `reference to 'a' is
+ambiguous` where Clang says `call to` for a call. On WebAssembly a function's
 alias is exported beside it as another name of the function, as a
 freestanding module exports its external functions (`middle-end.md`, where
 Clang's default hidden visibility exports neither). Semantic analysis also keeps the
