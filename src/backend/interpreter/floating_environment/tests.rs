@@ -77,3 +77,73 @@ fn refusals_on_a_host_that_keeps_no_environment_say_why() {
         cfg!(all(target_arch = "x86_64", feature = "native"))
     );
 }
+
+/// A host C library call runs in the program's rounding mode and raises its
+/// flags there, in an optimized build too. Each closure calls the library
+/// directly on a constant it holds: [`hardware::on_program`] must hide what
+/// the closure holds from the optimizer, which otherwise folds the call in
+/// the default mode (`rint` of 2.5 gives 2, and raises nothing), as it did
+/// with the blocks given other operands. The interpreter's calls go through
+/// function pointers too, which this test leaves out to stay sensitive.
+#[cfg(all(target_arch = "x86_64", feature = "native"))]
+#[test]
+fn library_calls_run_in_the_programs_mode() {
+    unsafe extern "C" {
+        fn rint(x: f64) -> f64;
+        fn nearbyint(x: f64) -> f64;
+        fn lrint(x: f64) -> std::ffi::c_long;
+    }
+    const INEXACT: u8 = 0x20;
+    // x86's rounding control for "upward".
+    let upward = State {
+        rounding: 2,
+        flags:    0,
+        unknown:  None,
+    };
+    let _session = Session::kept(upward);
+    let half = 2.5_f64;
+    // SAFETY: `rint` takes and returns a double.
+    let rounded = on_program(move || unsafe { rint(half) });
+    assert_eq!(rounded.to_bits(), 3.0_f64.to_bits(), "rint(2.5) upward");
+    assert_eq!(
+        current().unwrap().flags & INEXACT,
+        INEXACT,
+        "rint raises inexact"
+    );
+    set(upward);
+    // SAFETY: As above.
+    let rounded = on_program(move || unsafe { nearbyint(half) });
+    assert_eq!(
+        rounded.to_bits(),
+        3.0_f64.to_bits(),
+        "nearbyint(2.5) upward"
+    );
+    assert_eq!(
+        current().unwrap().flags & INEXACT,
+        0,
+        "nearbyint raises nothing"
+    );
+    // SAFETY: As above; `lrint` returns a long.
+    let rounded = on_program(move || unsafe { lrint(half) });
+    assert_eq!(rounded, 3, "lrint(2.5) upward");
+    // 0.3 lies between two doubles; to nearest gives the lower. glibc's
+    // `strtod` rounds in the current mode; the Windows C libraries' round
+    // to nearest in any mode, so there the result would say nothing of
+    // where the call ran.
+    if cfg!(all(target_os = "linux", target_env = "gnu")) {
+        let text = b"0.3\0";
+        let (parsed, read) = on_program(move || crate::float_parsing::host_strtod(text));
+        assert_eq!(
+            (parsed.to_bits(), read),
+            (0x3FD3_3333_3333_3334, 3),
+            "strtod upward"
+        );
+        // The host's own mode came back: to nearest.
+        let (parsed, _) = crate::float_parsing::host_strtod(text);
+        assert_eq!(
+            parsed.to_bits(),
+            0x3FD3_3333_3333_3333,
+            "strtod on the host"
+        );
+    }
+}

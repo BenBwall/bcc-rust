@@ -55,6 +55,16 @@ lto = "fat"
 debug = "full"
 codegen-units = 1
 
+# The tests run the compiler tens of thousands of times, in process and as
+# the `bcc-rust` they build, so it is optimized: on 19 December 2026 a whole
+# run took a third of the processor time it took unoptimized, for a fifth
+# more to build. Assertions and overflow checks stay on, and line tables
+# keep backtraces readable; full debug information made each test binary's
+# link need several more GiB (docs/research/test-suite-time-2026-12-19.md).
+[profile.test]
+opt-level = 1
+debug = "line-tables-only"
+
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 
