@@ -102,6 +102,18 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual(against["clang-pragma-O0 agrees"], 1)
         self.assertEqual(against["clang-pragma-O0 differs"], 1)
 
+    def test_the_clang_references_run_the_given_clang(self):
+        self.assertEqual(harness.reference_command("clang-O2", "/pinned/clang"),
+                         ["/pinned/clang", "-O2", "-ffp-model=strict"])
+        self.assertEqual(harness.reference_command("gcc-O0", "/pinned/clang"),
+                         ["gcc", "-O0", "-frounding-math"])
+
+    def test_the_default_clang_is_the_pinned_one_when_built(self):
+        pinned = [path for path in (harness.PINNED_CLANG,
+                                    harness.PINNED_CLANG.with_suffix(".exe"))
+                  if path.is_file()]
+        self.assertEqual(harness.default_clang(), str(pinned[0]) if pinned else "clang")
+
     @unittest.skipUnless(shutil.which("cc"), "needs a C compiler")
     def test_programs_compile_with_the_host_compiler(self):
         with tempfile.TemporaryDirectory() as directory:
