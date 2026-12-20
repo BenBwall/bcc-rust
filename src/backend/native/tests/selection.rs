@@ -1836,8 +1836,10 @@ block0(v0: ptr):
 
 /// [`assembly`] for a processor with AVX2.
 fn with_avx(ir: &str, target: Target) -> String {
-    let mut code = crate::target::CodeOptions::default();
-    code.x86_features = crate::target::X86Features::from_options(&["-mavx2"].into_iter(), true);
+    let code = CodeOptions {
+        x86_features: crate::target::X86Features::from_options(&["-mavx2"].into_iter(), true),
+        ..CodeOptions::default()
+    };
     assembly_with(ir, target, code)
 }
 

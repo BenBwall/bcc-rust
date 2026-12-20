@@ -751,10 +751,8 @@ fn win64_vectors_travel_whole_as_clang_passes_them() {
                             .any(|error| error.contains("variadic argument on Windows x64")),
                         "{errors:?}"
                     );
-                } else {
-                    lowered.unwrap_or_else(|errors| {
-                        panic!("{identity:?} {options:?} {ty}: {errors:?}")
-                    });
+                } else if let Err(errors) = lowered {
+                    panic!("{identity:?} {options:?} {ty}: {errors:?}");
                 }
             }
         }
