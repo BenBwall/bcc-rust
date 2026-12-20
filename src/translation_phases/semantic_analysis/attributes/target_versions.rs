@@ -630,7 +630,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     ) -> bool {
         let refusal = if self.scope != 0 {
             Some("a block-scope declaration of a multiversioned function")
-        } else if new.inline && new.linkage != Linkage::Internal {
+        } else if new.inline
+            && new.linkage != Linkage::Internal
+            // Clang's `different inline specification` comes first.
+            && old.is_none_or(|(old, _)| self.attributes.versions.inline.contains(&old))
+        {
             Some("a multiversioned function declared 'inline' without 'static'")
         } else {
             let written = self.new_companion(new).or_else(|| {
