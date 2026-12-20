@@ -917,15 +917,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         true
     }
 
-    /// Checks the identifier `e`, which names `binding`, whose result is
-    /// `info`: a multiversioned function without its default version,
-    /// which Clang's overload resolution refuses, has no type.
+    /// Gives the identifier `e`, which names `binding`, its binding's type
+    /// in its result `info`, and checks it: a multiversioned function
+    /// without its default version, which Clang's overload resolution
+    /// refuses, has no type.
     pub(in crate::translation_phases::semantic_analysis) fn version_reference(
         &mut self,
         binding: usize,
         e: &'tu crate::translation_phases::parsing::syntax::Expression<'tu>,
         info: &mut crate::translation_phases::semantic_analysis::ExpressionInfo<'tu>,
     ) {
+        info.ty = self.bindings[binding].ty;
         if !self.attributes.versions.active {
             return;
         }
