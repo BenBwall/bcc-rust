@@ -9,6 +9,8 @@
 //! counting global allocator and needs `--features benchmarking-internals`
 //! for its measurements.
 
+#[path = "../support/huge_pages.rs"]
+mod huge_pages;
 #[path = "../support/native.rs"]
 mod native;
 #[path = "../support/processor_time.rs"]

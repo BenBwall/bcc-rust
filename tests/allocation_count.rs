@@ -36,6 +36,9 @@
 //! command-line compiler rather than a benchmark loop.
 
 #[cfg(test)]
+#[path = "support/huge_pages.rs"]
+mod huge_pages;
+#[cfg(test)]
 #[path = "support/native.rs"]
 mod native;
 

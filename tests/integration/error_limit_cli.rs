@@ -244,10 +244,27 @@ mod tests {
                 .spawn()
                 .and_then(|mut child| {
                     use std::io::Write as _;
-                    child.stdin.take().unwrap().write_all(source.as_bytes())?;
+                    // A personality that refuses an option stops before it
+                    // reads its input, which may close the pipe before this
+                    // writes: the assertions below read what it said.
+                    let written = child.stdin.take().unwrap().write_all(source.as_bytes());
+                    if let Err(error) = written
+                        && error.kind() != std::io::ErrorKind::BrokenPipe
+                    {
+                        return Err(error);
+                    }
                     child.wait_with_output()
                 })
                 .unwrap();
+            // Each invocation reports errors and exits with 1; a signal or
+            // any other status fails, whatever it printed first.
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "{arguments:?}: {:?}\n{}",
+                output.status,
+                stderr(&output)
+            );
             stderr(&output)
         };
         // Clang leaves GCC's spelling unused.
