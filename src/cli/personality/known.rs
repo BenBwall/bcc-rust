@@ -56,6 +56,10 @@ fn knows_name(compiler: Compiler, option: &str, negative: bool) -> bool {
     let option = match (compiler, option) {
         | (Compiler::Clang, "-m80387") => "-mx87",
         | (Compiler::Clang, "-mno-80387") => "-mno-x87",
+        | (Compiler::Clang, "-fno-profile-use") => "-fno-profile-instr-use",
+        | (Compiler::Clang, "-fno-unsigned-char") => "-fsigned-char",
+        | (Compiler::Clang, "-fno-convergent-functions") => "-fconvergent-functions",
+        | (Compiler::Clang, "-fno-unique-source-file-names") => "-funique-source-file-names",
         | _ => option,
     };
     let Some(kind) = option.get(..2) else {
@@ -102,6 +106,42 @@ fn knows_name(compiler: Compiler, option: &str, negative: bool) -> bool {
                 }
             })
     })
+}
+
+/// Whether the pinned Clang knows the `-f` flag `text` as it is spelled:
+/// its `--autocomplete` list names each `-fno-` form it has, so a negation
+/// it lacks (`-fno-instrument-functions`) is unknown even where the
+/// positive form is known, and its driver table holds the flags the list
+/// leaves out (`-fintegrated-as`), as do the options it takes and ignores
+/// ([`clang_ignored`]: `-fpermissive`) and GCC's inlining switch
+/// (`-finline`, `personality/inlining.rs`).
+pub(super) fn clang_knows_flag(text: &str) -> bool {
+    // Options its `--autocomplete` lists that its driver refuses as unknown
+    // arguments in C.
+    const LISTED_ONLY: &[&str] = &[
+        "-fdouble-square-bracket-attributes",
+        "-fno-double-square-bracket-attributes",
+        "-fno-offload-implicit-host-device-templates",
+        "-fobjc-sender-dependent-dispatch",
+    ];
+    !LISTED_ONLY.contains(&text)
+        && (knows_exactly(Compiler::Clang, text)
+            || clang_spelling(text).is_some()
+            || clang_ignored(text).is_some()
+            || matches!(text, "-finline" | "-fno-inline"))
+}
+
+/// Whether the `-f` flag `text` is one of bcc's own options: one bcc's
+/// command line implements that neither GCC 15's `--help` nor the pinned
+/// Clang names (`-ffloatn-types`, `-fms-declspec`). Every personality
+/// passes such an option on to bcc, as it passes `-Xbcc`'s; the set comes
+/// from bcc's parser and the two compilers' lists, not from a list of its
+/// own.
+pub(in crate::cli) fn bcc_own(text: &str) -> bool {
+    text.starts_with("-f")
+        && crate::cli::arguments::implements_language_option(text)
+        && !knows(Compiler::Gcc, text)
+        && !clang_knows_flag(text)
 }
 
 /// What the pinned Clang's driver does with an option it takes and
@@ -496,6 +536,84 @@ fn edit_distance(a: &str, b: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[expect(
+        clippy::disallowed_types,
+        clippy::disallowed_macros,
+        reason = "The test collects the parser's spellings outside compilation arenas."
+    )]
+    /// Every `-f` flag bcc's own command line implements, as its parser
+    /// spells them: the literals of `cli/arguments.rs` and the `-fms-` and
+    /// `-fno-ms-` forms of each Microsoft feature, sorted. Options that take
+    /// a value are left out, as no literal spells their values.
+    fn implemented_flags() -> Vec<String> {
+        let source = include_str!("../arguments.rs");
+        let mut flags: Vec<String> = source
+            .split('"')
+            .skip(1)
+            .step_by(2)
+            .filter(|text| {
+                text.starts_with("-f")
+                    && text.len() > 3
+                    && !text.ends_with('-')
+                    && !text.ends_with('=')
+                    && !text.contains(' ')
+            })
+            .map(str::to_owned)
+            .collect();
+        for feature in crate::configuration::MsvcFeature::ALL {
+            flags.push(format!("-fms-{}", feature.name()));
+            flags.push(format!("-fno-ms-{}", feature.name()));
+        }
+        flags.retain(|flag| crate::cli::arguments::implements_language_option(flag));
+        flags.sort();
+        flags.dedup();
+        flags
+    }
+
+    #[expect(
+        clippy::disallowed_types,
+        reason = "The test builds the expected table outside compilation arenas."
+    )]
+    /// The table `docs/design/driver-modes.md` gives of bcc's `-f` flags
+    /// that at most one of GCC and Clang knows, generated from bcc's parser
+    /// and the two compilers' lists: the GCC personality takes the GCC and
+    /// bcc columns, the Clang personality the Clang and bcc columns.
+    #[test]
+    fn the_option_origin_table_is_current() {
+        use std::fmt::Write as _;
+        let mut table = String::from(
+            "| Option | GCC 15 | Clang 23 | bcc's own |\n| --- | :---: | :---: | :---: |\n",
+        );
+        for flag in implemented_flags() {
+            let (gcc, clang) = (knows(Compiler::Gcc, &flag), clang_knows_flag(&flag));
+            if gcc && clang {
+                continue;
+            }
+            assert_eq!(bcc_own(&flag), !gcc && !clang, "{flag}");
+            let mark = |known: bool| if known { "yes" } else { "" };
+            writeln!(
+                table,
+                "| `{flag}` | {} | {} | {} |",
+                mark(gcc),
+                mark(clang),
+                mark(!gcc && !clang)
+            )
+            .unwrap();
+        }
+        let document = include_str!("../../../docs/design/driver-modes.md");
+        let start = "<!-- option-origin:start -->\n";
+        let end = "<!-- option-origin:end -->";
+        let written = document
+            .split_once(start)
+            .and_then(|(_, rest)| rest.split_once(end))
+            .map(|(table, _)| table);
+        assert_eq!(
+            written,
+            Some(table.as_str()),
+            "docs/design/driver-modes.md's option origin table should read:\n{table}"
+        );
+    }
 
     #[test]
     fn known_options_match_their_forms() {

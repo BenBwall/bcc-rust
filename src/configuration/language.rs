@@ -84,19 +84,24 @@ pub(crate) enum MsvcFeature {
 }
 
 impl MsvcFeature {
+    /// The feature `-fms-NAME` names.
     pub(crate) fn parse(name: &str) -> Option<Self> {
-        match name {
-            | "declspec" => Some(Self::Declspec),
-            | "int-types" => Some(Self::IntTypes),
-            | "calling-conventions" => Some(Self::CallingConventions),
-            | "type-qualifiers" => Some(Self::TypeQualifiers),
-            | "inline" => Some(Self::Inline),
-            | "seh" => Some(Self::Seh),
-            | "asm" => Some(Self::Asm),
-            | "pragma" => Some(Self::Pragma),
-            | "anonymous-structs" => Some(Self::AnonymousStructs),
-            | "va-args" => Some(Self::VaArgs),
-            | _ => None,
+        Self::ALL.into_iter().find(|feature| feature.name() == name)
+    }
+
+    /// The `NAME` of the feature's `-fms-NAME` and `-fno-ms-NAME` options.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            | Self::Declspec => "declspec",
+            | Self::IntTypes => "int-types",
+            | Self::CallingConventions => "calling-conventions",
+            | Self::TypeQualifiers => "type-qualifiers",
+            | Self::Inline => "inline",
+            | Self::Seh => "seh",
+            | Self::Asm => "asm",
+            | Self::Pragma => "pragma",
+            | Self::AnonymousStructs => "anonymous-structs",
+            | Self::VaArgs => "va-args",
         }
     }
 }

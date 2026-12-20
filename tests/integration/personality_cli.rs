@@ -13181,6 +13181,134 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
         }
     }
 
+    /// The `-f` flags of `docs/design/driver-modes.md`'s generated option
+    /// origin table: each flag with whether GCC 15 and Clang 23 know it.
+    fn option_origins() -> Vec<(&'static str, bool, bool)> {
+        let document = include_str!("../../docs/design/driver-modes.md");
+        let (_, rest) = document
+            .split_once("<!-- option-origin:start -->\n")
+            .unwrap();
+        let (table, _) = rest.split_once("<!-- option-origin:end -->").unwrap();
+        table
+            .lines()
+            .skip(2)
+            .map(|row| {
+                let cells: Vec<&str> = row.split('|').map(str::trim).collect();
+                (
+                    cells[1].trim_matches('`'),
+                    cells[2] == "yes",
+                    cells[3] == "yes",
+                )
+            })
+            .collect()
+    }
+
+    /// A personality takes the `-f` flags its compiler knows and bcc's own,
+    /// which reach bcc under every personality, as `-Xbcc` does, and refuses
+    /// a flag only the other compiler has in its compiler's words.
+    #[test]
+    fn personalities_take_their_compilers_flags_and_bccs_own() {
+        let directory = Directory::new();
+        directory.write("f.c", "_Float32 x = 1.0f32;\n");
+        directory.write("p.c", "int x;\n");
+        let origins = option_origins();
+        assert!(origins.iter().any(|&(flag, ..)| flag == "-ffloatn-types"));
+        // Each personality's way to check a unit, without its compiler's
+        // `_FloatN` types.
+        let modes: [(&str, &[&str]); 8] = [
+            (
+                "--gcc-mode",
+                &["--target=x86_64-unknown-linux-gnu", "-fsyntax-only"],
+            ),
+            (
+                "--clang-mode",
+                &["--target=x86_64-unknown-linux-gnu", "-fsyntax-only"],
+            ),
+            (
+                "--zig-cc-mode",
+                &["-target", "x86_64-linux-gnu", "-fsyntax-only"],
+            ),
+            (
+                "--icx-mode",
+                &["--target=x86_64-unknown-linux-gnu", "-fsyntax-only"],
+            ),
+            ("--tcc-mode", &["-E"]),
+            ("--clang-cl-mode", &["/nologo", "/Zs"]),
+            ("--msvc-mode", &["/nologo", "/Zs"]),
+            ("--icx-cl-mode", &["/nologo", "/Zs"]),
+        ];
+        for (mode, check) in modes {
+            for &(flag, gcc, clang) in &origins {
+                if gcc || clang {
+                    continue;
+                }
+                let mut args = check.to_vec();
+                args.extend([flag, "p.c"]);
+                let output = directory.bcc(mode, &args);
+                assert_eq!(
+                    output.status.code(),
+                    Some(0),
+                    "{mode} {flag}: {}",
+                    stderr(&output)
+                );
+                let text = stderr(&output);
+                assert!(
+                    !["warning", "error", "unknown", "ignor", "D9002"]
+                        .iter()
+                        .any(|word| text.contains(word)),
+                    "{mode} {flag}: {text}"
+                );
+            }
+            // The flag reaches bcc, alone and through `-Xbcc`, where the
+            // types are not the compiler's own.
+            if mode != "--gcc-mode" && mode != "--tcc-mode" {
+                for spelled in [&["-ffloatn-types"][..], &["-Xbcc", "-ffloatn-types"]] {
+                    let mut args = check.to_vec();
+                    args.extend(spelled);
+                    args.push("f.c");
+                    let output = directory.bcc(mode, &args);
+                    assert_eq!(
+                        output.status.code(),
+                        Some(0),
+                        "{mode} {spelled:?}: {}",
+                        stderr(&output)
+                    );
+                }
+            }
+        }
+        for &(flag, gcc, clang) in &origins {
+            let refused = |mode: &str| {
+                directory.bcc(
+                    mode,
+                    &[
+                        "--target=x86_64-unknown-linux-gnu",
+                        "-fsyntax-only",
+                        flag,
+                        "p.c",
+                    ],
+                )
+            };
+            if gcc && !clang {
+                let output = refused("--clang-mode");
+                assert_eq!(output.status.code(), Some(1), "{flag}");
+                assert_eq!(
+                    stderr(&output),
+                    format!("clang: error: unknown argument: '{flag}'\n"),
+                    "{flag}"
+                );
+            }
+            if clang && !gcc {
+                let output = refused("--gcc-mode");
+                assert_eq!(output.status.code(), Some(1), "{flag}");
+                assert!(
+                    stderr(&output).contains(&format!("unrecognized command-line option '{flag}'")),
+                    "{flag}: {}",
+                    stderr(&output)
+                );
+            }
+        }
+    }
+
     #[test]
     fn packing_options_set_the_default_packing() {
         let directory = Directory::new();
