@@ -197,7 +197,7 @@ impl<'s> ResultPlan<'s> {
                 second:        Some(Type::F128),
                 second_offset: 16,
                 align:         raised(layout, Align::from_bytes(16).expect("a power of two")).align,
-                whole:         u8::try_from(layout.size).expect("a vector register's size"),
+                whole:         u16::try_from(layout.size).expect("four vector registers' size"),
             },
         }
     }

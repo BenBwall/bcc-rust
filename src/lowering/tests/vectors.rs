@@ -758,3 +758,64 @@ fn win64_vectors_travel_whole_as_clang_passes_them() {
         }
     }
 }
+
+/// Clang returns a vector whole when four of the function's widest
+/// registers hold it, 128 bytes in YMM0 to YMM3 with AVX and 256 bytes in
+/// ZMM0 to ZMM3 with AVX512F, and a larger one through memory, as LLVM
+/// demotes it; GCC returns any vector of more than 64 bytes through memory.
+/// Measured with the pinned Clang 23.1.5 and GCC 14 (`-S`).
+#[test]
+fn clang_returns_what_four_registers_hold_whole() {
+    use crate::configuration::CompilerIdentity;
+    let source = |bytes: u32| {
+        format!("typedef int V __attribute__((vector_size({bytes}))); V f(V *p) {{ return *p; }}")
+    };
+    for (bytes, options, whole) in [
+        (128, &[][..], false),
+        (128, &["-mavx2"], true),
+        (128, &["-mavx512f"], true),
+        (256, &["-mavx2"], false),
+        (256, &["-mavx512f"], true),
+        (512, &["-mavx512f"], false),
+    ] {
+        let clang = lower_with(
+            &source(bytes),
+            with_options(CompilerIdentity::Clang, options),
+        )
+        .expect("lowers");
+        assert_eq!(
+            clang.contains(", vector, wide)"),
+            whole,
+            "{bytes} {options:?}\n{clang}"
+        );
+        let gcc = lower_with(&source(bytes), with_options(CompilerIdentity::Gcc, options))
+            .expect("lowers");
+        assert!(!gcc.contains("wide"), "{bytes} {options:?}\n{gcc}");
+    }
+}
+
+/// Between a function with AVX2 and one without, a vector result that
+/// neither returns in registers (256 bytes: more than four YMM registers)
+/// travels alike and the call compiles, as Clang's own build is right; one
+/// the two return differently (128 bytes: memory against YMM0 to YMM3) is
+/// refused, as Clang's build returns wrong values.
+#[test]
+fn mixed_feature_calls_refuse_only_results_returned_differently() {
+    use crate::configuration::CompilerIdentity;
+    let call = |bytes: u32| {
+        format!(
+            "typedef int V __attribute__((vector_size({bytes}))); \
+             __attribute__((target(\"avx2\"))) V f(void); void g(V *p) {{ *p = f(); }}"
+        )
+    };
+    lower_with(&call(256), with_options(CompilerIdentity::Clang, &[]))
+        .unwrap_or_else(|errors| panic!("256: {errors:?}"));
+    let errors = lower_with(&call(128), with_options(CompilerIdentity::Clang, &[]))
+        .expect_err("128 is refused");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("only one has AVX")),
+        "{errors:?}"
+    );
+}

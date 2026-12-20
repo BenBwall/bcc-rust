@@ -1960,7 +1960,7 @@ impl<'t> Cursor<'_, 't> {
         let whole = if self.eat(TokenKind::Ident("whole")) {
             let (token, bytes) = self.unsigned()?;
             let bytes =
-                u8::try_from(bytes).map_err(|_| token.error(ParseErrorKind::NumberTooLarge))?;
+                u16::try_from(bytes).map_err(|_| token.error(ParseErrorKind::NumberTooLarge))?;
             self.expect(TokenKind::Comma, "`,`")?;
             bytes
         } else {

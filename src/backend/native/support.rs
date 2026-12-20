@@ -352,11 +352,14 @@ impl Checker<'_, '_> {
                 // selector's pointer, when its features hold it whole, and
                 // otherwise several, which the selector does not split.
                 | ParamAbi::VectorRegister(layout) if self.win64 => {
-                    let whole = match layout.size {
-                        | 32 => self.avx,
-                        | 64 => self.avx512,
-                        | _ => false,
+                    let width = if self.avx512 {
+                        64
+                    } else if self.avx {
+                        32
+                    } else {
+                        16
                     };
+                    let whole = layout.size <= width;
                     if !whole {
                         return Err(Construct::Win64VectorPieces(layout.size));
                     }
@@ -368,13 +371,13 @@ impl Checker<'_, '_> {
                     return Err(Construct::ZmmVector),
                 | ParamAbi::VectorRegister(layout) =>
                     return Err(Construct::VectorRegister(layout.size)),
-                // `%zmm0` with AVX512F.
-                | ParamAbi::Registers(registers) if registers.whole == 64 && self.avx512 =>
+                // `%zmm0` and on with AVX512F.
+                | ParamAbi::Registers(registers) if registers.whole >= 64 && self.avx512 =>
                     return Err(Construct::ZmmVector),
-                // `%ymm0`, or `%ymm0` and `%ymm1`; without AVX, `%xmm0` to
+                // `%ymm0` and on, up to `%ymm3`; without AVX, `%xmm0` to
                 // `%xmm3`.
                 | ParamAbi::Registers(registers)
-                    if registers.whole != 0 && !matches!(registers.whole, 32 | 64) =>
+                    if registers.whole != 0 && !matches!(registers.whole, 32 | 64 | 128) =>
                     return Err(Construct::VectorRegister(u64::from(registers.whole))),
                 | ParamAbi::Registers(registers) if registers.whole != 0 => {},
                 // Win64's `__int128` result and System V's `__float128` one

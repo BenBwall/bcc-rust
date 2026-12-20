@@ -1209,10 +1209,12 @@ pub(crate) struct ResultRegisters {
     /// The aggregate's alignment, which its return area has.
     pub(crate) align:         Align,
     /// Not zero when the result is one vector of this many bytes, which the
-    /// target's registers hold as they can: with AVX, 32 bytes are YMM0 and 64
-    /// bytes YMM0 and YMM1. `first` and `second` are then the `f128` pieces at
-    /// offsets 0 and 16, as [`Self::parts`] goes on over the rest.
-    pub(crate) whole:         u8,
+    /// target's registers hold as they can, up to four of them: with AVX, 32
+    /// bytes are YMM0, 64 bytes YMM0 and YMM1 and 128 bytes YMM0 to YMM3, and
+    /// with AVX512F 256 bytes are ZMM0 to ZMM3. `first` and `second` are then
+    /// the `f128` pieces at offsets 0 and 16, as [`Self::parts`] goes on over
+    /// the rest.
+    pub(crate) whole:         u16,
 }
 
 impl ResultRegisters {
