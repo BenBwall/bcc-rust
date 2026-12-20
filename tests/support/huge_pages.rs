@@ -1,7 +1,7 @@
 //! Keeps transparent huge pages out of a test binary's process tree.
 //!
-//! bcc advises an arena region as transparent huge pages once it has
-//! committed 8 MiB (`util/memory/vm.rs`). Until 20 December 2026 it
+//! bcc advises an arena region as transparent huge pages once it needs
+//! more than 8 MiB (`util/memory/vm.rs`). Until 20 December 2026 it
 //! advised every region as soon as it was reserved, so the first byte a
 //! compilation wrote to a region made the kernel find and zero a whole
 //! 2 MiB page: on 19 December 2026 a compilation of a small file took

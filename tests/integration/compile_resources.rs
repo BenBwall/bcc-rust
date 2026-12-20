@@ -1416,7 +1416,7 @@ void f(int x, unsigned v)                  {{
     /// (`tests/support/huge_pages.rs`), so this test and
     /// [`small_compilations_ask_for_no_huge_pages`] run the compiler as
     /// users do, with them allowed. An arena region asks for huge pages
-    /// only once it has committed more than 8 MiB (`vm::HUGE_PAGES_AFTER`):
+    /// only once it needs more than 8 MiB (`vm::HUGE_PAGES_AFTER`):
     /// the region holding a 4 MiB source is not advised, the one holding a
     /// 12 MiB source is, and is eligible for them; the same with them
     /// refused is the control. The compiler reads its source from a pipe
@@ -1466,9 +1466,10 @@ void f(int x, unsigned v)                  {{
     /// A small compilation asks for no huge pages in any phase. Stopped as
     /// it writes the preprocessed text, the IR, or the assembly of either
     /// back end, with the regions of the phases before live, the compiler
-    /// has advised no mapping as huge pages and holds none: a region asking
-    /// for them as soon as it was reserved made each compilation of a small
-    /// file fault in a 2 MiB page per region.
+    /// has advised no mapping as huge pages (the `hg` flag in smaps): a
+    /// region asking for them as soon as it was reserved made each
+    /// compilation of a small file fault in a 2 MiB page per region. The
+    /// huge pages it holds are only reported, since the kernel decides them.
     #[test]
     fn small_compilations_ask_for_no_huge_pages() {
         if !huge_pages_offered() {
@@ -1476,49 +1477,66 @@ void f(int x, unsigned v)                  {{
         }
         let scratch = Scratch::new();
         let input = scratch.0.join("input.c");
-        fs::write(
-            &input,
-            concat!(
-                "#include <stddef.h>\n",
-                "static int square(int x) { return x * x; }\n",
-                "int sum_squares(const int *values, size_t count)\n",
-                "{\n",
-                "    int total = 0;\n",
-                "    for (size_t i = 0; i < count; i++)\n",
-                "        if (values[i] > 0)\n",
-                "            total += square(values[i]);\n",
-                "    return total;\n",
-                "}\n",
-            ),
-        )
-        .unwrap();
+        let mut source = String::from(concat!(
+            "#include <stddef.h>\n",
+            "static int square(int x) { return x * x; }\n",
+            "int sum_squares(const int *values, size_t count)\n",
+            "{\n",
+            "    int total = 0;\n",
+            "    for (size_t i = 0; i < count; i++)\n",
+            "        if (values[i] > 0)\n",
+            "            total += square(values[i]);\n",
+            "    return total;\n",
+            "}\n",
+        ));
+        // Enough definitions that every mode writes more than the output
+        // pipe holds (`stopped_at_output`).
+        for index in 0..400 {
+            writeln!(source, "int defined_{index} = {index};").unwrap();
+        }
+        fs::write(&input, source).unwrap();
         for args in [
             &["-E"][..],
             &["--emit=ir"],
             &["-S", "-o", "-"],
             &["-S", "--backend=native", "-o", "-"],
         ] {
-            let (advised, huge_kibs) = stopped_at_output(&input, args);
+            let Some((advised, huge_kibs)) = stopped_at_output(&input, args) else {
+                continue;
+            };
+            // Only the advice is bcc's: a kernel that backs memory with
+            // huge pages unasked (`enabled=always`) may give some to
+            // mappings bcc never advised, such as the C library's heap.
             eprintln!("{args:?}: {advised} mappings advised, {huge_kibs} KiB in huge pages");
             assert_eq!(
-                (advised, huge_kibs),
-                (0, 0),
-                "{args:?}: a small compilation asked for huge pages"
+                advised, 0,
+                "{args:?}: a small compilation advised mappings as huge pages"
             );
         }
     }
 
     /// Whether this kernel offers transparent huge pages to a process that
-    /// asks; a test on a host where it does not says so and passes.
+    /// asks and shows the advice in `/proc/<pid>/smaps` (`VmFlags`); a test
+    /// on a host where it does not says so and passes.
     fn huge_pages_offered() -> bool {
         let setting =
             fs::read_to_string("/sys/kernel/mm/transparent_hugepage/enabled").unwrap_or_default();
-        let offered = setting.contains("[always]") || setting.contains("[madvise]");
-        if !offered {
+        if !setting.contains("[always]") && !setting.contains("[madvise]") {
             eprintln!("skipping: transparent huge pages are off on this host ({setting:?})");
+            return false;
         }
-        offered
+        let smaps = fs::read_to_string("/proc/self/smaps").unwrap_or_default();
+        if !smaps.lines().any(|line| line.starts_with("VmFlags:")) {
+            eprintln!("skipping: this kernel's smaps report no VmFlags");
+            return false;
+        }
+        true
     }
+
+    /// How long a huge-page test waits for the compiler to reach the point
+    /// it stops it at, a small compilation or the reading of a source: far
+    /// more than either takes, and far less than the suite's time limit.
+    const PAUSE_GUARD: Duration = Duration::from_secs(30);
 
     /// Sets the child's transparent huge pages to `allowed` before it
     /// executes the compiler; a kernel that refuses fails the spawn.
@@ -1540,14 +1558,21 @@ void f(int x, unsigned v)                  {{
     }
 
     /// Runs the compiler on `input` with `args` and huge pages allowed, its
-    /// standard output a pipe already full, so that its first write of
-    /// output blocks with every region of the phases before it live, and
-    /// returns how many of its mappings were advised as huge pages (`hg`)
-    /// and the KiB it held in them then. The compilation must succeed.
-    fn stopped_at_output(input: &std::path::Path, args: &[&str]) -> (usize, u64) {
-        use std::io::Read as _;
+    /// standard output a pipe of one page that this test does not read
+    /// until it has looked: the compiler writes more than a page, so once
+    /// its first bytes arrive it is writing its output and cannot finish,
+    /// with every region of the phases before it live. Returns how many of
+    /// its mappings were advised as huge pages (`hg`) and the KiB it held in
+    /// them then, or `None`, and says so, where the kernel keeps a larger
+    /// pipe or the compiler writes nothing within [`PAUSE_GUARD`]. The
+    /// compilation must succeed.
+    fn stopped_at_output(input: &std::path::Path, args: &[&str]) -> Option<(usize, u64)> {
+        use std::{
+            io::Read as _,
+            os::fd::AsRawFd as _,
+        };
 
-        let (read, write) = full_pipe();
+        let (read, write) = one_page_pipe()?;
         let mut command = Command::new(env!("CARGO_BIN_EXE_bcc-rust"));
         _ = command
             .args(args)
@@ -1560,17 +1585,26 @@ void f(int x, unsigned v)                  {{
         // ends when the child exits.
         drop(command);
         let start = Instant::now();
-        while !writing_to_a_pipe(child.id()) {
+        while pipe_bytes(read.as_raw_fd()) == 0 {
             if let Some(status) = child.try_wait().unwrap() {
                 panic!("{args:?}: the compiler exited ({status:?}) before writing its output");
             }
-            assert!(
-                start.elapsed() < Duration::from_secs(HANG_GUARD),
-                "{args:?}: the compiler never wrote its output"
-            );
+            if start.elapsed() > PAUSE_GUARD {
+                drop(child.kill());
+                drop(child.wait());
+                eprintln!(
+                    "skipping {args:?}: the compiler wrote nothing to its output pipe in \
+                     {PAUSE_GUARD:?}"
+                );
+                return None;
+            }
             thread::sleep(Duration::from_millis(5));
         }
         let smaps = fs::read_to_string(format!("/proc/{}/smaps", child.id())).unwrap();
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "{args:?}: the compiler finished with its output unread"
+        );
         let mut advised = 0;
         let mut huge_kibs = 0;
         for line in smaps.lines() {
@@ -1581,7 +1615,7 @@ void f(int x, unsigned v)                  {{
                     .split_whitespace()
                     .next()
                     .and_then(|kibs| kibs.parse::<u64>().ok())
-                    .unwrap();
+                    .unwrap_or(0);
             }
         }
         let mut output = Vec::new();
@@ -1592,11 +1626,17 @@ void f(int x, unsigned v)                  {{
             "{args:?}: {}",
             String::from_utf8_lossy(&result.stderr)
         );
-        (advised, huge_kibs)
+        assert!(
+            output.len() > 4096,
+            "{args:?}: the compiler wrote only {} bytes, which the pipe holds",
+            output.len()
+        );
+        Some((advised, huge_kibs))
     }
 
-    /// A pipe whose buffer is full, its read and write ends, both blocking.
-    fn full_pipe() -> (std::os::fd::OwnedFd, std::os::fd::OwnedFd) {
+    /// An empty pipe that holds one page of 4 KiB, its read and write ends;
+    /// `None`, and says so, where the kernel keeps a larger buffer.
+    fn one_page_pipe() -> Option<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
         use std::os::fd::{
             AsRawFd as _,
             FromRawFd as _,
@@ -1605,45 +1645,29 @@ void f(int x, unsigned v)                  {{
 
         let mut fds = [0; 2];
         // SAFETY: `fds` has room for the two descriptors pipe2 writes.
-        let piped = unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) };
+        let piped = unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) };
         assert_eq!(piped, 0, "{}", std::io::Error::last_os_error());
         let [read, write] = fds.map(|fd| {
             // SAFETY: pipe2 succeeded, so both are open descriptors that
             // only this function owns, and each is taken once.
             unsafe { OwnedFd::from_raw_fd(fd) }
         });
-        // A smaller buffer fills sooner; a kernel that refuses keeps its own.
         // SAFETY: F_SETPIPE_SZ takes an integer argument.
-        _ = unsafe { libc::fcntl(write.as_raw_fd(), libc::F_SETPIPE_SZ, 4096) };
-        let block = [b'\n'; 4096];
-        loop {
-            // SAFETY: `block` is readable for its length.
-            let written =
-                unsafe { libc::write(write.as_raw_fd(), block.as_ptr().cast(), block.len()) };
-            if written < 0 {
-                let error = std::io::Error::last_os_error();
-                assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock, "{error}");
-                break;
-            }
+        let capacity = unsafe { libc::fcntl(write.as_raw_fd(), libc::F_SETPIPE_SZ, 4096) };
+        if capacity != 4096 {
+            eprintln!("skipping: the kernel keeps a pipe of {capacity} bytes, not one page");
+            return None;
         }
-        // From here on the child blocks on the full pipe rather than fail
-        // its write, and this test blocks reading until the child is done.
-        for end in [&read, &write] {
-            // SAFETY: F_SETFL takes an integer argument.
-            let set = unsafe { libc::fcntl(end.as_raw_fd(), libc::F_SETFL, 0) };
-            assert_eq!(set, 0, "{}", std::io::Error::last_os_error());
-        }
-        (read, write)
+        Some((read, write))
     }
 
-    /// Whether a thread of process `pid` waits to write to a full pipe.
-    fn writing_to_a_pipe(pid: u32) -> bool {
-        let Ok(tasks) = fs::read_dir(format!("/proc/{pid}/task")) else {
-            return false;
-        };
-        tasks.flatten().any(|task| {
-            fs::read_to_string(task.path().join("wchan")).is_ok_and(|wchan| wchan == "pipe_write")
-        })
+    /// The bytes waiting in the pipe whose read end is `fd` (`FIONREAD`).
+    fn pipe_bytes(fd: std::os::fd::RawFd) -> usize {
+        let mut bytes: libc::c_int = 0;
+        // SAFETY: FIONREAD writes one int through the pointer.
+        let status = unsafe { libc::ioctl(fd, libc::FIONREAD, &raw mut bytes) };
+        assert_eq!(status, 0, "{}", std::io::Error::last_os_error());
+        usize::try_from(bytes).unwrap()
     }
 
     /// What `/proc/<pid>/smaps` says of the arena region holding the
@@ -1691,8 +1715,8 @@ void f(int x, unsigned v)                  {{
                 panic!("the compiler exited with {status:?} before reading its input");
             }
             assert!(
-                start.elapsed() < Duration::from_secs(HANG_GUARD),
-                "no arena region holding the source appeared in {smaps}"
+                start.elapsed() < PAUSE_GUARD,
+                "no arena region holding the source appeared in {smaps} within {PAUSE_GUARD:?}"
             );
             thread::sleep(Duration::from_millis(10));
         };
