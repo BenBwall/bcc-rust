@@ -862,7 +862,7 @@ pub(super) fn forms() -> Vec<MInst> {
         ].into_iter().flat_map(|op| {
             vector_forms.map(|form| MInst::Vector { op, form, imm: 9, dst: v(), src: v() })
         }).collect::<Vec<_>>(),
-        VectorMove => vector_forms.into_iter().flat_map(|form| {
+        VectorMove => vector_forms.into_iter().chain([VectorForm::Evex512]).flat_map(|form| {
             [true, false].map(|load| MInst::VectorMove { form, load, reg: v(), mem: mem() })
         }).collect::<Vec<_>>(),
         VZero => [false, true].map(|all| MInst::VZero { all }),

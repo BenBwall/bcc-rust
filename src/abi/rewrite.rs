@@ -985,7 +985,7 @@ impl<'a> Rewriter<'a, '_, '_, '_> {
         }
         if self.convention == Convention::Win64 {
             let slot = self.win64_va_arg(list);
-            let address = match win64::argument(layout) {
+            let address = match win64::argument(layout, false) {
                 | ArgPlan::Registers { .. } => slot,
                 | _ =>
                     self.builder

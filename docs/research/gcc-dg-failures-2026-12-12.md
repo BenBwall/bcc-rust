@@ -1704,3 +1704,62 @@ Clang's attribute namespace under the GCC identity) a `-Werror` or
 `dg-warning` test could meet: 1,988 / 1,990; 2,010 / 2,012 / 2,017 / 2,019
 and 2,007 in all four; 2,019 / 2,025 / 2,026 / 2,032 and 2,016 in all four,
 every test and failing message as on `ea6fac64d`.
+
+## Rerun on `main` at `a3982f96b` (2026-12-20)
+
+Run as the 2026-12-18 rerun: the tracked runner, GCC identity, three
+workers, a 60-second deadline. The binary is the dev-profile build of
+`main` after #542 and #544 to #556 (`build/scratch.sweep1220/runs.sh`, part
+of the [regression sweep](regression-sweep-2026-12-20.md); the
+[2026-12-20 torture record](gcc-torture-execute-linux-2026-12-20.md) has
+the other surveys). The baseline is the binary of `9eacc239a` (#545's
+merge, the end of the 2026-12-18 sweep), run with its own runner beside
+`main` at the same time. Its counts equal the 2026-12-18 rerun's:
+
+| Binary | Runner flags | A0 pass | B0 pass | A1 pass | B1 pass | Pass in every arm run |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `9eacc239a` | none | 1,988 | 1,990 | | | 1,988 |
+| `main` at `a3982f96b` | none | 1,987 | 1,989 | | | 1,987 |
+| `9eacc239a` | all three | 2,010 | 2,012 | 2,017 | 2,019 | 2,007 |
+| `main` at `a3982f96b` | all three | 2,009 | 2,011 | 2,016 | 2,018 | 2,006 |
+| `9eacc239a` | all three, `--implemented-options` | 2,019 | 2,025 | 2,026 | 2,032 | 2,016 |
+| `main` at `a3982f96b` | all three, `--implemented-options` | 2,018 | 2,024 | 2,025 | 2,031 | 2,015 |
+
+Two tests changed class, the same way in every arm of all three countings,
+and both changes are #546's:
+
+- **`pr91734`**: pass → refused by name ("not yet supported by lowering: an
+  `optimize` attribute option that would change what the program means,
+  such as `wrapv`, `fast-math` or `no-builtin`"). Its ten functions carry
+  `optimize ("Ofast")`. The baseline ignored the attribute and computed the
+  exact `sqrtf` comparisons the test checks. #546 refuses the `fast-math`
+  family in the attribute and the pragma because bcc has no per-function
+  options (`language-standards.md`). Ignoring a permissive option would be
+  sound, which the sweep record discusses (O3).
+- **`sinatan-1`**: wrong result → refused by name, for the same attribute.
+  Its expected output needs GCC's `sin (atan (x))` fold under `Ofast`, so it
+  stays a failure, now one named for its cause. It was the cluster O entry
+  "`-Ofast` (and GCC's `sin (atan (x))` fold)".
+
+Every other arm failing in both runs fails with the same message (256, 410
+and 366 such arms), except the eight `torture/float128x-*` tests (all
+arms, all countings): their first error is now "unknown type name
+`_Float128x`", which comes first in the source, before "invalid floating
+constant". That is #542's reading order, and their class is unchanged. The
+per-test failure table of "Review round (2026-12-17)" therefore holds, with
+`pr91734` added to cluster O (refused by name: one option each) beside
+`sinatan-1`.
+
+What else the merged pull requests could have changed here and did not:
+#548's and #555's warnings (no run test uses `-Werror` on them; the runner
+reads no warnings); #551's rule for declaring GCC's builtins (every test
+that includes `<x86intrin.h>` or `<immintrin.h>` has its class); #553's
+AVX-512 headers and vector-call refusal (no run test passes a vector
+between functions of different features); #554's interpreter rounding
+barrier (no interpreter arm here); #556's huge pages (no run reached the
+deadline or the memory cap).
+
+WebAssembly (GCC identity, no runner flags, W0), against #550's merged run
+in the [WebAssembly triage](wasm-arm-triage-2026-12-19.md): 1,800 and
+1,800, every test with its class and every failing arm (317) with its
+message.

@@ -934,6 +934,16 @@ impl<'a> Code<'a> {
     /// and fixup a memory `rm` needs; `has_rex` picks the GOT relocation
     /// the linker may relax.
     fn modrm(&mut self, reg: u8, rm: Operand<'a>, has_rex: bool) -> Result<()> {
+        self.modrm_scaled(reg, rm, has_rex, 1)
+    }
+
+    /// [`Code::modrm`] whose 8-bit displacement counts units of `unit`
+    /// bytes: EVEX's compressed displacement (disp8*N), where `unit` is
+    /// the memory operand's size, so a displacement that is not a multiple
+    /// of it, or whose quotient does not fit a byte, takes four bytes.
+    /// Intel SDM Vol. 2A, §2.7.5, "Compressed Displacement (disp8*N)
+    /// Support in EVEX".
+    fn modrm_scaled(&mut self, reg: u8, rm: Operand<'a>, has_rex: bool, unit: i64) -> Result<()> {
         if let Operand::Reg(r) = rm {
             self.byte(0xC0 | ((reg & 7) << 3) | (r.id & 7))?;
             return Ok(());
@@ -991,10 +1001,11 @@ impl<'a> Code<'a> {
         } else {
             number(expr).ok()
         };
+        let short = |n: i64| n % unit == 0 && i8::try_from(n / unit).is_ok();
         let mode =
             if rip || base.is_none() || constant == Some(0) && base.is_some_and(|b| b & 7 != 5) {
                 0
-            } else if constant.is_some_and(|n| i8::try_from(n).is_ok()) {
+            } else if constant.is_some_and(short) {
                 1
             } else {
                 2
@@ -1023,7 +1034,7 @@ impl<'a> Code<'a> {
         };
         if let Some(value) = constant {
             signed32(value)?;
-            self.integer(value, bytes)?;
+            self.integer(if mode == 1 { value / unit } else { value }, bytes)?;
         } else {
             if bytes != 4 {
                 return Err(Error("symbolic displacement is not 32 bits"));
@@ -1152,9 +1163,11 @@ struct Register {
     id:   u8,
     bits: u8,
     /// A vector register: `%xmm0`-`%xmm15`, or with `ymm` their 32-byte
-    /// `%ymm` forms (whose `bits` stay 128, the width the field can hold).
+    /// `%ymm` forms and with `zmm` their 64-byte `%zmm` forms (whose `bits`
+    /// stay 128, the width the field can hold).
     xmm:  bool,
     ymm:  bool,
+    zmm:  bool,
 }
 
 impl Operand<'_> {
@@ -1188,6 +1201,7 @@ impl Operand<'_> {
             Self::Reg(Register {
                 xmm: true,
                 ymm: false,
+                zmm: false,
                 ..
             })
         )
@@ -1195,6 +1209,10 @@ impl Operand<'_> {
 
     fn ymm(self) -> bool {
         matches!(self, Self::Reg(Register { ymm: true, .. }))
+    }
+
+    fn zmm(self) -> bool {
+        matches!(self, Self::Reg(Register { zmm: true, .. }))
     }
 
     fn imm(self) -> Result<i64> {
@@ -1297,16 +1315,19 @@ fn register(text: &str) -> Result<Register> {
         .ok_or(Error("expected register name"))?;
     let vector = name
         .strip_prefix("xmm")
-        .map(|n| (n, false))
-        .or_else(|| name.strip_prefix("ymm").map(|n| (n, true)));
-    if let Some((n, ymm)) = vector {
+        .map(|n| (n, 16))
+        .or_else(|| name.strip_prefix("ymm").map(|n| (n, 32)))
+        .or_else(|| name.strip_prefix("zmm").map(|n| (n, 64)));
+    if let Some((n, bytes)) = vector {
         let id: u8 = n.parse().map_err(|_| Error("invalid vector register"))?;
+        // The sixteen registers VEX names; EVEX's sixteen more are for later.
         return if id < 16 {
             Ok(Register {
                 id,
                 bits: 128,
                 xmm: true,
-                ymm,
+                ymm: bytes == 32,
+                zmm: bytes == 64,
             })
         } else {
             Err(Error("vector register outside the AVX register file"))
@@ -1325,6 +1346,7 @@ fn register(text: &str) -> Result<Register> {
                 bits: 8 << w,
                 xmm:  false,
                 ymm:  false,
+                zmm:  false,
             });
         }
     }
@@ -1345,6 +1367,7 @@ fn register(text: &str) -> Result<Register> {
                 bits,
                 xmm: false,
                 ymm: false,
+                zmm: false,
             });
         }
     }

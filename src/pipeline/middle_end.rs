@@ -185,6 +185,7 @@ fn lower_diagnosed<'tu, 'ir>(
         mut module,
         function_sources,
         call_diagnostics,
+        abi_warnings,
     } = crate::lowering::lower_with_options(
         context,
         syntax,
@@ -272,6 +273,7 @@ fn lower_diagnosed<'tu, 'ir>(
         module,
         call_diagnostics,
         retained_diagnostics,
+        abi_warnings,
     })
 }
 
@@ -430,6 +432,8 @@ pub(crate) struct DiagnosedModule<'ir> {
     pub(crate) module:               Module<'ir>,
     pub(crate) call_diagnostics:     &'ir [crate::lowering::CallDiagnostic],
     pub(crate) retained_diagnostics: &'ir [crate::lowering::CallDiagnostic],
+    /// `-Wpsabi`'s warnings, which code generation reports.
+    pub(crate) abi_warnings:         &'ir [crate::lowering::AbiWarning<'ir>],
 }
 
 /// Why the middle end produced no module.

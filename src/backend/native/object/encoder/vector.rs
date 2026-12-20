@@ -69,8 +69,8 @@ pub(super) fn instruction<'a>(name: &str, args: &'a str) -> Result<Code<'a>> {
 pub(super) fn validate(name: &str, operands: &[Operand<'_>]) -> Result<()> {
     let accepted = match (name, operands) {
         | ("vmovups", &[a, b]) =>
-            matches!(a, Operand::Mem { .. }) && (b.xmm() || b.ymm())
-                || matches!(b, Operand::Mem { .. }) && (a.xmm() || a.ymm()),
+            matches!(a, Operand::Mem { .. }) && (b.xmm() || b.ymm() || b.zmm())
+                || matches!(b, Operand::Mem { .. }) && (a.xmm() || a.ymm() || a.zmm()),
         | ("vzeroupper" | "vzeroall" | "xgetbv", operands) => operands.is_empty(),
         | ("vfmadd213ss" | "vfmadd213sd", &[a, b, c]) => Shape::Xm.accepts(a) && b.xmm() && c.xmm(),
         | (name, operands) => match spec(name) {
@@ -277,7 +277,9 @@ impl<'a> Code<'a> {
         Ok(())
     }
 
-    /// `vmovups`: a load (`b` the register) or a store of 16 or 32 bytes.
+    /// `vmovups`: a load (`b` the register) or a store of 16 or 32 bytes
+    /// (`VEX.128`/`VEX.256.0F.WIG 10`/`11 /r`) or of 64
+    /// (`EVEX.512.0F.W0 10`/`11 /r`). Intel SDM Vol. 2B, "MOVUPS".
     fn vector_move(&mut self, a: Operand<'a>, b: Operand<'a>) -> Result<()> {
         let load = matches!(b, Operand::Reg(_));
         let (reg, mem) = if load { (b, a) } else { (a, b) };
@@ -286,7 +288,43 @@ impl<'a> Code<'a> {
             map:  1,
             byte: if load { 0x10 } else { 0x11 },
         };
+        if reg.zmm() {
+            return self.evex512(opcode, reg.reg()?, mem);
+        }
         self.vex(opcode, reg.ymm(), 0, reg.reg()?, mem)
+    }
+
+    /// A 512-bit EVEX instruction without an opmask, zeroing or broadcast,
+    /// whose `vvvv` names no register: the prefix `62`, then `P0` (`R`,
+    /// `X`, `B` and `R'` inverted, the map), `P1` (`W` = 0, `vvvv` = 1111,
+    /// a fixed 1, `pp`) and `P2` (`z` = 0, `L'L` = 10, `b` = 0, `V'`
+    /// inverted, `aaa` = 0); then the opcode and the operands as
+    /// [`Code::rm`] writes them, an 8-bit displacement counting 64 bytes.
+    /// Intel SDM Vol. 2A, §2.7.1, "Instruction Format and EVEX", and
+    /// §2.7.5.
+    fn evex512(&mut self, opcode: Opcode, reg: u8, rm: Operand<'a>) -> Result<()> {
+        let Opcode { pp, map, byte } = opcode;
+        let (base, index) = match rm {
+            | Operand::Mem {
+                segment: None,
+                base,
+                index,
+                ..
+            } => (base.unwrap_or(0), index.unwrap_or(0)),
+            | _ => return Err(Error("expected memory")),
+        };
+        let r = (!reg >> 3) & 1;
+        let x = (!index >> 3) & 1;
+        let b = (!base >> 3) & 1;
+        let r_high = (!reg >> 4) & 1;
+        self.raw(&[
+            0x62,
+            (r << 7) | (x << 6) | (b << 5) | (r_high << 4) | map,
+            (0b1111 << 3) | (1 << 2) | pp,
+            (0b10 << 5) | (1 << 3),
+        ])?;
+        self.byte(byte)?;
+        self.modrm_scaled(reg, rm, false, 64)
     }
 
     /// A VEX instruction: the two-byte prefix `C5` when the map is `0F` and

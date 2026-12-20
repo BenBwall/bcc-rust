@@ -141,6 +141,7 @@ pub(crate) fn select<'a>(
     selector.pic = options.pic;
     selector.indirect_returns_twice = options.indirect_returns_twice;
     selector.avx = options.avx;
+    selector.avx512 = options.avx512;
     selector.fma = options.fma;
     selector.jump_tables = options.jump_tables;
     selector.func.tracks_sources = options.track_sources;
@@ -389,6 +390,9 @@ pub(crate) struct SelectOptions {
     /// Whether the function's features include AVX, so that its 16-byte
     /// vector instructions take their VEX forms (`isel/vector.rs`).
     pub(crate) avx:                    bool,
+    /// Whether they include AVX512F, so that a 64-byte vector result comes
+    /// back whole in `%zmm0` (`isel/calls.rs`).
+    pub(crate) avx512:                 bool,
     /// Whether they include FMA, so that a fused multiply-add is one
     /// instruction rather than a call of `fmaf` or `fma`.
     pub(crate) fma:                    bool,
@@ -486,6 +490,8 @@ pub(super) struct Selector<'a, 'm, 'ir> {
     pub(super) bases:                  ArenaVec<'a, (Symbol, Reg)>,
     /// [`SelectOptions::avx`].
     pub(super) avx:                    bool,
+    /// [`SelectOptions::avx512`].
+    pub(super) avx512:                 bool,
     /// [`SelectOptions::fma`].
     pub(super) fma:                    bool,
     /// [`SelectOptions::jump_tables`].
@@ -548,6 +554,7 @@ impl<'a, 'm, 'ir> Selector<'a, 'm, 'ir> {
             apply_args: None,
             bases: ArenaVec::new_in(arena),
             avx: false,
+            avx512: false,
             fma: false,
             jump_tables: true,
             switch_edges: ArenaVec::new_in(arena),

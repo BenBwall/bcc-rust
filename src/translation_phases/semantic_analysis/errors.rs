@@ -1092,6 +1092,10 @@ pub(crate) enum SemanticErrorKind {
     CallAttribute,
     /// GNU function `warning` attribute on an emitted direct call.
     CallAttributeWarning,
+    /// GCC's and Clang's `-Wpsabi`: a vector of 32 or 64 bytes travels
+    /// without the feature that changes how it travels, in words lowering
+    /// puts together (`lowering/psabi.rs`).
+    PsAbi,
     /// A use of a declaration marked `deprecated`, whose words semantic
     /// analysis puts together (`attributes/availability.rs`).
     /// C23: §6.7.13.5p6, p. 146; PDF p. 159.
@@ -1496,6 +1500,7 @@ impl SemanticErrorKind {
             | Self::DllImportDropped | Self::DllExportAdded =>
                 Some(DiagnosticGroup::InconsistentDllimport),
             | Self::CallAttributeWarning => Some(DiagnosticGroup::AttributeWarning),
+            | Self::PsAbi => Some(DiagnosticGroup::Psabi),
             | Self::Deprecated => Some(DiagnosticGroup::DeprecatedDeclarations),
             | Self::ImmediateOutOfRange { .. } => Some(DiagnosticGroup::ArgumentOutsideRange),
             | Self::ConstantConversion(_) => Some(DiagnosticGroup::ConstantConversion),
@@ -1583,6 +1588,7 @@ impl SemanticErrorKind {
             | Self::InvalidMachineEntry(fault) => fault.label(),
             | Self::ExcessiveRegsave(_) => "saves every register the callee may change",
             | Self::CallAttribute | Self::CallAttributeWarning => "function attribute diagnostic",
+            | Self::PsAbi => "the vector's convention depends on the feature",
             | Self::Deprecated => "deprecated declaration used here",
             | Self::Unavailable => "unavailable declaration used here",
             | Self::DiscardedResult(_) => "value discarded here",
@@ -1911,6 +1917,7 @@ impl SemanticErrorKind {
         match self {
             | Self::CallAttribute
             | Self::CallAttributeWarning
+            | Self::PsAbi
             | Self::Deprecated
             | Self::Unavailable
             | Self::DiscardedResult(_)
@@ -2053,6 +2060,7 @@ impl SemanticErrorKind {
                     | crate::configuration::DiagnosticGroup::TargetClonesMixedSpecifiers
                     | crate::configuration::DiagnosticGroup::ExcessiveRegsave
                     | crate::configuration::DiagnosticGroup::AttributeWarning
+                    | crate::configuration::DiagnosticGroup::Psabi
                     | crate::configuration::DiagnosticGroup::DllAttributeOnRedeclaration
                     | crate::configuration::DiagnosticGroup::InconsistentDllimport
                     | crate::configuration::DiagnosticGroup::UnknownStdcPragma
@@ -3613,6 +3621,11 @@ impl SemanticErrorKind {
 
     fn attribute_explanation(self) -> (&'static str, &'static str) {
         match self {
+            | Self::PsAbi => (
+                "vector convention without its feature",
+                "System V AMD64 psABI §3.2.3: AVX and AVX512F give vectors of 32 and 64 bytes \
+                 registers of their own",
+            ),
             | Self::CallAttribute | Self::CallAttributeWarning => (
                 "function attribute diagnostic",
                 "GNU error/warning and Clang diagnose_if/unavailable attach a diagnostic to calls",
@@ -4583,6 +4596,7 @@ impl ToDiagnostic for SemanticError {
             self.kind,
             SemanticErrorKind::CallAttribute
                 | SemanticErrorKind::CallAttributeWarning
+                | SemanticErrorKind::PsAbi
                 | SemanticErrorKind::Deprecated
                 | SemanticErrorKind::Unavailable
                 | SemanticErrorKind::DiscardedResult(_)

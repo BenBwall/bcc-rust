@@ -710,7 +710,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                                 cursor,
                                 (target, next_index),
                                 (zero, position),
-                                (source, e.source_vectors),
+                                source,
                             );
                             target = child;
                         }
@@ -2264,8 +2264,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Brace elision descends from `cursor` into its subobject `container`,
     /// whose subobject `index` the element at `position` of its list
     /// initializes next, within the list's zero scope `zero`. A vector's
-    /// lanes are not placed by the plan. `sources` are the element's and its
-    /// expression's provenance.
+    /// lanes are placed as an array's elements are, as GCC and Clang
+    /// initialize them. `source` is the element's provenance.
     /// C99: §6.7.8 paragraph 20, p. 127; PDF p. 139.
     fn plan_descent(
         &self,
@@ -2273,7 +2273,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         cursor: Current<'s>,
         (container, index): (TypeId, u64),
         (zero, position): (u32, usize),
-        (source, expression): (SourceVectors, SourceVectors),
+        source: SourceVectors,
     ) -> Current<'s> {
         let at = self
             .plan_child(cursor.container, &cursor.at, cursor.index, container)
@@ -2281,15 +2281,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 plan.invalidate();
                 cursor.at
             });
-        if self.vector(container).is_some() {
-            plan.unmodeled(
-                Subobject {
-                    offset: at.offset,
-                    ty:     container.qualified(cursor.at.qualifiers),
-                },
-                expression,
-            );
-        }
         let cursor = Current {
             container,
             index,
