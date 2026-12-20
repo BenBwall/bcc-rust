@@ -3846,11 +3846,13 @@ in `SemaDecl.cpp`, `emitMultiVersionFunctions` in `CodeGenModule.cpp`):
   some of them reach other versions' declarations), versions with
   different parameter types (Clang leaves such a version out of the
   resolver), an alias of one version by its mangled name, and a
-  `#pragma weak` naming an external multiversioned function as `NAME` or
-  `TARGET` (Clang carries it out on the declaration it finds where it
+  `#pragma weak` naming a multiversioned function as `NAME` or `TARGET`,
+  external or after a `static` one's first declaration (Clang carries it out on the declaration it finds where it
   reads it: the default becomes weak before a first `default`, a later
   version is `cannot be combined with attribute 'weak'`, and after the
-  second version the set is `never declared`). Attributes
+  second version the set is `never declared`; a `static` function's
+  pragma before all its declarations is `never declared` in both).
+  Attributes
   Clang ignores (an unknown name, `optimize`, `gnu_inline` or `artificial`
   on a function that is not inline) do not block versioning, and of two
   `target` attributes the valid one counts, as in Clang. A non-call
