@@ -3841,14 +3841,28 @@ in `SemaDecl.cpp`, `emitMultiVersionFunctions` in `CodeGenModule.cpp`):
   refused by name, since a caller Clang builds would reach `f.ifunc`,
   which bcc would not define. Every version passes vector arguments, and
   returns 32-byte vectors, as the unit's features have them, so those make
-  versions: Clang passes arguments so too, but its AVX versions return a
-  32-byte vector in YMM where a caller without AVX reads two XMM registers,
-  and its versions return 64-byte and 128-byte vectors apart as well (its
-  own programs then compute wrong results; a Clang-built caller of bcc's
-  versions gets the right ones). Measured by linking bcc's and Clang's
-  units both ways on every back end, for 32, 64 and 128-byte vectors, with
-  and without `-mavx2` and `-mavx512f`: of 432 builds 372 ran right and 60
-  were refused by name, none ran wrong.
+  versions, and a Clang-built caller of bcc's versions gets the right
+  value. Clang passes arguments so too, but its AVX versions return a
+  32-byte vector in YMM where a caller without AVX reads two XMM
+  registers, and its versions return 64-byte and 128-byte vectors apart
+  as well, so its own programs compute wrong values there. A unit that
+  calls or takes the address of an external multiversioned function
+  whose versions return a vector in other registers than the unit reads
+  (a version turning AVX on or off, from 32 bytes; one changing AVX512F
+  alone, from 64), and that does not define every version itself, is
+  refused by name at each reference, since another unit's versions,
+  Clang's among them, would return a value the call does not read; the
+  message suggests compiling the unit with the versions' vector features
+  or returning the vector through a pointer. A unit that defines every
+  version calls bcc's, which return the unit's way. A caller that sees
+  only an ordinary prototype, without `target` attributes, cannot know
+  the function is multiversioned: only the `-Wpsabi` warning at the
+  versions' definitions applies there. Measured by linking bcc's and
+  Clang's units both ways on every back end, direct and indirect calls,
+  for 16, 32 and 64-byte arguments and results, version sets with AVX2,
+  AVX512F and both, with and without `-mavx2` and `-mavx512f`, external
+  and `static`, against the mathematically correct values: no bcc-built
+  program computes a wrong value; the refusals are by name.
 - Every unit reads the indirect function's address from the GOT, on both
   back ends, as it reads that of one it only declares, for a plain `ifunc`
   and `target_clones` too: GNU ld fills the GOT and initialized data of a
@@ -3856,10 +3870,30 @@ in `SemaDecl.cpp`, `emitMultiVersionFunctions` in `CodeGenModule.cpp`):
   PC-relative reference the PLT entry, so Clang's units, which reference
   `f.ifunc` PC-relative in an executable, compare two addresses of it
   unequal there, and so do theirs mixed with bcc's; under LLD, bcc's
-  default linker, every mix agrees. Clang's symbols make an executable's
-  `f.ifunc` preempt a shared library's, which glibc refuses to load under
-  GNU ld (`unsatisfiable circular dependency`), for Clang's programs and
-  bcc's alike. `used` on a set keeps
+  default linker, every mix agrees. Two programs of bcc's fail under GNU
+  ld as Clang's own do, loudly rather than with a wrong call, and run
+  under LLD:
+  - A shared library defining `target` versions and an executable that
+    refers to the function: `lib.c` holds
+    `__attribute__((target("default"))) int f(void) { return 7; }`, the
+    `avx2` version and `int (*lib_pointer(void))(void) { return f; }`;
+    `exe.c` declares both versions and compares `f` with
+    `lib_pointer()`. Built `-fPIC -shared` and `-fPIE -pie` with
+    `-fuse-ld=bfd`, glibc refuses to load it (`IFUNC symbol 'f.ifunc'
+    referenced in 'liblib.so' is defined in the executable and creates
+    an unsatisfiable circular dependency`, exit 127) for the all-Clang
+    build and bcc's alike: every unit that refers to the function defines
+    `f.ifunc`, and the executable's preempts the library's. Avoiding it
+    would leave Clang's symbols (a unit that only declares the versions
+    would refer to `f.ifunc` without defining it) and break links with
+    Clang-built definitions that never refer to the function.
+  - The same two units, both defining `f.ifunc` (or a `target_clones`
+    function on `main` too), under `-fvisibility=hidden` in a PIE: LLVM
+    addresses a hidden indirect function PC-relative, which GNU ld gives
+    the PLT entry, while initialized data (`int (*q)(void) = f;`) holds
+    the chosen function, so the comparison is unequal (exit 99), as in the
+    all-Clang build; bcc's native back end reads the GOT there and agrees.
+  `used` on a set keeps
   its resolver in `llvm.compiler.used`, which cannot hold an indirect
   function. An external version defined before the function became
   multiversioned keeps the plain symbol `f` when no other version is
