@@ -14,6 +14,7 @@
 )]
 mod tests {
     use std::{
+        fmt::Write as _,
         path::PathBuf,
         process::{
             Command,
@@ -658,16 +659,20 @@ mod tests {
         let program = |bytes: usize, texts: &[&str]| {
             let mut source = format!("typedef int V __attribute__((vector_size({bytes})));\n");
             for text in texts {
-                source.push_str(&format!(
-                    "__attribute__((target(\"{text}\"))) V f(V x) {{ return x * 2; }}\n"
-                ));
+                writeln!(
+                    source,
+                    "__attribute__((target(\"{text}\"))) V f(V x) {{ return x * 2; }}"
+                )
+                .unwrap();
             }
-            source.push_str(&format!(
+            writeln!(
+                source,
                 "int main(void) {{ V x; for (int i = 0; i < {lanes}; i++) x[i] = i + 1; V y = \
                  f(x); for (int i = 0; i < {lanes}; i++) if (y[i] != 2 * x[i]) return 1; return \
-                 0; }}\n",
+                 0; }}",
                 lanes = bytes / 4
-            ));
+            )
+            .unwrap();
             source
         };
         let cases = [
