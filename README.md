@@ -654,14 +654,18 @@ each input and phase range (1-3, 1-6, 1-7) in a fresh process and reports
 the operating system's peak commit and peak working set (peak resident
 memory on Unix, where peak commit is unavailable). It then reports each
 arena's high-water mark and the peak region count, reserved address space,
-and arena commit. On Linux, an arena region that has committed 8 MiB requests
-transparent huge pages for the rest and from then on commits whole 2 MiB
-pages, which removes most of a large unit's page faults where the kernel
-grants them. Smaller regions, and so every region of a small compilation, use
-ordinary pages: a huge page for each cost every compilation of a small file
-several milliseconds, and on a host whose free memory is fragmented a large
-unit pays for failed compactions instead
-([start-up cost](docs/research/startup-cost-2026-12-20.md)). Measure start-up
+and arena commit. On Linux, an arena region that needs more than 8 MiB
+requests transparent huge pages for the rest and from then on commits whole
+2 MiB pages, which removes most of a large unit's page faults where the
+kernel grants them. Smaller regions, and so every region of a small
+compilation, use ordinary pages: a huge page for each cost every compilation
+of a small file several milliseconds, and on a host whose free memory is
+fragmented a large unit pays for failed compactions instead
+([start-up cost](docs/research/startup-cost-2026-12-20.md)). That large
+inputs are no slower under this rule was measured on one host whose memory
+was partly fragmented (some huge pages granted, many falling back); large
+units on a host where nearly every huge-page fault succeeds remain
+unmeasured. Measure start-up
 cost as the processor time of many interleaved runs against a `main` binary,
 with the host's huge-page state recorded. Measure Linux performance on Linux
 itself where possible: under WSL 2, each page fault also goes through the

@@ -9,8 +9,9 @@ arena region asked the kernel for transparent huge pages when it was
 reserved, so the first byte written to each of a compilation's dozen-odd
 regions made the kernel find and zero a 2 MiB page, or, with free memory
 fragmented, try and fail to compact memory for one. A region now uses
-ordinary pages until it has committed 8 MiB and asks for huge pages only
-then (`vm::HUGE_PAGES_AFTER`). On this machine that takes 1.0 to 3.7 ms of
+ordinary pages until it needs more than 8 MiB and asks for huge pages
+only then (`vm::HUGE_PAGES_AFTER`); a block allocated larger than that in
+one go is advised from its start. On this machine that takes 1.0 to 3.7 ms of
 processor time off each small compilation (14-30% of it; system time about
 halves) and 8 to 17 MiB off its peak resident set, in every mode and
 personality, with identical output; large inputs keep their huge pages and
@@ -292,11 +293,13 @@ unit (the probe, `lapi.c`) still advises regions. 8 MiB keeps an ordinary
 source file with the C library's headers at no more than one advised
 region, and still advises an amalgamation's biggest regions (the token
 array, the translation-unit arena, semantic analysis's large tables),
-which hold most of its memory. On a host where the kernel grants huge
-pages, a region past the threshold behaves exactly as on `main`; below it,
-it pays at most 8 MiB of ordinary-page faults (2,048 faults, a few
-milliseconds at worst, against a large unit's seconds), and saves the
-zeroing of the rest of each huge page it would not have filled.
+which hold most of its memory. A region past the threshold is not quite
+as on `main`: its first 8 MiB stay in 4 KiB pages, up to 2,048 more minor
+faults per region. The independent review measured 3,700 to 7,000 more
+minor faults on inputs that straddle the threshold (16,000 to 64,000
+small functions), on a host that granted huge pages at the time, with no
+measurable processor cost and peaks 6 to 13 MiB lower. Past the 8 MiB the
+region commits and is backed as on `main`.
 
 ### Large inputs after the change
 
@@ -346,7 +349,9 @@ compared byte for byte on 1,449 files, every fourth of GCC 15.2's
 `--emit=ir`, `--emit=llvm`, LLVM and native assembly (`-S`), and LLVM and
 native objects (`-c`), comparing standard output, diagnostics, exit status
 and the object file (`startup-cost-data/same.sh`). All 20,286 pairs were
-identical.
+identical. These ran with `-w`, so warnings were not compared; the
+independent review ran every tenth file again without `-w` (2,030 pairs,
+diagnostics included), also all identical.
 
 ## What is left, and why
 
