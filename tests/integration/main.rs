@@ -100,6 +100,7 @@ mod target_clones;
 mod target_pragmas;
 mod target_resource_headers;
 mod target_selection;
+mod target_versions;
 mod thread_local_linkage_cli;
 mod torture_regressions;
 mod undefined_sanitizer;

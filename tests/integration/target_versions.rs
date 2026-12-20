@@ -1,0 +1,536 @@
+//! Clang's `target` multiversioning: the versions, resolver and indirect
+//! function bcc makes under Clang's symbols, the order the resolver tests
+//! them in, Clang's diagnostics for the declarations, where the default
+//! version runs alone, GCC's identity, and programs that run the version
+//! a processor selects on every arm (`semantic_analysis/attributes/
+//! target_versions.rs`, `lowering/target_versions.rs`).
+
+#[cfg(test)]
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_methods,
+    clippy::disallowed_macros,
+    reason = "Tests own process output and temporary files."
+)]
+mod tests {
+    use std::{
+        path::PathBuf,
+        process::{
+            Command,
+            Output,
+        },
+        sync::atomic::{
+            AtomicU32,
+            Ordering,
+        },
+    };
+
+    use crate::native::run_native;
+
+    const TARGET: &str = "--target=x86_64-unknown-linux-gnu";
+
+    const VERSIONS: &str = "__attribute__((target(\"default\"))) int f(int x) { return x; \
+                            }\n__attribute__((target(\"avx2\"))) int f(int x) { return x + 1; \
+                            }\n__attribute__((target(\"sse4.2,popcnt\"))) int f(int x) { return x \
+                            + 2; }\n__attribute__((target(\"arch=nehalem\"))) int f(int x) { \
+                            return x + 3; }\n__attribute__((target(\"default\"))) static int \
+                            g(int x) { return x; }\n__attribute__((target(\"bmi\"))) static int \
+                            g(int x) { return -x; }\nint (*p)(int) = f;\nint h(int x) { return \
+                            f(x) + g(x); }\n";
+
+    /// Clang 23's symbols: the default version is `f`, the others `f.`
+    /// with the processor and the features by priority; the indirect
+    /// function `f.ifunc` and the COMDAT resolver are `weak_odr`, and a
+    /// static function's are all local. Calls and addresses reach the
+    /// indirect function.
+    #[test]
+    fn versions_have_clangs_symbols() {
+        let ir = emit_ir(&[], VERSIONS);
+        for line in [
+            "function @f(i32 noundef) -> i32 external {",
+            "function @f.avx2(i32 noundef) -> i32 external target",
+            "function @f.popcnt_sse4.2(i32 noundef) -> i32 external target",
+            "function @f.arch_nehalem(i32 noundef) -> i32 external target",
+            "function @f.resolver() -> ptr selectany nothrow {",
+            "function @f.ifunc(i32 noundef) -> i32 weak ifunc @f.resolver",
+            "function @g(i32 noundef) -> i32 internal {",
+            "function @g.bmi(i32 noundef) -> i32 internal target",
+            "function @g.resolver() -> ptr internal nothrow {",
+            "function @g.ifunc(i32 noundef) -> i32 internal ifunc @g.resolver",
+            "relocs [0: @f.ifunc]",
+            "call @f.ifunc(",
+            "call @g.ifunc(",
+        ] {
+            assert!(ir.contains(line), "{line}\n{ir}");
+        }
+    }
+
+    /// The resolver tests a processor just above its key feature (Nehalem
+    /// above SSE4.2, below POPCNT), a version by its best feature, and
+    /// versions of equal priority in the order of their first
+    /// declarations, then returns the default.
+    #[test]
+    fn the_resolver_tests_in_clangs_priority() {
+        let ir = emit_ir(&[], VERSIONS);
+        let resolver = &ir[ir.find("function @f.resolver").unwrap()..];
+        let at = |name: &str| resolver.find(&format!("func_addr @{name}\n")).unwrap();
+        assert!(at("f.avx2") < at("f.popcnt_sse4.2"), "{resolver}");
+        assert!(at("f.popcnt_sse4.2") < at("f.arch_nehalem"), "{resolver}");
+        assert!(at("f.arch_nehalem") < at("f"), "{resolver}");
+        assert!(
+            resolver.contains("call @__cpu_indicator_init()"),
+            "{resolver}"
+        );
+        let ties = "__attribute__((target(\"avx2,bmi\"))) int \
+                    f(void);\n__attribute__((target(\"default\"))) int \
+                    f(void);\n__attribute__((target(\"avx2\"))) int f(void);\nint g(void) { \
+                    return f(); }\n";
+        let ir = emit_ir(&[], ties);
+        let resolver = &ir[ir.find("function @f.resolver").unwrap()..];
+        assert!(
+            resolver.find("@f.avx2_bmi").unwrap() < resolver.find("@f.avx2\n").unwrap(),
+            "{resolver}"
+        );
+    }
+
+    /// A unit that declares the versions makes the resolver over them, and
+    /// one that refers to nothing makes none.
+    #[test]
+    fn declarations_and_unreferenced_functions() {
+        let declared = "__attribute__((target(\"avx2\"))) int \
+                        f(int);\n__attribute__((target(\"default\"))) int f(int);\nint h(void) { \
+                        return f(1); }\n";
+        let ir = emit_ir(&[], declared);
+        assert!(
+            ir.contains("function @f.avx2(i32 noundef) -> i32 external target"),
+            "{ir}"
+        );
+        assert!(
+            ir.contains("function @f.resolver() -> ptr selectany"),
+            "{ir}"
+        );
+        let unreferenced = "__attribute__((target(\"default\"))) int f(int x) { return x; \
+                            }\n__attribute__((target(\"avx2\"))) int f(int x) { return x + 1; }\n";
+        let ir = emit_ir(&[], unreferenced);
+        assert!(ir.contains("function @f.avx2("), "{ir}");
+        assert!(!ir.contains("resolver"), "{ir}");
+    }
+
+    /// Clang's errors for declarations of a multiversioned function, in its
+    /// words, at its places.
+    #[test]
+    fn clang_refuses_what_clang_refuses() {
+        let default = "__attribute__((target(\"default\"))) int f(int x) { return 0; }\n";
+        let cases: &[(&str, &str)] = &[
+            (
+                "__attribute__((target(\"avx2\"))) int f(int x) { return 1; \
+                 }\n__attribute__((target(\"sse4.2\"))) int f(int x) { return 2; }\nint g(int x) \
+                 { return f(x); }\n",
+                "3:23: error: no matching function for call to 'f'",
+            ),
+            (
+                "__attribute__((target(\"avx2\"))) int f(int x) { return 1; \
+                 }\n__attribute__((target(\"sse4.2\"))) int f(int x) { return 2; }\nint g(void) { \
+                 return f != 0; }\n",
+                "3:22: error: reference to overloaded function could not be resolved; did you \
+                 mean to call it?",
+            ),
+            (
+                "__attribute__((target(\"avx2,bmi\"))) int f(int x) { return 1; \
+                 }\n__attribute__((target(\"bmi,avx2\"))) int f(int x) { return 2; }\n",
+                "2:41: error: multiversioned function redeclarations require identical target \
+                 attributes",
+            ),
+            (
+                "__attribute__((target(\"avx2\"))) int f(int x) { return 0; }\nint g(int x) { \
+                 return f(x); }\n__attribute__((target(\"default\"))) int f(int x) { return 1; }\n",
+                "3:40: error: function declaration cannot become a multiversioned function after \
+                 first usage",
+            ),
+            (
+                "__attribute__((target(\"default\"))) int f() { return 0; }\n",
+                "1:40: error: multiversioned function must have a prototype",
+            ),
+            (
+                "__attribute__((target(\"default\"))) int main(void) { return 0; }\n",
+                "1:40: error: 'main' cannot be a multiversioned function",
+            ),
+            (
+                "__attribute__((target(\"default\"))) int f(int x) { return 0; }\nint f(int);\n",
+                "2:5: error: function declaration is missing 'target' attribute in a \
+                 multiversioned function",
+            ),
+            (
+                "__attribute__((target(\"avx2\"))) static int f(int x) { return 0; }\n",
+                "2:44: error: multiversioned function declaration has a different linkage",
+            ),
+            (
+                "__attribute__((target(\"avx2\"))) long f(int x) { return 0; }\n",
+                "2:38: error: multiversioned function declaration has a different return type",
+            ),
+            (
+                "__attribute__((target(\"avx2\"))) inline int f(int x) { return 0; }\n",
+                "2:44: error: multiversioned function declaration has a different inline \
+                 specification",
+            ),
+            (
+                "__attribute__((target(\"avx2\"), weak)) int f(int x) { return 0; }\n",
+                "2:43: error: attribute 'target' multiversioning cannot be combined with \
+                 attribute 'weak'",
+            ),
+            (
+                "__attribute__((target(\"no-avx2\"))) int f(int x) { return 0; }\n",
+                "2:40: error: function multiversioning doesn't support feature 'no-avx2'",
+            ),
+            (
+                "__attribute__((target(\"f16c\"))) int f(int x) { return 0; }\n",
+                "2:37: error: function multiversioning doesn't support feature 'f16c'",
+            ),
+            (
+                "__attribute__((target(\"arch=x86-64-v3\"))) int f(int x) { return 0; }\n",
+                "2:47: error: function multiversioning doesn't support architecture 'x86-64-v3'",
+            ),
+            (
+                "__attribute__((target(\"avx2\"))) int f(int x) { return 1; \
+                 }\n__attribute__((target(\"avx2\"))) int f(int x) { return 2; }\n",
+                // Clang's `redefinition of 'f'`, in bcc's words for any
+                // redefinition.
+                "3:37: error: identifier is defined more than once",
+            ),
+        ];
+        for (index, &(case, expected)) in cases.iter().enumerate() {
+            // The cases after the seventh add to a default version.
+            let source = if index < 7 {
+                case.to_owned()
+            } else {
+                format!("{default}{case}")
+            };
+            let output = diagnose(&source);
+            assert_eq!(output.status.code(), Some(1), "{source}");
+            assert!(
+                text(&output.stderr).contains(expected),
+                "{source}\nexpected {expected}\n{}",
+                text(&output.stderr)
+            );
+        }
+    }
+
+    /// Clang refuses `target` versions beside `target_clones` on another
+    /// declaration, a second body of a version whose first was read before
+    /// the function was multiversioned, and an assembler label, as its
+    /// `asm` attribute.
+    #[test]
+    fn clang_refuses_mixed_and_repeated_versions() {
+        for (source, expected) in [
+            (
+                "__attribute__((target_clones(\"avx2\", \"default\"))) int f(int x) { return 0; \
+                 }\n__attribute__((target(\"avx2\"))) int f(int x);\n",
+                "2:37: error: multiversioning attributes cannot be combined",
+            ),
+            (
+                "__attribute__((target(\"default\"))) int f(int x) { return 0; \
+                 }\n__attribute__((target(\"avx2\"))) int f(int x) { return 1; \
+                 }\n__attribute__((target_clones(\"avx2\", \"default\"))) int f(int x);\n",
+                "3:55: error: multiversioning attributes cannot be combined",
+            ),
+            // A version whose body was read before the function was
+            // multiversioned has its definition all the same.
+            (
+                "__attribute__((target(\"avx2\"))) int f(int x) { return 1; \
+                 }\n__attribute__((target(\"default\"))) int f(int x) { return 0; \
+                 }\n__attribute__((target(\"avx2\"))) int f(int x) { return 2; }\n",
+                // Clang's `redefinition of 'f'`, in bcc's words for any
+                // redefinition.
+                "3:37: error: identifier is defined more than once",
+            ),
+            (
+                "__attribute__((target(\"default\"))) int f(int x) __asm__(\"ff\");\n",
+                "1:40: error: attribute 'target' multiversioning cannot be combined with \
+                 attribute 'asm'",
+            ),
+        ] {
+            let output = diagnose(source);
+            assert_eq!(output.status.code(), Some(1), "{source}");
+            assert!(
+                text(&output.stderr).contains(expected),
+                "{source}\nexpected {expected}\n{}",
+                text(&output.stderr)
+            );
+        }
+    }
+
+    /// Versions Clang takes: declarations ahead of the definitions, a plain
+    /// declaration before the first `target`, a version added after a call
+    /// once the function is multiversioned, and the same version declared
+    /// again.
+    #[test]
+    fn clang_takes_what_clang_takes() {
+        for source in [
+            "int f(int);\n__attribute__((target(\"avx2\"))) int f(int x) { return 1; \
+             }\n__attribute__((target(\"default\"))) int f(int x) { return 0; }\n",
+            "__attribute__((target(\"default\"))) int f(int x) { return 0; }\nint g(int x) { \
+             return f(x); }\n__attribute__((target(\"avx2\"))) int f(int x) { return 1; \
+             }\n__attribute__((target(\"avx2\"))) int f(int);\n",
+            "__attribute__((target(\"default\"))) static inline int f(int x) { return 0; \
+             }\n__attribute__((target(\"avx2\"))) static inline int f(int x) { return 1; }\nint \
+             g(int x) { return f(x); }\n",
+        ] {
+            let output = diagnose(source);
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{source}\n{}",
+                text(&output.stderr)
+            );
+            assert_eq!(text(&output.stderr), "", "{source}");
+        }
+    }
+
+    /// Where bcc makes no versions, the default version runs, with a
+    /// warning naming why: off GNU/Linux with glibc, where Clang calls a
+    /// resolver, and for a function passing a vector of 32 bytes or more.
+    #[test]
+    fn the_default_version_runs_where_bcc_makes_none() {
+        for target in [
+            "--target=x86_64-unknown-linux-musl",
+            "--target=x86_64-pc-windows-msvc",
+        ] {
+            let output = run(target, &["-w"], VERSIONS);
+            assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+            let ir = text(&output.stdout);
+            assert!(!ir.contains("resolver"), "{target}\n{ir}");
+            assert!(!ir.contains("f.avx2"), "{target}\n{ir}");
+            assert!(ir.contains("call @f("), "{target}\n{ir}");
+            let output = run(target, &[], VERSIONS);
+            assert!(
+                text(&output.stderr).contains("bcc makes no versions of a function on a target"),
+                "{}",
+                text(&output.stderr)
+            );
+        }
+        let vectors = "typedef long long v4 \
+                       __attribute__((vector_size(32)));\n__attribute__((target(\"default\"))) \
+                       int f(v4 x) { return 0; }\n__attribute__((target(\"avx2\"))) int f(v4 x) { \
+                       return 1; }\nint g(v4 x) { return f(x); }\n";
+        let output = compile(&[], vectors);
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        assert!(
+            text(&output.stderr).contains("passing or returning a vector of 32 bytes or more"),
+            "{}",
+            text(&output.stderr)
+        );
+        assert!(!text(&output.stdout).contains("f.avx2"));
+    }
+
+    /// GCC knows `target` multiversioning in C++ only: its identity keeps
+    /// reading another definition as a redefinition, and `default` as no
+    /// options.
+    #[test]
+    fn gcc_identity_keeps_gccs_c() {
+        let output = run(TARGET, &["--compiler-identity=gcc"], VERSIONS);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            text(&output.stderr).contains("defined more than once"),
+            "{}",
+            text(&output.stderr)
+        );
+        let lone = "__attribute__((target(\"default\"))) int f(int x) { return x; }\nint g(void) \
+                    { return f(1); }\n";
+        let output = run(TARGET, &["--compiler-identity=gcc"], lone);
+        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(text(&output.stderr), "");
+        assert!(!text(&output.stdout).contains("resolver"));
+    }
+
+    /// Each version's static objects are its own, named as Clang names
+    /// them: after the plain function for a body emitted before the
+    /// function was multiversioned, else after the version's symbol.
+    #[test]
+    fn each_version_has_its_own_statics() {
+        let statics = "__attribute__((target(\"bmi\"))) int f(void) { static int n; return ++n; \
+                       }\n__attribute__((target(\"avx2\"))) int f(void) { static int n; return \
+                       ++n; }\n__attribute__((target(\"default\"))) int f(void) { static int n; \
+                       return ++n; }\n";
+        let ir = emit_ir(&[], statics);
+        for line in [
+            "global @f.n internal",
+            "global @f.avx2.n internal",
+            "global @f.n.1 internal",
+        ] {
+            assert!(ir.contains(line), "{line}\n{ir}");
+        }
+    }
+
+    /// The program runs the version Clang's resolver selects, on every back
+    /// end and object writer and in the interpreter: for a processor the
+    /// program describes itself (its own `__cpu_model` and an empty
+    /// `__cpu_indicator_init`, which the link takes before the runtime's),
+    /// so that the choice is the same on every host, and on this host's.
+    #[test]
+    fn programs_run_the_selected_version_on_every_arm() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            eprintln!("skipping: indirect functions run on x86-64 GNU/Linux");
+            return;
+        }
+        let program = "#include <stdio.h>\n#ifdef MODEL\nstruct { unsigned vendor, type, subtype, \
+                       features[1]; } __cpu_model = {1, 0, SUBTYPE, {FEATURES}};\nunsigned \
+                       __cpu_features2[3];\nvoid __cpu_indicator_init(void) \
+                       {}\n#endif\n__attribute__((target(\"default\"))) int f(int x) { static int \
+                       n; return x * 10 + ++n; }\n__attribute__((target(\"avx2\"))) int f(int x) \
+                       { return x > 0 ? f(x - 1) + 100 : 7; \
+                       }\n__attribute__((target(\"arch=haswell\"))) int f(int x) { return 2000 + \
+                       x; }\n__attribute__((target(\"sse4.2\"))) int f(int x) { return 3000 + x; \
+                       }\nint (*p)(int) = f;\nint main(void) {\n  printf(\"%d %d\\n\", f(2), \
+                       p(3));\n  return 0;\n}\n";
+        let source = temporary("versions.c");
+        std::fs::write(&source, program).unwrap();
+        let source = source.to_str().unwrap();
+        // Haswell (subtype 13) runs its version; AVX2 (bit 10) and SSE4.2
+        // (bit 8) the AVX2 one; SSE4.2 its own; nothing the default.
+        let models: &[(&str, &str, &str)] = &[
+            ("13", "0", "2002 2003\n"),
+            ("0", "1280", "207 307\n"),
+            ("0", "256", "3002 3003\n"),
+            ("0", "0", "21 32\n"),
+        ];
+        let arms: &[&[&str]] = &[
+            &[],
+            &["--opt=bcc"],
+            &["--backend=native"],
+            &["--backend=native", "--opt=bcc", "--native-object"],
+            &["--backend=native", "-fPIC", "-fstack-protector-all"],
+        ];
+        for &(subtype, features, expected) in models {
+            let subtype = format!("-DSUBTYPE={subtype}");
+            let features = format!("-DFEATURES={features}");
+            for arm in arms {
+                let executable = temporary("versions.exe");
+                let executable = executable.to_str().unwrap();
+                let mut args = vec![
+                    "-DMODEL", &subtype, &features, "-w", source, "-o", executable,
+                ];
+                args.extend_from_slice(arm);
+                let output = bcc(&args);
+                assert_eq!(
+                    output.status.code(),
+                    Some(0),
+                    "{arm:?}: {}",
+                    text(&output.stderr)
+                );
+                let run = run_native(&mut Command::new(executable)).unwrap();
+                assert_eq!(text(&run.stdout), expected, "{subtype} {features} {arm:?}");
+                std::fs::remove_file(executable).unwrap();
+            }
+            for opt in ["--opt=none", "--opt=bcc"] {
+                let output = bcc(&[
+                    "-DMODEL",
+                    &subtype,
+                    &features,
+                    "-w",
+                    "--interpret",
+                    opt,
+                    source,
+                ]);
+                assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+                assert_eq!(text(&output.stdout), expected, "{subtype} {features}");
+            }
+        }
+        // This host's processor, as the runtime reads it.
+        #[cfg(target_arch = "x86_64")]
+        let expected = if std::arch::is_x86_feature_detected!("avx2") {
+            None
+        } else if std::arch::is_x86_feature_detected!("sse4.2") {
+            Some("3002 3003\n")
+        } else {
+            Some("21 32\n")
+        };
+        #[cfg(not(target_arch = "x86_64"))]
+        let expected = Some("21 32\n");
+        let executable = temporary("versions.exe");
+        let executable = executable.to_str().unwrap();
+        let output = bcc(&["-w", source, "-o", executable]);
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        let run = run_native(&mut Command::new(executable)).unwrap();
+        // A Haswell runs its own version, any other AVX2 processor the
+        // AVX2 one.
+        match expected {
+            | Some(expected) => assert_eq!(text(&run.stdout), expected),
+            | None => assert!(
+                ["2002 2003\n", "207 307\n"].contains(&text(&run.stdout).as_str()),
+                "{}",
+                text(&run.stdout)
+            ),
+        }
+        std::fs::remove_file(executable).unwrap();
+        std::fs::remove_file(source).unwrap();
+    }
+
+    fn emit_ir(args: &[&str], source: &str) -> String {
+        let output = compile(args, source);
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        text(&output.stdout)
+    }
+
+    /// Analyzes `source` for x86-64 Linux with Clang's diagnostic format,
+    /// reporting every error.
+    fn diagnose(source: &str) -> Output {
+        let path = temporary("unit.c");
+        std::fs::write(&path, source).unwrap();
+        let output = bcc(&[
+            TARGET,
+            "-ffreestanding",
+            "-fsyntax-only",
+            "--diagnostic-format=clang",
+            "-ferror-limit=0",
+            path.to_str().unwrap(),
+        ]);
+        std::fs::remove_file(&path).unwrap();
+        output
+    }
+
+    /// Lowers `source` for x86-64 Linux with `args`, printing its IR.
+    fn compile(args: &[&str], source: &str) -> Output {
+        run(TARGET, args, source)
+    }
+
+    /// Lowers `source` for `target` with `args`, freestanding, printing its
+    /// IR: lowering's refusals and every diagnostic come before it.
+    fn run(target: &str, args: &[&str], source: &str) -> Output {
+        let path = temporary("unit.c");
+        std::fs::write(&path, source).unwrap();
+        let mut all = vec![target, "-ffreestanding", "--emit=ir"];
+        all.extend_from_slice(args);
+        all.push(path.to_str().unwrap());
+        let output = bcc(&all);
+        std::fs::remove_file(&path).unwrap();
+        output
+    }
+
+    fn bcc(args: &[&str]) -> Output {
+        run_native(
+            Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .args(args)
+                .env("NO_COLOR", "1")
+                .env_remove("CLICOLOR_FORCE"),
+        )
+        .unwrap()
+    }
+
+    fn text(bytes: &[u8]) -> String {
+        String::from_utf8_lossy(bytes).replace("\r\n", "\n")
+    }
+
+    /// A fresh path in the system temporary directory.
+    fn temporary(name: &str) -> PathBuf {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!(
+            "bcc-target-versions-{}-{n}-{name}",
+            std::process::id()
+        ))
+    }
+}
