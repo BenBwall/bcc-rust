@@ -385,7 +385,9 @@ pub(crate) enum UnsupportedAttribute {
     /// `#pragma weak NAME = TARGET` where Clang makes a symbol `NAME` beside
     /// another entity of the name: one declared before with another kind,
     /// type or linkage, with an assembler label, or with a definition it
-    /// does not emit (and GCC's `static` `NAME` declared after the pragma).
+    /// does not emit (and GCC's `static` or labelled `NAME` declared after
+    /// the pragma), or GCC's alias of a GNU `ifunc`, which names the
+    /// resolver's code as a function.
     WeakPragmaAlias,
 }
 
@@ -413,9 +415,9 @@ impl UnsupportedAttribute {
             | Self::FixedEnumMode =>
                 "the `mode` attribute on an enumeration with a fixed underlying type",
             | Self::WeakPragmaAlias =>
-                "`#pragma weak NAME = TARGET` where NAME also names another entity: declared with \
-                 another kind, type or linkage, an assembler label or a definition that is not \
-                 emitted",
+                "`#pragma weak NAME = TARGET` where the compiler makes a second symbol of NAME \
+                 (NAME declared with another kind, type or linkage, an assembler label or a \
+                 definition that is not emitted) or, under GCC, an alias of an indirect function",
             | Self::TargetX87Math =>
                 "a `target` attribute whose `fpmath=` asks for x87 floating-point arithmetic, with \
                  its excess precision",

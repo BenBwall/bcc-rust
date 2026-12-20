@@ -3512,10 +3512,13 @@ impl<'s> Analyzer<'_, '_, 's> {
             }
             let emitted = match usage.owner {
                 | Some(ReferenceOwner::Function(_)) => function_emitted,
+                // A function's static object's initializer goes with the
+                // function.
                 | Some(ReferenceOwner::Object(binding)) => {
                     let entity = self.entity_of(binding);
                     self.bindings[binding].linkage == Linkage::External
                         || self.retained_by_used(entity)
+                        || function_emitted && self.bindings[binding].scope != 0
                 },
                 | None => false,
             };

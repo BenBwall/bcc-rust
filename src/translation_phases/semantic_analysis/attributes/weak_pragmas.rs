@@ -54,6 +54,7 @@ use crate::{
             Namespace,
             ReportOrder,
             SemanticErrorKind,
+            TypeKind,
             UnsupportedAttribute,
             Visibility,
         },
@@ -94,12 +95,17 @@ pub(in crate::translation_phases::semantic_analysis) struct WeakPragmaState<'s> 
     /// Clang: the declarations an alias pragma made, which answer no
     /// pragma, and the alias pragmas carried out before analysis reached
     /// them, by index.
-    clones:             ArenaMap<'s, usize, ()>,
+    clones:             ArenaMap<'s, usize, usize>,
     consumed:           ArenaMap<'s, usize, ()>,
     /// Clang: each name an alias pragma declared again where it was
     /// declared already, from that pragma on, where a use of the name finds
     /// both declarations.
     ambiguous:          ArenaVec<'s, (StringCacheId, SourceVectors)>,
+    /// Clang: the alias pragmas naming themselves, which its code
+    /// generator reports as cycles, and the names of the aliases bcc
+    /// refused by name.
+    cycles:             ArenaVec<'s, SourceVectors>,
+    refused:            ArenaVec<'s, StringCacheId>,
 }
 
 /// Clang: a plain `#pragma weak` as analysis reached it.
@@ -131,6 +137,8 @@ impl<'s> WeakPragmaState<'s> {
             clones:             ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             consumed:           ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             ambiguous:          ArenaVec::new_in(scratch),
+            cycles:             ArenaVec::new_in(scratch),
+            refused:            ArenaVec::new_in(scratch),
         }
     }
 }
@@ -220,9 +228,32 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     self.bindings[entry.binding].kind,
                     BindingKind::Object | BindingKind::Function
                 ) =>
-                self.clang_weak_alias(index, entry.binding),
+            {
+                // A pragma within the last external declaration whose
+                // `TARGET` that declaration declared after it waits for
+                // that declaration, as Clang's does.
+                if self.declared_before_pragma(entry.binding, pragma.source) {
+                    self.clang_weak_alias(index, entry.binding, false);
+                } else if self.bindings[entry.binding].linkage == Linkage::External {
+                    self.clang_weak_alias(index, entry.binding, true);
+                } else {
+                    self.attributes.weak.pending.push(index);
+                }
+            },
             | _ => self.attributes.weak.pending.push(index),
         }
+    }
+
+    /// Whether a declaration of `binding`'s entity was read before the
+    /// pragma at `pragma`.
+    fn declared_before_pragma(&self, binding: usize, pragma: SourceVectors) -> bool {
+        let declared = self
+            .context
+            .token_position(self.bindings[binding].name.source_vectors);
+        let pragma = self.context.token_position(pragma);
+        declared
+            .zip(pragma)
+            .is_none_or(|(declared, pragma)| declared < pragma)
     }
 
     /// After external declaration `root`: notes, under the Clang
@@ -284,7 +315,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         && !self.attributes.weak.clones.contains_key(&entry.binding) =>
                 {
                     let pending = self.attributes.weak.pending.remove(index);
-                    self.clang_weak_alias(pending, entry.binding);
+                    self.clang_weak_alias(pending, entry.binding, true);
                 },
                 | _ => index += 1,
             }
@@ -300,27 +331,31 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// alias of a `NAME` declared before with another kind, type or
     /// linkage, with an assembler label, or with a definition it does not
     /// emit, where Clang makes a second symbol of the name.
-    fn clang_weak_alias(&mut self, index: usize, target: usize) {
+    ///
+    /// Only a pragma carried out where Clang reads it skips a `TARGET` that
+    /// is itself an alias (`Sema::ActOnPragmaWeakAlias`); one carried out
+    /// later, at `TARGET`'s declaration (`deferred`), makes an alias of the
+    /// alias.
+    fn clang_weak_alias(&mut self, index: usize, target: usize, deferred: bool) {
         let pragma = self.context.weak_alias_pragmas[index];
-        // An alias of itself is a cycle.
+        // An alias of itself is a cycle, which Clang's code generator
+        // reports.
         if pragma.target == pragma.name {
-            self.error(SemanticErrorKind::AliasCycle, pragma.source, None, None);
+            self.attributes.weak.cycles.push(pragma.source);
             return;
         }
-        // An `ifunc` is no alias here.
-        let target_identity = self.function_identity(target);
-        if self.attributes.aliases.iter().any(|request| {
-            !request.ifunc && self.function_identity(request.binding) == target_identity
-        }) {
+        if !deferred && self.is_attribute_alias(target) {
             return;
         }
         let model = self.bindings[target];
         if let Some(entry) = self.lookup(Namespace::Ordinary, pragma.name) {
             let existing = entry.binding;
-            self.attributes
-                .weak
-                .ambiguous
-                .push((pragma.name, pragma.source));
+            if self.ambiguous_with(existing, target) {
+                self.attributes
+                    .weak
+                    .ambiguous
+                    .push((pragma.name, pragma.source));
+            }
             if self.emits_definition(existing) {
                 return;
             }
@@ -339,12 +374,30 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     self.types.composite(data.ty, model.ty).is_some()
                 };
             if !compatible {
-                self.refuse(UnsupportedAttribute::WeakPragmaAlias, pragma.source);
+                self.refuse_weak_alias(pragma.source);
+                self.attributes.weak.refused.push(pragma.name);
                 return;
             }
             // The new declaration has its own visibility.
             let entity = self.entity_of(existing);
             self.attributes.entity(entity).visibility = None;
+        } else if let Some(&linked) = self.external.get(&pragma.name) {
+            // A block-scope declaration of `NAME` with external linkage,
+            // which Clang's new file-scope declaration leaves apart: bcc
+            // links the two, so it refuses by name where they differ.
+            let data = self.bindings[linked];
+            let compatible = data.kind == model.kind
+                && data.duration == model.duration
+                && if model.kind == BindingKind::Object {
+                    self.types.object_composite(data.ty, model.ty).is_some()
+                } else {
+                    self.types.composite(data.ty, model.ty).is_some()
+                };
+            if !compatible {
+                self.refuse_weak_alias(pragma.source);
+                self.attributes.weak.refused.push(pragma.name);
+                return;
+            }
         }
         let binding = self.bindings.len();
         self.bind(
@@ -361,12 +414,45 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if self.bindings.len() == binding {
             return;
         }
-        _ = self.attributes.weak.clones.insert(binding, ());
+        _ = self.attributes.weak.clones.insert(binding, index);
         let identity = self.function_identity(binding);
         if self.attributes.alias_names.contains_key(&identity) {
             return;
         }
         self.request_weak_alias(binding, pragma.target, pragma.source);
+    }
+
+    /// Whether `binding` is a GNU `ifunc`; GCC's pragma alias of one is
+    /// an ordinary function symbol, unlike that of a function
+    /// `target_clones` makes versions of.
+    fn is_indirect_function(&self, binding: usize) -> bool {
+        let identity = self.function_identity(binding);
+        self.attributes
+            .aliases
+            .iter()
+            .any(|request| request.ifunc && self.function_identity(request.binding) == identity)
+    }
+
+    /// Whether `binding` is an alias by GNU `alias` (an `ifunc` is none).
+    fn is_attribute_alias(&self, binding: usize) -> bool {
+        let identity = self.function_identity(binding);
+        self.attributes
+            .aliases
+            .iter()
+            .any(|request| !request.ifunc && self.function_identity(request.binding) == identity)
+    }
+
+    /// Clang: whether a use of a name declared as `existing` is ambiguous
+    /// once an alias pragma declared it again with `target`'s type: two
+    /// objects always are; two functions are unless either lacks a
+    /// prototype, which overload resolution then sets aside.
+    fn ambiguous_with(&self, existing: usize, target: usize) -> bool {
+        let prototyped = |binding: usize| match self.types.nodes[self.bindings[binding].ty.index] {
+            | TypeKind::Function { prototype, .. } => prototype,
+            | _ => true,
+        };
+        self.bindings[existing].kind != BindingKind::Function
+            || prototyped(existing) && prototyped(target)
     }
 
     /// Clang: a use of `name`, which no declaration answers, that follows
@@ -426,6 +512,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             let Some(target) = target else {
                 continue;
             };
+            // Read where `TARGET` was declared already, or carried out at
+            // its later declaration, which must have external linkage.
+            let deferred = index < self.attributes.weak.next_alias
+                || !self.declared_before_pragma(target, pragma.source);
+            if deferred && self.bindings[target].linkage != Linkage::External {
+                continue;
+            }
             if index >= self.attributes.weak.next_alias {
                 _ = self.attributes.weak.consumed.insert(index, ());
             } else {
@@ -435,7 +528,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     .retain(|&pending| pending != index);
             }
             let scope = std::mem::replace(&mut self.scope, 0);
-            self.clang_weak_alias(index, target);
+            self.clang_weak_alias(index, target, deferred);
             self.scope = scope;
             return self.lookup(Namespace::Ordinary, name.name).is_some();
         }
@@ -486,7 +579,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             matches!(
                                 self.bindings[entry.binding].kind,
                                 BindingKind::Object | BindingKind::Function
-                            )
+                            ) && self.declared_before_pragma(entry.binding, pragma.source)
+                                && !self.is_attribute_alias(entry.binding)
+                                && self.ambiguous_with(binding, entry.binding)
                         })
             });
         let ambiguous = carried_out || waiting;
@@ -537,11 +632,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     && data.scope != 0
                     && data.linkage == Linkage::External
                     && matches!(data.kind, BindingKind::Object | BindingKind::Function)
+                    && !self.declared_before_pragma(binding, pragma.source)
             });
             match declared {
                 | Some(binding) => {
                     let pending = self.attributes.weak.pending.remove(index);
-                    self.clang_weak_alias(pending, binding);
+                    self.clang_weak_alias(pending, binding, true);
                 },
                 | None => index += 1,
             }
@@ -585,6 +681,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             undeclared.push((pragma.target, Some(pragma.name), pragma.source));
         }
         self.apply_weak_pragmas(Some(&applied));
+        // Clang's code generator reports a cycle, so neither under
+        // `-fsyntax-only` nor after an error.
+        if !self.context.configuration.syntax_only() && self.hard_errors == 0 {
+            for index in 0..self.attributes.weak.cycles.len() {
+                let source = self.attributes.weak.cycles[index];
+                self.error(SemanticErrorKind::AliasCycle, source, None, None);
+            }
+        }
         // Clang keys them in the order it read the pragmas.
         undeclared.sort_by_key(|&(_, _, source)| self.context.token_position(source));
         self.warn_weak_undeclared(&undeclared);
@@ -636,7 +740,33 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// is, the last for a name winning, and declares a `NAME` the unit does
     /// not, with the kind and type of `TARGET`'s declaration.
     fn gcc_weak_aliases(&mut self) {
-        for index in 0..self.context.weak_alias_pragmas.len() {
+        // GCC resolves the targets once the unit is read, so an alias may
+        // name one a later pragma declares: those whose `NAME` is declared
+        // or whose target is ready go first, until none is left that can.
+        let count = self.context.weak_alias_pragmas.len();
+        let mut done = ArenaVec::new_in(self.scratch);
+        done.resize(count, false);
+        let mut progress = true;
+        while progress {
+            progress = false;
+            for index in 0..count {
+                if !done[index] && self.gcc_weak_alias(index, false) {
+                    done[index] = true;
+                    progress = true;
+                }
+            }
+        }
+        for index in 0..count {
+            if !done[index] {
+                _ = self.gcc_weak_alias(index, true);
+            }
+        }
+    }
+
+    /// GCC: carries out alias pragma `index`, unless neither its `NAME` nor
+    /// its target is declared yet and not `force`. Returns whether it did.
+    fn gcc_weak_alias(&mut self, index: usize, force: bool) -> bool {
+        {
             let pragma = self.context.weak_alias_pragmas[index];
             let declared = self.external.get(&pragma.name).copied().or_else(|| {
                 (0..self.bindings.len()).find(|&binding| {
@@ -664,9 +794,33 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             None,
                         );
                     } else {
-                        self.refuse(UnsupportedAttribute::WeakPragmaAlias, pragma.source);
+                        self.refuse_weak_alias(pragma.source);
+                        self.attributes.weak.refused.push(pragma.name);
                     }
-                    continue;
+                    return true;
+                },
+                // GCC applies a pragma waiting for `NAME` to a block-scope
+                // declaration after it, whose `alias` it ignores: `NAME` is
+                // only weak.
+                | Some(binding)
+                    if self.bindings[binding].scope != 0
+                        && !self.declared_before_pragma(binding, pragma.source) =>
+                {
+                    let entity = self.entity_of(binding);
+                    self.attributes.entity(entity).weak = true;
+                    return true;
+                },
+                // GCC names the alias by the pragma, not by an assembler
+                // label of a declaration after it, which bcc refuses by name.
+                | Some(binding)
+                    if !self.declared_before_pragma(binding, pragma.source)
+                        && self
+                            .assembler_labels()
+                            .contains_key(&self.function_identity(binding)) =>
+                {
+                    self.refuse_weak_alias(pragma.source);
+                    self.attributes.weak.refused.push(pragma.name);
+                    return true;
                 },
                 // GCC: "defined both normally and as 'alias' attribute", for
                 // an `inline` definition too.
@@ -677,7 +831,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         Some(pragma.name),
                         None,
                     );
-                    continue;
+                    return true;
                 },
                 | Some(binding) => binding,
                 | None => {
@@ -691,15 +845,34 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     });
                     // GCC looks the target up among the symbols it has
                     // emitted, aliases included, under `-fsyntax-only` too.
+                    // An alias a later pragma declares does not count: GCC
+                    // declares the names no declaration answered in the
+                    // order of their pragmas.
                     let Some(model) = model.filter(|&model| {
                         self.defined_in_unit(pragma.target)
                             || self
                                 .attributes
                                 .alias_names
                                 .contains_key(&self.function_identity(model))
+                                && self
+                                    .attributes
+                                    .weak
+                                    .clones
+                                    .get(&model)
+                                    .is_none_or(|&made| made < index)
                     }) else {
-                        self.error(SemanticErrorKind::AliasTarget, pragma.source, None, None);
-                        continue;
+                        if !force {
+                            return false;
+                        }
+                        // An alias of one bcc refused by name is refused
+                        // with it.
+                        if self.weak_alias_refused(pragma.target) {
+                            self.refuse_weak_alias(pragma.source);
+                            self.attributes.weak.refused.push(pragma.name);
+                        } else {
+                            self.error(SemanticErrorKind::AliasTarget, pragma.source, None, None);
+                        }
+                        return true;
                     };
                     let model = self.bindings[model];
                     let binding = self.bindings.len();
@@ -715,30 +888,67 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         None,
                     );
                     if self.bindings.len() == binding {
-                        continue;
+                        return true;
                     }
                     // GCC declares it without `-fvisibility`'s default.
                     let entity = self.entity_of(binding);
                     self.attributes.entity(entity).visibility = Some(Visibility::Default);
+                    _ = self.attributes.weak.clones.insert(binding, index);
                     binding
                 },
             };
             let identity = self.function_identity(binding);
             if let Some(&previous) = self.attributes.alias_names.get(&identity) {
-                // A later pragma for the name replaces an earlier one's
-                // target; an `alias` attribute stays.
-                if let Some(request) = self
-                    .attributes
-                    .aliases
-                    .iter_mut()
-                    .find(|request| request.binding == previous && request.pragma)
+                // A later pragma for a name the unit does not declare
+                // replaces an earlier one's target; GCC refuses a second
+                // alias of a declared name ("defined both normally and as
+                // 'alias' attribute"), one of an `alias` attribute's too,
+                // which may close a cycle.
+                let synthesized = self.attributes.weak.clones.contains_key(&previous);
+                if let Some(request) =
+                    self.attributes.aliases.iter_mut().find(|request| {
+                        request.binding == previous && request.pragma && synthesized
+                    })
                 {
                     request.target = pragma.target;
                     request.source = pragma.source;
+                } else {
+                    self.error(
+                        SemanticErrorKind::AliasDefinition,
+                        self.bindings[binding].name.source_vectors,
+                        Some(pragma.name),
+                        None,
+                    );
                 }
-                continue;
+                return true;
+            }
+            // GCC's alias of an indirect function names the resolver's code
+            // as a function, which bcc refuses by name.
+            if self
+                .external
+                .get(&pragma.target)
+                .is_some_and(|&target| self.is_indirect_function(target))
+            {
+                self.refuse_weak_alias(pragma.source);
+                self.attributes.weak.refused.push(pragma.name);
+                return true;
             }
             self.request_weak_alias(binding, pragma.target, pragma.source);
         }
+        true
+    }
+
+    /// Refuses by name the alias pragma at `source`: for the unit, even
+    /// where analysis carries it out within a function body whose function
+    /// is never emitted.
+    fn refuse_weak_alias(&mut self, source: SourceVectors) {
+        let owner = self.functions.reference_function.take();
+        self.refuse(UnsupportedAttribute::WeakPragmaAlias, source);
+        self.functions.reference_function = owner;
+    }
+
+    /// Whether bcc refused by name an alias pragma naming `name`.
+    pub(super) fn weak_alias_refused(&self, name: StringCacheId) -> bool {
+        self.attributes.weak.refused.contains(&name)
     }
 }

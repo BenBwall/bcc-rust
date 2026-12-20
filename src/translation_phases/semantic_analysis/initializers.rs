@@ -2924,12 +2924,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
              use the 'nonstring' attribute?",
             extent + 1
         );
-        let message = self.context.string_cache.intern(message);
+        // Clang's words carry the sizes; bcc's own headline stands alone.
+        let message = (self.context.configuration.diagnostic_format()
+            == crate::configuration::DiagnosticFormat::Clang)
+            .then(|| self.context.string_cache.intern(message));
         self.group_diagnostic(
             crate::configuration::DiagnosticGroup::UnterminatedStringInitialization,
             SemanticErrorKind::UnterminatedString,
             e.source_vectors,
-            Some(message),
+            message,
             None,
         );
     }

@@ -324,7 +324,7 @@ pub(crate) const DEFAULT_MAX_NESTING_DEPTH: u32 = 1 << 18;
 
 /// Every named local object lives in memory, as GCC and Clang keep them at
 /// `-O0`, so a debugger reads and sets its current value; in
-/// [`CompilerConfiguration`]'s switches byte, as are the next three.
+/// [`CompilerConfiguration`]'s switches byte, as are the next four.
 const STACK_LOCALS: u8 = 1;
 /// `main` makes the processor flush subnormal results and operands to zero
 /// when it starts, as Intel's icx makes an optimized `main` do under its

@@ -202,6 +202,96 @@ mod tests {
                 Some(&[OBJECT]),
                 None,
             ),
+            // A `TARGET` declared after the pragma as an alias itself:
+            // Clang, carrying the pragma out at that declaration, makes an
+            // alias of the alias (it skips one only where it reads the
+            // pragma), as GCC does.
+            (
+                "#pragma weak a = b\nint c(void) { return 71; }\nint b(void) \
+                 __attribute__((alias(\"c\")));\n",
+                Some(&["function @a() -> i32 weak alias @c"]),
+                Some(&["function @a() -> i32 weak alias @c"]),
+            ),
+            // Clang: a `NAME` declared without a prototype is set aside by
+            // the alias's prototype, so a later call is no ambiguity.
+            (
+                "int foo();\nint __foo(void) { return 3; }\n#pragma weak foo = __foo\nint u(void) \
+                 { return foo(); }\n",
+                Some(&["function @foo() -> i32 weak alias @__foo"]),
+                Some(&["function @foo(... noundef) -> i32 weak alias @__foo"]),
+            ),
+            // GCC resolves a chain written in either order when the name in
+            // the middle is declared, as its alias then exists; it declares
+            // one no declaration answers only after the unit, in the order
+            // of the pragmas. Clang's pending `d = a` is answered by no
+            // declaration an alias pragma made.
+            (
+                "int b(void) { return 71; }\n#pragma weak d = a\n#pragma weak a = b\n",
+                Some(&["function @a() -> i32 weak alias @b"]),
+                None,
+            ),
+            (
+                "int a(void);\nint b(void) { return 71; }\n#pragma weak d = a\n#pragma weak a = \
+                 b\n",
+                Some(&[
+                    "function @a() -> i32 weak alias @b",
+                    "function @d() -> i32 weak alias @b",
+                ]),
+                Some(&[
+                    "function @a() -> i32 weak alias @b",
+                    "function @d() -> i32 weak alias @b",
+                ]),
+            ),
+            // GCC ignores `alias` on a block-scope `NAME`, which stays weak
+            // and undefined; Clang declares `NAME` at file scope.
+            (
+                "#pragma weak a = b\nint z(void) { extern int a(void); return a(); }\nint b(void) \
+                 { return 71; }\n",
+                Some(&["function @a() -> i32 weak alias @b"]),
+                Some(&["function @a() -> i32 weak\n"]),
+            ),
+            // GCC names the alias by the pragma, not by the label of a
+            // later declaration of `NAME`, which bcc refuses by name, as it
+            // does Clang's second symbol beside a labelled `NAME`.
+            (
+                "#pragma weak foo = impl\nextern int foo(void) __asm__(\"bar\");\nint impl(void) \
+                 { return 7; }\n",
+                None,
+                None,
+            ),
+            // GCC refuses a second alias pragma for a declared `NAME`;
+            // Clang's second declaration yields to its first.
+            (
+                "int a(void);\nint b(void) { return 71; }\n#pragma weak a = b\n#pragma weak a = \
+                 b\n",
+                Some(&["function @a() -> i32 weak alias @b"]),
+                None,
+            ),
+            // A body neither compiler emits is no definition to alias; bcc
+            // refuses Clang's second symbol beside the `inline` `NAME`, even
+            // from within the inline function's body that no code emits.
+            (
+                "#pragma weak a = b\ninline int a(void) { return 1; }\ninline int b(void) { \
+                 return 71; }\n",
+                None,
+                None,
+            ),
+            // GCC's pragma alias of an `ifunc` is an ordinary function symbol
+            // at the resolver's code, which bcc refuses by name; Clang's is
+            // another indirect function.
+            (
+                "static int i(void) { return 71; }\nstatic int (*r(void))(void) { return i; \
+                 }\nint b(void) __attribute__((ifunc(\"r\")));\n#pragma weak a = b\n",
+                Some(&["function @a() -> i32 weak ifunc @r"]),
+                None,
+            ),
+            // Clang: a `static` `TARGET` after the pragma answers it not.
+            (
+                "#pragma weak a = b\nstatic int b(void) { return 1; }\nint u(void) { return a(); \
+                 }\n",
+                None,
+                None,
+            ),
             // A tentative definition after Clang's alias is the alias.
             (
                 "int b = 9;\n#pragma weak a = b\nint a;\n",
@@ -284,6 +374,12 @@ mod tests {
             (
                 "extern void f(void);\n__attribute__((used)) static void (*p)(void) = f;\n#pragma \
                  weak f\n",
+                false,
+            ),
+            // A function's static object goes with the function.
+            (
+                "extern void f(void);\nvoid g(void) { static void (*p)(void) = f; (void)p; \
+                 }\n#pragma weak f\n",
                 false,
             ),
             // Clang's body follows a pragma within it.
@@ -437,6 +533,24 @@ mod tests {
             "{stderr}"
         );
         assert_eq!(output.status.code(), Some(1));
+    }
+
+    /// Clang's code generator reports an alias pragma naming itself, so
+    /// `-fsyntax-only` does not.
+    #[test]
+    fn clang_reports_a_cycle_where_it_generates_code() {
+        for (args, status) in [(&["-fsyntax-only"][..], 0), (&["--emit=ir"], 1)] {
+            let mut all = vec![TARGET, "--compiler-identity=clang", "-ffreestanding"];
+            all.extend_from_slice(args);
+            all.extend(["--input", "int a = 1;\n#pragma weak a = a\n"]);
+            let output = bcc(&all);
+            assert_eq!(
+                output.status.code(),
+                Some(status),
+                "{args:?}: {}",
+                text(&output.stderr)
+            );
+        }
     }
 
     /// Clang's `-Wmalformed-warning-check`: `__has_warning` given something

@@ -2010,6 +2010,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     self.error(SemanticErrorKind::IfuncTarget, request.source, None, None);
                     continue;
                 },
+                // An alias of a pragma's alias bcc refused by name is
+                // refused with it.
+                | Err(SemanticErrorKind::AliasTarget)
+                    if request.pragma && self.weak_alias_refused(request.target) =>
+                {
+                    self.refuse(UnsupportedAttribute::WeakPragmaAlias, request.source);
+                    continue;
+                },
                 | Err(kind) => {
                     self.error(kind, request.source, None, None);
                     continue;
