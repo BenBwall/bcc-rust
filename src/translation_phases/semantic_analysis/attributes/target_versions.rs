@@ -138,6 +138,10 @@ pub(in crate::translation_phases::semantic_analysis) struct VersionState<'s> {
     /// The identifiers that name the function of a call, which a
     /// multiversioned function without a default refuses in other words.
     pub(in crate::translation_phases::semantic_analysis) callees: ArenaSet<'s, usize>,
+    /// Each evaluated call or address of a multiversioned function, which
+    /// the end of the unit refuses where its versions return a vector in
+    /// registers the unit does not read.
+    references: ArenaVec<'s, (EntityId, SourceVectors)>,
     /// Whether the declaration being bound has an assembler label, which
     /// Clang refuses beside multiversioning as its `asm` attribute.
     labelled: bool,
@@ -175,6 +179,7 @@ impl<'s> VersionState<'s> {
             active:      false,
             pending:     None,
             callees:     ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
+            references:  ArenaVec::new_in(scratch),
             labelled:    false,
             trigger:     None,
         }
@@ -942,6 +947,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             .remove(&std::ptr::from_ref(e).addr());
         if self.reference_version(binding, e.source_vectors, callee) {
             info.ty = self.types.unknown();
+        } else if let Some((entity, _)) = self.version_of(binding)
+            && !self.unevaluated_operand()
+            && self.unevaluated_operands == 0
+        {
+            self.attributes
+                .versions
+                .references
+                .push((entity, e.source_vectors));
         }
     }
 
@@ -1464,7 +1477,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     defined:       entry.definition.is_some(),
                 });
             }
-            if fallback.is_none() && self.versions_return_apart(set) {
+            let apart = self.result_apart(set);
+            if fallback.is_none() && apart.is_some_and(|size| size >= 64) {
                 fallback = Some(
                     "returning a vector of 64 bytes or more in registers its versions' features \
                      change",
@@ -1489,6 +1503,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 .then(|| bindings.first().map(|&(binding, _)| binding))
                 .flatten();
             self.refuse_weak_pragmas_of(self.bindings[first.latest].name.name, external, after);
+            if external
+                && fallback.is_none()
+                && let Some(size) = apart
+            {
+                self.refuse_references_apart(entity, set, size);
+            }
             if external && let Some(reason) = fallback {
                 let what = format_in!(self.scratch, "versions of an external function {reason}");
                 self.with_report_order(
@@ -1512,37 +1532,67 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
     }
 
-    /// Whether the versions return a vector of 64 bytes or more in other
-    /// registers than the unit's own calls expect: a version whose features
-    /// change how vectors travel (AVX, AVX512F) returns it in the widest
-    /// registers they give, while the callers, which reach the indirect
-    /// function, read the unit's. Arguments, and results of 32 bytes,
-    /// travel as the unit's features have them in every version, as Clang
-    /// passes them. Measured on every back end, linked with Clang's units
-    /// both ways: Clang's own versions disagree there too, and also return
-    /// 32-byte and 128-byte vectors apart in a unit without AVX, which
-    /// bcc's do not.
-    fn versions_return_apart(&self, set: &[VersionEntry<'_>]) -> bool {
-        let Some(first) = set.first() else {
-            return false;
-        };
+    /// The size of the vector the versions return in other registers than
+    /// the unit's own calls read, if they do: a version whose features
+    /// change how vectors travel (AVX from 32 bytes, AVX512F alone from 64)
+    /// returns it in the widest registers they give, as Clang's versions
+    /// do, while a caller reads the unit's. Arguments travel as the unit's
+    /// features have them in every version, Clang's too. bcc's own versions
+    /// return a 32-byte vector the unit's way; a larger one, measured on
+    /// every back end, they return apart as well.
+    fn result_apart(&self, set: &[VersionEntry<'_>]) -> Option<u64> {
+        let first = set.first()?;
         let TypeKind::Function { result, .. } =
             self.types.nodes[self.bindings[first.latest].ty.index]
         else {
-            return false;
+            return None;
         };
-        let wide = matches!(self.types.nodes[result.index], TypeKind::Vector { .. })
-            && self
-                .types
-                .layout(result)
-                .is_some_and(|layout| layout.size >= 64);
+        if !matches!(self.types.nodes[result.index], TypeKind::Vector { .. }) {
+            return None;
+        }
+        let size = self.types.layout(result)?.size;
         let command_line = self.context.configuration.code_options().x86_features;
-        wide && set.iter().any(|entry| {
-            entry.text != "default"
-                && command_line
-                    .target_vector_threshold(&command_line.target_attribute(entry.text))
-                    .is_some()
-        })
+        set.iter()
+            .any(|entry| {
+                entry.text != "default"
+                    && command_line
+                        .target_vector_threshold(&command_line.target_attribute(entry.text))
+                        .is_some_and(|threshold| size >= threshold)
+            })
+            .then_some(size)
+    }
+
+    /// Refuses each call or address of the external function `entity` in
+    /// this unit when its versions return a vector of `size` bytes apart
+    /// and the unit does not define all of them: another unit's versions,
+    /// Clang's among them, return it where this unit's code does not read
+    /// it, and the program would compute a wrong value. A unit that
+    /// defines every version calls bcc's, which return it the unit's way.
+    fn refuse_references_apart(&mut self, entity: EntityId, set: &[VersionEntry<'_>], size: u64) {
+        if set.iter().all(|entry| entry.definition.is_some()) {
+            return;
+        }
+        let what = format_in!(
+            self.scratch,
+            "a call or address of a multiversioned function whose versions return a {size}-byte \
+             vector in other registers than this unit reads (compile the unit with the versions' \
+             vector features, such as -mavx or -mavx512f, or return the vector through a pointer)"
+        );
+        let mut sources = ArenaVec::new_in(self.scratch);
+        sources.extend(
+            self.attributes
+                .versions
+                .references
+                .iter()
+                .filter(|&&(owner, _)| owner == entity)
+                .map(|&(_, source)| source),
+        );
+        for source in sources {
+            self.with_report_order(
+                crate::translation_phases::semantic_analysis::ReportOrder::AtOwnPlace,
+                |analyzer| analyzer.version_refusal(what, source),
+            );
+        }
     }
 }
 
