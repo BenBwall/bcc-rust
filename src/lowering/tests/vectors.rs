@@ -808,8 +808,9 @@ fn mixed_feature_calls_refuse_only_results_returned_differently() {
              __attribute__((target(\"avx2\"))) V f(void); void g(V *p) {{ *p = f(); }}"
         )
     };
-    lower_with(&call(256), with_options(CompilerIdentity::Clang, &[]))
-        .unwrap_or_else(|errors| panic!("256: {errors:?}"));
+    if let Err(errors) = lower_with(&call(256), with_options(CompilerIdentity::Clang, &[])) {
+        panic!("256: {errors:?}");
+    }
     let errors = lower_with(&call(128), with_options(CompilerIdentity::Clang, &[]))
         .expect_err("128 is refused");
     assert!(
