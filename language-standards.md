@@ -3845,7 +3845,12 @@ in `SemaDecl.cpp`, `emitMultiVersionFunctions` in `CodeGenModule.cpp`):
   `nothrow`, `nonnull`, `used` and `noreturn` on a version (Clang lets
   some of them reach other versions' declarations), versions with
   different parameter types (Clang leaves such a version out of the
-  resolver), and an alias of one version by its mangled name. Attributes
+  resolver), an alias of one version by its mangled name, and a
+  `#pragma weak` naming an external multiversioned function as `NAME` or
+  `TARGET` (Clang carries it out on the declaration it finds where it
+  reads it: the default becomes weak before a first `default`, a later
+  version is `cannot be combined with attribute 'weak'`, and after the
+  second version the set is `never declared`). Attributes
   Clang ignores (an unknown name, `optimize`, `gnu_inline` or `artificial`
   on a function that is not inline) do not block versioning, and of two
   `target` attributes the valid one counts, as in Clang. A non-call
