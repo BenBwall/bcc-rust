@@ -230,7 +230,10 @@ impl<'a> Selector<'a, '_, '_> {
             .signature
             .aggregates
             .iter()
-            .filter(|param| matches!(param.abi, ParamAbi::VectorRegister(_)))
+            .filter(|param| {
+                matches!(param.abi, ParamAbi::VectorRegister(_))
+                    && self.conv.kind == ConvKind::SystemV
+            })
             .count();
         for (index, &param) in params.iter().enumerate() {
             if chain == Some(index) {
@@ -290,7 +293,10 @@ impl<'a> Selector<'a, '_, '_> {
                         self.fresh_object(dst, registers.area_bytes(), registers.align.bytes());
                     self.result = ResultArea::Registers { area, registers };
                 },
-                | Some(ParamAbi::VectorRegister(layout)) => {
+                // A Win64 vector the function's registers hold whole travels
+                // by one reference, the parameter's pointer, as `Indirect`
+                // does (the support check refuses the split ones).
+                | Some(ParamAbi::VectorRegister(layout)) if self.conv.kind == ConvKind::SystemV => {
                     // ABI lowering gave it a register only while one was free.
                     let register = assigner
                         .vector()
@@ -628,7 +634,8 @@ impl<'a> Selector<'a, '_, '_> {
                     size:  byval_size(layout.size)?,
                     align: align(layout.align.bytes()),
                 }),
-                | Some(ParamAbi::VectorRegister(_)) => passed.push(Passed::Ymm(self.address(arg))),
+                | Some(ParamAbi::VectorRegister(_)) if self.conv.kind == ConvKind::SystemV =>
+                    passed.push(Passed::Ymm(self.address(arg))),
                 | _ => {
                     let extension = signature.param_extension(index).filter(|_| fixed);
                     let ty = self.ty(arg);

@@ -626,3 +626,24 @@ fn native_backend_matches_the_interpreter_on_wide_conversions() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     assert_eq!(refused, 0, "the native back end refused the conversions");
 }
+
+/// On Windows x64 the named programs' helpers, functions with AVX taking
+/// 32-byte vectors marked whole, pass each by one reference, since AVX holds
+/// it in one YMM register's worth: the native back end compiles them for
+/// both Windows targets on any host, as it did before such a vector could
+/// travel split. Clang passes it so too (`--target=x86_64-pc-windows-msvc
+/// -mavx2 -S`: one pointer per YMM register's worth).
+#[test]
+fn named_programs_compile_natively_for_windows() {
+    for target in [Target::WindowsGnu, Target::WindowsMsvc] {
+        for index in 0..4 {
+            let text = super::named::generate_named(first_seed().wrapping_add(index));
+            let arena = Bump::new();
+            let mut module = parse_module(&arena, &text).unwrap();
+            lower_abi(&mut module, target, &Bump::new()).unwrap();
+            let mut assembly = String::new();
+            emit_assembly(&module, target, &mut assembly)
+                .unwrap_or_else(|error| panic!("{target:?} case {index}: {error}"));
+        }
+    }
+}
