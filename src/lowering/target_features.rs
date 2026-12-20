@@ -99,10 +99,24 @@ impl Unit<'_, '_, '_> {
                 source,
             ));
         }
+        if target.without_evex512() {
+            return Err(LoweringError::unsupported(
+                Construct::Attribute(UnsupportedAttribute::TargetNoEvex512),
+                source,
+            ));
+        }
         // Another object can reach an external function, whose refusal
-        // `check_foreign_vectors` gives.
+        // `check_foreign_vectors` gives. An internal one that changes only
+        // AVX512F has only direct callers, which `check_call_features`
+        // refuses where they lack its features, or passes its vectors as its
+        // compiler does (`Unit::function_vectors`).
+        let threshold = match self.target_vector_threshold(binding) {
+            | Some(64) if !self.reached_elsewhere(binding) || self.own_vectors(binding) => None,
+            | threshold => threshold,
+        };
         if self.sema.bindings[binding].linkage == Linkage::Internal
             && self.moves_vector_registers(binding)
+            && let Some(threshold) = threshold
         {
             let TypeKind::Function {
                 result, parameters, ..
@@ -113,7 +127,7 @@ impl Unit<'_, '_, '_> {
             for ty in parameters.iter().copied().chain([result]) {
                 if super::wide_vectors::widest_vector(&self.sema.types, ty)
                     .map_err(|kind| at(kind, source))?
-                    >= 32
+                    >= threshold
                 {
                     return Err(LoweringError::unsupported(
                         Construct::TargetVectorRegisters,

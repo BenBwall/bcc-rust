@@ -668,6 +668,11 @@ fn machine(option: &str, target: Target) -> Treatment {
     if option == "-mno-mmx" {
         return Treatment::Ignore;
     }
+    // GCC 14's AVX-512 without its 512-bit vectors, which bcc does not
+    // compile; Clang 23 has no such option.
+    if option == "-mno-evex512" {
+        return Treatment::Reject("bcc has no AVX-512 code of 256 bits only");
+    }
     if BASELINE.contains(&feature) {
         return if negative {
             Treatment::Reject("bcc's x86-64 code uses the baseline instruction set")

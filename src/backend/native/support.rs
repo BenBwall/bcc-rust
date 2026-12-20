@@ -79,6 +79,7 @@ pub(super) fn check_module<'m>(
     module: &'m Module<'_>,
     target: Target,
     references: &GlobalReferences<'_>,
+    avx512: bool,
 ) -> Result<(), Unsupported<'m>> {
     let refuse = |function: Option<&'m str>, construct| Unsupported {
         function,
@@ -142,12 +143,13 @@ pub(super) fn check_module<'m>(
             return Err(refuse(Some(global.name), Construct::ThreadLocalSection));
         }
     }
-    let checker = Checker {
-        module,
-        win64: matches!(target, Target::WindowsGnu | Target::WindowsMsvc),
-    };
     for (_, function) in module.functions() {
         let Some(body) = &function.body else { continue };
+        let checker = Checker {
+            module,
+            win64: matches!(target, Target::WindowsGnu | Target::WindowsMsvc),
+            avx512: function.target.map_or(avx512, |features| features.avx512()),
+        };
         checker
             .function(function, body)
             .map_err(|construct| refuse(Some(function.name), construct))?;
@@ -227,6 +229,10 @@ struct Checker<'c, 'ir> {
     /// Win64 passes `__int128` arguments and results only by reference or
     /// in `%xmm0` (`registers(i128)`), never as plain `i128` positions.
     win64:  bool,
+    /// The function has AVX512F, so its 64-byte vectors travel whole in ZMM
+    /// registers, which the back end does not allocate
+    /// (`docs/design/avx512.md`, phase 2).
+    avx512: bool,
 }
 
 impl Checker<'_, '_> {
@@ -339,8 +345,14 @@ impl Checker<'_, '_> {
                 | ParamAbi::Sret(_) | ParamAbi::ByVal(_) | ParamAbi::Indirect(_) => {},
                 // One YMM register.
                 | ParamAbi::VectorRegister(layout) if layout.size == 32 => {},
+                // One ZMM register, under AVX512F.
+                | ParamAbi::VectorRegister(layout) if layout.size == 64 =>
+                    return Err(Construct::ZmmVector),
                 | ParamAbi::VectorRegister(layout) =>
                     return Err(Construct::VectorRegister(layout.size)),
+                // `%zmm0` with AVX512F.
+                | ParamAbi::Registers(registers) if registers.whole == 64 && self.avx512 =>
+                    return Err(Construct::ZmmVector),
                 // `%ymm0`, or `%ymm0` and `%ymm1`.
                 | ParamAbi::Registers(registers)
                     if registers.whole != 0 && !matches!(registers.whole, 32 | 64) =>
@@ -460,6 +472,9 @@ pub(crate) enum Construct {
     /// A vector of this many bytes in YMM registers other than one argument
     /// of 32 bytes or a result of 32 or 64.
     VectorRegister(u64),
+    /// A 64-byte vector argument or result in a ZMM register, as a function
+    /// with AVX512F passes it.
+    ZmmVector,
     /// `__builtin_return_address` or `__builtin_frame_address` in a handler
     /// or a naked function, neither of which has a return address and frame
     /// at a fixed place.
@@ -574,6 +589,10 @@ impl fmt::Display for Unsupported<'_> {
             | Construct::VectorRegister(bytes) => write!(
                 f,
                 "a {bytes}-byte vector in YMM registers, as AVX passes it"
+            )?,
+            | Construct::ZmmVector => write!(
+                f,
+                "a 64-byte vector in a ZMM register, as a function with AVX512F passes it"
             )?,
             | Construct::MachineEntryFrameQuery => write!(
                 f,

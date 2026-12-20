@@ -962,6 +962,7 @@ const NEITHER: &[&str] = &[
     "__atomic_thread_fence",
     "__atomic_xor_fetch",
     "__bcc_builtin_elementwise_fma",
+    "__bcc_builtin_ia32_immediate",
     "__bcc_builtin_ia32_sha1rnds4",
     "__bcc_builtin_ia32_sqrtpd",
     "__bcc_builtin_ia32_sqrtps",

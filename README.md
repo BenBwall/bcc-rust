@@ -159,7 +159,10 @@ too). It compiles integer, pointer, `__int128`, `float`, `double`, x87 `long dou
 and `__float128` (through libgcc's soft-float routines) code, variadic
 definitions and variable length arrays; a module that uses anything else is
 refused with `error: not yet supported by the native back end: ...` and status
-1 before any output is written.
+1 before any output is written. bcc's x86 intrinsic headers run on every back
+end, AVX-512's included ([design](docs/design/avx512.md)); the native back
+end compiles them as scalar code and refuses a function that passes a
+64-byte vector in a ZMM register.
 
 Diagnostics are rendered like `rustc`'s: a lowercase message, the
 `file:line:column` location, the quoted source line with `^` under the problem

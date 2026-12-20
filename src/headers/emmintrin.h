@@ -106,18 +106,11 @@ __BCC_SSE int _mm_ucomigt_sd(__m128d __a, __m128d __b) { return __a[0] > __b[0];
 __BCC_SSE int _mm_ucomige_sd(__m128d __a, __m128d __b) { return __a[0] >= __b[0]; }
 __BCC_SSE int _mm_ucomineq_sd(__m128d __a, __m128d __b) { return __a[0] != __b[0]; }
 
-__BCC_SSE __m128d __bcc_cmp_pd(__m128d __a, __m128d __b, int __p) {
-  __v2di __r;
-  __r[0] = -__bcc_compare(__a[0], __b[0], __p);
-  __r[1] = -__bcc_compare(__a[1], __b[1], __p);
-  return (__m128d)__r;
-}
+/* AVX's comparisons by an immediate predicate, as `_mm_cmp_ps`. */
 #define _mm_cmp_pd(a, b, c)                                                     \
-  __BCC_IMMEDIATE(__builtin_ia32_cmppd((__v2df)(__m128d)(a), (__v2df)(__m128d)(b), (c)), \
-                  __bcc_cmp_pd((__m128d)(a), (__m128d)(b), (c)))
+  ((__m128d)__builtin_ia32_cmppd((__v2df)(__m128d)(a), (__v2df)(__m128d)(b), (c)))
 #define _mm_cmp_sd(a, b, c)                                                     \
-  __BCC_IMMEDIATE(__builtin_ia32_cmpsd((__v2df)(__m128d)(a), (__v2df)(__m128d)(b), (c)), \
-                  __bcc_low_sd((__m128d)(a), __bcc_cmp_pd((__m128d)(a), (__m128d)(b), (c))))
+  ((__m128d)__builtin_ia32_cmpsd((__v2df)(__m128d)(a), (__v2df)(__m128d)(b), (c)))
 
 /* Conversions. CVTPD2DQ and friends round by MXCSR's rounding mode; the
  * `cvtt` forms truncate; NaN and out of range give the integer indefinite

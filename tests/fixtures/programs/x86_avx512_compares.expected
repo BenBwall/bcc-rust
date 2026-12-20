@@ -1,0 +1,42 @@
+ 0 512ps 0000 0  512pd 00 0  256ps 00 0  128ps 0 0  vl256ps 00 0
+ 1 512ps 0000 1  512pd 00 1  256ps 00 1  128ps 0 1  vl256ps 00 1
+ 2 512ps 0000 1  512pd 00 1  256ps 00 1  128ps 0 1  vl256ps 00 1
+ 3 512ps ffff 0  512pd ff 0  256ps ff 0  128ps f 0  vl256ps ff 0
+ 4 512ps ffff 0  512pd ff 0  256ps ff 0  128ps f 0  vl256ps ff 0
+ 5 512ps ffff 1  512pd ff 1  256ps ff 1  128ps f 1  vl256ps ff 1
+ 6 512ps ffff 1  512pd ff 1  256ps ff 1  128ps f 1  vl256ps ff 1
+ 7 512ps 0000 0  512pd 00 0  256ps 00 0  128ps 0 0  vl256ps 00 0
+ 8 512ps ffff 0  512pd ff 0  256ps ff 0  128ps f 0  vl256ps ff 0
+ 9 512ps ffff 1  512pd ff 1  256ps ff 1  128ps f 1  vl256ps ff 1
+10 512ps ffff 1  512pd ff 1  256ps ff 1  128ps f 1  vl256ps ff 1
+11 512ps 0000 0  512pd 00 0  256ps 00 0  128ps 0 0  vl256ps 00 0
+12 512ps 0000 0  512pd 00 0  256ps 00 0  128ps 0 0  vl256ps 00 0
+13 512ps 0000 1  512pd 00 1  256ps 00 1  128ps 0 1  vl256ps 00 1
+14 512ps 0000 1  512pd 00 1  256ps 00 1  128ps 0 1  vl256ps 00 1
+15 512ps ffff 0  512pd ff 0  256ps ff 0  128ps f 0  vl256ps ff 0
+16 512ps 0000 1  512pd 00 1  256ps 00 1  128ps 0 1  vl256ps 00 1
+17 512ps 0000 0  512pd 00 0  256ps 00 0  128ps 0 0  vl256ps 00 0
+18 512ps 0000 0  512pd 00 0  256ps 00 0  128ps 0 0  vl256ps 00 0
+19 512ps ffff 1  512pd ff 1  256ps ff 1  128ps f 1  vl256ps ff 1
+20 512ps ffff 1  512pd ff 1  256ps ff 1  128ps f 1  vl256ps ff 1
+21 512ps ffff 0  512pd ff 0  256ps ff 0  128ps f 0  vl256ps ff 0
+22 512ps ffff 0  512pd ff 0  256ps ff 0  128ps f 0  vl256ps ff 0
+23 512ps 0000 1  512pd 00 1  256ps 00 1  128ps 0 1  vl256ps 00 1
+24 512ps ffff 1  512pd ff 1  256ps ff 1  128ps f 1  vl256ps ff 1
+25 512ps ffff 0  512pd ff 0  256ps ff 0  128ps f 0  vl256ps ff 0
+26 512ps ffff 0  512pd ff 0  256ps ff 0  128ps f 0  vl256ps ff 0
+27 512ps 0000 1  512pd 00 1  256ps 00 1  128ps 0 1  vl256ps 00 1
+28 512ps 0000 1  512pd 00 1  256ps 00 1  128ps 0 1  vl256ps 00 1
+29 512ps 0000 0  512pd 00 0  256ps 00 0  128ps 0 0  vl256ps 00 0
+30 512ps 0000 0  512pd 00 0  256ps 00 0  128ps 0 0  vl256ps 00 0
+31 512ps ffff 1  512pd ff 1  256ps ff 1  128ps f 1  vl256ps ff 1
+snan 11 512ps 0000 1  128ps 0 1
+snan 15 512ps ffff 1  128ps f 1
+snan 27 512ps 0000 1  128ps 0 1
+snan 31 512ps ffff 1  128ps f 1
+masked 0001 0
+masked lt 0000 0
+once cmp ffff 2
+once mask cmp 0001 2
+once shuffle 7 1
+once extract 9 1

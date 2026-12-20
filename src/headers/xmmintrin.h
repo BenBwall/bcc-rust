@@ -194,42 +194,13 @@ __BCC_SSE int _mm_ucomineq_ss(__m128 __a, __m128 __b) { return __a[0] != __b[0];
 #define _CMP_GT_OQ 0x1e
 #define _CMP_TRUE_US 0x1f
 
-/* The result of predicate `__p` (its low four bits; bit 4 only selects
- * signalling) for one pair. */
-__BCC_SSE int __bcc_compare(double __a, double __b, int __p) {
-  int __unordered = __a != __a || __b != __b;
-  switch (__p & 15) {
-  case 0: return __a == __b;
-  case 1: return __a < __b;
-  case 2: return __a <= __b;
-  case 3: return __unordered;
-  case 4: return __a != __b;
-  case 5: return !(__a < __b);
-  case 6: return !(__a <= __b);
-  case 7: return !__unordered;
-  case 8: return __unordered || __a == __b;
-  case 9: return !(__a >= __b);
-  case 10: return !(__a > __b);
-  case 11: return 0;
-  case 12: return !__unordered && __a != __b;
-  case 13: return __a >= __b;
-  case 14: return __a > __b;
-  default: return 1;
-  }
-}
-__BCC_SSE __m128 __bcc_cmp_ps(__m128 __a, __m128 __b, int __p) {
-  __v4si __r;
-  int __i;
-  for (__i = 0; __i < 4; ++__i)
-    __r[__i] = -__bcc_compare(__a[__i], __b[__i], __p);
-  return (__m128)__r;
-}
+/* AVX's comparisons by an immediate predicate, 0 to 31: bits 0-3 choose
+ * the relation and bit 4 inverts whether a quiet NaN signals (Intel SDM
+ * Vol. 2A, "CMPPS", Table 3-1), as the builtins' lowering computes it. */
 #define _mm_cmp_ps(a, b, c)                                                     \
-  __BCC_IMMEDIATE(__builtin_ia32_cmpps((__v4sf)(__m128)(a), (__v4sf)(__m128)(b), (c)), \
-                  __bcc_cmp_ps((__m128)(a), (__m128)(b), (c)))
+  ((__m128)__builtin_ia32_cmpps((__v4sf)(__m128)(a), (__v4sf)(__m128)(b), (c)))
 #define _mm_cmp_ss(a, b, c)                                                     \
-  __BCC_IMMEDIATE(__builtin_ia32_cmpss((__v4sf)(__m128)(a), (__v4sf)(__m128)(b), (c)), \
-                  __bcc_low_ss((__m128)(a), __bcc_cmp_ps((__m128)(a), (__m128)(b), (c))))
+  ((__m128)__builtin_ia32_cmpss((__v4sf)(__m128)(a), (__v4sf)(__m128)(b), (c)))
 
 /* Conversions. CVTSS2SI rounds by MXCSR's rounding mode; CVTTSS2SI
  * truncates; NaN and out of range give the integer indefinite and raise
