@@ -1990,7 +1990,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 && clang_rules
                 && labels.contains_key(&self.function_identity(request.binding))
             {
-                self.refuse(UnsupportedAttribute::WeakPragmaAlias, request.source);
+                self.refuse(UnsupportedAttribute::WeakPragmaAliasLabel, request.source);
                 continue;
             }
             // Both compilers resolve an alias as they generate code.

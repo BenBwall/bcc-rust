@@ -361,13 +361,20 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 return;
             }
             let data = self.bindings[existing];
-            let labelled = self
+            if self
                 .assembler_labels()
-                .contains_key(&self.function_identity(existing));
+                .contains_key(&self.function_identity(existing))
+            {
+                self.refuse_weak_alias_as(
+                    UnsupportedAttribute::WeakPragmaAliasLabel,
+                    pragma.source,
+                );
+                self.attributes.weak.refused.push(pragma.name);
+                return;
+            }
             let compatible = data.kind == model.kind
                 && data.linkage == Linkage::External
                 && data.duration == model.duration
-                && !labelled
                 && !self.has_any_definition(existing)
                 && if model.kind == BindingKind::Object {
                     self.types.object_composite(data.ty, model.ty).is_some()
@@ -397,6 +404,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             if !compatible {
                 self.refuse_weak_alias(pragma.source);
                 self.attributes.weak.refused.push(pragma.name);
+                // Clang's new declaration makes `NAME` visible at file
+                // scope; so does bcc, with the block-scope one's type, so
+                // that a later use is not undeclared and the refusal is
+                // what the user reads.
+                self.bind(
+                    Identifier {
+                        name:           pragma.name,
+                        source_vectors: pragma.source,
+                    },
+                    data.ty,
+                    data.kind,
+                    Linkage::External,
+                    data.duration,
+                    None,
+                );
                 return;
             }
         }
@@ -800,6 +822,23 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     }
                     return true;
                 },
+                // GCC names the alias by the pragma, not by an assembler
+                // label of a declaration after it or at block scope, which
+                // it keeps apart: bcc refuses that by name.
+                | Some(binding)
+                    if (self.bindings[binding].scope != 0
+                        || !self.declared_before_pragma(binding, pragma.source))
+                        && self
+                            .assembler_labels()
+                            .contains_key(&self.function_identity(binding)) =>
+                {
+                    self.refuse_weak_alias_as(
+                        UnsupportedAttribute::WeakPragmaAliasLabel,
+                        pragma.source,
+                    );
+                    self.attributes.weak.refused.push(pragma.name);
+                    return true;
+                },
                 // GCC applies a pragma waiting for `NAME` to a block-scope
                 // declaration after it, whose `alias` it ignores: `NAME` is
                 // only weak.
@@ -813,18 +852,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 {
                     let entity = self.entity_of(binding);
                     self.attributes.entity(entity).weak = true;
-                    return true;
-                },
-                // GCC names the alias by the pragma, not by an assembler
-                // label of a declaration after it, which bcc refuses by name.
-                | Some(binding)
-                    if !self.declared_before_pragma(binding, pragma.source)
-                        && self
-                            .assembler_labels()
-                            .contains_key(&self.function_identity(binding)) =>
-                {
-                    self.refuse_weak_alias(pragma.source);
-                    self.attributes.weak.refused.push(pragma.name);
                     return true;
                 },
                 // GCC: "defined both normally and as 'alias' attribute", for
@@ -949,8 +976,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// where analysis carries it out within a function body whose function
     /// is never emitted.
     fn refuse_weak_alias(&mut self, source: SourceVectors) {
+        self.refuse_weak_alias_as(UnsupportedAttribute::WeakPragmaAlias, source);
+    }
+
+    /// Refuses the alias pragma at `source` by name, as `capability`.
+    fn refuse_weak_alias_as(&mut self, capability: UnsupportedAttribute, source: SourceVectors) {
         let owner = self.functions.reference_function.take();
-        self.refuse(UnsupportedAttribute::WeakPragmaAlias, source);
+        self.refuse(capability, source);
         self.functions.reference_function = owner;
     }
 

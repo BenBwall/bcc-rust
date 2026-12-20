@@ -703,6 +703,71 @@ mod tests {
         std::fs::remove_file(other).unwrap();
     }
 
+    /// A by-name refusal points at its pragma and says why, even when a use
+    /// of `NAME` follows. GCC names its alias by the pragma and keeps a
+    /// labelled block-scope declaration of `NAME` apart (weak `foo` at
+    /// `impl`, strong undefined `bar`). Clang's file-scope declaration of
+    /// `NAME`, which bcc refuses beside a block-scope one of another
+    /// storage duration, still declares `NAME` for a later use.
+    #[test]
+    fn a_refusal_names_its_pragma_and_reason() {
+        const LABEL: &str = "whose assembler label the compiler keeps apart from the alias";
+        const SECOND: &str = "where the compiler makes a second symbol of NAME";
+        for (identity, source, place, words) in [
+            (
+                "gcc",
+                "#pragma weak foo = impl\nint impl(void) { return 7; }\nint u(void) { extern int \
+                 foo(void) __asm__(\"bar\"); return foo(); }\n",
+                "unit.c:1:14",
+                LABEL,
+            ),
+            (
+                "gcc",
+                "int u(void) { extern int foo(void) __asm__(\"bar\"); return foo(); }\nint \
+                 impl(void) { return 7; }\n#pragma weak foo = impl\n",
+                "unit.c:3:14",
+                LABEL,
+            ),
+            (
+                "gcc",
+                "#pragma weak foo = impl\nextern int foo(void) __asm__(\"bar\");\nint impl(void) \
+                 { return 7; }\n",
+                "unit.c:1:14",
+                LABEL,
+            ),
+            (
+                "clang",
+                "#pragma weak foo = impl\nint impl(void) { return 7; }\nint u(void) { extern int \
+                 foo(void) __asm__(\"bar\"); return foo(); }\n",
+                "unit.c:1:14",
+                LABEL,
+            ),
+            (
+                "clang",
+                "int *z(void) { extern int a; return &a; }\n_Thread_local int b = 71;\n#pragma \
+                 weak a = b\nint *u(void) { return &a; }\n",
+                "unit.c:3:14",
+                SECOND,
+            ),
+        ] {
+            let output = compile(&[&format!("--compiler-identity={identity}")], source);
+            let stderr = text(&output.stderr);
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "{identity}: {source}\n{stderr}"
+            );
+            assert!(
+                stderr.contains(words) && stderr.contains(place),
+                "{identity}: {source}\n{stderr}"
+            );
+            assert!(
+                !stderr.contains("no visible declaration"),
+                "{identity}: {source}\n{stderr}"
+            );
+        }
+    }
+
     /// Lowers `source` for x86-64 Linux with `args`, freestanding, printing
     /// its IR.
     fn compile(args: &[&str], source: &str) -> Output {

@@ -2107,9 +2107,13 @@ alias whose target it defines. It refuses by name, under Clang, an alias
 whose `name` names another entity, which Clang makes a second symbol of the
 name beside: one declared before with another kind, type or linkage (a
 `static` one included), with an assembler label, or with a definition Clang
-does not emit (an `inline` one); and under GCC a `static` `name`, or one with
-an assembler label, declared after the pragma, which GCC makes a global
-alias under the pragma's name. Known differences: bcc does not give Clang's
+does not emit (an `inline` one); and under GCC a `static` `name` declared
+after the pragma, which GCC makes a global alias under the pragma's name. Both
+identities refuse by name, with their own reason, a `name` with an assembler
+label whose symbol the compiler keeps apart from the alias: under Clang
+anywhere, under GCC at block scope or after the pragma. Under Clang an alias
+refused beside a block-scope declaration of `name` still declares `name` at
+file scope, so a later use reaches the refusal, not an undeclared identifier. Known differences: bcc does not give Clang's
 `-Wignored-attributes` warning that an alias of a weak alias resolves to its
 final target, accepts a repeated identical alias pragma, which GCC 14 writes
 twice and its assembler then refuses, and says `reference to 'a' is
