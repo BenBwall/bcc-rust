@@ -930,6 +930,12 @@ impl CompilerConfiguration {
         }
     }
 
+    /// Every relaxed floating-point guarantee, one bit per
+    /// [`super::RelaxedFloatingPoint`] ([`super::RelaxedFloatingPoint::bit`]).
+    pub(crate) const fn relaxed_floating_point_bits(self) -> u16 {
+        self.relaxed_floating_point
+    }
+
     pub(crate) const fn relaxes_floating_point(self, option: super::RelaxedFloatingPoint) -> bool {
         self.relaxed_floating_point & option.bit() != 0
     }

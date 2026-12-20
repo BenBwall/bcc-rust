@@ -183,6 +183,14 @@ pub(super) struct PreprocessorState<'pp> {
     /// the command line's, and those `push_options` saved.
     pub(super) optimize_level:      Option<crate::configuration::OptimizeLevel>,
     pub(super) optimize_levels:     ArenaVec<'pp, Option<crate::configuration::OptimizeLevel>>,
+    /// The options GCC would compile the functions after `#pragma GCC
+    /// optimize` with, whose floating-point macros it redefines; `None`
+    /// for the command line's, and those `push_options` saved.
+    pub(super) optimize_options:    Option<crate::configuration::CompilerConfiguration>,
+    pub(super) saved_options: ArenaVec<'pp, Option<crate::configuration::CompilerConfiguration>>,
+    /// Whether an option the pragma permits and bcc ignores was reported:
+    /// the warning comes once per unit.
+    pub(super) optimize_ignored:    bool,
     /// How far the output tokens have spelled a GCC `target` attribute,
     /// which declares GCC's builtins of its extensions
     /// (`target_attribute.rs`,

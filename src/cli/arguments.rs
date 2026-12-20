@@ -44,6 +44,7 @@ use crate::{
         DiagnosticPresentation,
         ExtensionOptionName,
         ExtensionPolicy,
+        FloatingPointGroup,
         LanguageMode,
         MsvcFeature,
         RelaxedFloatingPoint,
@@ -1731,77 +1732,6 @@ enum LanguageFlag {
     /// the permission `-fstrict-aliasing` grants), `-fno-ident` (bcc writes
     /// no `.ident` directive).
     NoEffect,
-}
-
-/// An option that gives up or restores several [`RelaxedFloatingPoint`]
-/// options at once.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum FloatingPointGroup {
-    /// `-f[no-]fast-math`.
-    Fast,
-    /// `-f[no-]unsafe-math-optimizations`.
-    Unsafe,
-    /// `-f[no-]finite-math-only`.
-    Finite,
-}
-
-impl FloatingPointGroup {
-    /// Gives up (`relaxed`) or restores the group's options. `-ffast-math`
-    /// and its `-fno-` form also set the complex arithmetic, unless a
-    /// `-f[no-]cx-limited-range` was given, as GCC's `set_fast_math_flags`
-    /// does (Clang's `-fno-fast-math` would restore it even then).
-    fn apply(self, configuration: CompilerConfiguration, relaxed: bool) -> CompilerConfiguration {
-        let options: &[RelaxedFloatingPoint] = match self {
-            | Self::Fast => &RelaxedFloatingPoint::FAST_MATH,
-            | Self::Unsafe => &RelaxedFloatingPoint::UNSAFE_MATH,
-            | Self::Finite => &RelaxedFloatingPoint::FINITE_MATH,
-        };
-        let configuration = options
-            .iter()
-            .fold(configuration, |configuration, &option| {
-                configuration.with_implied_floating_point(option, relaxed)
-            });
-        // GCC's `-ffast-math` also turns `-fsignaling-nans` off and makes
-        // excess precision fast (`set_fast_math_flags`), unless a later
-        // `-fno-fast-math` cancels it; Clang ignores both options.
-        // Clang's `-fno-fast-math` also restores the target's default
-        // `errno` from the math functions, whatever option chose it before
-        // (`RenderFloatingPointOptions`); only Clang's targets differ.
-        let configuration = match (self, relaxed) {
-            | (Self::Fast, true) => configuration.with_fast_math_side_effects(),
-            | (Self::Fast, false) => configuration
-                .with_fast_math_cancelled()
-                .with_default_math_errno_restored(),
-            | _ => configuration,
-        };
-        let configuration = match self {
-            | Self::Fast => configuration.with_fast_math_given(false, relaxed),
-            | Self::Unsafe => configuration.with_fast_math_given(true, relaxed),
-            | Self::Finite => configuration,
-        };
-        // Clang's `-ffast-math` and `-funsafe-math-optimizations` imply
-        // `-ffp-contract=fast` over an earlier `-ffp-contract=`, and their
-        // `-fno-` forms `on` (`RenderFloatingPointOptions`); GCC's leave the
-        // contraction mode alone.
-        let configuration = if self != Self::Finite
-            && configuration.compiler_identity().rules() == RuleSet::Clang
-        {
-            configuration.with_contraction(Some(if relaxed {
-                crate::configuration::FpContract::Fast
-            } else {
-                crate::configuration::FpContract::On
-            }))
-        } else {
-            configuration
-        };
-        if self == Self::Fast
-            && !configuration.gives_floating_point(RelaxedFloatingPoint::CxLimitedRange)
-        {
-            configuration.with_implied_floating_point(RelaxedFloatingPoint::CxLimitedRange, relaxed)
-        } else {
-            configuration
-        }
-    }
 }
 
 impl LanguageFlag {

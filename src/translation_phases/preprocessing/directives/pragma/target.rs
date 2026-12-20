@@ -19,6 +19,7 @@ use super::super::super::{
         PreprocessorErrorType,
         TargetPragmaProblem,
     },
+    language_features::gcc_pragma_floating_macros,
     macro_expansion::MacroDefinition,
     token::{
         StringTokenType,
@@ -27,9 +28,9 @@ use super::super::super::{
 };
 use crate::{
     configuration::{
+        CompilerConfiguration,
         OptimizeLevel,
-        optimize_list_level,
-        refused_optimize_option,
+        read_optimize_list,
     },
     diagnostics::format_in,
     target::target_attribute_faults,
@@ -119,17 +120,25 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
             return;
         }
         self.retain_target_pragma(operation, name.source_vectors);
-        // The options GCC saves and restores hold its optimization level.
+        // The options GCC saves and restores hold its optimization level and
+        // those of `#pragma GCC optimize`.
         match operation {
             | TargetOperation::PushOptions => {
                 let level = self.state.optimize_level;
                 self.state.optimize_levels.push(level);
+                let options = self.state.optimize_options;
+                self.state.saved_options.push(options);
             },
             | TargetOperation::PopOptions => {
                 let level = self.state.optimize_levels.pop().flatten();
                 self.set_optimize_level(level);
+                let options = self.state.saved_options.pop().flatten();
+                self.set_optimize_options(options);
             },
-            | TargetOperation::ResetOptions => self.set_optimize_level(None),
+            | TargetOperation::ResetOptions => {
+                self.set_optimize_level(None);
+                self.set_optimize_options(None);
+            },
             | _ => {},
         }
         let after = self.state.target_regions.gcc().map(|text| text.text);
@@ -147,45 +156,108 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
 
     /// Reads `#pragma GCC optimize`, whose `optimize` was just read, up to
     /// and including its new-line, under GCC's identity. GCC compiles the
-    /// functions after it with its options; bcc has no per-function
-    /// options, so an option that would change what the program means
-    /// (`configuration/optimize.rs`) is refused by name, and the others,
-    /// levels included, change only how fast its code is. A level is the
-    /// list's last, and GCC 14 then defines `__OPTIMIZE__` and
-    /// `__OPTIMIZE_SIZE__` as it says, until `pop_options` or
-    /// `reset_options`, as bcc does (GCC's `-E` alone leaves them).
+    /// functions after it with its options; bcc compiles every function
+    /// with the command line's (`configuration/optimize.rs`), so an option
+    /// the functions may rely on that asks for more is refused by name, one
+    /// that only permits more is ignored with a warning (`-Wpragmas`, once
+    /// per unit), and the others, levels included, change only how fast the
+    /// code is. A level is the list's last, and GCC 14 then defines
+    /// `__OPTIMIZE__` and `__OPTIMIZE_SIZE__` as it says, and redefines the
+    /// floating-point macros as the options say, until `pop_options` or
+    /// `reset_options`, as bcc does (GCC's `-E` alone leaves them). Defining
+    /// `__FAST_MATH__` where bcc evaluates strictly keeps every use of it
+    /// correct: glibc's `<math.h>` then claims no `errno` and no exceptions
+    /// in `math_errhandling`, which a program may only rely on less.
     /// GNU extension: GCC manual, "Function Specific Option Pragmas".
     pub(in crate::translation_phases::preprocessing::directives) fn pragma_gcc_optimize(&mut self) {
         let mut strings = ArenaVec::new_in(self.scratch);
+        let mut first = None;
         while let Some(token) = Self::next_ignore_whitespace(&mut self.tokenizer, self.context) {
             if token.kind == PreprocessorTokenType::Newline {
                 break;
             }
             if let Some(string) = self.gcc_string(token) {
                 strings.push((string, token.source_vectors));
+                first = first.or(Some(token.source_vectors));
             }
         }
-        let configuration = self.context.configuration;
-        let mut level = None;
-        for (text, source) in strings {
-            if let Some(option) = refused_optimize_option(text, configuration) {
-                let message = format_in!(
-                    self.context.tu_arena(),
-                    "bcc does not implement '#pragma GCC optimize' with '{}': it changes what the \
-                     functions after it mean",
-                    option.trim()
-                );
-                self.context.preprocessor_error(PreprocessorError {
-                    error_type:     PreprocessorErrorType::LanguageConstraint(message),
-                    source_vectors: source,
-                });
-                return;
+        let command_line = self.context.configuration;
+        let before = self.state.optimize_options.unwrap_or(command_line);
+        let list = read_optimize_list(strings.iter().map(|&(text, _)| text), before, command_line);
+        let at = |option: &str| {
+            strings
+                .iter()
+                .find(|(text, _)| text.split(',').any(|part| part.trim() == option))
+                .map(|&(_, source)| source)
+        };
+        if let Some(option) = list.refused {
+            let message = format_in!(
+                self.context.tu_arena(),
+                "bcc does not implement '#pragma GCC optimize' with '{option}': the functions \
+                 after it may rely on it"
+            );
+            self.context.preprocessor_error(PreprocessorError {
+                error_type:     PreprocessorErrorType::LanguageConstraint(message),
+                source_vectors: at(option).or(first).unwrap_or_default(),
+            });
+            return;
+        }
+        if let Some(option) = list.ignored
+            && !self.state.optimize_ignored
+        {
+            self.state.optimize_ignored = true;
+            let option = &*self.context.tu_arena().alloc_str(option);
+            let source = at(option).or(first).unwrap_or_default();
+            self.target_pragma_problem(TargetPragmaProblem::OptimizeIgnored(option), source);
+        }
+        if list.level.is_some() {
+            self.set_optimize_level(list.level);
+        }
+        self.set_optimize_options(Some(list.options));
+    }
+
+    /// Makes `options` (`None` for the command line's) the options GCC
+    /// would compile the functions after it with, redefining the
+    /// floating-point macros that differ as GCC 14's
+    /// `c_cpp_builtins_optimize_pragma` does.
+    fn set_optimize_options(&mut self, options: Option<CompilerConfiguration>) {
+        let command_line = self.context.configuration;
+        let before = self.state.optimize_options.unwrap_or(command_line);
+        let after = options.unwrap_or(command_line);
+        self.state.optimize_options = options;
+        let old = gcc_pragma_floating_macros(before);
+        let new = gcc_pragma_floating_macros(after);
+        for ((name, was), (_, is)) in old.into_iter().zip(new) {
+            if was == is {
+                continue;
             }
-            level = optimize_list_level(text).or(level);
+            let id = self.context.string_cache.intern(name);
+            match is {
+                | Some(value) => {
+                    let tokenizer = self.number_macro_value(value);
+                    _ = self
+                        .state
+                        .macro_definitions
+                        .insert(id, MacroDefinition::ObjectLike { tokenizer });
+                },
+                | None => _ = self.state.macro_definitions.remove(&id),
+            }
         }
-        if level.is_some() {
-            self.set_optimize_level(level);
+    }
+
+    /// The replacement list `value`, a digit, of a macro a pragma defines.
+    fn number_macro_value(
+        &mut self,
+        value: u8,
+    ) -> crate::translation_phases::preprocessor_tokenizer::TokenSource<'pp> {
+        if value == 1 {
+            return self.feature_macro_value();
         }
+        let text = format_in!(self.context.tu_arena(), "{value}\n");
+        let index = self
+            .context
+            .add_synthetic_source_file(Path::new("<built-in>/optimize-pragma.h"), text);
+        self.state.lexed_files.open(self.context, index, text)
     }
 
     /// Makes `level` (`None` for the command line's) the optimization level

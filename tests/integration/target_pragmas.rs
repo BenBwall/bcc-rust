@@ -77,8 +77,8 @@ mod tests {
 
     /// GCC 14: `#pragma GCC optimize` reads its list as GCC does, the last
     /// level winning, and redefines `__OPTIMIZE__` and `__OPTIMIZE_SIZE__`
-    /// for it until `pop_options` or `reset_options`; an option that would
-    /// change what the program means is refused by name.
+    /// for it until `pop_options` or `reset_options`; an option the
+    /// functions may rely on is refused by name.
     #[test]
     fn gcc_optimize_pragmas_follow_the_level() {
         let program = "#pragma GCC push_options\n#pragma GCC optimize(\"O0\")\n#ifdef \
@@ -116,12 +116,141 @@ mod tests {
         );
         let output = bcc(
             &["--compiler-identity=gcc", "--emit=ir"],
-            "__attribute__((optimize(\"fast-math\"))) double f(double x) { return x; }\n",
+            "__attribute__((optimize(\"no-builtin\"))) double f(double x) { return x; }\n",
         );
         assert!(
-            stderr(&output).contains("an `optimize` attribute option that would change"),
+            stderr(&output).contains("an `optimize` attribute option the function may rely on"),
             "{}",
             stderr(&output)
+        );
+    }
+
+    /// An `optimize` option that only permits more than the command line
+    /// (`Ofast`, `fast-math`, `no-math-errno`) is accepted and ignored under
+    /// GCC's identity, with one warning per unit: compiling the function
+    /// with strict semantics is one of the executions it allows, so its code
+    /// is the code without the attribute. One that asks for more than the
+    /// command line gives is refused by name, whichever side the command
+    /// line leaves it on.
+    #[test]
+    fn gcc_optimize_ignores_what_only_relaxes() {
+        let gcc = [
+            "--compiler-identity=gcc",
+            "--target=x86_64-unknown-linux-gnu",
+        ];
+        let ir = |attribute: &str, options: &[&str]| {
+            let program =
+                format!("{attribute} double f(double x, double y) {{ return x * y + x / y; }}\n");
+            let mut args = gcc.to_vec();
+            args.extend_from_slice(options);
+            args.push("--emit=llvm");
+            let output = bcc(&args, &program);
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{attribute}: {}",
+                stderr(&output)
+            );
+            (stdout(&output), stderr(&output))
+        };
+        let (plain, quiet) = ir("", &[]);
+        assert!(quiet.is_empty(), "{quiet}");
+        for attribute in [
+            "__attribute__((optimize(\"Ofast\")))",
+            "__attribute__((optimize(\"fast-math\", \"O3\")))",
+            "__attribute__((optimize(\"-funsafe-math-optimizations\")))",
+        ] {
+            let (code, warnings) = ir(attribute, &[]);
+            assert_eq!(code, plain, "{attribute}");
+            assert_eq!(warnings.matches("warning:").count(), 1, "{warnings}");
+            assert!(
+                warnings.contains("in attribute 'optimize'") && warnings.contains("[-Wattributes]"),
+                "{warnings}"
+            );
+        }
+        let (_, warnings) = ir("__attribute__((optimize(\"Ofast\")))", &["-Wno-attributes"]);
+        assert!(warnings.is_empty(), "{warnings}");
+        // Once per unit.
+        let mut args = gcc.to_vec();
+        args.push("-fsyntax-only");
+        let output = bcc(
+            &args,
+            "__attribute__((optimize(\"Ofast\"))) double f(double x) { return x; \
+             }\n__attribute__((optimize(\"no-math-errno\"))) double g(double x) { return x; }\n",
+        );
+        assert_eq!(
+            stderr(&output).matches("warning:").count(),
+            1,
+            "{}",
+            stderr(&output)
+        );
+        // Under -ffast-math the same options ask for nothing more, and
+        // `math-errno` asks for more than the command line gives.
+        let (_, warnings) = ir("__attribute__((optimize(\"Ofast\")))", &["-ffast-math"]);
+        assert!(warnings.is_empty(), "{warnings}");
+        for (attribute, options) in [
+            (
+                "__attribute__((optimize(\"math-errno\")))",
+                &["-ffast-math"][..],
+            ),
+            ("__attribute__((optimize(\"wrapv\")))", &[][..]),
+            ("__attribute__((optimize(\"no-strict-overflow\")))", &[][..]),
+            ("__attribute__((optimize(\"-mavx2\")))", &[][..]),
+        ] {
+            let mut args = gcc.to_vec();
+            args.extend_from_slice(options);
+            args.push("--emit=ir");
+            let output = bcc(
+                &args,
+                &format!("{attribute} double f(double x) {{ return x; }}\n"),
+            );
+            assert_eq!(output.status.code(), Some(1), "{attribute}");
+            assert!(
+                stderr(&output).contains("an `optimize` attribute option the function may rely on"),
+                "{attribute}: {}",
+                stderr(&output)
+            );
+        }
+    }
+
+    /// GCC 14 redefines the floating-point macros after `#pragma GCC
+    /// optimize`, which `push_options` saves and `pop_options` and
+    /// `reset_options` restore, as bcc does while it compiles with strict
+    /// semantics; the pragma's warning comes once.
+    #[test]
+    fn gcc_optimize_pragmas_redefine_the_floating_point_macros() {
+        let program = "#pragma GCC push_options\n#pragma GCC optimize \"fast-math\"\nint a = \
+                       __FAST_MATH__ + __FINITE_MATH_ONLY__ + __NO_MATH_ERRNO__;\n#pragma GCC \
+                       optimize \"no-math-errno\"\n#pragma GCC pop_options\n#ifdef \
+                       __FAST_MATH__\nint b;\n#endif\nint c = __FINITE_MATH_ONLY__;\n#pragma GCC \
+                       optimize \"associative-math\"\n#ifdef __ASSOCIATIVE_MATH__\nint \
+                       d;\n#endif\n#pragma GCC reset_options\n#ifdef __ASSOCIATIVE_MATH__\nint \
+                       e;\n#endif\n";
+        let output = bcc(
+            &[
+                "--compiler-identity=gcc",
+                "--target=x86_64-unknown-linux-gnu",
+                "-E",
+            ],
+            program,
+        );
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        let text = stdout(&output);
+        for (line, wanted) in [
+            ("int a = 1 + 1 + 1;", true),
+            ("int b;", false),
+            ("int c = 0;", true),
+            ("int d;", true),
+            ("int e;", false),
+        ] {
+            assert_eq!(text.contains(line), wanted, "{line}\n{text}");
+        }
+        let warnings = stderr(&output);
+        assert_eq!(warnings.matches("warning:").count(), 1, "{warnings}");
+        assert!(
+            warnings.contains("'fast-math' in '#pragma GCC optimize'")
+                && warnings.contains("[-Wpragmas]"),
+            "{warnings}"
         );
     }
 

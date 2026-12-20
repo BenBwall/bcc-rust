@@ -3793,16 +3793,42 @@ Clang 23:
   function) are reported in its words; the pragma is then ignored.
   `#pragma GCC optimize` and the `optimize` attribute, under GCC's identity,
   read their lists as GCC does (a number is `-O` of it, the last level
-  wins) and are refused by name where an option would change what the
-  program means if honored (`wrapv`, `trapv`, the `fast-math` family,
-  `no-builtin`, `Ofast`, any `-m` option and the other options of
-  `configuration/optimize.rs`), or turns floating exceptions on where
-  `-fno-trapping-math` dropped them; bcc has no per-function options. A
-  level changes only speed, and is accepted; after the pragma, as GCC 14
-  compiles it, `__OPTIMIZE__` and `__OPTIMIZE_SIZE__` say what the level
-  says, until `pop_options` restores or `reset_options` returns to the
-  command line's (GCC's `-E` leaves them, bcc's `-E` does not; GCC leaves
-  `__NO_INLINE__` alone). The attribute's levels leave the macros alone.
+  wins). bcc has no per-function options and compiles every function with
+  the command line's, so it applies each list to the options in force
+  before it and compares the result with the command line's
+  (`configuration/optimize.rs`, which lists every option's side). An option
+  that only permits more than the command line (`Ofast`, the `fast-math`
+  family down to `no-signed-zeros`, `no-trapping-math`, `associative-math`,
+  `reciprocal-math` and `no-math-errno`, `cx-limited-range`,
+  `fp-contract=fast`, `allow-store-data-races`, `no-semantic-interposition`,
+  and `no-wrapv` or `no-trapv` under `-fwrapv` or `-ftrapv`) is accepted
+  and ignored, with one warning per unit (`-Wattributes` for the attribute,
+  `-Wpragmas` for the pragma, in bcc's words, since GCC honors the option
+  and has no such warning): compiling the function without the permission
+  is one of the executions it allows. An option the function may rely on
+  that asks for more than the command line gives is refused by name: `wrapv`,
+  `trapv`, `no-strict-overflow` and `wrapv-pointer`, `no-builtin` and its
+  `no-builtin-` forms, `no-delete-null-pointer-checks`,
+  `single-precision-constant`, `semantic-interposition`, `signaling-nans`,
+  `rounding-math`, `exceptions`, `non-call-exceptions`,
+  `excess-precision=16`, any `-m` option, and a floating-point guarantee the
+  command line gives up (`math-errno` or `trapping-math` under
+  `-ffast-math`); the same option where the command line gives it is
+  honored. `no-strict-aliasing` and `float-store` are honored by bcc's
+  output as it is (no type-based alias analysis, each floating type
+  evaluated in its own format). A level changes only speed, and is
+  accepted; after the pragma, as GCC 14 compiles it, `__OPTIMIZE__` and
+  `__OPTIMIZE_SIZE__` say what the level says, and `__FAST_MATH__`,
+  `__FINITE_MATH_ONLY__`, `__NO_MATH_ERRNO__`, `__NO_SIGNED_ZEROS__`,
+  `__NO_TRAPPING_MATH__`, `__RECIPROCAL_MATH__`, `__ASSOCIATIVE_MATH__`
+  (which the pragma, unlike the command line, keeps alone) and
+  `__SUPPORT_SNAN__` say what the options say, until `pop_options` restores
+  or `reset_options` returns to the command line's (GCC's `-E` leaves them,
+  bcc's `-E` does not; GCC leaves `__NO_INLINE__`, `__GCC_IEC_559` and
+  `__GCC_IEC_559_COMPLEX` alone). Defining them while bcc evaluates
+  strictly keeps every use correct: glibc's `<math.h>` reads them only for
+  `math_errhandling`, which then promises less than bcc gives. The
+  attribute's levels and options leave the macros alone.
   Every other option changes only speed or size (`unroll-loops`,
   `no-inline`, `strict-aliasing`, which bcc's absent type-based alias
   analysis makes the same as `no-strict-aliasing`, and their kin) and is

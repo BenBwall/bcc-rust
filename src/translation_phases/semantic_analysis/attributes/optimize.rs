@@ -9,7 +9,11 @@ use super::{
     written::WrittenAttribute,
 };
 use crate::{
-    configuration::refused_optimize_option,
+    configuration::{
+        DiagnosticGroup,
+        read_optimize_list,
+    },
+    diagnostics::format_in,
     translation_phases::{
         preprocessing::{
             StringTokenType,
@@ -20,33 +24,48 @@ use crate::{
             UnsupportedAttribute,
         },
     },
+    util::bump::ArenaVec,
 };
 
 impl Analyzer<'_, '_, '_> {
-    /// Applies GCC's `optimize` to `subject` under GCC's identity: an option
-    /// that changes what the program means is refused by name, and the
-    /// others, levels included (which leave the macros alone in an
-    /// attribute), change nothing bcc must honor. Clang knows no such
-    /// attribute, and its identity ignores it.
+    /// Applies GCC's `optimize` to `subject` under GCC's identity. bcc
+    /// compiles every function with the command line's options: an option
+    /// the function may rely on that asks for more is refused by name; one
+    /// that only permits more is ignored with a warning (`-Wattributes`,
+    /// once per unit), as compiling without the permission is one of the
+    /// executions it allows; the rest, levels included (which leave the
+    /// macros alone in an attribute), change nothing a program can tell.
+    /// Clang knows no such attribute, and its identity ignores it.
     /// GNU extension: GCC manual, "Common Function Attributes", `optimize`.
     pub(super) fn optimize_attribute(&mut self, subject: Subject, attribute: WrittenAttribute<'_>) {
         if !self.gcc_identity() || !matches!(subject, Subject::Function { .. }) {
             return;
         }
+        let mut texts = ArenaVec::new_in(self.scratch);
         for token in attribute.arguments.unwrap_or_default() {
-            let text = match token.kind {
-                | TokenType::String(StringTokenType::String(id)) =>
-                    self.context.literal_text_in(self.scratch, id, false),
-                // GCC reads a number as `-O` of it.
-                | _ => continue,
-            };
-            let Some(text) = text else {
-                continue;
-            };
-            if refused_optimize_option(text, self.context.configuration).is_some() {
-                self.refuse(UnsupportedAttribute::OptimizeMeaning, attribute.source);
-                return;
+            // GCC reads a number as `-O` of it, which changes no meaning.
+            if let TokenType::String(StringTokenType::String(id)) = token.kind
+                && let Some(text) = self.context.literal_text_in(self.scratch, id, false)
+            {
+                texts.push(text);
             }
+        }
+        let command_line = self.context.configuration;
+        let list = read_optimize_list(texts.iter().copied(), command_line, command_line);
+        if list.refused.is_some() {
+            self.refuse(UnsupportedAttribute::OptimizeMeaning, attribute.source);
+            return;
+        }
+        if let Some(option) = list.ignored
+            && !self.optimize_ignored
+        {
+            self.optimize_ignored = true;
+            let message = format_in!(
+                self.scratch,
+                "bcc ignores '{option}' in attribute 'optimize': it compiles the function with \
+                 the command line's semantics, which the option only relaxes"
+            );
+            self.target_warning(DiagnosticGroup::GccAttributes, message, attribute.source);
         }
     }
 }

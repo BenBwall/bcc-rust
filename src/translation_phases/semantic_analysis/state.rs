@@ -166,6 +166,7 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             cl_written_fields: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             cl_initialized: None,
             cl_initializers: ArenaVec::new_in(scratch),
+            optimize_ignored: false,
             register_variables: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             global_registers: ArenaVec::new_in(scratch),
             global_register_clobbers: ArenaVec::new_in(scratch),

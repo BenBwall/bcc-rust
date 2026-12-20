@@ -73,6 +73,7 @@ pub(crate) use language::{
     DefaultVisibility,
     ExtensionPolicy,
     FastMathFlags,
+    FloatingPointGroup,
     LanguageMode,
     LibraryBuiltins,
     MsvcFeature,
@@ -81,8 +82,7 @@ pub(crate) use language::{
 };
 pub(crate) use optimize::{
     OptimizeLevel,
-    optimize_list_level,
-    refused_optimize_option,
+    read_optimize_list,
 };
 pub(crate) use warning_names::{
     CL_CODED_WARNINGS,

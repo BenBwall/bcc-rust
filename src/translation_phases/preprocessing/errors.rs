@@ -2514,6 +2514,10 @@ pub(crate) enum TargetPragmaProblem<'tu> {
     PopWithoutPush,
     /// What GCC refuses of the text, as of a `target` attribute's: an error.
     Fault(&'tu str),
+    /// An option of `#pragma GCC optimize` that only permits more than the
+    /// command line, which bcc ignores: a warning of bcc's own, in GCC's
+    /// group of the pragma's warnings, once per unit.
+    OptimizeIgnored(&'tu str),
 }
 
 impl TargetPragmaProblem<'_> {
@@ -2537,6 +2541,12 @@ impl TargetPragmaProblem<'_> {
                 "'#pragma GCC pop_options' without a corresponding '#pragma GCC push_options' \
                  [-Wpragmas]",
             | Self::Fault(fault) => arena.alloc_str(fault),
+            | Self::OptimizeIgnored(option) => format_in!(
+                arena,
+                "bcc ignores '{option}' in '#pragma GCC optimize': it compiles the functions \
+                 after it with the command line's semantics, which the option only relaxes \
+                 [-Wpragmas]"
+            ),
         }
     }
 
@@ -2547,6 +2557,7 @@ impl TargetPragmaProblem<'_> {
             | Self::BadlyFormed | Self::Junk(_) => "unexpected token",
             | Self::PopWithoutPush => "no matching `push_options`",
             | Self::Fault(_) => "the pragma is ignored",
+            | Self::OptimizeIgnored(_) => "the functions after it keep strict semantics",
         }
     }
 }

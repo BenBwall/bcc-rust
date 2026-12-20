@@ -2664,6 +2664,9 @@ struct Analyzer<'a, 'tu, 's> {
     /// The initializer conversions of the current function's automatic
     /// objects, which `cl` reports at its end.
     cl_initializers:          ArenaVec<'s, cl_warnings::ClFinding<'s>>,
+    /// Whether an `optimize` attribute option bcc ignores was reported:
+    /// the warning comes once per unit (`attributes/optimize.rs`).
+    optimize_ignored:         bool,
     /// The general register each GNU local register variable names.
     register_variables:       ArenaMap<'s, usize, u8>,
     /// The register of each GNU global register variable, by the
