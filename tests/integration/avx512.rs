@@ -622,22 +622,22 @@ typedef int W __attribute__((vector_size(32)));
                 | _ => "V64",
             };
             let target = format!("__attribute__((target(\"{feature}\"))) ");
-            let callee = if pairing == "caller" {
+            let of_f = if pairing == "caller" {
                 ""
             } else {
                 target.as_str()
             };
-            let caller = if pairing == "callee" {
+            let of_g = if pairing == "callee" {
                 ""
             } else {
                 target.as_str()
             };
             let text = if position == "parameter" {
-                format!("{head}{callee}void f({ty} x);\n{caller}void g({ty} *p) {{ f(*p); }}\n")
+                format!("{head}{of_f}void f({ty} x);\n{of_g}void g({ty} *p) {{ f(*p); }}\n")
             } else if signature == "void" {
-                format!("{head}{callee}void f(int *o);\n{caller}void g(int *p) {{ f(p); }}\n")
+                format!("{head}{of_f}void f(int *o);\n{of_g}void g(int *p) {{ f(p); }}\n")
             } else {
-                format!("{head}{callee}{ty} f(void);\n{caller}void g({ty} *p) {{ *p = f(); }}\n")
+                format!("{head}{of_f}{ty} f(void);\n{of_g}void g({ty} *p) {{ *p = f(); }}\n")
             };
             for (identity, expected) in [("clang", clang), ("gcc", gcc)] {
                 let output = bcc(
