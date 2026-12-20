@@ -5501,4 +5501,470 @@ _mm_maskz_fnmsub_sd(__mmask8 __U, __m128d __A, __m128d __B, __m128d __C) {
   return (__m128d)a;
 }
 
+static __inline__ __m512 __BCC_ATTRS_AVX512F_512
+__bcc_getexp_ps512(__m512 __A, __mmask16 __U) {
+  __v16sf a = (__v16sf)__A, __r = a;
+  for (int __i = 0; __i < 16; __i++)
+    if (__U >> __i & 1)
+      __r[__i] = __bcc_getexp_ps(a[__i]);
+  return (__m512)__r;
+}
+
+static __inline__ __m512 __BCC_ATTRS_AVX512F_512
+_mm512_getexp_ps(__m512 __A) {
+  return __bcc_getexp_ps512(__A, (__mmask16)-1);
+}
+
+static __inline__ __m512 __BCC_ATTRS_AVX512F_512
+_mm512_mask_getexp_ps(__m512 __W, __mmask16 __U, __m512 __A) {
+  return (__m512)__bcc_sel_d512(__U, (__m512i)__bcc_getexp_ps512(__A, __U), (__m512i)__W);
+}
+
+static __inline__ __m512 __BCC_ATTRS_AVX512F_512
+_mm512_maskz_getexp_ps(__mmask16 __U, __m512 __A) {
+  return (__m512)__bcc_sel_d512(__U, (__m512i)__bcc_getexp_ps512(__A, __U), (__m512i){0});
+}
+
+static __inline__ __m512 __BCC_ATTRS_AVX512F_512
+__bcc_getmant_ps512(__m512 __A, int __B, int __C, __mmask16 __U) {
+  __v16sf a = (__v16sf)__A, __r = a;
+  for (int __i = 0; __i < 16; __i++)
+    if (__U >> __i & 1)
+      __r[__i] = __bcc_getmant_ps(a[__i], __B, __C);
+  return (__m512)__r;
+}
+
+#define _mm512_getmant_ps(A, B, C) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 4, 0)), (void)sizeof(__bcc_builtin_ia32_immediate((C), 2, 0)), __bcc_getmant_ps512((__m512)(A), __BCC_IMM(B), __BCC_IMM(C), (__mmask16)-1)))
+
+#define _mm512_mask_getmant_ps(W, U, A, B, C) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 4, 0)), (void)sizeof(__bcc_builtin_ia32_immediate((C), 2, 0)), __extension__ ({ __typeof__((U)) __bcc_U_mm512_mask_getmant_ps = (U); (__m512)__bcc_sel_d512((__bcc_U_mm512_mask_getmant_ps), (__m512i)__bcc_getmant_ps512((__m512)(A), __BCC_IMM(B), __BCC_IMM(C), (__bcc_U_mm512_mask_getmant_ps)), (__m512i)(W)); })))
+
+#define _mm512_maskz_getmant_ps(U, A, B, C) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 4, 0)), (void)sizeof(__bcc_builtin_ia32_immediate((C), 2, 0)), __extension__ ({ __typeof__((U)) __bcc_U_mm512_maskz_getmant_ps = (U); (__m512)__bcc_sel_d512((__bcc_U_mm512_maskz_getmant_ps), (__m512i)__bcc_getmant_ps512((__m512)(A), __BCC_IMM(B), __BCC_IMM(C), (__bcc_U_mm512_maskz_getmant_ps)), (__m512i){0}); })))
+
+static __inline__ __m512 __BCC_ATTRS_AVX512F_512
+__bcc_roundscale_ps512(__m512 __A, int __B, __mmask16 __U) {
+  __v16sf a = (__v16sf)__A, __r = a;
+  for (int __i = 0; __i < 16; __i++)
+    if (__U >> __i & 1)
+      __r[__i] = __bcc_roundscale_ps(a[__i], __B);
+  return (__m512)__r;
+}
+
+#define _mm512_roundscale_ps(A, B) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 0)), __bcc_roundscale_ps512((__m512)(A), __BCC_IMM(B), (__mmask16)-1)))
+
+#define _mm512_mask_roundscale_ps(W, U, A, B) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 0)), __extension__ ({ __typeof__((U)) __bcc_U_mm512_mask_roundscale_ps = (U); (__m512)__bcc_sel_d512((__bcc_U_mm512_mask_roundscale_ps), (__m512i)__bcc_roundscale_ps512((__m512)(A), __BCC_IMM(B), (__bcc_U_mm512_mask_roundscale_ps)), (__m512i)(W)); })))
+
+#define _mm512_maskz_roundscale_ps(U, A, B) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 0)), __extension__ ({ __typeof__((U)) __bcc_U_mm512_maskz_roundscale_ps = (U); (__m512)__bcc_sel_d512((__bcc_U_mm512_maskz_roundscale_ps), (__m512i)__bcc_roundscale_ps512((__m512)(A), __BCC_IMM(B), (__bcc_U_mm512_maskz_roundscale_ps)), (__m512i){0}); })))
+
+static __inline__ __m512 __BCC_ATTRS_AVX512F_512
+__bcc_fixupimm_ps512(__m512 __A, __m512 __B, __m512i __C, int __I, __mmask16 __U) {
+  __v16sf a = (__v16sf)__A, b = (__v16sf)__B, __r = a;
+  __v16su c = (__v16su)__C;
+  for (int __i = 0; __i < 16; __i++)
+    if (__U >> __i & 1)
+      __r[__i] = __bcc_fixupimm_ps(a[__i], b[__i], c[__i], __I);
+  return (__m512)__r;
+}
+
+#define _mm512_fixupimm_ps(A, B, C, I) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 0)), __bcc_fixupimm_ps512((__m512)(A), (__m512)(B), (__m512i)(C), __BCC_IMM(I), (__mmask16)-1)))
+
+#define _mm512_mask_fixupimm_ps(A, U, B, C, I) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 0)), __bcc_fixupimm_ps512((__m512)(A), (__m512)(B), (__m512i)(C), __BCC_IMM(I), (U))))
+
+#define _mm512_maskz_fixupimm_ps(U, A, B, C, I) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 0)), __extension__ ({ __typeof__((U)) __bcc_U_mm512_maskz_fixupimm_ps = (U); (__m512)__bcc_sel_d512((__bcc_U_mm512_maskz_fixupimm_ps), (__m512i)__bcc_fixupimm_ps512((__m512)(A), (__m512)(B), (__m512i)(C), __BCC_IMM(I), (__bcc_U_mm512_maskz_fixupimm_ps)), (__m512i){0}); })))
+
+static __inline__ __m512d __BCC_ATTRS_AVX512F_512
+__bcc_getexp_pd512(__m512d __A, __mmask8 __U) {
+  __v8df a = (__v8df)__A, __r = a;
+  for (int __i = 0; __i < 8; __i++)
+    if (__U >> __i & 1)
+      __r[__i] = __bcc_getexp_pd(a[__i]);
+  return (__m512d)__r;
+}
+
+static __inline__ __m512d __BCC_ATTRS_AVX512F_512
+_mm512_getexp_pd(__m512d __A) {
+  return __bcc_getexp_pd512(__A, (__mmask8)-1);
+}
+
+static __inline__ __m512d __BCC_ATTRS_AVX512F_512
+_mm512_mask_getexp_pd(__m512d __W, __mmask8 __U, __m512d __A) {
+  return (__m512d)__bcc_sel_q512(__U, (__m512i)__bcc_getexp_pd512(__A, __U), (__m512i)__W);
+}
+
+static __inline__ __m512d __BCC_ATTRS_AVX512F_512
+_mm512_maskz_getexp_pd(__mmask8 __U, __m512d __A) {
+  return (__m512d)__bcc_sel_q512(__U, (__m512i)__bcc_getexp_pd512(__A, __U), (__m512i){0});
+}
+
+static __inline__ __m512d __BCC_ATTRS_AVX512F_512
+__bcc_getmant_pd512(__m512d __A, int __B, int __C, __mmask8 __U) {
+  __v8df a = (__v8df)__A, __r = a;
+  for (int __i = 0; __i < 8; __i++)
+    if (__U >> __i & 1)
+      __r[__i] = __bcc_getmant_pd(a[__i], __B, __C);
+  return (__m512d)__r;
+}
+
+#define _mm512_getmant_pd(A, B, C) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 4, 0)), (void)sizeof(__bcc_builtin_ia32_immediate((C), 2, 0)), __bcc_getmant_pd512((__m512d)(A), __BCC_IMM(B), __BCC_IMM(C), (__mmask8)-1)))
+
+#define _mm512_mask_getmant_pd(W, U, A, B, C) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 4, 0)), (void)sizeof(__bcc_builtin_ia32_immediate((C), 2, 0)), __extension__ ({ __typeof__((U)) __bcc_U_mm512_mask_getmant_pd = (U); (__m512d)__bcc_sel_q512((__bcc_U_mm512_mask_getmant_pd), (__m512i)__bcc_getmant_pd512((__m512d)(A), __BCC_IMM(B), __BCC_IMM(C), (__bcc_U_mm512_mask_getmant_pd)), (__m512i)(W)); })))
+
+#define _mm512_maskz_getmant_pd(U, A, B, C) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 4, 0)), (void)sizeof(__bcc_builtin_ia32_immediate((C), 2, 0)), __extension__ ({ __typeof__((U)) __bcc_U_mm512_maskz_getmant_pd = (U); (__m512d)__bcc_sel_q512((__bcc_U_mm512_maskz_getmant_pd), (__m512i)__bcc_getmant_pd512((__m512d)(A), __BCC_IMM(B), __BCC_IMM(C), (__bcc_U_mm512_maskz_getmant_pd)), (__m512i){0}); })))
+
+static __inline__ __m512d __BCC_ATTRS_AVX512F_512
+__bcc_roundscale_pd512(__m512d __A, int __B, __mmask8 __U) {
+  __v8df a = (__v8df)__A, __r = a;
+  for (int __i = 0; __i < 8; __i++)
+    if (__U >> __i & 1)
+      __r[__i] = __bcc_roundscale_pd(a[__i], __B);
+  return (__m512d)__r;
+}
+
+#define _mm512_roundscale_pd(A, B) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 0)), __bcc_roundscale_pd512((__m512d)(A), __BCC_IMM(B), (__mmask8)-1)))
+
+#define _mm512_mask_roundscale_pd(W, U, A, B) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 0)), __extension__ ({ __typeof__((U)) __bcc_U_mm512_mask_roundscale_pd = (U); (__m512d)__bcc_sel_q512((__bcc_U_mm512_mask_roundscale_pd), (__m512i)__bcc_roundscale_pd512((__m512d)(A), __BCC_IMM(B), (__bcc_U_mm512_mask_roundscale_pd)), (__m512i)(W)); })))
+
+#define _mm512_maskz_roundscale_pd(U, A, B) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 0)), __extension__ ({ __typeof__((U)) __bcc_U_mm512_maskz_roundscale_pd = (U); (__m512d)__bcc_sel_q512((__bcc_U_mm512_maskz_roundscale_pd), (__m512i)__bcc_roundscale_pd512((__m512d)(A), __BCC_IMM(B), (__bcc_U_mm512_maskz_roundscale_pd)), (__m512i){0}); })))
+
+static __inline__ __m512d __BCC_ATTRS_AVX512F_512
+__bcc_fixupimm_pd512(__m512d __A, __m512d __B, __m512i __C, int __I, __mmask8 __U) {
+  __v8df a = (__v8df)__A, b = (__v8df)__B, __r = a;
+  __v8du c = (__v8du)__C;
+  for (int __i = 0; __i < 8; __i++)
+    if (__U >> __i & 1)
+      __r[__i] = __bcc_fixupimm_pd(a[__i], b[__i], c[__i], __I);
+  return (__m512d)__r;
+}
+
+#define _mm512_fixupimm_pd(A, B, C, I) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 0)), __bcc_fixupimm_pd512((__m512d)(A), (__m512d)(B), (__m512i)(C), __BCC_IMM(I), (__mmask8)-1)))
+
+#define _mm512_mask_fixupimm_pd(A, U, B, C, I) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 0)), __bcc_fixupimm_pd512((__m512d)(A), (__m512d)(B), (__m512i)(C), __BCC_IMM(I), (U))))
+
+#define _mm512_maskz_fixupimm_pd(U, A, B, C, I) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 0)), __extension__ ({ __typeof__((U)) __bcc_U_mm512_maskz_fixupimm_pd = (U); (__m512d)__bcc_sel_q512((__bcc_U_mm512_maskz_fixupimm_pd), (__m512i)__bcc_fixupimm_pd512((__m512d)(A), (__m512d)(B), (__m512i)(C), __BCC_IMM(I), (__bcc_U_mm512_maskz_fixupimm_pd)), (__m512i){0}); })))
+
+static __inline__ __m256i __BCC_ATTRS_AVX512F_512
+__bcc_cvt_round_pd_epi32_512(__m512d __A, int __R) {
+  __v8df a = (__v8df)__A;
+  __v8si __r;
+  if (__R == 4)
+    return _mm512_cvtpd_epi32(__A);
+  for (int __i = 0; __i < 8; __i++)
+    __r[__i] = __bcc_cvt_round_pd_i32(a[__i], __R & 3);
+  return (__m256i)__r;
+}
+
+#define _mm512_cvt_roundpd_epi32(A, R) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((R), 101, 1001)), __bcc_cvt_round_pd_epi32_512((__m512d)(A), __BCC_IMM(R))))
+
+#define _mm512_mask_cvt_roundpd_epi32(W, U, A, R) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((R), 101, 1001)), __extension__ ({ __typeof__((U)) __bcc_U_mm512_mask_cvt_roundpd_epi32 = (U); (__m256i)__bcc_sel_d256((__bcc_U_mm512_mask_cvt_roundpd_epi32), (__m256i)__bcc_cvt_round_pd_epi32_512((__m512d)__bcc_sel_q512((__bcc_U_mm512_mask_cvt_roundpd_epi32), (__m512i)((__m512d)(A)), (__m512i)(__v8df){1, 1, 1, 1, 1, 1, 1, 1}), __BCC_IMM(R)), (__m256i)(W)); })))
+
+#define _mm512_maskz_cvt_roundpd_epi32(U, A, R) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((R), 101, 1001)), __extension__ ({ __typeof__((U)) __bcc_U_mm512_maskz_cvt_roundpd_epi32 = (U); (__m256i)__bcc_sel_d256((__bcc_U_mm512_maskz_cvt_roundpd_epi32), (__m256i)__bcc_cvt_round_pd_epi32_512((__m512d)__bcc_sel_q512((__bcc_U_mm512_maskz_cvt_roundpd_epi32), (__m512i)((__m512d)(A)), (__m512i)(__v8df){1, 1, 1, 1, 1, 1, 1, 1}), __BCC_IMM(R)), (__m256i){0}); })))
+
+static __inline__ __m512i __BCC_ATTRS_AVX512F_512
+__bcc_cvt_round_ps_epi32_512(__m512 __A, int __R) {
+  __v16sf a = (__v16sf)__A;
+  __v16si __r;
+  if (__R == 4)
+    return _mm512_cvtps_epi32(__A);
+  for (int __i = 0; __i < 16; __i++)
+    __r[__i] = __bcc_cvt_round_ps_i32(a[__i], __R & 3);
+  return (__m512i)__r;
+}
+
+#define _mm512_cvt_roundps_epi32(A, R) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((R), 101, 1001)), __bcc_cvt_round_ps_epi32_512((__m512)(A), __BCC_IMM(R))))
+
+#define _mm512_mask_cvt_roundps_epi32(W, U, A, R) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((R), 101, 1001)), __extension__ ({ __typeof__((U)) __bcc_U_mm512_mask_cvt_roundps_epi32 = (U); (__m512i)__bcc_sel_d512((__bcc_U_mm512_mask_cvt_roundps_epi32), (__m512i)__bcc_cvt_round_ps_epi32_512((__m512)__bcc_sel_d512((__bcc_U_mm512_mask_cvt_roundps_epi32), (__m512i)((__m512)(A)), (__m512i)(__v16sf){1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}), __BCC_IMM(R)), (__m512i)(W)); })))
+
+#define _mm512_maskz_cvt_roundps_epi32(U, A, R) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((R), 101, 1001)), __extension__ ({ __typeof__((U)) __bcc_U_mm512_maskz_cvt_roundps_epi32 = (U); (__m512i)__bcc_sel_d512((__bcc_U_mm512_maskz_cvt_roundps_epi32), (__m512i)__bcc_cvt_round_ps_epi32_512((__m512)__bcc_sel_d512((__bcc_U_mm512_maskz_cvt_roundps_epi32), (__m512i)((__m512)(A)), (__m512i)(__v16sf){1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}), __BCC_IMM(R)), (__m512i){0}); })))
+
+#define _mm512_shuffle_ps(A, B, I) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 0)), (__m512)__bcc_avx512f_ps(__builtin_shufflevector((__v16sf)(A), (__v16sf)(B), ((I) >> 0 & 3) + 0, ((I) >> 2 & 3) + 0, ((I) >> 4 & 3) + 0 + 16, ((I) >> 6 & 3) + 0 + 16, ((I) >> 0 & 3) + 4, ((I) >> 2 & 3) + 4, ((I) >> 4 & 3) + 4 + 16, ((I) >> 6 & 3) + 4 + 16, ((I) >> 0 & 3) + 8, ((I) >> 2 & 3) + 8, ((I) >> 4 & 3) + 8 + 16, ((I) >> 6 & 3) + 8 + 16, ((I) >> 0 & 3) + 12, ((I) >> 2 & 3) + 12, ((I) >> 4 & 3) + 12 + 16, ((I) >> 6 & 3) + 12 + 16))))
+
+#define __bcc_unchecked_mm512_shuffle_ps(A, B, I) \
+  ((__m512)__bcc_avx512f_ps(__builtin_shufflevector((__v16sf)(A), (__v16sf)(B), ((I) >> 0 & 3) + 0, ((I) >> 2 & 3) + 0, ((I) >> 4 & 3) + 0 + 16, ((I) >> 6 & 3) + 0 + 16, ((I) >> 0 & 3) + 4, ((I) >> 2 & 3) + 4, ((I) >> 4 & 3) + 4 + 16, ((I) >> 6 & 3) + 4 + 16, ((I) >> 0 & 3) + 8, ((I) >> 2 & 3) + 8, ((I) >> 4 & 3) + 8 + 16, ((I) >> 6 & 3) + 8 + 16, ((I) >> 0 & 3) + 12, ((I) >> 2 & 3) + 12, ((I) >> 4 & 3) + 12 + 16, ((I) >> 6 & 3) + 12 + 16)))
+
+#define _mm512_shuffle_pd(A, B, I) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 0)), (__m512d)__bcc_avx512f_pd(__builtin_shufflevector((__v8df)(A), (__v8df)(B), ((I) >> 0 & 1) + 0, ((I) >> 1 & 1) + 0 + 8, ((I) >> 2 & 1) + 2, ((I) >> 3 & 1) + 2 + 8, ((I) >> 4 & 1) + 4, ((I) >> 5 & 1) + 4 + 8, ((I) >> 6 & 1) + 6, ((I) >> 7 & 1) + 6 + 8))))
+
+#define __bcc_unchecked_mm512_shuffle_pd(A, B, I) \
+  ((__m512d)__bcc_avx512f_pd(__builtin_shufflevector((__v8df)(A), (__v8df)(B), ((I) >> 0 & 1) + 0, ((I) >> 1 & 1) + 0 + 8, ((I) >> 2 & 1) + 2, ((I) >> 3 & 1) + 2 + 8, ((I) >> 4 & 1) + 4, ((I) >> 5 & 1) + 4 + 8, ((I) >> 6 & 1) + 6, ((I) >> 7 & 1) + 6 + 8)))
+
+#define _mm512_mask_shuffle_ps(W, U, A, B, I) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 0)), (__m512)__bcc_sel_d512((U), (__m512i)__bcc_unchecked_mm512_shuffle_ps((A), (B), (I)), (__m512i)(W))))
+
+#define _mm512_maskz_shuffle_ps(U, A, B, I) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 0)), (__m512)__bcc_sel_d512((U), (__m512i)__bcc_unchecked_mm512_shuffle_ps((A), (B), (I)), (__m512i){0})))
+
+#define _mm512_mask_shuffle_pd(W, U, A, B, I) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 0)), (__m512d)__bcc_sel_q512((U), (__m512i)__bcc_unchecked_mm512_shuffle_pd((A), (B), (I)), (__m512i)(W))))
+
+#define _mm512_maskz_shuffle_pd(U, A, B, I) \
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 0)), (__m512d)__bcc_sel_q512((U), (__m512i)__bcc_unchecked_mm512_shuffle_pd((A), (B), (I)), (__m512i){0})))
+
+static __inline__ double __BCC_ATTRS_AVX512F_512
+_mm512_reduce_add_pd(__m512d __W) {
+  __v8df __w = (__v8df)__W;
+  double __l[8];
+  for (int __i = 0; __i < 8; __i++)
+    __l[__i] = __w[__i];
+  for (int __i = 4; __i < 8; __i++) {
+    unsigned long long __u;
+    __builtin_memcpy(&__u, &__l[__i], sizeof __u);
+    if (!(__u & 0x7ff0000000000000ull) && (__u & 0x7fffffffffffffffull)) {
+      volatile double __x = __l[__i], __zero = 0;
+      __x = __x + __zero;
+    }
+  }
+  for (int __n = 4; __n; __n /= 2)
+    for (int __i = 0; __i < __n; __i++)
+      __l[__i] = __bcc_add_pd(__l[__i], __l[__i + __n]);
+  volatile double __start = -0.0;
+  return __bcc_add_pd(__start, __l[0]);
+}
+
+static __inline__ double __BCC_ATTRS_AVX512F_512
+_mm512_mask_reduce_add_pd(__mmask8 __M, __m512d __W) {
+  return _mm512_reduce_add_pd((__m512d)__bcc_sel_q512(__M, (__m512i)__W, (__m512i)((__v8df){0} + (double)0.0)));
+}
+
+static __inline__ double __BCC_ATTRS_AVX512F_512
+_mm512_reduce_mul_pd(__m512d __W) {
+  __v8df __w = (__v8df)__W;
+  double __l[8];
+  for (int __i = 0; __i < 8; __i++)
+    __l[__i] = __w[__i];
+  for (int __n = 4; __n; __n /= 2)
+    for (int __i = 0; __i < __n; __i++)
+      __l[__i] = __bcc_mul_pd(__l[__i], __l[__i + __n]);
+  volatile double __start = 1.0;
+  return __bcc_mul_pd(__start, __l[0]);
+}
+
+static __inline__ double __BCC_ATTRS_AVX512F_512
+_mm512_mask_reduce_mul_pd(__mmask8 __M, __m512d __W) {
+  return _mm512_reduce_mul_pd((__m512d)__bcc_sel_q512(__M, (__m512i)__W, (__m512i)((__v8df){0} + (double)1.0)));
+}
+
+static __inline__ double __BCC_ATTRS_AVX512F_512
+_mm512_reduce_max_pd(__m512d __W) {
+  __v8df __w = (__v8df)__W;
+  double __l[8];
+  for (int __i = 0; __i < 8; __i++)
+    __l[__i] = __w[__i];
+  for (int __n = 4; __n; __n /= 2)
+    for (int __i = 0; __i < __n; __i++)
+      __l[__i] = __bcc_max_pd(__l[__i], __l[__i + __n]);
+  return __l[0];
+}
+
+static __inline__ double __BCC_ATTRS_AVX512F_512
+_mm512_mask_reduce_max_pd(__mmask8 __M, __m512d __W) {
+  return _mm512_reduce_max_pd((__m512d)__bcc_sel_q512(__M, (__m512i)__W, (__m512i)((__v8df){0} + (double)-__builtin_inf())));
+}
+
+static __inline__ double __BCC_ATTRS_AVX512F_512
+_mm512_reduce_min_pd(__m512d __W) {
+  __v8df __w = (__v8df)__W;
+  double __l[8];
+  for (int __i = 0; __i < 8; __i++)
+    __l[__i] = __w[__i];
+  for (int __n = 4; __n; __n /= 2)
+    for (int __i = 0; __i < __n; __i++)
+      __l[__i] = __bcc_min_pd(__l[__i], __l[__i + __n]);
+  return __l[0];
+}
+
+static __inline__ double __BCC_ATTRS_AVX512F_512
+_mm512_mask_reduce_min_pd(__mmask8 __M, __m512d __W) {
+  return _mm512_reduce_min_pd((__m512d)__bcc_sel_q512(__M, (__m512i)__W, (__m512i)((__v8df){0} + (double)__builtin_inf())));
+}
+
+static __inline__ __m512d __BCC_ATTRS_AVX512F_512
+_mm512_fmaddsub_pd(__m512d __A, __m512d __B, __m512d __C) {
+  __v8du c = (__v8du)__C;
+  __v8du __flip = (__v8du){0x8000000000000000ull, 0, 0x8000000000000000ull, 0, 0x8000000000000000ull, 0, 0x8000000000000000ull, 0} & (__v8du)((c & ~(__v8du){0} >> 1) <= 0x7ff0000000000000ull);
+  return (__m512d)__bcc_builtin_elementwise_fma((__v8df)__A, (__v8df)__B, (__v8df)(c ^ __flip));
+}
+
+static __inline__ __m512d __BCC_ATTRS_AVX512F_512
+_mm512_mask_fmaddsub_pd(__m512d __A, __mmask8 __U, __m512d __B, __m512d __C) {
+  return (__m512d)__bcc_sel_q512(__U, (__m512i)_mm512_fmaddsub_pd((__m512d)__bcc_sel_q512(__U, (__m512i)__A, (__m512i)(__v8df){1, 1, 1, 1, 1, 1, 1, 1}), (__m512d)__bcc_sel_q512(__U, (__m512i)__B, (__m512i)(__v8df){1, 1, 1, 1, 1, 1, 1, 1}), (__m512d)__bcc_sel_q512(__U, (__m512i)__C, (__m512i)(__v8df){1, 1, 1, 1, 1, 1, 1, 1})), (__m512i)__A);
+}
+
+static __inline__ __m512d __BCC_ATTRS_AVX512F_512
+_mm512_mask3_fmaddsub_pd(__m512d __A, __m512d __B, __m512d __C, __mmask8 __U) {
+  return (__m512d)__bcc_sel_q512(__U, (__m512i)_mm512_fmaddsub_pd((__m512d)__bcc_sel_q512(__U, (__m512i)__A, (__m512i)(__v8df){1, 1, 1, 1, 1, 1, 1, 1}), (__m512d)__bcc_sel_q512(__U, (__m512i)__B, (__m512i)(__v8df){1, 1, 1, 1, 1, 1, 1, 1}), (__m512d)__bcc_sel_q512(__U, (__m512i)__C, (__m512i)(__v8df){1, 1, 1, 1, 1, 1, 1, 1})), (__m512i)__C);
+}
+
+static __inline__ __m512d __BCC_ATTRS_AVX512F_512
+_mm512_maskz_fmaddsub_pd(__mmask8 __U, __m512d __A, __m512d __B, __m512d __C) {
+  return (__m512d)__bcc_sel_q512(__U, (__m512i)_mm512_fmaddsub_pd((__m512d)__bcc_sel_q512(__U, (__m512i)__A, (__m512i)(__v8df){1, 1, 1, 1, 1, 1, 1, 1}), (__m512d)__bcc_sel_q512(__U, (__m512i)__B, (__m512i)(__v8df){1, 1, 1, 1, 1, 1, 1, 1}), (__m512d)__bcc_sel_q512(__U, (__m512i)__C, (__m512i)(__v8df){1, 1, 1, 1, 1, 1, 1, 1})), (__m512i){0});
+}
+
+static __inline__ __m512d __BCC_ATTRS_AVX512F_512
+_mm512_fmsubadd_pd(__m512d __A, __m512d __B, __m512d __C) {
+  __v8du c = (__v8du)__C;
+  __v8du __flip = (__v8du){0, 0x8000000000000000ull, 0, 0x8000000000000000ull, 0, 0x8000000000000000ull, 0, 0x8000000000000000ull} & (__v8du)((c & ~(__v8du){0} >> 1) <= 0x7ff0000000000000ull);
+  return (__m512d)__bcc_builtin_elementwise_fma((__v8df)__A, (__v8df)__B, (__v8df)(c ^ __flip));
+}
+
+static __inline__ __m512d __BCC_ATTRS_AVX512F_512
+_mm512_mask_fmsubadd_pd(__m512d __A, __mmask8 __U, __m512d __B, __m512d __C) {
+  return (__m512d)__bcc_sel_q512(__U, (__m512i)_mm512_fmsubadd_pd((__m512d)__bcc_sel_q512(__U, (__m512i)__A, (__m512i)(__v8df){1, 1, 1, 1, 1, 1, 1, 1}), (__m512d)__bcc_sel_q512(__U, (__m512i)__B, (__m512i)(__v8df){1, 1, 1, 1, 1, 1, 1, 1}), (__m512d)__bcc_sel_q512(__U, (__m512i)__C, (__m512i)(__v8df){1, 1, 1, 1, 1, 1, 1, 1})), (__m512i)__A);
+}
+
+static __inline__ __m512d __BCC_ATTRS_AVX512F_512
+_mm512_mask3_fmsubadd_pd(__m512d __A, __m512d __B, __m512d __C, __mmask8 __U) {
+  return (__m512d)__bcc_sel_q512(__U, (__m512i)_mm512_fmsubadd_pd((__m512d)__bcc_sel_q512(__U, (__m512i)__A, (__m512i)(__v8df){1, 1, 1, 1, 1, 1, 1, 1}), (__m512d)__bcc_sel_q512(__U, (__m512i)__B, (__m512i)(__v8df){1, 1, 1, 1, 1, 1, 1, 1}), (__m512d)__bcc_sel_q512(__U, (__m512i)__C, (__m512i)(__v8df){1, 1, 1, 1, 1, 1, 1, 1})), (__m512i)__C);
+}
+
+static __inline__ __m512d __BCC_ATTRS_AVX512F_512
+_mm512_maskz_fmsubadd_pd(__mmask8 __U, __m512d __A, __m512d __B, __m512d __C) {
+  return (__m512d)__bcc_sel_q512(__U, (__m512i)_mm512_fmsubadd_pd((__m512d)__bcc_sel_q512(__U, (__m512i)__A, (__m512i)(__v8df){1, 1, 1, 1, 1, 1, 1, 1}), (__m512d)__bcc_sel_q512(__U, (__m512i)__B, (__m512i)(__v8df){1, 1, 1, 1, 1, 1, 1, 1}), (__m512d)__bcc_sel_q512(__U, (__m512i)__C, (__m512i)(__v8df){1, 1, 1, 1, 1, 1, 1, 1})), (__m512i){0});
+}
+
+static __inline__ float __BCC_ATTRS_AVX512F_512
+_mm512_reduce_add_ps(__m512 __W) {
+  __v16sf __w = (__v16sf)__W;
+  float __l[16];
+  for (int __i = 0; __i < 16; __i++)
+    __l[__i] = __w[__i];
+  for (int __i = 8; __i < 16; __i++) {
+    unsigned __u;
+    __builtin_memcpy(&__u, &__l[__i], sizeof __u);
+    if (!(__u & 0x7f800000u) && (__u & 0x7fffffffu)) {
+      volatile float __x = __l[__i], __zero = 0;
+      __x = __x + __zero;
+    }
+  }
+  for (int __n = 8; __n; __n /= 2)
+    for (int __i = 0; __i < __n; __i++)
+      __l[__i] = __bcc_add_ps(__l[__i], __l[__i + __n]);
+  volatile float __start = -0.0;
+  return __bcc_add_ps(__start, __l[0]);
+}
+
+static __inline__ float __BCC_ATTRS_AVX512F_512
+_mm512_mask_reduce_add_ps(__mmask16 __M, __m512 __W) {
+  return _mm512_reduce_add_ps((__m512)__bcc_sel_d512(__M, (__m512i)__W, (__m512i)((__v16sf){0} + (float)0.0)));
+}
+
+static __inline__ float __BCC_ATTRS_AVX512F_512
+_mm512_reduce_mul_ps(__m512 __W) {
+  __v16sf __w = (__v16sf)__W;
+  float __l[16];
+  for (int __i = 0; __i < 16; __i++)
+    __l[__i] = __w[__i];
+  for (int __n = 8; __n; __n /= 2)
+    for (int __i = 0; __i < __n; __i++)
+      __l[__i] = __bcc_mul_ps(__l[__i], __l[__i + __n]);
+  volatile float __start = 1.0;
+  return __bcc_mul_ps(__start, __l[0]);
+}
+
+static __inline__ float __BCC_ATTRS_AVX512F_512
+_mm512_mask_reduce_mul_ps(__mmask16 __M, __m512 __W) {
+  return _mm512_reduce_mul_ps((__m512)__bcc_sel_d512(__M, (__m512i)__W, (__m512i)((__v16sf){0} + (float)1.0)));
+}
+
+static __inline__ float __BCC_ATTRS_AVX512F_512
+_mm512_reduce_max_ps(__m512 __W) {
+  __v16sf __w = (__v16sf)__W;
+  float __l[16];
+  for (int __i = 0; __i < 16; __i++)
+    __l[__i] = __w[__i];
+  for (int __n = 8; __n; __n /= 2)
+    for (int __i = 0; __i < __n; __i++)
+      __l[__i] = __bcc_max_ps(__l[__i], __l[__i + __n]);
+  return __l[0];
+}
+
+static __inline__ float __BCC_ATTRS_AVX512F_512
+_mm512_mask_reduce_max_ps(__mmask16 __M, __m512 __W) {
+  return _mm512_reduce_max_ps((__m512)__bcc_sel_d512(__M, (__m512i)__W, (__m512i)((__v16sf){0} + (float)-__builtin_inff())));
+}
+
+static __inline__ float __BCC_ATTRS_AVX512F_512
+_mm512_reduce_min_ps(__m512 __W) {
+  __v16sf __w = (__v16sf)__W;
+  float __l[16];
+  for (int __i = 0; __i < 16; __i++)
+    __l[__i] = __w[__i];
+  for (int __n = 8; __n; __n /= 2)
+    for (int __i = 0; __i < __n; __i++)
+      __l[__i] = __bcc_min_ps(__l[__i], __l[__i + __n]);
+  return __l[0];
+}
+
+static __inline__ float __BCC_ATTRS_AVX512F_512
+_mm512_mask_reduce_min_ps(__mmask16 __M, __m512 __W) {
+  return _mm512_reduce_min_ps((__m512)__bcc_sel_d512(__M, (__m512i)__W, (__m512i)((__v16sf){0} + (float)__builtin_inff())));
+}
+
+static __inline__ __m512 __BCC_ATTRS_AVX512F_512
+_mm512_fmaddsub_ps(__m512 __A, __m512 __B, __m512 __C) {
+  __v16su c = (__v16su)__C;
+  __v16su __flip = (__v16su){0x80000000u, 0, 0x80000000u, 0, 0x80000000u, 0, 0x80000000u, 0, 0x80000000u, 0, 0x80000000u, 0, 0x80000000u, 0, 0x80000000u, 0} & (__v16su)((c & ~(__v16su){0} >> 1) <= 0x7f800000u);
+  return (__m512)__bcc_builtin_elementwise_fma((__v16sf)__A, (__v16sf)__B, (__v16sf)(c ^ __flip));
+}
+
+static __inline__ __m512 __BCC_ATTRS_AVX512F_512
+_mm512_mask_fmaddsub_ps(__m512 __A, __mmask16 __U, __m512 __B, __m512 __C) {
+  return (__m512)__bcc_sel_d512(__U, (__m512i)_mm512_fmaddsub_ps((__m512)__bcc_sel_d512(__U, (__m512i)__A, (__m512i)(__v16sf){1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}), (__m512)__bcc_sel_d512(__U, (__m512i)__B, (__m512i)(__v16sf){1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}), (__m512)__bcc_sel_d512(__U, (__m512i)__C, (__m512i)(__v16sf){1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1})), (__m512i)__A);
+}
+
+static __inline__ __m512 __BCC_ATTRS_AVX512F_512
+_mm512_mask3_fmaddsub_ps(__m512 __A, __m512 __B, __m512 __C, __mmask16 __U) {
+  return (__m512)__bcc_sel_d512(__U, (__m512i)_mm512_fmaddsub_ps((__m512)__bcc_sel_d512(__U, (__m512i)__A, (__m512i)(__v16sf){1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}), (__m512)__bcc_sel_d512(__U, (__m512i)__B, (__m512i)(__v16sf){1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}), (__m512)__bcc_sel_d512(__U, (__m512i)__C, (__m512i)(__v16sf){1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1})), (__m512i)__C);
+}
+
+static __inline__ __m512 __BCC_ATTRS_AVX512F_512
+_mm512_maskz_fmaddsub_ps(__mmask16 __U, __m512 __A, __m512 __B, __m512 __C) {
+  return (__m512)__bcc_sel_d512(__U, (__m512i)_mm512_fmaddsub_ps((__m512)__bcc_sel_d512(__U, (__m512i)__A, (__m512i)(__v16sf){1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}), (__m512)__bcc_sel_d512(__U, (__m512i)__B, (__m512i)(__v16sf){1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}), (__m512)__bcc_sel_d512(__U, (__m512i)__C, (__m512i)(__v16sf){1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1})), (__m512i){0});
+}
+
+static __inline__ __m512 __BCC_ATTRS_AVX512F_512
+_mm512_fmsubadd_ps(__m512 __A, __m512 __B, __m512 __C) {
+  __v16su c = (__v16su)__C;
+  __v16su __flip = (__v16su){0, 0x80000000u, 0, 0x80000000u, 0, 0x80000000u, 0, 0x80000000u, 0, 0x80000000u, 0, 0x80000000u, 0, 0x80000000u, 0, 0x80000000u} & (__v16su)((c & ~(__v16su){0} >> 1) <= 0x7f800000u);
+  return (__m512)__bcc_builtin_elementwise_fma((__v16sf)__A, (__v16sf)__B, (__v16sf)(c ^ __flip));
+}
+
+static __inline__ __m512 __BCC_ATTRS_AVX512F_512
+_mm512_mask_fmsubadd_ps(__m512 __A, __mmask16 __U, __m512 __B, __m512 __C) {
+  return (__m512)__bcc_sel_d512(__U, (__m512i)_mm512_fmsubadd_ps((__m512)__bcc_sel_d512(__U, (__m512i)__A, (__m512i)(__v16sf){1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}), (__m512)__bcc_sel_d512(__U, (__m512i)__B, (__m512i)(__v16sf){1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}), (__m512)__bcc_sel_d512(__U, (__m512i)__C, (__m512i)(__v16sf){1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1})), (__m512i)__A);
+}
+
+static __inline__ __m512 __BCC_ATTRS_AVX512F_512
+_mm512_mask3_fmsubadd_ps(__m512 __A, __m512 __B, __m512 __C, __mmask16 __U) {
+  return (__m512)__bcc_sel_d512(__U, (__m512i)_mm512_fmsubadd_ps((__m512)__bcc_sel_d512(__U, (__m512i)__A, (__m512i)(__v16sf){1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}), (__m512)__bcc_sel_d512(__U, (__m512i)__B, (__m512i)(__v16sf){1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}), (__m512)__bcc_sel_d512(__U, (__m512i)__C, (__m512i)(__v16sf){1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1})), (__m512i)__C);
+}
+
+static __inline__ __m512 __BCC_ATTRS_AVX512F_512
+_mm512_maskz_fmsubadd_ps(__mmask16 __U, __m512 __A, __m512 __B, __m512 __C) {
+  return (__m512)__bcc_sel_d512(__U, (__m512i)_mm512_fmsubadd_ps((__m512)__bcc_sel_d512(__U, (__m512i)__A, (__m512i)(__v16sf){1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}), (__m512)__bcc_sel_d512(__U, (__m512i)__B, (__m512i)(__v16sf){1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}), (__m512)__bcc_sel_d512(__U, (__m512i)__C, (__m512i)(__v16sf){1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1})), (__m512i){0});
+}
+
 #endif /* __AVX512FINTRIN_H */

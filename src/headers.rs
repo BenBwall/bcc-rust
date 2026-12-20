@@ -191,6 +191,8 @@ pub(crate) fn text(name: &Path) -> Option<&'static str> {
         | "avx512ifmaintrin.h" => include_str!("headers/avx512ifmaintrin.h"),
         | "gfniintrin.h" => include_str!("headers/gfniintrin.h"),
         | "avx512vbmi2intrin.h" => include_str!("headers/avx512vbmi2intrin.h"),
+        | "avx512dqintrin.h" => include_str!("headers/avx512dqintrin.h"),
+        | "avx512vldqintrin.h" => include_str!("headers/avx512vldqintrin.h"),
         | _ => return None,
     })
 }

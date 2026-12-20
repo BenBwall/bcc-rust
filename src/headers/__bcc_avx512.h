@@ -17,6 +17,8 @@
 #define __BCC_ATTRS_AVX512BW_AVX512VL_GFNI_256 __attribute__((__always_inline__, __nodebug__, __target__("avx512bw,avx512vl,gfni"), __min_vector_width__(256)))
 #define __BCC_ATTRS_AVX512BW_GFNI_512 __attribute__((__always_inline__, __nodebug__, __target__("avx512bw,gfni"), __min_vector_width__(512)))
 #define __BCC_ATTRS_AVX512CD_512 __attribute__((__always_inline__, __nodebug__, __target__("avx512cd"), __min_vector_width__(512)))
+#define __BCC_ATTRS_AVX512DQ_256 __attribute__((__always_inline__, __nodebug__, __target__("avx512dq"), __min_vector_width__(256)))
+#define __BCC_ATTRS_AVX512DQ_512 __attribute__((__always_inline__, __nodebug__, __target__("avx512dq"), __min_vector_width__(512)))
 #define __BCC_ATTRS_AVX512F_128 __attribute__((__always_inline__, __nodebug__, __target__("avx512f"), __min_vector_width__(128)))
 #define __BCC_ATTRS_AVX512F_256 __attribute__((__always_inline__, __nodebug__, __target__("avx512f"), __min_vector_width__(256)))
 #define __BCC_ATTRS_AVX512F_512 __attribute__((__always_inline__, __nodebug__, __target__("avx512f"), __min_vector_width__(512)))
@@ -40,6 +42,8 @@
 #define __BCC_ATTRS_AVX512VL_AVX512BW_256 __attribute__((__always_inline__, __nodebug__, __target__("avx512vl,avx512bw"), __min_vector_width__(256)))
 #define __BCC_ATTRS_AVX512VL_AVX512CD_128 __attribute__((__always_inline__, __nodebug__, __target__("avx512vl,avx512cd"), __min_vector_width__(128)))
 #define __BCC_ATTRS_AVX512VL_AVX512CD_256 __attribute__((__always_inline__, __nodebug__, __target__("avx512vl,avx512cd"), __min_vector_width__(256)))
+#define __BCC_ATTRS_AVX512VL_AVX512DQ_128 __attribute__((__always_inline__, __nodebug__, __target__("avx512vl,avx512dq"), __min_vector_width__(128)))
+#define __BCC_ATTRS_AVX512VL_AVX512DQ_256 __attribute__((__always_inline__, __nodebug__, __target__("avx512vl,avx512dq"), __min_vector_width__(256)))
 #define __BCC_ATTRS_AVX512VL_AVX512VNNI_128 __attribute__((__always_inline__, __nodebug__, __target__("avx512vl,avx512vnni"), __min_vector_width__(128)))
 #define __BCC_ATTRS_AVX512VL_AVX512VNNI_256 __attribute__((__always_inline__, __nodebug__, __target__("avx512vl,avx512vnni"), __min_vector_width__(256)))
 #define __BCC_ATTRS_AVX512VNNI_512 __attribute__((__always_inline__, __nodebug__, __target__("avx512vnni"), __min_vector_width__(512)))
@@ -280,6 +284,787 @@ __bcc_avx512vl_256(__m256i __A) {
   return __A;
 }
 
+static __inline__ __m128i __BCC_ATTRS_AVX512DQ_512
+__bcc_avx512dq_d128(__v4si __A) {
+  return (__m128i)__A;
+}
+
+static __inline__ __m256i __BCC_ATTRS_AVX512DQ_512
+__bcc_avx512dq_d256(__v8si __A) {
+  return (__m256i)__A;
+}
+
+static __inline__ __m512i __BCC_ATTRS_AVX512DQ_512
+__bcc_avx512dq_d512(__v16si __A) {
+  return (__m512i)__A;
+}
+
+static __inline__ __m128i __BCC_ATTRS_AVX512DQ_512
+__bcc_avx512dq_q128(__v2di __A) {
+  return (__m128i)__A;
+}
+
+static __inline__ __m256i __BCC_ATTRS_AVX512DQ_512
+__bcc_avx512dq_q256(__v4di __A) {
+  return (__m256i)__A;
+}
+
+static __inline__ __m512i __BCC_ATTRS_AVX512DQ_512
+__bcc_avx512dq_q512(__v8di __A) {
+  return (__m512i)__A;
+}
+
+static __inline__ __m128 __BCC_ATTRS_AVX512DQ_512
+__bcc_avx512dq_ps128(__v4sf __A) {
+  return (__m128)__A;
+}
+
+static __inline__ __m256 __BCC_ATTRS_AVX512DQ_512
+__bcc_avx512dq_ps256(__v8sf __A) {
+  return (__m256)__A;
+}
+
+static __inline__ __m512 __BCC_ATTRS_AVX512DQ_512
+__bcc_avx512dq_ps512(__v16sf __A) {
+  return (__m512)__A;
+}
+
+static __inline__ __m128d __BCC_ATTRS_AVX512DQ_512
+__bcc_avx512dq_pd128(__v2df __A) {
+  return (__m128d)__A;
+}
+
+static __inline__ __m256d __BCC_ATTRS_AVX512DQ_512
+__bcc_avx512dq_pd256(__v4df __A) {
+  return (__m256d)__A;
+}
+
+static __inline__ __m512d __BCC_ATTRS_AVX512DQ_512
+__bcc_avx512dq_pd512(__v8df __A) {
+  return (__m512d)__A;
+}
+
+static __inline__ __m128i __BCC_ATTRS_AVX512VL_AVX512DQ_256
+__bcc_avx512vldq_d128(__v4si __A) {
+  return (__m128i)__A;
+}
+
+static __inline__ __m256i __BCC_ATTRS_AVX512VL_AVX512DQ_256
+__bcc_avx512vldq_d256(__v8si __A) {
+  return (__m256i)__A;
+}
+
+static __inline__ __m128i __BCC_ATTRS_AVX512VL_AVX512DQ_256
+__bcc_avx512vldq_q128(__v2di __A) {
+  return (__m128i)__A;
+}
+
+static __inline__ __m256i __BCC_ATTRS_AVX512VL_AVX512DQ_256
+__bcc_avx512vldq_q256(__v4di __A) {
+  return (__m256i)__A;
+}
+
+static __inline__ __m128 __BCC_ATTRS_AVX512VL_AVX512DQ_256
+__bcc_avx512vldq_ps128(__v4sf __A) {
+  return (__m128)__A;
+}
+
+static __inline__ __m256 __BCC_ATTRS_AVX512VL_AVX512DQ_256
+__bcc_avx512vldq_ps256(__v8sf __A) {
+  return (__m256)__A;
+}
+
+static __inline__ __m128d __BCC_ATTRS_AVX512VL_AVX512DQ_256
+__bcc_avx512vldq_pd128(__v2df __A) {
+  return (__m128d)__A;
+}
+
+static __inline__ __m256d __BCC_ATTRS_AVX512VL_AVX512DQ_256
+__bcc_avx512vldq_pd256(__v4df __A) {
+  return (__m256d)__A;
+}
+
+typedef enum { _MM_MANT_NORM_1_2, _MM_MANT_NORM_p5_2, _MM_MANT_NORM_p5_1, _MM_MANT_NORM_p75_1p5 } _MM_MANTISSA_NORM_ENUM;
+typedef enum { _MM_MANT_SIGN_src, _MM_MANT_SIGN_zero, _MM_MANT_SIGN_nan } _MM_MANTISSA_SIGN_ENUM;
+
+static __inline__ float __BCC_ATTRS_AVX512F_128
+__bcc_getexp_ps(float __x) {
+  unsigned __u;
+  __builtin_memcpy(&__u, &__x, sizeof __u);
+  unsigned __e = __u >> 23 & 0xffu, __f = __u & ((((unsigned)1) << 23) - 1), __neg = __u >> 31;
+  if (__e == 0xffu)
+    return __f ? __x + __x : __builtin_inff();
+  if (!__e && !__f)
+    return -__builtin_inff();
+  if (!__e) {
+    float __y = __x * 0x1p24f;
+    __builtin_memcpy(&__u, &__y, sizeof __u);
+    __e = (__u >> 23 & 0xffu) - 24;
+    __f = __u & ((((unsigned)1) << 23) - 1);
+  }
+  return (float)((long long)(int)__e - 127);
+}
+
+static __inline__ float __BCC_ATTRS_AVX512F_128
+__bcc_getmant_ps(float __x, int __interval, int __sign) {
+  unsigned __u;
+  __builtin_memcpy(&__u, &__x, sizeof __u);
+  unsigned __e = __u >> 23 & 0xffu, __f = __u & ((((unsigned)1) << 23) - 1), __neg = __u >> 31;
+  if (__e == 0xffu && __f)
+    return __x + __x;
+  unsigned __s = __sign & 1 ? 0 : __neg, __d;
+  if (!(__sign & 2 && __neg && __e) && (__e == 0xffu || (!__e && !__f))) {
+    __u = __s << 31 | (unsigned)127 << 23;
+    __builtin_memcpy(&__x, &__u, sizeof __u);
+    return __x;
+  }
+  if (__sign & 2 && __neg) {
+    volatile float __zero = 0;
+    return __zero / __zero;
+  }
+  if (!__e) {
+    float __y = __x * 0x1p24f;
+    __builtin_memcpy(&__u, &__y, sizeof __u);
+    __e = (__u >> 23 & 0xffu) - 24;
+    __f = __u & ((((unsigned)1) << 23) - 1);
+  }
+  switch (__interval & 3) {
+  case 0:
+    __d = 127;
+    break;
+  case 1:
+    __d = 127 - ((__e & 1) == 0);
+    break;
+  case 2:
+    __d = 126;
+    break;
+  default:
+    __d = 127 - (__f >> 22);
+    break;
+  }
+  __u = __s << 31 | __d << 23 | __f;
+  __builtin_memcpy(&__x, &__u, sizeof __u);
+  return __x;
+}
+
+static __inline__ float __BCC_ATTRS_AVX512F_128
+__bcc_roundscale_ps(float __x, int __imm) {
+  unsigned __u;
+  __builtin_memcpy(&__u, &__x, sizeof __u);
+  unsigned __e = __u >> 23 & 0xffu, __f = __u & ((((unsigned)1) << 23) - 1), __neg = __u >> 31;
+  int __m = __imm >> 4 & 15;
+  if (__e == 0xffu)
+    return __x + __x;
+  if ((long long)__e - 127 >= 23 - __m)
+    return __x;
+  if (!__e && __f) {
+    __u = __neg << 31 | (unsigned)1 << 23;
+    __builtin_memcpy(&__x, &__u, sizeof __u);
+  }
+  float __scale = 1, __unscale = 1;
+  for (int __i = 0; __i < __m; __i++) {
+    __scale *= 2;
+    __unscale /= 2;
+  }
+  __v4sf __y = {__x * __scale};
+  switch (__imm & 15) {
+  case 0:
+    __y = (__v4sf)__builtin_ia32_roundps(__y, 0);
+    break;
+  case 1:
+    __y = (__v4sf)__builtin_ia32_roundps(__y, 1);
+    break;
+  case 2:
+    __y = (__v4sf)__builtin_ia32_roundps(__y, 2);
+    break;
+  case 3:
+    __y = (__v4sf)__builtin_ia32_roundps(__y, 3);
+    break;
+  case 4:
+    __y = (__v4sf)__builtin_ia32_roundps(__y, 4);
+    break;
+  case 5:
+    __y = (__v4sf)__builtin_ia32_roundps(__y, 5);
+    break;
+  case 6:
+    __y = (__v4sf)__builtin_ia32_roundps(__y, 6);
+    break;
+  case 7:
+    __y = (__v4sf)__builtin_ia32_roundps(__y, 7);
+    break;
+  case 8:
+    __y = (__v4sf)__builtin_ia32_roundps(__y, 8);
+    break;
+  case 9:
+    __y = (__v4sf)__builtin_ia32_roundps(__y, 9);
+    break;
+  case 10:
+    __y = (__v4sf)__builtin_ia32_roundps(__y, 10);
+    break;
+  case 11:
+    __y = (__v4sf)__builtin_ia32_roundps(__y, 11);
+    break;
+  case 12:
+    __y = (__v4sf)__builtin_ia32_roundps(__y, 12);
+    break;
+  case 13:
+    __y = (__v4sf)__builtin_ia32_roundps(__y, 13);
+    break;
+  case 14:
+    __y = (__v4sf)__builtin_ia32_roundps(__y, 14);
+    break;
+  case 15:
+    __y = (__v4sf)__builtin_ia32_roundps(__y, 15);
+    break;
+  }
+  return __y[0] * __unscale;
+}
+
+static __inline__ float __BCC_ATTRS_AVX512F_128
+__bcc_fixupimm_ps(float __dst, float __src, unsigned __tbl, int __imm) {
+  float __x = __src;
+  unsigned __u;
+  __builtin_memcpy(&__u, &__x, sizeof __u);
+  unsigned __e = __u >> 23 & 0xffu, __f = __u & ((((unsigned)1) << 23) - 1), __neg = __u >> 31;
+  int __token;
+  if (__e == 0xffu && __f)
+    __token = __f & (((unsigned)1) << 22) ? 0 : 1;
+  else if (!__e && !__f)
+    __token = 2;
+  else if (__u == (unsigned)127 << 23)
+    __token = 3;
+  else if (__e == 0xffu)
+    __token = __neg ? 4 : 5;
+  else
+    __token = __neg ? 6 : 7;
+  float __r = 0;
+  switch ((int)(__tbl >> 4 * __token) & 15) {
+  case 0:
+    __r = (float)(__dst);
+    break;
+  case 1:
+    __r = (float)(__src);
+    break;
+  case 2:
+    __r = (float)(__src);
+    break;
+  case 3:
+    __r = (float)(-__builtin_nanf(""));
+    break;
+  case 4:
+    __r = (float)(-__builtin_inff());
+    break;
+  case 5:
+    __r = (float)(__builtin_inff());
+    break;
+  case 6:
+    __r = (float)(__neg ? -__builtin_inff() : __builtin_inff());
+    break;
+  case 7:
+    __r = (float)(-0.0);
+    break;
+  case 8:
+    __r = (float)(0.0);
+    break;
+  case 9:
+    __r = (float)(-1.0);
+    break;
+  case 10:
+    __r = (float)(1.0);
+    break;
+  case 11:
+    __r = (float)(0.5);
+    break;
+  case 12:
+    __r = (float)(90.0);
+    break;
+  case 13:
+    __r = (float)(0x1.921fb6p+0f);
+    break;
+  case 14:
+    __r = (float)(__FLT_MAX__);
+    break;
+  case 15:
+    __r = (float)(-__FLT_MAX__);
+    break;
+  }
+  if ((int)(__tbl >> 4 * __token & 15) == 2) {
+    __u |= (unsigned)0xffu << 23 | (((unsigned)1) << 22);
+    __builtin_memcpy(&__r, &__u, sizeof __u);
+  }
+  static const unsigned char __zero_divide[8] = {0, 0, 1, 4, 0, 0, 0, 0};
+  static const unsigned char __invalid[8] = {0, 16, 2, 8, 32, 128, 64, 0};
+  volatile float __zero = 0, __one = 1;
+  if (__imm & __zero_divide[__token])
+    __one = __one / __zero;
+  if (__imm & __invalid[__token])
+    __zero = __zero / __zero;
+  return __r;
+}
+
+static __inline__ int __BCC_ATTRS_AVX512F_128
+__bcc_cvt_round_ps_i32(float __x, int __mode) {
+  unsigned __u;
+  __builtin_memcpy(&__u, &__x, sizeof __u);
+  unsigned __e = __u >> 23 & 0xffu, __f = __u & ((((unsigned)1) << 23) - 1), __neg = __u >> 31;
+  unsigned long long __m = __f, __int, __rest, __half;
+  if (__e == 0xffu)
+    return (int)0x80000000u;
+  if (!__e && !__m)
+    return 0;
+  if (__e)
+    __m |= 1ull << 23;
+  else
+    __e = 1;
+  int __shift = 150 - (int)__e;
+  if (__shift < -10)
+    return (int)0x80000000u;
+  if (__shift <= 0) {
+    __int = __m << -__shift;
+    __rest = 0;
+    __half = 1;
+  } else if (__shift >= 64) {
+    __int = 0;
+    __rest = 1;
+    __half = 2;
+  } else {
+    __int = __m >> __shift;
+    __rest = __m & ((1ull << __shift) - 1);
+    __half = 1ull << (__shift - 1);
+  }
+  if (__rest) {
+    switch (__mode & 3) {
+    case 0:
+      __int += __rest > __half || (__rest == __half && (__int & 1));
+      break;
+    case 1:
+      __int += __neg;
+      break;
+    case 2:
+      __int += !__neg;
+      break;
+    default:
+      break;
+    }
+  }
+  if (__int > 0x7fffffffull + __neg)
+    return (int)0x80000000u;
+  return __neg ? (int)(0u - (unsigned)__int) : (int)__int;
+}
+
+static __inline__ double __BCC_ATTRS_AVX512F_128
+__bcc_getexp_pd(double __x) {
+  unsigned long long __u;
+  __builtin_memcpy(&__u, &__x, sizeof __u);
+  unsigned long long __e = __u >> 52 & 0x7ffull, __f = __u & ((((unsigned long long)1) << 52) - 1), __neg = __u >> 63;
+  if (__e == 0x7ffull)
+    return __f ? __x + __x : __builtin_inf();
+  if (!__e && !__f)
+    return -__builtin_inf();
+  if (!__e) {
+    double __y = __x * 0x1p53;
+    __builtin_memcpy(&__u, &__y, sizeof __u);
+    __e = (__u >> 52 & 0x7ffull) - 53;
+    __f = __u & ((((unsigned long long)1) << 52) - 1);
+  }
+  return (double)((long long)(long long)__e - 1023);
+}
+
+static __inline__ double __BCC_ATTRS_AVX512F_128
+__bcc_getmant_pd(double __x, int __interval, int __sign) {
+  unsigned long long __u;
+  __builtin_memcpy(&__u, &__x, sizeof __u);
+  unsigned long long __e = __u >> 52 & 0x7ffull, __f = __u & ((((unsigned long long)1) << 52) - 1), __neg = __u >> 63;
+  if (__e == 0x7ffull && __f)
+    return __x + __x;
+  unsigned long long __s = __sign & 1 ? 0 : __neg, __d;
+  if (!(__sign & 2 && __neg && __e) && (__e == 0x7ffull || (!__e && !__f))) {
+    __u = __s << 63 | (unsigned long long)1023 << 52;
+    __builtin_memcpy(&__x, &__u, sizeof __u);
+    return __x;
+  }
+  if (__sign & 2 && __neg) {
+    volatile double __zero = 0;
+    return __zero / __zero;
+  }
+  if (!__e) {
+    double __y = __x * 0x1p53;
+    __builtin_memcpy(&__u, &__y, sizeof __u);
+    __e = (__u >> 52 & 0x7ffull) - 53;
+    __f = __u & ((((unsigned long long)1) << 52) - 1);
+  }
+  switch (__interval & 3) {
+  case 0:
+    __d = 1023;
+    break;
+  case 1:
+    __d = 1023 - ((__e & 1) == 0);
+    break;
+  case 2:
+    __d = 1022;
+    break;
+  default:
+    __d = 1023 - (__f >> 51);
+    break;
+  }
+  __u = __s << 63 | __d << 52 | __f;
+  __builtin_memcpy(&__x, &__u, sizeof __u);
+  return __x;
+}
+
+static __inline__ double __BCC_ATTRS_AVX512F_128
+__bcc_roundscale_pd(double __x, int __imm) {
+  unsigned long long __u;
+  __builtin_memcpy(&__u, &__x, sizeof __u);
+  unsigned long long __e = __u >> 52 & 0x7ffull, __f = __u & ((((unsigned long long)1) << 52) - 1), __neg = __u >> 63;
+  int __m = __imm >> 4 & 15;
+  if (__e == 0x7ffull)
+    return __x + __x;
+  if ((long long)__e - 1023 >= 52 - __m)
+    return __x;
+  if (!__e && __f) {
+    __u = __neg << 63 | (unsigned long long)1 << 52;
+    __builtin_memcpy(&__x, &__u, sizeof __u);
+  }
+  double __scale = 1, __unscale = 1;
+  for (int __i = 0; __i < __m; __i++) {
+    __scale *= 2;
+    __unscale /= 2;
+  }
+  __v2df __y = {__x * __scale};
+  switch (__imm & 15) {
+  case 0:
+    __y = (__v2df)__builtin_ia32_roundpd(__y, 0);
+    break;
+  case 1:
+    __y = (__v2df)__builtin_ia32_roundpd(__y, 1);
+    break;
+  case 2:
+    __y = (__v2df)__builtin_ia32_roundpd(__y, 2);
+    break;
+  case 3:
+    __y = (__v2df)__builtin_ia32_roundpd(__y, 3);
+    break;
+  case 4:
+    __y = (__v2df)__builtin_ia32_roundpd(__y, 4);
+    break;
+  case 5:
+    __y = (__v2df)__builtin_ia32_roundpd(__y, 5);
+    break;
+  case 6:
+    __y = (__v2df)__builtin_ia32_roundpd(__y, 6);
+    break;
+  case 7:
+    __y = (__v2df)__builtin_ia32_roundpd(__y, 7);
+    break;
+  case 8:
+    __y = (__v2df)__builtin_ia32_roundpd(__y, 8);
+    break;
+  case 9:
+    __y = (__v2df)__builtin_ia32_roundpd(__y, 9);
+    break;
+  case 10:
+    __y = (__v2df)__builtin_ia32_roundpd(__y, 10);
+    break;
+  case 11:
+    __y = (__v2df)__builtin_ia32_roundpd(__y, 11);
+    break;
+  case 12:
+    __y = (__v2df)__builtin_ia32_roundpd(__y, 12);
+    break;
+  case 13:
+    __y = (__v2df)__builtin_ia32_roundpd(__y, 13);
+    break;
+  case 14:
+    __y = (__v2df)__builtin_ia32_roundpd(__y, 14);
+    break;
+  case 15:
+    __y = (__v2df)__builtin_ia32_roundpd(__y, 15);
+    break;
+  }
+  return __y[0] * __unscale;
+}
+
+static __inline__ double __BCC_ATTRS_AVX512F_128
+__bcc_fixupimm_pd(double __dst, double __src, unsigned long long __tbl, int __imm) {
+  double __x = __src;
+  unsigned long long __u;
+  __builtin_memcpy(&__u, &__x, sizeof __u);
+  unsigned long long __e = __u >> 52 & 0x7ffull, __f = __u & ((((unsigned long long)1) << 52) - 1), __neg = __u >> 63;
+  int __token;
+  if (__e == 0x7ffull && __f)
+    __token = __f & (((unsigned long long)1) << 51) ? 0 : 1;
+  else if (!__e && !__f)
+    __token = 2;
+  else if (__u == (unsigned long long)1023 << 52)
+    __token = 3;
+  else if (__e == 0x7ffull)
+    __token = __neg ? 4 : 5;
+  else
+    __token = __neg ? 6 : 7;
+  double __r = 0;
+  switch ((int)(__tbl >> 4 * __token) & 15) {
+  case 0:
+    __r = (double)(__dst);
+    break;
+  case 1:
+    __r = (double)(__src);
+    break;
+  case 2:
+    __r = (double)(__src);
+    break;
+  case 3:
+    __r = (double)(-__builtin_nan(""));
+    break;
+  case 4:
+    __r = (double)(-__builtin_inf());
+    break;
+  case 5:
+    __r = (double)(__builtin_inf());
+    break;
+  case 6:
+    __r = (double)(__neg ? -__builtin_inf() : __builtin_inf());
+    break;
+  case 7:
+    __r = (double)(-0.0);
+    break;
+  case 8:
+    __r = (double)(0.0);
+    break;
+  case 9:
+    __r = (double)(-1.0);
+    break;
+  case 10:
+    __r = (double)(1.0);
+    break;
+  case 11:
+    __r = (double)(0.5);
+    break;
+  case 12:
+    __r = (double)(90.0);
+    break;
+  case 13:
+    __r = (double)(0x1.921fb54442d18p+0);
+    break;
+  case 14:
+    __r = (double)(__DBL_MAX__);
+    break;
+  case 15:
+    __r = (double)(-__DBL_MAX__);
+    break;
+  }
+  if ((int)(__tbl >> 4 * __token & 15) == 2) {
+    __u |= (unsigned long long)0x7ffull << 52 | (((unsigned long long)1) << 51);
+    __builtin_memcpy(&__r, &__u, sizeof __u);
+  }
+  static const unsigned char __zero_divide[8] = {0, 0, 1, 4, 0, 0, 0, 0};
+  static const unsigned char __invalid[8] = {0, 16, 2, 8, 32, 128, 64, 0};
+  volatile double __zero = 0, __one = 1;
+  if (__imm & __zero_divide[__token])
+    __one = __one / __zero;
+  if (__imm & __invalid[__token])
+    __zero = __zero / __zero;
+  return __r;
+}
+
+static __inline__ int __BCC_ATTRS_AVX512F_128
+__bcc_cvt_round_pd_i32(double __x, int __mode) {
+  unsigned long long __u;
+  __builtin_memcpy(&__u, &__x, sizeof __u);
+  unsigned long long __e = __u >> 52 & 0x7ffull, __f = __u & ((((unsigned long long)1) << 52) - 1), __neg = __u >> 63;
+  unsigned long long __m = __f, __int, __rest, __half;
+  if (__e == 0x7ffull)
+    return (int)0x80000000u;
+  if (!__e && !__m)
+    return 0;
+  if (__e)
+    __m |= 1ull << 52;
+  else
+    __e = 1;
+  int __shift = 1075 - (int)__e;
+  if (__shift < -10)
+    return (int)0x80000000u;
+  if (__shift <= 0) {
+    __int = __m << -__shift;
+    __rest = 0;
+    __half = 1;
+  } else if (__shift >= 64) {
+    __int = 0;
+    __rest = 1;
+    __half = 2;
+  } else {
+    __int = __m >> __shift;
+    __rest = __m & ((1ull << __shift) - 1);
+    __half = 1ull << (__shift - 1);
+  }
+  if (__rest) {
+    switch (__mode & 3) {
+    case 0:
+      __int += __rest > __half || (__rest == __half && (__int & 1));
+      break;
+    case 1:
+      __int += __neg;
+      break;
+    case 2:
+      __int += !__neg;
+      break;
+    default:
+      break;
+    }
+  }
+  if (__int > 0x7fffffffull + __neg)
+    return (int)0x80000000u;
+  return __neg ? (int)(0u - (unsigned)__int) : (int)__int;
+}
+
+static __inline__ float __BCC_ATTRS_AVX512F_128
+__bcc_add_ps(float __a, float __b) {
+  unsigned __ua, __ub;
+  __builtin_memcpy(&__ua, &__a, sizeof __ua);
+  __builtin_memcpy(&__ub, &__b, sizeof __ub);
+  float __r = __a + __b;
+  if ((__ua & 0x7fffffffu) > 0x7f800000u) {
+    __ua |= 0x00400000u;
+    __builtin_memcpy(&__r, &__ua, sizeof __ua);
+  } else if ((__ub & 0x7fffffffu) > 0x7f800000u) {
+    __ub |= 0x00400000u;
+    __builtin_memcpy(&__r, &__ub, sizeof __ub);
+  }
+  return __r;
+}
+
+static __inline__ float __BCC_ATTRS_AVX512F_128
+__bcc_mul_ps(float __a, float __b) {
+  unsigned __ua, __ub;
+  __builtin_memcpy(&__ua, &__a, sizeof __ua);
+  __builtin_memcpy(&__ub, &__b, sizeof __ub);
+  float __r = __a * __b;
+  if ((__ua & 0x7fffffffu) > 0x7f800000u) {
+    __ua |= 0x00400000u;
+    __builtin_memcpy(&__r, &__ua, sizeof __ua);
+  } else if ((__ub & 0x7fffffffu) > 0x7f800000u) {
+    __ub |= 0x00400000u;
+    __builtin_memcpy(&__r, &__ub, sizeof __ub);
+  }
+  return __r;
+}
+
+static __inline__ float __BCC_ATTRS_AVX512F_128
+__bcc_max_ps(float __a, float __b) {
+  unsigned __ua, __ub;
+  __builtin_memcpy(&__ua, &__a, sizeof __ua);
+  __builtin_memcpy(&__ub, &__b, sizeof __ub);
+  if ((__ua & 0x7fffffffu) > 0x7f800000u || (__ub & 0x7fffffffu) > 0x7f800000u) {
+    volatile float __zero = 0;
+    __zero = __zero / __zero;
+    return __b;
+  }
+  if ((!(__ua & 0x7f800000u) && (__ua & 0x7fffffffu)) || (!(__ub & 0x7f800000u) && (__ub & 0x7fffffffu))) {
+    volatile float __tiny = 0x1p-149f, __one = 1;
+    __tiny = __tiny * __one;
+  }
+  if (!(__ua & 0x7fffffffu) && !(__ub & 0x7fffffffu))
+    return __b;
+  unsigned __ka = __ua & 0x80000000u ? ~__ua : __ua | 0x80000000u;
+  unsigned __kb = __ub & 0x80000000u ? ~__ub : __ub | 0x80000000u;
+  return __ka > __kb ? __a : __b;
+}
+
+static __inline__ float __BCC_ATTRS_AVX512F_128
+__bcc_min_ps(float __a, float __b) {
+  unsigned __ua, __ub;
+  __builtin_memcpy(&__ua, &__a, sizeof __ua);
+  __builtin_memcpy(&__ub, &__b, sizeof __ub);
+  if ((__ua & 0x7fffffffu) > 0x7f800000u || (__ub & 0x7fffffffu) > 0x7f800000u) {
+    volatile float __zero = 0;
+    __zero = __zero / __zero;
+    return __b;
+  }
+  if ((!(__ua & 0x7f800000u) && (__ua & 0x7fffffffu)) || (!(__ub & 0x7f800000u) && (__ub & 0x7fffffffu))) {
+    volatile float __tiny = 0x1p-149f, __one = 1;
+    __tiny = __tiny * __one;
+  }
+  if (!(__ua & 0x7fffffffu) && !(__ub & 0x7fffffffu))
+    return __b;
+  unsigned __ka = __ua & 0x80000000u ? ~__ua : __ua | 0x80000000u;
+  unsigned __kb = __ub & 0x80000000u ? ~__ub : __ub | 0x80000000u;
+  return __ka < __kb ? __a : __b;
+}
+
+static __inline__ double __BCC_ATTRS_AVX512F_128
+__bcc_add_pd(double __a, double __b) {
+  unsigned long long __ua, __ub;
+  __builtin_memcpy(&__ua, &__a, sizeof __ua);
+  __builtin_memcpy(&__ub, &__b, sizeof __ub);
+  double __r = __a + __b;
+  if ((__ua & 0x7fffffffffffffffull) > 0x7ff0000000000000ull) {
+    __ua |= 0x0008000000000000ull;
+    __builtin_memcpy(&__r, &__ua, sizeof __ua);
+  } else if ((__ub & 0x7fffffffffffffffull) > 0x7ff0000000000000ull) {
+    __ub |= 0x0008000000000000ull;
+    __builtin_memcpy(&__r, &__ub, sizeof __ub);
+  }
+  return __r;
+}
+
+static __inline__ double __BCC_ATTRS_AVX512F_128
+__bcc_mul_pd(double __a, double __b) {
+  unsigned long long __ua, __ub;
+  __builtin_memcpy(&__ua, &__a, sizeof __ua);
+  __builtin_memcpy(&__ub, &__b, sizeof __ub);
+  double __r = __a * __b;
+  if ((__ua & 0x7fffffffffffffffull) > 0x7ff0000000000000ull) {
+    __ua |= 0x0008000000000000ull;
+    __builtin_memcpy(&__r, &__ua, sizeof __ua);
+  } else if ((__ub & 0x7fffffffffffffffull) > 0x7ff0000000000000ull) {
+    __ub |= 0x0008000000000000ull;
+    __builtin_memcpy(&__r, &__ub, sizeof __ub);
+  }
+  return __r;
+}
+
+static __inline__ double __BCC_ATTRS_AVX512F_128
+__bcc_max_pd(double __a, double __b) {
+  unsigned long long __ua, __ub;
+  __builtin_memcpy(&__ua, &__a, sizeof __ua);
+  __builtin_memcpy(&__ub, &__b, sizeof __ub);
+  if ((__ua & 0x7fffffffffffffffull) > 0x7ff0000000000000ull || (__ub & 0x7fffffffffffffffull) > 0x7ff0000000000000ull) {
+    volatile double __zero = 0;
+    __zero = __zero / __zero;
+    return __b;
+  }
+  if ((!(__ua & 0x7ff0000000000000ull) && (__ua & 0x7fffffffffffffffull)) || (!(__ub & 0x7ff0000000000000ull) && (__ub & 0x7fffffffffffffffull))) {
+    volatile double __tiny = 0x1p-1074, __one = 1;
+    __tiny = __tiny * __one;
+  }
+  if (!(__ua & 0x7fffffffffffffffull) && !(__ub & 0x7fffffffffffffffull))
+    return __b;
+  unsigned long long __ka = __ua & 0x8000000000000000ull ? ~__ua : __ua | 0x8000000000000000ull;
+  unsigned long long __kb = __ub & 0x8000000000000000ull ? ~__ub : __ub | 0x8000000000000000ull;
+  return __ka > __kb ? __a : __b;
+}
+
+static __inline__ double __BCC_ATTRS_AVX512F_128
+__bcc_min_pd(double __a, double __b) {
+  unsigned long long __ua, __ub;
+  __builtin_memcpy(&__ua, &__a, sizeof __ua);
+  __builtin_memcpy(&__ub, &__b, sizeof __ub);
+  if ((__ua & 0x7fffffffffffffffull) > 0x7ff0000000000000ull || (__ub & 0x7fffffffffffffffull) > 0x7ff0000000000000ull) {
+    volatile double __zero = 0;
+    __zero = __zero / __zero;
+    return __b;
+  }
+  if ((!(__ua & 0x7ff0000000000000ull) && (__ua & 0x7fffffffffffffffull)) || (!(__ub & 0x7ff0000000000000ull) && (__ub & 0x7fffffffffffffffull))) {
+    volatile double __tiny = 0x1p-1074, __one = 1;
+    __tiny = __tiny * __one;
+  }
+  if (!(__ua & 0x7fffffffffffffffull) && !(__ub & 0x7fffffffffffffffull))
+    return __b;
+  unsigned long long __ka = __ua & 0x8000000000000000ull ? ~__ua : __ua | 0x8000000000000000ull;
+  unsigned long long __kb = __ub & 0x8000000000000000ull ? ~__ub : __ub | 0x8000000000000000ull;
+  return __ka < __kb ? __a : __b;
+}
+
 #include <avx512fintrin.h>
 #include <avx512bwintrin.h>
 #include <avx512vlintrin.h>
@@ -293,6 +1078,8 @@ __bcc_avx512vl_256(__m256i __A) {
 #include <avx512ifmaintrin.h>
 #include <gfniintrin.h>
 #include <avx512vbmi2intrin.h>
+#include <avx512dqintrin.h>
+#include <avx512vldqintrin.h>
 
 #undef __BCC_ATTRS_AVX512BITALG_512
 #undef __BCC_ATTRS_AVX512BW_512
@@ -300,6 +1087,8 @@ __bcc_avx512vl_256(__m256i __A) {
 #undef __BCC_ATTRS_AVX512BW_AVX512VL_GFNI_256
 #undef __BCC_ATTRS_AVX512BW_GFNI_512
 #undef __BCC_ATTRS_AVX512CD_512
+#undef __BCC_ATTRS_AVX512DQ_256
+#undef __BCC_ATTRS_AVX512DQ_512
 #undef __BCC_ATTRS_AVX512F_128
 #undef __BCC_ATTRS_AVX512F_256
 #undef __BCC_ATTRS_AVX512F_512
@@ -323,6 +1112,8 @@ __bcc_avx512vl_256(__m256i __A) {
 #undef __BCC_ATTRS_AVX512VL_AVX512BW_256
 #undef __BCC_ATTRS_AVX512VL_AVX512CD_128
 #undef __BCC_ATTRS_AVX512VL_AVX512CD_256
+#undef __BCC_ATTRS_AVX512VL_AVX512DQ_128
+#undef __BCC_ATTRS_AVX512VL_AVX512DQ_256
 #undef __BCC_ATTRS_AVX512VL_AVX512VNNI_128
 #undef __BCC_ATTRS_AVX512VL_AVX512VNNI_256
 #undef __BCC_ATTRS_AVX512VNNI_512

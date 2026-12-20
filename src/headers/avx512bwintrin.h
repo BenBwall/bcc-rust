@@ -1591,4 +1591,27 @@ _mm512_kunpackd(__mmask64 __A, __mmask64 __B) {
   return (__mmask64)((__A & 0xffffffff) << 32 | (__B & 0xffffffff));
 }
 
+static __inline__ __m512i __BCC_ATTRS_AVX512BW_512
+_mm512_permutex2var_epi16(__m512i __A, __m512i __I, __m512i __B) {
+  __v32hu i = (__v32hu)__I, a = (__v32hu)__A, b = (__v32hu)__B, __r = a;
+  for (int __i = 0; __i < 32; __i++)
+    __r[__i] = i[__i] & 32 ? b[i[__i] & 31] : a[i[__i] & 31];
+  return (__m512i)__r;
+}
+
+static __inline__ __m512i __BCC_ATTRS_AVX512BW_512
+_mm512_mask_permutex2var_epi16(__m512i __A, __mmask32 __U, __m512i __I, __m512i __B) {
+  return (__m512i)__bcc_sel_w512(__U, _mm512_permutex2var_epi16(__A, __I, __B), __A);
+}
+
+static __inline__ __m512i __BCC_ATTRS_AVX512BW_512
+_mm512_mask2_permutex2var_epi16(__m512i __A, __m512i __I, __mmask32 __U, __m512i __B) {
+  return (__m512i)__bcc_sel_w512(__U, _mm512_permutex2var_epi16(__A, __I, __B), __I);
+}
+
+static __inline__ __m512i __BCC_ATTRS_AVX512BW_512
+_mm512_maskz_permutex2var_epi16(__mmask32 __U, __m512i __A, __m512i __I, __m512i __B) {
+  return (__m512i)__bcc_sel_w512(__U, _mm512_permutex2var_epi16(__A, __I, __B), (__m512i){0});
+}
+
 #endif /* __AVX512BWINTRIN_H */
