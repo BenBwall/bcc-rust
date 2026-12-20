@@ -119,6 +119,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         subject: Subject,
         specifier: &'tu AttributeSpecifier<'tu>,
     ) {
+        // A declaration Clang refused as a version of a multiversioned
+        // function redeclares nothing (`target_versions.rs`).
+        if let Subject::Function { binding, .. } = subject
+            && self.rejected_version(binding)
+        {
+            return;
+        }
         let linked = self.attribute_entity(subject);
         for attribute in self.written_attributes(specifier) {
             self.note_attribute_references(subject, specifier, attribute);
@@ -216,6 +223,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 && !self.gcc_identity()
             {
                 self.note_clone_blocker(binding, rule, attribute);
+                if self.versions_apply() {
+                    self.note_version_attribute(binding, rule, attribute.name, attribute.source);
+                }
             }
             match rule {
                 | Rule::CallDiagnostic => self.apply_call_diagnostic(subject, specifier, attribute),
@@ -1589,6 +1599,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let tu = self.types.tu;
         self.apply_weak_pragmas();
         self.finish_clones();
+        self.finish_versions();
         self.finish_call_diagnostics();
         self.external_returns_twice();
         self.check_machine_entries();
@@ -2239,6 +2250,9 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// given that Clang refuses beside `target_clones`, and where
     /// (`target_clones.rs`).
     pub(super) clone_blockers: ArenaMap<'s, EntityId, (&'s str, SourceVectors)>,
+    /// Clang's `target` multiversioning (`target_versions.rs`).
+    pub(in crate::translation_phases::semantic_analysis) versions:
+        super::target_versions::VersionState<'s>,
     /// Each entity's DLL storage so far.
     pub(super) dll: ArenaMap<'s, EntityId, DllState>,
     /// Where the declaration whose attributes apply begins, which GCC
@@ -2318,6 +2332,7 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             pending_dll:         ArenaVec::new_in(scratch),
             targets:             ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             clone_blockers:      ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            versions:            super::target_versions::VersionState::new(scratch),
             dll:                 ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             declaration_start:   None,
             declaration_static:  false,

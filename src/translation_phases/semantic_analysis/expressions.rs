@@ -115,6 +115,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     self.ambiguous_enumerator(index, name.source_vectors);
                     let binding = self.bindings[index];
                     info.ty = binding.ty;
+                    self.version_reference(index, e, &mut info);
                     if let Some(&alignment) = self.binding_alignments.get(&index) {
                         info.ty = info.ty.with_alignment(alignment);
                         info.place_alignment = self

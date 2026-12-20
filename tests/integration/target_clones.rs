@@ -284,11 +284,6 @@ mod tests {
                 JUMP_TABLE,
                 "that saves a label's address in a static object",
             ),
-            (
-                "clang",
-                "__attribute__((target(\"default\"))) int f(int x) { return x; }\n",
-                "attribute ignored",
-            ),
         ];
         for (identity, source, wanted) in cases {
             let output = compile(&[&format!("--compiler-identity={identity}")], source);
@@ -380,6 +375,31 @@ mod tests {
                            \"default\"))) static void tick(void) { ++count; }\n";
         let ir = emit_ir(&["--compiler-identity=gcc"], constructor);
         assert!(ir.contains("constructor @tick.default"), "{ir}");
+    }
+
+    /// The loader runs a resolver before a static executable has the
+    /// thread pointer the stack protector's canary lives behind, so the
+    /// resolver bcc writes gets no protector, no hooks and no sanitizer
+    /// under the options that would add them, as Clang's gets none; without
+    /// them it is unmarked, as before.
+    #[test]
+    fn resolvers_get_no_protection() {
+        let ir = emit_ir(
+            &["--compiler-identity=clang", "-fstack-protector-all"],
+            CLONES,
+        );
+        assert!(
+            ir.contains("function @f.resolver() -> ptr selectany nothrow no_stack_protector {"),
+            "{ir}"
+        );
+        let ir = emit_ir(
+            &["--compiler-identity=gcc", "-finstrument-functions"],
+            CLONES,
+        );
+        assert!(
+            ir.contains("function @f.resolver() -> ptr selectany nothrow no_instrument {"),
+            "{ir}"
+        );
     }
 
     fn plain_clone() -> &'static str {

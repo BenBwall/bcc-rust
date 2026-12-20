@@ -1331,6 +1331,11 @@ pub(crate) enum SemanticErrorKind {
     /// diagnostic's name), as GCC refuses a part it does not know.
     /// GNU extension: GCC manual, "x86 Function Attributes", `target`.
     InvalidTargetAttribute,
+    /// Clang's refusal of a declaration of a function its `target`
+    /// attribute multiversions, in its words (the diagnostic's name), with
+    /// the note its other place carries.
+    /// Clang extension: Clang Attributes Reference, "target".
+    Multiversion(VersionNote),
     /// A GNU `alloc_size` attribute one compiler ignores, in its words (the
     /// diagnostic's name), under the group it carries: GCC's `-Wattributes`
     /// for a function that does not return a pointer or an operand that
@@ -1574,6 +1579,7 @@ impl SemanticErrorKind {
             | Self::ReservedPriority => "reserved priority",
             | Self::AttributeSubject => "not a function or global variable",
             | Self::InvalidTargetAttribute => "invalid target attribute",
+            | Self::Multiversion(_) => "invalid version of a multiversioned function",
             | Self::InvalidAllocSizeAttribute => "invalid alloc_size attribute",
             | Self::WeakInternal => "weak declaration without external linkage",
             | Self::AliasDefinition => "definition with an alias attribute",
@@ -1897,6 +1903,7 @@ impl SemanticErrorKind {
             | Self::AttributeSubject
             | Self::TargetAttribute(_)
             | Self::InvalidTargetAttribute
+            | Self::Multiversion(_)
             | Self::AllocSizeAttribute(_)
             | Self::InvalidAllocSizeAttribute
             | Self::WeakInternal
@@ -3649,6 +3656,12 @@ impl SemanticErrorKind {
                 "GCC x86 Function Attributes, target: the text lists features and options GCC \
                  knows, separated by commas",
             ),
+            | Self::Multiversion(_) => (
+                "invalid version of a multiversioned function",
+                "Clang Attributes Reference, target: the versions of a function share its type, \
+                 linkage and inline specification, each declaration names its version, and a call \
+                 or address needs the default version",
+            ),
             | Self::WeakInternal => (
                 "weak declaration cannot have internal linkage",
                 "GCC Common Function Attributes: weak makes an external symbol overridable; \
@@ -4580,6 +4593,7 @@ impl ToDiagnostic for SemanticError {
                 | SemanticErrorKind::GccStatementAttributes
                 | SemanticErrorKind::TargetAttribute(_)
                 | SemanticErrorKind::InvalidTargetAttribute
+                | SemanticErrorKind::Multiversion(_)
                 | SemanticErrorKind::AllocSizeAttribute(_)
                 | SemanticErrorKind::InvalidAllocSizeAttribute
                 | SemanticErrorKind::Hardbool(HardboolFault::Values | HardboolFault::Incompatible)
@@ -4769,6 +4783,8 @@ impl ToDiagnostic for SemanticError {
                 | SemanticErrorKind::FlexibleArrayDesignator =>
                     "initialized flexible array member is here",
                 | SemanticErrorKind::AttributeAfterDefinition => "previous definition is here",
+                | SemanticErrorKind::Multiversion(VersionNote::Caused) =>
+                    "function multiversioning caused by this declaration",
                 | SemanticErrorKind::DeprecatedNonPrototype => "conflicting prototype is here",
                 | SemanticErrorKind::Prototype(_, note) => note.words(),
                 | SemanticErrorKind::StringPlusInt => "use array indexing to silence this warning",
@@ -5408,4 +5424,14 @@ pub(crate) enum MixedDecimal {
     Complex,
     /// A GNU vector type, which GCC refuses the same way.
     Vector,
+}
+
+/// The note of a refused declaration of a multiversioned function: the
+/// earlier declaration it conflicts with, or the one that made the function
+/// multiversioned.
+/// Clang extension: Clang Attributes Reference, "target".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum VersionNote {
+    Previous,
+    Caused,
 }

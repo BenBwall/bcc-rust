@@ -304,6 +304,15 @@ impl Unit<'_, '_, '_> {
         for alias in self.sema.symbols.aliases {
             let symbol = |unit: &mut Self, binding: usize| {
                 if unit.sema.bindings[binding].kind == BindingKind::Function {
+                    // An alias of a function Clang's `target` multiversions
+                    // names its symbol, the default version's.
+                    if let Some(versions) = unit.target_versions(binding)
+                        && let Some(default) = versions.default_version()
+                    {
+                        return unit
+                            .version_function(binding, versions, default)
+                            .map(Symbol::Function);
+                    }
                     unit.function(binding).map(Symbol::Function)
                 } else {
                     unit.object(binding).map(Symbol::Global)

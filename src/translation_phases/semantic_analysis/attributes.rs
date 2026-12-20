@@ -30,6 +30,7 @@
 //! - `nonnull.rs` keeps GNU `nonnull` as GCC and Clang read it, and checks the
 //!   arguments of calls against it;
 //! - `function_target.rs` reads x86 `target` as GCC and Clang do;
+//! - `target_versions.rs` reads Clang's `target` multiversioning;
 //! - `jumps.rs` forbids jumps into cleanup scopes and indirect jumps across
 //!   them;
 //! - `layout.rs` retains packing, alignment and scalar machine modes;
@@ -73,6 +74,7 @@ mod overloads;
 mod predicates;
 mod storage_order;
 mod target_clones;
+mod target_versions;
 mod transparent;
 mod written;
 mod written_types;
@@ -91,6 +93,7 @@ pub(super) use entities::{
     Subject,
 };
 pub(super) use function_target::TargetReplay;
+pub(super) use target_versions::VersionBinding;
 pub(crate) use written::AttributeGroups;
 pub(super) use written::{
     FallthroughForm,

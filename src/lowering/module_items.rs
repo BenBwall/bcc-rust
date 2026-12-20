@@ -261,6 +261,9 @@ pub(super) struct Unit<'a, 'tu, 'ir> {
     pub(super) clone_bodies: ArenaMap<'a, FuncId, super::multiversion::CloneBody<'tu>>,
     /// The version whose body is being lowered, if one is.
     pub(super) current_clone: Option<(FuncId, super::multiversion::CloneBody<'tu>)>,
+    /// The version of a multiversioned function each version's function
+    /// is, by its index (`target_versions.rs`).
+    pub(super) version_bodies: ArenaMap<'a, FuncId, usize>,
     /// The indirect functions Clang makes of a function `target_clones`
     /// gives versions, which `-fvisibility=` reaches as definitions.
     pub(super) indirect_definitions: ArenaSet<'a, Symbol>,
@@ -451,7 +454,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             if omitted.contains(&owner) {
                 continue;
             }
-            let name = self.symbol_name(owner);
+            let name = self.static_owner_name(owner);
             let initializer = self
                 .sema
                 .entity(definition.binding)
@@ -644,6 +647,11 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         let scope = self.sema.bindings[binding].scope;
         if self.sema.scopes[scope].kind != ScopeKind::File {
             return self.declare_nested(record, binding).map(Some);
+        }
+        // A version of a multiversioned function is a function of its own
+        // (`target_versions.rs`).
+        if let Some(version) = self.version_body(binding) {
+            return version.map_err(|kind| at(kind, source));
         }
         // GNU extension: GCC manual, "Constructing Calls". Each direct call
         // gets its own copy of a body that uses the argument pack. A `used`
@@ -874,6 +882,9 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         if let Some(weakref) = self.weakref(binding) {
             return self.weak_function(binding, weakref);
         }
+        if let Some(versions) = self.target_versions(binding) {
+            return self.versioned_function(binding, versions);
+        }
         if data.linkage == Linkage::Internal && !self.reachable.contains(&binding) {
             return Err(LoweringErrorKind::MissingFact(
                 "lowering referenced an omitted internal function",
@@ -1039,7 +1050,10 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
     /// The IR signature of a C function type: one parameter per declared
     /// parameter, after the adjustments of §6.7.5.3 paragraphs 7-8, p. 119;
     /// PDF p. 131. An unprototyped type has no fixed parameters.
-    fn signature_for_binding(&mut self, binding: usize) -> Result<SigId, LoweringErrorKind> {
+    pub(super) fn signature_for_binding(
+        &mut self,
+        binding: usize,
+    ) -> Result<SigId, LoweringErrorKind> {
         let ty = self.sema.bindings[binding].ty;
         let vectors = self.function_vectors(binding);
         if self.msvc_setjmp(binding)
@@ -3645,6 +3659,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             clones: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tables),
             clone_bodies: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tables),
             current_clone: None,
+            version_bodies: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tables),
             indirect_definitions: ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, tables),
         })
     }
