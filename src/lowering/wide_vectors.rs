@@ -42,6 +42,12 @@ pub(super) const YMM_BYTES: u64 = 32;
 /// The size of the records and vectors AVX512F passes whole.
 pub(super) const ZMM_BYTES: u64 = 64;
 
+/// Whether `ty` is an object type with a layout: not `void`, a function
+/// type or an incomplete type, none of which a register can hold.
+pub(super) fn has_layout(types: &Types<'_>, ty: TypeId) -> bool {
+    layout(types, ty).is_ok()
+}
+
 /// Whether a value of the record type `ty` travels whole in a YMM register
 /// under AVX, or in a ZMM register when `native` (the widest vector register
 /// the convention has, in bytes) is [`ZMM_BYTES`], as the compiler of `rules`
@@ -53,9 +59,13 @@ pub(super) fn record_travels_whole(
     rules: RuleSet,
     native: u64,
 ) -> Result<bool, LoweringErrorKind> {
+    // `void`, a function and an incomplete type have no layout, and travel
+    // in no register.
+    if types.tag(ty).is_none() || !has_layout(types, ty) {
+        return Ok(false);
+    }
     let size = layout(types, ty)?.size;
-    if types.tag(ty).is_none()
-        || !(size == YMM_BYTES || (size == ZMM_BYTES && native == ZMM_BYTES))
+    if !(size == YMM_BYTES || (size == ZMM_BYTES && native == ZMM_BYTES))
         || types::clang_memory_for_atomic_member(types, ty, rules)
     {
         return Ok(false);

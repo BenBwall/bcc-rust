@@ -583,4 +583,155 @@ typedef int W __attribute__((vector_size(32)));
             assert!(output.status.success(), "{identity}: {}", stderr(&output));
         }
     }
+
+    /// A direct call between functions of other vector features, over the
+    /// callee signatures, positions and pairings that
+    /// `scripts/measure_call_features.py` measured with the pinned Clang
+    /// and GCC 14 (`tests/fixtures/lowering/call-features.matrix`): under
+    /// the Clang identity bcc compiles exactly what Clang does; under GCC's,
+    /// which compiles every one (with a `-Wpsabi` warning), bcc compiles
+    /// each but where the vector would travel in other registers in the
+    /// two functions, which it refuses by name (as a mixed-feature call, or
+    /// as a vector a `target` attribute moves for another object); and
+    /// never an internal error.
+    #[test]
+    fn calls_between_features_match_the_compilers() {
+        let matrix = fs::read_to_string(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/lowering/call-features.matrix"),
+        )
+        .unwrap();
+        let head = "struct S { int a, b; };\ntypedef int V16 \
+                    __attribute__((vector_size(16)));\ntypedef int V32 \
+                    __attribute__((vector_size(32)));\ntypedef int V64 \
+                    __attribute__((vector_size(64)));\n";
+        let mut rows = 0;
+        for line in matrix.lines().filter(|line| !line.starts_with('#')) {
+            let [signature, position, feature, pairing, clang, gcc] =
+                line.split(' ').collect::<Vec<_>>()[..]
+            else {
+                panic!("{line}");
+            };
+            let ty = match signature {
+                | "void" => "void",
+                | "int" => "int",
+                | "pointer" => "int *",
+                | "struct" => "struct S",
+                | "v16" => "V16",
+                | "v32" => "V32",
+                | _ => "V64",
+            };
+            let target = format!("__attribute__((target(\"{feature}\"))) ");
+            let callee = if pairing == "caller" {
+                ""
+            } else {
+                target.as_str()
+            };
+            let caller = if pairing == "callee" {
+                ""
+            } else {
+                target.as_str()
+            };
+            let text = if position == "parameter" {
+                format!("{head}{callee}void f({ty} x);\n{caller}void g({ty} *p) {{ f(*p); }}\n")
+            } else if signature == "void" {
+                format!("{head}{callee}void f(int *o);\n{caller}void g(int *p) {{ f(p); }}\n")
+            } else {
+                format!("{head}{callee}{ty} f(void);\n{caller}void g({ty} *p) {{ *p = f(); }}\n")
+            };
+            for (identity, expected) in [("clang", clang), ("gcc", gcc)] {
+                let output = bcc(
+                    &[
+                        &format!("--compiler-identity={identity}"),
+                        "-w",
+                        "-c",
+                        "-o",
+                        "-",
+                    ],
+                    &text,
+                );
+                let errors = stderr(&output);
+                assert!(
+                    !errors.contains("internal error"),
+                    "{identity} {line}: {errors}"
+                );
+                let compiled = if output.status.success() {
+                    "ok"
+                } else {
+                    "refused"
+                };
+                // Clang compiles a 64-byte result from an AVX2 callee to a
+                // caller without AVX with a `-Wpsabi` warning, and its build
+                // returns wrong values: the callee returns it in YMM0 and
+                // YMM1, the caller reads XMM0 to XMM3 (measured: `1 17748 0`
+                // for `1 9 16`). bcc refuses it by name under Clang's rules;
+                // GCC's return it in memory, as GCC compiles it.
+                let clang_wrong = identity == "clang"
+                    && (signature, position, feature, pairing)
+                        == ("v64", "result", "avx2", "callee");
+                if clang_wrong {
+                    assert!(
+                        errors.contains("between functions of which only one has AVX (AVX512F)"),
+                        "{identity} {line}: {errors}"
+                    );
+                } else if identity == "clang" || compiled == expected {
+                    assert_eq!(compiled, expected, "{identity} {line}: {errors}");
+                } else {
+                    assert!(
+                        errors.contains("between functions of which only one has AVX (AVX512F)")
+                            || errors.contains(
+                                "a target attribute, or a -march= or -m option that bcc ignores, \
+                                 changes how it travels"
+                            ),
+                        "{identity} {line}: {errors}"
+                    );
+                }
+            }
+            rows += 1;
+        }
+        assert_eq!(rows, 78);
+        // The review's shapes: a baseline dispatcher calling `void` kernels
+        // with AVX, AVX2 and AVX512F, which the GCC identity stopped on.
+        for feature in ["avx", "avx2", "avx512f"] {
+            for identity in ["clang", "gcc"] {
+                let output = bcc(
+                    &[&format!("--compiler-identity={identity}"), "-c", "-o", "-"],
+                    &format!(
+                        "__attribute__((target(\"{feature}\"))) void callee(int *o) {{ *o = 1; \
+                         }}\nvoid run(void) {{ int x; callee(&x); }}\n"
+                    ),
+                );
+                assert!(
+                    output.status.success(),
+                    "{identity} {feature}: {}",
+                    stderr(&output)
+                );
+            }
+        }
+        for name in ["avx512_void_kernel_bw.c", "avx512_void_kernel_2.c"] {
+            let text = fs::read_to_string(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures/programs")
+                    .join(name),
+            )
+            .unwrap();
+            for identity in ["clang", "gcc"] {
+                let output = bcc(
+                    &[
+                        &format!("--compiler-identity={identity}"),
+                        "-w",
+                        "-c",
+                        "-o",
+                        "-",
+                    ],
+                    &text,
+                );
+                assert!(
+                    output.status.success(),
+                    "{identity} {name}: {}",
+                    stderr(&output)
+                );
+            }
+        }
+    }
 }

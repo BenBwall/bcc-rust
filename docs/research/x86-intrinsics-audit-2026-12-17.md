@@ -664,6 +664,20 @@ Clang's, the rest NaN-only lanes of negating FMAs), and found:
 | AVX-512 tests skipped silently on processors without it | `eprintln!` alone | `BCC_REQUIRE_AVX512=1` makes such a skip a failure |
 | Statement-expression forms evaluate operands in another order than Clang's calls | | noted as permitted (unsequenced arguments) |
 
+A verification of `4ca7d3b` found the new call check asking for the layout
+of a `void` result under the GCC identity, an internal error for a baseline
+function calling a `void` kernel with AVX; types without a layout now pass
+no register. `scripts/measure_call_features.py` measured Clang 23's and GCC
+14's verdicts on 78 calls (`void`, `int`, pointer, structure and 16-, 32-
+and 64-byte vector signatures, as parameter and result, `avx2` and
+`avx512f`, callee, caller or both with the feature) into
+`tests/fixtures/lowering/call-features.matrix`: bcc's Clang identity
+compiles exactly what Clang does but one call, a 64-byte result from an
+AVX2 callee to a caller without AVX, whose Clang build returns wrong values
+(`1 17748 0` for `1 9 16`), which bcc refuses; its GCC identity compiles
+each call GCC does but those whose vector the two functions would pass in
+other registers, which it refuses by name.
+
 Without the private convention, the native back end refuses every
 function passing a 64-byte vector, `static` helpers too, so libsodium's
 native build fails on its Argon2 AVX512F file (`muladd`); libdeflate,

@@ -444,7 +444,18 @@ fn foreign_vector_conventions_are_refused() {
             "__attribute__((target(\"avx2\"))) static V f(V a) { return a; } V (*p)(V) = f;";
         accepted(escaping, compiler, &[]);
         let call = "V e(V); __attribute__((target(\"avx2\"))) void g(V *p) { *p = e(*p); }";
-        refused(call, compiler, &[], foreign);
+        // Clang's rule refuses the call by the vector's type; GCC's, which
+        // only warns, by the caller's attribute moving the vector.
+        if compiler == CompilerIdentity::Gcc {
+            refused(call, compiler, &[], foreign);
+        } else {
+            refused(
+                call,
+                compiler,
+                &[],
+                "between functions of which only one has AVX",
+            );
+        }
         accepted(
             "__attribute__((target(\"avx2\"))) int f(int a) { return a; }",
             compiler,

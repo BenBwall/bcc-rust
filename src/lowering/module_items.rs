@@ -1468,15 +1468,20 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             Ok(bytes >= 64 && differ.1 || bytes == 32 && differ.0)
         };
         let by_type = self.rules() != crate::configuration::RuleSet::Gcc;
+        // `void`, a function type, an incomplete type or an array adjusted
+        // away travels in no register; only a complete object can.
+        let object =
+            |this: &Self, ty: TypeId| super::wide_vectors::has_layout(&this.sema.types, ty);
         let typed = |this: &Self, ty: TypeId| {
             by_type && super::vectors::shape(&this.sema.types, ty).is_some()
         };
-        for ty in arguments {
+        for ty in arguments.filter(|&ty| object(self, ty)) {
             if (typed(self, ty) || self.travels_whole_with(ty, vectors)?) && refused(self, ty)? {
                 return Err(LoweringErrorKind::Unsupported(Construct::AvxCallee));
             }
         }
-        if (typed(self, result) || self.result_travels_whole(result, vectors)?)
+        if object(self, result)
+            && (typed(self, result) || self.result_travels_whole(result, vectors)?)
             && refused(self, result)?
         {
             return Err(LoweringErrorKind::Unsupported(Construct::AvxCallee));
@@ -1516,7 +1521,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
 
     /// Whose rules the claimed compiler identity follows where GCC's and
     /// Clang's calling conventions differ.
-    fn rules(&self) -> crate::configuration::RuleSet {
+    pub(super) fn rules(&self) -> crate::configuration::RuleSet {
         self.context.configuration.compiler_identity().rules()
     }
 

@@ -2835,11 +2835,16 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             call.fixed + hidden_count + usize::from(frame_argument)
         };
         let variadic = open_variadic || (call.prototype && call.variadic);
+        // Under Clang's rules `check_call_features` decides a direct call
+        // as Clang does; the caller's attribute alone refuses the others.
+        let clang_direct =
+            direct.is_some() && self.unit.rules() != crate::configuration::RuleSet::Gcc;
         let target_threshold = self
             .record
             .binding
             .and_then(|binding| self.unit.target_vector_threshold(binding))
-            .filter(|_| !(caller_avx && (own_avx.is_some() || direct.is_none())));
+            .filter(|_| !(caller_avx && (own_avx.is_some() || direct.is_none())))
+            .filter(|_| !clang_direct);
         // A caller whose own vectors move to other registers is refused even
         // for bcc's own callee (`target_features.rs`).
         if direct.is_none_or(|binding| {
