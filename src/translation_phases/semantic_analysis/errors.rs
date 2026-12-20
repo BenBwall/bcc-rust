@@ -1264,6 +1264,11 @@ pub(crate) enum SemanticErrorKind {
     /// and 8.
     /// Clang extension: Clang Language Extensions, "Builtin Functions".
     ScaleImmediate,
+    /// Clang's words for an embedded-rounding operand other than
+    /// `_MM_FROUND_CUR_DIRECTION` (4) or a direction with
+    /// `_MM_FROUND_NO_EXC` (8 to 11).
+    /// Clang extension: Clang Language Extensions, "Builtin Functions".
+    RoundingImmediate,
     /// GCC's words for an x86 builtin's immediate outside the limits GCC
     /// checks when it expands the call (`builtins/x86_gcc_immediates.rs`).
     /// GNU extension: GCC manual, "x86 Built-in Functions".
@@ -1567,6 +1572,7 @@ impl SemanticErrorKind {
             | Self::ImmediateOutOfRange { .. } => "outside the builtin's valid range",
             | Self::GccImmediate(_) => "outside the immediate's valid range",
             | Self::ScaleImmediate => "not a gather or scatter scale",
+            | Self::RoundingImmediate => "not an embedded rounding operand",
             | Self::InvalidAsm(fault) => fault.label(),
             | Self::InvalidInference(fault) => fault.label(),
             | Self::InvalidConstexpr(fault) => fault.label(),
@@ -2635,6 +2641,10 @@ impl SemanticErrorKind {
             | Self::ScaleImmediate => (
                 "scale argument must be 1, 2, 4, or 8",
                 "Clang x86 intrinsics: a gather's or scatter's scale is 1, 2, 4 or 8",
+            ),
+            | Self::RoundingImmediate => (
+                "invalid rounding argument",
+                "Clang x86 intrinsics: an embedded rounding operand is                  _MM_FROUND_CUR_DIRECTION or a direction with _MM_FROUND_NO_EXC",
             ),
             | Self::InvalidImmediate => (
                 "invalid intrinsic immediate operand",

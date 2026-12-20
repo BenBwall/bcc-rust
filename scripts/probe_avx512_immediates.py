@@ -13,8 +13,9 @@ per immediate:
 
 `clang` is 0 for no check, `n` for `[0, 2^n - 1]` (an `int` parameter),
 `10 + n` for that range of an `unsigned` one (Clang then prints -1 as
-4294967295), and 100 for a gather's scale; `gcc` is 0 for no check (or an
-intrinsic GCC lacks), 1000 for a scale, and otherwise `100 * position +
+4294967295), 100 for a gather's scale and 101 for an embedded rounding
+operand; `gcc` is 0 for no check (or an intrinsic GCC lacks), 1000 for a
+scale, 1001 for a rounding operand, and otherwise `100 * position +
 10 * named + n`: the range `[0, 2^n - 1]`, whose message names a
 `named`-bit immediate in the last (`position` 0) or the next to last
 argument.
@@ -35,9 +36,9 @@ import generate_avx512_headers as headers  # noqa: E402
 
 CLANG = ROOT / "target/llvm/bin/clang"
 FLAGS = ("-mavx512f -mavx512bw -mavx512vl -mavx512cd -mavx512bitalg -mavx512vbmi -mavx512vbmi2 "
-         "-mavx512ifma -mavx512vnni -mavxvnni -mavx512vpopcntdq -mvpclmulqdq -mvaes -maes -mgfni "
+         "-mavx512ifma -mavx512dq -mavx512vnni -mavxvnni -mavx512vpopcntdq -mvpclmulqdq -mvaes -maes -mgfni "
          "-mpclmul").split()
-VALUES = [-1, 0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 31, 32, 255, 256]
+VALUES = [-1, 0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 15, 16, 31, 32, 255, 256]
 OUT = ROOT / "scripts/avx512_immediates.tsv"
 
 
@@ -100,6 +101,8 @@ def clang_code(values, messages):
         return 0
     if values == [1, 2, 4, 8]:
         return 100
+    if values == [4, 8, 9, 10, 11]:
+        return 101
     return bits(values) + (10 if any("4294967295" in m for m in messages) else 0)
 
 
@@ -108,6 +111,8 @@ def gcc_code(values, messages):
         return 0
     if values == [1, 2, 4, 8]:
         return 1000
+    if values == [4, 8, 9, 10, 11]:
+        return 1001
     (message,) = messages
     named = int(re.search(r"(\d+)-bit", message).group(1))
     return 100 * ("next to last" in message) + 10 * named + bits(values)

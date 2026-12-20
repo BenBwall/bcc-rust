@@ -141,10 +141,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// immediate: `value` checked by the rule of the compiler the identity
     /// follows, as its builtin checks the immediate the intrinsic passes on.
     /// `clang` is 0 for no check, `n` for `[0, 2^n - 1]` (5 for `[0, 31]`),
-    /// `10 + n` for that range of an `unsigned` parameter, and 100 for a
-    /// scale; `gcc` is 0, 1000 for a scale, or `100 * position + 10 *
-    /// named + n`: `[0, 2^n - 1]`, whose message names a `named`-bit
-    /// immediate in the last (`position` 0) or next to last argument.
+    /// `10 + n` for that range of an `unsigned` parameter, 100 for a scale
+    /// and 101 for an embedded rounding operand (4, or 8 to 11); `gcc` is
+    /// 0, 1000 for a scale, 1001 for a rounding operand, or `100 *
+    /// position + 10 * named + n`: `[0, 2^n - 1]`, whose message names a
+    /// `named`-bit immediate in the last (`position` 0) or next to last
+    /// argument.
     /// The codes come from probing Clang 23 and GCC 14 (`gcc -O0`, the
     /// macro forms) on each intrinsic (`scripts/generate_avx512_headers.py`).
     /// GNU extension: GCC manual, "x86 Built-in Functions"; Clang extension:
@@ -183,6 +185,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 .and_then(|v| this.wide.convert(v, 32, signed).to_i128())
         };
         let scale = |v: i128| matches!(v, 1 | 2 | 4 | 8);
+        let rounding = |v: i128| matches!(v, 4 | 8..=11);
         let kind = if self.context.configuration.compiler_identity() == CompilerIdentity::Gcc {
             let Some(v) = constant(self, true) else {
                 return result;
@@ -191,6 +194,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | 0 => None,
                 | 1000 => (!scale(v)).then_some(SemanticErrorKind::GccImmediate(
                     "the last argument must be scale 1, 2, 4, 8",
+                )),
+                | 1001 => (!rounding(v)).then_some(SemanticErrorKind::GccImmediate(
+                    "incorrect rounding operand",
                 )),
                 | rule => {
                     let bits = rule % 10;
@@ -209,6 +215,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             match clang {
                 | 0 => None,
                 | 100 => (!scale(v)).then_some(SemanticErrorKind::ScaleImmediate),
+                | 101 => (!rounding(v)).then_some(SemanticErrorKind::RoundingImmediate),
                 | rule => {
                     let high = (1 << (rule % 10)) - 1;
                     (!(0..=high).contains(&v)).then(|| SemanticErrorKind::ImmediateOutOfRange {
