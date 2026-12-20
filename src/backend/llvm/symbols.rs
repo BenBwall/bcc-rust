@@ -33,10 +33,7 @@ use crate::{
         Type,
         Visibility,
     },
-    target::{
-        Relocation,
-        Target,
-    },
+    target::Target,
     util::bump::{
         ArenaString,
         ArenaVec,
@@ -205,17 +202,6 @@ pub(super) fn declare<'id, 'a, 'm>(
             // makes it a weak one.
             alias_linkage(api, value, function.linkage);
             visibility(api, value, function.attributes);
-            // Clang marks an indirect function `dso_local` in code for an
-            // executable, so its address is the canonical PLT entry the
-            // linker makes, as every unit sees it; in code for a shared
-            // library only a hidden one.
-            if matches!(
-                api.elf_relocation(platform),
-                Some(Relocation::Static | Relocation::Pie(_))
-            ) || function.attributes.visibility != Visibility::Default
-            {
-                api.dso_local(value);
-            }
             functions[id.index()] = value;
         }
     }

@@ -9,7 +9,6 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/Attributes.h"
 #include "llvm/IR/Function.h"
-#include "llvm/IR/GlobalValue.h"
 #include "llvm/IR/InstrTypes.h"
 
 #include <cstddef>
@@ -46,11 +45,4 @@ extern "C" void bcc_llvm_add_attributes(LLVMValueRef value, int call,
         function->setAttributes(
             llvm::AttributeList::get(context, {function->getAttributes(), added}));
     }
-}
-
-// Marks a global value `dso_local`, which LLVM-C cannot: the definition is
-// this module's, so code reaches it without the GOT, as Clang marks its
-// indirect functions in an executable.
-extern "C" void bcc_llvm_set_dso_local(LLVMValueRef value) {
-    llvm::cast<llvm::GlobalValue>(llvm::unwrap(value))->setDSOLocal(true);
 }
