@@ -1,5 +1,5 @@
 #include <immintrin.h>
-#include <stdio.h>
+int printf(const char *, ...); /* no hosted headers: the tests run freestanding */
 #include <stdint.h>
 struct S { int a; char c[20]; };
 static __m512i gv;
