@@ -675,6 +675,41 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     }
 
     /// bcc's refusal, by name, of `what` at `source`.
+    /// Refuses by name each `#pragma weak` whose `NAME` or `TARGET` is the
+    /// external multiversioned function `name`. Clang carries a pragma out
+    /// on the declaration it finds where it reads it: one before a first
+    /// `default` declaration makes the default version weak, one before
+    /// another version is `attribute 'target' multiversioning cannot be
+    /// combined with attribute 'weak'`, and one after the second version
+    /// finds an overload set and reports `weak identifier 'f' never
+    /// declared`; bcc does not follow it there.
+    fn refuse_weak_pragmas_of(&mut self, name: crate::util::string_cache::StringCacheId) {
+        let mut sources = ArenaVec::new_in(self.scratch);
+        sources.extend(
+            self.context
+                .weak_pragmas
+                .iter()
+                .filter(|&&(_, pragma, _)| pragma == name)
+                .map(|&(.., source)| source),
+        );
+        sources.extend(
+            self.context
+                .weak_alias_pragmas
+                .iter()
+                .filter(|pragma| pragma.name == name || pragma.target == name)
+                .map(|pragma| pragma.source),
+        );
+        for source in sources {
+            self.with_report_order(
+                crate::translation_phases::semantic_analysis::ReportOrder::AtOwnPlace,
+                |analyzer| {
+                    analyzer
+                        .version_refusal("'#pragma weak' naming a multiversioned function", source);
+                },
+            );
+        }
+    }
+
     fn version_refusal(&mut self, what: &str, source: SourceVectors) {
         let message = format_in!(self.scratch, "bcc does not implement {what}");
         self.version_error(message, source, None);
@@ -1417,6 +1452,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             // Another unit's resolver names the versions of an external
             // function, so only a `static` one may run its default alone.
             let external = self.bindings[first.latest].linkage != Linkage::Internal;
+            if external {
+                self.refuse_weak_pragmas_of(self.bindings[first.latest].name.name);
+            }
             if external && let Some(reason) = fallback {
                 let what = format_in!(self.scratch, "versions of an external function {reason}");
                 self.with_report_order(
