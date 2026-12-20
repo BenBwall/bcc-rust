@@ -33,7 +33,10 @@ use crate::{
         Type,
         Visibility,
     },
-    target::Target,
+    target::{
+        Relocation,
+        Target,
+    },
     util::bump::{
         ArenaString,
         ArenaVec,
@@ -202,6 +205,17 @@ pub(super) fn declare<'id, 'a, 'm>(
             // makes it a weak one.
             alias_linkage(api, value, function.linkage);
             visibility(api, value, function.attributes);
+            // Clang marks an indirect function `dso_local` in code for an
+            // executable, so its address is the canonical PLT entry the
+            // linker makes, as every unit sees it; in code for a shared
+            // library only a hidden one.
+            if matches!(
+                api.elf_relocation(platform),
+                Some(Relocation::Static | Relocation::Pie(_))
+            ) || function.attributes.visibility != Visibility::Default
+            {
+                api.dso_local(value);
+            }
             functions[id.index()] = value;
         }
     }
@@ -377,8 +391,13 @@ pub(super) fn special_arrays<'id>(
                 .body
                 .as_ref()
                 .is_some_and(|body| body.uses_opcode(&[crate::ir::Opcode::ApplyArgs]));
+        // An indirect function is no member LLVM takes: its resolver,
+        // which the unit defines, is kept instead.
         if function.attributes.used || reads_arguments {
-            used.push(functions[id.index()]);
+            used.push(match function.attributes.ifunc {
+                | Some(Symbol::Function(resolver)) => functions[resolver.index()],
+                | _ => functions[id.index()],
+            });
         }
     }
     for (id, global) in module.globals() {

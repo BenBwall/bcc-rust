@@ -707,6 +707,14 @@ impl<'id> Session<'id> {
         }
     }
 
+    /// Marks `value`, a global of this module, `dso_local`.
+    pub(super) fn dso_local(&self, value: Val<'id>) {
+        // SAFETY: The handle is a live global value of this session.
+        unsafe {
+            bcc_llvm_set_dso_local(value.0);
+        }
+    }
+
     /// A function `name` of type `ty` that `resolver` chooses at load time.
     pub(super) fn ifunc(&self, name: &str, ty: Ty<'id>, resolver: Val<'id>) -> Val<'id> {
         // SAFETY: The type system ties handles to this live session; LLVM
@@ -2481,6 +2489,8 @@ unsafe extern "C" {
     fn bcc_llvm_use_sections(machine: LLVMTargetMachineRef, functions: bool, data: bool);
     /// Writes assembly in Intel syntax on a live, unused target machine.
     fn bcc_llvm_use_intel_syntax(machine: LLVMTargetMachineRef);
+    /// Marks a live global value `dso_local`.
+    fn bcc_llvm_set_dso_local(value: LLVMValueRef);
     /// Merges the counted `attributes` into the attribute list of a live
     /// function (`call` 0) or call instruction (`call` 1) in one step.
     fn bcc_llvm_add_attributes(
