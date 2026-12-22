@@ -934,4 +934,3 @@ blockers fixed and asked for the following.
   rounding upward gives 0; `review5/fold/`); bcc rejects an out-of-range
   immediate inside `sizeof`, and a floating immediate such as `1.5`, which
   Clang accepts (`review5/bad/b7`, `b8`).
-
