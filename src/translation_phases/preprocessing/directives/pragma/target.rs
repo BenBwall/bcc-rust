@@ -279,21 +279,15 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
             DefinitionWatch::default()
         };
         let macros = |gcc: GccOptions| {
-            let [a, b, c, d, e, f, g, h] = gcc_pragma_floating_macros(gcc.options);
-            [
+            let level = [
                 ("__OPTIMIZE__", gcc.level.optimize.then_some(1)),
                 ("__OPTIMIZE_SIZE__", gcc.level.size.then_some(1)),
-                a,
-                b,
-                c,
-                d,
-                e,
-                f,
-                g,
-                h,
-            ]
+            ];
+            level
+                .into_iter()
+                .chain(gcc_pragma_floating_macros(gcc.options))
         };
-        for ((name, was), (_, is)) in macros(before).into_iter().zip(macros(after)) {
+        for ((name, was), (_, is)) in macros(before).zip(macros(after)) {
             if was == is {
                 continue;
             }

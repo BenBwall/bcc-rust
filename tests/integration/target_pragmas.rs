@@ -577,12 +577,16 @@ mod tests {
         let mut text = String::new();
         let probe = |text: &mut String, index: usize| {
             for (name, short) in MACROS {
-                let test = if name == "__FINITE_MATH_ONLY__" {
+                let directive = if name == "__FINITE_MATH_ONLY__" {
                     "#if"
                 } else {
                     "#ifdef"
                 };
-                writeln!(text, "{test} {name}\nint s{index}_{short} = 1;\n#endif").unwrap();
+                writeln!(
+                    text,
+                    "{directive} {name}\nint s{index}_{short} = 1;\n#endif"
+                )
+                .unwrap();
             }
         };
         probe(&mut text, 0);

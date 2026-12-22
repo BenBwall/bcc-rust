@@ -615,7 +615,6 @@ fn flag_option(
             | _ => Met,
         },
         | "omit-frame-pointer" if !positive => same(code.hardening.keep_frame_pointer),
-        | "omit-frame-pointer" => Permission,
         | "stack-clash-protection" => same(code.hardening.stack_clash == positive),
         | "stack-check" => match value {
             | Some("no") => Met,
@@ -646,7 +645,7 @@ fn flag_option(
         // constants, the negative forms for nothing bcc does not give.
         | "wrapv-pointer" | "semantic-interposition" | "single-precision-constant" if positive =>
             Refused,
-        | "semantic-interposition" => Permission,
+        | "semantic-interposition" | "omit-frame-pointer" => Permission,
         | "allow-store-data-races" if positive => Permission,
         | "delete-null-pointer-checks"
         | "wrapv-pointer"

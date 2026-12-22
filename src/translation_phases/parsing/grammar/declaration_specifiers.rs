@@ -160,11 +160,8 @@ impl<'tu> Parser<'_, 'tu, '_> {
                 continue;
             }
             if self.attribute_starter(Some(token)) {
-                let returned =
-                    self.parse_modern(ModernKind::Attributes, None, self.hard_error_count)?;
-                let ModernValue::Attributes(mut attributes) = returned else {
-                    unexpected_return!("attribute protocol: {returned:?}")
-                };
+                let follows = !list.only_attributes_so_far();
+                let attributes = self.parse_specifier_attributes(follows)?;
                 let standard = attributes.syntax == AttributeSyntax::Standard;
                 let clang =
                     self.context.configuration.compiler_identity().rules() == RuleSet::Clang;
@@ -176,14 +173,8 @@ impl<'tu> Parser<'_, 'tu, '_> {
                     list.consumed = true;
                     continue;
                 }
-                if !list.only_attributes_so_far() {
-                    attributes = self.alloc_syntax(AttributeSpecifier {
-                        follows_specifier: true,
-                        ..*attributes
-                    });
-                    if standard && clang && list.type_attributes.is_none() {
-                        list.type_attributes = Some((list.specifiers.extensions, attributes));
-                    }
+                if follows && standard && clang && list.type_attributes.is_none() {
+                    list.type_attributes = Some((list.specifiers.extensions, attributes));
                 }
                 list.add_extension(
                     self,
@@ -369,9 +360,12 @@ struct SpecifierList<'tu> {
         Option<&'tu SpecifierExtension<'tu>>,
         &'tu AttributeSpecifier<'tu>,
     )>,
-    /// The chain with those lists, while the token after them is read: the
-    /// list restores it if it ends there, and drops them if it goes on.
-    held_attributes:       Option<Option<&'tu SpecifierExtension<'tu>>>,
+    /// Whether those lists are out of the chain while the token after them
+    /// is read: the list gives them back if it ends there
+    /// ([`Self::finish`]), and drops them if it goes on.
+    holding_attributes:    bool,
+    /// The chain with those lists, while they are held.
+    held_chain:            Option<&'tu SpecifierExtension<'tu>>,
     /// Whether `inline` (any spelling) and Microsoft's `__forceinline`
     /// have appeared, which `cl` and clang-cl take as two specifiers.
     inline_keywords:       (bool, bool),
@@ -392,15 +386,16 @@ impl<'tu> SpecifierList<'tu> {
             source_vectors: None,
             type_at_attributes: None,
             type_attributes: None,
-            held_attributes: None,
+            holding_attributes: false,
+            held_chain: None,
             inline_keywords: (false, false),
         }
     }
 
     fn finish(&mut self, parser: &mut Parser<'_, 'tu, '_>) -> DeclarationSpecifiers<'tu> {
         // The lists end the specifiers, and Clang takes them for the type.
-        if let Some(extensions) = self.held_attributes.take() {
-            self.specifiers.extensions = extensions;
+        if std::mem::take(&mut self.holding_attributes) {
+            self.specifiers.extensions = self.held_chain;
         }
         self.specifiers.source_vectors = self.source_vectors.unwrap_or_default();
         if self.complex_integer {
@@ -935,7 +930,8 @@ impl<'tu> SpecifierList<'tu> {
     /// them at the next token.
     fn hold_type_attributes(&mut self) {
         if let Some((before, _)) = self.type_attributes {
-            self.held_attributes = Some(self.specifiers.extensions);
+            self.holding_attributes = true;
+            self.held_chain = self.specifiers.extensions;
             self.specifiers.extensions = before;
         }
     }
@@ -943,7 +939,7 @@ impl<'tu> SpecifierList<'tu> {
     /// Drops held attribute lists, with Clang's error, once the specifier
     /// after them was read as one.
     fn drop_held_attributes(&mut self, parser: &mut Parser<'_, 'tu, '_>) {
-        if self.held_attributes.take().is_some()
+        if std::mem::take(&mut self.holding_attributes)
             && let Some((_, first)) = self.type_attributes.take()
         {
             parser.report(

@@ -68,8 +68,17 @@ fn a_level_resets_fast_math_but_not_the_command_lines() {
     let fast = after(GccOptions::command_line(gcc()), &["Ofast"], gcc());
     assert!(fast.options.finite_math_only());
     assert!(!after(fast, &["O0"], gcc()).options.finite_math_only());
+    // `-Ofast` stays the level, and keeps fast math; `-ffast-math` alone
+    // is reset by the next list.
     assert!(
-        !after(fast, &["no-math-errno"], gcc())
+        after(fast, &["no-math-errno"], gcc())
+            .options
+            .finite_math_only()
+    );
+    let relaxed = after(GccOptions::command_line(gcc()), &["fast-math"], gcc());
+    assert!(relaxed.options.finite_math_only());
+    assert!(
+        !after(relaxed, &["no-math-errno"], gcc())
             .options
             .finite_math_only()
     );
@@ -260,7 +269,13 @@ fn protection_is_requested_per_function() {
 /// that is refused, and what it gives is honored.
 #[test]
 fn the_command_line_decides_which_side_an_option_falls_on() {
-    let fast = FloatingPointGroup::Fast.apply(gcc(), true);
+    // `-ffast-math` on the command line, as the CLI records it.
+    let fast = FloatingPointGroup::Fast
+        .apply(gcc(), true)
+        .with_explicit_floating(super::floating_options_set(
+            |options| FloatingPointGroup::Fast.apply(options, true),
+            gcc(),
+        ));
     assert_eq!(verdict(&["math-errno"], fast), (Some("math-errno"), None));
     assert_eq!(
         verdict(&["no-fast-math"], fast),
@@ -268,7 +283,9 @@ fn the_command_line_decides_which_side_an_option_falls_on() {
     );
     assert_eq!(verdict(&["fast-math"], fast), (None, None));
     assert_eq!(verdict(&["no-math-errno"], fast), (None, None));
-    let no_traps = gcc().with_relaxed_floating_point(RelaxedFloatingPoint::NoTrappingMath, true);
+    let no_traps = gcc()
+        .with_relaxed_floating_point(RelaxedFloatingPoint::NoTrappingMath, true)
+        .with_explicit_floating(u32::from(RelaxedFloatingPoint::NoTrappingMath.bit()));
     assert_eq!(
         verdict(&["trapping-math"], no_traps),
         (Some("trapping-math"), None)

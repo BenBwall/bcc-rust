@@ -60,10 +60,25 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         let entry = self.enter_production(ProductionKind::Modern)?;
         let result = match self.cursor.current() {
             | Some(token) if kind == ModernKind::Attributes && keyword.is_none() => self
-                .parse_attribute_specifier(token, starting_errors)
+                .parse_attribute_specifier(token, starting_errors, false)
                 .map(ModernValue::Attributes),
             | _ => self.parse_iso_construct(kind, keyword, starting_errors),
         };
+        self.leave_production(entry);
+        result
+    }
+
+    /// Parses an attribute specifier in a list of declaration specifiers,
+    /// recording whether it `follows_specifier`
+    /// (`AttributeSpecifier::follows_specifier`).
+    pub(in crate::translation_phases::parsing) fn parse_specifier_attributes(
+        &mut self,
+        follows_specifier: bool,
+    ) -> Option<&'tu AttributeSpecifier<'tu>> {
+        let token = self.cursor.current()?;
+        let entry = self.enter_production(ProductionKind::Modern)?;
+        let result =
+            self.parse_attribute_specifier(token, self.hard_error_count, follows_specifier);
         self.leave_production(entry);
         result
     }
@@ -361,6 +376,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         &mut self,
         token: Token,
         starting_errors: usize,
+        follows_specifier: bool,
     ) -> Option<&'tu AttributeSpecifier<'tu>> {
         let mut state = AttributeState {
             syntax:         AttributeSyntax::Standard,
@@ -405,7 +421,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                 arguments,
                 source_vectors,
                 recovered,
-                follows_specifier: false,
+                follows_specifier,
             })
         });
         self.pools.opaque_tokens.reclaim(&mut state.tokens);
