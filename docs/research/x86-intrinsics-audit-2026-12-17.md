@@ -891,3 +891,47 @@ nearest, 0 of 185,856.
 passes; xxHash builds, checks and tests pass and it dispatches to AVX512F;
 libdeflate 8/8 at each forced level; zlib-ng 69/69; libsodium 80/80;
 SLEEF ctest 14/14.
+
+### Second review round (2026-12-22)
+
+The reviewer's verification (`scratch.avx512/review5`) confirmed both
+blockers fixed and asked for the following.
+
+- **The DAZ fix's cost.** Reading MXCSR inside the lane loop stopped LLVM
+  vectorizing it. Now `getexp` and `getmant` take the bit from the product
+  of a `volatile` scale factor, and the others read MXCSR once per call,
+  only when a vector test finds a denormal lane, then run a copy of the
+  loop with the bit constant (`docs/design/avx512.md`). Reviewer's
+  `perf/hot_*.c`, 40M normal lanes, LLVM -O2, median of 7 (head before the
+  DAZ fix / previous head / now): `getexp` 0.06 / 0.45 / 0.06 s, `getmant`
+  0.07 / 0.85 / 0.08 s, `roundscale` 0.76 / 0.73 / 0.77 s, `hot.c` 0.88 /
+  1.98 / 0.92 s; ZMM instructions 52 / 30 / 48, 57 / 30 / 52, 81 / 38 / 76.
+  The native back end, which runs the lane code as scalar branches:
+  `hot.c` 15.3 / 15.0 / 19.8 s (median of 5); the normal-first forms that
+  keep it at 15 s cost LLVM 15–20%, so this round keeps LLVM's. Two -O2
+  pitfalls found on the way, both now covered by
+  `avx512_denormals_are_zero_at_every_optimization_level` (plain -O2, no
+  `FENV_ACCESS`): a product with a constant denormal folded at compile
+  time, and LLVM rewriting `(bits & 0x7fffffff) != 0` as a floating
+  comparison, which a denormal fails under DAZ. Correctness after:
+  `d1daz.c` 0 of 2,158 against the hardware on LLVM -O0, -O2
+  -frounding-math and native; `daz.c`, `ftz.c`, `mxdaz.c` equal to Clang's
+  -O0 build on -O0, -O2, -O2 -frounding-math, `--opt=bcc` and native;
+  `dazb/hoist.c` right on all six arms; the checker 0 of 743,424 lines on
+  LLVM -O0, -O2 -frounding-math and native, the interpreter 0 of 185,856.
+- **Reserved names.** `__bcc_builtin_ia32_denormals_are_zero` is callable
+  from user code and a user macro of that name changes the headers, as for
+  the other internal builtins (`__bcc_builtin_ia32_immediate`,
+  `__bcc_builtin_elementwise_fma`): `NamingPolicy::Internal` only hides a
+  name from `__has_builtin`; there is no header-only mechanism. The names
+  are in the implementation's reserved space (C99 §7.1.3).
+- **Line markers.** The attribute macros only phase 3 uses moved into
+  `__bcc_avx512_more.h`, so `__bcc_avx512.h` differs from `main` by one
+  `#include` after the others: a unit naming only phase-1/2 intrinsics
+  preprocesses (`-E`, `--tokens`) byte-identically to `main`.
+- **Open follow-ups** (not fixed here, the same on `main`): `nearbyint` of
+  a constant is folded under `-O2 -frounding-math` (`nearbyint(0.5)`
+  rounding upward gives 0; `review5/fold/`); bcc rejects an out-of-range
+  immediate inside `sizeof`, and a floating immediate such as `1.5`, which
+  Clang accepts (`review5/bad/b7`, `b8`).
+
