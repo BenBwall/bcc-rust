@@ -206,7 +206,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 operator: UnaryOperator::Extension,
                 operand_expression,
             } => self.mark_implicit_callee(operand_expression),
-            | _ => self.implicit_function(expression),
+            | _ => {
+                if self.attributes.versions.active
+                    && matches!(expression.kind, ExpressionType::Identifier(_))
+                {
+                    _ = self
+                        .attributes
+                        .versions
+                        .callees
+                        .insert(identity(expression));
+                }
+                self.implicit_function(expression);
+            },
         }
     }
 

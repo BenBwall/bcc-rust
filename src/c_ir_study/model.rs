@@ -325,6 +325,7 @@ fn ordinary_symbol(attributes: &EntityAttributes<'_>) -> bool {
             inlining:              Inlining::Default,
             target:                None,
             clones:                None,
+            versions:              None,
             no_instrument:         false,
             no_stack_protector:    false,
             stack_protect:         false,

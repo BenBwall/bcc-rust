@@ -311,7 +311,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 None,
             );
         }
-        if let Some(index) = binding {
+        // A definition whose declaration Clang refused as a version of a
+        // multiversioned function defines nothing.
+        if let Some(index) = binding
+            && !(self.attributes.versions.active
+                && (prior..self.bindings.len()).any(|binding| self.rejected_version(binding)))
+        {
             self.record_function_definition(index, f);
         }
         self.work.push(Work::FunctionWork(FunctionWork::RestoreDead(
@@ -1484,10 +1489,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// inline definition included.
     /// C99: §6.9.1, pp. 141-142; PDF pp. 153-154.
     pub(super) fn function_body_seen(&self, identity: StringCacheId) -> bool {
-        self.functions
-            .entities
-            .get(&identity)
-            .is_some_and(|entity| entity.function_body.is_some())
+        self.function_body_site(identity).is_some()
+    }
+
+    /// Where the body of the function `identity` names was read, if it was.
+    pub(super) fn function_body_site(&self, identity: StringCacheId) -> Option<SourceVectors> {
+        match self.functions.entities.get(&identity)?.function_body? {
+            | FunctionBody::Replaceable(site) | FunctionBody::Unique(site) => Some(site),
+        }
     }
 
     /// Where an earlier declaration defines the linked entity that `binding`
@@ -2270,9 +2279,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// without an explicit extern or applicable `dllexport`, unless
     /// `gnu_inline` applies. Export retention does not implement DLL codegen.
     fn record_function_definition(&mut self, index: usize, f: &'tu FunctionDefinition<'tu>) {
-        if self.tainted {
+        if self.tainted || self.rejected_version(index) {
             return;
         }
+        // Each version of a multiversioned function has a body of its own
+        // (`attributes/target_versions.rs`).
+        let version = self.attributes.versions.active && self.define_version(index);
         self.note_function_symbol(index);
         let b = self.bindings[index];
         if b.linkage == Linkage::None {
@@ -2291,7 +2303,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             .unwrap_or_default();
         entity.first = entity.first.or(Some(index));
         entity.latest = index;
-        if let Some(FunctionBody::Unique(previous)) = entity.function_body {
+        if let Some(FunctionBody::Unique(previous)) = entity.function_body
+            && !version
+        {
             // `cl`'s error C2084 names the function by its declaration, which
             // bcc writes only without a typedef name.
             // Microsoft Learn: "Compiler Error C2084".
@@ -2425,6 +2439,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             name,
             initializer_value: self.functions.initializer_value,
             sizeof: self.functions.sizeof,
+            unevaluated: self.unevaluated_operands > 0,
             inline_function,
             dll_import,
             // Elision also removes static initializer data. Otherwise #117's
@@ -2848,6 +2863,48 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             || self.in_reference_context(|kind| {
                 matches!(kind, ReferenceContextKind::ConditionalArm { .. })
             })
+    }
+
+    /// The bindings named so far outside an unevaluated operand (`sizeof`,
+    /// `typeof` and the other unevaluated contexts), which Clang marks
+    /// used, with the function whose body names each, if a function's does.
+    pub(super) fn evaluated_uses(&self) -> impl Iterator<Item = (usize, Option<usize>)> + '_ {
+        self.functions.uses.iter().filter_map(|usage| {
+            if usage.sizeof.is_some() || usage.unevaluated {
+                return None;
+            }
+            let owner = match usage.owner {
+                | Some(ReferenceOwner::Function(syntax)) => self.definition_binding(syntax),
+                | _ => None,
+            };
+            let mut next = usage.reference_context;
+            while let Some(index) = next {
+                let context = self.functions.reference_contexts[index];
+                if matches!(
+                    context.kind,
+                    ReferenceContextKind::Typeof(_) | ReferenceContextKind::Unevaluated
+                ) {
+                    return None;
+                }
+                next = context.parent;
+            }
+            Some((usage.binding, owner))
+        })
+    }
+
+    /// The binding of the function definition whose syntax is at address
+    /// `syntax`: the one being analyzed, or one analyzed before.
+    fn definition_binding(&self, syntax: usize) -> Option<usize> {
+        let at = |function: &FunctionDefinition<'_>| std::ptr::from_ref(function).addr() == syntax;
+        if let Some(current) = self.functions.current
+            && at(current.syntax)
+        {
+            return current.binding;
+        }
+        self.function_records
+            .iter()
+            .find(|record| at(record.syntax))
+            .and_then(|record| record.binding)
     }
 
     fn in_reference_context(&self, test: impl Fn(ReferenceContextKind<'tu>) -> bool) -> bool {
@@ -3614,6 +3671,9 @@ struct Use {
     name:              Identifier,
     initializer_value: Option<usize>,
     sizeof:            Option<usize>,
+    /// Named in an unevaluated operand (`_Generic`'s controlling
+    /// expression, `sizeof`, `typeof`).
+    unevaluated:       bool,
     inline_function:   Option<usize>,
     /// Whether the reference named an imported declaration, for an entity
     /// with linkage.

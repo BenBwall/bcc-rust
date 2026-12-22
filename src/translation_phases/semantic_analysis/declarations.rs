@@ -1180,6 +1180,23 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             ty
         };
         let errors_before = self.semantic_errors;
+        // Clang's `target` multiversioning decides what a function
+        // declaration redeclares (`attributes/target_versions.rs`).
+        let (version, own_target) =
+            if kind == BindingKind::Function && linkage != Linkage::None && self.versions_apply() {
+                self.classify_version(
+                    name,
+                    declarator,
+                    spec.extensions,
+                    ty,
+                    linkage,
+                    spec.function_specifiers.is_inline,
+                    spec.function_specifiers.is_noreturn,
+                    spec.storage_class == Some(StorageClass::Static),
+                )
+            } else {
+                (super::attributes::VersionBinding::Plain, false)
+            };
         // The declaration Clang compares a function declaration with: the
         // visible one, or a hidden one of the same linkage.
         let previous_function = (kind == BindingKind::Function)
@@ -1196,7 +1213,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     })
             })
             .flatten();
+        let previous_function = match version {
+            | super::attributes::VersionBinding::Plain => previous_function,
+            | super::attributes::VersionBinding::Version { previous, .. } => previous,
+            | super::attributes::VersionBinding::Rejected => None,
+        };
+        self.attributes.versions.pending = Some(version);
         self.bind(name, ty, kind, linkage, duration, None);
+        self.attributes.versions.pending = None;
+        if kind == BindingKind::Function && linkage != Linkage::None {
+            self.record_version_binding(self.bindings.len() - 1, version, own_target);
+        }
         self.record_written_binding(&spec, Some(declarator));
         if kind == BindingKind::Typedef
             && self.explicitly_signed(spec.type_specifiers)
@@ -1545,6 +1572,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 linkage != Linkage::None && self.bindings[p.binding].linkage != Linkage::None
             })
             .map(|p| p.binding);
+        // A version of a multiversioned function redeclares only its own
+        // version's declarations, and one Clang refuses redeclares nothing.
+        let version = self.attributes.versions.pending.take();
+        let linked = previous;
+        let (previous, composite_prior) = match version {
+            | Some(super::attributes::VersionBinding::Version { previous, .. }) =>
+                (previous, previous),
+            | Some(super::attributes::VersionBinding::Rejected) => (None, None),
+            | _ => (previous, composite_prior),
+        };
         let mut compatible = true;
         for index in [
             previous,
@@ -1689,8 +1726,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             value,
         });
         // Retain the rejected occurrence without changing ordinary or linkage
-        // lookup.
-        if !compatible {
+        // lookup, except that a rejected block-scope declaration of a
+        // multiversioned function still makes the function visible in its
+        // block, over an object of an enclosing block that hid it, so its
+        // uses report nothing more, as in Clang.
+        if !compatible || version == Some(super::attributes::VersionBinding::Rejected) {
+            if compatible
+                && let Some(linked) = linked
+                && self
+                    .lookup(Namespace::Ordinary, name.name)
+                    .is_some_and(|entry| entry.binding != linked && entry.scope != self.scope)
+            {
+                self.install(name, Namespace::Ordinary, linked);
+            }
             return;
         }
         self.install(name, Namespace::Ordinary, index);

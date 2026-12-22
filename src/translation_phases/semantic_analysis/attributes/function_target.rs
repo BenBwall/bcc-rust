@@ -93,8 +93,8 @@ impl<'s> TargetReplay<'s, '_> {
 /// Clang compares a redeclaration's.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct TargetWriter<'s> {
-    binding: usize,
-    text:    &'s str,
+    pub(super) binding: usize,
+    pub(super) text:    &'s str,
 }
 
 impl<'tu> Analyzer<'_, 'tu, '_> {
@@ -131,8 +131,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // such versions in C++ only, and in C reads the text as no options
         // at all.
         if text == "default" {
-            // Clang's lone default version runs as the plain function does.
-            if !gcc {
+            // Clang's default version of a multiversioned function
+            // (`target_versions.rs`); where its multiversioning does not
+            // apply, the plain function.
+            if !gcc && self.version_of(binding).is_none() && !self.rejected_version(binding) {
                 self.ignored(attribute);
             }
             return;
@@ -291,6 +293,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
         }
         if !valid {
+            return;
+        }
+        // A version of a multiversioned function has the features of its own
+        // text (`target_versions.rs`).
+        if !gcc && (self.version_of(binding).is_some() || self.rejected_version(binding)) {
             return;
         }
         let entity = self.entity_of(binding);
