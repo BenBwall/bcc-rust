@@ -112,7 +112,12 @@ class GeneratorTests(unittest.TestCase):
         pinned = [path for path in (harness.PINNED_CLANG,
                                     harness.PINNED_CLANG.with_suffix(".exe"))
                   if path.is_file()]
-        self.assertEqual(harness.default_clang(), str(pinned[0]) if pinned else "clang")
+        if pinned:
+            self.assertEqual(harness.default_clang(), str(pinned[0]))
+        else:
+            with self.assertRaises(SystemExit) as stopped:
+                harness.default_clang()
+            self.assertIn("is not built", str(stopped.exception))
 
     @unittest.skipUnless(shutil.which("cc"), "needs a C compiler")
     def test_programs_compile_with_the_host_compiler(self):
