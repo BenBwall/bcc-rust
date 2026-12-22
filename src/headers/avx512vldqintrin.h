@@ -433,6 +433,24 @@ static __inline__ __mmask8 __BCC_ATTRS_AVX512VL_AVX512DQ_128
 __bcc_fpclass_ps128(__m128 __A, int __I) {
   __v4su a = (__v4su)__A;
   __mmask8 __r = 0;
+  if (__bcc_has_denormal_ps128(__A) && __bcc_builtin_ia32_denormals_are_zero()) {
+    for (int __i = 0; __i < 4; __i++)
+      {
+        unsigned int x = a[__i], e = x & 0x7f800000u, f = x & 0x007fffffu;
+        int neg = (x & 0x80000000u) != 0, k;
+        if (e == 0x7f800000u && f)
+          k = f & 0x00400000u ? 1 : 128;
+        else if (e == 0x7f800000u)
+          k = neg ? 16 : 8;
+        else if (!e && (!f || 1))
+          k = neg ? 4 : 2;
+        else
+          k = (!e ? 32 : 0) | (neg ? 64 : 0);
+        if (k & __I)
+          __r |= (__mmask8)(1u << __i);
+      }
+    return __r;
+  }
   for (int __i = 0; __i < 4; __i++)
     {
       unsigned int x = a[__i], e = x & 0x7f800000u, f = x & 0x007fffffu;
@@ -441,7 +459,7 @@ __bcc_fpclass_ps128(__m128 __A, int __I) {
         k = f & 0x00400000u ? 1 : 128;
       else if (e == 0x7f800000u)
         k = neg ? 16 : 8;
-      else if (!e && (!f || __bcc_builtin_ia32_denormals_are_zero()))
+      else if (!e && (!f || 0))
         k = neg ? 4 : 2;
       else
         k = (!e ? 32 : 0) | (neg ? 64 : 0);
@@ -461,6 +479,24 @@ static __inline__ __mmask8 __BCC_ATTRS_AVX512VL_AVX512DQ_128
 __bcc_fpclass_pd128(__m128d __A, int __I) {
   __v2du a = (__v2du)__A;
   __mmask8 __r = 0;
+  if (__bcc_has_denormal_pd128(__A) && __bcc_builtin_ia32_denormals_are_zero()) {
+    for (int __i = 0; __i < 2; __i++)
+      {
+        unsigned long long x = a[__i], e = x & 0x7ff0000000000000ull, f = x & 0x000fffffffffffffull;
+        int neg = (x & 0x8000000000000000ull) != 0, k;
+        if (e == 0x7ff0000000000000ull && f)
+          k = f & 0x0008000000000000ull ? 1 : 128;
+        else if (e == 0x7ff0000000000000ull)
+          k = neg ? 16 : 8;
+        else if (!e && (!f || 1))
+          k = neg ? 4 : 2;
+        else
+          k = (!e ? 32 : 0) | (neg ? 64 : 0);
+        if (k & __I)
+          __r |= (__mmask8)(1u << __i);
+      }
+    return __r;
+  }
   for (int __i = 0; __i < 2; __i++)
     {
       unsigned long long x = a[__i], e = x & 0x7ff0000000000000ull, f = x & 0x000fffffffffffffull;
@@ -469,7 +505,7 @@ __bcc_fpclass_pd128(__m128d __A, int __I) {
         k = f & 0x0008000000000000ull ? 1 : 128;
       else if (e == 0x7ff0000000000000ull)
         k = neg ? 16 : 8;
-      else if (!e && (!f || __bcc_builtin_ia32_denormals_are_zero()))
+      else if (!e && (!f || 0))
         k = neg ? 4 : 2;
       else
         k = (!e ? 32 : 0) | (neg ? 64 : 0);
@@ -645,6 +681,24 @@ static __inline__ __mmask8 __BCC_ATTRS_AVX512VL_AVX512DQ_256
 __bcc_fpclass_ps256(__m256 __A, int __I) {
   __v8su a = (__v8su)__A;
   __mmask8 __r = 0;
+  if (__bcc_has_denormal_ps256(__A) && __bcc_builtin_ia32_denormals_are_zero()) {
+    for (int __i = 0; __i < 8; __i++)
+      {
+        unsigned int x = a[__i], e = x & 0x7f800000u, f = x & 0x007fffffu;
+        int neg = (x & 0x80000000u) != 0, k;
+        if (e == 0x7f800000u && f)
+          k = f & 0x00400000u ? 1 : 128;
+        else if (e == 0x7f800000u)
+          k = neg ? 16 : 8;
+        else if (!e && (!f || 1))
+          k = neg ? 4 : 2;
+        else
+          k = (!e ? 32 : 0) | (neg ? 64 : 0);
+        if (k & __I)
+          __r |= (__mmask8)(1u << __i);
+      }
+    return __r;
+  }
   for (int __i = 0; __i < 8; __i++)
     {
       unsigned int x = a[__i], e = x & 0x7f800000u, f = x & 0x007fffffu;
@@ -653,7 +707,7 @@ __bcc_fpclass_ps256(__m256 __A, int __I) {
         k = f & 0x00400000u ? 1 : 128;
       else if (e == 0x7f800000u)
         k = neg ? 16 : 8;
-      else if (!e && (!f || __bcc_builtin_ia32_denormals_are_zero()))
+      else if (!e && (!f || 0))
         k = neg ? 4 : 2;
       else
         k = (!e ? 32 : 0) | (neg ? 64 : 0);
@@ -673,6 +727,24 @@ static __inline__ __mmask8 __BCC_ATTRS_AVX512VL_AVX512DQ_256
 __bcc_fpclass_pd256(__m256d __A, int __I) {
   __v4du a = (__v4du)__A;
   __mmask8 __r = 0;
+  if (__bcc_has_denormal_pd256(__A) && __bcc_builtin_ia32_denormals_are_zero()) {
+    for (int __i = 0; __i < 4; __i++)
+      {
+        unsigned long long x = a[__i], e = x & 0x7ff0000000000000ull, f = x & 0x000fffffffffffffull;
+        int neg = (x & 0x8000000000000000ull) != 0, k;
+        if (e == 0x7ff0000000000000ull && f)
+          k = f & 0x0008000000000000ull ? 1 : 128;
+        else if (e == 0x7ff0000000000000ull)
+          k = neg ? 16 : 8;
+        else if (!e && (!f || 1))
+          k = neg ? 4 : 2;
+        else
+          k = (!e ? 32 : 0) | (neg ? 64 : 0);
+        if (k & __I)
+          __r |= (__mmask8)(1u << __i);
+      }
+    return __r;
+  }
   for (int __i = 0; __i < 4; __i++)
     {
       unsigned long long x = a[__i], e = x & 0x7ff0000000000000ull, f = x & 0x000fffffffffffffull;
@@ -681,7 +753,7 @@ __bcc_fpclass_pd256(__m256d __A, int __I) {
         k = f & 0x0008000000000000ull ? 1 : 128;
       else if (e == 0x7ff0000000000000ull)
         k = neg ? 16 : 8;
-      else if (!e && (!f || __bcc_builtin_ia32_denormals_are_zero()))
+      else if (!e && (!f || 0))
         k = neg ? 4 : 2;
       else
         k = (!e ? 32 : 0) | (neg ? 64 : 0);

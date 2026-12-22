@@ -14,9 +14,10 @@
 static __inline__ __m512 __BCC_ATTRS_AVX512F_512
 __bcc_getexp_ps512(__m512 __A, __mmask16 __U) {
   __v16sf a = (__v16sf)__A, __r = a;
+  float __scale = __bcc_denormal_scale_ps;
   for (int __i = 0; __i < 16; __i++)
     if (__U >> __i & 1)
-      __r[__i] = __bcc_getexp_ps(a[__i]);
+      __r[__i] = __bcc_getexp_ps(a[__i], __scale);
   return (__m512)__r;
 }
 
@@ -38,9 +39,16 @@ _mm512_maskz_getexp_ps(__mmask16 __U, __m512 __A) {
 static __inline__ __m512 __BCC_ATTRS_AVX512F_512
 __bcc_getmant_ps512(__m512 __A, int __B, int __C, __mmask16 __U) {
   __v16sf a = (__v16sf)__A, __r = a;
+  float __scale = __bcc_denormal_scale_ps;
+  if ((__C & 2) && __bcc_has_denormal_ps512(__A) && __bcc_builtin_ia32_denormals_are_zero()) {
+    for (int __i = 0; __i < 16; __i++)
+      if (__U >> __i & 1)
+        __r[__i] = __bcc_getmant_ps(a[__i], __B, __C, 1, __scale);
+    return (__m512)__r;
+  }
   for (int __i = 0; __i < 16; __i++)
     if (__U >> __i & 1)
-      __r[__i] = __bcc_getmant_ps(a[__i], __B, __C);
+      __r[__i] = __bcc_getmant_ps(a[__i], __B, __C, 0, __scale);
   return (__m512)__r;
 }
 
@@ -56,9 +64,15 @@ __bcc_getmant_ps512(__m512 __A, int __B, int __C, __mmask16 __U) {
 static __inline__ __m512 __BCC_ATTRS_AVX512F_512
 __bcc_roundscale_ps512(__m512 __A, int __B, __mmask16 __U) {
   __v16sf a = (__v16sf)__A, __r = a;
+  if (__bcc_has_denormal_ps512(__A) && __bcc_builtin_ia32_denormals_are_zero()) {
+    for (int __i = 0; __i < 16; __i++)
+      if (__U >> __i & 1)
+        __r[__i] = __bcc_roundscale_ps(a[__i], __B, 1);
+    return (__m512)__r;
+  }
   for (int __i = 0; __i < 16; __i++)
     if (__U >> __i & 1)
-      __r[__i] = __bcc_roundscale_ps(a[__i], __B);
+      __r[__i] = __bcc_roundscale_ps(a[__i], __B, 0);
   return (__m512)__r;
 }
 
@@ -75,9 +89,15 @@ static __inline__ __m512 __BCC_ATTRS_AVX512F_512
 __bcc_fixupimm_ps512(__m512 __A, __m512 __B, __m512i __C, int __I, __mmask16 __U) {
   __v16sf a = (__v16sf)__A, b = (__v16sf)__B, __r = a;
   __v16su c = (__v16su)__C;
+  if (__bcc_has_denormal_ps512(__B) && __bcc_builtin_ia32_denormals_are_zero()) {
+    for (int __i = 0; __i < 16; __i++)
+      if (__U >> __i & 1)
+        __r[__i] = __bcc_fixupimm_ps(a[__i], b[__i], c[__i], __I, 1);
+    return (__m512)__r;
+  }
   for (int __i = 0; __i < 16; __i++)
     if (__U >> __i & 1)
-      __r[__i] = __bcc_fixupimm_ps(a[__i], b[__i], c[__i], __I);
+      __r[__i] = __bcc_fixupimm_ps(a[__i], b[__i], c[__i], __I, 0);
   return (__m512)__r;
 }
 
@@ -93,9 +113,10 @@ __bcc_fixupimm_ps512(__m512 __A, __m512 __B, __m512i __C, int __I, __mmask16 __U
 static __inline__ __m512d __BCC_ATTRS_AVX512F_512
 __bcc_getexp_pd512(__m512d __A, __mmask8 __U) {
   __v8df a = (__v8df)__A, __r = a;
+  double __scale = __bcc_denormal_scale_pd;
   for (int __i = 0; __i < 8; __i++)
     if (__U >> __i & 1)
-      __r[__i] = __bcc_getexp_pd(a[__i]);
+      __r[__i] = __bcc_getexp_pd(a[__i], __scale);
   return (__m512d)__r;
 }
 
@@ -117,9 +138,16 @@ _mm512_maskz_getexp_pd(__mmask8 __U, __m512d __A) {
 static __inline__ __m512d __BCC_ATTRS_AVX512F_512
 __bcc_getmant_pd512(__m512d __A, int __B, int __C, __mmask8 __U) {
   __v8df a = (__v8df)__A, __r = a;
+  double __scale = __bcc_denormal_scale_pd;
+  if ((__C & 2) && __bcc_has_denormal_pd512(__A) && __bcc_builtin_ia32_denormals_are_zero()) {
+    for (int __i = 0; __i < 8; __i++)
+      if (__U >> __i & 1)
+        __r[__i] = __bcc_getmant_pd(a[__i], __B, __C, 1, __scale);
+    return (__m512d)__r;
+  }
   for (int __i = 0; __i < 8; __i++)
     if (__U >> __i & 1)
-      __r[__i] = __bcc_getmant_pd(a[__i], __B, __C);
+      __r[__i] = __bcc_getmant_pd(a[__i], __B, __C, 0, __scale);
   return (__m512d)__r;
 }
 
@@ -135,9 +163,15 @@ __bcc_getmant_pd512(__m512d __A, int __B, int __C, __mmask8 __U) {
 static __inline__ __m512d __BCC_ATTRS_AVX512F_512
 __bcc_roundscale_pd512(__m512d __A, int __B, __mmask8 __U) {
   __v8df a = (__v8df)__A, __r = a;
+  if (__bcc_has_denormal_pd512(__A) && __bcc_builtin_ia32_denormals_are_zero()) {
+    for (int __i = 0; __i < 8; __i++)
+      if (__U >> __i & 1)
+        __r[__i] = __bcc_roundscale_pd(a[__i], __B, 1);
+    return (__m512d)__r;
+  }
   for (int __i = 0; __i < 8; __i++)
     if (__U >> __i & 1)
-      __r[__i] = __bcc_roundscale_pd(a[__i], __B);
+      __r[__i] = __bcc_roundscale_pd(a[__i], __B, 0);
   return (__m512d)__r;
 }
 
@@ -154,9 +188,15 @@ static __inline__ __m512d __BCC_ATTRS_AVX512F_512
 __bcc_fixupimm_pd512(__m512d __A, __m512d __B, __m512i __C, int __I, __mmask8 __U) {
   __v8df a = (__v8df)__A, b = (__v8df)__B, __r = a;
   __v8du c = (__v8du)__C;
+  if (__bcc_has_denormal_pd512(__B) && __bcc_builtin_ia32_denormals_are_zero()) {
+    for (int __i = 0; __i < 8; __i++)
+      if (__U >> __i & 1)
+        __r[__i] = __bcc_fixupimm_pd(a[__i], b[__i], c[__i], __I, 1);
+    return (__m512d)__r;
+  }
   for (int __i = 0; __i < 8; __i++)
     if (__U >> __i & 1)
-      __r[__i] = __bcc_fixupimm_pd(a[__i], b[__i], c[__i], __I);
+      __r[__i] = __bcc_fixupimm_pd(a[__i], b[__i], c[__i], __I, 0);
   return (__m512d)__r;
 }
 
@@ -175,8 +215,13 @@ __bcc_cvt_round_pd_epi32_512(__m512d __A, int __R) {
   __v8si __r;
   if (__R == 4)
     return _mm512_cvtpd_epi32(__A);
+  if (__bcc_has_denormal_pd512(__A) && __bcc_builtin_ia32_denormals_are_zero()) {
+    for (int __i = 0; __i < 8; __i++)
+      __r[__i] = __bcc_cvt_round_pd_i32(a[__i], __R & 3, 1);
+    return (__m256i)__r;
+  }
   for (int __i = 0; __i < 8; __i++)
-    __r[__i] = __bcc_cvt_round_pd_i32(a[__i], __R & 3);
+    __r[__i] = __bcc_cvt_round_pd_i32(a[__i], __R & 3, 0);
   return (__m256i)__r;
 }
 
@@ -195,8 +240,13 @@ __bcc_cvt_round_ps_epi32_512(__m512 __A, int __R) {
   __v16si __r;
   if (__R == 4)
     return _mm512_cvtps_epi32(__A);
+  if (__bcc_has_denormal_ps512(__A) && __bcc_builtin_ia32_denormals_are_zero()) {
+    for (int __i = 0; __i < 16; __i++)
+      __r[__i] = __bcc_cvt_round_ps_i32(a[__i], __R & 3, 1);
+    return (__m512i)__r;
+  }
   for (int __i = 0; __i < 16; __i++)
-    __r[__i] = __bcc_cvt_round_ps_i32(a[__i], __R & 3);
+    __r[__i] = __bcc_cvt_round_ps_i32(a[__i], __R & 3, 0);
   return (__m512i)__r;
 }
 
@@ -279,13 +329,23 @@ _mm512_mask_reduce_mul_pd(__mmask8 __M, __m512d __W) {
 
 static __inline__ double __BCC_ATTRS_AVX512F_512
 _mm512_reduce_max_pd(__m512d __W) {
+  if (__bcc_has_denormal_pd512(__W) && __bcc_builtin_ia32_denormals_are_zero()) {
+    __v8df __w = (__v8df)__W;
+    double __l[8];
+    for (int __i = 0; __i < 8; __i++)
+      __l[__i] = __w[__i];
+    for (int __n = 4; __n; __n /= 2)
+      for (int __i = 0; __i < __n; __i++)
+        __l[__i] = __bcc_max_pd(__l[__i], __l[__i + __n], 1);
+    return __l[0];
+  }
   __v8df __w = (__v8df)__W;
   double __l[8];
   for (int __i = 0; __i < 8; __i++)
     __l[__i] = __w[__i];
   for (int __n = 4; __n; __n /= 2)
     for (int __i = 0; __i < __n; __i++)
-      __l[__i] = __bcc_max_pd(__l[__i], __l[__i + __n]);
+      __l[__i] = __bcc_max_pd(__l[__i], __l[__i + __n], 0);
   return __l[0];
 }
 
@@ -296,13 +356,23 @@ _mm512_mask_reduce_max_pd(__mmask8 __M, __m512d __W) {
 
 static __inline__ double __BCC_ATTRS_AVX512F_512
 _mm512_reduce_min_pd(__m512d __W) {
+  if (__bcc_has_denormal_pd512(__W) && __bcc_builtin_ia32_denormals_are_zero()) {
+    __v8df __w = (__v8df)__W;
+    double __l[8];
+    for (int __i = 0; __i < 8; __i++)
+      __l[__i] = __w[__i];
+    for (int __n = 4; __n; __n /= 2)
+      for (int __i = 0; __i < __n; __i++)
+        __l[__i] = __bcc_min_pd(__l[__i], __l[__i + __n], 1);
+    return __l[0];
+  }
   __v8df __w = (__v8df)__W;
   double __l[8];
   for (int __i = 0; __i < 8; __i++)
     __l[__i] = __w[__i];
   for (int __n = 4; __n; __n /= 2)
     for (int __i = 0; __i < __n; __i++)
-      __l[__i] = __bcc_min_pd(__l[__i], __l[__i + __n]);
+      __l[__i] = __bcc_min_pd(__l[__i], __l[__i + __n], 0);
   return __l[0];
 }
 
@@ -425,13 +495,23 @@ _mm512_mask_reduce_mul_ps(__mmask16 __M, __m512 __W) {
 
 static __inline__ float __BCC_ATTRS_AVX512F_512
 _mm512_reduce_max_ps(__m512 __W) {
+  if (__bcc_has_denormal_ps512(__W) && __bcc_builtin_ia32_denormals_are_zero()) {
+    __v16sf __w = (__v16sf)__W;
+    float __l[16];
+    for (int __i = 0; __i < 16; __i++)
+      __l[__i] = __w[__i];
+    for (int __n = 8; __n; __n /= 2)
+      for (int __i = 0; __i < __n; __i++)
+        __l[__i] = __bcc_max_ps(__l[__i], __l[__i + __n], 1);
+    return __l[0];
+  }
   __v16sf __w = (__v16sf)__W;
   float __l[16];
   for (int __i = 0; __i < 16; __i++)
     __l[__i] = __w[__i];
   for (int __n = 8; __n; __n /= 2)
     for (int __i = 0; __i < __n; __i++)
-      __l[__i] = __bcc_max_ps(__l[__i], __l[__i + __n]);
+      __l[__i] = __bcc_max_ps(__l[__i], __l[__i + __n], 0);
   return __l[0];
 }
 
@@ -442,13 +522,23 @@ _mm512_mask_reduce_max_ps(__mmask16 __M, __m512 __W) {
 
 static __inline__ float __BCC_ATTRS_AVX512F_512
 _mm512_reduce_min_ps(__m512 __W) {
+  if (__bcc_has_denormal_ps512(__W) && __bcc_builtin_ia32_denormals_are_zero()) {
+    __v16sf __w = (__v16sf)__W;
+    float __l[16];
+    for (int __i = 0; __i < 16; __i++)
+      __l[__i] = __w[__i];
+    for (int __n = 8; __n; __n /= 2)
+      for (int __i = 0; __i < __n; __i++)
+        __l[__i] = __bcc_min_ps(__l[__i], __l[__i + __n], 1);
+    return __l[0];
+  }
   __v16sf __w = (__v16sf)__W;
   float __l[16];
   for (int __i = 0; __i < 16; __i++)
     __l[__i] = __w[__i];
   for (int __n = 8; __n; __n /= 2)
     for (int __i = 0; __i < __n; __i++)
-      __l[__i] = __bcc_min_ps(__l[__i], __l[__i + __n]);
+      __l[__i] = __bcc_min_ps(__l[__i], __l[__i + __n], 0);
   return __l[0];
 }
 

@@ -11,11 +11,21 @@
 #ifndef __BCC_AVX512_MORE_H
 #define __BCC_AVX512_MORE_H
 
+#define __BCC_ATTRS_AVX512DQ_256 __attribute__((__always_inline__, __nodebug__, __target__("avx512dq"), __min_vector_width__(256)))
+#define __BCC_ATTRS_AVX512DQ_512 __attribute__((__always_inline__, __nodebug__, __target__("avx512dq"), __min_vector_width__(512)))
+#define __BCC_ATTRS_AVX512VL_AVX512DQ_128 __attribute__((__always_inline__, __nodebug__, __target__("avx512vl,avx512dq"), __min_vector_width__(128)))
+#define __BCC_ATTRS_AVX512VL_AVX512DQ_256 __attribute__((__always_inline__, __nodebug__, __target__("avx512vl,avx512dq"), __min_vector_width__(256)))
+
 #include <__bcc_avx512_more_helpers.h>
 #include <__bcc_avx512f_more.h>
 #include <__bcc_avx512bw_more.h>
 #include <__bcc_avx512vl_more.h>
 #include <avx512dqintrin.h>
 #include <avx512vldqintrin.h>
+
+#undef __BCC_ATTRS_AVX512DQ_256
+#undef __BCC_ATTRS_AVX512DQ_512
+#undef __BCC_ATTRS_AVX512VL_AVX512DQ_128
+#undef __BCC_ATTRS_AVX512VL_AVX512DQ_256
 
 #endif /* __BCC_AVX512_MORE_H */

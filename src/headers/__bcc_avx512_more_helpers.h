@@ -114,53 +114,114 @@ __bcc_avx512vldq_pd256(__v4df __A) {
 typedef enum { _MM_MANT_NORM_1_2, _MM_MANT_NORM_p5_2, _MM_MANT_NORM_p5_1, _MM_MANT_NORM_p75_1p5 } _MM_MANTISSA_NORM_ENUM;
 typedef enum { _MM_MANT_SIGN_src, _MM_MANT_SIGN_zero, _MM_MANT_SIGN_nan } _MM_MANTISSA_SIGN_ENUM;
 
+static __inline__ int __BCC_ATTRS_AVX512F_128
+__bcc_has_denormal_ps128(__m128 __X) {
+  __v4su u = (__v4su)__X;
+  __v4si __d = ((u & 0x7f800000u) == 0) & ((u & 0x007fffffu) != 0);
+  int __any = 0;
+  for (int __i = 0; __i < 4; __i++)
+    __any |= __d[__i];
+  return __any != 0;
+}
+
+static __inline__ int __BCC_ATTRS_AVX512F_256
+__bcc_has_denormal_ps256(__m256 __X) {
+  __v8su u = (__v8su)__X;
+  __v8si __d = ((u & 0x7f800000u) == 0) & ((u & 0x007fffffu) != 0);
+  int __any = 0;
+  for (int __i = 0; __i < 8; __i++)
+    __any |= __d[__i];
+  return __any != 0;
+}
+
+static __inline__ int __BCC_ATTRS_AVX512F_512
+__bcc_has_denormal_ps512(__m512 __X) {
+  __v16su u = (__v16su)__X;
+  __v16si __d = ((u & 0x7f800000u) == 0) & ((u & 0x007fffffu) != 0);
+  int __any = 0;
+  for (int __i = 0; __i < 16; __i++)
+    __any |= __d[__i];
+  return __any != 0;
+}
+
+static __inline__ int __BCC_ATTRS_AVX512F_128
+__bcc_has_denormal_pd128(__m128d __X) {
+  __v2du u = (__v2du)__X;
+  __v2di __d = ((u & 0x7ff0000000000000ull) == 0) & ((u & 0x000fffffffffffffull) != 0);
+  long long __any = 0;
+  for (int __i = 0; __i < 2; __i++)
+    __any |= __d[__i];
+  return __any != 0;
+}
+
+static __inline__ int __BCC_ATTRS_AVX512F_256
+__bcc_has_denormal_pd256(__m256d __X) {
+  __v4du u = (__v4du)__X;
+  __v4di __d = ((u & 0x7ff0000000000000ull) == 0) & ((u & 0x000fffffffffffffull) != 0);
+  long long __any = 0;
+  for (int __i = 0; __i < 4; __i++)
+    __any |= __d[__i];
+  return __any != 0;
+}
+
+static __inline__ int __BCC_ATTRS_AVX512F_512
+__bcc_has_denormal_pd512(__m512d __X) {
+  __v8du u = (__v8du)__X;
+  __v8di __d = ((u & 0x7ff0000000000000ull) == 0) & ((u & 0x000fffffffffffffull) != 0);
+  long long __any = 0;
+  for (int __i = 0; __i < 8; __i++)
+    __any |= __d[__i];
+  return __any != 0;
+}
+
+static const volatile float __bcc_denormal_scale_ps = 0x1p24f;
+
 static __inline__ float __BCC_ATTRS_AVX512F_128
-__bcc_getexp_ps(float __x) {
+__bcc_getexp_ps(float __x, float __scale) {
   unsigned __u;
   __builtin_memcpy(&__u, &__x, sizeof __u);
   unsigned __e = __u >> 23 & 0xffu, __f = __u & ((((unsigned)1) << 23) - 1), __neg = __u >> 31;
   if (__e == 0xffu)
     return __f ? __x + __x : __builtin_inff();
-  if (!__e && (!__f || __bcc_builtin_ia32_denormals_are_zero()))
+  float __y = __e ? __x : __x * __scale;
+  __builtin_memcpy(&__u, &__y, sizeof __u);
+  if (!(__u << 1))
     return -__builtin_inff();
-  if (!__e) {
-    float __y = __x * 0x1p24f;
-    __builtin_memcpy(&__u, &__y, sizeof __u);
-    __e = (__u >> 23 & 0xffu) - 24;
-    __f = __u & ((((unsigned)1) << 23) - 1);
-  }
-  return (float)((long long)(int)__e - 127);
+  return (float)((int)(__u >> 23 & 0xffu) - (__e ? 0 : 24) - 127);
 }
 
 static __inline__ float __BCC_ATTRS_AVX512F_128
-__bcc_getmant_ps(float __x, int __interval, int __sign) {
+__bcc_getmant_ps(float __x, int __interval, int __sign, int __daz, float __scale) {
   unsigned __u;
   __builtin_memcpy(&__u, &__x, sizeof __u);
   unsigned __e = __u >> 23 & 0xffu, __f = __u & ((((unsigned)1) << 23) - 1), __neg = __u >> 31;
   if (__e == 0xffu && __f)
     return __x + __x;
   unsigned __s = __sign & 1 ? 0 : __neg, __d;
-  if (!(__sign & 2 && __neg && __e) && (__e == 0xffu || (!__e && (!__f || __bcc_builtin_ia32_denormals_are_zero())))) {
+  if (__sign & 2 && __neg && (__e || (__f && !__daz))) {
+    volatile float __zero = 0;
+    return __zero / __zero;
+  }
+  if (__e == 0xffu) {
     __u = __s << 31 | (unsigned)127 << 23;
     __builtin_memcpy(&__x, &__u, sizeof __u);
     return __x;
   }
-  if (__sign & 2 && __neg) {
-    volatile float __zero = 0;
-    return __zero / __zero;
+  float __y = __e ? __x : __x * __scale;
+  __builtin_memcpy(&__u, &__y, sizeof __u);
+  if (!(__u << 1)) {
+    __u = __s << 31 | (unsigned)127 << 23;
+    __builtin_memcpy(&__x, &__u, sizeof __u);
+    return __x;
   }
-  if (!__e) {
-    float __y = __x * 0x1p24f;
-    __builtin_memcpy(&__u, &__y, sizeof __u);
-    __e = (__u >> 23 & 0xffu) - 24;
-    __f = __u & ((((unsigned)1) << 23) - 1);
-  }
+  int __exponent = (int)(__u >> 23 & 0xffu) - (__e ? 0 : 24);
+  __f = __u & ((((unsigned)1) << 23) - 1);
   switch (__interval & 3) {
   case 0:
     __d = 127;
     break;
   case 1:
-    __d = 127 - ((__e & 1) == 0);
+    __d = 127 - ((__exponent & 1) == 0);
     break;
   case 2:
     __d = 126;
@@ -175,7 +236,7 @@ __bcc_getmant_ps(float __x, int __interval, int __sign) {
 }
 
 static __inline__ float __BCC_ATTRS_AVX512F_128
-__bcc_roundscale_ps(float __x, int __imm) {
+__bcc_roundscale_ps(float __x, int __imm, int __daz) {
   unsigned __u;
   __builtin_memcpy(&__u, &__x, sizeof __u);
   unsigned __e = __u >> 23 & 0xffu, __f = __u & ((((unsigned)1) << 23) - 1), __neg = __u >> 31;
@@ -185,7 +246,7 @@ __bcc_roundscale_ps(float __x, int __imm) {
   if ((long long)__e - 127 >= 23 - __m)
     return __x;
   if (!__e && __f) {
-    __u = __neg << 31 | (unsigned)!__bcc_builtin_ia32_denormals_are_zero() << 23;
+    __u = __neg << 31 | (unsigned)!__daz << 23;
     __builtin_memcpy(&__x, &__u, sizeof __u);
     if (!(__u << 1))
       return __x;
@@ -250,7 +311,7 @@ __bcc_roundscale_ps(float __x, int __imm) {
 }
 
 static __inline__ float __BCC_ATTRS_AVX512F_128
-__bcc_fixupimm_ps(float __dst, float __src, unsigned __tbl, int __imm) {
+__bcc_fixupimm_ps(float __dst, float __src, unsigned __tbl, int __imm, int __daz) {
   float __x = __src;
   unsigned __u;
   __builtin_memcpy(&__u, &__x, sizeof __u);
@@ -258,7 +319,7 @@ __bcc_fixupimm_ps(float __dst, float __src, unsigned __tbl, int __imm) {
   int __token;
   if (__e == 0xffu && __f)
     __token = __f & (((unsigned)1) << 22) ? 0 : 1;
-  else if (!__e && (!__f || __bcc_builtin_ia32_denormals_are_zero())) {
+  else if (!__e && (!__f || __daz)) {
     __token = 2;
     __u = __neg << 31;
     __builtin_memcpy(&__x, &__u, sizeof __u);
@@ -335,14 +396,14 @@ __bcc_fixupimm_ps(float __dst, float __src, unsigned __tbl, int __imm) {
 }
 
 static __inline__ int __BCC_ATTRS_AVX512F_128
-__bcc_cvt_round_ps_i32(float __x, int __mode) {
+__bcc_cvt_round_ps_i32(float __x, int __mode, int __daz) {
   unsigned __u;
   __builtin_memcpy(&__u, &__x, sizeof __u);
   unsigned __e = __u >> 23 & 0xffu, __f = __u & ((((unsigned)1) << 23) - 1), __neg = __u >> 31;
   unsigned long long __m = __f, __int, __rest, __half;
   if (__e == 0xffu)
     return (int)0x80000000u;
-  if (!__e && (!__m || __bcc_builtin_ia32_denormals_are_zero()))
+  if (!__e && (!__m || __daz))
     return 0;
   if (__e)
     __m |= 1ull << 23;
@@ -384,53 +445,54 @@ __bcc_cvt_round_ps_i32(float __x, int __mode) {
   return __neg ? (int)(0u - (unsigned)__int) : (int)__int;
 }
 
+static const volatile double __bcc_denormal_scale_pd = 0x1p53;
+
 static __inline__ double __BCC_ATTRS_AVX512F_128
-__bcc_getexp_pd(double __x) {
+__bcc_getexp_pd(double __x, double __scale) {
   unsigned long long __u;
   __builtin_memcpy(&__u, &__x, sizeof __u);
   unsigned long long __e = __u >> 52 & 0x7ffull, __f = __u & ((((unsigned long long)1) << 52) - 1), __neg = __u >> 63;
   if (__e == 0x7ffull)
     return __f ? __x + __x : __builtin_inf();
-  if (!__e && (!__f || __bcc_builtin_ia32_denormals_are_zero()))
+  double __y = __e ? __x : __x * __scale;
+  __builtin_memcpy(&__u, &__y, sizeof __u);
+  if (!(__u << 1))
     return -__builtin_inf();
-  if (!__e) {
-    double __y = __x * 0x1p53;
-    __builtin_memcpy(&__u, &__y, sizeof __u);
-    __e = (__u >> 52 & 0x7ffull) - 53;
-    __f = __u & ((((unsigned long long)1) << 52) - 1);
-  }
-  return (double)((long long)(long long)__e - 1023);
+  return (double)((int)(__u >> 52 & 0x7ffull) - (__e ? 0 : 53) - 1023);
 }
 
 static __inline__ double __BCC_ATTRS_AVX512F_128
-__bcc_getmant_pd(double __x, int __interval, int __sign) {
+__bcc_getmant_pd(double __x, int __interval, int __sign, int __daz, double __scale) {
   unsigned long long __u;
   __builtin_memcpy(&__u, &__x, sizeof __u);
   unsigned long long __e = __u >> 52 & 0x7ffull, __f = __u & ((((unsigned long long)1) << 52) - 1), __neg = __u >> 63;
   if (__e == 0x7ffull && __f)
     return __x + __x;
   unsigned long long __s = __sign & 1 ? 0 : __neg, __d;
-  if (!(__sign & 2 && __neg && __e) && (__e == 0x7ffull || (!__e && (!__f || __bcc_builtin_ia32_denormals_are_zero())))) {
+  if (__sign & 2 && __neg && (__e || (__f && !__daz))) {
+    volatile double __zero = 0;
+    return __zero / __zero;
+  }
+  if (__e == 0x7ffull) {
     __u = __s << 63 | (unsigned long long)1023 << 52;
     __builtin_memcpy(&__x, &__u, sizeof __u);
     return __x;
   }
-  if (__sign & 2 && __neg) {
-    volatile double __zero = 0;
-    return __zero / __zero;
+  double __y = __e ? __x : __x * __scale;
+  __builtin_memcpy(&__u, &__y, sizeof __u);
+  if (!(__u << 1)) {
+    __u = __s << 63 | (unsigned long long)1023 << 52;
+    __builtin_memcpy(&__x, &__u, sizeof __u);
+    return __x;
   }
-  if (!__e) {
-    double __y = __x * 0x1p53;
-    __builtin_memcpy(&__u, &__y, sizeof __u);
-    __e = (__u >> 52 & 0x7ffull) - 53;
-    __f = __u & ((((unsigned long long)1) << 52) - 1);
-  }
+  int __exponent = (int)(__u >> 52 & 0x7ffull) - (__e ? 0 : 53);
+  __f = __u & ((((unsigned long long)1) << 52) - 1);
   switch (__interval & 3) {
   case 0:
     __d = 1023;
     break;
   case 1:
-    __d = 1023 - ((__e & 1) == 0);
+    __d = 1023 - ((__exponent & 1) == 0);
     break;
   case 2:
     __d = 1022;
@@ -445,7 +507,7 @@ __bcc_getmant_pd(double __x, int __interval, int __sign) {
 }
 
 static __inline__ double __BCC_ATTRS_AVX512F_128
-__bcc_roundscale_pd(double __x, int __imm) {
+__bcc_roundscale_pd(double __x, int __imm, int __daz) {
   unsigned long long __u;
   __builtin_memcpy(&__u, &__x, sizeof __u);
   unsigned long long __e = __u >> 52 & 0x7ffull, __f = __u & ((((unsigned long long)1) << 52) - 1), __neg = __u >> 63;
@@ -455,7 +517,7 @@ __bcc_roundscale_pd(double __x, int __imm) {
   if ((long long)__e - 1023 >= 52 - __m)
     return __x;
   if (!__e && __f) {
-    __u = __neg << 63 | (unsigned long long)!__bcc_builtin_ia32_denormals_are_zero() << 52;
+    __u = __neg << 63 | (unsigned long long)!__daz << 52;
     __builtin_memcpy(&__x, &__u, sizeof __u);
     if (!(__u << 1))
       return __x;
@@ -520,7 +582,7 @@ __bcc_roundscale_pd(double __x, int __imm) {
 }
 
 static __inline__ double __BCC_ATTRS_AVX512F_128
-__bcc_fixupimm_pd(double __dst, double __src, unsigned long long __tbl, int __imm) {
+__bcc_fixupimm_pd(double __dst, double __src, unsigned long long __tbl, int __imm, int __daz) {
   double __x = __src;
   unsigned long long __u;
   __builtin_memcpy(&__u, &__x, sizeof __u);
@@ -528,7 +590,7 @@ __bcc_fixupimm_pd(double __dst, double __src, unsigned long long __tbl, int __im
   int __token;
   if (__e == 0x7ffull && __f)
     __token = __f & (((unsigned long long)1) << 51) ? 0 : 1;
-  else if (!__e && (!__f || __bcc_builtin_ia32_denormals_are_zero())) {
+  else if (!__e && (!__f || __daz)) {
     __token = 2;
     __u = __neg << 63;
     __builtin_memcpy(&__x, &__u, sizeof __u);
@@ -605,14 +667,14 @@ __bcc_fixupimm_pd(double __dst, double __src, unsigned long long __tbl, int __im
 }
 
 static __inline__ int __BCC_ATTRS_AVX512F_128
-__bcc_cvt_round_pd_i32(double __x, int __mode) {
+__bcc_cvt_round_pd_i32(double __x, int __mode, int __daz) {
   unsigned long long __u;
   __builtin_memcpy(&__u, &__x, sizeof __u);
   unsigned long long __e = __u >> 52 & 0x7ffull, __f = __u & ((((unsigned long long)1) << 52) - 1), __neg = __u >> 63;
   unsigned long long __m = __f, __int, __rest, __half;
   if (__e == 0x7ffull)
     return (int)0x80000000u;
-  if (!__e && (!__m || __bcc_builtin_ia32_denormals_are_zero()))
+  if (!__e && (!__m || __daz))
     return 0;
   if (__e)
     __m |= 1ull << 52;
@@ -687,16 +749,16 @@ __bcc_mul_ps(float __a, float __b) {
 }
 
 static __inline__ float __BCC_ATTRS_AVX512F_128
-__bcc_max_ps(float __a, float __b) {
+__bcc_max_ps(float __a, float __b, int __daz) {
   unsigned __ua, __ub;
   __builtin_memcpy(&__ua, &__a, sizeof __ua);
   __builtin_memcpy(&__ub, &__b, sizeof __ub);
-  if (((!(__ua & 0x7f800000u) && (__ua & 0x7fffffffu)) || (!(__ub & 0x7f800000u) && (__ub & 0x7fffffffu))) && __bcc_builtin_ia32_denormals_are_zero()) {
-    if (!(__ua & 0x7f800000u) && (__ua & 0x7fffffffu)) {
+  if (((!(__ua & 0x7f800000u) && (__ua & 0x007fffffu)) || (!(__ub & 0x7f800000u) && (__ub & 0x007fffffu))) && __daz) {
+    if (!(__ua & 0x7f800000u) && (__ua & 0x007fffffu)) {
       __ua &= 0x80000000u;
       __builtin_memcpy(&__a, &__ua, sizeof __ua);
     }
-    if (!(__ub & 0x7f800000u) && (__ub & 0x7fffffffu)) {
+    if (!(__ub & 0x7f800000u) && (__ub & 0x007fffffu)) {
       __ub &= 0x80000000u;
       __builtin_memcpy(&__b, &__ub, sizeof __ub);
     }
@@ -706,7 +768,7 @@ __bcc_max_ps(float __a, float __b) {
     __zero = __zero / __zero;
     return __b;
   }
-  if ((!(__ua & 0x7f800000u) && (__ua & 0x7fffffffu)) || (!(__ub & 0x7f800000u) && (__ub & 0x7fffffffu))) {
+  if ((!(__ua & 0x7f800000u) && (__ua & 0x007fffffu)) || (!(__ub & 0x7f800000u) && (__ub & 0x007fffffu))) {
     volatile float __tiny = 0x1p-149f, __zero = 0;
     __tiny = __tiny * __zero;
   }
@@ -718,16 +780,16 @@ __bcc_max_ps(float __a, float __b) {
 }
 
 static __inline__ float __BCC_ATTRS_AVX512F_128
-__bcc_min_ps(float __a, float __b) {
+__bcc_min_ps(float __a, float __b, int __daz) {
   unsigned __ua, __ub;
   __builtin_memcpy(&__ua, &__a, sizeof __ua);
   __builtin_memcpy(&__ub, &__b, sizeof __ub);
-  if (((!(__ua & 0x7f800000u) && (__ua & 0x7fffffffu)) || (!(__ub & 0x7f800000u) && (__ub & 0x7fffffffu))) && __bcc_builtin_ia32_denormals_are_zero()) {
-    if (!(__ua & 0x7f800000u) && (__ua & 0x7fffffffu)) {
+  if (((!(__ua & 0x7f800000u) && (__ua & 0x007fffffu)) || (!(__ub & 0x7f800000u) && (__ub & 0x007fffffu))) && __daz) {
+    if (!(__ua & 0x7f800000u) && (__ua & 0x007fffffu)) {
       __ua &= 0x80000000u;
       __builtin_memcpy(&__a, &__ua, sizeof __ua);
     }
-    if (!(__ub & 0x7f800000u) && (__ub & 0x7fffffffu)) {
+    if (!(__ub & 0x7f800000u) && (__ub & 0x007fffffu)) {
       __ub &= 0x80000000u;
       __builtin_memcpy(&__b, &__ub, sizeof __ub);
     }
@@ -737,7 +799,7 @@ __bcc_min_ps(float __a, float __b) {
     __zero = __zero / __zero;
     return __b;
   }
-  if ((!(__ua & 0x7f800000u) && (__ua & 0x7fffffffu)) || (!(__ub & 0x7f800000u) && (__ub & 0x7fffffffu))) {
+  if ((!(__ua & 0x7f800000u) && (__ua & 0x007fffffu)) || (!(__ub & 0x7f800000u) && (__ub & 0x007fffffu))) {
     volatile float __tiny = 0x1p-149f, __zero = 0;
     __tiny = __tiny * __zero;
   }
@@ -781,16 +843,16 @@ __bcc_mul_pd(double __a, double __b) {
 }
 
 static __inline__ double __BCC_ATTRS_AVX512F_128
-__bcc_max_pd(double __a, double __b) {
+__bcc_max_pd(double __a, double __b, int __daz) {
   unsigned long long __ua, __ub;
   __builtin_memcpy(&__ua, &__a, sizeof __ua);
   __builtin_memcpy(&__ub, &__b, sizeof __ub);
-  if (((!(__ua & 0x7ff0000000000000ull) && (__ua & 0x7fffffffffffffffull)) || (!(__ub & 0x7ff0000000000000ull) && (__ub & 0x7fffffffffffffffull))) && __bcc_builtin_ia32_denormals_are_zero()) {
-    if (!(__ua & 0x7ff0000000000000ull) && (__ua & 0x7fffffffffffffffull)) {
+  if (((!(__ua & 0x7ff0000000000000ull) && (__ua & 0x000fffffffffffffull)) || (!(__ub & 0x7ff0000000000000ull) && (__ub & 0x000fffffffffffffull))) && __daz) {
+    if (!(__ua & 0x7ff0000000000000ull) && (__ua & 0x000fffffffffffffull)) {
       __ua &= 0x8000000000000000ull;
       __builtin_memcpy(&__a, &__ua, sizeof __ua);
     }
-    if (!(__ub & 0x7ff0000000000000ull) && (__ub & 0x7fffffffffffffffull)) {
+    if (!(__ub & 0x7ff0000000000000ull) && (__ub & 0x000fffffffffffffull)) {
       __ub &= 0x8000000000000000ull;
       __builtin_memcpy(&__b, &__ub, sizeof __ub);
     }
@@ -800,7 +862,7 @@ __bcc_max_pd(double __a, double __b) {
     __zero = __zero / __zero;
     return __b;
   }
-  if ((!(__ua & 0x7ff0000000000000ull) && (__ua & 0x7fffffffffffffffull)) || (!(__ub & 0x7ff0000000000000ull) && (__ub & 0x7fffffffffffffffull))) {
+  if ((!(__ua & 0x7ff0000000000000ull) && (__ua & 0x000fffffffffffffull)) || (!(__ub & 0x7ff0000000000000ull) && (__ub & 0x000fffffffffffffull))) {
     volatile double __tiny = 0x1p-1074, __zero = 0;
     __tiny = __tiny * __zero;
   }
@@ -812,16 +874,16 @@ __bcc_max_pd(double __a, double __b) {
 }
 
 static __inline__ double __BCC_ATTRS_AVX512F_128
-__bcc_min_pd(double __a, double __b) {
+__bcc_min_pd(double __a, double __b, int __daz) {
   unsigned long long __ua, __ub;
   __builtin_memcpy(&__ua, &__a, sizeof __ua);
   __builtin_memcpy(&__ub, &__b, sizeof __ub);
-  if (((!(__ua & 0x7ff0000000000000ull) && (__ua & 0x7fffffffffffffffull)) || (!(__ub & 0x7ff0000000000000ull) && (__ub & 0x7fffffffffffffffull))) && __bcc_builtin_ia32_denormals_are_zero()) {
-    if (!(__ua & 0x7ff0000000000000ull) && (__ua & 0x7fffffffffffffffull)) {
+  if (((!(__ua & 0x7ff0000000000000ull) && (__ua & 0x000fffffffffffffull)) || (!(__ub & 0x7ff0000000000000ull) && (__ub & 0x000fffffffffffffull))) && __daz) {
+    if (!(__ua & 0x7ff0000000000000ull) && (__ua & 0x000fffffffffffffull)) {
       __ua &= 0x8000000000000000ull;
       __builtin_memcpy(&__a, &__ua, sizeof __ua);
     }
-    if (!(__ub & 0x7ff0000000000000ull) && (__ub & 0x7fffffffffffffffull)) {
+    if (!(__ub & 0x7ff0000000000000ull) && (__ub & 0x000fffffffffffffull)) {
       __ub &= 0x8000000000000000ull;
       __builtin_memcpy(&__b, &__ub, sizeof __ub);
     }
@@ -831,7 +893,7 @@ __bcc_min_pd(double __a, double __b) {
     __zero = __zero / __zero;
     return __b;
   }
-  if ((!(__ua & 0x7ff0000000000000ull) && (__ua & 0x7fffffffffffffffull)) || (!(__ub & 0x7ff0000000000000ull) && (__ub & 0x7fffffffffffffffull))) {
+  if ((!(__ua & 0x7ff0000000000000ull) && (__ua & 0x000fffffffffffffull)) || (!(__ub & 0x7ff0000000000000ull) && (__ub & 0x000fffffffffffffull))) {
     volatile double __tiny = 0x1p-1074, __zero = 0;
     __tiny = __tiny * __zero;
   }

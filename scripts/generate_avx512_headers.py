@@ -194,11 +194,27 @@ def func(header, target, width, ret, name, params, body, record=True):
     """A function: `params` are (type, name) pairs, `body` C statements;
     `record` lists it among the intrinsics once."""
     plist = ", ".join(f"{t} {n}" for t, n in params) or "void"
-    body = body.strip("\n")
+    body = split_daz(body.strip("\n"))
     if record and not name.startswith("__"):
         INTRINSICS.append((name, "function", params, set()))
     header.items.append(f"static __inline__ {ret} {attrs(target, width)}\n{name}({plist}) {{\n"
                         f"{body}\n}}\n")
+
+
+def split_daz(body):
+    """`body`, whose statements after `int __daz = <read>;` read `__daz`,
+    as two copies of them, one for `__daz` 1 and one for 0, chosen by the
+    read: each lane loop then knows the bit as a constant, and the copy
+    normal data runs (0) compiles to the code it had before MXCSR's
+    denormals-are-zero bit was consulted, vectorized."""
+    found = re.search(r"^  int __daz = (.*);\n", body, re.MULTILINE)
+    if not found:
+        return body
+    before, after = body[:found.start()], body[found.end():]
+    assert re.search(r"^  return ", after, re.MULTILINE), "both copies must return"
+    copy = lambda bit: re.sub(r"\b__daz\b", bit, after)
+    indented = "\n".join("  " + line if line else line for line in copy("1").split("\n"))
+    return f"{before}  if ({found.group(1)}) {{\n{indented}\n  }}\n{copy('0')}"
 
 
 def ret(expr):
@@ -2193,13 +2209,13 @@ def fpclass(h, T, bits, p, lane):
     else:
         expo, mant, sign, quiet = ("0x7ff0000000000000ull", "0x000fffffffffffffull",
                                    "0x8000000000000000ull", "0x0008000000000000ull")
-    body = (f"  {uv} a = ({uv})__A;\n  {m} __r = 0;\n"
+    body = (f"  {uv} a = ({uv})__A;\n  {m} __r = 0;\n  int __daz = {daz_read(lane, bits, '__A')};\n"
             + loop(nl, "{\n"
                    f"      {LANE[ul][0]} x = a[__i], e = x & {expo}, f = x & {mant};\n"
                    f"      int neg = (x & {sign}) != 0, k;\n"
                    f"      if (e == {expo} && f)\n        k = f & {quiet} ? 1 : 128;\n"
                    f"      else if (e == {expo})\n        k = neg ? 16 : 8;\n"
-                   f"      else if (!e && (!f || __bcc_builtin_ia32_denormals_are_zero()))\n        k = neg ? 4 : 2;\n"
+                   f"      else if (!e && (!f || __daz))\n        k = neg ? 4 : 2;\n"
                    f"      else\n        k = (!e ? 32 : 0) | (neg ? 64 : 0);\n"
                    f"      if (k & __I)\n        __r |= ({m})(1u << __i);\n    }}")
             + "\n" + ret("__r"))
@@ -2249,11 +2265,36 @@ typedef enum { _MM_MANT_SIGN_src, _MM_MANT_SIGN_zero, _MM_MANT_SIGN_nan } _MM_MA
 """
 
 
+def daz_read(lane, bits, operand):
+    """Whether denormals are zero for a call whose operand `operand` has
+    `lane` lanes of `bits` bits: MXCSR is read only when one of them is a
+    denormal, so that normal data never waits on `stmxcsr` and the lane
+    loops vectorize."""
+    return f"__bcc_has_denormal_{lane}{bits}({operand}) && __bcc_builtin_ia32_denormals_are_zero()"
+
+
+def denormal_tests():
+    """`__bcc_has_denormal_<lane><bits>(x)`: whether a lane of `x` is a
+    denormal, from its bits, as a vector test that raises nothing."""
+    for lane in ("ps", "pd"):
+        il = INT_OF[lane]
+        ul = UNSIGNED[il]
+        expo, mant = (("0x7f800000u", "0x007fffffu") if lane == "ps" else
+                      ("0x7ff0000000000000ull", "0x000fffffffffffffull"))
+        for bits in (128, 256, 512):
+            uv, sv, n = vec(ul, bits), vec(il, bits), lanes(lane, bits)
+            func(COMMON_MORE, "avx512f", bits, "int", f"__bcc_has_denormal_{lane}{bits}",
+                 [(vtype(lane, bits), "__X")],
+                 f"  {uv} u = ({uv})__X;\n  {sv} __d = ((u & {expo}) == 0) & ((u & {mant}) != 0);\n"
+                 f"  {LANE[il][0]} __any = 0;\n" + loop(n, "__any |= __d[__i];") + "\n" + ret("__any != 0"))
+
+
 def special_helpers():
     """`__bcc_getexp_<lane>`, `__bcc_getmant_<lane>`,
     `__bcc_roundscale_<lane>`, `__bcc_fixupimm_<lane>` and
     `__bcc_cvt_round_<lane>_i32` on one lane of each width."""
     COMMON_MORE.items.append(SPECIAL)
+    denormal_tests()
     for lane, el, ut, width, prec, bias, emask, sfx, v, roundb in (
             ("ps", "float", "unsigned", 32, 23, 127, "0xffu", "f", "__v4sf", "__builtin_ia32_roundps"),
             ("pd", "double", "unsigned long long", 64, 52, 1023, "0x7ffull", "", "__v2df", "__builtin_ia32_roundpd")):
@@ -2272,23 +2313,46 @@ def special_helpers():
         # A denormal is zero where MXCSR's denormals-are-zero bit is set, as
         # it is to the instruction, which then raises nothing for it (Intel
         # SDM Vol. 1, §10.2.3.4): read only for a denormal lane.
-        zero = f"(!__e && (!__f || __bcc_builtin_ia32_denormals_are_zero()))"
-        func(COMMON_MORE, target, 128, el, f"__bcc_getexp_{lane}", [(el, "__x")],
+        # getexp and getmant scale a denormal by a product, which raises
+        # the denormal flag as the instruction does where MXCSR's
+        # denormals-are-zero bit is clear, and is zero, raising nothing,
+        # where it is set: the product tells them the bit without reading
+        # MXCSR, so their lane loops stay as fast as without it.
+        zero = "(!__e && (!__f || __daz))"
+        one = (f"    __u = __s << {width - 1} | ({ut}){bias} << {prec};\n"
+               "    __builtin_memcpy(&__x, &__u, sizeof __u);\n    return __x;\n")
+        # A zero or denormal lane is scaled by 2^(prec + 1), `__scale`,
+        # exactly: the product is zero for a zero, and for a denormal
+        # under denormals-are-zero (raising nothing), and normal otherwise,
+        # raising the denormal flag as the instruction does, its exponent
+        # then offset by prec + 1. The callers load `__scale` from a
+        # `volatile` object, so that no compiler computes the product
+        # without the processor, which alone knows MXCSR's bit; the lane
+        # loops stay branch-free.
+        scale = (f"  {el} __y = __e ? __x : __x * __scale;\n"
+                 "  __builtin_memcpy(&__u, &__y, sizeof __u);\n")
+        exponent = f"(int)(__u >> {prec} & {emask}) - (__e ? 0 : {prec + 1})"
+        COMMON_MORE.items.append(f"static const volatile {el} __bcc_denormal_scale_{lane} = 0x1p{prec + 1}{sfx};\n")
+        func(COMMON_MORE, target, 128, el, f"__bcc_getexp_{lane}", [(el, "__x"), (el, "__scale")],
              bits_ + f"  if (__e == {emask})\n    return __f ? __x + __x : {inf};\n"
-             f"  if {zero}\n    return -{inf};\n"
-             f"  if (!__e) {{\n{scaled}  }}\n" + ret(f"({el})((long long)({'int' if width == 32 else 'long long'})__e - {bias})"))
-        func(COMMON_MORE, target, 128, el, f"__bcc_getmant_{lane}", [(el, "__x"), ("int", "__interval"), ("int", "__sign")],
+             + scale + f"  if (!(__u << 1))\n    return -{inf};\n"
+             + ret(f"({el})({exponent} - {bias})"))
+        func(COMMON_MORE, target, 128, el, f"__bcc_getmant_{lane}",
+             [(el, "__x"), ("int", "__interval"), ("int", "__sign"), ("int", "__daz"), (el, "__scale")],
              bits_ + f"  if (__e == {emask} && __f)\n    return __x + __x;\n"
-             # A zero is a one before the sign control applies, an
-             # infinity after it (measured on the hardware).
+             # The sign control's NaN comes before an infinity, a normal
+             # number or a denormal one (without the denormal flag), but
+             # after a zero, which a denormal is under denormals-are-zero
+             # (measured on the hardware).
              f"  {ut} __s = __sign & 1 ? 0 : __neg, __d;\n"
-             f"  if (!(__sign & 2 && __neg && __e) && (__e == {emask} || {zero})) {{\n"
-             f"    __u = __s << {width - 1} | ({ut}){bias} << {prec};\n"
-             f"    __builtin_memcpy(&__x, &__u, sizeof __u);\n    return __x;\n  }}\n"
-             f"  if (__sign & 2 && __neg) {{\n    volatile {el} __zero = 0;\n    return __zero / __zero;\n  }}\n"
-             f"  if (!__e) {{\n{scaled}  }}\n"
+             f"  if (__sign & 2 && __neg && (__e || (__f && !__daz))) {{\n"
+             f"    volatile {el} __zero = 0;\n    return __zero / __zero;\n  }}\n"
+             f"  if (__e == {emask}) {{\n{one}  }}\n"
+             + scale + f"  if (!(__u << 1)) {{\n{one}  }}\n"
+             f"  int __exponent = {exponent};\n"
+             f"  __f = __u & {frac};\n"
              f"  switch (__interval & 3) {{\n  case 0:\n    __d = {bias};\n    break;\n"
-             f"  case 1:\n    __d = {bias} - ((__e & 1) == 0);\n    break;\n"
+             f"  case 1:\n    __d = {bias} - ((__exponent & 1) == 0);\n    break;\n"
              f"  case 2:\n    __d = {bias - 1};\n    break;\n"
              f"  default:\n    __d = {bias} - (__f >> {prec - 1});\n    break;\n  }}\n"
              f"  __u = __s << {width - 1} | __d << {prec} | __f;\n  __builtin_memcpy(&__x, &__u, sizeof __u);\n"
@@ -2298,11 +2362,11 @@ def special_helpers():
         # scale stays as it is, and a denormal one rounds as the smallest
         # normal number of its sign would, without the denormal exception.
         cases = "".join(f"  case {i}:\n    __y = ({v}){roundb}(__y, {i});\n    break;\n" for i in range(16))
-        func(COMMON_MORE, target, 128, el, f"__bcc_roundscale_{lane}", [(el, "__x"), ("int", "__imm")],
+        func(COMMON_MORE, target, 128, el, f"__bcc_roundscale_{lane}", [(el, "__x"), ("int", "__imm"), ("int", "__daz")],
              bits_ + f"  int __m = __imm >> 4 & 15;\n"
              f"  if (__e == {emask})\n    return __x + __x;\n"
              f"  if ((long long)__e - {bias} >= {prec} - __m)\n    return __x;\n"
-             f"  if (!__e && __f) {{\n    __u = __neg << {width - 1} | ({ut})!__bcc_builtin_ia32_denormals_are_zero() << {prec};\n"
+             f"  if (!__e && __f) {{\n    __u = __neg << {width - 1} | ({ut})!__daz << {prec};\n"
              f"    __builtin_memcpy(&__x, &__u, sizeof __u);\n    if (!(__u << 1))\n      return __x;\n  }}\n"
              f"  {el} __scale = 1, __unscale = 1;\n"
              f"  for (int __i = 0; __i < __m; __i++) {{\n    __scale *= 2;\n    __unscale /= 2;\n  }}\n"
@@ -2321,7 +2385,7 @@ def special_helpers():
                      "-__DBL_MAX__" if lane == "pd" else "-__FLT_MAX__"]
         cases = "".join(f"  case {i}:\n    __r = ({el})({r});\n    break;\n" for i, r in enumerate(responses))
         func(COMMON_MORE, target, 128, el, f"__bcc_fixupimm_{lane}",
-             [(el, "__dst"), (el, "__src"), (ut, "__tbl"), ("int", "__imm")],
+             [(el, "__dst"), (el, "__src"), (ut, "__tbl"), ("int", "__imm"), ("int", "__daz")],
              f"  {el} __x = __src;\n" + bits_
              + "  int __token;\n"
              f"  if (__e == {emask} && __f)\n    __token = __f & {quiet} ? 0 : 1;\n"
@@ -2343,10 +2407,10 @@ def special_helpers():
         # VCVTPS2DQ and VCVTPD2DQ with an embedded rounding mode, which
         # suppresses every exception: the integer the lane rounds to in that
         # mode, or the integer indefinite value, from its bits alone.
-        func(COMMON_MORE, target, 128, "int", f"__bcc_cvt_round_{lane}_i32", [(el, "__x"), ("int", "__mode")],
+        func(COMMON_MORE, target, 128, "int", f"__bcc_cvt_round_{lane}_i32", [(el, "__x"), ("int", "__mode"), ("int", "__daz")],
              bits_ + "  unsigned long long __m = __f, __int, __rest, __half;\n"
              f"  if (__e == {emask})\n    return (int)0x80000000u;\n"
-             f"  if (!__e && (!__m || __bcc_builtin_ia32_denormals_are_zero()))\n    return 0;\n"
+             f"  if (!__e && (!__m || __daz))\n    return 0;\n"
              f"  if (__e)\n    __m |= 1ull << {prec};\n  else\n    __e = 1;\n"
              f"  int __shift = {bias + prec} - (int)__e;\n"
              f"  if (__shift < -10)\n    return (int)0x80000000u;\n"
@@ -2375,8 +2439,8 @@ def f_special():
         sel = f"__bcc_sel_{mask_lane(lane)}512"
         fn = f"__bcc_getexp_{lane}512"
         func(h, T, 512, t, fn, [(t, "__A"), (m, "__U")],
-             f"  {v} a = ({v})__A, __r = a;\n"
-             + loop(nl, f"if (__U >> __i & 1)\n      __r[__i] = __bcc_getexp_{lane}(a[__i]);") + "\n" + ret(f"({t})__r"))
+             f"  {v} a = ({v})__A, __r = a;\n  {el} __scale = __bcc_denormal_scale_{lane};\n"
+             + loop(nl, f"if (__U >> __i & 1)\n      __r[__i] = __bcc_getexp_{lane}(a[__i], __scale);") + "\n" + ret(f"({t})__r"))
         func(h, T, 512, t, f"{p}_getexp_{lane}", [(t, "__A")], ret(f"{fn}(__A, ({m})-1)"))
         func(h, T, 512, t, f"{p}_mask_getexp_{lane}", [(t, "__W"), (m, "__U"), (t, "__A")],
              ret(f"({t}){sel}(__U, (__m512i){fn}(__A, __U), (__m512i)__W)"))
@@ -2387,8 +2451,14 @@ def f_special():
             formals = [(t, "__A")] + [(ty, f"__{chr(66 + i)}") for i, ty in enumerate(extra)]
             args = ", ".join(n for _, n in formals[1:])
             func(h, T, 512, t, fn, formals + [(m, "__U")],
+                 # getmant reads MXCSR only for the sign control's NaN, which a
+                 # negative denormal gives without denormals-are-zero.
                  f"  {v} a = ({v})__A, __r = a;\n"
-                 + loop(nl, f"if (__U >> __i & 1)\n      __r[__i] = __bcc_{op}_{lane}(a[__i], {args});")
+                 + (f"  {el} __scale = __bcc_denormal_scale_{lane};\n"
+                    f"  int __daz = (__C & 2) && {daz_read(lane, 512, '__A')};\n" if op == "getmant" else
+                    f"  int __daz = {daz_read(lane, 512, '__A')};\n")
+                 + loop(nl, f"if (__U >> __i & 1)\n      __r[__i] = __bcc_{op}_{lane}(a[__i], {args}, __daz"
+                            + (", __scale);" if op == "getmant" else ");"))
                  + "\n" + ret(f"({t})__r"))
             imms = ", ".join(f"{IMM}({q})" for q in params[1:])
             macro(h, f"{p}_{op}_{lane}", params, f"{fn}(({t})(A), {imms}, ({m})-1)")
@@ -2403,8 +2473,8 @@ def f_special():
         iv = vec(UNSIGNED[INT_OF[lane]], 512)
         fn = f"__bcc_fixupimm_{lane}512"
         func(h, T, 512, t, fn, [(t, "__A"), (t, "__B"), ("__m512i", "__C"), ("int", "__I"), (m, "__U")],
-             f"  {v} a = ({v})__A, b = ({v})__B, __r = a;\n  {iv} c = ({iv})__C;\n"
-             + loop(nl, f"if (__U >> __i & 1)\n      __r[__i] = __bcc_fixupimm_{lane}(a[__i], b[__i], c[__i], __I);")
+             f"  {v} a = ({v})__A, b = ({v})__B, __r = a;\n  {iv} c = ({iv})__C;\n  int __daz = {daz_read(lane, 512, '__B')};\n"
+             + loop(nl, f"if (__U >> __i & 1)\n      __r[__i] = __bcc_fixupimm_{lane}(a[__i], b[__i], c[__i], __I, __daz);")
              + "\n" + ret(f"({t})__r"))
         macro(h, f"{p}_fixupimm_{lane}", ["A", "B", "C", "I"], f"{fn}(({t})(A), ({t})(B), (__m512i)(C), {IMM}(I), ({m})-1)")
         macro(h, f"{p}_mask_fixupimm_{lane}", ["A", "U", "B", "C", "I"],
@@ -2422,7 +2492,7 @@ def f_special():
         fn = f"__bcc_cvt_round_{lane}_epi32_512"
         func(h, T, 512, out_t, fn, [(src_t, "__A"), ("int", "__R")],
              f"  {v} a = ({v})__A;\n  {ov} __r;\n  if (__R == 4)\n    return {plain}(__A);\n"
-             + loop(nl, f"__r[__i] = __bcc_cvt_round_{lane}_i32(a[__i], __R & 3);") + "\n" + ret(f"({out_t})__r"))
+             + f"  int __daz = {daz_read(lane, 512, '__A')};\n" + loop(nl, f"__r[__i] = __bcc_cvt_round_{lane}_i32(a[__i], __R & 3, __daz);") + "\n" + ret(f"({out_t})__r"))
         name = f"{p}_cvt_round{lane}_epi32"
         macro(h, name, ["A", "R"], f"{fn}(({src_t})(A), {IMM}(R))")
         bits = 256 if lane == "pd" else 512
@@ -2502,10 +2572,13 @@ def reductions_float(h, T, p, lane, el, t, v, m, sel):
             + loop(n, "__l[__i] = __w[__i];") + "\n"
             f"  for (int __n = {n // 2}; __n; __n /= 2)\n"
             "    for (int __i = 0; __i < __n; __i++)\n"
-            f"      __l[__i] = __bcc_{{op}}_{lane}(__l[__i], __l[__i + __n]);\n")
+            f"      __l[__i] = __bcc_{{op}}_{lane}(__l[__i], __l[__i + __n]{{daz}});\n")
     for op, fill in (("add", "0.0"), ("mul", "1.0"), ("max", f"-__builtin_inf{'f' if lane == 'ps' else ''}()"),
                      ("min", f"__builtin_inf{'f' if lane == 'ps' else ''}()")):
-        body = tree.replace("{op}", op)
+        body = tree.replace("{op}", op).replace("{daz}", ", __daz" if op in ("max", "min") else "")
+        if op in ("max", "min"):
+            # The bit read once for the whole reduction.
+            body = f"  int __daz = {daz_read(lane, 512, '__W')};\n" + body
         if op == "add":
             # Clang's first step is a 512-bit VADDPS whose second operand's
             # upper half is zero: the high half's lanes are each added to
@@ -2555,12 +2628,17 @@ def reduction_steps():
                  f"  }} else if ((__ub & {absm}) > {expo}) {{\n    __ub |= {quiet};\n"
                  "    __builtin_memcpy(&__r, &__ub, sizeof __ub);\n  }\n" + ret("__r"))
         for op, cmp in (("max", ">"), ("min", "<")):
-            denormal = (f"(!(__ua & {expo}) && (__ua & {absm}))", f"(!(__ub & {expo}) && (__ub & {absm}))")
-            func(COMMON_MORE, "avx512f", 128, el, f"__bcc_{op}_{lane}", [(el, "__a"), (el, "__b")],
+            # The fraction's bits, not the magnitude's: LLVM rewrites a
+            # test of `bits & 0x7fffffff` against zero as a floating
+            # comparison with zero, which a denormal passes under
+            # denormals-are-zero.
+            mant = "0x007fffffu" if lane == "ps" else "0x000fffffffffffffull"
+            denormal = (f"(!(__ua & {expo}) && (__ua & {mant}))", f"(!(__ub & {expo}) && (__ub & {mant}))")
+            func(COMMON_MORE, "avx512f", 128, el, f"__bcc_{op}_{lane}", [(el, "__a"), (el, "__b"), ("int", "__daz")],
                  bits
                  # Under denormals-are-zero a denormal operand is the zero
                  # of its sign, compared and returned as one.
-                 + f"  if (({denormal[0]} || {denormal[1]}) && __bcc_builtin_ia32_denormals_are_zero()) {{\n"
+                 + f"  if (({denormal[0]} || {denormal[1]}) && __daz) {{\n"
                  f"    if {denormal[0]} {{\n      __ua &= {sign};\n      __builtin_memcpy(&__a, &__ua, sizeof __ua);\n    }}\n"
                  f"    if {denormal[1]} {{\n      __ub &= {sign};\n      __builtin_memcpy(&__b, &__ub, sizeof __ub);\n    }}\n"
                  "  }\n"
@@ -2679,16 +2757,22 @@ def generate():
     clashes = sorted(public & EXISTING)
     if clashes:
         sys.exit("names other headers declare: " + ", ".join(clashes))
-    attr_lines = [f"#define {name} {value}" for name, value in sorted(ATTRS.items())]
+    # The attribute macros phase 3's headers alone use are defined in
+    # `__bcc_avx512_more.h`, so that a unit without them preprocesses
+    # `__bcc_avx512.h`'s lines as before phase 3.
+    base = "\n".join(item for h in HEADERS if h not in MORE for item in h.items)
+    shared = sorted(name for name in ATTRS if re.search(rf"\b{name}\b", base))
+    own = sorted(name for name in ATTRS if name not in shared)
+    attr_lines = [f"#define {name} {ATTRS[name]}" for name in shared]
     # Phase 3's headers come through `__bcc_avx512_more.h`, which a lazy
     # pass that has the others leaves out until the unit names what they
     # declare (`lazy_headers.rs`).
     COMMON.items = (attr_lines + [""] + COMMON.items
                     + [f"#include <{h.name}>" for h in HEADERS[1:] if h not in MORE]
                     + [f"#include <{MORE_WRAPPER}>", ""]
-                    + [f"#undef {name}" for name in sorted(ATTRS)] + [""])
+                    + [f"#undef {name}" for name in shared] + [""])
     texts = {h.name: h.text() for h in HEADERS}
-    texts[MORE_WRAPPER] = more_wrapper()
+    texts[MORE_WRAPPER] = more_wrapper(own)
     names = sorted({name for text in texts.values() for name in declared_names(text)})
     more_names = sorted({name for h in MORE for name in declared_names(texts[h.name])})
     texts[NAMES] = names_table(names, more_names)
@@ -2843,15 +2927,18 @@ def names_table(names, more_names):
 MORE_WRAPPER = "__bcc_avx512_more.h"
 
 
-def more_wrapper():
+def more_wrapper(attrs):
     """`__bcc_avx512_more.h`: phase 3's headers, included where
     `__bcc_avx512.h` includes the others, with its attribute macros still
-    defined."""
+    defined, and the attribute macros `attrs` they alone use."""
     return "\n".join([LICENSE, "/* Phase 3's AVX-512 headers, which a lazy pass may leave out on their own. */",
                        "#ifndef __BCC_AVX512_H",
                        f'#error "Never use <{MORE_WRAPPER}> directly; include <immintrin.h> instead."',
                        "#endif", "", "#ifndef __BCC_AVX512_MORE_H", "#define __BCC_AVX512_MORE_H", ""]
-                      + [f"#include <{h.name}>" for h in MORE] + ["", "#endif /* __BCC_AVX512_MORE_H */", ""])
+                      + [f"#define {name} {ATTRS[name]}" for name in attrs] + [""]
+                      + [f"#include <{h.name}>" for h in MORE] + [""]
+                      + [f"#undef {name}" for name in attrs]
+                      + ["", "#endif /* __BCC_AVX512_MORE_H */", ""])
 
 
 def main(argv=None):
