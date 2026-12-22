@@ -32,6 +32,7 @@ __atomic_test_and_set has=1111 intrinsic int(unprototyped) [InvalidArgumentCount
 __atomic_thread_fence has=1111 intrinsic int(unprototyped) [InvalidArgumentCount] +0
 __atomic_xor_fetch has=1111 intrinsic int(unprototyped) [InvalidArgumentCount] +0
 __bcc_builtin_elementwise_fma has=0000 intrinsic ?(unprototyped) [InvalidVectorBuiltin] +0
+__bcc_builtin_ia32_denormals_are_zero has=0000 intrinsic int() [] +0
 __bcc_builtin_ia32_immediate has=0000 intrinsic ?(unprototyped) [InvalidArgumentCount] +0
 __bcc_builtin_ia32_sha1rnds4 has=0000 intrinsic V4(int)(V4(int),V4(int),char) [TooFewArguments] +0
 __bcc_builtin_ia32_sqrtpd has=0000 intrinsic V2(double)(V2(double)) [TooFewArguments] +0
