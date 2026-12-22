@@ -151,7 +151,7 @@ pub(super) fn compile(
     } else {
         IntrinsicHeaders::Lazy
     };
-    if let Some(generated) = translate(
+    let mut next = match translate(
         args,
         &tu,
         &unit,
@@ -161,21 +161,34 @@ pub(super) fn compile(
         dependencies,
         headers,
     )? {
-        return Ok(generated);
+        | Ok(generated) => return Ok(generated),
+        | Err(next) => next,
+    };
+    // At most two more passes: all but the rarer AVX-512 headers, then every
+    // one.
+    loop {
+        let again = Bump::new();
+        let input_string = again.alloc_str(input_string);
+        match translate(
+            args,
+            &again,
+            &unit,
+            input_string,
+            search,
+            job,
+            dependencies,
+            next,
+        )? {
+            | Ok(generated) => return Ok(generated),
+            | Err(pass) => {
+                assert!(
+                    next != IntrinsicHeaders::Eager,
+                    "an eager pass is not restarted"
+                );
+                next = pass;
+            },
+        }
     }
-    let again = Bump::new();
-    let input_string = again.alloc_str(input_string);
-    let generated = translate(
-        args,
-        &again,
-        &unit,
-        input_string,
-        search,
-        job,
-        dependencies,
-        IntrinsicHeaders::Eager,
-    )?;
-    Ok(generated.expect("an eager pass is not restarted"))
 }
 
 /// What [`translate`] reads its translation unit from.
@@ -187,8 +200,8 @@ struct Unit<'a> {
 
 /// Translates `input_string`, read from `unit`, for `job` in a context of
 /// `tu` with the intrinsic headers `headers` gives, and writes the make
-/// rules `dependencies` asks for. `None` when a lazy pass met an AVX-512
-/// name and stopped, having written nothing.
+/// rules `dependencies` asks for. The next pass when a lazy pass met an
+/// AVX-512 name and stopped, having written nothing.
 #[expect(
     clippy::too_many_arguments,
     reason = "One translation's inputs, which each pass shares."
@@ -202,7 +215,7 @@ fn translate<'tu>(
     job: Job<'_>,
     dependencies: Option<&DependencyRequest>,
     headers: IntrinsicHeaders,
-) -> Result<Option<Generated>, MainError> {
+) -> Result<Result<Generated, IntrinsicHeaders>, MainError> {
     let Unit {
         source,
         source_filename,
@@ -236,8 +249,8 @@ fn translate<'tu>(
         search,
         job,
     )?;
-    if context.restarts_for_lazy_headers() {
-        return Ok(None);
+    if let Some(next) = context.intrinsic_headers.next_pass() {
+        return Ok(Err(next));
     }
     if let Some(dependencies) = dependencies {
         let stdin = matches!(source, Source::File(path) | Source::Preprocessed(path) if path == Path::new("-"));
@@ -249,7 +262,7 @@ fn translate<'tu>(
     if args.driver.show_includes {
         dependencies::show_includes(&context);
     }
-    Ok(Some(generated))
+    Ok(Ok(generated))
 }
 
 /// Runs `job` on the translation unit read from `source_filename`.

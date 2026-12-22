@@ -6,7 +6,8 @@ passes it to. This script measures that: for each immediate of each macro
 intrinsic the generator writes, it compiles a call with each of a set of
 values under the pinned Clang and under GCC (`-O0`, where GCC's headers use
 the macro forms), and records the values each accepts and GCC's words for
-the others. It writes scripts/avx512_immediates.tsv, one tab-separated row
+the others. Each call's value is returned, since GCC checks an immediate
+only as it expands the call, which it does not for an unused one. It writes scripts/avx512_immediates.tsv, one tab-separated row
 per immediate:
 
     name parameter clang gcc
@@ -58,9 +59,13 @@ def probe(compiler, flags, rows, value, work):
         args = [str(value) if p == target else "1" if p in imm
                 else headers.operand(name, ty, p, "zero")
                 for ty, p in params]
-        lines.append(f"void f{i}(void) {{")
+        # The call's value is returned: GCC drops an unused builtin call
+        # before it expands it, and checks its immediates only there.
+        call = f"{name}({', '.join(args)})"
+        lines.append(f"__typeof__({call}) f{i}(void) {{")
+        where[len(lines)] = i
         where[len(lines) + 1] = i
-        lines += [f"  (void){name}({', '.join(args)});", "}"]
+        lines += [f"  return {call};", "}"]
     source = work / f"probe{value}.c"
     source.write_text("\n".join(lines) + "\n")
     result = subprocess.run([*compiler, *flags, "-O0", "-ferror-limit=0" if compiler[0] == str(CLANG) else "-w",

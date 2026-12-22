@@ -501,10 +501,10 @@ __bcc_cmp_epi32128(__m128i __A, __m128i __B, int __P) {
 }
 
 #define _mm_cmp_epi32_mask(A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask8)__bcc_cmp_epi32128((__m128i)(A), (__m128i)(B), __BCC_IMM(P))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 33)), (__mmask8)__bcc_cmp_epi32128((__m128i)(A), (__m128i)(B), __BCC_IMM(P))))
 
 #define _mm_mask_cmp_epi32_mask(U, A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask8)((U) & __bcc_cmp_epi32128((__m128i)(A), (__m128i)(B), __BCC_IMM(P)))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 33)), (__mmask8)((U) & __bcc_cmp_epi32128((__m128i)(A), (__m128i)(B), __BCC_IMM(P)))))
 
 #define _mm_cmpeq_epi32_mask(A, B) \
   ((__mmask8)__bcc_cmp_epi32128((__m128i)(A), (__m128i)(B), 0))
@@ -564,10 +564,10 @@ __bcc_cmp_epu32128(__m128i __A, __m128i __B, int __P) {
 }
 
 #define _mm_cmp_epu32_mask(A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask8)__bcc_cmp_epu32128((__m128i)(A), (__m128i)(B), __BCC_IMM(P))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 33)), (__mmask8)__bcc_cmp_epu32128((__m128i)(A), (__m128i)(B), __BCC_IMM(P))))
 
 #define _mm_mask_cmp_epu32_mask(U, A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask8)((U) & __bcc_cmp_epu32128((__m128i)(A), (__m128i)(B), __BCC_IMM(P)))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 33)), (__mmask8)((U) & __bcc_cmp_epu32128((__m128i)(A), (__m128i)(B), __BCC_IMM(P)))))
 
 #define _mm_cmpeq_epu32_mask(A, B) \
   ((__mmask8)__bcc_cmp_epu32128((__m128i)(A), (__m128i)(B), 0))
@@ -1083,13 +1083,13 @@ __bcc_rol_epi64128(__m128i __A, int __B) {
 }
 
 #define _mm_rol_epi64(A, B) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 0)), (__m128i)__bcc_rol_epi64128((__m128i)(A), __BCC_IMM(B))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 88)), (__m128i)__bcc_rol_epi64128((__m128i)(A), __BCC_IMM(B))))
 
 #define _mm_mask_rol_epi64(W, U, A, B) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 0)), (__m128i)__bcc_sel_q128((U), __bcc_rol_epi64128((__m128i)(A), __BCC_IMM(B)), (__m128i)(W))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 88)), (__m128i)__bcc_sel_q128((U), __bcc_rol_epi64128((__m128i)(A), __BCC_IMM(B)), (__m128i)(W))))
 
 #define _mm_maskz_rol_epi64(U, A, B) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 0)), (__m128i)__bcc_sel_q128((U), __bcc_rol_epi64128((__m128i)(A), __BCC_IMM(B)), (__m128i){0})))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 88)), (__m128i)__bcc_sel_q128((U), __bcc_rol_epi64128((__m128i)(A), __BCC_IMM(B)), (__m128i){0})))
 
 static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
 __bcc_ror_epi64128(__m128i __A, int __B) {
@@ -1097,13 +1097,13 @@ __bcc_ror_epi64128(__m128i __A, int __B) {
 }
 
 #define _mm_ror_epi64(A, B) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 0)), (__m128i)__bcc_ror_epi64128((__m128i)(A), __BCC_IMM(B))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 88)), (__m128i)__bcc_ror_epi64128((__m128i)(A), __BCC_IMM(B))))
 
 #define _mm_mask_ror_epi64(W, U, A, B) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 0)), (__m128i)__bcc_sel_q128((U), __bcc_ror_epi64128((__m128i)(A), __BCC_IMM(B)), (__m128i)(W))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 88)), (__m128i)__bcc_sel_q128((U), __bcc_ror_epi64128((__m128i)(A), __BCC_IMM(B)), (__m128i)(W))))
 
 #define _mm_maskz_ror_epi64(U, A, B) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 0)), (__m128i)__bcc_sel_q128((U), __bcc_ror_epi64128((__m128i)(A), __BCC_IMM(B)), (__m128i){0})))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 88)), (__m128i)__bcc_sel_q128((U), __bcc_ror_epi64128((__m128i)(A), __BCC_IMM(B)), (__m128i){0})))
 
 static __inline__ __mmask8 __BCC_ATTRS_AVX512VL_128
 __bcc_cmp_epi64128(__m128i __A, __m128i __B, int __P) {
@@ -1127,10 +1127,10 @@ __bcc_cmp_epi64128(__m128i __A, __m128i __B, int __P) {
 }
 
 #define _mm_cmp_epi64_mask(A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask8)__bcc_cmp_epi64128((__m128i)(A), (__m128i)(B), __BCC_IMM(P))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 33)), (__mmask8)__bcc_cmp_epi64128((__m128i)(A), (__m128i)(B), __BCC_IMM(P))))
 
 #define _mm_mask_cmp_epi64_mask(U, A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask8)((U) & __bcc_cmp_epi64128((__m128i)(A), (__m128i)(B), __BCC_IMM(P)))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 33)), (__mmask8)((U) & __bcc_cmp_epi64128((__m128i)(A), (__m128i)(B), __BCC_IMM(P)))))
 
 #define _mm_cmpeq_epi64_mask(A, B) \
   ((__mmask8)__bcc_cmp_epi64128((__m128i)(A), (__m128i)(B), 0))
@@ -1190,10 +1190,10 @@ __bcc_cmp_epu64128(__m128i __A, __m128i __B, int __P) {
 }
 
 #define _mm_cmp_epu64_mask(A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask8)__bcc_cmp_epu64128((__m128i)(A), (__m128i)(B), __BCC_IMM(P))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 33)), (__mmask8)__bcc_cmp_epu64128((__m128i)(A), (__m128i)(B), __BCC_IMM(P))))
 
 #define _mm_mask_cmp_epu64_mask(U, A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask8)((U) & __bcc_cmp_epu64128((__m128i)(A), (__m128i)(B), __BCC_IMM(P)))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 33)), (__mmask8)((U) & __bcc_cmp_epu64128((__m128i)(A), (__m128i)(B), __BCC_IMM(P)))))
 
 #define _mm_cmpeq_epu64_mask(A, B) \
   ((__mmask8)__bcc_cmp_epu64128((__m128i)(A), (__m128i)(B), 0))
@@ -1507,10 +1507,10 @@ __bcc_cmp_epi8128(__m128i __A, __m128i __B, int __P) {
 }
 
 #define _mm_cmp_epi8_mask(A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask16)__bcc_cmp_epi8128((__m128i)(A), (__m128i)(B), __BCC_IMM(P))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 83)), (__mmask16)__bcc_cmp_epi8128((__m128i)(A), (__m128i)(B), __BCC_IMM(P))))
 
 #define _mm_mask_cmp_epi8_mask(U, A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask16)((U) & __bcc_cmp_epi8128((__m128i)(A), (__m128i)(B), __BCC_IMM(P)))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 83)), (__mmask16)((U) & __bcc_cmp_epi8128((__m128i)(A), (__m128i)(B), __BCC_IMM(P)))))
 
 #define _mm_cmpeq_epi8_mask(A, B) \
   ((__mmask16)__bcc_cmp_epi8128((__m128i)(A), (__m128i)(B), 0))
@@ -1570,10 +1570,10 @@ __bcc_cmp_epu8128(__m128i __A, __m128i __B, int __P) {
 }
 
 #define _mm_cmp_epu8_mask(A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask16)__bcc_cmp_epu8128((__m128i)(A), (__m128i)(B), __BCC_IMM(P))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 83)), (__mmask16)__bcc_cmp_epu8128((__m128i)(A), (__m128i)(B), __BCC_IMM(P))))
 
 #define _mm_mask_cmp_epu8_mask(U, A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask16)((U) & __bcc_cmp_epu8128((__m128i)(A), (__m128i)(B), __BCC_IMM(P)))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 83)), (__mmask16)((U) & __bcc_cmp_epu8128((__m128i)(A), (__m128i)(B), __BCC_IMM(P)))))
 
 #define _mm_cmpeq_epu8_mask(A, B) \
   ((__mmask16)__bcc_cmp_epu8128((__m128i)(A), (__m128i)(B), 0))
@@ -1700,10 +1700,10 @@ __bcc_cmp_epi16128(__m128i __A, __m128i __B, int __P) {
 }
 
 #define _mm_cmp_epi16_mask(A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask8)__bcc_cmp_epi16128((__m128i)(A), (__m128i)(B), __BCC_IMM(P))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 83)), (__mmask8)__bcc_cmp_epi16128((__m128i)(A), (__m128i)(B), __BCC_IMM(P))))
 
 #define _mm_mask_cmp_epi16_mask(U, A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask8)((U) & __bcc_cmp_epi16128((__m128i)(A), (__m128i)(B), __BCC_IMM(P)))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 83)), (__mmask8)((U) & __bcc_cmp_epi16128((__m128i)(A), (__m128i)(B), __BCC_IMM(P)))))
 
 #define _mm_cmpeq_epi16_mask(A, B) \
   ((__mmask8)__bcc_cmp_epi16128((__m128i)(A), (__m128i)(B), 0))
@@ -1763,10 +1763,10 @@ __bcc_cmp_epu16128(__m128i __A, __m128i __B, int __P) {
 }
 
 #define _mm_cmp_epu16_mask(A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask8)__bcc_cmp_epu16128((__m128i)(A), (__m128i)(B), __BCC_IMM(P))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 83)), (__mmask8)__bcc_cmp_epu16128((__m128i)(A), (__m128i)(B), __BCC_IMM(P))))
 
 #define _mm_mask_cmp_epu16_mask(U, A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask8)((U) & __bcc_cmp_epu16128((__m128i)(A), (__m128i)(B), __BCC_IMM(P)))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 83)), (__mmask8)((U) & __bcc_cmp_epu16128((__m128i)(A), (__m128i)(B), __BCC_IMM(P)))))
 
 #define _mm_cmpeq_epu16_mask(A, B) \
   ((__mmask8)__bcc_cmp_epu16128((__m128i)(A), (__m128i)(B), 0))
@@ -2296,10 +2296,10 @@ __bcc_cmp_epi32256(__m256i __A, __m256i __B, int __P) {
 }
 
 #define _mm256_cmp_epi32_mask(A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask8)__bcc_cmp_epi32256((__m256i)(A), (__m256i)(B), __BCC_IMM(P))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 33)), (__mmask8)__bcc_cmp_epi32256((__m256i)(A), (__m256i)(B), __BCC_IMM(P))))
 
 #define _mm256_mask_cmp_epi32_mask(U, A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask8)((U) & __bcc_cmp_epi32256((__m256i)(A), (__m256i)(B), __BCC_IMM(P)))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 33)), (__mmask8)((U) & __bcc_cmp_epi32256((__m256i)(A), (__m256i)(B), __BCC_IMM(P)))))
 
 #define _mm256_cmpeq_epi32_mask(A, B) \
   ((__mmask8)__bcc_cmp_epi32256((__m256i)(A), (__m256i)(B), 0))
@@ -2359,10 +2359,10 @@ __bcc_cmp_epu32256(__m256i __A, __m256i __B, int __P) {
 }
 
 #define _mm256_cmp_epu32_mask(A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask8)__bcc_cmp_epu32256((__m256i)(A), (__m256i)(B), __BCC_IMM(P))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 33)), (__mmask8)__bcc_cmp_epu32256((__m256i)(A), (__m256i)(B), __BCC_IMM(P))))
 
 #define _mm256_mask_cmp_epu32_mask(U, A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask8)((U) & __bcc_cmp_epu32256((__m256i)(A), (__m256i)(B), __BCC_IMM(P)))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 33)), (__mmask8)((U) & __bcc_cmp_epu32256((__m256i)(A), (__m256i)(B), __BCC_IMM(P)))))
 
 #define _mm256_cmpeq_epu32_mask(A, B) \
   ((__mmask8)__bcc_cmp_epu32256((__m256i)(A), (__m256i)(B), 0))
@@ -2878,13 +2878,13 @@ __bcc_rol_epi64256(__m256i __A, int __B) {
 }
 
 #define _mm256_rol_epi64(A, B) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 0)), (__m256i)__bcc_rol_epi64256((__m256i)(A), __BCC_IMM(B))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 88)), (__m256i)__bcc_rol_epi64256((__m256i)(A), __BCC_IMM(B))))
 
 #define _mm256_mask_rol_epi64(W, U, A, B) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 0)), (__m256i)__bcc_sel_q256((U), __bcc_rol_epi64256((__m256i)(A), __BCC_IMM(B)), (__m256i)(W))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 88)), (__m256i)__bcc_sel_q256((U), __bcc_rol_epi64256((__m256i)(A), __BCC_IMM(B)), (__m256i)(W))))
 
 #define _mm256_maskz_rol_epi64(U, A, B) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 0)), (__m256i)__bcc_sel_q256((U), __bcc_rol_epi64256((__m256i)(A), __BCC_IMM(B)), (__m256i){0})))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 88)), (__m256i)__bcc_sel_q256((U), __bcc_rol_epi64256((__m256i)(A), __BCC_IMM(B)), (__m256i){0})))
 
 static __inline__ __m256i __BCC_ATTRS_AVX512VL_256
 __bcc_ror_epi64256(__m256i __A, int __B) {
@@ -2892,13 +2892,13 @@ __bcc_ror_epi64256(__m256i __A, int __B) {
 }
 
 #define _mm256_ror_epi64(A, B) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 0)), (__m256i)__bcc_ror_epi64256((__m256i)(A), __BCC_IMM(B))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 88)), (__m256i)__bcc_ror_epi64256((__m256i)(A), __BCC_IMM(B))))
 
 #define _mm256_mask_ror_epi64(W, U, A, B) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 0)), (__m256i)__bcc_sel_q256((U), __bcc_ror_epi64256((__m256i)(A), __BCC_IMM(B)), (__m256i)(W))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 88)), (__m256i)__bcc_sel_q256((U), __bcc_ror_epi64256((__m256i)(A), __BCC_IMM(B)), (__m256i)(W))))
 
 #define _mm256_maskz_ror_epi64(U, A, B) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 0)), (__m256i)__bcc_sel_q256((U), __bcc_ror_epi64256((__m256i)(A), __BCC_IMM(B)), (__m256i){0})))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 88)), (__m256i)__bcc_sel_q256((U), __bcc_ror_epi64256((__m256i)(A), __BCC_IMM(B)), (__m256i){0})))
 
 static __inline__ __mmask8 __BCC_ATTRS_AVX512VL_256
 __bcc_cmp_epi64256(__m256i __A, __m256i __B, int __P) {
@@ -2922,10 +2922,10 @@ __bcc_cmp_epi64256(__m256i __A, __m256i __B, int __P) {
 }
 
 #define _mm256_cmp_epi64_mask(A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask8)__bcc_cmp_epi64256((__m256i)(A), (__m256i)(B), __BCC_IMM(P))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 33)), (__mmask8)__bcc_cmp_epi64256((__m256i)(A), (__m256i)(B), __BCC_IMM(P))))
 
 #define _mm256_mask_cmp_epi64_mask(U, A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask8)((U) & __bcc_cmp_epi64256((__m256i)(A), (__m256i)(B), __BCC_IMM(P)))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 33)), (__mmask8)((U) & __bcc_cmp_epi64256((__m256i)(A), (__m256i)(B), __BCC_IMM(P)))))
 
 #define _mm256_cmpeq_epi64_mask(A, B) \
   ((__mmask8)__bcc_cmp_epi64256((__m256i)(A), (__m256i)(B), 0))
@@ -2985,10 +2985,10 @@ __bcc_cmp_epu64256(__m256i __A, __m256i __B, int __P) {
 }
 
 #define _mm256_cmp_epu64_mask(A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask8)__bcc_cmp_epu64256((__m256i)(A), (__m256i)(B), __BCC_IMM(P))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 33)), (__mmask8)__bcc_cmp_epu64256((__m256i)(A), (__m256i)(B), __BCC_IMM(P))))
 
 #define _mm256_mask_cmp_epu64_mask(U, A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask8)((U) & __bcc_cmp_epu64256((__m256i)(A), (__m256i)(B), __BCC_IMM(P)))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 33)), (__mmask8)((U) & __bcc_cmp_epu64256((__m256i)(A), (__m256i)(B), __BCC_IMM(P)))))
 
 #define _mm256_cmpeq_epu64_mask(A, B) \
   ((__mmask8)__bcc_cmp_epu64256((__m256i)(A), (__m256i)(B), 0))
@@ -3302,10 +3302,10 @@ __bcc_cmp_epi8256(__m256i __A, __m256i __B, int __P) {
 }
 
 #define _mm256_cmp_epi8_mask(A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask32)__bcc_cmp_epi8256((__m256i)(A), (__m256i)(B), __BCC_IMM(P))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 83)), (__mmask32)__bcc_cmp_epi8256((__m256i)(A), (__m256i)(B), __BCC_IMM(P))))
 
 #define _mm256_mask_cmp_epi8_mask(U, A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask32)((U) & __bcc_cmp_epi8256((__m256i)(A), (__m256i)(B), __BCC_IMM(P)))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 83)), (__mmask32)((U) & __bcc_cmp_epi8256((__m256i)(A), (__m256i)(B), __BCC_IMM(P)))))
 
 #define _mm256_cmpeq_epi8_mask(A, B) \
   ((__mmask32)__bcc_cmp_epi8256((__m256i)(A), (__m256i)(B), 0))
@@ -3365,10 +3365,10 @@ __bcc_cmp_epu8256(__m256i __A, __m256i __B, int __P) {
 }
 
 #define _mm256_cmp_epu8_mask(A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask32)__bcc_cmp_epu8256((__m256i)(A), (__m256i)(B), __BCC_IMM(P))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 83)), (__mmask32)__bcc_cmp_epu8256((__m256i)(A), (__m256i)(B), __BCC_IMM(P))))
 
 #define _mm256_mask_cmp_epu8_mask(U, A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask32)((U) & __bcc_cmp_epu8256((__m256i)(A), (__m256i)(B), __BCC_IMM(P)))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 83)), (__mmask32)((U) & __bcc_cmp_epu8256((__m256i)(A), (__m256i)(B), __BCC_IMM(P)))))
 
 #define _mm256_cmpeq_epu8_mask(A, B) \
   ((__mmask32)__bcc_cmp_epu8256((__m256i)(A), (__m256i)(B), 0))
@@ -3495,10 +3495,10 @@ __bcc_cmp_epi16256(__m256i __A, __m256i __B, int __P) {
 }
 
 #define _mm256_cmp_epi16_mask(A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask16)__bcc_cmp_epi16256((__m256i)(A), (__m256i)(B), __BCC_IMM(P))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 83)), (__mmask16)__bcc_cmp_epi16256((__m256i)(A), (__m256i)(B), __BCC_IMM(P))))
 
 #define _mm256_mask_cmp_epi16_mask(U, A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask16)((U) & __bcc_cmp_epi16256((__m256i)(A), (__m256i)(B), __BCC_IMM(P)))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 83)), (__mmask16)((U) & __bcc_cmp_epi16256((__m256i)(A), (__m256i)(B), __BCC_IMM(P)))))
 
 #define _mm256_cmpeq_epi16_mask(A, B) \
   ((__mmask16)__bcc_cmp_epi16256((__m256i)(A), (__m256i)(B), 0))
@@ -3558,10 +3558,10 @@ __bcc_cmp_epu16256(__m256i __A, __m256i __B, int __P) {
 }
 
 #define _mm256_cmp_epu16_mask(A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask16)__bcc_cmp_epu16256((__m256i)(A), (__m256i)(B), __BCC_IMM(P))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 83)), (__mmask16)__bcc_cmp_epu16256((__m256i)(A), (__m256i)(B), __BCC_IMM(P))))
 
 #define _mm256_mask_cmp_epu16_mask(U, A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 0)), (__mmask16)((U) & __bcc_cmp_epu16256((__m256i)(A), (__m256i)(B), __BCC_IMM(P)))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 3, 83)), (__mmask16)((U) & __bcc_cmp_epu16256((__m256i)(A), (__m256i)(B), __BCC_IMM(P)))))
 
 #define _mm256_cmpeq_epu16_mask(A, B) \
   ((__mmask16)__bcc_cmp_epu16256((__m256i)(A), (__m256i)(B), 0))
@@ -3850,10 +3850,10 @@ __bcc_cmp_ps_mask128(__mmask8 __K) {
 }
 
 #define _mm_cmp_ps_mask(A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 5, 0)), __extension__ ({ __v4sf __bcc_a_mmps = (__v4sf)(A), __bcc_b_mmps = (__v4sf)(B); (__mmask8)__bcc_cmp_ps_mask128(((__mmask8)_mm_movemask_ps(__builtin_ia32_cmpps(__bcc_a_mmps, __bcc_b_mmps, (__BCC_IMM(P) & 31))))); })))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 5, 85)), __extension__ ({ __v4sf __bcc_a_mmps = (__v4sf)(A), __bcc_b_mmps = (__v4sf)(B); (__mmask8)__bcc_cmp_ps_mask128(((__mmask8)_mm_movemask_ps(__builtin_ia32_cmpps(__bcc_a_mmps, __bcc_b_mmps, (__BCC_IMM(P) & 31))))); })))
 
 #define _mm_mask_cmp_ps_mask(U, A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 5, 0)), __extension__ ({ __mmask8 __bcc_u_mmps = (U); __v4sf __bcc_a_mmps = (__v4sf)(__m128)__bcc_sel_d128(__bcc_u_mmps, (__m128i)(A), (__m128i)(__v4sf){0, 0, 0, 0}), __bcc_b_mmps = (__v4sf)(__m128)__bcc_sel_d128(__bcc_u_mmps, (__m128i)(B), (__m128i)(__v4sf){0, 0, 0, 0}); (__mmask8)(__bcc_u_mmps & __bcc_cmp_ps_mask128(((__mmask8)_mm_movemask_ps(__builtin_ia32_cmpps(__bcc_a_mmps, __bcc_b_mmps, (__BCC_IMM(P) & 31)))))); })))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 5, 85)), __extension__ ({ __mmask8 __bcc_u_mmps = (U); __v4sf __bcc_a_mmps = (__v4sf)(__m128)__bcc_sel_d128(__bcc_u_mmps, (__m128i)(A), (__m128i)(__v4sf){0, 0, 0, 0}), __bcc_b_mmps = (__v4sf)(__m128)__bcc_sel_d128(__bcc_u_mmps, (__m128i)(B), (__m128i)(__v4sf){0, 0, 0, 0}); (__mmask8)(__bcc_u_mmps & __bcc_cmp_ps_mask128(((__mmask8)_mm_movemask_ps(__builtin_ia32_cmpps(__bcc_a_mmps, __bcc_b_mmps, (__BCC_IMM(P) & 31)))))); })))
 
 static __inline__ __m128d __BCC_ATTRS_AVX512VL_128
 _mm_mask_add_pd(__m128d __W, __mmask8 __U, __m128d __A, __m128d __B) {
@@ -4084,10 +4084,10 @@ __bcc_cmp_pd_mask128(__mmask8 __K) {
 }
 
 #define _mm_cmp_pd_mask(A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 5, 0)), __extension__ ({ __v2df __bcc_a_mmpd = (__v2df)(A), __bcc_b_mmpd = (__v2df)(B); (__mmask8)__bcc_cmp_pd_mask128(((__mmask8)_mm_movemask_pd(__builtin_ia32_cmppd(__bcc_a_mmpd, __bcc_b_mmpd, (__BCC_IMM(P) & 31))))); })))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 5, 85)), __extension__ ({ __v2df __bcc_a_mmpd = (__v2df)(A), __bcc_b_mmpd = (__v2df)(B); (__mmask8)__bcc_cmp_pd_mask128(((__mmask8)_mm_movemask_pd(__builtin_ia32_cmppd(__bcc_a_mmpd, __bcc_b_mmpd, (__BCC_IMM(P) & 31))))); })))
 
 #define _mm_mask_cmp_pd_mask(U, A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 5, 0)), __extension__ ({ __mmask8 __bcc_u_mmpd = (U); __v2df __bcc_a_mmpd = (__v2df)(__m128d)__bcc_sel_q128(__bcc_u_mmpd, (__m128i)(A), (__m128i)(__v2df){0, 0}), __bcc_b_mmpd = (__v2df)(__m128d)__bcc_sel_q128(__bcc_u_mmpd, (__m128i)(B), (__m128i)(__v2df){0, 0}); (__mmask8)(__bcc_u_mmpd & __bcc_cmp_pd_mask128(((__mmask8)_mm_movemask_pd(__builtin_ia32_cmppd(__bcc_a_mmpd, __bcc_b_mmpd, (__BCC_IMM(P) & 31)))))); })))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 5, 85)), __extension__ ({ __mmask8 __bcc_u_mmpd = (U); __v2df __bcc_a_mmpd = (__v2df)(__m128d)__bcc_sel_q128(__bcc_u_mmpd, (__m128i)(A), (__m128i)(__v2df){0, 0}), __bcc_b_mmpd = (__v2df)(__m128d)__bcc_sel_q128(__bcc_u_mmpd, (__m128i)(B), (__m128i)(__v2df){0, 0}); (__mmask8)(__bcc_u_mmpd & __bcc_cmp_pd_mask128(((__mmask8)_mm_movemask_pd(__builtin_ia32_cmppd(__bcc_a_mmpd, __bcc_b_mmpd, (__BCC_IMM(P) & 31)))))); })))
 
 static __inline__ __m128 __BCC_ATTRS_AVX512VL_128
 _mm_mask_cvtepi32_ps(__m128 __W, __mmask8 __U, __m128i __A) {
@@ -4348,10 +4348,10 @@ __bcc_cmp_ps_mask256(__mmask8 __K) {
 }
 
 #define _mm256_cmp_ps_mask(A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 5, 0)), __extension__ ({ __v8sf __bcc_a_mm256ps = (__v8sf)(A), __bcc_b_mm256ps = (__v8sf)(B); (__mmask8)__bcc_cmp_ps_mask256(((__mmask8)__builtin_ia32_movmskps256(__builtin_ia32_cmpps256(__bcc_a_mm256ps, __bcc_b_mm256ps, (__BCC_IMM(P) & 31))))); })))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 5, 85)), __extension__ ({ __v8sf __bcc_a_mm256ps = (__v8sf)(A), __bcc_b_mm256ps = (__v8sf)(B); (__mmask8)__bcc_cmp_ps_mask256(((__mmask8)__builtin_ia32_movmskps256(__builtin_ia32_cmpps256(__bcc_a_mm256ps, __bcc_b_mm256ps, (__BCC_IMM(P) & 31))))); })))
 
 #define _mm256_mask_cmp_ps_mask(U, A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 5, 0)), __extension__ ({ __mmask8 __bcc_u_mm256ps = (U); __v8sf __bcc_a_mm256ps = (__v8sf)(__m256)__bcc_sel_d256(__bcc_u_mm256ps, (__m256i)(A), (__m256i)(__v8sf){0, 0, 0, 0, 0, 0, 0, 0}), __bcc_b_mm256ps = (__v8sf)(__m256)__bcc_sel_d256(__bcc_u_mm256ps, (__m256i)(B), (__m256i)(__v8sf){0, 0, 0, 0, 0, 0, 0, 0}); (__mmask8)(__bcc_u_mm256ps & __bcc_cmp_ps_mask256(((__mmask8)__builtin_ia32_movmskps256(__builtin_ia32_cmpps256(__bcc_a_mm256ps, __bcc_b_mm256ps, (__BCC_IMM(P) & 31)))))); })))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 5, 85)), __extension__ ({ __mmask8 __bcc_u_mm256ps = (U); __v8sf __bcc_a_mm256ps = (__v8sf)(__m256)__bcc_sel_d256(__bcc_u_mm256ps, (__m256i)(A), (__m256i)(__v8sf){0, 0, 0, 0, 0, 0, 0, 0}), __bcc_b_mm256ps = (__v8sf)(__m256)__bcc_sel_d256(__bcc_u_mm256ps, (__m256i)(B), (__m256i)(__v8sf){0, 0, 0, 0, 0, 0, 0, 0}); (__mmask8)(__bcc_u_mm256ps & __bcc_cmp_ps_mask256(((__mmask8)__builtin_ia32_movmskps256(__builtin_ia32_cmpps256(__bcc_a_mm256ps, __bcc_b_mm256ps, (__BCC_IMM(P) & 31)))))); })))
 
 static __inline__ __m256d __BCC_ATTRS_AVX512VL_256
 _mm256_mask_add_pd(__m256d __W, __mmask8 __U, __m256d __A, __m256d __B) {
@@ -4582,10 +4582,10 @@ __bcc_cmp_pd_mask256(__mmask8 __K) {
 }
 
 #define _mm256_cmp_pd_mask(A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 5, 0)), __extension__ ({ __v4df __bcc_a_mm256pd = (__v4df)(A), __bcc_b_mm256pd = (__v4df)(B); (__mmask8)__bcc_cmp_pd_mask256(((__mmask8)__builtin_ia32_movmskpd256(__builtin_ia32_cmppd256(__bcc_a_mm256pd, __bcc_b_mm256pd, (__BCC_IMM(P) & 31))))); })))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 5, 85)), __extension__ ({ __v4df __bcc_a_mm256pd = (__v4df)(A), __bcc_b_mm256pd = (__v4df)(B); (__mmask8)__bcc_cmp_pd_mask256(((__mmask8)__builtin_ia32_movmskpd256(__builtin_ia32_cmppd256(__bcc_a_mm256pd, __bcc_b_mm256pd, (__BCC_IMM(P) & 31))))); })))
 
 #define _mm256_mask_cmp_pd_mask(U, A, B, P) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 5, 0)), __extension__ ({ __mmask8 __bcc_u_mm256pd = (U); __v4df __bcc_a_mm256pd = (__v4df)(__m256d)__bcc_sel_q256(__bcc_u_mm256pd, (__m256i)(A), (__m256i)(__v4df){0, 0, 0, 0}), __bcc_b_mm256pd = (__v4df)(__m256d)__bcc_sel_q256(__bcc_u_mm256pd, (__m256i)(B), (__m256i)(__v4df){0, 0, 0, 0}); (__mmask8)(__bcc_u_mm256pd & __bcc_cmp_pd_mask256(((__mmask8)__builtin_ia32_movmskpd256(__builtin_ia32_cmppd256(__bcc_a_mm256pd, __bcc_b_mm256pd, (__BCC_IMM(P) & 31)))))); })))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((P), 5, 85)), __extension__ ({ __mmask8 __bcc_u_mm256pd = (U); __v4df __bcc_a_mm256pd = (__v4df)(__m256d)__bcc_sel_q256(__bcc_u_mm256pd, (__m256i)(A), (__m256i)(__v4df){0, 0, 0, 0}), __bcc_b_mm256pd = (__v4df)(__m256d)__bcc_sel_q256(__bcc_u_mm256pd, (__m256i)(B), (__m256i)(__v4df){0, 0, 0, 0}); (__mmask8)(__bcc_u_mm256pd & __bcc_cmp_pd_mask256(((__mmask8)__builtin_ia32_movmskpd256(__builtin_ia32_cmppd256(__bcc_a_mm256pd, __bcc_b_mm256pd, (__BCC_IMM(P) & 31)))))); })))
 
 static __inline__ __m256 __BCC_ATTRS_AVX512VL_256
 _mm256_mask_cvtepi32_ps(__m256 __W, __mmask8 __U, __m256i __A) {
@@ -5748,16 +5748,16 @@ _mm_maskz_unpackhi_pd(__mmask8 __U, __m128d __A, __m128d __B) {
   (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 88)), (__m128i)__bcc_sel_d128((U), __bcc_unchecked_mm_alignr_epi32((A), (B), (I)), (__m128i){0})))
 
 #define _mm_alignr_epi64(A, B, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 0)), (__m128i)__bcc_avx512vl_128((__m128i)__builtin_shufflevector((__v2di)(B), (__v2di)(A), (((I) & 1) + 0) % 4, (((I) & 1) + 1) % 4))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 88)), (__m128i)__bcc_avx512vl_128((__m128i)__builtin_shufflevector((__v2di)(B), (__v2di)(A), (((I) & 1) + 0) % 4, (((I) & 1) + 1) % 4))))
 
 #define __bcc_unchecked_mm_alignr_epi64(A, B, I) \
   ((__m128i)__bcc_avx512vl_128((__m128i)__builtin_shufflevector((__v2di)(B), (__v2di)(A), (((I) & 1) + 0) % 4, (((I) & 1) + 1) % 4)))
 
 #define _mm_mask_alignr_epi64(W, U, A, B, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 0)), (__m128i)__bcc_sel_q128((U), __bcc_unchecked_mm_alignr_epi64((A), (B), (I)), (__m128i)(W))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 88)), (__m128i)__bcc_sel_q128((U), __bcc_unchecked_mm_alignr_epi64((A), (B), (I)), (__m128i)(W))))
 
 #define _mm_maskz_alignr_epi64(U, A, B, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 0)), (__m128i)__bcc_sel_q128((U), __bcc_unchecked_mm_alignr_epi64((A), (B), (I)), (__m128i){0})))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 88)), (__m128i)__bcc_sel_q128((U), __bcc_unchecked_mm_alignr_epi64((A), (B), (I)), (__m128i){0})))
 
 static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
 _mm_mask_mullo_epi32(__m128i __W, __mmask8 __U, __m128i __A, __m128i __B) {
@@ -6980,16 +6980,16 @@ _mm256_maskz_unpackhi_pd(__mmask8 __U, __m256d __A, __m256d __B) {
   (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 88)), (__m256i)__bcc_sel_d256((U), __bcc_unchecked_mm256_alignr_epi32((A), (B), (I)), (__m256i){0})))
 
 #define _mm256_alignr_epi64(A, B, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 0)), (__m256i)__bcc_avx512vl_256((__m256i)__builtin_shufflevector((__v4di)(B), (__v4di)(A), (((I) & 3) + 0) % 8, (((I) & 3) + 1) % 8, (((I) & 3) + 2) % 8, (((I) & 3) + 3) % 8))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 88)), (__m256i)__bcc_avx512vl_256((__m256i)__builtin_shufflevector((__v4di)(B), (__v4di)(A), (((I) & 3) + 0) % 8, (((I) & 3) + 1) % 8, (((I) & 3) + 2) % 8, (((I) & 3) + 3) % 8))))
 
 #define __bcc_unchecked_mm256_alignr_epi64(A, B, I) \
   ((__m256i)__bcc_avx512vl_256((__m256i)__builtin_shufflevector((__v4di)(B), (__v4di)(A), (((I) & 3) + 0) % 8, (((I) & 3) + 1) % 8, (((I) & 3) + 2) % 8, (((I) & 3) + 3) % 8)))
 
 #define _mm256_mask_alignr_epi64(W, U, A, B, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 0)), (__m256i)__bcc_sel_q256((U), __bcc_unchecked_mm256_alignr_epi64((A), (B), (I)), (__m256i)(W))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 88)), (__m256i)__bcc_sel_q256((U), __bcc_unchecked_mm256_alignr_epi64((A), (B), (I)), (__m256i)(W))))
 
 #define _mm256_maskz_alignr_epi64(U, A, B, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 0)), (__m256i)__bcc_sel_q256((U), __bcc_unchecked_mm256_alignr_epi64((A), (B), (I)), (__m256i){0})))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 88)), (__m256i)__bcc_sel_q256((U), __bcc_unchecked_mm256_alignr_epi64((A), (B), (I)), (__m256i){0})))
 
 static __inline__ __m256i __BCC_ATTRS_AVX512VL_256
 _mm256_mask_mullo_epi32(__m256i __W, __mmask8 __U, __m256i __A, __m256i __B) {
@@ -7164,16 +7164,16 @@ _mm256_maskz_broadcast_f32x4(__mmask8 __U, __m128 __A) {
   (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 81)), (__m128i)__bcc_sel_d128((U), (__m128i)__bcc_unchecked_mm256_extracti32x4_epi32((A), (I)), (__m128i){0})))
 
 #define _mm256_extractf32x4_ps(A, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 0)), __extension__ ({ __typeof__((A)) __bcc_A_mm256_extractf32x4_ps = (A); (__m128)__bcc_avx512vl_128((__m128i)__builtin_shufflevector((__v8sf)(__bcc_A_mm256_extractf32x4_ps), (__v8sf)(__bcc_A_mm256_extractf32x4_ps), ((I) & 1) * 4 + 0, ((I) & 1) * 4 + 1, ((I) & 1) * 4 + 2, ((I) & 1) * 4 + 3)); })))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 81)), __extension__ ({ __typeof__((A)) __bcc_A_mm256_extractf32x4_ps = (A); (__m128)__bcc_avx512vl_128((__m128i)__builtin_shufflevector((__v8sf)(__bcc_A_mm256_extractf32x4_ps), (__v8sf)(__bcc_A_mm256_extractf32x4_ps), ((I) & 1) * 4 + 0, ((I) & 1) * 4 + 1, ((I) & 1) * 4 + 2, ((I) & 1) * 4 + 3)); })))
 
 #define __bcc_unchecked_mm256_extractf32x4_ps(A, I) \
   (__extension__ ({ __typeof__((A)) __bcc_A_mm256_extractf32x4_ps = (A); (__m128)__bcc_avx512vl_128((__m128i)__builtin_shufflevector((__v8sf)(__bcc_A_mm256_extractf32x4_ps), (__v8sf)(__bcc_A_mm256_extractf32x4_ps), ((I) & 1) * 4 + 0, ((I) & 1) * 4 + 1, ((I) & 1) * 4 + 2, ((I) & 1) * 4 + 3)); }))
 
 #define _mm256_mask_extractf32x4_ps(W, U, A, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 0)), (__m128)__bcc_sel_d128((U), (__m128i)__bcc_unchecked_mm256_extractf32x4_ps((A), (I)), (__m128i)(W))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 81)), (__m128)__bcc_sel_d128((U), (__m128i)__bcc_unchecked_mm256_extractf32x4_ps((A), (I)), (__m128i)(W))))
 
 #define _mm256_maskz_extractf32x4_ps(U, A, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 0)), (__m128)__bcc_sel_d128((U), (__m128i)__bcc_unchecked_mm256_extractf32x4_ps((A), (I)), (__m128i){0})))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 81)), (__m128)__bcc_sel_d128((U), (__m128i)__bcc_unchecked_mm256_extractf32x4_ps((A), (I)), (__m128i){0})))
 
 #define _mm256_inserti32x4(A, B, I) \
   (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 11)), __extension__ ({ __typeof__((B)) __bcc_B_mm256_inserti32x4 = (B); (__m256i)__bcc_avx512vl_256((__m256i)__builtin_shufflevector((__v8si)(A), __builtin_shufflevector((__v4si)(__bcc_B_mm256_inserti32x4), (__v4si)(__bcc_B_mm256_inserti32x4), 0, 1, 2, 3, 0, 1, 2, 3), (((I) & 1) == 0 ? 8 : 0), (((I) & 1) == 0 ? 9 : 1), (((I) & 1) == 0 ? 10 : 2), (((I) & 1) == 0 ? 11 : 3), (((I) & 1) == 1 ? 8 : 4), (((I) & 1) == 1 ? 9 : 5), (((I) & 1) == 1 ? 10 : 6), (((I) & 1) == 1 ? 11 : 7))); })))
@@ -7188,1261 +7188,15 @@ _mm256_maskz_broadcast_f32x4(__mmask8 __U, __m128 __A) {
   (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 11)), (__m256i)__bcc_sel_d256((U), (__m256i)__bcc_unchecked_mm256_inserti32x4((A), (B), (I)), (__m256i){0})))
 
 #define _mm256_insertf32x4(A, B, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 0)), __extension__ ({ __typeof__((B)) __bcc_B_mm256_insertf32x4 = (B); (__m256)__bcc_avx512vl_256((__m256i)__builtin_shufflevector((__v8sf)(A), __builtin_shufflevector((__v4sf)(__bcc_B_mm256_insertf32x4), (__v4sf)(__bcc_B_mm256_insertf32x4), 0, 1, 2, 3, 0, 1, 2, 3), (((I) & 1) == 0 ? 8 : 0), (((I) & 1) == 0 ? 9 : 1), (((I) & 1) == 0 ? 10 : 2), (((I) & 1) == 0 ? 11 : 3), (((I) & 1) == 1 ? 8 : 4), (((I) & 1) == 1 ? 9 : 5), (((I) & 1) == 1 ? 10 : 6), (((I) & 1) == 1 ? 11 : 7))); })))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 11)), __extension__ ({ __typeof__((B)) __bcc_B_mm256_insertf32x4 = (B); (__m256)__bcc_avx512vl_256((__m256i)__builtin_shufflevector((__v8sf)(A), __builtin_shufflevector((__v4sf)(__bcc_B_mm256_insertf32x4), (__v4sf)(__bcc_B_mm256_insertf32x4), 0, 1, 2, 3, 0, 1, 2, 3), (((I) & 1) == 0 ? 8 : 0), (((I) & 1) == 0 ? 9 : 1), (((I) & 1) == 0 ? 10 : 2), (((I) & 1) == 0 ? 11 : 3), (((I) & 1) == 1 ? 8 : 4), (((I) & 1) == 1 ? 9 : 5), (((I) & 1) == 1 ? 10 : 6), (((I) & 1) == 1 ? 11 : 7))); })))
 
 #define __bcc_unchecked_mm256_insertf32x4(A, B, I) \
   (__extension__ ({ __typeof__((B)) __bcc_B_mm256_insertf32x4 = (B); (__m256)__bcc_avx512vl_256((__m256i)__builtin_shufflevector((__v8sf)(A), __builtin_shufflevector((__v4sf)(__bcc_B_mm256_insertf32x4), (__v4sf)(__bcc_B_mm256_insertf32x4), 0, 1, 2, 3, 0, 1, 2, 3), (((I) & 1) == 0 ? 8 : 0), (((I) & 1) == 0 ? 9 : 1), (((I) & 1) == 0 ? 10 : 2), (((I) & 1) == 0 ? 11 : 3), (((I) & 1) == 1 ? 8 : 4), (((I) & 1) == 1 ? 9 : 5), (((I) & 1) == 1 ? 10 : 6), (((I) & 1) == 1 ? 11 : 7))); }))
 
 #define _mm256_mask_insertf32x4(W, U, A, B, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 0)), (__m256)__bcc_sel_d256((U), (__m256i)__bcc_unchecked_mm256_insertf32x4((A), (B), (I)), (__m256i)(W))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 11)), (__m256)__bcc_sel_d256((U), (__m256i)__bcc_unchecked_mm256_insertf32x4((A), (B), (I)), (__m256i)(W))))
 
 #define _mm256_maskz_insertf32x4(U, A, B, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 0)), (__m256)__bcc_sel_d256((U), (__m256i)__bcc_unchecked_mm256_insertf32x4((A), (B), (I)), (__m256i){0})))
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_AVX512BW_128
-_mm_permutex2var_epi16(__m128i __A, __m128i __I, __m128i __B) {
-  __v8hu i = (__v8hu)__I, a = (__v8hu)__A, b = (__v8hu)__B, __r = a;
-  for (int __i = 0; __i < 8; __i++)
-    __r[__i] = i[__i] & 8 ? b[i[__i] & 7] : a[i[__i] & 7];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_AVX512BW_128
-_mm_mask_permutex2var_epi16(__m128i __A, __mmask8 __U, __m128i __I, __m128i __B) {
-  return (__m128i)__bcc_sel_w128(__U, _mm_permutex2var_epi16(__A, __I, __B), __A);
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_AVX512BW_128
-_mm_mask2_permutex2var_epi16(__m128i __A, __m128i __I, __mmask8 __U, __m128i __B) {
-  return (__m128i)__bcc_sel_w128(__U, _mm_permutex2var_epi16(__A, __I, __B), __I);
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_AVX512BW_128
-_mm_maskz_permutex2var_epi16(__mmask8 __U, __m128i __A, __m128i __I, __m128i __B) {
-  return (__m128i)__bcc_sel_w128(__U, _mm_permutex2var_epi16(__A, __I, __B), (__m128i){0});
-}
-
-static __inline__ __m256i __BCC_ATTRS_AVX512VL_AVX512BW_256
-_mm256_permutex2var_epi16(__m256i __A, __m256i __I, __m256i __B) {
-  __v16hu i = (__v16hu)__I, a = (__v16hu)__A, b = (__v16hu)__B, __r = a;
-  for (int __i = 0; __i < 16; __i++)
-    __r[__i] = i[__i] & 16 ? b[i[__i] & 15] : a[i[__i] & 15];
-  return (__m256i)__r;
-}
-
-static __inline__ __m256i __BCC_ATTRS_AVX512VL_AVX512BW_256
-_mm256_mask_permutex2var_epi16(__m256i __A, __mmask16 __U, __m256i __I, __m256i __B) {
-  return (__m256i)__bcc_sel_w256(__U, _mm256_permutex2var_epi16(__A, __I, __B), __A);
-}
-
-static __inline__ __m256i __BCC_ATTRS_AVX512VL_AVX512BW_256
-_mm256_mask2_permutex2var_epi16(__m256i __A, __m256i __I, __mmask16 __U, __m256i __B) {
-  return (__m256i)__bcc_sel_w256(__U, _mm256_permutex2var_epi16(__A, __I, __B), __I);
-}
-
-static __inline__ __m256i __BCC_ATTRS_AVX512VL_AVX512BW_256
-_mm256_maskz_permutex2var_epi16(__mmask16 __U, __m256i __A, __m256i __I, __m256i __B) {
-  return (__m256i)__bcc_sel_w256(__U, _mm256_permutex2var_epi16(__A, __I, __B), (__m256i){0});
-}
-
-static __inline__ __m256i __BCC_ATTRS_AVX512VL_256
-_mm256_permutexvar_epi32(__m256i __X, __m256i __Y) {
-  __v8su x = (__v8su)__X;
-  __v8si y = (__v8si)__Y;
-  __v8si __r = (__v8si){0};
-  for (int __i = 0; __i < 8; __i++)
-    __r[__i] = y[x[__i] & 7];
-  return (__m256i)__r;
-}
-
-static __inline__ __m256i __BCC_ATTRS_AVX512VL_256
-_mm256_mask_permutexvar_epi32(__m256i __W, __mmask8 __U, __m256i __X, __m256i __Y) {
-  return (__m256i)__bcc_sel_d256(__U, (__m256i)_mm256_permutexvar_epi32(__X, __Y), (__m256i)__W);
-}
-
-static __inline__ __m256i __BCC_ATTRS_AVX512VL_256
-_mm256_maskz_permutexvar_epi32(__mmask8 __U, __m256i __X, __m256i __Y) {
-  return (__m256i)__bcc_sel_d256(__U, (__m256i)_mm256_permutexvar_epi32(__X, __Y), (__m256i){0});
-}
-
-static __inline__ __m256i __BCC_ATTRS_AVX512VL_256
-_mm256_permutexvar_epi64(__m256i __X, __m256i __Y) {
-  __v4du x = (__v4du)__X;
-  __v4di y = (__v4di)__Y;
-  __v4di __r = (__v4di){0};
-  for (int __i = 0; __i < 4; __i++)
-    __r[__i] = y[x[__i] & 3];
-  return (__m256i)__r;
-}
-
-static __inline__ __m256i __BCC_ATTRS_AVX512VL_256
-_mm256_mask_permutexvar_epi64(__m256i __W, __mmask8 __U, __m256i __X, __m256i __Y) {
-  return (__m256i)__bcc_sel_q256(__U, (__m256i)_mm256_permutexvar_epi64(__X, __Y), (__m256i)__W);
-}
-
-static __inline__ __m256i __BCC_ATTRS_AVX512VL_256
-_mm256_maskz_permutexvar_epi64(__mmask8 __U, __m256i __X, __m256i __Y) {
-  return (__m256i)__bcc_sel_q256(__U, (__m256i)_mm256_permutexvar_epi64(__X, __Y), (__m256i){0});
-}
-
-static __inline__ __m256 __BCC_ATTRS_AVX512VL_256
-_mm256_permutexvar_ps(__m256i __X, __m256 __Y) {
-  __v8su x = (__v8su)__X;
-  __v8sf y = (__v8sf)__Y;
-  __v8sf __r = (__v8sf){0};
-  for (int __i = 0; __i < 8; __i++)
-    __r[__i] = y[x[__i] & 7];
-  return (__m256)__r;
-}
-
-static __inline__ __m256 __BCC_ATTRS_AVX512VL_256
-_mm256_mask_permutexvar_ps(__m256 __W, __mmask8 __U, __m256i __X, __m256 __Y) {
-  return (__m256)__bcc_sel_d256(__U, (__m256i)_mm256_permutexvar_ps(__X, __Y), (__m256i)__W);
-}
-
-static __inline__ __m256 __BCC_ATTRS_AVX512VL_256
-_mm256_maskz_permutexvar_ps(__mmask8 __U, __m256i __X, __m256 __Y) {
-  return (__m256)__bcc_sel_d256(__U, (__m256i)_mm256_permutexvar_ps(__X, __Y), (__m256i){0});
-}
-
-static __inline__ __m256d __BCC_ATTRS_AVX512VL_256
-_mm256_permutexvar_pd(__m256i __X, __m256d __Y) {
-  __v4du x = (__v4du)__X;
-  __v4df y = (__v4df)__Y;
-  __v4df __r = (__v4df){0};
-  for (int __i = 0; __i < 4; __i++)
-    __r[__i] = y[x[__i] & 3];
-  return (__m256d)__r;
-}
-
-static __inline__ __m256d __BCC_ATTRS_AVX512VL_256
-_mm256_mask_permutexvar_pd(__m256d __W, __mmask8 __U, __m256i __X, __m256d __Y) {
-  return (__m256d)__bcc_sel_q256(__U, (__m256i)_mm256_permutexvar_pd(__X, __Y), (__m256i)__W);
-}
-
-static __inline__ __m256d __BCC_ATTRS_AVX512VL_256
-_mm256_maskz_permutexvar_pd(__mmask8 __U, __m256i __X, __m256d __Y) {
-  return (__m256d)__bcc_sel_q256(__U, (__m256i)_mm256_permutexvar_pd(__X, __Y), (__m256i){0});
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_mask_set1_epi32(__m128i __O, __mmask8 __M, int __A) {
-  return (__m128i)__bcc_sel_d128(__M, (__m128i)((__v4si){0} + __A), __O);
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_maskz_set1_epi32(__mmask8 __M, int __A) {
-  return (__m128i)__bcc_sel_d128(__M, (__m128i)((__v4si){0} + __A), (__m128i){0});
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_mask_set1_epi64(__m128i __O, __mmask8 __M, long long __A) {
-  return (__m128i)__bcc_sel_q128(__M, (__m128i)((__v2di){0} + __A), __O);
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_maskz_set1_epi64(__mmask8 __M, long long __A) {
-  return (__m128i)__bcc_sel_q128(__M, (__m128i)((__v2di){0} + __A), (__m128i){0});
-}
-
-static __inline__ __m256i __BCC_ATTRS_AVX512VL_256
-_mm256_mask_set1_epi32(__m256i __O, __mmask8 __M, int __A) {
-  return (__m256i)__bcc_sel_d256(__M, (__m256i)((__v8si){0} + __A), __O);
-}
-
-static __inline__ __m256i __BCC_ATTRS_AVX512VL_256
-_mm256_maskz_set1_epi32(__mmask8 __M, int __A) {
-  return (__m256i)__bcc_sel_d256(__M, (__m256i)((__v8si){0} + __A), (__m256i){0});
-}
-
-static __inline__ __m256i __BCC_ATTRS_AVX512VL_256
-_mm256_mask_set1_epi64(__m256i __O, __mmask8 __M, long long __A) {
-  return (__m256i)__bcc_sel_q256(__M, (__m256i)((__v4di){0} + __A), __O);
-}
-
-static __inline__ __m256i __BCC_ATTRS_AVX512VL_256
-_mm256_maskz_set1_epi64(__mmask8 __M, long long __A) {
-  return (__m256i)__bcc_sel_q256(__M, (__m256i)((__v4di){0} + __A), (__m256i){0});
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_cvtepi32_epi8(__m128i __A) {
-  __v4su a = (__v4su)__A;
-  __v16qu __r = (__v16qu){0};
-  for (int __i = 0; __i < 4; __i++)
-    __r[__i] = a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtepi32_epi8(__m128i __W, __mmask8 __U, __m128i __A) {
-  __v16qu __r = (__v16qu)_mm_cvtepi32_epi8(__A), w = (__v16qu)__W;
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_maskz_cvtepi32_epi8(__mmask8 __U, __m128i __A) {
-  __v16qu __r = (__v16qu)_mm_cvtepi32_epi8(__A);
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtepi32_storeu_epi8(void * __P, __mmask8 __U, __m128i __A) {
-  __v16qu r = (__v16qu)_mm_cvtepi32_epi8(__A);
-  __bcc_b_u *__p = (__bcc_b_u *)__P;
-  for (int __i = 0; __i < 4; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_cvtsepi32_epi8(__m128i __A) {
-  __v4si a = (__v4si)__A;
-  __v16qu __r = (__v16qu){0};
-  for (int __i = 0; __i < 4; __i++)
-    __r[__i] = a[__i] > 127 ? 127 : a[__i] < -128 ? -128 : a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtsepi32_epi8(__m128i __W, __mmask8 __U, __m128i __A) {
-  __v16qu __r = (__v16qu)_mm_cvtsepi32_epi8(__A), w = (__v16qu)__W;
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_maskz_cvtsepi32_epi8(__mmask8 __U, __m128i __A) {
-  __v16qu __r = (__v16qu)_mm_cvtsepi32_epi8(__A);
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtsepi32_storeu_epi8(void * __P, __mmask8 __U, __m128i __A) {
-  __v16qu r = (__v16qu)_mm_cvtsepi32_epi8(__A);
-  __bcc_b_u *__p = (__bcc_b_u *)__P;
-  for (int __i = 0; __i < 4; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_cvtusepi32_epi8(__m128i __A) {
-  __v4su a = (__v4su)__A;
-  __v16qu __r = (__v16qu){0};
-  for (int __i = 0; __i < 4; __i++)
-    __r[__i] = a[__i] > 255u ? 255u : a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtusepi32_epi8(__m128i __W, __mmask8 __U, __m128i __A) {
-  __v16qu __r = (__v16qu)_mm_cvtusepi32_epi8(__A), w = (__v16qu)__W;
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_maskz_cvtusepi32_epi8(__mmask8 __U, __m128i __A) {
-  __v16qu __r = (__v16qu)_mm_cvtusepi32_epi8(__A);
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtusepi32_storeu_epi8(void * __P, __mmask8 __U, __m128i __A) {
-  __v16qu r = (__v16qu)_mm_cvtusepi32_epi8(__A);
-  __bcc_b_u *__p = (__bcc_b_u *)__P;
-  for (int __i = 0; __i < 4; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_cvtepi32_epi16(__m128i __A) {
-  __v4su a = (__v4su)__A;
-  __v8hu __r = (__v8hu){0};
-  for (int __i = 0; __i < 4; __i++)
-    __r[__i] = a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtepi32_epi16(__m128i __W, __mmask8 __U, __m128i __A) {
-  __v8hu __r = (__v8hu)_mm_cvtepi32_epi16(__A), w = (__v8hu)__W;
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_maskz_cvtepi32_epi16(__mmask8 __U, __m128i __A) {
-  __v8hu __r = (__v8hu)_mm_cvtepi32_epi16(__A);
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtepi32_storeu_epi16(void * __P, __mmask8 __U, __m128i __A) {
-  __v8hu r = (__v8hu)_mm_cvtepi32_epi16(__A);
-  __bcc_w_u *__p = (__bcc_w_u *)__P;
-  for (int __i = 0; __i < 4; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_cvtsepi32_epi16(__m128i __A) {
-  __v4si a = (__v4si)__A;
-  __v8hu __r = (__v8hu){0};
-  for (int __i = 0; __i < 4; __i++)
-    __r[__i] = a[__i] > 32767 ? 32767 : a[__i] < -32768 ? -32768 : a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtsepi32_epi16(__m128i __W, __mmask8 __U, __m128i __A) {
-  __v8hu __r = (__v8hu)_mm_cvtsepi32_epi16(__A), w = (__v8hu)__W;
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_maskz_cvtsepi32_epi16(__mmask8 __U, __m128i __A) {
-  __v8hu __r = (__v8hu)_mm_cvtsepi32_epi16(__A);
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtsepi32_storeu_epi16(void * __P, __mmask8 __U, __m128i __A) {
-  __v8hu r = (__v8hu)_mm_cvtsepi32_epi16(__A);
-  __bcc_w_u *__p = (__bcc_w_u *)__P;
-  for (int __i = 0; __i < 4; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_cvtusepi32_epi16(__m128i __A) {
-  __v4su a = (__v4su)__A;
-  __v8hu __r = (__v8hu){0};
-  for (int __i = 0; __i < 4; __i++)
-    __r[__i] = a[__i] > 65535u ? 65535u : a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtusepi32_epi16(__m128i __W, __mmask8 __U, __m128i __A) {
-  __v8hu __r = (__v8hu)_mm_cvtusepi32_epi16(__A), w = (__v8hu)__W;
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_maskz_cvtusepi32_epi16(__mmask8 __U, __m128i __A) {
-  __v8hu __r = (__v8hu)_mm_cvtusepi32_epi16(__A);
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtusepi32_storeu_epi16(void * __P, __mmask8 __U, __m128i __A) {
-  __v8hu r = (__v8hu)_mm_cvtusepi32_epi16(__A);
-  __bcc_w_u *__p = (__bcc_w_u *)__P;
-  for (int __i = 0; __i < 4; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_cvtepi64_epi8(__m128i __A) {
-  __v2du a = (__v2du)__A;
-  __v16qu __r = (__v16qu){0};
-  for (int __i = 0; __i < 2; __i++)
-    __r[__i] = a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtepi64_epi8(__m128i __W, __mmask8 __U, __m128i __A) {
-  __v16qu __r = (__v16qu)_mm_cvtepi64_epi8(__A), w = (__v16qu)__W;
-  for (int __i = 0; __i < 2; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_maskz_cvtepi64_epi8(__mmask8 __U, __m128i __A) {
-  __v16qu __r = (__v16qu)_mm_cvtepi64_epi8(__A);
-  for (int __i = 0; __i < 2; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtepi64_storeu_epi8(void * __P, __mmask8 __U, __m128i __A) {
-  __v16qu r = (__v16qu)_mm_cvtepi64_epi8(__A);
-  __bcc_b_u *__p = (__bcc_b_u *)__P;
-  for (int __i = 0; __i < 2; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_cvtsepi64_epi8(__m128i __A) {
-  __v2di a = (__v2di)__A;
-  __v16qu __r = (__v16qu){0};
-  for (int __i = 0; __i < 2; __i++)
-    __r[__i] = a[__i] > 127 ? 127 : a[__i] < -128 ? -128 : a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtsepi64_epi8(__m128i __W, __mmask8 __U, __m128i __A) {
-  __v16qu __r = (__v16qu)_mm_cvtsepi64_epi8(__A), w = (__v16qu)__W;
-  for (int __i = 0; __i < 2; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_maskz_cvtsepi64_epi8(__mmask8 __U, __m128i __A) {
-  __v16qu __r = (__v16qu)_mm_cvtsepi64_epi8(__A);
-  for (int __i = 0; __i < 2; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtsepi64_storeu_epi8(void * __P, __mmask8 __U, __m128i __A) {
-  __v16qu r = (__v16qu)_mm_cvtsepi64_epi8(__A);
-  __bcc_b_u *__p = (__bcc_b_u *)__P;
-  for (int __i = 0; __i < 2; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_cvtusepi64_epi8(__m128i __A) {
-  __v2du a = (__v2du)__A;
-  __v16qu __r = (__v16qu){0};
-  for (int __i = 0; __i < 2; __i++)
-    __r[__i] = a[__i] > 255u ? 255u : a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtusepi64_epi8(__m128i __W, __mmask8 __U, __m128i __A) {
-  __v16qu __r = (__v16qu)_mm_cvtusepi64_epi8(__A), w = (__v16qu)__W;
-  for (int __i = 0; __i < 2; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_maskz_cvtusepi64_epi8(__mmask8 __U, __m128i __A) {
-  __v16qu __r = (__v16qu)_mm_cvtusepi64_epi8(__A);
-  for (int __i = 0; __i < 2; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtusepi64_storeu_epi8(void * __P, __mmask8 __U, __m128i __A) {
-  __v16qu r = (__v16qu)_mm_cvtusepi64_epi8(__A);
-  __bcc_b_u *__p = (__bcc_b_u *)__P;
-  for (int __i = 0; __i < 2; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_cvtepi64_epi16(__m128i __A) {
-  __v2du a = (__v2du)__A;
-  __v8hu __r = (__v8hu){0};
-  for (int __i = 0; __i < 2; __i++)
-    __r[__i] = a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtepi64_epi16(__m128i __W, __mmask8 __U, __m128i __A) {
-  __v8hu __r = (__v8hu)_mm_cvtepi64_epi16(__A), w = (__v8hu)__W;
-  for (int __i = 0; __i < 2; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_maskz_cvtepi64_epi16(__mmask8 __U, __m128i __A) {
-  __v8hu __r = (__v8hu)_mm_cvtepi64_epi16(__A);
-  for (int __i = 0; __i < 2; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtepi64_storeu_epi16(void * __P, __mmask8 __U, __m128i __A) {
-  __v8hu r = (__v8hu)_mm_cvtepi64_epi16(__A);
-  __bcc_w_u *__p = (__bcc_w_u *)__P;
-  for (int __i = 0; __i < 2; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_cvtsepi64_epi16(__m128i __A) {
-  __v2di a = (__v2di)__A;
-  __v8hu __r = (__v8hu){0};
-  for (int __i = 0; __i < 2; __i++)
-    __r[__i] = a[__i] > 32767 ? 32767 : a[__i] < -32768 ? -32768 : a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtsepi64_epi16(__m128i __W, __mmask8 __U, __m128i __A) {
-  __v8hu __r = (__v8hu)_mm_cvtsepi64_epi16(__A), w = (__v8hu)__W;
-  for (int __i = 0; __i < 2; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_maskz_cvtsepi64_epi16(__mmask8 __U, __m128i __A) {
-  __v8hu __r = (__v8hu)_mm_cvtsepi64_epi16(__A);
-  for (int __i = 0; __i < 2; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtsepi64_storeu_epi16(void * __P, __mmask8 __U, __m128i __A) {
-  __v8hu r = (__v8hu)_mm_cvtsepi64_epi16(__A);
-  __bcc_w_u *__p = (__bcc_w_u *)__P;
-  for (int __i = 0; __i < 2; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_cvtusepi64_epi16(__m128i __A) {
-  __v2du a = (__v2du)__A;
-  __v8hu __r = (__v8hu){0};
-  for (int __i = 0; __i < 2; __i++)
-    __r[__i] = a[__i] > 65535u ? 65535u : a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtusepi64_epi16(__m128i __W, __mmask8 __U, __m128i __A) {
-  __v8hu __r = (__v8hu)_mm_cvtusepi64_epi16(__A), w = (__v8hu)__W;
-  for (int __i = 0; __i < 2; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_maskz_cvtusepi64_epi16(__mmask8 __U, __m128i __A) {
-  __v8hu __r = (__v8hu)_mm_cvtusepi64_epi16(__A);
-  for (int __i = 0; __i < 2; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtusepi64_storeu_epi16(void * __P, __mmask8 __U, __m128i __A) {
-  __v8hu r = (__v8hu)_mm_cvtusepi64_epi16(__A);
-  __bcc_w_u *__p = (__bcc_w_u *)__P;
-  for (int __i = 0; __i < 2; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_cvtepi64_epi32(__m128i __A) {
-  __v2du a = (__v2du)__A;
-  __v4su __r = (__v4su){0};
-  for (int __i = 0; __i < 2; __i++)
-    __r[__i] = a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtepi64_epi32(__m128i __W, __mmask8 __U, __m128i __A) {
-  __v4su __r = (__v4su)_mm_cvtepi64_epi32(__A), w = (__v4su)__W;
-  for (int __i = 0; __i < 2; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_maskz_cvtepi64_epi32(__mmask8 __U, __m128i __A) {
-  __v4su __r = (__v4su)_mm_cvtepi64_epi32(__A);
-  for (int __i = 0; __i < 2; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtepi64_storeu_epi32(void * __P, __mmask8 __U, __m128i __A) {
-  __v4su r = (__v4su)_mm_cvtepi64_epi32(__A);
-  __bcc_d_u *__p = (__bcc_d_u *)__P;
-  for (int __i = 0; __i < 2; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_cvtsepi64_epi32(__m128i __A) {
-  __v2di a = (__v2di)__A;
-  __v4su __r = (__v4su){0};
-  for (int __i = 0; __i < 2; __i++)
-    __r[__i] = a[__i] > 2147483647 ? 2147483647 : a[__i] < -2147483648 ? -2147483648 : a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtsepi64_epi32(__m128i __W, __mmask8 __U, __m128i __A) {
-  __v4su __r = (__v4su)_mm_cvtsepi64_epi32(__A), w = (__v4su)__W;
-  for (int __i = 0; __i < 2; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_maskz_cvtsepi64_epi32(__mmask8 __U, __m128i __A) {
-  __v4su __r = (__v4su)_mm_cvtsepi64_epi32(__A);
-  for (int __i = 0; __i < 2; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtsepi64_storeu_epi32(void * __P, __mmask8 __U, __m128i __A) {
-  __v4su r = (__v4su)_mm_cvtsepi64_epi32(__A);
-  __bcc_d_u *__p = (__bcc_d_u *)__P;
-  for (int __i = 0; __i < 2; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_cvtusepi64_epi32(__m128i __A) {
-  __v2du a = (__v2du)__A;
-  __v4su __r = (__v4su){0};
-  for (int __i = 0; __i < 2; __i++)
-    __r[__i] = a[__i] > 4294967295u ? 4294967295u : a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtusepi64_epi32(__m128i __W, __mmask8 __U, __m128i __A) {
-  __v4su __r = (__v4su)_mm_cvtusepi64_epi32(__A), w = (__v4su)__W;
-  for (int __i = 0; __i < 2; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_128
-_mm_maskz_cvtusepi64_epi32(__mmask8 __U, __m128i __A) {
-  __v4su __r = (__v4su)_mm_cvtusepi64_epi32(__A);
-  for (int __i = 0; __i < 2; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_128
-_mm_mask_cvtusepi64_storeu_epi32(void * __P, __mmask8 __U, __m128i __A) {
-  __v4su r = (__v4su)_mm_cvtusepi64_epi32(__A);
-  __bcc_d_u *__p = (__bcc_d_u *)__P;
-  for (int __i = 0; __i < 2; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_cvtepi32_epi8(__m256i __A) {
-  __v8su a = (__v8su)__A;
-  __v16qu __r = (__v16qu){0};
-  for (int __i = 0; __i < 8; __i++)
-    __r[__i] = a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtepi32_epi8(__m128i __W, __mmask8 __U, __m256i __A) {
-  __v16qu __r = (__v16qu)_mm256_cvtepi32_epi8(__A), w = (__v16qu)__W;
-  for (int __i = 0; __i < 8; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_maskz_cvtepi32_epi8(__mmask8 __U, __m256i __A) {
-  __v16qu __r = (__v16qu)_mm256_cvtepi32_epi8(__A);
-  for (int __i = 0; __i < 8; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtepi32_storeu_epi8(void * __P, __mmask8 __U, __m256i __A) {
-  __v16qu r = (__v16qu)_mm256_cvtepi32_epi8(__A);
-  __bcc_b_u *__p = (__bcc_b_u *)__P;
-  for (int __i = 0; __i < 8; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_cvtsepi32_epi8(__m256i __A) {
-  __v8si a = (__v8si)__A;
-  __v16qu __r = (__v16qu){0};
-  for (int __i = 0; __i < 8; __i++)
-    __r[__i] = a[__i] > 127 ? 127 : a[__i] < -128 ? -128 : a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtsepi32_epi8(__m128i __W, __mmask8 __U, __m256i __A) {
-  __v16qu __r = (__v16qu)_mm256_cvtsepi32_epi8(__A), w = (__v16qu)__W;
-  for (int __i = 0; __i < 8; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_maskz_cvtsepi32_epi8(__mmask8 __U, __m256i __A) {
-  __v16qu __r = (__v16qu)_mm256_cvtsepi32_epi8(__A);
-  for (int __i = 0; __i < 8; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtsepi32_storeu_epi8(void * __P, __mmask8 __U, __m256i __A) {
-  __v16qu r = (__v16qu)_mm256_cvtsepi32_epi8(__A);
-  __bcc_b_u *__p = (__bcc_b_u *)__P;
-  for (int __i = 0; __i < 8; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_cvtusepi32_epi8(__m256i __A) {
-  __v8su a = (__v8su)__A;
-  __v16qu __r = (__v16qu){0};
-  for (int __i = 0; __i < 8; __i++)
-    __r[__i] = a[__i] > 255u ? 255u : a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtusepi32_epi8(__m128i __W, __mmask8 __U, __m256i __A) {
-  __v16qu __r = (__v16qu)_mm256_cvtusepi32_epi8(__A), w = (__v16qu)__W;
-  for (int __i = 0; __i < 8; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_maskz_cvtusepi32_epi8(__mmask8 __U, __m256i __A) {
-  __v16qu __r = (__v16qu)_mm256_cvtusepi32_epi8(__A);
-  for (int __i = 0; __i < 8; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtusepi32_storeu_epi8(void * __P, __mmask8 __U, __m256i __A) {
-  __v16qu r = (__v16qu)_mm256_cvtusepi32_epi8(__A);
-  __bcc_b_u *__p = (__bcc_b_u *)__P;
-  for (int __i = 0; __i < 8; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_cvtepi32_epi16(__m256i __A) {
-  __v8su a = (__v8su)__A;
-  __v8hu __r = (__v8hu){0};
-  for (int __i = 0; __i < 8; __i++)
-    __r[__i] = a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtepi32_epi16(__m128i __W, __mmask8 __U, __m256i __A) {
-  __v8hu __r = (__v8hu)_mm256_cvtepi32_epi16(__A), w = (__v8hu)__W;
-  for (int __i = 0; __i < 8; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_maskz_cvtepi32_epi16(__mmask8 __U, __m256i __A) {
-  __v8hu __r = (__v8hu)_mm256_cvtepi32_epi16(__A);
-  for (int __i = 0; __i < 8; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtepi32_storeu_epi16(void * __P, __mmask8 __U, __m256i __A) {
-  __v8hu r = (__v8hu)_mm256_cvtepi32_epi16(__A);
-  __bcc_w_u *__p = (__bcc_w_u *)__P;
-  for (int __i = 0; __i < 8; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_cvtsepi32_epi16(__m256i __A) {
-  __v8si a = (__v8si)__A;
-  __v8hu __r = (__v8hu){0};
-  for (int __i = 0; __i < 8; __i++)
-    __r[__i] = a[__i] > 32767 ? 32767 : a[__i] < -32768 ? -32768 : a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtsepi32_epi16(__m128i __W, __mmask8 __U, __m256i __A) {
-  __v8hu __r = (__v8hu)_mm256_cvtsepi32_epi16(__A), w = (__v8hu)__W;
-  for (int __i = 0; __i < 8; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_maskz_cvtsepi32_epi16(__mmask8 __U, __m256i __A) {
-  __v8hu __r = (__v8hu)_mm256_cvtsepi32_epi16(__A);
-  for (int __i = 0; __i < 8; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtsepi32_storeu_epi16(void * __P, __mmask8 __U, __m256i __A) {
-  __v8hu r = (__v8hu)_mm256_cvtsepi32_epi16(__A);
-  __bcc_w_u *__p = (__bcc_w_u *)__P;
-  for (int __i = 0; __i < 8; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_cvtusepi32_epi16(__m256i __A) {
-  __v8su a = (__v8su)__A;
-  __v8hu __r = (__v8hu){0};
-  for (int __i = 0; __i < 8; __i++)
-    __r[__i] = a[__i] > 65535u ? 65535u : a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtusepi32_epi16(__m128i __W, __mmask8 __U, __m256i __A) {
-  __v8hu __r = (__v8hu)_mm256_cvtusepi32_epi16(__A), w = (__v8hu)__W;
-  for (int __i = 0; __i < 8; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_maskz_cvtusepi32_epi16(__mmask8 __U, __m256i __A) {
-  __v8hu __r = (__v8hu)_mm256_cvtusepi32_epi16(__A);
-  for (int __i = 0; __i < 8; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtusepi32_storeu_epi16(void * __P, __mmask8 __U, __m256i __A) {
-  __v8hu r = (__v8hu)_mm256_cvtusepi32_epi16(__A);
-  __bcc_w_u *__p = (__bcc_w_u *)__P;
-  for (int __i = 0; __i < 8; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_cvtepi64_epi8(__m256i __A) {
-  __v4du a = (__v4du)__A;
-  __v16qu __r = (__v16qu){0};
-  for (int __i = 0; __i < 4; __i++)
-    __r[__i] = a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtepi64_epi8(__m128i __W, __mmask8 __U, __m256i __A) {
-  __v16qu __r = (__v16qu)_mm256_cvtepi64_epi8(__A), w = (__v16qu)__W;
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_maskz_cvtepi64_epi8(__mmask8 __U, __m256i __A) {
-  __v16qu __r = (__v16qu)_mm256_cvtepi64_epi8(__A);
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtepi64_storeu_epi8(void * __P, __mmask8 __U, __m256i __A) {
-  __v16qu r = (__v16qu)_mm256_cvtepi64_epi8(__A);
-  __bcc_b_u *__p = (__bcc_b_u *)__P;
-  for (int __i = 0; __i < 4; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_cvtsepi64_epi8(__m256i __A) {
-  __v4di a = (__v4di)__A;
-  __v16qu __r = (__v16qu){0};
-  for (int __i = 0; __i < 4; __i++)
-    __r[__i] = a[__i] > 127 ? 127 : a[__i] < -128 ? -128 : a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtsepi64_epi8(__m128i __W, __mmask8 __U, __m256i __A) {
-  __v16qu __r = (__v16qu)_mm256_cvtsepi64_epi8(__A), w = (__v16qu)__W;
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_maskz_cvtsepi64_epi8(__mmask8 __U, __m256i __A) {
-  __v16qu __r = (__v16qu)_mm256_cvtsepi64_epi8(__A);
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtsepi64_storeu_epi8(void * __P, __mmask8 __U, __m256i __A) {
-  __v16qu r = (__v16qu)_mm256_cvtsepi64_epi8(__A);
-  __bcc_b_u *__p = (__bcc_b_u *)__P;
-  for (int __i = 0; __i < 4; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_cvtusepi64_epi8(__m256i __A) {
-  __v4du a = (__v4du)__A;
-  __v16qu __r = (__v16qu){0};
-  for (int __i = 0; __i < 4; __i++)
-    __r[__i] = a[__i] > 255u ? 255u : a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtusepi64_epi8(__m128i __W, __mmask8 __U, __m256i __A) {
-  __v16qu __r = (__v16qu)_mm256_cvtusepi64_epi8(__A), w = (__v16qu)__W;
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_maskz_cvtusepi64_epi8(__mmask8 __U, __m256i __A) {
-  __v16qu __r = (__v16qu)_mm256_cvtusepi64_epi8(__A);
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtusepi64_storeu_epi8(void * __P, __mmask8 __U, __m256i __A) {
-  __v16qu r = (__v16qu)_mm256_cvtusepi64_epi8(__A);
-  __bcc_b_u *__p = (__bcc_b_u *)__P;
-  for (int __i = 0; __i < 4; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_cvtepi64_epi16(__m256i __A) {
-  __v4du a = (__v4du)__A;
-  __v8hu __r = (__v8hu){0};
-  for (int __i = 0; __i < 4; __i++)
-    __r[__i] = a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtepi64_epi16(__m128i __W, __mmask8 __U, __m256i __A) {
-  __v8hu __r = (__v8hu)_mm256_cvtepi64_epi16(__A), w = (__v8hu)__W;
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_maskz_cvtepi64_epi16(__mmask8 __U, __m256i __A) {
-  __v8hu __r = (__v8hu)_mm256_cvtepi64_epi16(__A);
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtepi64_storeu_epi16(void * __P, __mmask8 __U, __m256i __A) {
-  __v8hu r = (__v8hu)_mm256_cvtepi64_epi16(__A);
-  __bcc_w_u *__p = (__bcc_w_u *)__P;
-  for (int __i = 0; __i < 4; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_cvtsepi64_epi16(__m256i __A) {
-  __v4di a = (__v4di)__A;
-  __v8hu __r = (__v8hu){0};
-  for (int __i = 0; __i < 4; __i++)
-    __r[__i] = a[__i] > 32767 ? 32767 : a[__i] < -32768 ? -32768 : a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtsepi64_epi16(__m128i __W, __mmask8 __U, __m256i __A) {
-  __v8hu __r = (__v8hu)_mm256_cvtsepi64_epi16(__A), w = (__v8hu)__W;
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_maskz_cvtsepi64_epi16(__mmask8 __U, __m256i __A) {
-  __v8hu __r = (__v8hu)_mm256_cvtsepi64_epi16(__A);
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtsepi64_storeu_epi16(void * __P, __mmask8 __U, __m256i __A) {
-  __v8hu r = (__v8hu)_mm256_cvtsepi64_epi16(__A);
-  __bcc_w_u *__p = (__bcc_w_u *)__P;
-  for (int __i = 0; __i < 4; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_cvtusepi64_epi16(__m256i __A) {
-  __v4du a = (__v4du)__A;
-  __v8hu __r = (__v8hu){0};
-  for (int __i = 0; __i < 4; __i++)
-    __r[__i] = a[__i] > 65535u ? 65535u : a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtusepi64_epi16(__m128i __W, __mmask8 __U, __m256i __A) {
-  __v8hu __r = (__v8hu)_mm256_cvtusepi64_epi16(__A), w = (__v8hu)__W;
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_maskz_cvtusepi64_epi16(__mmask8 __U, __m256i __A) {
-  __v8hu __r = (__v8hu)_mm256_cvtusepi64_epi16(__A);
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtusepi64_storeu_epi16(void * __P, __mmask8 __U, __m256i __A) {
-  __v8hu r = (__v8hu)_mm256_cvtusepi64_epi16(__A);
-  __bcc_w_u *__p = (__bcc_w_u *)__P;
-  for (int __i = 0; __i < 4; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_cvtepi64_epi32(__m256i __A) {
-  __v4du a = (__v4du)__A;
-  __v4su __r = (__v4su){0};
-  for (int __i = 0; __i < 4; __i++)
-    __r[__i] = a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtepi64_epi32(__m128i __W, __mmask8 __U, __m256i __A) {
-  __v4su __r = (__v4su)_mm256_cvtepi64_epi32(__A), w = (__v4su)__W;
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_maskz_cvtepi64_epi32(__mmask8 __U, __m256i __A) {
-  __v4su __r = (__v4su)_mm256_cvtepi64_epi32(__A);
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtepi64_storeu_epi32(void * __P, __mmask8 __U, __m256i __A) {
-  __v4su r = (__v4su)_mm256_cvtepi64_epi32(__A);
-  __bcc_d_u *__p = (__bcc_d_u *)__P;
-  for (int __i = 0; __i < 4; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_cvtsepi64_epi32(__m256i __A) {
-  __v4di a = (__v4di)__A;
-  __v4su __r = (__v4su){0};
-  for (int __i = 0; __i < 4; __i++)
-    __r[__i] = a[__i] > 2147483647 ? 2147483647 : a[__i] < -2147483648 ? -2147483648 : a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtsepi64_epi32(__m128i __W, __mmask8 __U, __m256i __A) {
-  __v4su __r = (__v4su)_mm256_cvtsepi64_epi32(__A), w = (__v4su)__W;
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_maskz_cvtsepi64_epi32(__mmask8 __U, __m256i __A) {
-  __v4su __r = (__v4su)_mm256_cvtsepi64_epi32(__A);
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtsepi64_storeu_epi32(void * __P, __mmask8 __U, __m256i __A) {
-  __v4su r = (__v4su)_mm256_cvtsepi64_epi32(__A);
-  __bcc_d_u *__p = (__bcc_d_u *)__P;
-  for (int __i = 0; __i < 4; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_cvtusepi64_epi32(__m256i __A) {
-  __v4du a = (__v4du)__A;
-  __v4su __r = (__v4su){0};
-  for (int __i = 0; __i < 4; __i++)
-    __r[__i] = a[__i] > 4294967295u ? 4294967295u : a[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtusepi64_epi32(__m128i __W, __mmask8 __U, __m256i __A) {
-  __v4su __r = (__v4su)_mm256_cvtusepi64_epi32(__A), w = (__v4su)__W;
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = w[__i];
-  return (__m128i)__r;
-}
-
-static __inline__ __m128i __BCC_ATTRS_AVX512VL_256
-_mm256_maskz_cvtusepi64_epi32(__mmask8 __U, __m256i __A) {
-  __v4su __r = (__v4su)_mm256_cvtusepi64_epi32(__A);
-  for (int __i = 0; __i < 4; __i++)
-    if (!(__U >> __i & 1))
-      __r[__i] = 0;
-  return (__m128i)__r;
-}
-
-static __inline__ void __BCC_ATTRS_AVX512VL_256
-_mm256_mask_cvtusepi64_storeu_epi32(void * __P, __mmask8 __U, __m256i __A) {
-  __v4su r = (__v4su)_mm256_cvtusepi64_epi32(__A);
-  __bcc_d_u *__p = (__bcc_d_u *)__P;
-  for (int __i = 0; __i < 4; __i++)
-    if (__U >> __i & 1)
-      __p[__i] = r[__i];
-}
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 11)), (__m256)__bcc_sel_d256((U), (__m256i)__bcc_unchecked_mm256_insertf32x4((A), (B), (I)), (__m256i){0})))
 
 #endif /* __AVX512VLINTRIN_H */

@@ -174,76 +174,76 @@ _mm512_maskz_xor_pd(__mmask8 __U, __m512d __A, __m512d __B) {
   (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 11)), (__m512i)__bcc_sel_d512((U), (__m512i)__bcc_unchecked_mm512_inserti32x8((A), (B), (I)), (__m512i){0})))
 
 #define _mm512_extracti64x2_epi64(A, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 2, 0)), __extension__ ({ __typeof__((A)) __bcc_A_mm512_extracti64x2_epi64 = (A); (__m128i)__bcc_avx512dq_q128(__builtin_shufflevector((__v8di)(__bcc_A_mm512_extracti64x2_epi64), (__v8di)(__bcc_A_mm512_extracti64x2_epi64), ((I) & 3) * 2 + 0, ((I) & 3) * 2 + 1)); })))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 2, 82)), __extension__ ({ __typeof__((A)) __bcc_A_mm512_extracti64x2_epi64 = (A); (__m128i)__bcc_avx512dq_q128(__builtin_shufflevector((__v8di)(__bcc_A_mm512_extracti64x2_epi64), (__v8di)(__bcc_A_mm512_extracti64x2_epi64), ((I) & 3) * 2 + 0, ((I) & 3) * 2 + 1)); })))
 
 #define __bcc_unchecked_mm512_extracti64x2_epi64(A, I) \
   (__extension__ ({ __typeof__((A)) __bcc_A_mm512_extracti64x2_epi64 = (A); (__m128i)__bcc_avx512dq_q128(__builtin_shufflevector((__v8di)(__bcc_A_mm512_extracti64x2_epi64), (__v8di)(__bcc_A_mm512_extracti64x2_epi64), ((I) & 3) * 2 + 0, ((I) & 3) * 2 + 1)); }))
 
 #define _mm512_mask_extracti64x2_epi64(W, U, A, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 2, 0)), (__m128i)__bcc_sel_q128((U), (__m128i)__bcc_unchecked_mm512_extracti64x2_epi64((A), (I)), (__m128i)(W))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 2, 82)), (__m128i)__bcc_sel_q128((U), (__m128i)__bcc_unchecked_mm512_extracti64x2_epi64((A), (I)), (__m128i)(W))))
 
 #define _mm512_maskz_extracti64x2_epi64(U, A, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 2, 0)), (__m128i)__bcc_sel_q128((U), (__m128i)__bcc_unchecked_mm512_extracti64x2_epi64((A), (I)), (__m128i){0})))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 2, 82)), (__m128i)__bcc_sel_q128((U), (__m128i)__bcc_unchecked_mm512_extracti64x2_epi64((A), (I)), (__m128i){0})))
 
 #define _mm512_inserti64x2(A, B, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 2, 0)), __extension__ ({ __typeof__((B)) __bcc_B_mm512_inserti64x2 = (B); (__m512i)__bcc_avx512dq_q512(__builtin_shufflevector((__v8di)(A), __builtin_shufflevector((__v2di)(__bcc_B_mm512_inserti64x2), (__v2di)(__bcc_B_mm512_inserti64x2), 0, 1, -1, -1, -1, -1, -1, -1), (((I) & 3) == 0 ? 8 + 0 : 0), (((I) & 3) == 0 ? 8 + 1 : 1), (((I) & 3) == 1 ? 8 + 0 : 2), (((I) & 3) == 1 ? 8 + 1 : 3), (((I) & 3) == 2 ? 8 + 0 : 4), (((I) & 3) == 2 ? 8 + 1 : 5), (((I) & 3) == 3 ? 8 + 0 : 6), (((I) & 3) == 3 ? 8 + 1 : 7))); })))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 2, 82)), __extension__ ({ __typeof__((B)) __bcc_B_mm512_inserti64x2 = (B); (__m512i)__bcc_avx512dq_q512(__builtin_shufflevector((__v8di)(A), __builtin_shufflevector((__v2di)(__bcc_B_mm512_inserti64x2), (__v2di)(__bcc_B_mm512_inserti64x2), 0, 1, -1, -1, -1, -1, -1, -1), (((I) & 3) == 0 ? 8 + 0 : 0), (((I) & 3) == 0 ? 8 + 1 : 1), (((I) & 3) == 1 ? 8 + 0 : 2), (((I) & 3) == 1 ? 8 + 1 : 3), (((I) & 3) == 2 ? 8 + 0 : 4), (((I) & 3) == 2 ? 8 + 1 : 5), (((I) & 3) == 3 ? 8 + 0 : 6), (((I) & 3) == 3 ? 8 + 1 : 7))); })))
 
 #define __bcc_unchecked_mm512_inserti64x2(A, B, I) \
   (__extension__ ({ __typeof__((B)) __bcc_B_mm512_inserti64x2 = (B); (__m512i)__bcc_avx512dq_q512(__builtin_shufflevector((__v8di)(A), __builtin_shufflevector((__v2di)(__bcc_B_mm512_inserti64x2), (__v2di)(__bcc_B_mm512_inserti64x2), 0, 1, -1, -1, -1, -1, -1, -1), (((I) & 3) == 0 ? 8 + 0 : 0), (((I) & 3) == 0 ? 8 + 1 : 1), (((I) & 3) == 1 ? 8 + 0 : 2), (((I) & 3) == 1 ? 8 + 1 : 3), (((I) & 3) == 2 ? 8 + 0 : 4), (((I) & 3) == 2 ? 8 + 1 : 5), (((I) & 3) == 3 ? 8 + 0 : 6), (((I) & 3) == 3 ? 8 + 1 : 7))); }))
 
 #define _mm512_mask_inserti64x2(W, U, A, B, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 2, 0)), (__m512i)__bcc_sel_q512((U), (__m512i)__bcc_unchecked_mm512_inserti64x2((A), (B), (I)), (__m512i)(W))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 2, 82)), (__m512i)__bcc_sel_q512((U), (__m512i)__bcc_unchecked_mm512_inserti64x2((A), (B), (I)), (__m512i)(W))))
 
 #define _mm512_maskz_inserti64x2(U, A, B, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 2, 0)), (__m512i)__bcc_sel_q512((U), (__m512i)__bcc_unchecked_mm512_inserti64x2((A), (B), (I)), (__m512i){0})))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 2, 82)), (__m512i)__bcc_sel_q512((U), (__m512i)__bcc_unchecked_mm512_inserti64x2((A), (B), (I)), (__m512i){0})))
 
 #define _mm512_extractf32x8_ps(A, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 0)), __extension__ ({ __typeof__((A)) __bcc_A_mm512_extractf32x8_ps = (A); (__m256)__bcc_avx512dq_ps256(__builtin_shufflevector((__v16sf)(__bcc_A_mm512_extractf32x8_ps), (__v16sf)(__bcc_A_mm512_extractf32x8_ps), ((I) & 1) * 8 + 0, ((I) & 1) * 8 + 1, ((I) & 1) * 8 + 2, ((I) & 1) * 8 + 3, ((I) & 1) * 8 + 4, ((I) & 1) * 8 + 5, ((I) & 1) * 8 + 6, ((I) & 1) * 8 + 7)); })))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 81)), __extension__ ({ __typeof__((A)) __bcc_A_mm512_extractf32x8_ps = (A); (__m256)__bcc_avx512dq_ps256(__builtin_shufflevector((__v16sf)(__bcc_A_mm512_extractf32x8_ps), (__v16sf)(__bcc_A_mm512_extractf32x8_ps), ((I) & 1) * 8 + 0, ((I) & 1) * 8 + 1, ((I) & 1) * 8 + 2, ((I) & 1) * 8 + 3, ((I) & 1) * 8 + 4, ((I) & 1) * 8 + 5, ((I) & 1) * 8 + 6, ((I) & 1) * 8 + 7)); })))
 
 #define __bcc_unchecked_mm512_extractf32x8_ps(A, I) \
   (__extension__ ({ __typeof__((A)) __bcc_A_mm512_extractf32x8_ps = (A); (__m256)__bcc_avx512dq_ps256(__builtin_shufflevector((__v16sf)(__bcc_A_mm512_extractf32x8_ps), (__v16sf)(__bcc_A_mm512_extractf32x8_ps), ((I) & 1) * 8 + 0, ((I) & 1) * 8 + 1, ((I) & 1) * 8 + 2, ((I) & 1) * 8 + 3, ((I) & 1) * 8 + 4, ((I) & 1) * 8 + 5, ((I) & 1) * 8 + 6, ((I) & 1) * 8 + 7)); }))
 
 #define _mm512_mask_extractf32x8_ps(W, U, A, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 0)), (__m256)__bcc_sel_d256((U), (__m256i)__bcc_unchecked_mm512_extractf32x8_ps((A), (I)), (__m256i)(W))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 81)), (__m256)__bcc_sel_d256((U), (__m256i)__bcc_unchecked_mm512_extractf32x8_ps((A), (I)), (__m256i)(W))))
 
 #define _mm512_maskz_extractf32x8_ps(U, A, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 0)), (__m256)__bcc_sel_d256((U), (__m256i)__bcc_unchecked_mm512_extractf32x8_ps((A), (I)), (__m256i){0})))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 81)), (__m256)__bcc_sel_d256((U), (__m256i)__bcc_unchecked_mm512_extractf32x8_ps((A), (I)), (__m256i){0})))
 
 #define _mm512_insertf32x8(A, B, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 0)), __extension__ ({ __typeof__((B)) __bcc_B_mm512_insertf32x8 = (B); (__m512)__bcc_avx512dq_ps512(__builtin_shufflevector((__v16sf)(A), __builtin_shufflevector((__v8sf)(__bcc_B_mm512_insertf32x8), (__v8sf)(__bcc_B_mm512_insertf32x8), 0, 1, 2, 3, 4, 5, 6, 7, -1, -1, -1, -1, -1, -1, -1, -1), (((I) & 1) == 0 ? 16 + 0 : 0), (((I) & 1) == 0 ? 16 + 1 : 1), (((I) & 1) == 0 ? 16 + 2 : 2), (((I) & 1) == 0 ? 16 + 3 : 3), (((I) & 1) == 0 ? 16 + 4 : 4), (((I) & 1) == 0 ? 16 + 5 : 5), (((I) & 1) == 0 ? 16 + 6 : 6), (((I) & 1) == 0 ? 16 + 7 : 7), (((I) & 1) == 1 ? 16 + 0 : 8), (((I) & 1) == 1 ? 16 + 1 : 9), (((I) & 1) == 1 ? 16 + 2 : 10), (((I) & 1) == 1 ? 16 + 3 : 11), (((I) & 1) == 1 ? 16 + 4 : 12), (((I) & 1) == 1 ? 16 + 5 : 13), (((I) & 1) == 1 ? 16 + 6 : 14), (((I) & 1) == 1 ? 16 + 7 : 15))); })))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 11)), __extension__ ({ __typeof__((B)) __bcc_B_mm512_insertf32x8 = (B); (__m512)__bcc_avx512dq_ps512(__builtin_shufflevector((__v16sf)(A), __builtin_shufflevector((__v8sf)(__bcc_B_mm512_insertf32x8), (__v8sf)(__bcc_B_mm512_insertf32x8), 0, 1, 2, 3, 4, 5, 6, 7, -1, -1, -1, -1, -1, -1, -1, -1), (((I) & 1) == 0 ? 16 + 0 : 0), (((I) & 1) == 0 ? 16 + 1 : 1), (((I) & 1) == 0 ? 16 + 2 : 2), (((I) & 1) == 0 ? 16 + 3 : 3), (((I) & 1) == 0 ? 16 + 4 : 4), (((I) & 1) == 0 ? 16 + 5 : 5), (((I) & 1) == 0 ? 16 + 6 : 6), (((I) & 1) == 0 ? 16 + 7 : 7), (((I) & 1) == 1 ? 16 + 0 : 8), (((I) & 1) == 1 ? 16 + 1 : 9), (((I) & 1) == 1 ? 16 + 2 : 10), (((I) & 1) == 1 ? 16 + 3 : 11), (((I) & 1) == 1 ? 16 + 4 : 12), (((I) & 1) == 1 ? 16 + 5 : 13), (((I) & 1) == 1 ? 16 + 6 : 14), (((I) & 1) == 1 ? 16 + 7 : 15))); })))
 
 #define __bcc_unchecked_mm512_insertf32x8(A, B, I) \
   (__extension__ ({ __typeof__((B)) __bcc_B_mm512_insertf32x8 = (B); (__m512)__bcc_avx512dq_ps512(__builtin_shufflevector((__v16sf)(A), __builtin_shufflevector((__v8sf)(__bcc_B_mm512_insertf32x8), (__v8sf)(__bcc_B_mm512_insertf32x8), 0, 1, 2, 3, 4, 5, 6, 7, -1, -1, -1, -1, -1, -1, -1, -1), (((I) & 1) == 0 ? 16 + 0 : 0), (((I) & 1) == 0 ? 16 + 1 : 1), (((I) & 1) == 0 ? 16 + 2 : 2), (((I) & 1) == 0 ? 16 + 3 : 3), (((I) & 1) == 0 ? 16 + 4 : 4), (((I) & 1) == 0 ? 16 + 5 : 5), (((I) & 1) == 0 ? 16 + 6 : 6), (((I) & 1) == 0 ? 16 + 7 : 7), (((I) & 1) == 1 ? 16 + 0 : 8), (((I) & 1) == 1 ? 16 + 1 : 9), (((I) & 1) == 1 ? 16 + 2 : 10), (((I) & 1) == 1 ? 16 + 3 : 11), (((I) & 1) == 1 ? 16 + 4 : 12), (((I) & 1) == 1 ? 16 + 5 : 13), (((I) & 1) == 1 ? 16 + 6 : 14), (((I) & 1) == 1 ? 16 + 7 : 15))); }))
 
 #define _mm512_mask_insertf32x8(W, U, A, B, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 0)), (__m512)__bcc_sel_d512((U), (__m512i)__bcc_unchecked_mm512_insertf32x8((A), (B), (I)), (__m512i)(W))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 11)), (__m512)__bcc_sel_d512((U), (__m512i)__bcc_unchecked_mm512_insertf32x8((A), (B), (I)), (__m512i)(W))))
 
 #define _mm512_maskz_insertf32x8(U, A, B, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 0)), (__m512)__bcc_sel_d512((U), (__m512i)__bcc_unchecked_mm512_insertf32x8((A), (B), (I)), (__m512i){0})))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 1, 11)), (__m512)__bcc_sel_d512((U), (__m512i)__bcc_unchecked_mm512_insertf32x8((A), (B), (I)), (__m512i){0})))
 
 #define _mm512_extractf64x2_pd(A, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 2, 0)), __extension__ ({ __typeof__((A)) __bcc_A_mm512_extractf64x2_pd = (A); (__m128d)__bcc_avx512dq_pd128(__builtin_shufflevector((__v8df)(__bcc_A_mm512_extractf64x2_pd), (__v8df)(__bcc_A_mm512_extractf64x2_pd), ((I) & 3) * 2 + 0, ((I) & 3) * 2 + 1)); })))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 2, 82)), __extension__ ({ __typeof__((A)) __bcc_A_mm512_extractf64x2_pd = (A); (__m128d)__bcc_avx512dq_pd128(__builtin_shufflevector((__v8df)(__bcc_A_mm512_extractf64x2_pd), (__v8df)(__bcc_A_mm512_extractf64x2_pd), ((I) & 3) * 2 + 0, ((I) & 3) * 2 + 1)); })))
 
 #define __bcc_unchecked_mm512_extractf64x2_pd(A, I) \
   (__extension__ ({ __typeof__((A)) __bcc_A_mm512_extractf64x2_pd = (A); (__m128d)__bcc_avx512dq_pd128(__builtin_shufflevector((__v8df)(__bcc_A_mm512_extractf64x2_pd), (__v8df)(__bcc_A_mm512_extractf64x2_pd), ((I) & 3) * 2 + 0, ((I) & 3) * 2 + 1)); }))
 
 #define _mm512_mask_extractf64x2_pd(W, U, A, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 2, 0)), (__m128d)__bcc_sel_q128((U), (__m128i)__bcc_unchecked_mm512_extractf64x2_pd((A), (I)), (__m128i)(W))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 2, 82)), (__m128d)__bcc_sel_q128((U), (__m128i)__bcc_unchecked_mm512_extractf64x2_pd((A), (I)), (__m128i)(W))))
 
 #define _mm512_maskz_extractf64x2_pd(U, A, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 2, 0)), (__m128d)__bcc_sel_q128((U), (__m128i)__bcc_unchecked_mm512_extractf64x2_pd((A), (I)), (__m128i){0})))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 2, 82)), (__m128d)__bcc_sel_q128((U), (__m128i)__bcc_unchecked_mm512_extractf64x2_pd((A), (I)), (__m128i){0})))
 
 #define _mm512_insertf64x2(A, B, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 2, 0)), __extension__ ({ __typeof__((B)) __bcc_B_mm512_insertf64x2 = (B); (__m512d)__bcc_avx512dq_pd512(__builtin_shufflevector((__v8df)(A), __builtin_shufflevector((__v2df)(__bcc_B_mm512_insertf64x2), (__v2df)(__bcc_B_mm512_insertf64x2), 0, 1, -1, -1, -1, -1, -1, -1), (((I) & 3) == 0 ? 8 + 0 : 0), (((I) & 3) == 0 ? 8 + 1 : 1), (((I) & 3) == 1 ? 8 + 0 : 2), (((I) & 3) == 1 ? 8 + 1 : 3), (((I) & 3) == 2 ? 8 + 0 : 4), (((I) & 3) == 2 ? 8 + 1 : 5), (((I) & 3) == 3 ? 8 + 0 : 6), (((I) & 3) == 3 ? 8 + 1 : 7))); })))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 2, 82)), __extension__ ({ __typeof__((B)) __bcc_B_mm512_insertf64x2 = (B); (__m512d)__bcc_avx512dq_pd512(__builtin_shufflevector((__v8df)(A), __builtin_shufflevector((__v2df)(__bcc_B_mm512_insertf64x2), (__v2df)(__bcc_B_mm512_insertf64x2), 0, 1, -1, -1, -1, -1, -1, -1), (((I) & 3) == 0 ? 8 + 0 : 0), (((I) & 3) == 0 ? 8 + 1 : 1), (((I) & 3) == 1 ? 8 + 0 : 2), (((I) & 3) == 1 ? 8 + 1 : 3), (((I) & 3) == 2 ? 8 + 0 : 4), (((I) & 3) == 2 ? 8 + 1 : 5), (((I) & 3) == 3 ? 8 + 0 : 6), (((I) & 3) == 3 ? 8 + 1 : 7))); })))
 
 #define __bcc_unchecked_mm512_insertf64x2(A, B, I) \
   (__extension__ ({ __typeof__((B)) __bcc_B_mm512_insertf64x2 = (B); (__m512d)__bcc_avx512dq_pd512(__builtin_shufflevector((__v8df)(A), __builtin_shufflevector((__v2df)(__bcc_B_mm512_insertf64x2), (__v2df)(__bcc_B_mm512_insertf64x2), 0, 1, -1, -1, -1, -1, -1, -1), (((I) & 3) == 0 ? 8 + 0 : 0), (((I) & 3) == 0 ? 8 + 1 : 1), (((I) & 3) == 1 ? 8 + 0 : 2), (((I) & 3) == 1 ? 8 + 1 : 3), (((I) & 3) == 2 ? 8 + 0 : 4), (((I) & 3) == 2 ? 8 + 1 : 5), (((I) & 3) == 3 ? 8 + 0 : 6), (((I) & 3) == 3 ? 8 + 1 : 7))); }))
 
 #define _mm512_mask_insertf64x2(W, U, A, B, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 2, 0)), (__m512d)__bcc_sel_q512((U), (__m512i)__bcc_unchecked_mm512_insertf64x2((A), (B), (I)), (__m512i)(W))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 2, 82)), (__m512d)__bcc_sel_q512((U), (__m512i)__bcc_unchecked_mm512_insertf64x2((A), (B), (I)), (__m512i)(W))))
 
 #define _mm512_maskz_insertf64x2(U, A, B, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 2, 0)), (__m512d)__bcc_sel_q512((U), (__m512i)__bcc_unchecked_mm512_insertf64x2((A), (B), (I)), (__m512i){0})))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 2, 82)), (__m512d)__bcc_sel_q512((U), (__m512i)__bcc_unchecked_mm512_insertf64x2((A), (B), (I)), (__m512i){0})))
 
 static __inline__ __m512 __BCC_ATTRS_AVX512DQ_512
 _mm512_broadcast_f32x2(__m128 __A) {
@@ -469,7 +469,7 @@ __bcc_fpclass_ps512(__m512 __A, int __I) {
         k = f & 0x00400000u ? 1 : 128;
       else if (e == 0x7f800000u)
         k = neg ? 16 : 8;
-      else if (!e && !f)
+      else if (!e && (!f || __bcc_builtin_ia32_denormals_are_zero()))
         k = neg ? 4 : 2;
       else
         k = (!e ? 32 : 0) | (neg ? 64 : 0);
@@ -480,10 +480,10 @@ __bcc_fpclass_ps512(__m512 __A, int __I) {
 }
 
 #define _mm512_fpclass_ps_mask(A, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 0)), __bcc_fpclass_ps512((__m512)(A), __BCC_IMM(I))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 88)), __bcc_fpclass_ps512((__m512)(A), __BCC_IMM(I))))
 
 #define _mm512_mask_fpclass_ps_mask(U, A, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 0)), (__mmask16)((__mmask16)(U) & __bcc_fpclass_ps512((__m512)(A), __BCC_IMM(I)))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 88)), (__mmask16)((__mmask16)(U) & __bcc_fpclass_ps512((__m512)(A), __BCC_IMM(I)))))
 
 static __inline__ __mmask8 __BCC_ATTRS_AVX512DQ_512
 __bcc_fpclass_pd512(__m512d __A, int __I) {
@@ -497,7 +497,7 @@ __bcc_fpclass_pd512(__m512d __A, int __I) {
         k = f & 0x0008000000000000ull ? 1 : 128;
       else if (e == 0x7ff0000000000000ull)
         k = neg ? 16 : 8;
-      else if (!e && !f)
+      else if (!e && (!f || __bcc_builtin_ia32_denormals_are_zero()))
         k = neg ? 4 : 2;
       else
         k = (!e ? 32 : 0) | (neg ? 64 : 0);
@@ -508,10 +508,10 @@ __bcc_fpclass_pd512(__m512d __A, int __I) {
 }
 
 #define _mm512_fpclass_pd_mask(A, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 0)), __bcc_fpclass_pd512((__m512d)(A), __BCC_IMM(I))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 88)), __bcc_fpclass_pd512((__m512d)(A), __BCC_IMM(I))))
 
 #define _mm512_mask_fpclass_pd_mask(U, A, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 0)), (__mmask8)((__mmask8)(U) & __bcc_fpclass_pd512((__m512d)(A), __BCC_IMM(I)))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 88)), (__mmask8)((__mmask8)(U) & __bcc_fpclass_pd512((__m512d)(A), __BCC_IMM(I)))))
 
 static __inline__ __mmask16 __BCC_ATTRS_AVX512DQ_512
 _mm512_movepi32_mask(__m512i __A) {

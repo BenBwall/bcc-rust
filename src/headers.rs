@@ -191,6 +191,11 @@ pub(crate) fn text(name: &Path) -> Option<&'static str> {
         | "avx512ifmaintrin.h" => include_str!("headers/avx512ifmaintrin.h"),
         | "gfniintrin.h" => include_str!("headers/gfniintrin.h"),
         | "avx512vbmi2intrin.h" => include_str!("headers/avx512vbmi2intrin.h"),
+        | "__bcc_avx512_more.h" => include_str!("headers/__bcc_avx512_more.h"),
+        | "__bcc_avx512_more_helpers.h" => include_str!("headers/__bcc_avx512_more_helpers.h"),
+        | "__bcc_avx512f_more.h" => include_str!("headers/__bcc_avx512f_more.h"),
+        | "__bcc_avx512bw_more.h" => include_str!("headers/__bcc_avx512bw_more.h"),
+        | "__bcc_avx512vl_more.h" => include_str!("headers/__bcc_avx512vl_more.h"),
         | "avx512dqintrin.h" => include_str!("headers/avx512dqintrin.h"),
         | "avx512vldqintrin.h" => include_str!("headers/avx512vldqintrin.h"),
         | _ => return None,
@@ -203,8 +208,15 @@ pub(crate) fn text(name: &Path) -> Option<&'static str> {
 /// (`translation_phases/preprocessing/lazy_headers.rs`).
 pub(crate) const LAZY_INTRINSICS: &str = "__bcc_avx512.h";
 
-/// Whether `path` is the embedded [`LAZY_INTRINSICS`].
-pub(crate) fn is_lazy_intrinsics(path: &Path) -> bool {
+/// The header [`LAZY_INTRINSICS`] includes the rarer AVX-512 intrinsics
+/// through (AVX512DQ and phase 3 of `docs/design/avx512.md`), which a lazy
+/// pass that has the others leaves out until the translation unit names
+/// what they declare.
+pub(crate) const LAZY_MORE_INTRINSICS: &str = "__bcc_avx512_more.h";
+
+/// Whether `path` is the embedded `name`, one of [`LAZY_INTRINSICS`] and
+/// [`LAZY_MORE_INTRINSICS`].
+pub(crate) fn is_embedded_header(path: &Path, name: &str) -> bool {
     path.strip_prefix(DIRECTORY)
-        .is_ok_and(|name| name == Path::new(LAZY_INTRINSICS))
+        .is_ok_and(|embedded| embedded == Path::new(name))
 }
