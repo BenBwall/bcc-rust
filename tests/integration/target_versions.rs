@@ -981,7 +981,10 @@ __attribute__((target("avx512dq"))) int f(const int *p) {
   V64 x; __builtin_memcpy(&x, p, 64); return twice64(x)[0];
 }
 "#;
-        emit_ir(&["-w"], source);
+        let ir = emit_ir(&["-w"], source);
+        for call in ["call @twice32(", "call @twice64("] {
+            assert!(ir.contains(call), "{call}\n{ir}");
+        }
     }
 
     /// A function has one address in a program: in each unit that takes
