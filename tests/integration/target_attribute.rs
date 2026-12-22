@@ -573,19 +573,15 @@ mod tests {
         let g = attributes_of(&text, "g");
         assert!(g.contains("+bmi,") && g.contains("+movbe"), "{g}");
         // Clang: a declaration keeps its first; another text on a
-        // redeclaration is multiversioning, which bcc refuses.
+        // redeclaration is multiversioning (`target_versions.rs`).
         let first =
             "__attribute__((target(\"bmi\"), target(\"movbe\"))) int g(int x) { return x; }\n";
         let g = attributes_of(&llvm(&["--clang-mode"], first), "g");
         assert!(g.contains("+bmi") && !g.contains("movbe"), "{g}");
         let versions = "__attribute__((target(\"avx2\"))) int \
                         f(int);\n__attribute__((target(\"bmi2\"))) int f(int x) { return x; }\n";
-        let output = bcc(&["--clang-mode", "-c", "-o", "/dev/null"], versions);
-        assert!(
-            stderr(&output).contains("function multiversioning other than `target_clones`"),
-            "{}",
-            stderr(&output)
-        );
+        let text = llvm(&["--clang-mode"], versions);
+        assert!(attributes_of(&text, "f.bmi2").contains("+bmi2"), "{text}");
         // Clang ignores an attribute after the definition.
         let late = "int f(int x) { return x; }\n__attribute__((target(\"bmi2\"))) int f(int);\n";
         let output = bcc(&["--clang-mode", "-fsyntax-only"], late);

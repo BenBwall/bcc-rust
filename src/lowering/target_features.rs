@@ -150,7 +150,14 @@ impl Unit<'_, '_, '_> {
     }
 
     /// Function `binding`'s `target` attribute, read over the command line.
+    /// A multiversioned function has none of its own: calls reach its
+    /// versions through the resolver, and Clang passes their arguments as
+    /// the unit's features have them; a version's body has its version's
+    /// features ([`Self::code_target`]).
     pub(super) fn attribute_target(&self, binding: usize) -> Option<&FunctionTarget> {
+        if self.target_versions(binding).is_some() {
+            return None;
+        }
         self.sema
             .entity_attributes(binding)
             .and_then(|attributes| attributes.target)

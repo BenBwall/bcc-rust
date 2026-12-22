@@ -41,7 +41,13 @@
 //! before the constructors, as for any GNU indirect function, and reads
 //! `__cpu_model` in the compiler's order. So of `avx2`, `sse4.2` and
 //! `default` the `avx2` version runs, of `avx512f` and `default` the
-//! default, and of `fma4` (an AMD feature) and `default` the default.
+//! default, and of `fma4` (an AMD feature) and `default` the default. A
+//! function Clang's `target` attribute multiversions runs the version its
+//! resolver (`lowering/target_versions.rs`) chooses by the same answers, in
+//! Clang's priority: no `arch=` version, as `__cpu_model` names no
+//! processor, and of `avx2` and `sse4.2,popcnt` the `avx2` one. A program
+//! that defines `__cpu_model`, `__cpu_features2` and `__cpu_indicator_init`
+//! itself describes another processor, which the resolver then reads.
 //!
 //! Intel SDM Vol. 2A, "CPUID—CPU Identification"; Vol. 1, §13.3. GCC's
 //! `common/config/i386/cpuinfo.h`, which libgcc's `__cpu_indicator_init`

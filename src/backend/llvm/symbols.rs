@@ -377,8 +377,13 @@ pub(super) fn special_arrays<'id>(
                 .body
                 .as_ref()
                 .is_some_and(|body| body.uses_opcode(&[crate::ir::Opcode::ApplyArgs]));
+        // An indirect function is no member LLVM takes: its resolver,
+        // which the unit defines, is kept instead.
         if function.attributes.used || reads_arguments {
-            used.push(functions[id.index()]);
+            used.push(match function.attributes.ifunc {
+                | Some(Symbol::Function(resolver)) => functions[resolver.index()],
+                | _ => functions[id.index()],
+            });
         }
     }
     for (id, global) in module.globals() {

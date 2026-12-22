@@ -203,6 +203,11 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
             self.module
                 .declare_function(resolver_name, resolver_signature, resolver_linkage);
         self.module.function_mut(resolver).nothrow = true;
+        exempt_resolver(
+            &mut self.module,
+            resolver,
+            self.context.configuration.code_options().hardening,
+        );
         self.module.function_mut(func).linkage = linkage;
         let mut attributes = self.module.symbol_attributes(Symbol::Function(func));
         attributes.ifunc = Some(Symbol::Function(resolver));
@@ -400,4 +405,25 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
     pub(super) fn enter_clone(&mut self, func: Option<FuncId>) {
         self.current_clone = func.and_then(|func| Some((func, *self.clone_bodies.get(&func)?)));
     }
+}
+
+/// Keeps the protections and instrumentation the command line asks for out
+/// of a resolver bcc writes, as Clang keeps them out of its own
+/// (`setMultiVersionResolverAttributes`): the loader runs it while it
+/// applies relocations, before the thread pointer that holds the stack
+/// protector's canary, or a sanitizer's runtime, is set up in a static
+/// executable. Each is marked only under its option, which leaves the
+/// module as it was without them.
+pub(super) fn exempt_resolver(
+    module: &mut crate::ir::Module<'_>,
+    resolver: FuncId,
+    hardening: crate::target::Hardening,
+) {
+    let function = module.function_mut(resolver);
+    function.no_stack_protector = hardening.stack_protector != crate::target::StackProtector::Off;
+    function.no_instrument = hardening.instrument_functions;
+    function.no_sanitize = crate::ir::NoSanitize {
+        address: hardening.sanitize_address,
+        thread:  hardening.sanitize_thread,
+    };
 }

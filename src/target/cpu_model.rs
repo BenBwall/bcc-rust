@@ -593,6 +593,110 @@ pub(crate) fn clone_priority(name: &str, clang: bool) -> Option<usize> {
     table.iter().position(|&feature| feature == name)
 }
 
+/// The processors Clang 23 makes an `arch=` version of a function for, in
+/// name order, each with its key feature: Clang ranks a processor's version
+/// just above the version of that feature (`getFMVPriority` in
+/// `clang/lib/Basic/Targets/X86.cpp` gives it twice the feature's priority
+/// and one), and a processor whose key feature has no priority (`None`)
+/// just above the default. Measured from Clang 23's resolvers with every
+/// feature version beside the processor's
+/// (`scripts/measure_x86_multiversion_processors.py`); the other processor
+/// names of [`PROCESSORS`] are no processor its `target` knows.
+const CLANG_ARCH_KEYS: &[(&str, Option<&str>)] = &[
+    ("alderlake", Some("avx2")),
+    ("amdfam10", Some("sse4a")),
+    ("arrowlake", Some("avx2")),
+    ("arrowlake-s", Some("avx2")),
+    ("atom", Some("ssse3")),
+    ("barcelona", Some("sse4a")),
+    ("bdver1", Some("xop")),
+    ("bdver2", Some("fma")),
+    ("bdver3", Some("fma")),
+    ("bdver4", Some("avx2")),
+    ("bonnell", Some("ssse3")),
+    ("broadwell", Some("avx2")),
+    ("btver1", Some("sse4a")),
+    ("btver2", Some("bmi")),
+    ("c86-4g-m4", Some("avx2")),
+    ("c86-4g-m6", Some("avx2")),
+    ("c86-4g-m7", Some("avx512vbmi2")),
+    ("c86-4g-m8", Some("avx512vbmi2")),
+    ("cannonlake", Some("avx512vbmi")),
+    ("cascadelake", Some("avx512vnni")),
+    ("clearwaterforest", Some("avx2")),
+    ("cooperlake", Some("avx512bf16")),
+    ("core2", Some("ssse3")),
+    ("corei7", Some("sse4.2")),
+    ("diamondrapids", Some("avx10.2")),
+    ("emeraldrapids", None),
+    ("goldmont", Some("sse4.2")),
+    ("goldmont-plus", Some("sse4.2")),
+    ("gracemont", Some("avx2")),
+    ("grandridge", Some("avx2")),
+    ("graniterapids", None),
+    ("graniterapids-d", None),
+    ("haswell", Some("avx2")),
+    ("icelake-client", Some("avx512vbmi2")),
+    ("icelake-server", Some("avx512vbmi2")),
+    ("ivybridge", Some("avx")),
+    ("knl", Some("avx512f")),
+    ("knm", None),
+    ("lunarlake", Some("avx2")),
+    ("meteorlake", Some("avx2")),
+    ("nehalem", Some("sse4.2")),
+    ("novalake", Some("avx2")),
+    ("pantherlake", Some("avx2")),
+    ("raptorlake", Some("avx2")),
+    ("rocketlake", Some("avx512vbmi2")),
+    ("sandybridge", Some("avx")),
+    ("sapphirerapids", None),
+    ("sierraforest", Some("avx2")),
+    ("silvermont", Some("sse4.2")),
+    ("skylake", Some("avx2")),
+    ("skylake-avx512", Some("avx512f")),
+    ("slm", Some("sse4.2")),
+    ("tigerlake", Some("avx512vp2intersect")),
+    ("tremont", Some("sse4.2")),
+    ("westmere", Some("pclmul")),
+    ("wildcatlake", Some("avx2")),
+    ("znver1", Some("avx2")),
+    ("znver2", Some("avx2")),
+    ("znver3", Some("avx2")),
+    ("znver4", Some("avx512vbmi2")),
+    ("znver5", Some("avx512vp2intersect")),
+    ("znver6", None),
+];
+
+/// Clang's priority of a `target` version of a multiversioned function that
+/// turns on `features` for the processor `arch`, if it has one, higher
+/// testing first in the resolver: the highest of each feature's priority,
+/// doubled, and the processor's ([`CLANG_ARCH_KEYS`]). `None` when Clang
+/// makes no version for one of them.
+/// Clang extension: Clang Attributes Reference, "target".
+pub(crate) fn clang_version_priority<'f>(
+    mut features: impl Iterator<Item = &'f str>,
+    arch: Option<&str>,
+) -> Option<u32> {
+    let feature = |name: &str| {
+        let position = clone_priority(name, true)?;
+        u32::try_from(CLANG_CLONE_PRIORITY.len() - position).ok()
+    };
+    let mut priority = match arch {
+        | Some(arch) => {
+            let index = CLANG_ARCH_KEYS
+                .binary_search_by_key(&arch, |row| row.0)
+                .ok()?;
+            CLANG_ARCH_KEYS[index].1.map_or(Some(0), feature)? * 2 + 1
+        },
+        | None => 0,
+    };
+    features.try_for_each(|name| {
+        priority = priority.max(feature(name)? * 2);
+        Some(())
+    })?;
+    Some(priority)
+}
+
 fn find<'t, T>(table: &'t [(&str, T, T)], name: &str) -> Option<&'t (&'t str, T, T)> {
     table
         .binary_search_by_key(&name, |row| row.0)
@@ -609,10 +713,35 @@ mod tests {
     #[test]
     fn tables_are_sorted_and_in_range() {
         assert!(FEATURES.is_sorted_by_key(|row| row.0));
+        assert!(CLANG_ARCH_KEYS.is_sorted_by_key(|row| row.0));
         assert!(PROCESSORS.is_sorted_by_key(|row| row.0));
         for &(name, gcc, clang) in FEATURES {
             assert!(gcc.is_some() || clang.is_some(), "{name}");
             assert!(gcc.max(clang).is_some_and(|bit| bit < 128), "{name}");
+        }
+    }
+
+    /// Clang ranks a processor's version just above its key feature's, a
+    /// version by its best feature, and every processor it makes a version
+    /// for is one `__builtin_cpu_is` reads (measured from Clang 23).
+    #[test]
+    fn clang_ranks_versions_as_its_resolver_tests_them() {
+        let priority = |features: &[&str], arch| {
+            clang_version_priority(features.iter().copied(), arch).unwrap()
+        };
+        assert!(priority(&["popcnt"], None) > priority(&[], Some("nehalem")));
+        assert!(priority(&[], Some("nehalem")) > priority(&["sse4.2"], None));
+        assert_eq!(priority(&["avx2", "bmi"], None), priority(&["avx2"], None));
+        assert!(priority(&["avx2"], Some("haswell")) > priority(&["avx2"], None));
+        assert_eq!(priority(&[], Some("sapphirerapids")), 1);
+        assert!(clang_version_priority(["f16c"].into_iter(), None).is_none());
+        assert!(clang_version_priority([].into_iter(), Some("k8")).is_none());
+        for &(name, key) in CLANG_ARCH_KEYS {
+            assert!(cpu_processor(name, true).is_some(), "{name}");
+            assert!(
+                key.is_none_or(|key| clone_priority(key, true).is_some()),
+                "{name}"
+            );
         }
     }
 
