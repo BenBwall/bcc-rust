@@ -1573,6 +1573,24 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
             // the floating environment is observable, as every floating
             // operation does there; LLVM would fold `llvm.fma` of constants
             // to nearest even at -O0.
+            if constrained == "llvm.experimental.constrained.fma" && self.emitter.dynamic_rounding {
+                // LLVM folds a constrained `fma` of constants whose exact
+                // result is zero, like `0 * 0.75 - 0`, to `+0`, the result
+                // to nearest, where rounding downward gives `-0`, as it
+                // does a constrained `fadd` ([`opaque_operand`]): an addend
+                // it cannot see through leaves nothing to fold. A vector
+                // addend is read with a volatile load, which works at
+                // every width.
+                if let (Some(IntrinsicOperand::Vector(..)), Some(&addend)) =
+                    (signature.operands.get(2), values.get(2))
+                {
+                    api.volatile(addend, true);
+                } else if let (Some(&IntrinsicOperand::Scalar(lane)), Some(addend)) =
+                    (signature.operands.get(2), values.get_mut(2))
+                {
+                    *addend = self.opaque_operand(*addend, lane);
+                }
+            }
             self.constrained(constrained, &values, true, &overloads)
         } else {
             self.intrinsic(signature.llvm, &values, &overloads)
