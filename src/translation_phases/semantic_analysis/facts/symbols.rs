@@ -106,13 +106,19 @@ pub(crate) struct CloneVersion<'tu> {
 /// Clang extension: Clang Attributes Reference, "target".
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TargetVersions<'tu> {
-    pub(crate) versions: &'tu [TargetVersion<'tu>],
+    pub(crate) versions:       &'tu [TargetVersion<'tu>],
     /// Each declaration's binding and the index of its version, in binding
     /// order.
-    pub(crate) bindings: &'tu [(usize, u32)],
+    pub(crate) bindings:       &'tu [(usize, u32)],
     /// Whether bcc makes the versions; otherwise the default version is the
     /// function, and no other version is emitted.
-    pub(crate) dispatch: bool,
+    pub(crate) dispatch:       bool,
+    /// The size of a vector an external function's versions return in
+    /// other registers than the unit reads: Clang's versions, which another
+    /// unit may define, return it where a call here does not read it, so
+    /// lowering refuses each call or address it emits, unless the unit's own
+    /// definitions of every version answer it.
+    pub(crate) returned_apart: Option<u64>,
 }
 
 impl TargetVersions<'_> {

@@ -37,6 +37,7 @@ use super::{
     multiversion::CloneBody,
 };
 use crate::{
+    configuration::DefaultVisibility,
     diagnostics::format_in,
     ir::{
         Align,
@@ -59,6 +60,7 @@ use crate::{
         Linkage,
         TargetVersion,
         TargetVersions,
+        Visibility,
     },
     util::bump::ArenaVec,
 };
@@ -70,6 +72,49 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
         self.sema
             .entity_attributes(binding)
             .and_then(|attributes| attributes.versions)
+    }
+
+    /// Refuses a call or address of the multiversioned function `binding`,
+    /// which lowering is emitting, when its versions return a vector in
+    /// other registers than this unit reads (`returned_apart`): another
+    /// unit's versions, Clang's among them, would return a value the call
+    /// does not read. Only where the unit defines every version and its
+    /// definitions cannot be interposed does the call reach bcc's own
+    /// bodies, which return it the unit's way: in an executable, whose own
+    /// definitions come first, or with hidden or protected visibility. In
+    /// code for a shared library a default-visibility version another
+    /// object defines (a preloaded library, an executable's export)
+    /// replaces this unit's.
+    pub(super) fn check_versions_returned_apart(
+        &self,
+        binding: usize,
+    ) -> Result<(), LoweringErrorKind> {
+        let Some(versions) = self.target_versions(binding) else {
+            return Ok(());
+        };
+        if versions.returned_apart.is_none() {
+            return Ok(());
+        }
+        let configuration = &self.context.configuration;
+        let hidden = match self
+            .sema
+            .entity_attributes(binding)
+            .and_then(|attributes| attributes.visibility)
+        {
+            | Some(Visibility::Hidden | Visibility::Protected) => true,
+            | Some(Visibility::Default) => false,
+            | None => configuration.default_visibility() != DefaultVisibility::Default,
+        };
+        let interposable = configuration
+            .code_options()
+            .interposable_definitions(configuration.target())
+            && !hidden;
+        if versions.versions.iter().all(|version| version.defined) && !interposable {
+            return Ok(());
+        }
+        Err(LoweringErrorKind::Unsupported(
+            Construct::VersionsReturnApart,
+        ))
     }
 
     /// The function a reference to the multiversioned function `binding`

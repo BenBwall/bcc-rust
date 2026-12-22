@@ -138,10 +138,6 @@ pub(in crate::translation_phases::semantic_analysis) struct VersionState<'s> {
     /// The identifiers that name the function of a call, which a
     /// multiversioned function without a default refuses in other words.
     pub(in crate::translation_phases::semantic_analysis) callees: ArenaSet<'s, usize>,
-    /// Each evaluated call or address of a multiversioned function, which
-    /// the end of the unit refuses where its versions return a vector in
-    /// registers the unit does not read.
-    references: ArenaVec<'s, (EntityId, SourceVectors)>,
     /// Whether the declaration being bound has an assembler label, which
     /// Clang refuses beside multiversioning as its `asm` attribute.
     labelled: bool,
@@ -179,7 +175,6 @@ impl<'s> VersionState<'s> {
             active:      false,
             pending:     None,
             callees:     ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, scratch),
-            references:  ArenaVec::new_in(scratch),
             labelled:    false,
             trigger:     None,
         }
@@ -947,14 +942,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             .remove(&std::ptr::from_ref(e).addr());
         if self.reference_version(binding, e.source_vectors, callee) {
             info.ty = self.types.unknown();
-        } else if let Some((entity, _)) = self.version_of(binding)
-            && !self.unevaluated_operand()
-            && self.unevaluated_operands == 0
-        {
-            self.attributes
-                .versions
-                .references
-                .push((entity, e.source_vectors));
         }
     }
 
@@ -1404,7 +1391,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// lowering. Where bcc cannot make the versions the default version
     /// alone runs, with a warning naming why.
     pub(in crate::translation_phases::semantic_analysis) fn finish_versions(&mut self) {
-        if !self.attributes.versions.active {
+        // A unit the error limit cut short is no unit to decide about: its
+        // later declarations may add versions or definitions, and nothing is
+        // generated from it.
+        if !self.attributes.versions.active
+            || self.context.stopped_at_error_limit
+            || self.context.input_cut_at_error_limit
+        {
             return;
         }
         let target = self.context.configuration.target();
@@ -1503,12 +1496,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 .then(|| bindings.first().map(|&(binding, _)| binding))
                 .flatten();
             self.refuse_weak_pragmas_of(self.bindings[first.latest].name.name, external, after);
-            if external
-                && fallback.is_none()
-                && let Some(size) = apart
-            {
-                self.refuse_references_apart(entity, set, size);
-            }
             if external && let Some(reason) = fallback {
                 let what = format_in!(self.scratch, "versions of an external function {reason}");
                 self.with_report_order(
@@ -1524,9 +1511,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.target_warning(DiagnosticGroup::IgnoredAttributes, message, source);
             }
             let facts = self.types.tu.alloc(TargetVersions {
-                versions: self.types.tu.alloc_slice_copy(&versions),
-                bindings: self.types.tu.alloc_slice_copy(&bindings),
-                dispatch: fallback.is_none(),
+                versions:       self.types.tu.alloc_slice_copy(&versions),
+                bindings:       self.types.tu.alloc_slice_copy(&bindings),
+                dispatch:       fallback.is_none(),
+                returned_apart: apart.filter(|_| external && fallback.is_none()),
             });
             self.attributes.entity(entity).versions = Some(facts);
         }
@@ -1560,39 +1548,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         .is_some_and(|threshold| size >= threshold)
             })
             .then_some(size)
-    }
-
-    /// Refuses each call or address of the external function `entity` in
-    /// this unit when its versions return a vector of `size` bytes apart
-    /// and the unit does not define all of them: another unit's versions,
-    /// Clang's among them, return it where this unit's code does not read
-    /// it, and the program would compute a wrong value. A unit that
-    /// defines every version calls bcc's, which return it the unit's way.
-    fn refuse_references_apart(&mut self, entity: EntityId, set: &[VersionEntry<'_>], size: u64) {
-        if set.iter().all(|entry| entry.definition.is_some()) {
-            return;
-        }
-        let what = format_in!(
-            self.scratch,
-            "a call or address of a multiversioned function whose versions return a {size}-byte \
-             vector in other registers than this unit reads (compile the unit with the versions' \
-             vector features, such as -mavx or -mavx512f, or return the vector through a pointer)"
-        );
-        let mut sources = ArenaVec::new_in(self.scratch);
-        sources.extend(
-            self.attributes
-                .versions
-                .references
-                .iter()
-                .filter(|&&(owner, _)| owner == entity)
-                .map(|&(_, source)| source),
-        );
-        for source in sources {
-            self.with_report_order(
-                crate::translation_phases::semantic_analysis::ReportOrder::AtOwnPlace,
-                |analyzer| analyzer.version_refusal(what, source),
-            );
-        }
     }
 }
 

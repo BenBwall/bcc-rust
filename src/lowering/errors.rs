@@ -172,6 +172,10 @@ pub(crate) enum Construct {
     /// A vector of 32 bytes or more by value in a function whose `target`
     /// attribute gives such vectors other registers than bcc's calls use.
     TargetVectorRegisters,
+    /// A call or address of an external multiversioned function whose
+    /// versions return a vector in other registers than the calling unit
+    /// reads (`target_versions.rs`).
+    VersionsReturnApart,
     /// A vector of 32 bytes or more by value from a function without AVX to
     /// one whose `target` attribute turns AVX on, which takes it in a YMM
     /// register (GCC's "AVX vector argument without AVX enabled changes the
@@ -381,6 +385,11 @@ impl Construct {
                 "passing a vector of 32 bytes or more by value to or from another object when a \
                  target attribute, or a -march= or -m option that bcc ignores, changes how it \
                  travels",
+            | Self::VersionsReturnApart =>
+                "a call or address of a multiversioned function whose versions return a vector in \
+                 other registers than this unit reads (compile the unit with the versions' vector \
+                 features, such as -mavx or -mavx512f, give the function hidden visibility where a \
+                 shared library defines it, or return the vector through a pointer)",
             | Self::TargetVectorRegisters =>
                 "passing a vector by value to or from a function whose target attribute turns AVX \
                  off (of 32 bytes or more), or AVX-512 off (of 64 bytes), under the command line's \

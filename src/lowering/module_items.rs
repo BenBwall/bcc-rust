@@ -819,6 +819,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
     /// calls the external definition.
     /// C99: §6.7.4p6, pp. 112-113; PDF pp. 124-125.
     pub(super) fn direct_callee(&mut self, binding: usize) -> Result<FuncId, LoweringErrorKind> {
+        self.check_versions_returned_apart(binding)?;
         if let Some(version) = self.own_version(binding) {
             return Ok(version);
         }
@@ -852,6 +853,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         binding: usize,
     ) -> Result<FuncId, LoweringErrorKind> {
         self.check_reachable_function(binding)?;
+        self.check_versions_returned_apart(binding)?;
         self.function(binding)
     }
 
