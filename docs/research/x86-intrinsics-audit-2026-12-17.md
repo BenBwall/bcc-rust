@@ -928,7 +928,11 @@ blockers fixed and asked for the following.
 - **Line markers.** The attribute macros only phase 3 uses moved into
   `__bcc_avx512_more.h`, so `__bcc_avx512.h` differs from `main` by one
   `#include` after the others: a unit naming only phase-1/2 intrinsics
-  preprocesses (`-E`, `--tokens`) byte-identically to `main`.
+  preprocesses (`-E`, `--tokens`) byte-identically to `main` unless it
+  uses an intrinsic whose immediate check changed. The review counted 70
+  of 322 programs that differ, all through the third argument of
+  `__bcc_builtin_ia32_immediate` or the new `clmulepi64_epi128` guard;
+  both changes are intended.
 - **Open follow-ups** (not fixed here, the same on `main`): `nearbyint` of
   a constant is folded under `-O2 -frounding-math` (`nearbyint(0.5)`
   rounding upward gives 0; `review5/fold/`); bcc rejects an out-of-range
