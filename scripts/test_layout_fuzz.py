@@ -19,6 +19,17 @@ class ReferenceTests(unittest.TestCase):
         self.assertEqual(commands["gcc"][0], "gcc")
         self.assertNotIn("clang", [command[0] for command in commands.values()])
 
+    def test_the_wsl_arm_needs_a_named_clang(self):
+        linux_host = fuzz.LINUX_HOST
+        try:
+            fuzz.LINUX_HOST = False
+            with self.assertRaises(SystemExit) as stopped:
+                fuzz.build_and_run("linux", Path("/w/lf_1.c"), Path("/w"), Path("/bcc"), None,
+                                   clang=Path("/pinned/bin/clang"))
+            self.assertIn("--wsl-clang", str(stopped.exception))
+        finally:
+            fuzz.LINUX_HOST = linux_host
+
 
 if __name__ == "__main__":
     unittest.main()

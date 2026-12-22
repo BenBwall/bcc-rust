@@ -158,5 +158,17 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(against["neither"], 1)
 
 
+class ReferenceClangTests(unittest.TestCase):
+    def test_a_missing_pinned_clang_stops_instead_of_taking_paths(self):
+        pinned = harness.PINNED_CLANG
+        try:
+            harness.PINNED_CLANG = Path("/does-not-exist/target/llvm/bin/clang")
+            with self.assertRaises(SystemExit) as stopped:
+                harness.default_clang()
+            self.assertIn("--clang", str(stopped.exception))
+        finally:
+            harness.PINNED_CLANG = pinned
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -230,7 +230,7 @@ def run(command, cwd, env=None, timeout=600):
     return result.returncode, result.stdout, result.stderr
 
 
-def build_and_run(target, source, work, bcc, msvc_env, clang=CLANG, wsl_clang="clang"):
+def build_and_run(target, source, work, bcc, msvc_env, clang=CLANG, wsl_clang=None):
     """Each compiler's output lines for one program, keyed by compiler name."""
     triple = TRIPLES[target]
     outputs = {}
@@ -273,6 +273,12 @@ def build_and_run(target, source, work, bcc, msvc_env, clang=CLANG, wsl_clang="c
             return native("bcc", [str(clang), str(obj)])
         attempt("bcc", bcc_linux)
     elif target == "linux":
+        if wsl_clang is None:
+            raise SystemExit(
+                "the linux target on a Windows host needs --wsl-clang: the Clang inside WSL "
+                "(an absolute path or versioned name, such as /usr/bin/clang-18), never a bare "
+                "`clang` from PATH"
+            )
         wsrc = wsl_path(source)
         for name, compiler in (("gcc", "gcc"), ("clang", wsl_clang)):
             attempt(name, lambda name=name, compiler=compiler: wsl(name, f"{compiler} -w -O0 '{wsrc}'"))
@@ -404,8 +410,8 @@ def main():
     parser.add_argument("--fixture", type=Path, help="write the deterministic test programs here")
     parser.add_argument("--clang", type=Path, default=CLANG,
                         help="the Clang reference (default: the pinned target/llvm/bin/clang)")
-    parser.add_argument("--wsl-clang", default="clang",
-                        help="the `linux` target's Clang inside WSL, on a Windows host")
+    parser.add_argument("--wsl-clang",
+                        help="the `linux` target's Clang inside WSL, on a Windows host (required there)")
     arguments = parser.parse_args()
     arguments.bcc = arguments.bcc.resolve()
     arguments.output = arguments.output.resolve()
