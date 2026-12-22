@@ -509,6 +509,13 @@ named! {
         /// reads the floating environment, so no pass merges, moves or
         /// removes it. C99: §5.2.4.2.2 paragraph 7, p. 24; PDF p. 36.
         GetRounding = "get_rounding",
+        /// MXCSR's denormals-are-zero bit (6) as an `i32`, 1 or 0, which
+        /// bcc's AVX-512 headers read for a denormal lane (Intel SDM Vol. 1,
+        /// §10.2.3.4). It reads the floating environment, so no pass
+        /// merges, moves or removes it. The interpreter, which runs every
+        /// SSE operation with the bit clear and refuses a program's MXCSR
+        /// write, reads 0.
+        DenormalsAreZero = "denormals_are_zero",
         /// `set_rounding mode`: installs the rounding mode `mode`, an `i32`
         /// numbered as [`Self::GetRounding`] gives it, for every floating
         /// operation that runs after it (LLVM's `llvm.set.rounding`).
@@ -758,6 +765,7 @@ impl Opcode {
                 | Self::Trap
                 | Self::ReadTimestamp
                 | Self::GetRounding
+                | Self::DenormalsAreZero
                 | Self::SetRounding
                 | Self::SaveRounding
                 | Self::RestoreRounding

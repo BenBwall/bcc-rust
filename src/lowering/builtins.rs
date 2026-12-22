@@ -874,11 +874,14 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             // x86 `__rdtsc` reads the time-stamp counter, as Clang's
             // `llvm.x86.rdtsc`, and Clang's `__builtin_flt_rounds` the
             // rounding mode, as `llvm.get.rounding`.
-            | CommonBuiltin::ReadTimestamp | CommonBuiltin::FltRounds => {
-                let (opcode, ty) = if builtin == CommonBuiltin::FltRounds {
-                    (Opcode::GetRounding, Type::I32)
-                } else {
-                    (Opcode::ReadTimestamp, Type::I64)
+            // bcc's denormals-are-zero query reads MXCSR's bit 6.
+            | CommonBuiltin::ReadTimestamp
+            | CommonBuiltin::FltRounds
+            | CommonBuiltin::DenormalsAreZero => {
+                let (opcode, ty) = match builtin {
+                    | CommonBuiltin::FltRounds => (Opcode::GetRounding, Type::I32),
+                    | CommonBuiltin::DenormalsAreZero => (Opcode::DenormalsAreZero, Type::I32),
+                    | _ => (Opcode::ReadTimestamp, Type::I64),
                 };
                 Operand::Value(self.inst(InstData::Nullary { opcode, ty }, ty))
             },

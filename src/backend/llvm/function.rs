@@ -235,6 +235,7 @@ impl<'a, 'id, 'm> Emitter<'a, 'id, 'm, '_> {
         // other values.
         let mut apply_args = None;
         let mut apply_results = ArenaVec::new_in(self.arena);
+        let mut mxcsr = None;
         api.position(blocks[entry.index()].ok_or(std::fmt::Error)?);
         for block in body.blocks() {
             for &inst in body.block_insts(block) {
@@ -260,6 +261,12 @@ impl<'a, 'id, 'm> Emitter<'a, 'id, 'm, '_> {
                                 });
                         apply_args = Some(super::apply::save_arguments(api, signature, params));
                     },
+                    // `stmxcsr` stores to memory: one entry-block slot.
+                    | Opcode::DenormalsAreZero if mxcsr.is_none() => {
+                        let slot = api.alloca(api.ty(Type::I32));
+                        api.alignment(slot, 4);
+                        mxcsr = Some(slot);
+                    },
                     | Opcode::Apply => apply_results.push((
                         inst,
                         super::apply::block(api, crate::abi::apply::RESULT_SIZE),
@@ -274,6 +281,7 @@ impl<'a, 'id, 'm> Emitter<'a, 'id, 'm, '_> {
         let mut builder = BodyBuilder {
             apply_args,
             apply_results,
+            mxcsr,
             tail_result: std::cell::Cell::new(None),
             name: function.name,
             emitter: self,
@@ -661,6 +669,8 @@ struct BodyBuilder<'a, 'id, 'm, 'ir> {
     apply_args:    Option<Val<'id>>,
     /// The result block of each `apply`, an entry-block `alloca`.
     apply_results: ArenaVec<'a, (Inst, Val<'id>)>,
+    /// The entry-block slot `stmxcsr` stores to, if the body reads MXCSR.
+    mxcsr:         Option<Val<'id>>,
     /// A tail call's register result, which the `return` right after it
     /// gives back as it is rather than through the return area.
     tail_result:   std::cell::Cell<Option<Val<'id>>>,
@@ -1202,6 +1212,19 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                 opcode: Opcode::GetRounding | Opcode::SaveRounding,
                 ..
             } => self.intrinsic("llvm.get.rounding", &[], &[]),
+            // MXCSR's bit 6, through `stmxcsr` (Clang's `_mm_getcsr`).
+            | InstData::Nullary {
+                opcode: Opcode::DenormalsAreZero,
+                ..
+            } => {
+                let slot = self.mxcsr.ok_or(std::fmt::Error)?;
+                _ = self.intrinsic("llvm.x86.sse.stmxcsr", &[slot], &[]);
+                let i32 = api.ty(Type::I32);
+                let csr = api.load(i32, slot);
+                api.alignment(csr, 4);
+                let shifted = api.binary(LLVMOpcode::LLVMLShr, csr, api.bits(Type::I32, 6));
+                api.binary(LLVMOpcode::LLVMAnd, shifted, api.bits(Type::I32, 1))
+            },
             | InstData::IndirectBr { addr, dests } => {
                 let dests = self.body.block_list(dests);
                 let branch = api.indirect_br(

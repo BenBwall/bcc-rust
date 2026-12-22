@@ -388,6 +388,13 @@ impl Machine<'_, '_, '_> {
                 Type::I32,
                 u128::from(super::floating_environment::flt_rounds()),
             ),
+            // The interpreter runs every SSE operation with MXCSR's
+            // denormals-are-zero bit clear (`floating_environment/hardware.rs`)
+            // and refuses the program's MXCSR writes, so the bit reads 0.
+            | InstData::Nullary {
+                opcode: Opcode::DenormalsAreZero,
+                ..
+            } => RuntimeValue::int(Type::I32, 0),
             | InstData::Nullary {
                 opcode: Opcode::ReadTimestamp,
                 ..
