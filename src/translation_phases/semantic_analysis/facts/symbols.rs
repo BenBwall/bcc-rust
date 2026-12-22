@@ -100,6 +100,69 @@ pub(crate) struct CloneVersion<'tu> {
     pub(crate) test:   Option<(u8, usize)>,
 }
 
+/// The versions of a function Clang's `target` attribute multiversions, in
+/// the order of their first declarations, and the version each declaration
+/// of the function declares.
+/// Clang extension: Clang Attributes Reference, "target".
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TargetVersions<'tu> {
+    pub(crate) versions:       &'tu [TargetVersion<'tu>],
+    /// Each declaration's binding and the index of its version, in binding
+    /// order.
+    pub(crate) bindings:       &'tu [(usize, u32)],
+    /// Whether bcc makes the versions; otherwise the default version is the
+    /// function, and no other version is emitted.
+    pub(crate) dispatch:       bool,
+    /// The size of a vector an external function's versions return in
+    /// other registers than the unit reads: Clang's versions, which another
+    /// unit may define, return it where a call here does not read it, so
+    /// lowering refuses each call or address it emits, unless the unit's own
+    /// definitions of every version answer it.
+    pub(crate) returned_apart: Option<u64>,
+}
+
+impl TargetVersions<'_> {
+    /// The index of the version `binding` declares.
+    pub(crate) fn version_of(&self, binding: usize) -> Option<u32> {
+        self.bindings
+            .binary_search_by_key(&binding, |&(binding, _)| binding)
+            .ok()
+            .map(|index| self.bindings[index].1)
+    }
+
+    /// The index of the default version, if the unit declares it.
+    pub(crate) fn default_version(&self) -> Option<usize> {
+        self.versions
+            .iter()
+            .position(|version| version.suffix.is_none())
+    }
+}
+
+/// One version of a multiversioned function.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TargetVersion<'tu> {
+    /// What Clang appends to the function's symbol after a dot: the
+    /// processor as `arch_name`, then the features by priority, joined by
+    /// `_`. `None` for the default version, whose symbol is the function's.
+    pub(crate) suffix:        Option<&'tu str>,
+    /// The features its body may use; none for the default version, which
+    /// has the command line's.
+    pub(crate) target:        Option<&'tu crate::target::FunctionTarget>,
+    /// The processor the resolver compares `__cpu_model` with, if any.
+    pub(crate) processor:     Option<(crate::target::CpuField, u8)>,
+    /// The `__cpu_model`/`__cpu_features2` bits of its features.
+    pub(crate) features:      &'tu [u8],
+    /// Clang's priority: the resolver tests higher priorities first, and
+    /// versions of equal priority in the order of their first declarations.
+    pub(crate) priority:      u32,
+    /// Its definition was read before the function was multiversioned:
+    /// Clang emitted its body as the plain function's, so its static
+    /// objects are named after the function's own symbol.
+    pub(crate) plain_statics: bool,
+    /// The unit defines it.
+    pub(crate) defined:       bool,
+}
+
 /// Attributes merged over every declaration of one entity.
 #[derive(Debug, Clone, Copy, Default)]
 #[expect(
@@ -184,6 +247,10 @@ pub(crate) struct EntityAttributes<'tu> {
     /// GNU extension: GCC manual, "Common Function Attributes",
     /// `target_clones`.
     pub(crate) clones:                Option<&'tu [CloneVersion<'tu>]>,
+    /// Clang's `target` multiversioning: the versions of a function its
+    /// declarations' `target` texts make, each with a body of its own.
+    /// Clang extension: Clang Attributes Reference, "target".
+    pub(crate) versions:              Option<&'tu TargetVersions<'tu>>,
     /// x86 `interrupt`: an interrupt or exception handler.
     /// GNU extension: GCC manual, "x86 Function Attributes".
     pub(crate) interrupt:             bool,
@@ -402,8 +469,10 @@ impl UnsupportedAttribute {
             | Self::CallingConvention => "calling conventions",
             | Self::Naked => "naked functions",
             | Self::Multiversioning =>
-                "function multiversioning other than `target_clones` (`target(\"default\")`, \
-                 `target` on several definitions, `cpu_dispatch`, `cpu_specific`, `target_version`)",
+                "function multiversioning bcc does not implement (`target_clones` lists that \
+                 differ between declarations, a `#pragma clang attribute` region's `target` on a \
+                 redeclaration, an alias of a multiversioned function whose plain symbol the unit \
+                 does not define, `cpu_dispatch`, `cpu_specific`, `target_version`)",
             | Self::InitFunctionParameters => "constructors and destructors with parameters",
             | Self::SectionName => "this section name",
             | Self::AliasThreadLocal => "aliases between thread-local and other objects",

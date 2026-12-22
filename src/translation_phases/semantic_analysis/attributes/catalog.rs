@@ -276,6 +276,15 @@ pub(in crate::translation_phases::semantic_analysis) fn rule(
     gnu_rule
 }
 
+/// Whether Clang knows an attribute named `name` for `target`, in any
+/// spelling: one it does not, it ignores with its warning.
+pub(in crate::translation_phases::semantic_analysis) fn clang_knows(
+    name: &str,
+    target: Target,
+) -> bool {
+    spellings::clang(name, target).is_some()
+}
+
 /// [`rule`] in the spellings bundled Clang knows for `target`.
 fn clang_rule(
     syntax: AttributeSyntax,

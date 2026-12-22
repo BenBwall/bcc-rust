@@ -3742,9 +3742,8 @@ x86-64 Linux with glibc:
   symbol), an external inline definition (whose versions GCC never
   emits), and under Clang's identity a body whose static object holds a
   label's address (Clang's versions share that table, which points into
-  the default version). Clang's lone `target("default")` is ignored with
-  the warning; Clang's `target` on several definitions, `cpu_dispatch`
-  and `cpu_specific` stay refused by name.
+  the default version). Clang's `target` multiversioning is below;
+  `cpu_dispatch` and `cpu_specific` stay refused by name.
 - Other attributes: GCC refuses to copy a body whose static object holds a
   label's address (`clones for 'target_clones' attribute cannot be
   created`). Clang refuses `target_clones` beside any declaration
@@ -3761,6 +3760,247 @@ x86-64 Linux with glibc:
   destructor registers its default version, as GCC 14 emits them. Static
   objects of the body are one object shared by every version, as in both
   compilers, and so are `__func__` and nested functions' statics.
+
+Clang's `target` multiversioning in C
+(`semantic_analysis/attributes/target_versions.rs`,
+`lowering/target_versions.rs`, 2026-12-20), measured against Clang 23 on
+x86-64 Linux with glibc and read from its source (`CheckMultiVersionFunction`
+in `SemaDecl.cpp`, `emitMultiVersionFunctions` in `CodeGenModule.cpp`):
+
+- Several declarations of one function whose `target` texts differ declare
+  versions of it, each with a body of its own. `target("default")` alone
+  makes a function multiversioned; another text on the first declaration,
+  or on one redeclaring a function with no `target` or the same text, is an
+  ordinary `target`. A declaration with another text makes the function
+  multiversioned: the earlier declarations become the version of their
+  text, or, when the new one is `default` and they had none, declare the
+  default ahead of it. From then on the same text redeclares its version,
+  a new text adds one, and a declaration without `target` is Clang's error.
+  The versions share their return type, calling convention, linkage and
+  `inline` (Clang does not require the same parameter types; bcc refuses
+  different ones by name, below); their bodies, and so their static
+  objects, are their own.
+- Clang's errors, in its words and at its places: a version with a feature
+  or processor the resolver cannot test (`function multiversioning doesn't
+  support feature 'f16c'`, `'no-avx2'`, `architecture 'x86-64-v3'`; the 36
+  features `target_clones` takes, and the processors `__builtin_cpu_is`
+  knows), texts that read alike in another order or spelling
+  (`multiversioned function redeclarations require identical target
+  attributes`), a function that something outside its own body used before
+  it became multiversioned, a declaration without a prototype, `main`, a
+  different return type, calling convention, `inline` or linkage, any
+  attribute but `used`, `nonnull`, `nothrow` and the function type's
+  (`noreturn`, `regparm`, the conventions), an assembler label or
+  `_Noreturn`, a declaration without `target` once the function is
+  multiversioned (or an earlier one that inherited the text), two
+  definitions of one version (`redefinition`), and a call or address of the
+  function before its default is declared (`no matching function for call
+  to 'f'` for a call; `reference to overloaded function could not be
+  resolved; did you mean to call it?` otherwise, where Clang words an
+  initializer, assignment, argument or `return` as a conversion from
+  `'<overloaded function type>'`). `target_clones` on another declaration
+  is `multiversioning attributes cannot be combined`, and `target_version`
+  is unknown on x86, as in Clang.
+- Symbols are Clang's: the default version is the function's own symbol
+  `f`, each other `f.` followed by its processor as `arch_name` and its
+  features by priority, joined by `_` (`f.avx2`, `f.arch_skylake-avx512`,
+  `f.popcnt_sse4.2`), external definitions; the indirect function
+  `f.ifunc` and its resolver `f.resolver` are `weak_odr`, the resolver in a
+  COMDAT group, and a `static` function's are all local. Versions of a C99
+  inline definition are weak and emitted only by a unit that refers to the
+  function, as Clang's `linkonce` ones. A unit makes the resolver and
+  indirect function only when it refers to the function, over the versions
+  it declares, defined there or not, so a unit that only declares the
+  versions calls those another unit defines; `-fvisibility=hidden` reaches
+  all of them. Every call and address, in a version too, reaches
+  `f.ifunc`. A version's static objects are named after its version's
+  symbol, except a version whose external body was read before the
+  function was multiversioned, which Clang emitted as the plain function's
+  (`f.calls`, then `f.calls.1` for the default's).
+- The resolver calls `__cpu_indicator_init` and tests the versions in
+  Clang's priority, highest first (`target::clang_version_priority`): a
+  version ranks as its best feature, twice its `target_clones` priority,
+  and a processor twice its key feature's and one (measured from Clang 23's
+  resolvers for every processor its `target` takes,
+  `scripts/measure_x86_multiversion_processors.py`), so `arch=nehalem`
+  tests between `popcnt` and `sse4.2`; versions of equal priority in the
+  order of their first declarations. A processor is compared with
+  `__cpu_model`'s type or subtype as `__builtin_cpu_is` does, the features
+  as `__builtin_cpu_supports` does, and the default is returned last. The
+  interpreter runs the resolver against its modeled processor, which no
+  `arch=` names.
+- A version that only tunes (`tune=`, which Clang names `f.`) has no test:
+  the resolver returns the first version without one in priority and
+  declaration order, the default or the tuning version, as Clang's does.
+- Where bcc makes no versions of a `static` function, its default version
+  runs alone, one of the program's executions, with a warning that names
+  why: off x86-64 Linux with glibc (Clang calls a resolver directly on
+  Windows and musl, through `f.resolver`), or a function returning a
+  vector of 64 bytes or more whose registers a version's features (AVX,
+  AVX512F) change from the unit's. An external function in either case is
+  refused by name, since a caller Clang builds would reach `f.ifunc`,
+  which bcc would not define. Every version passes vector arguments, and
+  returns 32-byte vectors, as the unit's features have them, so those make
+  versions, and a Clang-built caller of bcc's versions gets the right
+  value. Clang passes arguments so too, but its AVX versions return a
+  32-byte vector in YMM where a caller without AVX reads two XMM
+  registers, and its versions return 64-byte and 128-byte vectors apart
+  as well, so its own programs compute wrong values there. Lowering
+  refuses by name each call or address it emits of an external
+  multiversioned function whose versions return a vector in other
+  registers than the unit reads (a version turning AVX on or off, from
+  32 bytes; one changing AVX512F alone, from 64): another object's
+  versions, Clang's among them, would return a value the call does not
+  read, wherever the versions are defined and whatever the visibility or
+  code model: a preloaded library's version or an executable's export
+  replaces a default-visibility one, and the linker may keep another unit's
+  weak `f.ifunc` and COMDAT `f.resolver` (Clang's, from a unit that declares
+  the versions and defines one more, linked first or through `ld -r`), which
+  choose that unit's versions for this unit's calls. Only a `static`
+  function's versions, which no other object can supply, are reached by its
+  calls alone; bcc's return the unit's way, and those whose 64-byte result
+  the versions return apart run the default version alone. The message
+  suggests compiling the unit with the versions' vector features or
+  returning the vector through a pointer. A reference lowering never emits
+  is none: a discarded `_Generic` association or `__builtin_choose_expr`
+  operand, an unevaluated operand (`sizeof`, `_Alignof`, `typeof`,
+  `__builtin_types_compatible_p`, `__builtin_constant_p`), a statement or
+  `&&`/`||` operand a constant condition skips, an unused `static inline`
+  function. Dead code that lowering still emits is refused like live code:
+  the dead operand of a constant `?:`, the body of `while (0)`. The refusal
+  is reported where every lowering refusal is, as on `main`: those of object
+  initializers, which lowering defines first, before those of function
+  bodies, each body stopping at its first refusal. A caller that sees only
+  an ordinary prototype, without `target` attributes, cannot know the
+  function is multiversioned: only `-Wpsabi`, at its direct call and at the
+  versions' definitions, applies there. Neither can a call through a
+  function pointer whose target the unit cannot see, received from another
+  unit, and there nothing warns, in Clang either (`-Wpsabi` covers direct
+  calls and functions other objects can call by name, not a pointer's call
+  nor a `static` function), and Clang's own programs compute the same wrong
+  value. For example, a unit Clang builds that defines `static` versions of
+  `V f(int)` (`V` a 32-byte vector) for `default` and `avx2` and returns `f`
+  from `F get(void)`, and a unit without AVX that calls `get()(19)`: Clang's
+  AVX2 version returns the vector in YMM, the caller reads two XMM
+  registers, and the upper lanes are wrong, whether bcc or Clang builds the
+  caller (bcc's is the one `main` emits, byte for byte); bcc's own `static`
+  versions return the unit's way, so a provider bcc builds gives the right
+  value.
+  Measured by linking bcc's and Clang's units both ways on every back end,
+  direct and indirect calls, for 16, 32 and 64-byte arguments and results,
+  version sets with AVX2, AVX512F and both, with and without `-mavx2` and
+  `-mavx512f`, external and `static`, against the mathematically correct
+  values: no bcc-built program computes a wrong value; the refusals are by
+  name.
+- Every unit reads the indirect function's address from the GOT, on both
+  back ends, as it reads that of one it only declares, for a plain `ifunc`
+  and `target_clones` too: GNU ld fills the GOT and initialized data of a
+  position-independent executable with the chosen function but gives a
+  PC-relative reference the PLT entry, so Clang's units, which reference
+  `f.ifunc` PC-relative in an executable, compare two addresses of it
+  unequal there, and so do theirs mixed with bcc's; under LLD, bcc's
+  default linker, every mix agrees. Two programs of bcc's fail as Clang's
+  own do, loudly rather than with a wrong call:
+  - A shared library defining `target` versions and an executable that
+    refers to the function: `lib.c` holds
+    `__attribute__((target("default"))) int f(void) { return 7; }`, the
+    `avx2` version, `int lib_call(void) { return f(); }` and `int
+    (*lib_pointer(void))(void) { return f; }`; `exe.c` declares both
+    versions. Every unit that refers to the function defines `f.ifunc`, and
+    the executable's preempts the library's, so glibc refuses to load a
+    program whose library refers to the executable's `f.ifunc` (`IFUNC
+    symbol 'f.ifunc' referenced in 'liblib.so' is defined in the executable
+    and creates an unsatisfiable circular dependency`, exit 127), on every
+    back end and for the all-Clang build. Built `-fPIC -shared` and `-fPIE
+    -pie`, under GNU ld it fails so whatever `exe.c` does; under LLD an
+    `exe.c` that also takes `f`'s address (comparing it with `lib_pointer()`
+    and with initialized data) runs, but one that only calls `f()` and
+    `lib_call()` fails so too. Avoiding it would leave Clang's symbols (a
+    unit that only declares the versions would refer to `f.ifunc` without
+    defining it) and break links with Clang-built definitions that never
+    refer to the function.
+  - The same two units, both defining `f.ifunc` (or a `target_clones`
+    function on `main` too), under `-fvisibility=hidden` in a PIE linked by
+    GNU ld: LLVM addresses a hidden indirect function PC-relative, which GNU
+    ld gives the PLT entry, while initialized data (`int (*q)(void) = f;`)
+    holds the chosen function, so the comparison is unequal (exit 99), as in
+    the all-Clang build; bcc's native back end reads the GOT there and
+    agrees, and under LLD both agree.
+  `used` on a set keeps
+  its resolver in `llvm.compiler.used`, which cannot hold an indirect
+  function. An external version defined before the function became
+  multiversioned keeps the plain symbol `f` when no other version is
+  defined and nothing refers to the function afterwards, as Clang emits
+  it; an alias of the function names that version, and an alias of a
+  version the unit does not define is refused by name.
+- bcc refuses by name (`bcc does not implement ...`) what Clang accepts but
+  bcc does not yet lower faithfully: a block-scope declaration of a
+  multiversioned function, a version declared `inline` without `static`,
+  `nothrow`, `nonnull`, `used` and `noreturn` on a version (Clang lets
+  some of them reach other versions' declarations), versions with
+  different parameter types (Clang leaves such a version out of the
+  resolver), an alias of one version by its mangled name, and a
+  `#pragma weak` naming a multiversioned function as `NAME` or `TARGET`,
+  external or after a `static` one's first declaration (Clang carries it out on the declaration it finds where it
+  reads it: the default becomes weak before a first `default`, a later
+  version is `cannot be combined with attribute 'weak'`, and after the
+  second version the set is `never declared`; a `static` function's
+  pragma before all its declarations is `never declared` in both).
+  Attributes
+  Clang ignores (an unknown name, `optimize`, `gnu_inline` or `artificial`
+  on a function that is not inline) do not block versioning, and of two
+  `target` attributes the valid one counts, as in Clang. A non-call
+  reference to a set of two or more versions inside `sizeof`, `typeof` or
+  `_Generic` is Clang's `reference to overloaded function could not be
+  resolved`.
+- Known differences: Clang 23 miscompiles a plain declaration followed by
+  `target("default")` and two more versions whose address the unit takes
+  (`f` becomes the indirect function, without the default's body or a
+  resolver, and the link fails); bcc emits the default version. Clang's
+  second error at an invalid first declaration (a default without a
+  prototype that a later version redeclares) is not given. A static
+  object's number in a repeated name follows bcc's count for each name,
+  where LLVM counts over the whole module.
+- Evidence: `scripts/multiversion_differential.py --attribute target`
+  generates programs with two to five versions of each function (single
+  features, pairs, processors and processors with a feature, AVX-512
+  among them), declared in random order, ahead of their definitions or
+  after a plain declaration, `static`, `static inline` and `inline`, some
+  recursive, each version returning a value of its own and counting its
+  calls in a static object, called directly, from another function and
+  through stored and taken pointers. Each runs on the host and against a
+  processor the program describes itself (its own `__cpu_model` and an
+  empty `__cpu_indicator_init`), which every arm, the interpreter too,
+  then chooses for, and the version each arm runs must be the one Clang's
+  priority picks; symbol tables (`readelf`: name, type, binding,
+  visibility) with and without `-fvisibility=hidden`, and bcc's versions
+  linked with Clang's caller and the other way round, must agree.
+  Evidence (2026-12-20, seeds 1-300, on a host with AVX2 and AVX-512):
+  587 multiversioned functions with 1,911 versions (400 for a processor,
+  363 with an AVX-512 feature, 430 with several parts; 137 `static` and
+  95 `static inline`); all 15 arms (LLVM at three levels,
+  `-finstrument-functions`, `-fvisibility=hidden` and `-fPIC`; native
+  assembly and direct objects with and without `--opt=bcc`, the stack
+  protector, `-fPIC` and `-finstrument-functions`; the interpreter twice)
+  print what Clang 23 at `-O0` prints and run the version Clang's
+  priority picks, on the host and against each program's own processor
+  (8,400 runs); Clang at `-O2` agrees (1,200 oracle checks); bcc's
+  objects have Clang's symbols on both back ends, with and without
+  `-fvisibility=hidden` (1,200 comparisons; a local static object's
+  number is left out, which LLVM counts over the whole module and bcc for
+  each name, as also outside multiversioning); and 476 links of bcc's
+  versions with Clang's caller and the other way round run alike. The
+  generator makes no non-`static` inline versions, which bcc refuses.
+  Generated redeclarations (4,264 units of two to five declarations with
+  every `target` text pair, attributes, storage, uses, other kinds of the
+  name, block scopes and parameter types): none that Clang rejects does
+  bcc accept, none panics, and each of the 378 Clang accepts and bcc
+  rejects is refused by name (162 block scope, 86 parameter types, 44
+  `inline` without `static`, 86 kept attributes); the 423 of them that
+  link with a `main` in both run alike. Two-unit and three-unit links of
+  versions, callers and taken addresses built by Clang and by each of
+  bcc's back ends, as executables, under `-fPIC` and as shared objects,
+  return what the all-Clang build returns (285 links).
 
 ### Target pragmas (2026-12-18)
 
@@ -3897,8 +4137,10 @@ Clang 23:
   nothing in C. A declaration after the function's definition gets nothing,
   with Clang's warning that the attribute declaration must precede the
   definition, so a body keeps the features it was defined with. A
-  redeclaration with another region's text is multiversioning, as in Clang,
-  which bcc refuses. The macros do not change. Clang's errors for the
+  redeclaration with another region's text is multiversioning in Clang,
+  which bcc refuses by name: it reads a declaration's own `target`
+  attributes for multiversioning ([Function
+  multiversioning](#function-multiversioning-2026-12-18)), not a region's. The macros do not change. Clang's errors for the
   operand are Clang's words: an unknown subject rule, extra tokens, a
   missing `apply_to`, a `target` on another subject than functions, a `pop`
   without a `push` and a `push` open at the end of the unit. Every other
@@ -4329,7 +4571,7 @@ Implemented meanings, with Clang's applicability diagnostics:
 | Machine entries (Linux targets; refused by lowering on the others) | `interrupt` (handlers, below), `no_caller_saved_registers`, and under GCC's identity `naked` |
 | Implemented (GNU indirect functions, glibc targets) | `ifunc("resolver")` on a function declaration: the LLVM back end emits an LLVM `ifunc`; the native back end writes the symbol as its resolver with the type `@gnu_indirect_function` (`STT_GNU_IFUNC`) in the listing and the direct ELF encoder, keeps every reference to it a relocation against that symbol and reaches it through the GOT and PLT in `-fpic`/`-fPIC` code, for executables and shared libraries; the interpreter runs each resolver once before the constructors and binds the function to its result as GNU ld links an executable: a pointer to the function in initialized data takes the chosen function's address, while code that takes its address gets one of the function's own, and a null result traps only when the function is called. An alias of an indirect function, directly or through other aliases, weak or not, is another indirect function on the same resolver, as GCC and Clang emit it. An `ifunc` whose resolver is itself an indirect function is an error under Clang's identity (`ifunc must point to a defined function`); under GCC's that function is the resolver, so its type must return a pointer. Known differences: the interpreter runs a resolver once per indirect function, where an executable GNU ld links runs it once per data relocation too (`int (*p)(void) = f, (*q)(void) = f;` calls it three times there); and an alias `g` of an indirect function `f` is a symbol of its own, so `f == g` is 0 in the interpreter and native code, as with Clang, where GCC (and bcc's LLVM arm) give 1. The native back end refuses it by name on COFF and the WebAssembly back end on wasm, where the attribute is unknown anyway |
 | Refused by lowering (dropping would change behavior) | `weakref`, `naked` under Clang's identity, `cpu_dispatch`, `cpu_specific`, `target_version`, `address_space`, Swift ABI parameter attributes, `internal_linkage` |
-| Implemented (function multiversioning, x86-64 Linux with glibc) | `target_clones("avx2", "sse4.2", "default")`: see [Function multiversioning](#function-multiversioning-2026-12-18) |
+| Implemented (function multiversioning, x86-64 Linux with glibc) | `target_clones("avx2", "sse4.2", "default")`, and under Clang's identity `target` on several declarations of one function, each a version with its own body (`target("default")`, `target("avx2")`, `target("arch=skylake")`): see [Function multiversioning](#function-multiversioning-2026-12-18) |
 | Dropped with a warning | `common` (bcc emits ordinary definitions), `weak_import` (still weak where the dead-code model folds), `copy` |
 | Supported | `dllimport` and `dllexport`: Clang's diagnostics, `__imp_name` references, export directives, and inline-body retention with COMDAT linkage |
 | Accepted, nothing to honor | hints, diagnostics and optimization promises: `access` (no diagnostics, and object sizes do not read it: its size bounds the access, not the object), `alloc_align`, `artificial`, `assume`, `assume_aligned`, `cold`, `const`, `counted_by`, `designated_init`, `fallthrough`, `flag_enum`, `flatten`, `format`, `format_arg`, `hot`, `leaf`, `malloc`, `maybe_unused`, `may_alias` (no type-based alias analysis), `no_*` instrumentation and sanitizer controls (`no_sanitize` and its spellings keep a function out of the sanitizers bcc has), `noclone`, `nocommon`, `nonstring` (it silences `-Wunterminated-string-initialization`), `noreturn` (its only effect is on which code counts as emitted; see `semantic-analysis.md`), `nothrow`, `optimize` (options that change only speed or size; GCC's ignored options get its warning, protection bcc gives per function is honored, and the others are ignored with a warning or refused under GCC's identity, see [target pragmas](#target-pragmas-2026-12-18)), `pure`, `retain`, `returns_nonnull` (which `-fsanitize=returns-nonnull-attribute` checks), `sentinel`, `simd`, `tls_model`, `unused`, the thread-safety capability attributes, and the C23 standard attributes; see the catalog for the full list |
@@ -4383,8 +4625,10 @@ Clang 23 (`scripts/measure_x86_target_attribute.py` writes
   command line's too, so `"avx2,arch=core2"` has no AVX2 there.
 - Over an entity's declarations, Clang keeps a declaration's first `target`, which
   later declarations inherit; another text on a redeclaration declares a
-  multiversioned function, which is refused, as is Clang's `target("default")`, and
-  an attribute after the definition is ignored with Clang's warning. GCC knows
+  multiversioned function ([Function
+  multiversioning](#function-multiversioning-2026-12-18)), as does Clang's
+  `target("default")`, and an attribute after the definition is ignored with Clang's
+  warning. GCC knows
   `target` multiversioning in C++ only and reads `target("default")` in C as no
   options, silently, as bcc does under its identity. GCC reads each `target` of a declaration in turn, and a
   later declaration's replace an earlier one's, even after the definition.

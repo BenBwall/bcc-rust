@@ -208,11 +208,16 @@ pub(crate) fn defines(module: &Module<'_>, symbol: Symbol) -> bool {
 /// protected ones cannot be preempted. GCC and Clang decide the same way
 /// (Clang's `shouldAssumeDSOLocal`); there a weak definition is preemptible
 /// too. A GNU indirect function (`ifunc`) has no address until the
-/// dynamic linker runs its resolver, so shared-library code reaches even an
-/// internal one through the GOT and PLT, where an `R_X86_64_IRELATIVE`
-/// relocation puts the resolver's choice; an executable's PC-relative
-/// references to one the linker sends through a PLT entry of its own, as
-/// Clang relies on.
+/// dynamic linker runs its resolver, so code reaches it through the GOT
+/// and PLT, where an `R_X86_64_IRELATIVE` relocation puts the resolver's
+/// choice, in every unit alike: a unit that only declares it reads its
+/// address from the GOT, which GNU ld fills with the chosen function, and
+/// so does initialized data, while a PC-relative reference would see the
+/// PLT entry the linker makes, and the addresses would differ. LLD makes
+/// that PLT entry canonical; GNU ld does not, in a position-independent
+/// executable. Clang and GCC reference an indirect function the unit
+/// defines PC-relative in an executable, so their own programs compare two
+/// addresses of it unequal when GNU ld links them.
 /// System V gABI, "Symbol Table", symbol visibility; psABI §3.5.4 "Data
 /// Objects" and §3.5.5 "Function Calls"; GNU extension: GCC manual, "Common
 /// Function Attributes", ifunc.
@@ -220,8 +225,7 @@ pub(crate) fn binds_locally(module: &Module<'_>, symbol: Symbol, pic: bool) -> b
     if !defines(module, symbol) {
         return false;
     }
-    if pic
-        && matches!(symbol, Symbol::Function(func) if module.function(func).attributes.ifunc.is_some())
+    if matches!(symbol, Symbol::Function(func) if module.function(func).attributes.ifunc.is_some())
     {
         return false;
     }

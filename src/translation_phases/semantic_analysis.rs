@@ -159,6 +159,7 @@ pub(crate) use errors::{
     ReportOrder,
     SemanticError,
     SemanticErrorKind,
+    VersionNote,
 };
 pub(crate) use excess::{
     excess_expression,
