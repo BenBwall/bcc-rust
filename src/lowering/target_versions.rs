@@ -37,7 +37,6 @@ use super::{
     multiversion::CloneBody,
 };
 use crate::{
-    configuration::DefaultVisibility,
     diagnostics::format_in,
     ir::{
         Align,
@@ -60,7 +59,6 @@ use crate::{
         Linkage,
         TargetVersion,
         TargetVersions,
-        Visibility,
     },
     util::bump::ArenaVec,
 };
@@ -76,40 +74,25 @@ impl<'a, 'tu> Unit<'a, 'tu, '_> {
 
     /// Refuses a call or address of the multiversioned function `binding`,
     /// which lowering is emitting, when its versions return a vector in
-    /// other registers than this unit reads (`returned_apart`): another
-    /// object's versions, Clang's among them, would return a value the call
-    /// does not read. Only where the unit defines every version with hidden
-    /// or protected visibility does the call reach bcc's own bodies, which
-    /// return it the unit's way, whatever links the object later: a
-    /// default-visibility version a preloaded library or an executable's
-    /// export defines replaces this unit's in any shared object, and the
-    /// code model the unit was compiled with does not decide what it is
-    /// linked into (an LLVM `-fno-pic` object links into a shared library).
+    /// other registers than this unit reads (`returned_apart`, set only for
+    /// a function with external linkage). Another object's versions,
+    /// Clang's among them, would return a value the call does not read,
+    /// and no unit can keep them away, whatever it defines, its visibility
+    /// or its code model: a version a preloaded library or an executable
+    /// exports replaces a default-visibility one, and the linker may keep
+    /// another unit's weak `f.ifunc` and COMDAT `f.resolver`, which choose
+    /// that unit's versions too. A `static` function's versions, which no
+    /// other object can supply, are bcc's own and return the unit's way.
     pub(super) fn check_versions_returned_apart(
         &self,
         binding: usize,
     ) -> Result<(), LoweringErrorKind> {
-        let Some(versions) = self.target_versions(binding) else {
-            return Ok(());
-        };
-        if versions.returned_apart.is_none() {
-            return Ok(());
+        match self.target_versions(binding) {
+            | Some(versions) if versions.returned_apart.is_some() => Err(
+                LoweringErrorKind::Unsupported(Construct::VersionsReturnApart),
+            ),
+            | _ => Ok(()),
         }
-        let hidden = match self
-            .sema
-            .entity_attributes(binding)
-            .and_then(|attributes| attributes.visibility)
-        {
-            | Some(Visibility::Hidden | Visibility::Protected) => true,
-            | Some(Visibility::Default) => false,
-            | None => self.context.configuration.default_visibility() != DefaultVisibility::Default,
-        };
-        if hidden && versions.versions.iter().all(|version| version.defined) {
-            return Ok(());
-        }
-        Err(LoweringErrorKind::Unsupported(
-            Construct::VersionsReturnApart,
-        ))
     }
 
     /// The function a reference to the multiversioned function `binding`
