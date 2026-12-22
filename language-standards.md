@@ -3872,11 +3872,13 @@ in `SemaDecl.cpp`, `emitMultiVersionFunctions` in `CodeGenModule.cpp`):
   decide that: an object bcc's LLVM back end compiles with `-fno-pic`
   links into a shared library, as on `main` for any code (the LLVM back
   end reaches every definition through the GOT; Clang's object does not
-  link: `R_X86_64_32S`), so `-fPIE` and `-fno-pic` are refused too. Lowering reports its refusals in reading
-  order, each function body stopping at its first, as for every other
-  refusal. A caller that sees only an ordinary prototype, without
-  `target` attributes, cannot know the function is multiversioned: only
-  `-Wpsabi`, at its call and at the versions' definitions, applies there.
+  link: `R_X86_64_32S`), so `-fPIE` and `-fno-pic` are refused too. The
+  refusal is reported where every lowering refusal is, as on `main`: those
+  of object initializers, which lowering defines first, before those of
+  function bodies, each body stopping at its first refusal. A caller that
+  sees only an ordinary prototype, without `target` attributes, cannot
+  know the function is multiversioned: only `-Wpsabi`, at its call and at
+  the versions' definitions, applies there.
   Measured by linking bcc's and Clang's units both ways on every back end,
   direct and indirect calls, for 16, 32 and 64-byte arguments and results,
   version sets with AVX2, AVX512F and both, with and without `-mavx2` and
