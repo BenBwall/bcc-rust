@@ -2,14 +2,57 @@
    instruction (VGETEXP, VGETMANT, VRNDSCALE, VFIXUPIMM, VFPCLASS, the
    embedded-rounding and 64-bit conversions, the floating reductions,
    VFMADDSUB): each run on edge operands under MXCSR's four rounding modes,
-   with all, no and some lanes selected, and its results and the six MXCSR
-   flags (the denormal flag too) folded into one hash per intrinsic. The
-   expected output is the pinned Clang's build on an AVX-512 host
-   (`avx512_exact.expected`); scripts/avx512_exact_check.py compares the
-   same operations line by line on many more inputs. */
+   with denormals-are-zero and flush-to-zero off and on, with all, no and
+   some lanes selected, and its results and the six MXCSR flags (the
+   denormal flag too) folded into one hash per intrinsic. The expected
+   output is the pinned Clang's build with REFERENCE on an AVX-512 host
+   (`avx512_exact.expected`). With VALUES_ONLY, for the interpreter, which
+   runs no MXCSR access, each runs to nearest with the defaults and folds
+   its results alone (`avx512_exact.values.expected`).
+   scripts/avx512_exact_check.py compares the same operations line by line
+   on many more inputs. */
 #include <immintrin.h>
 #include <stdio.h>
 #include <string.h>
+
+#ifdef REFERENCE
+/* VFMADDSUB and VFMSUBADD in the encodings Intel documents for the
+   intrinsics (132 with A the destination for the mask forms) or Clang uses
+   (213 with B the destination): each writes the product A * B, so its NaN
+   is the first of A, B and C, and C's sign is never flipped, where Clang's
+   build of fmsubadd negates C. */
+#define FMA_REFERENCE(name, type, op213, op132)                                        \
+  static __attribute__((target("avx512f"))) type ref_##name(type a, type b, type c) { \
+    __asm__ volatile(op213 " %2, %1, %0" : "+v"(b) : "v"(a), "v"(c));                  \
+    return b;                                                                         \
+  }                                                                                   \
+  static __attribute__((target("avx512f"))) type ref_mask_##name(type a, unsigned m, type b, type c) { \
+    __asm__ volatile("kmovw %3, %%k1\n\t" op132 " %2, %1, %0%{%%k1%}"                  \
+                     : "+v"(a) : "v"(c), "v"(b), "r"(m) : "k1");                      \
+    return a;                                                                         \
+  }                                                                                   \
+  static __attribute__((target("avx512f"))) type ref_maskz_##name(unsigned m, type a, type b, type c) { \
+    __asm__ volatile("kmovw %3, %%k1\n\t" op213 " %2, %1, %0%{%%k1%}%{z%}"             \
+                     : "+v"(b) : "v"(a), "v"(c), "r"(m) : "k1");                      \
+    return b;                                                                         \
+  }
+FMA_REFERENCE(fmaddsub_ps, __m512, "vfmaddsub213ps", "vfmaddsub132ps")
+FMA_REFERENCE(fmaddsub_pd, __m512d, "vfmaddsub213pd", "vfmaddsub132pd")
+FMA_REFERENCE(fmsubadd_ps, __m512, "vfmsubadd213ps", "vfmsubadd132ps")
+FMA_REFERENCE(fmsubadd_pd, __m512d, "vfmsubadd213pd", "vfmsubadd132pd")
+#define _mm512_fmaddsub_ps ref_fmaddsub_ps
+#define _mm512_fmaddsub_pd ref_fmaddsub_pd
+#define _mm512_fmsubadd_ps ref_fmsubadd_ps
+#define _mm512_fmsubadd_pd ref_fmsubadd_pd
+#define _mm512_mask_fmaddsub_ps(a, m, b, c) ref_mask_fmaddsub_ps(a, (unsigned)(m), b, c)
+#define _mm512_mask_fmaddsub_pd(a, m, b, c) ref_mask_fmaddsub_pd(a, (unsigned)(m), b, c)
+#define _mm512_mask_fmsubadd_ps(a, m, b, c) ref_mask_fmsubadd_ps(a, (unsigned)(m), b, c)
+#define _mm512_mask_fmsubadd_pd(a, m, b, c) ref_mask_fmsubadd_pd(a, (unsigned)(m), b, c)
+#define _mm512_maskz_fmaddsub_ps(m, a, b, c) ref_maskz_fmaddsub_ps((unsigned)(m), a, b, c)
+#define _mm512_maskz_fmaddsub_pd(m, a, b, c) ref_maskz_fmaddsub_pd((unsigned)(m), a, b, c)
+#define _mm512_maskz_fmsubadd_ps(m, a, b, c) ref_maskz_fmsubadd_ps((unsigned)(m), a, b, c)
+#define _mm512_maskz_fmsubadd_pd(m, a, b, c) ref_maskz_fmsubadd_pd((unsigned)(m), a, b, c)
+#endif
 
 static const unsigned long long f64[] = {
   0x0, 0x8000000000000000, 0x1, 0x800FFFFFFFFFFFFF, 0x0010000000000000, 0x3FF0000000000000,
@@ -30,6 +73,26 @@ static void fold(const void *p, unsigned n, unsigned flags) {
   for (unsigned i = 0; i < n; i++)
     hash = (hash ^ b[i]) * 0x100000001B3ull;
   hash = (hash ^ flags) * 0x100000001B3ull;
+}
+
+/* Every pairing of quiet and signaling NaNs among the three operands of
+   VFMADDSUB, one per lane, each operand's NaN marked by its payload. */
+static const unsigned nan_rows[16][3] = {
+  {0x7f8000a2, 0x7fc000b1, 0x3f800000}, {0x7fc000a1, 0x7f8000b2, 0x3f800000},
+  {0x7fc000a1, 0x3f800000, 0x7f8000c2}, {0x7f8000a2, 0x3f800000, 0x7fc000c1},
+  {0x3f800000, 0x7fc000b1, 0x7f8000c2}, {0x3f800000, 0x7f8000b2, 0x7fc000c1},
+  {0x7fc000a1, 0x7fc000b1, 0x3f800000}, {0x3f800000, 0x7fc000b1, 0xffc000c1},
+  {0xffc000a1, 0x3f800000, 0x7fc000c1}, {0x7fc000a1, 0x7fc000b1, 0x7fc000c1},
+  {0x7f8000a2, 0x7f8000b2, 0x7f8000c2}, {0x3f800000, 0x3f800000, 0xff8000c2},
+  {0x7f800000, 0x00000000, 0x3f800000}, {0x3f800000, 0x3f800000, 0xffc000c1},
+  {0x3f800000, 0x7f8000b2, 0xff8000c2}, {0x7f8000a2, 0x3f800000, 0x7f8000c2},
+};
+static __m512 NA, NB, NC;
+static __attribute__((constructor)) void nan_operands(void) {
+  unsigned a[16], b[16], c[16];
+  for (int i = 0; i < 16; i++)
+    a[i] = nan_rows[i][0], b[i] = nan_rows[i][1], c[i] = nan_rows[i][2];
+  memcpy(&NA, a, 64), memcpy(&NB, b, 64), memcpy(&NC, c, 64);
 }
 
 static __m512d A, B, C;
@@ -55,21 +118,36 @@ static void load(int step, int shift) {
   memcpy(&T, t, 64);
 }
 
+#ifdef VALUES_ONLY
+#define MODES 1
+#define CONTROLS 1
+#define SET_CSR(control, mode) ((void)(control), (void)(mode))
+#define FLAGS() 0u
+#else
+#define MODES 4
+#define CONTROLS 4
+#define SET_CSR(control, mode) _mm_setcsr(0x1F80 | (control) | (mode) << 13)
+#define FLAGS() (_mm_getcsr() & 0x3F)
+#endif
+/* Off, denormals-are-zero, flush-to-zero, both. */
+static const unsigned controls[4] = {0, 0x40, 0x8000, 0x8040};
+
 #define CASE(name, expr)                                                     \
   static __attribute__((noinline)) void name(void) {                         \
     hash = 0xCBF29CE484222325ull;                                            \
     for (int step = 1; step < 6; step++)                                     \
       for (int shift = 0; shift < COUNT; shift += 2)                         \
-        for (int mode = 0; mode < 4; mode++)                                 \
-          for (int k = 0; k < 3; k++) {                                      \
-            load(step, shift);                                               \
-            M = k == 0 ? 0xFFFF : k == 1 ? 0 : (__mmask16)(0x9C35 * (step + shift)); \
-            _mm_setcsr(0x1F80 | mode << 13);                                 \
-            __auto_type r = expr;                                            \
-            unsigned flags = _mm_getcsr() & 0x3F;                            \
-            _mm_setcsr(0x1F80);                                              \
-            fold(&r, sizeof r, flags);                                       \
-          }                                                                  \
+        for (int control = 0; control < CONTROLS; control++)                 \
+          for (int mode = 0; mode < MODES; mode++)                           \
+            for (int k = 0; k < 3; k++) {                                    \
+              load(step, shift);                                             \
+              M = k == 0 ? 0xFFFF : k == 1 ? 0 : (__mmask16)(0x9C35 * (step + shift)); \
+              SET_CSR(controls[control], mode);                              \
+              __auto_type r = expr;                                          \
+              unsigned flags = FLAGS();                                      \
+              SET_CSR(0, 0);                                                 \
+              fold(&r, sizeof r, flags);                                     \
+            }                                                                \
     printf("%s %016llx\n", #name, hash);                                     \
   }
 
@@ -104,6 +182,8 @@ CASE(reduce_max_pd, _mm512_reduce_max_pd(A))
 CASE(reduce_min_ps, _mm512_mask_reduce_min_ps(M, AS))
 CASE(fmaddsub_pd, _mm512_fmaddsub_pd(A, B, C))
 CASE(fmsubadd_ps, _mm512_mask_fmsubadd_ps(AS, M, BS, CS))
+CASE(fmaddsub_nans, _mm512_fmaddsub_ps(NA, NB, NC))
+CASE(fmsubadd_nans, _mm512_maskz_fmsubadd_ps(M, NA, NB, NC))
 
 int main(void) {
   getexp_pd(), getexp_ps(), getmant_pd_p75_src(), getmant_pd_p5_2_nan(), getmant_ps_1_2_zero();
@@ -112,6 +192,6 @@ int main(void) {
   fpclass_pd(), fpclass_ps(), cvt_roundpd_epi32_cur(), cvt_roundpd_epi32_down();
   cvt_roundps_epi32_near(), cvt_roundps_epi32_zero(), cvtpd_epi64(), cvttps_epi64();
   cvtepi64_pd(), cvtepi64_ps(), reduce_add_pd(), reduce_add_ps(), reduce_mul_ps();
-  reduce_max_pd(), reduce_min_ps(), fmaddsub_pd(), fmsubadd_ps();
+  reduce_max_pd(), reduce_min_ps(), fmaddsub_pd(), fmsubadd_ps(), fmaddsub_nans(), fmsubadd_nans();
   return 0;
 }

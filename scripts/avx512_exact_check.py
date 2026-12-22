@@ -32,6 +32,7 @@ the first ones per case and exits 1. Linux x86-64 with AVX-512 only.
 """
 
 import argparse
+import re
 import random
 import struct
 import subprocess
@@ -41,6 +42,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CLANG = ROOT / "target/llvm/bin/clang"
 FEATURES = "-mavx512f -mavx512vl -mavx512dq -mavx512bw"
+# MXCSR's control states each case runs in: none, denormals-are-zero,
+# flush-to-zero, both.
+CONTROLS = (0, 0x40, 0x8000, 0x8040)
 ARMS = {
     "A0": ["--llvm-opt=O0"],
     # Flags are observable only under `FENV_ACCESS` (C99 §7.6.1p2), which
@@ -142,20 +146,87 @@ PRELUDE = r"""#include <immintrin.h>
 #include <string.h>
 static unsigned char pool[%(pool_size)d] __attribute__((aligned(64)));
 static unsigned long long seeds[%(trials)d];
-static void dump(const char *tag, int trial, int mode, int mask, const void *p, unsigned n, unsigned flags) {
+static void dump(const char *tag, int trial, int ctl, int mode, int mask, const void *p, unsigned n,
+                 unsigned flags) {
   const unsigned char *b = p;
-  printf("%%s/%%d/%%d/%%d:", tag, trial, mode, mask);
+  printf("%%s/%%d/%%d/%%d/%%d:", tag, trial, ctl, mode, mask);
   for (unsigned i = 0; i < n; i++)
     printf("%%02x", b[i]);
   printf(" f%%02x\n", flags);
 }
+#ifdef REFERENCE
+/* VFMADDSUB and VFMSUBADD in the encodings Intel documents for the
+   intrinsics (132 with A the destination for the mask forms) or Clang uses
+   (213 with B the destination): each writes the product A * B, so its NaN
+   is the first of A, B and C, and C's sign is never flipped, where Clang's
+   build of fmsubadd negates C. */
+#define FMA_REFERENCE(name, type, op213, op132)                                        \
+  static __attribute__((target("avx512f"))) type ref_##name(type a, type b, type c) { \
+    __asm__ volatile(op213 " %%2, %%1, %%0" : "+v"(b) : "v"(a), "v"(c));                  \
+    return b;                                                                         \
+  }                                                                                   \
+  static __attribute__((target("avx512f"))) type ref_mask_##name(type a, unsigned m, type b, type c) { \
+    __asm__ volatile("kmovw %%3, %%%%k1\n\t" op132 " %%2, %%1, %%0%%{%%%%k1%%}"                  \
+                     : "+v"(a) : "v"(c), "v"(b), "r"(m) : "k1");                      \
+    return a;                                                                         \
+  }                                                                                   \
+  static __attribute__((target("avx512f"))) type ref_maskz_##name(unsigned m, type a, type b, type c) { \
+    __asm__ volatile("kmovw %%3, %%%%k1\n\t" op213 " %%2, %%1, %%0%%{%%%%k1%%}%%{z%%}"             \
+                     : "+v"(b) : "v"(a), "v"(c), "r"(m) : "k1");                      \
+    return b;                                                                         \
+  }
+FMA_REFERENCE(fmaddsub_ps, __m512, "vfmaddsub213ps", "vfmaddsub132ps")
+FMA_REFERENCE(fmaddsub_pd, __m512d, "vfmaddsub213pd", "vfmaddsub132pd")
+FMA_REFERENCE(fmsubadd_ps, __m512, "vfmsubadd213ps", "vfmsubadd132ps")
+FMA_REFERENCE(fmsubadd_pd, __m512d, "vfmsubadd213pd", "vfmsubadd132pd")
+#define _mm512_fmaddsub_ps ref_fmaddsub_ps
+#define _mm512_fmaddsub_pd ref_fmaddsub_pd
+#define _mm512_fmsubadd_ps ref_fmsubadd_ps
+#define _mm512_fmsubadd_pd ref_fmsubadd_pd
+#define _mm512_mask_fmaddsub_ps(a, m, b, c) ref_mask_fmaddsub_ps(a, (unsigned)(m), b, c)
+#define _mm512_mask_fmaddsub_pd(a, m, b, c) ref_mask_fmaddsub_pd(a, (unsigned)(m), b, c)
+#define _mm512_mask_fmsubadd_ps(a, m, b, c) ref_mask_fmsubadd_ps(a, (unsigned)(m), b, c)
+#define _mm512_mask_fmsubadd_pd(a, m, b, c) ref_mask_fmsubadd_pd(a, (unsigned)(m), b, c)
+#define _mm512_maskz_fmaddsub_ps(m, a, b, c) ref_maskz_fmaddsub_ps((unsigned)(m), a, b, c)
+#define _mm512_maskz_fmaddsub_pd(m, a, b, c) ref_maskz_fmaddsub_pd((unsigned)(m), a, b, c)
+#define _mm512_maskz_fmsubadd_ps(m, a, b, c) ref_maskz_fmsubadd_ps((unsigned)(m), a, b, c)
+#define _mm512_maskz_fmsubadd_pd(m, a, b, c) ref_maskz_fmsubadd_pd((unsigned)(m), a, b, c)
+#endif
 static unsigned long long masks[3] = {~0ull, 0, 0};
+/* MXCSR's denormals-are-zero (0x40) and flush-to-zero (0x8000) bits. */
+#ifdef CHECK_FENV
+static const unsigned controls[] = {0};
+#else
+static const unsigned controls[] = {%(controls)s};
+#endif
+#define CONTROLS (sizeof controls / sizeof controls[0])
+/* The reference of a masked form: the lanes its mask leaves out hold 2,
+   which raises nothing in any of these operations, so that Clang's -O0
+   build, which computes those lanes unmasked and blends, raises what the
+   masked instruction raises; their results are not selected. */
+static void quiet_lanes(void *p, unsigned size, unsigned width, unsigned long long m, int integer) {
+  unsigned char *b = p;
+  for (unsigned i = 0; i < size / width; i++) {
+    if (m >> i & 1)
+      continue;
+    if (integer) {
+      unsigned long long two = 2;
+      memcpy(b + i * width, &two, width);
+    } else if (width == 4) {
+      float two = 2;
+      memcpy(b + i * width, &two, 4);
+    } else {
+      double two = 2;
+      memcpy(b + i * width, &two, 8);
+    }
+  }
+}
 #ifdef CHECK_FENV
 /* The interpreter runs no MXCSR access: <fenv.h>'s modes and flags, which
    leave the denormal flag out. */
 #include <fenv.h>
 static const int modes[4] = {FE_TONEAREST, FE_DOWNWARD, FE_UPWARD, FE_TOWARDZERO};
-#define SET_MODE(m) (feclearexcept(FE_ALL_EXCEPT), fesetround(modes[m]))
+#define SET_MODE(c, m) ((void)(c), feclearexcept(FE_ALL_EXCEPT), fesetround(modes[m]))
 #define FLAGS() ((fetestexcept(FE_INVALID) ? 1 : 0) | (fetestexcept(FE_DIVBYZERO) ? 4 : 0) | \
                  (fetestexcept(FE_OVERFLOW) ? 8 : 0) | (fetestexcept(FE_UNDERFLOW) ? 16 : 0) | \
                  (fetestexcept(FE_INEXACT) ? 32 : 0))
@@ -167,10 +238,10 @@ static const int modes[4] = {FE_TONEAREST, FE_DOWNWARD, FE_UPWARD, FE_TOWARDZERO
 #undef FLAGS
 #define FLAGS() 0
 #undef SET_MODE
-#define SET_MODE(m) ((void)(m), feclearexcept(FE_ALL_EXCEPT))
+#define SET_MODE(c, m) ((void)(c), (void)(m), feclearexcept(FE_ALL_EXCEPT))
 #endif
 #else
-#define SET_MODE(m) _mm_setcsr(0x1F80 | (m) << 13)
+#define SET_MODE(c, m) _mm_setcsr(0x1F80 | (c) | (m) << 13)
 #define FLAGS() (_mm_getcsr() & 0x3F)
 #define RESET() _mm_setcsr(0x1F80)
 #endif
@@ -194,10 +265,23 @@ def case_function(index, name, expr, lane, nmask, imm, trials):
     vt = "__m512d" if l == "pd" else "__m512"
     wa, wi, wh, whw = WIDTH_OPERANDS[bits]
     feature = "avx512f,avx512dq" + (",avx512vl" if bits < 512 else "")
-    masks = ("0, 1, 2" if nmask else "0")
+    # The operands a masked form reads lane for lane with its mask, as
+    # (variable, lane bytes, integer).
+    quiet = ""
+    if nmask and "reduce" not in name:
+        width = 4 if l == "ps" else 8
+        for var, size, integer in (("a", width, 0), ("b", width, 0), ("c", width, 0), ("A", 8, 0),
+                                   ("H", 4, 0), ("I", 8, 1)):
+            if re.search(rf"\b{var}\b", body):
+                quiet += f"quiet_lanes(&{var}, sizeof {var}, {size}, m, {integer}); "
+        # The values from the call itself, the flags from a second one
+        # whose masked-off lanes raise nothing.
+        quiet = (f"\n#ifdef REFERENCE\n        {{ {quiet}SET_MODE(controls[ctl], mode); __auto_type q = {body}; "
+                 "flags = FLAGS(); RESET(); (void)q; }\n#endif")
     return f"""
 static __attribute__((noinline, target("{feature}"))) void case{index}(void) {{
   for (int trial = 0; trial < {trials}; trial++)
+    for (unsigned ctl = 0; ctl < CONTROLS; ctl++)
     for (int mode = 0; mode < 4; mode++)
       for (int k = 0; k < 3; k++) {{
         if (k && !({nmask})) break;
@@ -207,12 +291,12 @@ static __attribute__((noinline, target("{feature}"))) void case{index}(void) {{
         memcpy(&A, src, sizeof A); memcpy(&I, src + 64, sizeof I); memcpy(&H, src + 128, sizeof H);
         memcpy(&HW, src + 192, sizeof HW);
         unsigned long long m = k == 2 ? seeds[trial] : masks[k];
-        (void)a; (void)b; (void)c; (void)t; (void)A; (void)I; (void)H; (void)HW; (void)m; (void){masks[0]};
-        SET_MODE(mode);
+        (void)a; (void)b; (void)c; (void)t; (void)A; (void)I; (void)H; (void)HW; (void)m;
+        SET_MODE(controls[ctl], mode);
         __auto_type r = {body};
         unsigned flags = FLAGS();
-        RESET();
-        dump("{tag}", trial, mode, k, &r, sizeof r, flags);
+        RESET();{quiet}
+        dump("{tag}", trial, (int)ctl, mode, k, &r, sizeof r, flags);
       }}
 }}
 """
@@ -226,8 +310,11 @@ def pool_bytes(trials, rng):
     for trial in range(trials):
         block = bytearray()
         if trial < trials - 8:
+            # Doubles in the first 128 bytes on even trials, floats on odd
+            # ones; floats in the next 64.
             for k in range(16):
-                block += struct.pack("<Q", rng.choice(F64))
+                block += (struct.pack("<Q", rng.choice(F64)) if trial % 2 == 0 else
+                          struct.pack("<II", rng.choice(F32), rng.choice(F32)))
             for k in range(16):
                 block += struct.pack("<I", rng.choice(F32))
             for k in range(8):
@@ -241,13 +328,16 @@ def pool_bytes(trials, rng):
     return bytes(out)
 
 
-def program(trials, seed):
+def program(trials, seed, controls=CONTROLS, only=None):
     rng = random.Random(seed)
     pool = pool_bytes(trials, rng)
-    text = [PRELUDE % {"pool_size": len(pool), "trials": trials}]
+    text = [PRELUDE % {"pool_size": len(pool), "trials": trials,
+                       "controls": ", ".join(f"0x{c:x}" for c in controls)}]
     functions = []
     index = 0
     for name, expr, lane, nmask in cases():
+        if only and not re.search(only, name):
+            continue
         for imm in imm_list(name):
             text.append(case_function(index, name, expr, lane, nmask, imm, trials))
             functions.append(index)
@@ -294,13 +384,17 @@ def main(argv=None):
     parser.add_argument("--arms", default="A0,A3,I0")
     parser.add_argument("--trials", type=int, default=48)
     parser.add_argument("--seed", type=int, default=20261220)
+    parser.add_argument("--cases", help="a regular expression the intrinsics checked must match")
+    parser.add_argument("--controls", default=",".join(f"0x{c:x}" for c in CONTROLS),
+                        help="MXCSR control bits to run each case under, comma-separated")
     parser.add_argument("--bcc-flag", action="append", default=[], help="an extra option for every bcc build")
     args = parser.parse_args(argv)
     out = Path(args.output)
     out.mkdir(parents=True, exist_ok=True)
     source = out / "exact.c"
-    source.write_text(program(args.trials, args.seed))
-    reference, err = build_and_run([args.clang, "-O0", *FEATURES.split(), str(source), "-o", str(out / "clang.out")],
+    source.write_text(program(args.trials, args.seed, [int(c, 0) for c in args.controls.split(",")], args.cases))
+    reference, err = build_and_run([args.clang, "-O0", "-DREFERENCE", *FEATURES.split(), str(source), "-o",
+                                    str(out / "clang.out")],
                                    out / "clang.out")
     if reference is None:
         sys.exit("clang failed:\n" + err)
@@ -312,7 +406,7 @@ def main(argv=None):
         if arm == "I0":
             if fenv_reference is None:
                 fenv_reference, err = build_and_run(
-                    [args.clang, "-O0", "-DCHECK_FENV", "-DCHECK_NO_FLAGS", *FEATURES.split(), str(source), "-lm", "-o", str(out / "clang-fenv.out")],
+                    [args.clang, "-O0", "-DREFERENCE", "-DCHECK_FENV", "-DCHECK_NO_FLAGS", *FEATURES.split(), str(source), "-lm", "-o", str(out / "clang-fenv.out")],
                     out / "clang-fenv.out")
                 if fenv_reference is None:
                     sys.exit("clang failed:\n" + err)
