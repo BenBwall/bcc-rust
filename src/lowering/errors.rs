@@ -573,6 +573,15 @@ impl ToDiagnostic for LoweringError {
                     context.string_cache.at(inlined),
                     context.string_cache.at(calling),
                 );
+                // A helper of bcc's intrinsic headers is named by the
+                // intrinsic whose macro called it, which is what the program
+                // wrote.
+                let inlined = match context.outermost_macro_name(source) {
+                    | Some(intrinsic)
+                        if inlined.starts_with("__bcc") && !intrinsic.starts_with("__") =>
+                        intrinsic,
+                    | _ => inlined,
+                };
                 if context.configuration.compiler_identity() == CompilerIdentity::Gcc {
                     format_in!(
                         arena,
