@@ -398,6 +398,80 @@ mod tests {
         }
     }
 
+    /// Under MXCSR's denormals-are-zero bit a denormal is zero to `getexp`,
+    /// `getmant` (whose `_MM_MANT_SIGN_nan` then gives -1, not the NaN),
+    /// `roundscale`, `fpclass`, the embedded-rounding conversions and the
+    /// max reduction, at plain -O2 too, where no `FENV_ACCESS` keeps the
+    /// compiler from folding a constant denormal's arithmetic, or from
+    /// turning a bit test into a floating comparison: the hardware's
+    /// values, for a denormal read at run time and one known at compile
+    /// time. The native back end needs AVX and FMA; the LLVM arms AVX-512.
+    #[test]
+    fn avx512_denormals_are_zero_at_every_optimization_level() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) || !missing_features(&["avx", "fma", "sse4_1"]).is_empty()
+        {
+            return;
+        }
+        let source = temporary("avx512_daz.c");
+        std::fs::write(
+            &source,
+            r#"#include <immintrin.h>
+#include <stdio.h>
+#include <string.h>
+static volatile unsigned DEN = 0x00400000u;
+static unsigned bits(__m512 v) { unsigned u; memcpy(&u, &v, 4); return u; }
+static void row(int daz, float d) {
+  __m512 a = _mm512_set1_ps(d), m = _mm512_set1_ps(-d);
+  _mm_setcsr(0x1f80u | (daz ? 0x40u : 0));
+  unsigned ge = bits(_mm512_getexp_ps(a)), gm = bits(_mm512_getmant_ps(m, 0, _MM_MANT_SIGN_nan));
+  unsigned rs = bits(_mm512_roundscale_ps(a, 0x42)), fc = _mm512_fpclass_ps_mask(a, 0x20) & 1;
+  __m512i cr = _mm512_cvt_roundps_epi32(m, _MM_FROUND_TO_NEG_INF | _MM_FROUND_NO_EXC);
+  int cri; memcpy(&cri, &cr, 4);
+  float mx = _mm512_reduce_max_ps(_mm512_mask_blend_ps(1, _mm512_set1_ps(-1.0f), m));
+  unsigned mxb; memcpy(&mxb, &mx, 4);
+  _mm_setcsr(0x1f80u);
+  printf("%d %08x %08x %08x %u %d %08x\\n", daz, ge, gm, rs, fc, cri, mxb);
+}
+int main(void) {
+  unsigned t = DEN; float d, c;
+  memcpy(&d, &t, 4);
+  t = 0x00400000u; memcpy(&c, &t, 4);
+  for (int daz = 0; daz < 2; daz++) {
+    row(daz, d);
+    row(daz, c);
+  }
+  return 0;
+}
+"#,
+        )
+        .unwrap();
+        let source = source.to_str().unwrap();
+        let expected = "0 c2fe0000 ffc00000 3d800000 1 -1 80400000\n0 c2fe0000 ffc00000 3d800000 \
+                        1 -1 80400000\n1 ff800000 bf800000 00000000 0 0 80000000\n1 ff800000 \
+                        bf800000 00000000 0 0 80000000\n";
+        let features = ["-mavx512f", "-mavx512dq"];
+        let mut arms: Vec<&[&str]> =
+            vec![&["--backend=native"], &["--backend=native", "--opt=bcc"]];
+        if missing_features(&["avx512f", "avx512dq"]).is_empty() {
+            arms.extend([&["-O0"][..], &["-O2"], &["-O2", "--opt=bcc"]]);
+        }
+        for flags in arms {
+            let context = format!("{flags:?}");
+            let stdout = run_arm(
+                "--compiler-identity=clang",
+                source,
+                &features,
+                flags,
+                &context,
+            );
+            assert_lines(&stdout, expected, &context);
+        }
+    }
+
     /// VMAXPS and VMINPS and their `pd` forms raise the invalid exception
     /// for a quiet NaN operand as well as a signaling one, at 256 bits as at
     /// 128 (`__builtin_ia32_maxps256`, which `_mm512_max_ps` uses too). The
