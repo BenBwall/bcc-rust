@@ -117,10 +117,10 @@ impl Expander<'_, '_, '_, '_> {
         }
         let rare = names::MORE_NAMES.binary_search(&name).is_ok();
         let restart = match self.context.intrinsic_headers {
-            | IntrinsicHeaders::Lazy if rare => IntrinsicHeaders::Restart { more: false },
+            | IntrinsicHeaders::Lazy | IntrinsicHeaders::LazyMore if rare =>
+                IntrinsicHeaders::Restart { more: false },
             | IntrinsicHeaders::Lazy if names::NAMES.binary_search(&name).is_ok() =>
                 IntrinsicHeaders::Restart { more: true },
-            | IntrinsicHeaders::LazyMore if rare => IntrinsicHeaders::Restart { more: false },
             | _ => return,
         };
         self.context.intrinsic_headers = restart;
