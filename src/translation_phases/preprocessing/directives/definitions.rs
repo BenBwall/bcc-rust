@@ -587,7 +587,7 @@ fn implementation_macro(name: &str) -> bool {
 /// C99: §6.10.3 paragraphs 1 and 7, p. 151; PDF p. 163. A comment
 /// is already part of the whitespace token that replaces it (§5.1.1.2
 /// paragraph 1, phase 3, p. 10; PDF p. 22).
-fn next_replacement_token(
+pub(super) fn next_replacement_token(
     context: &mut Context<'_>,
     source: &mut TokenSource<'_>,
 ) -> Option<(PreprocessorToken, bool)> {

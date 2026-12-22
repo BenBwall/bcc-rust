@@ -311,8 +311,8 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
                     // left in force, is none.
                     if name != "__FINITE_MATH_ONLY__"
                         && !owned
-                        && let Some(previous) = self.state.macro_definitions.get(&id)
-                        && !self.is_feature_macro_value(previous)
+                        && let Some(previous) = self.state.macro_definitions.get(&id).cloned()
+                        && !self.is_feature_macro_value(&previous)
                     {
                         self.context.preprocessor_error(PreprocessorError {
                             error_type:
@@ -493,8 +493,8 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
         for name in new.iter().filter(|name| !old.contains(name)) {
             let value = self.feature_macro_value();
             let id = self.context.string_cache.intern(name);
-            if let Some(previous) = self.state.macro_definitions.get(&id)
-                && !self.is_feature_macro_value(previous)
+            if let Some(previous) = self.state.macro_definitions.get(&id).cloned()
+                && !self.is_feature_macro_value(&previous)
             {
                 self.context.preprocessor_error(PreprocessorError {
                     error_type:     PreprocessorErrorType::MacroRedefinedWithDifferentDefinition(
@@ -514,20 +514,22 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
     /// Whether `definition` is an object-like macro whose replacement list
     /// is `1`, as a pragma defines a feature macro: redefining it so is no
     /// change (C99 §6.10.3p2, p. 151; PDF p. 163).
-    fn is_feature_macro_value(&self, definition: &MacroDefinition<'_>) -> bool {
+    fn is_feature_macro_value(&mut self, definition: &MacroDefinition<'_>) -> bool {
         let MacroDefinition::ObjectLike { tokenizer } = definition else {
             return false;
         };
-        // A definition's replacement list ends at its line's end; a
-        // `#define`'s source goes on with the rest of its file.
-        let mut tokens = tokenizer
-            .spellings()
-            .take_while(|(kind, _)| *kind != PreprocessorTokenType::Newline)
-            .filter(|(kind, _)| *kind != PreprocessorTokenType::Whitespace);
-        tokens
-            .next()
-            .is_some_and(|(_, spelling)| self.context.string_cache.at(spelling) == "1")
-            && tokens.next().is_none()
+        // The replacement list as `#define` reads it, to its line's end.
+        let mut list = tokenizer.clone();
+        let one = super::super::definitions::next_replacement_token(self.context, &mut list)
+            .is_some_and(|(token, _)| {
+                // A number's interned spelling ends in a NUL.
+                self.context
+                    .string_cache
+                    .at(token.contents)
+                    .trim_end_matches('\0')
+                    == "1"
+            });
+        one && super::super::definitions::next_replacement_token(self.context, &mut list).is_none()
     }
 
     /// The replacement list `1` of a feature macro a pragma defines, read

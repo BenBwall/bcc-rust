@@ -727,8 +727,16 @@ mod tests {
         }
         got.sort_unstable();
         let got = got.join(" ");
-        (got != defined || !output.status.success())
-            .then(|| format!("[{flags}] {steps}: GCC {defined:?}, bcc {got:?} {text}"))
+        let warned = text
+            .lines()
+            .filter(|line| line.contains("redefined"))
+            .count();
+        (got != defined || warned != redefined || !output.status.success()).then(|| {
+            format!(
+                "[{flags}] {steps}: GCC {defined:?} with {redefined} redefinitions, bcc {got:?} \
+                 with {warned} {text}"
+            )
+        })
     }
 
     /// Clang takes 16 bytes as always lock free where `cmpxchg16b` is
