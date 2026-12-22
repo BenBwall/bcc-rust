@@ -963,6 +963,27 @@ mod tests {
         }
     }
 
+    /// A version's body calls with its version's features, as Clang's
+    /// does: it may pass and return vectors of 32 and 64 bytes to a helper
+    /// whose `target` has the features the version has (an AVX-512
+    /// intrinsic, say), though the unit's own features lack them.
+    #[test]
+    fn version_bodies_call_with_their_versions_features() {
+        let source = r#"typedef int V32 __attribute__((vector_size(32)));
+typedef int V64 __attribute__((vector_size(64)));
+__attribute__((target("avx2"))) static V32 twice32(V32 x) { return x + x; }
+__attribute__((target("avx512f"))) static V64 twice64(V64 x) { return x + x; }
+__attribute__((target("default"))) int f(const int *p) { return p[0]; }
+__attribute__((target("avx2"))) int f(const int *p) {
+  V32 x; __builtin_memcpy(&x, p, 32); return twice32(x)[0];
+}
+__attribute__((target("avx512dq"))) int f(const int *p) {
+  V64 x; __builtin_memcpy(&x, p, 64); return twice64(x)[0];
+}
+"#;
+        emit_ir(&["-w"], source);
+    }
+
     /// A function has one address in a program: in each unit that takes
     /// it, in code or in initialized data, whether the unit defines the
     /// indirect function or only declares it, under GNU ld and the bundled
