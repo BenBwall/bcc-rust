@@ -434,7 +434,7 @@ static void row(int daz, float d) {
   float mx = _mm512_reduce_max_ps(_mm512_mask_blend_ps(1, _mm512_set1_ps(-1.0f), m));
   unsigned mxb; memcpy(&mxb, &mx, 4);
   _mm_setcsr(0x1f80u);
-  printf("%d %08x %08x %08x %u %d %08x\\n", daz, ge, gm, rs, fc, cri, mxb);
+  printf("%d %08x %08x %08x %u %d %08x\n", daz, ge, gm, rs, fc, cri, mxb);
 }
 int main(void) {
   unsigned t = DEN; float d, c;
