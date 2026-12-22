@@ -766,10 +766,12 @@ SDM's pseudocode is silent or ordered otherwise (`getmant` of a zero
 before the sign control, of an infinity after it; `fixupimm`'s
 QNaN(src) response sets the exponent of any source), and that Clang's
 `reduce_add` raises the denormal flag for the high half's lanes through
-its zero-padded 512-bit first step. It also showed that bcc's SSE
-`_mm_max_ps` and kin do not raise the invalid flag for a quiet NaN
-(`maxps` does): a pre-existing difference, outside this change, which the
-reductions avoid by computing their own steps.
+its zero-padded 512-bit first step. (Its first version ran no
+denormals-are-zero or flush-to-zero state and put no harmful value in a
+masked-off lane or a NaN in two operands of one lane; the review round
+below found what that hid, and its claim that bcc's SSE `_mm_max_ps`
+raises nothing for a quiet NaN was wrong: the 256- and 512-bit forms did
+not, the SSE ones do.)
 
 **Real projects.** BLAKE3 1.5.4 (its testing Makefile; `test.py` runs
 every test vector under each of the 128 forced feature sets) and SLEEF
@@ -784,11 +786,108 @@ passes 8/8 with each forced dispatch level; zlib-ng's 69/69; libsodium's
 `fixupimm`, `roundscale` and `cvt_roundpd_epi32`) among them. OpenBLAS, the largest user, needs BF16
 for its AVX-512 kernels and was not added.
 
-**Cost.** A unit that includes `<immintrin.h>` and names no AVX-512
-intrinsic preprocesses to the same tokens in the same time as on `main`
-(dev builds of both, best of 15: 0.31 s), and 200 program fixtures compile
-to byte-identical LLVM IR and native assembly, with and without `-mavx2`
-(800 of 800). A unit that names one loads the AVX-512 headers, now 15%
-larger (1,178,564 bytes preprocessed against 1,021,409; 1.54 s against
-1.34 s, 154 MB against 138 MB peak), since the lazy pass loads them
-together.
+**Cost.** Superseded by the review round below, which loads phase 3's
+headers on their own.
+
+### Review round (2026-12-22)
+
+An independent review of the PR (head 291a4e1, its notes and reproducers
+in `scratch.avx512/review4`) found two blockers and seven further items;
+each is fixed as follows, with the reviewer's reproducers before and after.
+
+- **Denormals-are-zero and flush-to-zero.** The lane helpers computed on a
+  denormal lane's bits whatever MXCSR said: under DAZ, `getexp(2^-127)`
+  gave -151 where the instruction gives -inf, and `getmant`, `fpclass`,
+  `roundscale`, `fixupimm`, the SAE conversions and the max/min reduction
+  steps were wrong too; under FTZ the max/min steps raised underflow and
+  inexact through the denormal product that raised their denormal flag. A
+  new internal builtin, `__bcc_builtin_ia32_denormals_are_zero()` (one IR
+  instruction: `stmxcsr` on the LLVM and native back ends, 0 in the
+  interpreter, which runs every SSE operation with the bit clear and
+  refuses a program's MXCSR write), is read for a denormal lane only, and
+  the denormal flag now comes from a product that is zero. The reviewer's
+  sweep `d1daz.c` (DAZ, FTZ, both, `FENV_ACCESS ON`): before, 727 of
+  2,157 lines differed from Clang's `-O0` build on LLVM `-O0` and `-O2
+  -frounding-math` (763 native); after, 0 of 2,158 differ from the
+  hardware reference on LLVM `-O0`, `-O2 -frounding-math` and native, where
+  Clang's `-O0` build differs in 27 (the masked forms and the `fmaddsub`
+  family below). The reference is Clang's build with those intrinsics
+  replaced by their instructions in inline assembly (`hwref.h` in
+  `scratch.avx512/r5`); `d1.c` likewise: 0 of 720, Clang 9. `daz.c` and
+  `ftz.c`: equal to the hardware on every arm.
+- **Constant folding of FMAs under `FENV_ACCESS`.** LLVM's code generation
+  folded a constrained `fma` of constants whose exact result is zero to
+  `+0` rounding downward, in every FMA intrinsic of every width
+  (`_mm256_fmaddsub_ps` and the SSE `_mm_fmsub_ps`/`_sd` predate phase 3).
+  The LLVM back end now hides the addend (a volatile load for a vector, an
+  empty `asm` for a scalar). `fms_rd.c` and `plain_rd.c`: `-0` on every arm
+  (before: `+0` at `-O2 -frounding-math` and `--opt=bcc`); the new test
+  `dynamic_rounding_fmas_of_constants_round_downward` fails on `main` at
+  `-O2` and needs only FMA.
+- **`fmaddsub`/`fmsubadd` NaN choice.** Measured, each FMA form returns the
+  first NaN of its product's operands in the order it writes them, then the
+  addend's (132: D, R, V; 213: V, D, R; 231: V, R, D), quieted, never
+  negated, and the default NaN `0xffc00000` from an invalid operation. bcc
+  now returns the first NaN of A, B and C on every arm, which the forms
+  Intel documents for the intrinsics and Clang's encodings give; Clang's
+  `fmsubadd` negates C first and so flips a NaN C's sign. `fsa3.c`: before,
+  bcc `-O0` and `-O2` disagreed (c's NaN at `-O2`, `7fc00000` for a folded
+  `inf * 0 + 1`); after, every arm, the interpreter included, equals the
+  instructions in the documented encodings (Clang differs in the two
+  `fmsubadd` lanes whose only NaN is C).
+- **GCC's immediates.** `probe_avx512_immediates.py` called each intrinsic
+  as `(void)name(...)`, and GCC drops an unused builtin before it checks its
+  immediate, so 271 of 434 rows recorded "no check". The probe now returns
+  the call's value; with GCC 14.2 (its driver over GCC 13's headers, as
+  before) 237 rows gain GCC's check, phase-1 rows included
+  (`_mm512_cmp_epi8_mask` and kin, VBMI2, VPCLMULQDQ); 34 keep none because
+  GCC 14 accepts any value (`ternarylogic`, `kshift`, which mask it) or lacks
+  the intrinsic; Clang's column is unchanged. The reviewer's 31 diagnostic
+  cases: before, 9 accepted under the GCC identity where GCC 14 rejects
+  them; after, 31 of 31 match both compilers' exit statuses.
+- **Tests that need no AVX-512.** `avx512_exact_operations_match_the_hardware`
+  now checks its record on any host with AVX, FMA and SSE4.1 through the
+  native back end (whose code for it has no AVX-512 instruction) and the
+  interpreter's values to nearest everywhere; the LLVM arms stay
+  conditional. The fixture runs every case under DAZ and FTZ too, and has
+  a case of every NaN pairing for `fmaddsub`. `scripts/test_avx512_exact_check.py`
+  covers the checker.
+- **Lazy loading.** Phase 3's headers come through `__bcc_avx512_more.h`, a
+  second lazy level. Median of 9 interleaved runs, user+sys CPU, dev builds
+  of `main` (2da654f19) and the branch, on a shared 4-vCPU host:
+  `<immintrin.h>` with no AVX-512 name 0.53 s / 0.50 s, 60.6 / 61.2 MB,
+  264,207 / 264,207 bytes of `-E`; with `_mm512_add_epi32` 1.98 s / 1.97
+  s, 144.3 / 145.0 MB, 1,021,409 / 1,021,409 bytes; with a phase-3
+  intrinsic (`_mm512_and_ps`) the branch takes 2.37 s, 159 MB and 1,183,927
+  bytes. Byte identity with `main` (202 program fixtures, minus the
+  generated AVX-512 ones, × LLVM IR, native assembly and `-O2` assembly ×
+  no feature, `-mavx2` and the GCC identity): 1,785 of 1,800 outputs
+  identical; the other 15 are `x86_fma_rounding.c`'s volatile FMA addend
+  and `x86_intrinsics_avx2.c`'s signaling `_mm256_max_ps` comparisons, the
+  two fixes above.
+- **Diagnostics.** The rounding-operand note lost its line continuation;
+  and a missing-feature error named a macro intrinsic's helper
+  (`__bcc_fpclass_ps512`, and phase 1's `__bcc_avx512f_d`), now the
+  intrinsic the program wrote.
+- **Max and min.** `_mm256_max_ps`, `_mm512_max_ps` and their `min`/`pd` kin
+  raised nothing for a quiet NaN on every arm (`maxps/` reproducers; same
+  on `main`): `__builtin_ia32_maxps256`'s lowering compared quietly. It now
+  compares signaling; test `wide_maxima_and_minima_signal_on_quiet_nans`
+  fails on `main`.
+- **References.** For a masked form whose masked-off lanes Clang's `-O0`
+  build computes unmasked, the checker's flags come from a second call
+  with those lanes quiet; the masked instructions themselves, in inline
+  assembly, agree with bcc on every arm and differ from Clang's intrinsics
+  in 16 of 16 hashes (`hw.c`).
+
+**The checker after the round.** `scripts/avx512_exact_check.py`, 48
+trials, four MXCSR control states, four rounding modes, the references
+above: 0 of 743,424 lines differ on LLVM `-O0`, on `--opt=bcc -O2
+-frounding-math` and on the native back end; the interpreter's values to
+nearest, 0 of 185,856.
+
+**Projects on the final head** (archives re-fetched, SHA-256 checked;
+`--personality clang`; LLVM and native arms alike): BLAKE3 `test.py`
+passes; xxHash builds, checks and tests pass and it dispatches to AVX512F;
+libdeflate 8/8 at each forced level; zlib-ng 69/69; libsodium 80/80;
+SLEEF ctest 14/14.

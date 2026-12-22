@@ -3915,7 +3915,9 @@ follows.
   `cvt_roundpd_epi32` (rounding operand 4 or 8 to 11, checked in each
   compiler's words), the 16-bit `permutex2var`, and VL's narrowing
   conversions, each exact in values and MXCSR flags against the hardware
-  (`scripts/avx512_exact_check.py`). Not yet: the other embedded-rounding
+  in every rounding mode and under denormals-are-zero and flush-to-zero
+  (`scripts/avx512_exact_check.py`); a unit loads them only when it names
+  one. Not yet: the other embedded-rounding
   and SAE (`_round`) forms, `scalef`, `range`, `reduce`, `rcp14` and
   `rsqrt14`, the unsigned 64-bit conversions, FP16 and BF16
   (`docs/design/avx512.md`, "Phase 3"). `<immintrin.h>` loads them only for a
