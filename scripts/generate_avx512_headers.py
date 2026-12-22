@@ -2458,22 +2458,23 @@ def f_more3():
         for op, even in (("fmaddsub", True), ("fmsubadd", False)):
             flips = ", ".join(bit if (i % 2 == 0) == even else "0" for i in range(nl))
             name = f"{p}_{op}_{lane}"
-            # The NaN that comes out is the instruction's (VFMADDSUB213PS,
-            # measured: the first signaling NaN of A, B and C, else the
-            # first quiet one, quieted, C's sign never flipped; the default
-            # NaN where an invalid operation makes one), whichever form of
-            # FMA the compiler picks and whatever it folds. Intel SDM Vol. 1,
-            # 4.8.3.5; Vol. 2, VFMADDSUB.
+            # The NaN that comes out is the instruction's, whichever form
+            # of FMA the compiler picks and whatever it folds: measured,
+            # each form returns the first NaN of the product's operands in
+            # the order it writes them, then the addend's, quieted, C's sign
+            # never flipped, and the default NaN where an invalid operation
+            # makes one; the forms Intel documents for the intrinsics
+            # (VFMADDSUB132PS with A the destination for the mask form,
+            # 231 with C for mask3) and Clang's 213 for the others write the
+            # product A * B, so A, B, then C. Intel SDM Vol. 1, 4.8.3.5;
+            # Vol. 2, VFMADDSUB.
             quiet = "0x00400000u" if lane == "ps" else "0x0008000000000000ull"
             func(h, T, 512, t, name, [(t, "__A"), (t, "__B"), (t, "__C")],
                  f"  {uv} a = ({uv})__A, b = ({uv})__B, c = ({uv})__C;\n"
                  f"  {LANE[ul][0]} __m = ({LANE[ul][0]})-1 >> 1;\n"
                  f"  {uv} __r = ({uv})__bcc_builtin_elementwise_fma(({v})__A, ({v})__B, ({v})(c ^ ({uv}){{{flips}}}));\n"
                  + loop(nl, "{\n"
-                        f"      if ((a[__i] & __m) > {expo} && !(a[__i] & {quiet}))\n        __r[__i] = a[__i] | {quiet};\n"
-                        f"      else if ((b[__i] & __m) > {expo} && !(b[__i] & {quiet}))\n        __r[__i] = b[__i] | {quiet};\n"
-                        f"      else if ((c[__i] & __m) > {expo} && !(c[__i] & {quiet}))\n        __r[__i] = c[__i] | {quiet};\n"
-                        f"      else if ((a[__i] & __m) > {expo})\n        __r[__i] = a[__i] | {quiet};\n"
+                        f"      if ((a[__i] & __m) > {expo})\n        __r[__i] = a[__i] | {quiet};\n"
                         f"      else if ((b[__i] & __m) > {expo})\n        __r[__i] = b[__i] | {quiet};\n"
                         f"      else if ((c[__i] & __m) > {expo})\n        __r[__i] = c[__i] | {quiet};\n"
                         f"      else if ((__r[__i] & __m) > {expo})\n        __r[__i] = ~__m | {expo} | {quiet};\n"
