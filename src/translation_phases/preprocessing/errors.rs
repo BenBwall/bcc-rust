@@ -2516,15 +2516,22 @@ pub(crate) enum TargetPragmaProblem<'tu> {
     Fault(&'tu str),
     /// An option of `#pragma GCC optimize` that only permits more than the
     /// command line, which bcc ignores: a warning of bcc's own, in GCC's
-    /// group of the pragma's warnings, once per unit.
+    /// group of the pragma's warnings, once per unit and severity.
     OptimizeIgnored(&'tu str),
+    /// An option of `#pragma GCC optimize` that is no optimization option,
+    /// as GCC writes it, which GCC ignores (`parse_optimize_options`).
+    BadOptimizeOption(&'tu str),
+    /// An option of `#pragma GCC optimize` for other languages only, as GCC
+    /// writes it, with those languages: GCC ignores it with a warning of no
+    /// group.
+    OtherLanguageOption(&'tu str, &'static str),
 }
 
 impl TargetPragmaProblem<'_> {
     /// GCC's `-Wpragmas` for its warnings.
     pub(crate) const fn group(self) -> Option<crate::configuration::DiagnosticGroup> {
         match self {
-            | Self::BadlyFormed | Self::Fault(_) => None,
+            | Self::BadlyFormed | Self::Fault(_) | Self::OtherLanguageOption(..) => None,
             | _ => Some(crate::configuration::DiagnosticGroup::Pragmas),
         }
     }
@@ -2541,6 +2548,14 @@ impl TargetPragmaProblem<'_> {
                 "'#pragma GCC pop_options' without a corresponding '#pragma GCC push_options' \
                  [-Wpragmas]",
             | Self::Fault(fault) => arena.alloc_str(fault),
+            | Self::BadOptimizeOption(option) => format_in!(
+                arena,
+                "bad option '{option}' to pragma 'optimize' [-Wpragmas]"
+            ),
+            | Self::OtherLanguageOption(option, languages) => format_in!(
+                arena,
+                "command-line option '{option}' is valid for {languages} but not for C"
+            ),
             | Self::OptimizeIgnored(option) => format_in!(
                 arena,
                 "bcc ignores '{option}' in '#pragma GCC optimize': it compiles the functions \
@@ -2558,6 +2573,8 @@ impl TargetPragmaProblem<'_> {
             | Self::PopWithoutPush => "no matching `push_options`",
             | Self::Fault(_) => "the pragma is ignored",
             | Self::OptimizeIgnored(_) => "the functions after it keep strict semantics",
+            | Self::BadOptimizeOption(_) | Self::OtherLanguageOption(..) =>
+                "GCC applies no such option to a function",
         }
     }
 }

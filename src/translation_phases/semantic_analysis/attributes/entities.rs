@@ -2456,6 +2456,9 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// (`Analyzer::type_position_attributes`), which the declarators of one
     /// declaration share.
     pub(super) type_lists_reported: ArenaVec<'s, &'tu AttributeSpecifier<'tu>>,
+    /// The `optimize` lists of the declaration being analyzed, a pragma's
+    /// first (`optimize.rs`).
+    pub(super) optimize_texts: ArenaVec<'s, super::optimize::OptimizeText<'s>>,
     /// Whether the declaration whose attributes apply writes `static`,
     /// which GCC's `weak` and `weakref` rules read.
     pub(in crate::translation_phases::semantic_analysis) declaration_static: bool,
@@ -2536,6 +2539,7 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             declaration_start:   None,
             type_position:       None,
             type_lists_reported: ArenaVec::new_in(scratch),
+            optimize_texts:      ArenaVec::new_in(scratch),
             declaration_static:  false,
             pointer_formats:     ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             alloc_sizes:         ArenaMap::with_hasher_in(FxBuildHasher, scratch),

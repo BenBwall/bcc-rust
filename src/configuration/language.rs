@@ -203,6 +203,20 @@ pub(crate) enum RelaxedFloatingPoint {
 }
 
 impl RelaxedFloatingPoint {
+    /// Every option, in declaration order.
+    pub(crate) const ALL: [Self; 11] = [
+        Self::NoSignedZeros,
+        Self::ReciprocalMath,
+        Self::NoTrappingMath,
+        Self::NoMathErrno,
+        Self::AssociativeMath,
+        Self::CxLimitedRange,
+        Self::CxFortranRules,
+        Self::NoNans,
+        Self::NoInfinities,
+        Self::ApproxFunc,
+        Self::UnsafeMath,
+    ];
     /// What `-ffast-math` gives up and `-fno-fast-math` restores: all but
     /// the complex arithmetic, which they change only when no
     /// `-f[no-]cx-limited-range` was given, as GCC's `set_fast_math_flags`

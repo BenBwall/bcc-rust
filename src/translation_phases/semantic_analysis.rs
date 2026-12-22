@@ -2537,6 +2537,9 @@ struct Analyzer<'a, 'tu, 's> {
     /// The `target` text the target pragmas in force where the current
     /// root begins give its functions (`attributes/function_target.rs`).
     pragma_target:            Option<crate::translation_phases::pragma_target::TargetText<'tu>>,
+    /// The `optimize` lists GCC's pragmas give the functions declared in
+    /// the root being analyzed (`attributes/optimize.rs`).
+    pragma_optimize:          Option<crate::translation_phases::pragma_target::TargetText<'tu>>,
     /// Whether the unit names `__builtin_object_size` or
     /// `__builtin_dynamic_object_size` anywhere, without which no query
     /// reads the subobject a pointer was formed for
@@ -2664,9 +2667,10 @@ struct Analyzer<'a, 'tu, 's> {
     /// The initializer conversions of the current function's automatic
     /// objects, which `cl` reports at its end.
     cl_initializers:          ArenaVec<'s, cl_warnings::ClFinding<'s>>,
-    /// Whether an `optimize` attribute option bcc ignores was reported:
-    /// the warning comes once per unit (`attributes/optimize.rs`).
-    optimize_ignored:         bool,
+    /// The severities bcc's warning for an `optimize` attribute option it
+    /// ignores was reported with, a bit each (1 a warning, 2 an error): the
+    /// warning comes once per unit and severity.
+    optimize_ignored:         u8,
     /// The general register each GNU local register variable names.
     register_variables:       ArenaMap<'s, usize, u8>,
     /// The register of each GNU global register variable, by the

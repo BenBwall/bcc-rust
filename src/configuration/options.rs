@@ -808,6 +808,18 @@ impl CompilerConfiguration {
         self
     }
 
+    /// Records that a command-line option set the floating-point aspects
+    /// `mask` (`configuration/optimize.rs`, `floating_aspects`).
+    pub(crate) const fn with_explicit_floating(mut self, mask: u32) -> Self {
+        self.explicit_floating |= mask;
+        self
+    }
+
+    /// The floating-point aspects the command line's options set.
+    pub(crate) const fn explicit_floating(self) -> u32 {
+        self.explicit_floating
+    }
+
     /// Forgets that the math functions' `errno` was given, so the target's
     /// default for it applies again ([`Self::with_default_math_errno`]), as
     /// Clang's `-fno-fast-math` and `-ffp-model=precise` restore it.
@@ -1592,6 +1604,7 @@ impl CompilerConfiguration {
             default_visibility: super::DefaultVisibility::Default,
             relaxed_floating_point: 0,
             given_floating_point: 0,
+            explicit_floating: 0,
             fast_math_given: 0,
             standard_excess_precision: false,
             contraction: None,

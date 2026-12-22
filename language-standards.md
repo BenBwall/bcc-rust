@@ -3804,48 +3804,81 @@ Clang 23:
   function) are reported in its words; the pragma is then ignored.
   `#pragma GCC optimize` and the `optimize` attribute, under GCC's identity,
   read their lists as GCC does (a number is `-O` of it, the last level
-  wins). bcc has no per-function options and compiles every function with
-  the command line's, so it applies each list to the options in force
-  before it and compares the result with the command line's
-  (`configuration/optimize.rs`, which lists every option's side). An option
-  that only permits more than the command line (`Ofast`, the `fast-math`
-  family down to `no-signed-zeros`, `no-trapping-math`, `associative-math`,
-  `reciprocal-math` and `no-math-errno`, `cx-limited-range`,
-  `fp-contract=fast`, `allow-store-data-races`, `no-semantic-interposition`,
-  and `no-wrapv` or `no-trapv` under `-fwrapv` or `-ftrapv`) is accepted
-  and ignored, with one warning per unit (`-Wattributes` for the attribute,
-  `-Wpragmas` for the pragma, in bcc's words, since GCC honors the option
-  and has no such warning): compiling the function without the permission
-  is one of the executions it allows. An option the function may rely on
-  that asks for more than the command line gives is refused by name: `wrapv`,
-  `trapv`, `no-strict-overflow` and `wrapv-pointer`, `no-builtin` and its
-  `no-builtin-` forms, `no-delete-null-pointer-checks`,
+  wins, a level resets `-ffast-math` to what it implies before the command
+  line's own floating options come back). GCC applies only its optimization
+  options to a function and ignores any other with "bad option '-f...' to
+  attribute 'optimize'" (`-Wattributes`) or "to pragma 'optimize'"
+  (`-Wpragmas`), at the pragma and again at each function declared after
+  it, and a C++ option with its "valid for C++ but not for C" warning: bcc
+  does the same, from GCC 14's list (`configuration/optimize/
+  gcc-optimize-options.list`, `scripts/update_optimize_options.py`), so
+  `no-strict-overflow`, `strict-overflow`, `no-builtin`, `-m` and `-W`
+  options, `trivial-auto-var-init=` and every unknown name are ignored with
+  GCC's warning, as GCC ignores them. bcc has no per-function options and
+  compiles every function with the command line's, so it applies each of
+  GCC's lists to the options in force before it and compares the result
+  with the command line's (`configuration/optimize.rs`, which lists every
+  option's side). An option that only permits more than the command line
+  (`Ofast`, the `fast-math` family down to `no-signed-zeros`,
+  `no-trapping-math`, `associative-math`, `reciprocal-math` and
+  `no-math-errno`, `cx-limited-range`, `fp-contract=fast`,
+  `allow-store-data-races`, `no-semantic-interposition`,
+  `omit-frame-pointer`, and `no-wrapv` or `no-trapv` under `-fwrapv` or
+  `-ftrapv`) is accepted and ignored, with one warning per unit and
+  severity (`-Wattributes` for the attribute, `-Wpragmas` for the pragma,
+  in bcc's words, since GCC honors the option and has no such warning; a
+  later occurrence an error-making pragma or option reaches is reported
+  again): compiling the function without the permission is one of the
+  executions it allows. Protection bcc gives per function is honored
+  through the function's attributes: `no-stack-protector` as
+  `no_stack_protector`, `stack-protector` and its `-strong`, `-all` and
+  `-explicit` forms as `stack_protect` where the command line protects
+  some functions, `align-functions=N` and `min-function-alignment=N` as the
+  function's `aligned`. Every other option whose effect a program can
+  observe, in its results, its layout, its ABI or the contents its object
+  must have, is refused by name unless the command line gives the same:
+  `wrapv`, `trapv`, `wrapv-pointer`, `no-delete-null-pointer-checks`,
   `single-precision-constant`, `semantic-interposition`, `signaling-nans`,
   `rounding-math`, `exceptions`, `non-call-exceptions`,
-  `excess-precision=16`, any `-m` option, and a floating-point guarantee the
-  command line gives up (`math-errno` or `trapping-math` under
-  `-ffast-math`); the same option where the command line gives it is
-  honored. `no-strict-aliasing` and `float-store` are honored by bcc's
-  output as it is (no type-based alias analysis, each floating type
-  evaluated in its own format). A level changes only speed, and is
-  accepted; after the pragma, as GCC 14 compiles it, `__OPTIMIZE__` and
-  `__OPTIMIZE_SIZE__` say what the level says, and `__FAST_MATH__`,
-  `__FINITE_MATH_ONLY__`, `__NO_MATH_ERRNO__`, `__NO_SIGNED_ZEROS__`,
-  `__NO_TRAPPING_MATH__`, `__RECIPROCAL_MATH__`, `__ASSOCIATIVE_MATH__`
-  (which the pragma, unlike the command line, keeps alone) and
-  `__SUPPORT_SNAN__` say what the options say, until `pop_options` restores
-  or `reset_options` returns to the command line's (GCC's `-E` leaves them,
-  bcc's `-E` does not; GCC leaves `__NO_INLINE__`, `__GCC_IEC_559` and
-  `__GCC_IEC_559_COMPLEX` alone). Defining them while bcc evaluates
-  strictly keeps every use correct: glibc's `<math.h>` reads them only for
-  `math_errhandling`, which then promises less than bcc gives. The
-  attribute's levels and options leave the macros alone.
-  Every other option changes only speed or size (`unroll-loops`,
-  `no-inline`, `strict-aliasing`, which bcc's absent type-based alias
-  analysis makes the same as `no-strict-aliasing`, and their kin) and is
-  accepted and ignored, which no program can tell. Clang knows neither the
-  attribute nor GCC's pragma: its identity ignores both (bcc does not give
-  Clang's `-Wunknown-attributes` warning for the attribute), and `#pragma
+  `excess-precision=16`, `pack-struct` and `pack-struct=N`,
+  `short-enums`, `short-wchar`, `reg-struct-return`,
+  `strict-volatile-bitfields`, `stack-protector*` without a command-line
+  stack protector, `no-omit-frame-pointer`, `stack-clash-protection`,
+  `stack-check`, `patchable-function-entry=N`, the `harden-*` options, a
+  floating-point guarantee the command line gives up (`math-errno` or
+  `trapping-math` under `-ffast-math`), and an invalid level, which GCC
+  rejects; main accepted the layout and protection options silently and
+  compiled them with the command line's semantics. `no-strict-aliasing`
+  and `float-store` are honored by bcc's output as it is (no type-based
+  alias analysis, each floating type evaluated in its own format). A level
+  changes only speed, and is accepted; after the pragma, as GCC 14
+  compiles it, `__OPTIMIZE__` and `__OPTIMIZE_SIZE__` say what the level
+  says, and `__FAST_MATH__`, `__FINITE_MATH_ONLY__`, `__NO_MATH_ERRNO__`,
+  `__NO_SIGNED_ZEROS__`, `__NO_TRAPPING_MATH__`, `__RECIPROCAL_MATH__`,
+  `__ASSOCIATIVE_MATH__` and `__SUPPORT_SNAN__` say what the options say,
+  until `pop_options` restores or `reset_options` returns to the command
+  line's. GCC compares each pragma's options with those in force before
+  it, which the end of a function definition puts back to the command
+  line's without redefining a macro, so a macro a region defined stays
+  defined after a `pop_options` or `reset_options` that follows a function
+  of the region; bcc follows the file-scope braces to do the same
+  (`preprocessing/runtime/function_definitions.rs`), and replacing the
+  program's own definition is a redefinition, as in GCC. The states after
+  each step of 155 generated sequences under six command lines equal GCC
+  14's (`tests/fixtures/semantic/optimize-pragma-macros.list`,
+  `scripts/optimize_pragma_macros.py`), but where bcc refuses
+  `no-fast-math` under a command line that gives fast math up. GCC's and
+  bcc's `-E` run no pragma handler and leave them, and GCC leaves
+  `__NO_INLINE__`, `__GCC_IEC_559` and `__GCC_IEC_559_COMPLEX` alone.
+  Defining them while bcc evaluates strictly keeps every use correct:
+  glibc's `<math.h>` reads them only for `math_errhandling`, which then
+  promises less than bcc gives. The attribute's levels and options leave
+  the macros alone. Every other option changes only speed or size
+  (`unroll-loops`, `no-inline`, `strict-aliasing`, which bcc's absent
+  type-based alias analysis makes the same as `no-strict-aliasing`, and
+  their kin) and is accepted and ignored, which no program can tell. Clang
+  knows neither the attribute nor GCC's pragma: its identity ignores both,
+  the attribute with Clang's `-Wunknown-attributes` warning, and `#pragma
   clang optimize off`, which changes only speed, is accepted and ignored.
 - Under Clang's rules, `#pragma clang attribute push(attributes, apply_to =
   subjects)`, a bare `push` followed by `#pragma clang attribute
@@ -4294,7 +4327,7 @@ Implemented meanings, with Clang's applicability diagnostics:
 | Implemented (function multiversioning, x86-64 Linux with glibc) | `target_clones("avx2", "sse4.2", "default")`: see [Function multiversioning](#function-multiversioning-2026-12-18) |
 | Dropped with a warning | `common` (bcc emits ordinary definitions), `weak_import` (still weak where the dead-code model folds), `copy` |
 | Supported | `dllimport` and `dllexport`: Clang's diagnostics, `__imp_name` references, export directives, and inline-body retention with COMDAT linkage |
-| Accepted, nothing to honor | hints, diagnostics and optimization promises: `access` (no diagnostics, and object sizes do not read it: its size bounds the access, not the object), `alloc_align`, `artificial`, `assume`, `assume_aligned`, `cold`, `const`, `counted_by`, `designated_init`, `fallthrough`, `flag_enum`, `flatten`, `format`, `format_arg`, `hot`, `leaf`, `malloc`, `maybe_unused`, `may_alias` (no type-based alias analysis), `no_*` instrumentation and sanitizer controls (`no_sanitize` and its spellings keep a function out of the sanitizers bcc has), `noclone`, `nocommon`, `nonstring` (it silences `-Wunterminated-string-initialization`), `noreturn` (its only effect is on which code counts as emitted; see `semantic-analysis.md`), `nothrow`, `optimize` (options that change only speed or size; the others are refused under GCC's identity, see [target pragmas](#target-pragmas-2026-12-18)), `pure`, `retain`, `returns_nonnull` (which `-fsanitize=returns-nonnull-attribute` checks), `sentinel`, `simd`, `tls_model`, `unused`, the thread-safety capability attributes, and the C23 standard attributes; see the catalog for the full list |
+| Accepted, nothing to honor | hints, diagnostics and optimization promises: `access` (no diagnostics, and object sizes do not read it: its size bounds the access, not the object), `alloc_align`, `artificial`, `assume`, `assume_aligned`, `cold`, `const`, `counted_by`, `designated_init`, `fallthrough`, `flag_enum`, `flatten`, `format`, `format_arg`, `hot`, `leaf`, `malloc`, `maybe_unused`, `may_alias` (no type-based alias analysis), `no_*` instrumentation and sanitizer controls (`no_sanitize` and its spellings keep a function out of the sanitizers bcc has), `noclone`, `nocommon`, `nonstring` (it silences `-Wunterminated-string-initialization`), `noreturn` (its only effect is on which code counts as emitted; see `semantic-analysis.md`), `nothrow`, `optimize` (options that change only speed or size; GCC's ignored options get its warning, protection bcc gives per function is honored, and the others are ignored with a warning or refused under GCC's identity, see [target pragmas](#target-pragmas-2026-12-18)), `pure`, `retain`, `returns_nonnull` (which `-fsanitize=returns-nonnull-attribute` checks), `sentinel`, `simd`, `tls_model`, `unused`, the thread-safety capability attributes, and the C23 standard attributes; see the catalog for the full list |
 | Implemented (statement) | `musttail` (`__attribute__((musttail))`, `[[clang::musttail]]`) on a `return` of a call, under Clang's identity: Clang's checks (a `return` whose value is a call, a callee with a prototype, neither function variadic, the same result and parameter types up to qualifiers at every pointer level); the call is marked `musttail` in the IR, its structure or complex result goes straight to the caller's own result object, a variable length array's storage goes with the frame, and a `cleanup` it would skip is refused as Clang refuses it. Every back end makes it a sibling call or refuses it by name; never an ordinary call (`middle-end.md`, "Sibling calls"). On a WebAssembly target Clang 23 knows the attribute only with `-mtail-call` (the tail-call proposal), and so does bcc (2026-12-19): with it the call is a `return_call` or `return_call_indirect` (refused by name when an argument or the result travels through either frame's memory, as LLVM refuses such a WebAssembly tail call) and `__has_attribute (musttail)` is 1; without it `musttail` is an unknown attribute, ignored with a warning, `__has_attribute` answers 0 and the call is an ordinary one, where bcc refused the call before. Not checked: `not_tail_called` and calling-convention mismatches. GCC 14 has no `musttail` (GCC 15 added it): `__has_attribute (musttail)` is 0, `[[gnu::musttail]]` and `[[clang::musttail]]` are ignored with a warning and `__attribute__((musttail)) return` is a syntax error, so under GCC's identity no spelling requires a tail call and the call is an ordinary one (which `-foptimize-sibling-calls` may still make a sibling call). Under GCC's identity bcc gives GCC's error for a `return` after a GNU attribute list that opens a block item ("expected identifier or '(' before 'return'"), `musttail` or any other, as GCC 14 parses those attributes as a declaration's; GCC 14 knows no attribute in the `clang::` namespace either, so under GCC's identity bcc takes both standard spellings of `musttail`, and every `clang::` attribute, as unknown, and warns as GCC 14 does: in GCC's format, on a statement by the attribute's name alone, as GCC words every attribute it leaves on one (`'musttail' attribute ignored [-Wattributes]`, `c_warn_unused_attributes`), and on a declaration with its scope (`'clang::musttail' scoped attribute directive ignored`). Clang's identity keeps its words and groups in every format |
 
 | GCC identity only | `scalar_storage_order` on a structure or union definition, with `#pragma scalar_storage_order` and `-fsso-struct`: implemented ("Scalar storage order" below); a typedef that changes a record's order is refused; ignored with a warning elsewhere; unknown under the other identities |

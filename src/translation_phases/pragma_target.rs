@@ -47,7 +47,11 @@ pub(crate) enum TargetOperation<'tu> {
     /// `#pragma GCC target`, whose strings GCC appends to the list in force,
     /// one line per pragma, as GCC reads each pragma on its own.
     Target(TargetText<'tu>),
-    /// `#pragma GCC push_options`: saves the list in force.
+    /// `#pragma GCC optimize`, whose strings GCC appends to the lists in
+    /// force for the functions after it, as an `optimize` attribute's
+    /// (`semantic_analysis/attributes/optimize.rs`).
+    Optimize(TargetText<'tu>),
+    /// `#pragma GCC push_options`: saves the lists in force.
     PushOptions,
     /// `#pragma GCC pop_options`: restores the last list saved.
     PopOptions,
@@ -95,11 +99,13 @@ pub(crate) enum TargetMisuse {
 /// The target pragmas in force at a point, from both compilers' pragmas.
 pub(crate) struct TargetRegions<'a, 'tu> {
     /// GCC's list in force, if a pragma set one.
-    gcc:   Option<TargetText<'tu>>,
+    gcc:      Option<TargetText<'tu>>,
+    /// The `optimize` lists of GCC's pragmas in force, joined by commas.
+    optimize: Option<TargetText<'tu>>,
     /// What each `push_options` saved.
-    saved: ArenaVec<'a, Option<TargetText<'tu>>>,
+    saved:    ArenaVec<'a, (Option<TargetText<'tu>>, Option<TargetText<'tu>>)>,
     /// Clang's attributes in force, outermost first.
-    clang: ArenaVec<'a, ClangEntry<'tu>>,
+    clang:    ArenaVec<'a, ClangEntry<'tu>>,
 }
 
 /// One attribute of a `#pragma clang attribute` group.
@@ -115,9 +121,10 @@ struct ClangEntry<'tu> {
 impl<'a, 'tu> TargetRegions<'a, 'tu> {
     pub(crate) fn new_in(arena: &'a Bump) -> Self {
         Self {
-            gcc:   None,
-            saved: ArenaVec::new_in(arena),
-            clang: ArenaVec::new_in(arena),
+            gcc:      None,
+            optimize: None,
+            saved:    ArenaVec::new_in(arena),
+            clang:    ArenaVec::new_in(arena),
         }
     }
 
@@ -138,10 +145,19 @@ impl<'a, 'tu> TargetRegions<'a, 'tu> {
                     | None => text,
                 });
             },
-            | TargetOperation::PushOptions => self.saved.push(self.gcc),
+            | TargetOperation::Optimize(text) => {
+                self.optimize = Some(match self.optimize {
+                    | Some(previous) => TargetText {
+                        text:    format_in!(arena, "{},{}", previous.text, text.text),
+                        literal: text.literal,
+                    },
+                    | None => text,
+                });
+            },
+            | TargetOperation::PushOptions => self.saved.push((self.gcc, self.optimize)),
             | TargetOperation::PopOptions =>
-                self.gcc = self.saved.pop().ok_or(TargetMisuse::PopWithoutPush)?,
-            | TargetOperation::ResetOptions => self.gcc = None,
+                (self.gcc, self.optimize) = self.saved.pop().ok_or(TargetMisuse::PopWithoutPush)?,
+            | TargetOperation::ResetOptions => (self.gcc, self.optimize) = (None, None),
             | TargetOperation::ClangPush { namespace, target } => self.clang.push(ClangEntry {
                 opens: true,
                 namespace,
@@ -181,6 +197,12 @@ impl<'a, 'tu> TargetRegions<'a, 'tu> {
     /// The `target` text GCC's pragmas give the functions declared here.
     pub(crate) const fn gcc(&self) -> Option<TargetText<'tu>> {
         self.gcc
+    }
+
+    /// The `optimize` lists GCC's pragmas give the functions declared here,
+    /// joined by commas, and where the last one stands.
+    pub(crate) const fn gcc_optimize(&self) -> Option<TargetText<'tu>> {
+        self.optimize
     }
 
     /// The `target` text Clang's pragmas give the functions declared here:

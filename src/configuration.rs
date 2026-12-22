@@ -81,7 +81,10 @@ pub(crate) use language::{
     RelaxedFloatingPoint,
 };
 pub(crate) use optimize::{
-    OptimizeLevel,
+    GccIgnored,
+    GccOptions,
+    floating_options_set,
+    gcc_ignored_option,
     read_optimize_list,
 };
 pub(crate) use warning_names::{
@@ -238,6 +241,10 @@ pub(crate) struct CompilerConfiguration {
     relaxed_floating_point: u16,
     /// One bit per [`RelaxedFloatingPoint`] option given in either form.
     given_floating_point: u16,
+    /// The floating-point aspects the command line's options set, one bit
+    /// per aspect `configuration/optimize.rs` reads (`floating_aspects`),
+    /// which GCC sets again after an `optimize` list's level resets them.
+    explicit_floating: u32,
     /// The last of `-ffast-math` and `-fno-fast-math` (bit 0) or of
     /// `-funsafe-math-optimizations` and its `-fno-` form (bit 1) gives the
     /// semantics up; GCC's driver, which drops an option a later negation

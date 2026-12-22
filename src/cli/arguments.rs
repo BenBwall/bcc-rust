@@ -50,6 +50,7 @@ use crate::{
         RelaxedFloatingPoint,
         RuleSet,
         WarningOption,
+        floating_options_set,
     },
     target::{
         CodeOptions,
@@ -400,7 +401,14 @@ impl Cli {
             .chain(options.filter(|option| !first(option)))
             .filter_map(LanguageFlag::parse)
             .fold(configuration, |configuration, flag| {
-                flag.apply(configuration)
+                // GCC sets a floating-point option again after an
+                // `optimize` list's level (`configuration/optimize.rs`).
+                let explicit = if flag.sets_floating_point() {
+                    floating_options_set(|configuration| flag.apply(configuration), configuration)
+                } else {
+                    0
+                };
+                flag.apply(configuration).with_explicit_floating(explicit)
             })
             .with_code_options(self.code_options())
             .with_optimization(self.code_generation.optimization_macros())
@@ -2066,6 +2074,18 @@ impl LanguageFlag {
         } else {
             MsvcFeature::parse(name).map(|feature| Self::MsvcFeature(feature, enabled))
         }
+    }
+
+    /// Whether the flag sets a floating-point aspect an `optimize` list's
+    /// level can reset (`configuration/optimize.rs`).
+    const fn sets_floating_point(self) -> bool {
+        matches!(
+            self,
+            Self::RelaxedFloatingPoint(..)
+                | Self::SignalingNans(_)
+                | Self::RoundingMath(_)
+                | Self::FloatingPointGroup(..)
+        )
     }
 
     fn apply(self, configuration: CompilerConfiguration) -> CompilerConfiguration {

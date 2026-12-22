@@ -430,6 +430,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
         }
         self.attributes.type_position = None;
+        self.finish_optimize(subject);
         self.pragma_target_attribute(subject, false);
         if let (Subject::Function { binding, .. }, Some(declarator)) = (subject, declarator) {
             self.keep_parameter_nonnull(binding, declarator);

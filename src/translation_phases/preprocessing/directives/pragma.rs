@@ -406,7 +406,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
                                         if self.context.configuration.compiler_identity()
                                             == CompilerIdentity::Gcc =>
                                     {
-                                        self.pragma_gcc_optimize();
+                                        self.pragma_gcc_optimize(token);
                                         consumed_newline = true;
                                         break 'base;
                                     },
