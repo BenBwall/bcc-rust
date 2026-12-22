@@ -123,7 +123,10 @@ mod tests {
         // SAFETY: the hooks call only `prctl` and `ptrace`, which are
         // async-signal-safe and touch no memory of the forked child.
         unsafe {
-            _ = command.pre_exec(disable_huge_pages).pre_exec(trace_exit);
+            _ = command.pre_exec(|| {
+                disable_huge_pages()?;
+                trace_exit()
+            });
         }
         if compile {
             _ = command
