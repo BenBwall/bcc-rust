@@ -645,9 +645,10 @@ mod tests {
     /// each call or address it emits of an external function whose
     /// versions another object may define: the program would compute a
     /// wrong value. A unit with the versions' features reads YMM too; one
-    /// that defines every version, where no other object can replace them
-    /// (an executable, or hidden visibility), calls bcc's, which return the
-    /// unit's way; arguments travel alike in every version; a reference
+    /// that defines every version with hidden or protected visibility, which
+    /// no other object can replace whatever links it, calls bcc's, which
+    /// return the unit's way; arguments travel alike in every version; a
+    /// reference
     /// lowering never emits (a discarded `_Generic` association or
     /// `__builtin_choose_expr` operand, an unevaluated operand, a statement
     /// a constant condition skips, an unused `static inline` function) is
@@ -688,15 +689,19 @@ mod tests {
                 "{place}\n{stderr}"
             );
         }
-        // Code for a shared library: a default-visibility version another
-        // object defines replaces this unit's.
-        let output = check(&["-fPIC"], &format!("{defined}{uses}"));
-        assert_eq!(output.status.code(), Some(1));
-        assert!(
-            text(&output.stderr).contains(refusal),
-            "{}",
-            text(&output.stderr)
-        );
+        // Default visibility: a version another object defines (a preloaded
+        // library, an executable's export) replaces this unit's in any
+        // shared object the code is linked into, whatever code model it was
+        // compiled for.
+        for args in [&[][..], &["-fPIC"], &["-fPIE"], &["-fno-pic"]] {
+            let output = check(args, &format!("{defined}{uses}"));
+            assert_eq!(output.status.code(), Some(1), "{args:?}");
+            assert!(
+                text(&output.stderr).contains(refusal),
+                "{args:?}\n{}",
+                text(&output.stderr)
+            );
+        }
         // The dead operand of a constant conditional is lowered, as for any
         // function.
         let output = check(
@@ -718,10 +723,10 @@ mod tests {
             (&["-mavx2"][..], format!("{declared}{uses}")),
             // No reference.
             (&[][..], declared.to_owned()),
-            // bcc's own versions, which return the unit's way, in an
-            // executable or with hidden visibility.
-            (&[][..], format!("{defined}{uses}")),
-            (&["-fPIE"][..], format!("{defined}{uses}")),
+            // bcc's own versions, which return the unit's way, where no
+            // other object can replace them.
+            (&["-fvisibility=hidden"][..], format!("{defined}{uses}")),
+            (&["-fvisibility=protected"][..], format!("{defined}{uses}")),
             (
                 &["-fPIC", "-fvisibility=hidden"][..],
                 format!("{defined}{uses}"),
@@ -749,6 +754,38 @@ mod tests {
                 text(&output.stderr)
             );
         }
+    }
+
+    /// The vector refusal comes where every lowering refusal comes, as on
+    /// `main`: those of object initializers, which lowering defines first,
+    /// before those of function bodies, each body in reading order stopping
+    /// at its first refusal; the other refusals stay where they were.
+    #[test]
+    fn lowering_refusals_come_as_every_refusal_does() {
+        let source = "typedef int V \
+                      __attribute__((vector_size(32)));\n__attribute__((target(\"default\"))) V \
+                      f(int);\n__attribute__((target(\"avx2\"))) V f(int);\nint g(void) { return \
+                      f(1)[0] + f(2)[0]; }\nvoid *h(void) { return __builtin_stack_save(); }\nV \
+                      (*p)(int) = &f;\n";
+        let path = temporary("order.c");
+        std::fs::write(&path, source).unwrap();
+        let output = bcc(&[
+            TARGET,
+            "-ffreestanding",
+            "--emit=ir",
+            "--diagnostic-format=clang",
+            "-Wno-psabi",
+            path.to_str().unwrap(),
+        ]);
+        std::fs::remove_file(&path).unwrap();
+        let stderr = text(&output.stderr);
+        let places: Vec<&str> = stderr
+            .lines()
+            .filter(|line| line.contains(": error: "))
+            .filter_map(|line| line.split(": error: ").next()?.rsplit_once("order.c:"))
+            .map(|(_, place)| place)
+            .collect();
+        assert_eq!(places, ["6:16", "4:22", "5:24"], "{stderr}");
     }
 
     /// The vector refusal belongs to lowering, which runs only on a unit
@@ -814,7 +851,8 @@ mod tests {
     /// they compute on every back end, whichever version the resolver
     /// picks: every version passes and returns them as the unit does, where
     /// Clang's AVX versions return a 32-byte vector in a YMM register the
-    /// caller does not read.
+    /// caller does not read. Hidden visibility keeps the calls on bcc's own
+    /// versions, which no other object can replace.
     #[test]
     fn versions_pass_and_return_wide_vectors_as_their_callers_do() {
         if !cfg!(all(
@@ -859,6 +897,7 @@ mod tests {
                 let executable = temporary("wide.exe");
                 let mut args = vec![
                     "-w",
+                    "-fvisibility=hidden",
                     source.to_str().unwrap(),
                     "-o",
                     executable.to_str().unwrap(),
