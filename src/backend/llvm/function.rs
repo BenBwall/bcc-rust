@@ -1212,13 +1212,20 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                 opcode: Opcode::GetRounding | Opcode::SaveRounding,
                 ..
             } => self.intrinsic("llvm.get.rounding", &[], &[]),
-            // MXCSR's bit 6, through `stmxcsr` (Clang's `_mm_getcsr`).
+            // MXCSR's bit 6, through `stmxcsr` as an `asm` with side
+            // effects: LLVM moves `llvm.x86.sse.stmxcsr`, which only writes
+            // the slot, across a program's `ldmxcsr` in an `asm` without a
+            // memory clobber (`_mm_setcsr`), and so would read a stale bit.
             | InstData::Nullary {
                 opcode: Opcode::DenormalsAreZero,
                 ..
             } => {
                 let slot = self.mxcsr.ok_or(std::fmt::Error)?;
-                _ = self.intrinsic("llvm.x86.sse.stmxcsr", &[slot], &[]);
+                let ptr = api.ty(Type::Ptr);
+                let signature = api.signature(api.void(), &[ptr], false);
+                let store = api.inline_asm(signature, "stmxcsr $0", "=*m", true);
+                let call = api.call(signature, store, &[slot]);
+                api.attribute(call, 1, "elementtype", 0, Some(api.ty(Type::I32)), true);
                 let i32 = api.ty(Type::I32);
                 let csr = api.load(i32, slot);
                 api.alignment(csr, 4);
