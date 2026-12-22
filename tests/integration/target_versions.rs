@@ -642,14 +642,13 @@ mod tests {
 
     /// Clang's AVX versions return a 32-byte vector in YMM, where a unit
     /// without AVX reads two XMM registers, so lowering refuses by name
-    /// each call or address it emits of an external function whose
-    /// versions another object may define: the program would compute a
-    /// wrong value. A unit with the versions' features reads YMM too; one
-    /// that defines every version with hidden or protected visibility, which
-    /// no other object can replace whatever links it, calls bcc's, which
-    /// return the unit's way; arguments travel alike in every version; a
-    /// reference
-    /// lowering never emits (a discarded `_Generic` association or
+    /// each call or address it emits of an external function, whose
+    /// versions or resolver another object may supply whatever this unit
+    /// defines: the program would compute a wrong value. A unit with the
+    /// versions' features reads YMM too; `static` versions are bcc's own,
+    /// which return the unit's way; arguments travel alike in every
+    /// version; a reference lowering never emits (a discarded `_Generic`
+    /// association or
     /// `__builtin_choose_expr` operand, an unevaluated operand, a statement
     /// a constant condition skips, an unused `static inline` function) is
     /// none.
@@ -689,11 +688,20 @@ mod tests {
                 "{place}\n{stderr}"
             );
         }
-        // Default visibility: a version another object defines (a preloaded
-        // library, an executable's export) replaces this unit's in any
-        // shared object the code is linked into, whatever code model it was
-        // compiled for.
-        for args in [&[][..], &["-fPIC"], &["-fPIE"], &["-fno-pic"]] {
+        // A unit's own versions too, whatever their visibility and code
+        // model: a preloaded library or an executable's export replaces a
+        // default-visibility version, and the linker may keep another
+        // unit's weak `f.ifunc` and COMDAT `f.resolver` (Clang's, from a
+        // unit that defines one more version), which choose its versions.
+        for args in [
+            &[][..],
+            &["-fPIC"],
+            &["-fPIE"],
+            &["-fno-pic"],
+            &["-fvisibility=hidden"],
+            &["-fvisibility=protected"],
+            &["-fPIC", "-fvisibility=hidden"],
+        ] {
             let output = check(args, &format!("{defined}{uses}"));
             assert_eq!(output.status.code(), Some(1), "{args:?}");
             assert!(
@@ -723,13 +731,10 @@ mod tests {
             (&["-mavx2"][..], format!("{declared}{uses}")),
             // No reference.
             (&[][..], declared.to_owned()),
-            // bcc's own versions, which return the unit's way, where no
-            // other object can replace them.
-            (&["-fvisibility=hidden"][..], format!("{defined}{uses}")),
-            (&["-fvisibility=protected"][..], format!("{defined}{uses}")),
+            // `static` versions, which no other object can supply.
             (
-                &["-fPIC", "-fvisibility=hidden"][..],
-                format!("{defined}{uses}"),
+                &[][..],
+                format!("{}{uses}", defined.replace(") V f(", ") static V f(")),
             ),
             // An argument travels alike in every version.
             (
@@ -786,6 +791,52 @@ mod tests {
             .map(|(_, place)| place)
             .collect();
         assert_eq!(places, ["6:16", "4:22", "5:24"], "{stderr}");
+    }
+
+    /// The reviewer's scenario: a unit compiled `-fPIC -fvisibility=hidden`
+    /// that defines `default` and `avx2` versions and calls the function is
+    /// refused, since a Clang unit that declares them and defines an
+    /// `avx512f` version emits its own weak `f.ifunc` and COMDAT
+    /// `f.resolver`, which the linker may keep, and whose `avx512f` version
+    /// returns the vector in YMM where this unit reads two XMM registers.
+    #[test]
+    fn another_units_resolver_can_reach_a_units_calls() {
+        let source = "typedef int V \
+                      __attribute__((vector_size(32)));\n__attribute__((target(\"default\"))) V \
+                      f(int k) { return (V){k}; }\n__attribute__((target(\"avx2\"))) V f(int k) { \
+                      return (V){k}; }\nint check(int k) { return f(k)[0] == k; }\n";
+        let path = temporary("additional.c");
+        std::fs::write(&path, source).unwrap();
+        for visibility in ["-fvisibility=hidden", "-fvisibility=protected"] {
+            for back_end in [
+                &[][..],
+                &["--backend=native"],
+                &["--backend=native", "--native-object"],
+            ] {
+                let mut args = vec![
+                    TARGET,
+                    "-ffreestanding",
+                    "-fPIC",
+                    visibility,
+                    "-Wno-psabi",
+                    "--diagnostic-format=clang",
+                    "--emit=ir",
+                ];
+                args.extend_from_slice(back_end);
+                args.push(path.to_str().unwrap());
+                let output = bcc(&args);
+                assert_eq!(output.status.code(), Some(1), "{visibility} {back_end:?}");
+                assert!(
+                    text(&output.stderr).contains(
+                        "4:27: error: not yet supported by lowering: a call or address of a \
+                         multiversioned function"
+                    ),
+                    "{}",
+                    text(&output.stderr)
+                );
+            }
+        }
+        std::fs::remove_file(path).unwrap();
     }
 
     /// The vector refusal belongs to lowering, which runs only on a unit
@@ -851,8 +902,8 @@ mod tests {
     /// they compute on every back end, whichever version the resolver
     /// picks: every version passes and returns them as the unit does, where
     /// Clang's AVX versions return a 32-byte vector in a YMM register the
-    /// caller does not read. Hidden visibility keeps the calls on bcc's own
-    /// versions, which no other object can replace.
+    /// caller does not read. The versions are `static`: no other object can
+    /// supply one, nor a resolver.
     #[test]
     fn versions_pass_and_return_wide_vectors_as_their_callers_do() {
         if !cfg!(all(
@@ -868,7 +919,7 @@ mod tests {
             for text in texts {
                 writeln!(
                     source,
-                    "__attribute__((target(\"{text}\"))) V f(V x) {{ return x * 2; }}"
+                    "__attribute__((target(\"{text}\"))) static V f(V x) {{ return x * 2; }}"
                 )
                 .unwrap();
             }
@@ -897,7 +948,6 @@ mod tests {
                 let executable = temporary("wide.exe");
                 let mut args = vec![
                     "-w",
-                    "-fvisibility=hidden",
                     source.to_str().unwrap(),
                     "-o",
                     executable.to_str().unwrap(),
