@@ -3845,19 +3845,31 @@ in `SemaDecl.cpp`, `emitMultiVersionFunctions` in `CodeGenModule.cpp`):
   value. Clang passes arguments so too, but its AVX versions return a
   32-byte vector in YMM where a caller without AVX reads two XMM
   registers, and its versions return 64-byte and 128-byte vectors apart
-  as well, so its own programs compute wrong values there. A unit that
-  calls or takes the address of an external multiversioned function
-  whose versions return a vector in other registers than the unit reads
-  (a version turning AVX on or off, from 32 bytes; one changing AVX512F
-  alone, from 64), and that does not define every version itself, is
-  refused by name at each reference, since another unit's versions,
-  Clang's among them, would return a value the call does not read; the
-  message suggests compiling the unit with the versions' vector features
-  or returning the vector through a pointer. A unit that defines every
-  version calls bcc's, which return the unit's way. A caller that sees
-  only an ordinary prototype, without `target` attributes, cannot know
-  the function is multiversioned: only the `-Wpsabi` warning at the
-  versions' definitions applies there. Measured by linking bcc's and
+  as well, so its own programs compute wrong values there. Lowering
+  refuses by name each call or address it emits of an external
+  multiversioned function whose versions return a vector in other
+  registers than the unit reads (a version turning AVX on or off, from
+  32 bytes; one changing AVX512F alone, from 64): another object's
+  versions, Clang's among them, would return a value the call does not
+  read. The message suggests compiling the unit with the versions' vector
+  features, hidden visibility, or returning the vector through a pointer.
+  A reference lowering never emits is none: a discarded `_Generic`
+  association or `__builtin_choose_expr` operand, an unevaluated operand
+  (`sizeof`, `_Alignof`, `typeof`, `__builtin_types_compatible_p`,
+  `__builtin_constant_p`), a statement or `&&`/`||` operand a constant
+  condition skips, an unused `static inline` function; the dead operand
+  of a constant `?:` is lowered, as for any function, and refused. Only
+  where the unit defines every version and no other object can replace
+  them does a call reach bcc's own bodies, which return the unit's way:
+  in code for an executable (`-fPIE`, `-fno-pic`), whose own definitions
+  come first, or with hidden or protected visibility (`-fvisibility=`;
+  bcc does not read `#pragma GCC visibility`). In code for a shared
+  library (`-fPIC`, `-fpic`, `-shared`) a default-visibility version a
+  preloaded library or an executable's export defines replaces this
+  unit's, so the call is refused there too. A caller that sees only an
+  ordinary prototype, without `target` attributes, cannot know the
+  function is multiversioned: only `-Wpsabi`, at its call and at the
+  versions' definitions, applies there. Measured by linking bcc's and
   Clang's units both ways on every back end, direct and indirect calls,
   for 16, 32 and 64-byte arguments and results, version sets with AVX2,
   AVX512F and both, with and without `-mavx2` and `-mavx512f`, external
