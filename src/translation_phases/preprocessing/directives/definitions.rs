@@ -348,6 +348,7 @@ impl Expander<'_, '_, '_, '_> {
             .state
             .macro_definitions
             .insert(name.identifier_id(self.context), definition);
+        self.disown_optimize_macro(name.identifier_id(self.context));
         if self.tracing() {
             self.trace_defined(name, is_function_like);
         }
@@ -403,6 +404,7 @@ impl Expander<'_, '_, '_, '_> {
             }
         } else {
             _ = self.state.macro_definitions.remove(&name_id);
+            self.disown_optimize_macro(name_id);
             if self.tracing() {
                 self.trace_undefined(name);
             }

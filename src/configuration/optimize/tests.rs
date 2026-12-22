@@ -261,6 +261,18 @@ fn protection_is_requested_per_function() {
         request(&["no-stack-protector"], protected).stack_protector,
         Some(false)
     );
+    // GCC guards only `stack_protect` functions under `-explicit`.
+    assert_eq!(
+        verdict(&["stack-protector-explicit"], protected).0,
+        Some("stack-protector-explicit")
+    );
+    let mut explicit = gcc().code_options();
+    explicit.hardening.stack_protector = StackProtector::Explicit;
+    let explicit = gcc().with_code_options(explicit);
+    assert_eq!(
+        verdict(&["stack-protector-explicit"], explicit),
+        (None, None)
+    );
     assert_eq!(request(&["align-functions=24"], gcc()).alignment, 32);
     assert_eq!(request(&["min-function-alignment=16"], gcc()).alignment, 16);
 }

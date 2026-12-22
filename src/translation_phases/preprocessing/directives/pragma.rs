@@ -1379,6 +1379,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
         else {
             return false;
         };
+        self.disown_optimize_macro(name);
         match self.state.pushed_macros.remove(index).1 {
             | Some(definition) => {
                 _ = self.state.macro_definitions.insert(name, definition);

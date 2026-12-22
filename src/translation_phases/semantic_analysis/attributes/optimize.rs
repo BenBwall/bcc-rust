@@ -177,6 +177,15 @@ impl Analyzer<'_, '_, '_> {
                 .context
                 .configuration_at(own.source)
                 .diagnostic_severity(DiagnosticGroup::GccAttributes);
+            // What a system header, `-w` or the group leaves unreported
+            // uses up nothing.
+            let configuration = self.context.configuration;
+            let severity = severity.filter(|&severity| {
+                !self
+                    .context
+                    .withholds(ErrorSeverity::Warning, false, own.source)
+                    && !(severity == ErrorSeverity::Warning && configuration.suppress_warnings())
+            });
             let bit = match severity {
                 | Some(ErrorSeverity::Error) => 2,
                 | Some(ErrorSeverity::Warning) => 1,

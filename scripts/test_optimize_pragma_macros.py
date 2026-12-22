@@ -18,6 +18,11 @@ class UnitTests(unittest.TestCase):
         self.assertEqual(text.count("int s"), 5 * len(macros.MACROS))
         self.assertIn("#if __FINITE_MATH_ONLY__\nint s4_finite = 1;\n", text)
 
+    def test_a_program_definition_is_written_as_the_step_names_it(self):
+        text = macros.source(["fast-math", "function", "define-fast", "fast-math"])
+        self.assertIn("#define __FAST_MATH__ 7\n", text)
+        self.assertTrue(all(macros.valid(steps) for steps in macros.REPEATS))
+
     def test_a_pop_needs_a_push_before_it(self):
         self.assertFalse(macros.valid(["pop"]))
         self.assertFalse(macros.valid(["push", "pop", "pop"]))

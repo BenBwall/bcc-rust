@@ -47,6 +47,7 @@ use crate::{
                     SyntaxOperand,
                     ThreadSpelling,
                 },
+                msvc,
                 msvc::calling_convention,
             },
             grammar::{
@@ -115,7 +116,11 @@ impl<'tu> Parser<'_, 'tu, '_> {
             };
             list.drop_held_attributes(self);
             if !self.attribute_starter(Some(token)) {
-                list.hold_type_attributes();
+                match self.attribute_follower(token) {
+                    | Follower::Misplacing => list.hold_type_attributes(),
+                    | Follower::Accepting => list.type_attributes = None,
+                    | Follower::Transparent => {},
+                }
             }
 
             // GNU extension: `__extension__` may lead a declaration or a
@@ -248,6 +253,42 @@ impl<'tu> Parser<'_, 'tu, '_> {
             }
             list.finish_before(self, token);
             return Some(list.finish(self));
+        }
+    }
+
+    /// How Clang reads `token` after standard attribute lists that follow a
+    /// declaration specifier (`ParseDeclarationSpecifiers`): a storage
+    /// class, a qualifier, a function specifier or a keyword type specifier
+    /// misplaces them; an alignment specifier, a GNU attribute, a
+    /// `__declspec`, a calling convention or a Microsoft modifier but
+    /// `__unaligned` leaves them waiting for what follows; any other token
+    /// (a typedef name, `typeof`, `_Atomic(...)`, a tag specifier, or the
+    /// declarator) takes them for the type.
+    fn attribute_follower(&self, token: Token) -> Follower {
+        let TokenType::Keyword(keyword) = token.kind else {
+            return Follower::Accepting;
+        };
+        match keyword {
+            | KeywordTokenType::Alignas
+            | KeywordTokenType::Attribute
+            | KeywordTokenType::Declspec => Follower::Transparent,
+            | _ if calling_convention(keyword)
+                || keyword != KeywordTokenType::Unaligned && msvc::type_modifier(keyword) =>
+                Follower::Transparent,
+            | KeywordTokenType::Struct
+            | KeywordTokenType::Union
+            | KeywordTokenType::Enum
+            | KeywordTokenType::Typeof
+            | KeywordTokenType::TypeofUnqual => Follower::Accepting,
+            | KeywordTokenType::Atomic
+                if self.cursor.following().is_some_and(|next| {
+                    matches!(
+                        next.kind,
+                        TokenType::Operator(OperatorTokenType::OpeningParenthesis)
+                    )
+                }) =>
+                Follower::Accepting,
+            | _ => Follower::Misplacing,
         }
     }
 
@@ -1386,6 +1427,15 @@ fn member_declarator_starter(token: Token) -> bool {
                     | OperatorTokenType::Semicolon
             )
     )
+}
+
+/// What a token after attribute lists that follow a specifier does to
+/// them under Clang's rules ([`Parser::attribute_follower`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Follower {
+    Misplacing,
+    Transparent,
+    Accepting,
 }
 
 /// Grammar context controlling which specifier families are legal.

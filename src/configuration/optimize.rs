@@ -338,7 +338,7 @@ enum OptimizeOption {
     /// An option bcc models, whose effect [`stricter_aspects`] compares with
     /// the command line's.
     Configured(Change),
-    /// `stack-protector`, `-strong`, `-all` or `-explicit` (true), or
+    /// `stack-protector`, `-strong` or `-all` (true), or
     /// `no-stack-protector`.
     StackProtector(bool),
     /// `align-functions=N` or `min-function-alignment=N`: the alignment.
@@ -602,10 +602,12 @@ fn flag_option(
         // The width of a volatile bit-field's accesses.
         | "strict-volatile-bitfields" => same(code.strict_volatile_bit_fields == positive),
         // Protection bcc gives per function, or the command line gives.
-        | "stack-protector"
-        | "stack-protector-strong"
-        | "stack-protector-all"
-        | "stack-protector-explicit" => OptimizeOption::StackProtector(positive),
+        // GCC guards only `stack_protect` functions under `-explicit`, which
+        // bcc gives per function only where the command line says so.
+        | "stack-protector-explicit" if positive =>
+            same(code.hardening.stack_protector == StackProtector::Explicit),
+        | "stack-protector" | "stack-protector-strong" | "stack-protector-all" =>
+            OptimizeOption::StackProtector(positive),
         | "align-functions" | "min-function-alignment" => match value
             .and_then(|value| value.split(':').next())
             .and_then(|value| value.parse::<u32>().ok())

@@ -381,6 +381,30 @@ mod tests {
                 ][..],
             ),
             ("char a __attribute__((unused)) [3];", 1, &["expected"][..]),
+            // An alignment specifier, a GNU attribute or a calling
+            // convention after the list leaves it for the type.
+            ("int [[]] _Alignas(8) a1;", 0, &[][..]),
+            ("int [[]] alignas(8) a2;", 0, &[][..]),
+            (
+                "int [[vendor::tag]] _Alignas(16) a4;",
+                0,
+                &["unknown attribute"][..],
+            ),
+            (
+                "int [[deprecated]] _Alignas(8) a5;",
+                1,
+                &["'deprecated' attribute cannot be applied to types"][..],
+            ),
+            (
+                "int [[]] _Alignas(8) const a6;",
+                1,
+                &["an attribute list cannot appear here"][..],
+            ),
+            (
+                "typedef int T;\nconst [[deprecated]] T a7;",
+                1,
+                &["'deprecated' attribute cannot be applied to types"][..],
+            ),
         ] {
             let output = bcc(&[
                 "-std=c23",

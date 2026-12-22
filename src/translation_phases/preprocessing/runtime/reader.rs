@@ -159,6 +159,7 @@ impl Expander<'_, '_, '_, '_> {
             | TokenType::Operator(O::ClosingCurlyBrace) => Lexeme::CloseBrace,
             | TokenType::Operator(O::Semicolon) => Lexeme::Semicolon,
             | TokenType::Operator(O::Equals) => Lexeme::Assign,
+            | TokenType::Operator(O::Colon) => Lexeme::Colon,
             | TokenType::Keyword(K::Struct | K::Union | K::Enum) => Lexeme::Tag,
             | TokenType::Keyword(K::Attribute | K::Declspec | K::Alignas) => Lexeme::Attribute,
             | TokenType::Identifier => Lexeme::Identifier,

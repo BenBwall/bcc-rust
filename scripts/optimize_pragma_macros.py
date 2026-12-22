@@ -76,6 +76,25 @@ FOUR_STEPS = [
     ["push", "fast-math", "push", "pop"],
     ["Ofast", "push", "function", "pop"],
 ]
+# A pragma again after a function definition, which put the command line's
+# options back, and the program's own definitions of a macro the pragma
+# redefines: GCC warns where it replaces one of those alone.
+REPEATS = [
+    ["O2", "function", "O2"],
+    ["Os", "function", "Os"],
+    ["fast-math", "function", "fast-math"],
+    ["Ofast", "function", "Ofast"],
+    ["fast-math", "function", "no-math-errno"],
+    ["push", "fast-math", "function", "pop", "fast-math"],
+    ["push", "fast-math", "pop", "fast-math"],
+    ["fast-math", "function", "reset", "fast-math"],
+    ["fast-math", "function", "push", "fast-math", "pop"],
+    ["define-fast", "fast-math"],
+    ["define-fast-1", "fast-math"],
+    ["fast-math", "function", "define-fast", "fast-math"],
+    ["define-optimize", "O2"],
+    ["O2", "function", "define-optimize", "O2"],
+]
 MACROS = [
     ("__OPTIMIZE__", "optimize"),
     ("__OPTIMIZE_SIZE__", "size"),
@@ -97,6 +116,7 @@ def sequences():
             yield list(steps)
     yield from THREE_STEPS
     yield from FOUR_STEPS
+    yield from REPEATS
 
 
 def valid(steps):
@@ -108,6 +128,14 @@ def valid(steps):
                 return False
             depth -= 1
     return True
+
+
+# The program's own definitions a step writes.
+DEFINES = {
+    "define-fast": "#define __FAST_MATH__ 7",
+    "define-fast-1": "#define __FAST_MATH__ 1",
+    "define-optimize": "#define __OPTIMIZE__ 2",
+}
 
 
 def source(steps):
@@ -128,6 +156,8 @@ def source(steps):
             lines.append(f"#pragma GCC {step}_options")
         elif step == "function":
             lines.append(f"void f{index}(void) {{}}")
+        elif step in DEFINES:
+            lines.append(DEFINES[step])
         else:
             lines.append(f'#pragma GCC optimize("{step}")')
         probe(index)
@@ -136,7 +166,8 @@ def source(steps):
 
 HEADER = """\
 # The macros GCC 14.2 defines after each step of a `#pragma GCC optimize`
-# sequence: command-line options|steps|objects defined, `s<step>_<macro>`.
+# sequence: command-line options|steps|objects defined, `s<step>_<macro>`|
+# how many "redefined" warnings GCC gives.
 # Regenerate with scripts/optimize_pragma_macros.py --gcc <gcc-14> --write.
 """
 SYMBOL = re.compile(r"^(s\d+_[a-z]+):", re.MULTILINE)
@@ -148,7 +179,8 @@ def record(gcc, flags, steps, directory):
     result = subprocess.run([gcc, *flags, "-S", "-o", "-", str(path)], capture_output=True, text=True)
     if result.returncode != 0:
         raise SystemExit(f"{gcc} {' '.join(flags)} refused {steps}: {result.stderr}")
-    return sorted(SYMBOL.findall(result.stdout))
+    redefined = sum("redefined" in line for line in result.stderr.splitlines())
+    return sorted(SYMBOL.findall(result.stdout)), redefined
 
 
 def main():
@@ -162,8 +194,8 @@ def main():
     with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor(3) as pool:
         defined = list(pool.map(lambda case: record(args.gcc, case[0], case[1], directory), cases))
     text = HEADER + "".join(
-        f"{' '.join(flags)}|{' '.join(steps)}|{' '.join(names)}\n"
-        for (flags, steps), names in zip(cases, defined)
+        f"{' '.join(flags)}|{' '.join(steps)}|{' '.join(names)}|{redefined}\n"
+        for (flags, steps), (names, redefined) in zip(cases, defined)
     )
     if args.check:
         if FIXTURE.read_text() != text:

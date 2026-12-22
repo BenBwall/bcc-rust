@@ -191,6 +191,10 @@ pub(super) struct PreprocessorState<'pp> {
     /// bcc ignores was reported with, a bit each (1 a warning, 2 an
     /// error): the warning comes once per unit and severity.
     pub(super) optimize_ignored:    u8,
+    /// Which of the macros `#pragma GCC optimize` redefines hold its own
+    /// definition, a bit each in `set_gcc_options`' order: replacing one of
+    /// those is no redefinition of the program's.
+    pub(super) optimize_owned:      u16,
     /// Where the file-scope function definitions end, which put the command
     /// line's options back in force for GCC while a pragma's are
     /// (`function_definitions.rs`).

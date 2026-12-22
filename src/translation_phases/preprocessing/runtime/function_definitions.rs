@@ -9,9 +9,16 @@
 //! differs from those (`c_cpp_builtins_optimize_pragma` in
 //! `c-family/c-cppbuiltin.cc`). bcc preprocesses the whole unit before
 //! parsing, so the preprocessor follows the file-scope braces itself: a
-//! `{` at file scope opens a function body unless an `=` before it begins
-//! an initializer or a `struct`, `union` or `enum` keyword, with at most a
-//! tag and attributes after it, a member or enumerator list. The watch
+//! `{` at file scope opens a function body only after a declarator's
+//! parentheses or brackets closed since the last body or record ended, and
+//! not after an `=` that begins an initializer, nor after a `struct`,
+//! `union` or `enum` keyword with at most a tag, attributes and a C23
+//! enumeration's `: type` after it, which open a member or enumerator
+//! list. A `{` it cannot tell is taken for no body, the direction whose
+//! error cannot leave a macro a region defined in force where GCC
+//! undefines it: a body taken for no body leaves the pragma's options in
+//! force, which a later `pop_options` or `reset_options` compares with, as
+//! GCC would have compared the command line's. The watch
 //! runs only while a pragma's options are in force (`reader.rs`), and
 //! under `-E`, where GCC runs no parser, not at all.
 //! GNU extension: GCC manual, "Function Specific Option Pragmas".
@@ -29,6 +36,8 @@ pub(super) enum Lexeme {
     Semicolon,
     /// `=`.
     Assign,
+    /// `:`, which begins a C23 enumeration's underlying type.
+    Colon,
     /// `struct`, `union` or `enum`.
     Tag,
     Identifier,
@@ -47,6 +56,8 @@ enum Tag {
     Keyword,
     /// The tag after it.
     Named,
+    /// An enumeration's `:` and its underlying type.
+    Base,
 }
 
 /// Where the output tokens stand among file-scope declarations.
@@ -62,6 +73,9 @@ pub(in crate::translation_phases::preprocessing) struct DefinitionWatch {
     body:              bool,
     /// Whether an `=` stood at file scope since the last declaration ended.
     initializer:       bool,
+    /// Whether a declarator's parentheses or brackets closed at file scope
+    /// since the last body or record ended.
+    declarator:        bool,
     tag:               Tag,
 }
 
@@ -74,6 +88,7 @@ impl DefinitionWatch {
             braces:      0,
             body:        false,
             initializer: false,
+            declarator:  false,
             tag:         Tag::None,
         }
     }
@@ -83,10 +98,15 @@ impl DefinitionWatch {
         let file_scope = self.parentheses == 0 && self.braces == 0;
         match lexeme {
             | Lexeme::Open => self.parentheses += 1,
-            | Lexeme::Close => self.parentheses = self.parentheses.saturating_sub(1),
+            | Lexeme::Close => {
+                self.parentheses = self.parentheses.saturating_sub(1);
+                if self.parentheses == 0 && self.braces == 0 && self.tag == Tag::None {
+                    self.declarator = true;
+                }
+            },
             | Lexeme::OpenBrace => {
                 if file_scope {
-                    self.body = !self.initializer && self.tag == Tag::None;
+                    self.body = self.declarator && !self.initializer && self.tag == Tag::None;
                     self.tag = Tag::None;
                 }
                 self.braces += 1;
@@ -98,24 +118,30 @@ impl DefinitionWatch {
                     self.body = false;
                     if ended {
                         self.initializer = false;
+                        self.declarator = false;
                     }
                     return ended;
                 }
             },
             | _ if !file_scope => {},
+            // An old-style definition's parameter declarations end in `;`
+            // between its declarator and its body.
             | Lexeme::Semicolon => {
                 self.initializer = false;
                 self.tag = Tag::None;
             },
             | Lexeme::Assign => self.initializer = true,
             | Lexeme::Tag => self.tag = Tag::Keyword,
+            | Lexeme::Colon if self.tag != Tag::None => self.tag = Tag::Base,
             | Lexeme::Identifier =>
                 self.tag = match self.tag {
                     | Tag::Keyword => Tag::Named,
+                    | Tag::Base => Tag::Base,
                     | _ => Tag::None,
                 },
             | Lexeme::Attribute => {},
-            | Lexeme::Other => self.tag = Tag::None,
+            | Lexeme::Colon | Lexeme::Other if self.tag == Tag::Base => {},
+            | Lexeme::Colon | Lexeme::Other => self.tag = Tag::None,
         }
         false
     }
@@ -195,6 +221,41 @@ mod tests {
             L::Semicolon,
             L::CloseBrace,
             L::Identifier,
+            L::Semicolon,
+        ];
+        assert_eq!(ends(&lexemes), 0);
+    }
+
+    #[test]
+    fn an_enumeration_with_an_underlying_type_is_no_body() {
+        // enum E : unsigned int { A }; enum : T { B } e; int x[2] = { 1 };
+        let lexemes = [
+            L::Tag,
+            L::Identifier,
+            L::Colon,
+            L::Other,
+            L::Other,
+            L::OpenBrace,
+            L::Identifier,
+            L::CloseBrace,
+            L::Semicolon,
+            L::Tag,
+            L::Colon,
+            L::Identifier,
+            L::OpenBrace,
+            L::Identifier,
+            L::CloseBrace,
+            L::Identifier,
+            L::Semicolon,
+            L::Other,
+            L::Identifier,
+            L::Open,
+            L::Other,
+            L::Close,
+            L::Assign,
+            L::OpenBrace,
+            L::Other,
+            L::CloseBrace,
             L::Semicolon,
         ];
         assert_eq!(ends(&lexemes), 0);

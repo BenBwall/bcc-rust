@@ -513,17 +513,105 @@ mod tests {
         );
     }
 
+    /// A pragma repeated after a function definition redefines nothing of
+    /// the program's (GCC 14 is silent), a C23 enumeration with an
+    /// underlying type is no function body, and an ignored option in a
+    /// system header, which reports nothing, leaves the program's own
+    /// occurrence its warning.
+    #[test]
+    fn gcc_optimize_pragmas_keep_their_own_state() {
+        for (flags, program) in [
+            (
+                &["-O0"][..],
+                "#pragma GCC optimize (\"O2\")\nint f(int x) { return x * 2; }\n#pragma GCC \
+                 optimize (\"O2\")\nint g(int x) { return x * 3; }\n",
+            ),
+            (
+                &["-O2"][..],
+                "#pragma GCC optimize (\"Os\")\nint f(int x) { return x * 2; }\n#pragma GCC \
+                 optimize (\"Os\")\nint g(int x) { return x * 3; }\n",
+            ),
+        ] {
+            let mut args = vec!["--compiler-identity=gcc", "-Wall", "-Werror", "--emit=llvm"];
+            args.extend_from_slice(flags);
+            let output = bcc(&args, program);
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{program}: {}",
+                stderr(&output)
+            );
+        }
+        let output = bcc(
+            &[
+                "--compiler-identity=gcc",
+                "-std=gnu23",
+                "-Wno-pragmas",
+                "--emit=llvm",
+            ],
+            "#pragma GCC optimize (\"fast-math\")\nenum E : int { A1 };\n#pragma GCC \
+             reset_options\n#ifdef __FAST_MATH__\nint mark_fast;\n#else\nint \
+             mark_strict;\n#endif\n",
+        );
+        assert!(
+            globals(&output).contains("mark_strict "),
+            "{}",
+            stdout(&output)
+        );
+        let directory = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("optimize-system-header-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            directory.join("sys.h"),
+            "#pragma GCC system_header\n#pragma GCC optimize \
+             (\"fast-math\")\n__attribute__((optimize(\"fast-math\"))) static inline double \
+             sys_f(double x) { return x * 2; }\n#pragma GCC reset_options\n",
+        )
+        .unwrap();
+        let include = format!("-I{}", directory.display());
+        for (flag, program) in [
+            (
+                "-Werror=attributes",
+                "#include \"sys.h\"\n__attribute__((optimize(\"fast-math\"))) double g(double x) \
+                 { return x * 3; }\n",
+            ),
+            (
+                "-Werror=pragmas",
+                "#include \"sys.h\"\n#pragma GCC optimize (\"fast-math\")\ndouble g(double x) { \
+                 return x * 3; }\n",
+            ),
+        ] {
+            let output = bcc(
+                &["--compiler-identity=gcc", flag, &include, "-fsyntax-only"],
+                program,
+            );
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "{program}: {}",
+                stderr(&output)
+            );
+            assert!(
+                stderr(&output).contains("error: bcc ignores"),
+                "{}",
+                stderr(&output)
+            );
+        }
+    }
+
     /// The macros GCC 14.2 defines after each step of every one- and
     /// two-step sequence of `#pragma GCC optimize`, `push_options`,
     /// `pop_options`, `reset_options` and function definitions, and of
-    /// chosen longer ones, under six command lines, as
+    /// chosen longer ones (a pragma repeated after a function, the
+    /// program's own definitions), under six command lines, with GCC's
+    /// count of "redefined" warnings, as
     /// `scripts/optimize_pragma_macros.py` recorded them: bcc defines the
     /// same, but refuses `no-fast-math` where the command line gives fast
     /// math up, since the functions after it may rely on it.
     #[test]
     fn gcc_optimize_pragma_macros_match_gcc() {
         let fixture = include_str!("../fixtures/semantic/optimize-pragma-macros.list");
-        let cases: Vec<(&str, &str, &str)> = fixture
+        let cases: Vec<(&str, &str, &str, usize)> = fixture
             .lines()
             .filter(|line| !line.starts_with('#'))
             .map(|line| {
@@ -532,6 +620,7 @@ mod tests {
                     fields.next().unwrap(),
                     fields.next().unwrap(),
                     fields.next().unwrap(),
+                    fields.next().unwrap().parse().unwrap(),
                 )
             })
             .collect();
@@ -542,8 +631,10 @@ mod tests {
                 .map(|chunk| {
                     scope.spawn(move || {
                         let mut failures = Vec::new();
-                        for &(flags, steps, defined) in chunk {
-                            if let Some(failure) = optimize_pragma_case(flags, steps, defined) {
+                        for &(flags, steps, defined, redefined) in chunk {
+                            if let Some(failure) =
+                                optimize_pragma_case(flags, steps, defined, redefined)
+                            {
                                 failures.push(failure);
                             }
                         }
@@ -595,6 +686,9 @@ mod tests {
             match step {
                 | "push" | "pop" | "reset" => writeln!(text, "#pragma GCC {step}_options").unwrap(),
                 | "function" => writeln!(text, "void f{index}(void) {{}}").unwrap(),
+                | "define-fast" => writeln!(text, "#define __FAST_MATH__ 7").unwrap(),
+                | "define-fast-1" => writeln!(text, "#define __FAST_MATH__ 1").unwrap(),
+                | "define-optimize" => writeln!(text, "#define __OPTIMIZE__ 2").unwrap(),
                 | option => writeln!(text, "#pragma GCC optimize(\"{option}\")").unwrap(),
             }
             probe(&mut text, index);
@@ -602,8 +696,14 @@ mod tests {
         text
     }
 
-    /// Compares one case of the recorded macros, or returns how it differs.
-    fn optimize_pragma_case(flags: &str, steps: &str, defined: &str) -> Option<String> {
+    /// Compares one case of the recorded macros and GCC's count of
+    /// redefinition warnings, or returns how it differs.
+    fn optimize_pragma_case(
+        flags: &str,
+        steps: &str,
+        defined: &str,
+        redefined: usize,
+    ) -> Option<String> {
         let mut args = vec!["--compiler-identity=gcc", "-Wno-pragmas", "--emit=llvm"];
         args.extend(flags.split(' ').filter(|flag| !flag.is_empty()));
         let output = bcc(&args, &optimize_pragma_unit(steps));

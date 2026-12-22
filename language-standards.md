@@ -3831,9 +3831,11 @@ Clang 23:
   again): compiling the function without the permission is one of the
   executions it allows. Protection bcc gives per function is honored
   through the function's attributes: `no-stack-protector` as
-  `no_stack_protector`, `stack-protector` and its `-strong`, `-all` and
-  `-explicit` forms as `stack_protect` where the command line protects
-  some functions, `align-functions=N` and `min-function-alignment=N` as the
+  `no_stack_protector`, `stack-protector` and its `-strong` and `-all`
+  forms as `stack_protect` where the command line protects some functions
+  (`-explicit`, which guards only `stack_protect` functions, is met under
+  `-fstack-protector-explicit` and refused otherwise), `align-functions=N`
+  and `min-function-alignment=N` as the
   function's `aligned`. Every other option whose effect a program can
   observe, in its results, its layout, its ABI or the contents its object
   must have, is refused by name unless the command line gives the same:
@@ -3843,7 +3845,8 @@ Clang 23:
   `excess-precision=16`, `pack-struct` and `pack-struct=N`,
   `short-enums`, `short-wchar`, `reg-struct-return`,
   `strict-volatile-bitfields`, `stack-protector*` without a command-line
-  stack protector, `no-omit-frame-pointer`, `stack-clash-protection`,
+  stack protector, `stack-protector-explicit` under another one,
+  `no-omit-frame-pointer`, `stack-clash-protection`,
   `stack-check`, `patchable-function-entry=N`, the `harden-*` options, a
   floating-point guarantee the command line gives up (`math-errno` or
   `trapping-math` under `-ffast-math`), and an invalid level, which GCC
@@ -3864,8 +3867,10 @@ Clang 23:
   of the region; bcc follows the file-scope braces to do the same
   (`preprocessing/runtime/function_definitions.rs`), and replacing the
   program's own definition is a redefinition, as in GCC. The states after
-  each step of 155 generated sequences under six command lines equal GCC
-  14's (`tests/fixtures/semantic/optimize-pragma-macros.list`,
+  each step of 169 generated sequences under six command lines, repeated
+  pragmas and the program's own definitions among them, and the
+  redefinition warnings, equal GCC 14's
+  (`tests/fixtures/semantic/optimize-pragma-macros.list`,
   `scripts/optimize_pragma_macros.py`), but where bcc refuses
   `no-fast-math` under a command line that gives fast math up. GCC's and
   bcc's `-E` run no pragma handler and leave them, and GCC leaves

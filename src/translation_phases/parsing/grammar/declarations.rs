@@ -247,9 +247,11 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         }
         // Clang reads a file-scope declaration's attributes before its
         // `__extension__` and takes no standard list after it
-        // (`Parser::ParseExternalDeclaration`): it drops one with an error.
+        // (`Parser::ParseExternalDeclaration`): it drops one with an error,
+        // but under `-fms-extensions`, where it reads the list on.
         while leading_extension.is_some()
             && self.scopes.depth() == 0
+            && !self.context.configuration.msvc_compatibility()
             && self.context.configuration.compiler_identity().rules()
                 == crate::configuration::RuleSet::Clang
             && self.cursor.current().is_some_and(|token| {

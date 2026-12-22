@@ -230,6 +230,15 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
                 .context
                 .configuration_at(source)
                 .diagnostic_severity(DiagnosticGroup::Pragmas);
+            // What a system header, `-w` or the group leaves unreported
+            // uses up nothing.
+            let configuration = self.context.configuration;
+            let severity = severity.filter(|&severity| {
+                !self
+                    .context
+                    .withholds(ErrorSeverity::Warning, false, source)
+                    && !(severity == ErrorSeverity::Warning && configuration.suppress_warnings())
+            });
             let bit = match severity {
                 | Some(ErrorSeverity::Error) => 2,
                 | Some(ErrorSeverity::Warning) => 1,
@@ -287,16 +296,21 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
                 .into_iter()
                 .chain(gcc_pragma_floating_macros(gcc.options))
         };
-        for ((name, was), (_, is)) in macros(before).zip(macros(after)) {
+        for (index, ((name, was), (_, is))) in macros(before).zip(macros(after)).enumerate() {
             if was == is {
                 continue;
             }
             let id = self.context.string_cache.intern(name);
+            let owned = self.state.optimize_owned & (1 << index) != 0;
             match is {
                 | Some(value) => {
                     // GCC undefines `__FINITE_MATH_ONLY__` first; it defines
-                    // the others over what is there.
+                    // the others over what is there, which warns only where
+                    // that is a different definition of the program's own:
+                    // a pragma's earlier one, which a function definition
+                    // left in force, is none.
                     if name != "__FINITE_MATH_ONLY__"
+                        && !owned
                         && let Some(previous) = self.state.macro_definitions.get(&id)
                         && !self.is_feature_macro_value(previous)
                     {
@@ -314,9 +328,33 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
                         .state
                         .macro_definitions
                         .insert(id, MacroDefinition::ObjectLike { tokenizer });
+                    self.state.optimize_owned |= 1 << index;
                 },
-                | None => _ = self.state.macro_definitions.remove(&id),
+                | None => {
+                    _ = self.state.macro_definitions.remove(&id);
+                    self.state.optimize_owned &= !(1 << index);
+                },
             }
+        }
+    }
+
+    /// Notes that the program defined or undefined the macro `name`, which
+    /// is then no longer a definition `#pragma GCC optimize` made
+    /// (`Self::set_gcc_options`).
+    pub(in crate::translation_phases::preprocessing::directives) fn disown_optimize_macro(
+        &mut self,
+        name: crate::util::string_cache::StringCacheId,
+    ) {
+        if self.state.optimize_owned == 0 {
+            return;
+        }
+        let name = self.context.string_cache.at(name);
+        let names = ["__OPTIMIZE__", "__OPTIMIZE_SIZE__"].into_iter().chain(
+            gcc_pragma_floating_macros(self.context.configuration)
+                .map(|(macro_name, _)| macro_name),
+        );
+        if let Some(index) = names.into_iter().position(|macro_name| macro_name == name) {
+            self.state.optimize_owned &= !(1 << index);
         }
     }
 
@@ -480,12 +518,12 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
         let MacroDefinition::ObjectLike { tokenizer } = definition else {
             return false;
         };
-        let mut tokens = tokenizer.spellings().filter(|(kind, _)| {
-            !matches!(
-                kind,
-                PreprocessorTokenType::Newline | PreprocessorTokenType::Whitespace
-            )
-        });
+        // A definition's replacement list ends at its line's end; a
+        // `#define`'s source goes on with the rest of its file.
+        let mut tokens = tokenizer
+            .spellings()
+            .take_while(|(kind, _)| *kind != PreprocessorTokenType::Newline)
+            .filter(|(kind, _)| *kind != PreprocessorTokenType::Whitespace);
         tokens
             .next()
             .is_some_and(|(_, spelling)| self.context.string_cache.at(spelling) == "1")
