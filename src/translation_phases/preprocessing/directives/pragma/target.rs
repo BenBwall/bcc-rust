@@ -234,10 +234,10 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
             // uses up nothing.
             let configuration = self.context.configuration;
             let severity = severity.filter(|&severity| {
-                !self
+                !(self
                     .context
                     .withholds(ErrorSeverity::Warning, false, source)
-                    && !(severity == ErrorSeverity::Warning && configuration.suppress_warnings())
+                    || severity == ErrorSeverity::Warning && configuration.suppress_warnings())
             });
             let bit = match severity {
                 | Some(ErrorSeverity::Error) => 2,

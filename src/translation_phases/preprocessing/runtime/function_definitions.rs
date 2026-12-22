@@ -60,6 +60,18 @@ enum Tag {
     Base,
 }
 
+/// What stood at file scope since the last body ended, which decides
+/// whether a brace opens one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+enum Before {
+    #[default]
+    Nothing,
+    /// A declarator's parentheses or brackets closed.
+    Declarator,
+    /// An `=` began an initializer, until the declaration's `;`.
+    Initializer,
+}
+
 /// Where the output tokens stand among file-scope declarations.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(in crate::translation_phases::preprocessing) struct DefinitionWatch {
@@ -71,11 +83,8 @@ pub(in crate::translation_phases::preprocessing) struct DefinitionWatch {
     braces:            u32,
     /// Whether the outermost open brace began a function body.
     body:              bool,
-    /// Whether an `=` stood at file scope since the last declaration ended.
-    initializer:       bool,
-    /// Whether a declarator's parentheses or brackets closed at file scope
-    /// since the last body or record ended.
-    declarator:        bool,
+    /// What stood at file scope before the next brace.
+    before:            Before,
     tag:               Tag,
 }
 
@@ -87,8 +96,7 @@ impl DefinitionWatch {
             parentheses: 0,
             braces:      0,
             body:        false,
-            initializer: false,
-            declarator:  false,
+            before:      Before::Nothing,
             tag:         Tag::None,
         }
     }
@@ -100,13 +108,17 @@ impl DefinitionWatch {
             | Lexeme::Open => self.parentheses += 1,
             | Lexeme::Close => {
                 self.parentheses = self.parentheses.saturating_sub(1);
-                if self.parentheses == 0 && self.braces == 0 && self.tag == Tag::None {
-                    self.declarator = true;
+                if self.parentheses == 0
+                    && self.braces == 0
+                    && self.tag == Tag::None
+                    && self.before == Before::Nothing
+                {
+                    self.before = Before::Declarator;
                 }
             },
             | Lexeme::OpenBrace => {
                 if file_scope {
-                    self.body = self.declarator && !self.initializer && self.tag == Tag::None;
+                    self.body = self.before == Before::Declarator && self.tag == Tag::None;
                     self.tag = Tag::None;
                 }
                 self.braces += 1;
@@ -117,8 +129,7 @@ impl DefinitionWatch {
                     let ended = self.body;
                     self.body = false;
                     if ended {
-                        self.initializer = false;
-                        self.declarator = false;
+                        self.before = Before::Nothing;
                     }
                     return ended;
                 }
@@ -127,10 +138,12 @@ impl DefinitionWatch {
             // An old-style definition's parameter declarations end in `;`
             // between its declarator and its body.
             | Lexeme::Semicolon => {
-                self.initializer = false;
+                if self.before == Before::Initializer {
+                    self.before = Before::Nothing;
+                }
                 self.tag = Tag::None;
             },
-            | Lexeme::Assign => self.initializer = true,
+            | Lexeme::Assign => self.before = Before::Initializer,
             | Lexeme::Tag => self.tag = Tag::Keyword,
             | Lexeme::Colon if self.tag != Tag::None => self.tag = Tag::Base,
             | Lexeme::Identifier =>
