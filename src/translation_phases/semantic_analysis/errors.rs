@@ -2644,7 +2644,8 @@ impl SemanticErrorKind {
             ),
             | Self::RoundingImmediate => (
                 "invalid rounding argument",
-                "Clang x86 intrinsics: an embedded rounding operand is                  _MM_FROUND_CUR_DIRECTION or a direction with _MM_FROUND_NO_EXC",
+                "Clang x86 intrinsics: an embedded rounding operand is \
+                 _MM_FROUND_CUR_DIRECTION or a direction with _MM_FROUND_NO_EXC",
             ),
             | Self::InvalidImmediate => (
                 "invalid intrinsic immediate operand",
