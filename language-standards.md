@@ -3851,31 +3851,26 @@ in `SemaDecl.cpp`, `emitMultiVersionFunctions` in `CodeGenModule.cpp`):
   registers than the unit reads (a version turning AVX on or off, from
   32 bytes; one changing AVX512F alone, from 64): another object's
   versions, Clang's among them, would return a value the call does not
-  read. The message suggests defining every version in the unit under
-  `-fvisibility=hidden`, compiling the unit with the versions' vector
-  features, or returning the vector through a pointer. A reference
-  lowering never emits is none: a discarded `_Generic` association or
-  `__builtin_choose_expr` operand, an unevaluated operand (`sizeof`,
-  `_Alignof`, `typeof`, `__builtin_types_compatible_p`,
-  `__builtin_constant_p`), a statement or `&&`/`||` operand a constant
-  condition skips, an unused `static inline` function. Dead code that
-  lowering still emits is refused like live code: the dead operand of a
-  constant `?:`, the body of `while (0)`. The one exemption is a unit
-  that defines every version with hidden or protected visibility
-  (`-fvisibility=hidden` or `-fvisibility=protected`; bcc does not read
-  `#pragma GCC visibility`, and Clang refuses a `visibility` attribute
-  on a version): no other object can replace those versions, whatever
-  later links the object, so its calls reach bcc's bodies, which return
-  the unit's way. With default visibility a preloaded library's version
-  or an executable's export replaces the unit's in any shared object the
-  code ends up in, and the code model the unit was compiled for does not
-  decide that: an object bcc's LLVM back end compiles with `-fno-pic`
-  links into a shared library, as on `main` for any code (the LLVM back
-  end reaches every definition through the GOT; Clang's object does not
-  link: `R_X86_64_32S`), so `-fPIE` and `-fno-pic` are refused too. The
-  refusal is reported where every lowering refusal is, as on `main`: those
-  of object initializers, which lowering defines first, before those of
-  function bodies, each body stopping at its first refusal. A caller that
+  read, wherever the versions are defined and whatever the visibility or
+  code model: a preloaded library's version or an executable's export
+  replaces a default-visibility one, and the linker may keep another unit's
+  weak `f.ifunc` and COMDAT `f.resolver` (Clang's, from a unit that declares
+  the versions and defines one more, linked first or through `ld -r`), which
+  choose that unit's versions for this unit's calls. Only a `static`
+  function's versions, which no other object can supply, are reached by its
+  calls alone; bcc's return the unit's way, and those whose 64-byte result
+  the versions return apart run the default version alone. The message
+  suggests compiling the unit with the versions' vector features or
+  returning the vector through a pointer. A reference lowering never emits
+  is none: a discarded `_Generic` association or `__builtin_choose_expr`
+  operand, an unevaluated operand (`sizeof`, `_Alignof`, `typeof`,
+  `__builtin_types_compatible_p`, `__builtin_constant_p`), a statement or
+  `&&`/`||` operand a constant condition skips, an unused `static inline`
+  function. Dead code that lowering still emits is refused like live code:
+  the dead operand of a constant `?:`, the body of `while (0)`. The refusal
+  is reported where every lowering refusal is, as on `main`: those of object
+  initializers, which lowering defines first, before those of function
+  bodies, each body stopping at its first refusal. A caller that
   sees only an ordinary prototype, without `target` attributes, cannot
   know the function is multiversioned: only `-Wpsabi`, at its call and at
   the versions' definitions, applies there.
