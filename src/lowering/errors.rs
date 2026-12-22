@@ -387,9 +387,9 @@ impl Construct {
                  travels",
             | Self::VersionsReturnApart =>
                 "a call or address of a multiversioned function whose versions return a vector in \
-                 other registers than this unit reads (compile the unit with the versions' vector \
-                 features, such as -mavx or -mavx512f, give the function hidden visibility where a \
-                 shared library defines it, or return the vector through a pointer)",
+                 other registers than this unit reads (define every version in this unit under \
+                 -fvisibility=hidden, compile the unit with the versions' vector features, such as \
+                 -mavx or -mavx512f, or return the vector through a pointer)",
             | Self::TargetVectorRegisters =>
                 "passing a vector by value to or from a function whose target attribute turns AVX \
                  off (of 32 bytes or more), or AVX-512 off (of 64 bytes), under the command line's \
