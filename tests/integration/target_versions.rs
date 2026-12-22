@@ -641,17 +641,23 @@ mod tests {
     }
 
     /// Clang's AVX versions return a 32-byte vector in YMM, where a unit
-    /// without AVX reads two XMM registers, so a call or address of an
-    /// external function whose versions another unit may define is refused
-    /// by name, at each reference: the program would compute a wrong value.
-    /// A unit with the versions' features reads YMM too; one that defines
-    /// every version calls bcc's, which return the unit's way; arguments,
-    /// and a 16-byte vector, travel alike in every version.
+    /// without AVX reads two XMM registers, so lowering refuses by name
+    /// each call or address it emits of an external function whose
+    /// versions another object may define: the program would compute a
+    /// wrong value. A unit with the versions' features reads YMM too; one
+    /// that defines every version, where no other object can replace them
+    /// (an executable, or hidden visibility), calls bcc's, which return the
+    /// unit's way; arguments travel alike in every version; a reference
+    /// lowering never emits (a discarded `_Generic` association or
+    /// `__builtin_choose_expr` operand, an unevaluated operand, a statement
+    /// a constant condition skips, an unused `static inline` function) is
+    /// none.
     #[test]
     fn calls_of_versions_returning_vectors_apart_are_refused_by_name() {
         let declared = "typedef int V \
                         __attribute__((vector_size(32)));\n__attribute__((target(\"default\"))) V \
                         f(V x);\n__attribute__((target(\"avx2\"))) V f(V x);\n";
+        let defined = declared.replace("V f(V x);", "V f(V x) { return x; }");
         let uses = "V g(V x) { return f(x); }\nV (*p)(V) = f;\n";
         let check = |args: &[&str], source: &str| {
             let path = temporary("unit.c");
@@ -659,7 +665,7 @@ mod tests {
             let mut all = vec![
                 TARGET,
                 "-ffreestanding",
-                "-fsyntax-only",
+                "--emit=ir",
                 "--diagnostic-format=clang",
                 "-ferror-limit=0",
                 "-Wno-psabi",
@@ -670,31 +676,55 @@ mod tests {
             std::fs::remove_file(&path).unwrap();
             output
         };
+        let refusal = "error: not yet supported by lowering: a call or address of a \
+                       multiversioned function whose versions return a vector in other registers \
+                       than this unit reads";
         let output = check(&[], &format!("{declared}{uses}"));
         assert_eq!(output.status.code(), Some(1));
         let stderr = text(&output.stderr);
-        for place in ["4:19: error", "5:13: error"] {
+        for place in ["4:19: ", "5:13: "] {
             assert!(
-                stderr.contains(&format!(
-                    "{place}: bcc does not implement a call or address of a multiversioned \
-                     function whose versions return a 32-byte vector in other registers than this \
-                     unit reads"
-                )),
+                stderr.contains(&format!("{place}{refusal}")),
                 "{place}\n{stderr}"
             );
         }
-        for (args, source) in [
+        // Code for a shared library: a default-visibility version another
+        // object defines replaces this unit's.
+        let output = check(&["-fPIC"], &format!("{defined}{uses}"));
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            text(&output.stderr).contains(refusal),
+            "{}",
+            text(&output.stderr)
+        );
+        // The dead operand of a constant conditional is lowered, as for any
+        // function.
+        let output = check(
+            &[],
+            &format!("{declared}int g(void) {{ V v = {{0}}; return (1 ? v : f(v))[0]; }}\n"),
+        );
+        assert_eq!(output.status.code(), Some(1));
+        let unevaluated = [
+            "int g(V v) { return _Generic(1, int: 0, default: f(v)[0]); }",
+            "int g(V v) { return __builtin_choose_expr(1, 0, f(v)[0]); }",
+            "int g(V v) { return sizeof(f(v)) + _Alignof(__typeof__(f(v))); }",
+            "int g(V v) { return __builtin_types_compatible_p(__typeof__(f(v)), V); }",
+            "int g(V v) { return __builtin_constant_p(f(v)); }",
+            "int g(V v) { if (0) return f(v)[0]; return 0 && f(v)[0]; }",
+            "static inline int h(V v) { return f(v)[0]; }",
+        ];
+        let mut accepted = vec![
             // The unit reads YMM too.
             (&["-mavx2"][..], format!("{declared}{uses}")),
             // No reference.
             (&[][..], declared.to_owned()),
-            // bcc's own versions, which return the unit's way.
+            // bcc's own versions, which return the unit's way, in an
+            // executable or with hidden visibility.
+            (&[][..], format!("{defined}{uses}")),
+            (&["-fPIE"][..], format!("{defined}{uses}")),
             (
-                &[][..],
-                format!(
-                    "{}{uses}",
-                    declared.replace("V f(V x);", "V f(V x) { return x; }")
-                ),
+                &["-fPIC", "-fvisibility=hidden"][..],
+                format!("{defined}{uses}"),
             ),
             // An argument travels alike in every version.
             (
@@ -704,15 +734,79 @@ mod tests {
                     declared.replace(") V f(", ") int f(")
                 ),
             ),
-        ] {
+        ];
+        accepted.extend(
+            unevaluated
+                .iter()
+                .map(|body| (&[][..], format!("{declared}{body}\n"))),
+        );
+        for (args, source) in accepted {
             let output = check(args, &source);
             assert_eq!(
                 output.status.code(),
                 Some(0),
-                "{source}\n{}",
+                "{args:?}\n{source}\n{}",
                 text(&output.stderr)
             );
         }
+    }
+
+    /// The vector refusal belongs to lowering, which runs only on a unit
+    /// analysis read whole: a unit the error limit cuts short reports only
+    /// the first errors the whole unit reports, under both identities.
+    #[test]
+    fn a_cut_unit_reports_no_vector_refusal() {
+        let mut source = "typedef int V \
+                          __attribute__((vector_size(32)));\n__attribute__((target(\"default\"))) \
+                          V f(int);\n__attribute__((target(\"avx2\"))) V f(int);\nV g(void) { \
+                          return f(1); }\n"
+            .to_owned();
+        for n in 1..=50 {
+            writeln!(source, "int e{n}(void) {{ return undeclared{n}; }}").unwrap();
+        }
+        source.push_str(
+            "__attribute__((target(\"default\"))) V f(int x) { return (V){x}; \
+             }\n__attribute__((target(\"avx2\"))) V f(int x) { return (V){x}; }\n",
+        );
+        let path = temporary("limit.c");
+        std::fs::write(&path, &source).unwrap();
+        let object = temporary("limit.o");
+        for identity in ["--compiler-identity=clang", "--compiler-identity=gcc"] {
+            let errors = |limit: &str| {
+                let output = bcc(&[
+                    TARGET,
+                    "-ffreestanding",
+                    "-c",
+                    "-o",
+                    object.to_str().unwrap(),
+                    "--diagnostic-format=clang",
+                    "-Wno-psabi",
+                    identity,
+                    limit,
+                    path.to_str().unwrap(),
+                ]);
+                assert_eq!(output.status.code(), Some(1), "{identity} {limit}");
+                text(&output.stderr)
+                    .lines()
+                    .filter(|line| line.contains(": error: ") && !line.contains("too many errors"))
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            };
+            let all = errors("-ferror-limit=0");
+            assert!(
+                all.iter().all(|line| !line.contains("multiversioned")),
+                "{identity}: {all:#?}"
+            );
+            for limit in ["1", "5", "19"] {
+                let some = errors(&format!("-ferror-limit={limit}"));
+                assert!(
+                    !some.is_empty() && all.starts_with(&some),
+                    "{identity} {limit}: {some:#?}"
+                );
+            }
+        }
+        std::fs::remove_file(path).unwrap();
+        assert!(!object.exists());
     }
 
     /// Versions passing and returning vectors of 32 bytes, and returning
