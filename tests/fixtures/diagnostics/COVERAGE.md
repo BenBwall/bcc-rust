@@ -1879,10 +1879,12 @@ and controls against Clang 23.1.5 and GCC 14.2.
   members, designators and nested arrays, but not where the last element
   kept is a null character, nor for the object or member declared
   `nonstring` whose array the string fills (`NonstringPlacement` gives
-  Clang's diagnostics where the attribute does not apply).
+  Clang's diagnostics where the attribute does not apply, and where any
+  attribute stands in a type position Clang does not take it in; the
+  parser's `AttributeListNotAllowedHere` where Clang takes no list).
   `CxxUnterminatedString`: Clang's `-Wc++-unterminated-string-initialization`
-  at the same string, under its own option and `-Weverything` (not
-  `-Wc++-compat`). GCC 14 has no such warning in C.
+  at the same string, under its own option, `-Wc++-compat` and
+  `-Weverything`. GCC 14 has no such warning in C.
 
 ## C type-safety permerrors
 

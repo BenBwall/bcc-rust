@@ -2075,6 +2075,7 @@ impl SemanticErrorKind {
                     | crate::configuration::DiagnosticGroup::MalformedWarningCheck
                     | crate::configuration::DiagnosticGroup::UnterminatedStringInitialization
                     | crate::configuration::DiagnosticGroup::CxxUnterminatedStringInitialization
+                    | crate::configuration::DiagnosticGroup::CxxCompat
                     | crate::configuration::DiagnosticGroup::InitializerOverrides
                     | crate::configuration::DiagnosticGroup::GnuFoldingConstant
                     | crate::configuration::DiagnosticGroup::GnuNullPointerArithmetic

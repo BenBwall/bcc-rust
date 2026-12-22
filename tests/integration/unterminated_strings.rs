@@ -292,6 +292,187 @@ mod tests {
         );
     }
 
+    /// Standard attribute lists where Clang 23 takes them: a leading
+    /// sequence of any length belongs to the declaration, however written
+    /// or expanded; after the last declaration specifier, a `*`, an array
+    /// or a function declarator, a list belongs to the type, where Clang
+    /// rejects an attribute of the declaration (a `gnu::` one after a
+    /// declarator only with a warning) and applies it to nothing; between
+    /// two specifiers, after a pointer's qualifiers or after a file-scope
+    /// `__extension__` Clang takes none. Each answer is Clang 23's, from the
+    /// generated differential of the pull request that made it.
+    #[test]
+    fn attribute_lists_take_clangs_positions() {
+        for (source, status, kinds) in [
+            (
+                "[[deprecated]] [[gnu::nonstring]] char a[3] = \"abc\";",
+                0,
+                &[][..],
+            ),
+            (
+                "[[vendor::x]] [[gnu::nonstring, deprecated]] [[clang::annotate(\"x\")]] char \
+                 a[3] = \"abc\";",
+                0,
+                &["unknown attribute"][..],
+            ),
+            (
+                "char [[deprecated]] a[3] = \"ab\";",
+                1,
+                &["'deprecated' attribute cannot be applied to types"][..],
+            ),
+            (
+                "char [[vendor::x]] [[gnu::nonstring]] a[3] = \"abc\";",
+                1,
+                &[
+                    "'gnu::nonstring' attribute cannot be applied to types",
+                    "unknown attribute",
+                    "initializer-string",
+                ][..],
+            ),
+            (
+                "#define NS [[gnu::nonstring]]\nchar NS a[3] = \"abc\";",
+                1,
+                &[
+                    "'gnu::nonstring' attribute cannot be applied to types",
+                    "initializer-string",
+                ][..],
+            ),
+            (
+                "const [[deprecated]] char a[3] = \"ab\";",
+                1,
+                &["an attribute list cannot appear here"][..],
+            ),
+            (
+                "char a[3] [[gnu::aligned(4)]] = \"ab\";",
+                1,
+                &["attribute 'gnu::aligned' ignored, because it cannot be applied to a type"][..],
+            ),
+            (
+                "char * [[deprecated]] p;",
+                1,
+                &["'deprecated' attribute cannot be applied to types"][..],
+            ),
+            (
+                "char * const [[deprecated]] p;",
+                1,
+                &["an attribute list cannot appear here"][..],
+            ),
+            (
+                "__extension__ [[gnu::nonstring]] char a[3] = \"abc\";",
+                1,
+                &["an attribute list cannot appear here", "initializer-string"][..],
+            ),
+            (
+                "struct S { __extension__ [[gnu::nonstring]] char a[3]; } s = { \"abc\" };",
+                0,
+                &[][..],
+            ),
+            (
+                "struct S { [[deprecated]] __extension__ char a[3]; };",
+                1,
+                &["an attribute list cannot appear here"][..],
+            ),
+            (
+                "struct S { char [[gnu::nonstring]] a[3]; } s = { \"abc\" };",
+                1,
+                &[
+                    "'gnu::nonstring' attribute cannot be applied to types",
+                    "initializer-string",
+                ][..],
+            ),
+            ("char a __attribute__((unused)) [3];", 1, &["expected"][..]),
+        ] {
+            let output = bcc(&[
+                "-std=c23",
+                "-Werror=unterminated-string-initialization",
+                "-Werror=ignored-attributes",
+                "--input",
+                source,
+            ]);
+            let stderr = text(&output.stderr);
+            assert_eq!(output.status.code(), Some(status), "{source}\n{stderr}");
+            let diagnostics = stderr
+                .lines()
+                .filter(|line| line.contains(": error: ") || line.contains(": warning: "))
+                .count();
+            assert_eq!(diagnostics, kinds.len(), "{source}\n{stderr}");
+            for kind in kinds {
+                assert!(stderr.contains(kind), "{source}: {kind}\n{stderr}");
+            }
+        }
+    }
+
+    /// A `nonstring` Clang rejects or ignores silences nothing: with an
+    /// argument, on a typedef or a function, or in an unknown namespace;
+    /// on a member that is no character array it is ignored with Clang's
+    /// warning wherever it is written.
+    #[test]
+    fn a_rejected_nonstring_silences_nothing() {
+        for (source, kinds) in [
+            (
+                "__attribute__((nonstring(1))) char a[3] = \"abc\";",
+                &[
+                    "'nonstring' attribute takes no arguments",
+                    "initializer-string",
+                ][..],
+            ),
+            (
+                "typedef char t[3] __attribute__((nonstring));\nt a = \"abc\";",
+                &[
+                    "'nonstring' attribute only applies to variables and non-static data members",
+                    "initializer-string",
+                ][..],
+            ),
+            (
+                "__attribute__((nonstring)) int f(void);",
+                &["'nonstring' attribute only applies to variables and non-static data members"][..],
+            ),
+            (
+                "struct S { [[vendor::nonstring]] char a[3]; } s = { \"abc\" };",
+                &["unknown attribute", "initializer-string"][..],
+            ),
+            (
+                "struct S { __attribute__((nonstring)) int value; };",
+                &["character array type; type is 'int'"][..],
+            ),
+        ] {
+            let output = bcc(&[
+                "-std=c23",
+                "-Werror=unterminated-string-initialization",
+                "-Werror=ignored-attributes",
+                "--input",
+                source,
+            ]);
+            let stderr = text(&output.stderr);
+            assert_eq!(output.status.code(), Some(1), "{source}\n{stderr}");
+            let diagnostics = stderr
+                .lines()
+                .filter(|line| line.contains(": error: ") || line.contains(": warning: "))
+                .count();
+            assert_eq!(diagnostics, kinds.len(), "{source}\n{stderr}");
+            for kind in kinds {
+                assert!(stderr.contains(kind), "{source}: {kind}\n{stderr}");
+            }
+        }
+    }
+
+    /// Clang's `-Wc++-compat` holds the C++ warning, so `-Werror=c++-compat`
+    /// fails the unit, as in Clang 23.
+    #[test]
+    fn cxx_compat_holds_the_cxx_warning() {
+        let source = "char buffer[3] __attribute__((nonstring)) = \"abc\";\n";
+        let output = bcc(&["-Werror=c++-compat", "--input", source]);
+        let stderr = text(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(
+            stderr.contains("[-Werror,-Wc++-unterminated-string-initialization]"),
+            "{stderr}"
+        );
+        let output = bcc(&["-Wc++-compat", "-Wno-c++-compat", "--input", source]);
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        assert!(text(&output.stderr).is_empty(), "{}", text(&output.stderr));
+    }
+
     fn bcc(args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
             .args([

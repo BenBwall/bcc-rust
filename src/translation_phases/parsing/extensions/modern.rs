@@ -149,12 +149,18 @@ impl ThreadSpelling {
 /// operands also retain expression syntax for semantic constant evaluation.
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub(crate) struct AttributeSpecifier<'tu> {
-    pub(crate) syntax:         AttributeSyntax,
-    pub(crate) tokens:         &'tu [Token],
+    pub(crate) syntax:            AttributeSyntax,
+    pub(crate) tokens:            &'tu [Token],
     /// Attribute-name token index and its parsed alignment operand.
-    pub(crate) arguments:      ArenaList<'tu, AttributeArgument<'tu>>,
-    pub(crate) source_vectors: SourceVectors,
-    pub(crate) recovered:      bool,
+    pub(crate) arguments:         ArenaList<'tu, AttributeArgument<'tu>>,
+    pub(crate) source_vectors:    SourceVectors,
+    pub(crate) recovered:         bool,
+    /// Whether the sequence follows a declaration specifier in its
+    /// declaration specifiers, where a standard sequence appertains to the
+    /// type they give rather than to the declared entities (C23 §6.7.1
+    /// paragraphs 7 and 9, p. 98; PDF p. 111). Set only by the specifier
+    /// list that owns it.
+    pub(crate) follows_specifier: bool,
 }
 
 /// A recognized attribute's expression operand, associated with its name's

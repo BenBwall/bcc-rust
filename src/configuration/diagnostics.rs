@@ -210,6 +210,8 @@ impl CompilerConfiguration {
             | DiagnosticGroup::PointerToEnumCast | DiagnosticGroup::VoidPointerToIntCast =>
                 &[DiagnosticGroup::VoidPointerToEnumCast],
             | DiagnosticGroup::IntToPointerCast => &[DiagnosticGroup::IntToVoidPointerCast],
+            | DiagnosticGroup::CxxCompat if clang =>
+                &[DiagnosticGroup::CxxUnterminatedStringInitialization],
             | DiagnosticGroup::Implicit => &[
                 DiagnosticGroup::ImplicitFunctionDeclaration,
                 DiagnosticGroup::ImplicitLibraryFunction,
@@ -1442,6 +1444,11 @@ diagnostic_groups! {
     /// Clang: the same array, which C++ refuses with or without
     /// `nonstring`, under `-Wc++-compat` and `-Weverything` only.
     CxxUnterminatedStringInitialization => Some("c++-unterminated-string-initialization"), Ignored, false;
+    /// Clang's `-Wc++-compat`, the parent of the C++ compatibility
+    /// warnings, of which bcc gives
+    /// [`Self::CxxUnterminatedStringInitialization`]; GCC's names warnings
+    /// bcc does not give. It reports nothing itself.
+    CxxCompat => Some("c++-compat"), Ignored, false;
     /// A static function declared but neither defined nor used.
     UnusedFunction => Some("unused-function"), Ignored, false;
     /// An initializer that replaces an earlier one for the same subobject

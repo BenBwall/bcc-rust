@@ -314,6 +314,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                     arguments,
                     source_vectors,
                     recovered,
+                    follows_specifier: false,
                 }))
             },
         }
@@ -404,6 +405,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                 arguments,
                 source_vectors,
                 recovered,
+                follows_specifier: false,
             })
         });
         self.pools.opaque_tokens.reclaim(&mut state.tokens);

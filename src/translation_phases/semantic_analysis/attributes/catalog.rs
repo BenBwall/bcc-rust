@@ -160,6 +160,81 @@ pub(in crate::translation_phases::semantic_analysis) enum Convention {
     Other,
 }
 
+/// Whether Clang takes the known attribute `name` for a type where a
+/// standard list appertains to one (`after_specifier` after a declaration
+/// specifier, else after a `*`, an array or a function declarator): a
+/// calling convention or other function type attribute, an address space,
+/// a vector or bounds type attribute. Clang rejects any other there
+/// (`Analyzer::type_position_attributes`). `nocf_check` is a type attribute
+/// on a declarator only, as Clang refuses it in the specifiers
+/// (`ParseDeclarationSpecifiers`). Measured with the pinned Clang on every
+/// name the catalog knows.
+pub(in crate::translation_phases::semantic_analysis) fn clang_type_attribute(
+    name: &str,
+    after_specifier: bool,
+) -> bool {
+    matches!(
+        name,
+        "aarch64_sve_pcs"
+            | "aarch64_vector_pcs"
+            | "acquire_handle"
+            | "address_space"
+            | "allocating"
+            | "annotate_type"
+            | "blocking"
+            | "btf_type_tag"
+            | "cdecl"
+            | "cfi_salt"
+            | "cfi_unchecked_callee"
+            | "counted_by"
+            | "counted_by_or_null"
+            | "ext_vector_type"
+            | "fastcall"
+            | "lifetime_capture_by"
+            | "lifetime_capture_by_global"
+            | "lifetime_capture_by_this"
+            | "lifetime_capture_by_unknown"
+            | "lifetimebound"
+            | "m68k_rtd"
+            | "matrix_type"
+            | "ms_abi"
+            | "neon_polyvector_type"
+            | "neon_vector_type"
+            | "no_field_protection"
+            | "noderef"
+            | "nonallocating"
+            | "nonblocking"
+            | "ns_returns_retained"
+            | "objc_gc"
+            | "objc_ownership"
+            | "opencl_constant"
+            | "opencl_generic"
+            | "opencl_global"
+            | "opencl_global_device"
+            | "opencl_global_host"
+            | "opencl_local"
+            | "opencl_private"
+            | "overflow_behavior"
+            | "pascal"
+            | "pcs"
+            | "pointer_field_protection"
+            | "preserve_all"
+            | "preserve_most"
+            | "preserve_none"
+            | "regcall"
+            | "regparm"
+            | "sized_by"
+            | "sized_by_or_null"
+            | "stdcall"
+            | "swiftasynccall"
+            | "swiftcall"
+            | "sysv_abi"
+            | "thiscall"
+            | "vector_size"
+            | "vectorcall"
+    ) || name == "nocf_check" && !after_specifier
+}
+
 /// The rule for `name` in `namespace` on `target`, or `None` when the
 /// name is unknown in that spelling.
 pub(in crate::translation_phases::semantic_analysis) fn rule(

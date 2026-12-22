@@ -210,19 +210,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
             // What `-Wunterminated-string-initialization` reads
             // (`Analyzer::unterminated_string`).
-            if attribute.name == "nonstring" && self.nonstring_applies(subject, attribute) {
-                match subject {
-                    | Subject::Object { binding, .. } => {
-                        let entity = self.entity_of(binding);
-                        _ = self
-                            .attributes
-                            .nonstring
-                            .insert(Nonstring::Object(entity), ());
-                    },
-                    | Subject::Member(Some((tag, name, _))) =>
-                        self.member_nonstring(tag, name.name),
-                    | _ => {},
-                }
+            if attribute.name == "nonstring" {
+                self.apply_nonstring(subject, attribute);
             }
             if matches!(attribute.name, "const" | "pure")
                 && let Subject::Function { binding, .. } = subject
@@ -1608,33 +1597,33 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | Some(namespace) => format_in!(self.scratch, "{namespace}::{}", attribute.name),
             | None => attribute.name,
         };
-        if let Some(after_specifier) = self.attributes.type_position {
-            if clang {
-                let (message, group) = if after_specifier {
-                    (
-                        format_in!(
-                            self.scratch,
-                            "'{spelled}' attribute cannot be applied to types"
-                        ),
-                        None,
-                    )
-                } else {
-                    (
-                        format_in!(
-                            self.scratch,
-                            "attribute '{spelled}' ignored, because it cannot be applied to a type"
-                        ),
-                        Some(DiagnosticGroup::IgnoredAttributes),
-                    )
-                };
-                self.nonstring_placement(message, group, attribute.scope_source);
-            }
+        if clang && attribute.argument_count(self.context) > 0 {
+            let message = format_in!(self.scratch, "'{spelled}' attribute takes no arguments");
+            self.nonstring_placement(message, None, attribute.source);
+            return false;
+        }
+        // An attribute of a type position applies to no declaration; Clang's
+        // rules report it (`Analyzer::type_position_attributes`).
+        if self.attributes.type_position.is_some() {
             return false;
         }
         let ty = match subject {
-            | Subject::Object { binding, .. } => self.bindings[binding].ty,
+            | Subject::Object { binding, .. } | Subject::Parameter(Some(binding)) =>
+                self.bindings[binding].ty,
             | Subject::Member(Some((_, _, ty))) => ty,
-            | _ => return true,
+            | Subject::Typedef(_) | Subject::Function { .. } if clang => {
+                let message = format_in!(
+                    self.scratch,
+                    "'{spelled}' attribute only applies to variables and non-static data members"
+                );
+                self.nonstring_placement(
+                    message,
+                    Some(DiagnosticGroup::IgnoredAttributes),
+                    attribute.source,
+                );
+                return false;
+            },
+            | _ => return !clang,
         };
         let mut element = ty;
         while let TypeKind::Array(inner, _) = self.types.nodes[element.index] {
@@ -1666,7 +1655,39 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         character || !clang
     }
 
-    /// Reports GNU `nonstring` where Clang does not apply it, in Clang's
+    /// Reports `attribute`, written where it appertains to a type that
+    /// Clang does not take it for, in Clang's words
+    /// (`Analyzer::type_position_attributes`).
+    pub(super) fn type_position_attribute(
+        &mut self,
+        attribute: WrittenAttribute<'_>,
+        after_specifier: bool,
+    ) {
+        let spelled = match attribute.namespace {
+            | Some(namespace) => format_in!(self.scratch, "{namespace}::{}", attribute.name),
+            | None => attribute.name,
+        };
+        let (message, group) = if after_specifier || attribute.namespace != Some("gnu") {
+            (
+                format_in!(
+                    self.scratch,
+                    "'{spelled}' attribute cannot be applied to types"
+                ),
+                None,
+            )
+        } else {
+            (
+                format_in!(
+                    self.scratch,
+                    "attribute '{spelled}' ignored, because it cannot be applied to a type"
+                ),
+                Some(DiagnosticGroup::IgnoredAttributes),
+            )
+        };
+        self.nonstring_placement(message, group, attribute.scope_source);
+    }
+
+    /// Reports an attribute where Clang does not apply it, in Clang's
     /// words: a warning in `group`, or an error.
     fn nonstring_placement(
         &mut self,
@@ -1676,24 +1697,31 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     ) {
         let message = self.context.string_cache.intern(message);
         let kind = SemanticErrorKind::NonstringPlacement(group);
+        // The diagnostic fails the unit, an error or a warning `-Werror`
+        // promotes, but leaves the declaration valid: Clang drops the
+        // attribute and goes on checking it.
+        let errors = self.semantic_errors;
         match group {
-            // A warning `-Werror` promotes still fails the unit, but leaves
-            // the declaration valid, as Clang goes on checking it.
-            | Some(group) => {
-                let errors = self.semantic_errors;
-                self.group_diagnostic(group, kind, source, Some(message), None);
-                self.semantic_errors = errors;
-            },
+            | Some(group) => self.group_diagnostic(group, kind, source, Some(message), None),
             | None => self.error(kind, source, Some(message), None),
         }
+        self.semantic_errors = errors;
     }
 
-    /// Notes GNU `nonstring` on member `name` of record `tag`.
-    pub(super) fn member_nonstring(&mut self, tag: usize, name: StringCacheId) {
-        _ = self
-            .attributes
-            .nonstring
-            .insert(Nonstring::Member(tag, name), ());
+    /// Notes GNU `nonstring` on `subject`, an object or a member, where it
+    /// applies (`Analyzer::nonstring_applies`), for
+    /// `-Wunterminated-string-initialization`
+    /// (`Analyzer::unterminated_string`).
+    pub(super) fn apply_nonstring(&mut self, subject: Subject, attribute: WrittenAttribute<'_>) {
+        if !self.nonstring_applies(subject, attribute) {
+            return;
+        }
+        let key = match subject {
+            | Subject::Object { binding, .. } => Nonstring::Object(self.entity_of(binding)),
+            | Subject::Member(Some((tag, name, _))) => Nonstring::Member(tag, name.name),
+            | _ => return,
+        };
+        _ = self.attributes.nonstring.insert(key, ());
     }
 
     /// Whether GNU `nonstring` silences `-Wunterminated-string-initialization`
@@ -2424,6 +2452,10 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// apply `nonstring`: `Some(true)` after a declaration specifier,
     /// `Some(false)` after an array or function declarator.
     pub(super) type_position: Option<bool>,
+    /// The attribute lists of a type position already reported
+    /// (`Analyzer::type_position_attributes`), which the declarators of one
+    /// declaration share.
+    pub(super) type_lists_reported: ArenaVec<'s, &'tu AttributeSpecifier<'tu>>,
     /// Whether the declaration whose attributes apply writes `static`,
     /// which GCC's `weak` and `weakref` rules read.
     pub(in crate::translation_phases::semantic_analysis) declaration_static: bool,
@@ -2503,6 +2535,7 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             dll:                 ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             declaration_start:   None,
             type_position:       None,
+            type_lists_reported: ArenaVec::new_in(scratch),
             declaration_static:  false,
             pointer_formats:     ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             alloc_sizes:         ArenaMap::with_hasher_in(FxBuildHasher, scratch),

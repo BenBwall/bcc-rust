@@ -5641,18 +5641,31 @@ kind, in braces, members and nested arrays, as Clang 23 gives it. GNU
 or the member whose array the string fills, reached through arrays only,
 as Clang's `CheckStringInit` walks the initialized entity's parents: not
 for the member's neighbours, nor for a member of a record the object
-holds. As in Clang, a standard `[[gnu::nonstring]]` after a declaration
-specifier appertains to the type and is an error ("cannot be applied to
-types"), one after an array declarator is ignored with
-`-Wignored-attributes`, and one on a declaration of no character array or
-pointer type gets Clang's `-Wignored-attributes` warning; none of these
-silences the warning (`-Werror` makes them errors and leaves the declaration
-valid, as Clang goes on checking it). Clang's
+holds. As in Clang, a `nonstring` Clang does not apply silences nothing:
+one with an argument is an error, one on a typedef or a function, or on a
+declaration of no character array or pointer type, gets Clang's
+`-Wignored-attributes` warning, and one in an unknown namespace is an
+unknown attribute (`-Werror` makes the warnings errors and leaves the
+declaration valid, as Clang goes on checking it). Where a standard list
+stands decides what it appertains to, under Clang's rules for every
+attribute: a leading sequence of any length belongs to the declaration,
+however written or expanded from a macro; one after the last declaration
+specifier, a `*`, an array or a function declarator belongs to the type,
+where Clang rejects an attribute of the declaration ("cannot be applied to
+types"; a `gnu::` one after a declarator is ignored with
+`-Wignored-attributes` instead) and applies it to nothing, and takes a
+type attribute such as `address_space` or a calling convention; one
+between two declaration specifiers, after a pointer's qualifiers or after
+a file-scope `__extension__` is "an attribute list cannot appear here",
+and dropped. 2,158 generated declarations with sequences of standard,
+`gnu::`, `clang::` and unknown-namespace attributes in every position,
+at file scope, in members and in blocks, get Clang 23's verdict. GNU
+attributes after a declarator's name end it, as in GCC and Clang. Clang's
 `-Wc++-unterminated-string-initialization` follows at the same string,
 whatever `nonstring` or the last character says; bcc models it under its
-own option and `-Weverything`, not under `-Wc++-compat`, whose other
-warnings it does not give. GCC 14 has no such warning in C (GCC 15's is
-not imitated).
+own option, `-Wc++-compat` (whose other warnings it does not give) and
+`-Weverything`. GCC 14 has no such warning in C (GCC 15's is not
+imitated).
 `tests/integration/unterminated_strings.rs` pins it.
 
 So does an element beyond the object (`int a[2] = {1, 2, 3}`): the element is
