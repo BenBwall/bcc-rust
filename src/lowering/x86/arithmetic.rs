@@ -19,6 +19,7 @@ use crate::{
     builtins::BuiltinId,
     ir::{
         FloatCC,
+        InstFlags,
         IntCC,
         Opcode,
         Type,
@@ -149,6 +150,8 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
             },
             // VMINPS and kin: the first operand if it is less (greater) than
             // the second, else the second, which a NaN or equal zeros give.
+            // The comparison signals, as the instruction does: a quiet NaN
+            // raises the invalid exception too (Intel SDM Vol. 2, MAXPS).
             | B::X86Minps256 | B::X86Minpd256 | B::X86Maxps256 | B::X86Maxpd256 => {
                 let (ty, count) = if matches!(id, B::X86Minps256 | B::X86Maxps256) {
                     (Type::F32, 8)
@@ -162,7 +165,7 @@ impl FunctionLowerer<'_, '_, '_, '_, '_> {
                 };
                 vector(self.fill_lanes(ty, count, source, |this, i| {
                     let (x, y) = (this.lane(a, ty, i), this.lane(b, ty, i));
-                    let first = this.fcmp(cc, x, y);
+                    let first = this.float_compare(cc, InstFlags::SIGNALING, x, y);
                     this.choose(first, x, y)
                 }))?
             },
