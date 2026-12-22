@@ -190,7 +190,7 @@ impl Unit<'_, '_, '_> {
         if !self.warns_psabi() {
             return;
         }
-        let features = self.vector_features(from);
+        let features = self.caller_vector_features(from);
         if self.rules() == RuleSet::Gcc {
             self.warn(result, Position::Result, features, source);
             for ty in arguments {

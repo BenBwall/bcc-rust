@@ -1518,7 +1518,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         caller: Option<usize>,
         mut unnamed: impl Iterator<Item = TypeId>,
     ) -> Result<(), LoweringErrorKind> {
-        let (avx, avx512) = self.vector_features(caller);
+        let (avx, avx512) = self.caller_vector_features(caller);
         let split = unnamed.any(|ty| {
             self.win64_whole_vector(ty)
                 && super::vectors::shape(&self.sema.types, ty)
@@ -1532,17 +1532,31 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         Ok(())
     }
 
+    /// AVX and AVX512F in the code of function `binding` being lowered, or
+    /// the command line's: a version's own in a version's body
+    /// ([`Self::code_target`]), where [`Self::vector_features`] gives those
+    /// the resolver's callers pass by.
+    pub(super) fn caller_vector_features(&self, binding: Option<usize>) -> (bool, bool) {
+        self.target_vector_features(binding.and_then(|binding| self.code_target(binding)))
+    }
+
     /// AVX and AVX512F in function `binding`'s code, or the command line's.
     pub(super) fn vector_features(&self, binding: Option<usize>) -> (bool, bool) {
-        binding
-            .and_then(|binding| self.attribute_target(binding))
-            .map_or_else(
-                || {
-                    let features = self.context.configuration.code_options().x86_features;
-                    (features.avx(), features.avx512())
-                },
-                |target| (target.code().avx(), target.code().avx512()),
-            )
+        self.target_vector_features(binding.and_then(|binding| self.attribute_target(binding)))
+    }
+
+    /// AVX and AVX512F under `target`, or the command line's without one.
+    fn target_vector_features(
+        &self,
+        target: Option<&crate::target::FunctionTarget>,
+    ) -> (bool, bool) {
+        target.map_or_else(
+            || {
+                let features = self.context.configuration.code_options().x86_features;
+                (features.avx(), features.avx512())
+            },
+            |target| (target.code().avx(), target.code().avx512()),
+        )
     }
 
     /// Refuses a direct call from `from` (a function, or none for a file's
@@ -1566,7 +1580,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         result: TypeId,
         vectors: VectorAvx,
     ) -> Result<(), LoweringErrorKind> {
-        let (avx, avx512) = self.vector_features(from);
+        let (avx, avx512) = self.caller_vector_features(from);
         let clones = self
             .sema
             .entity_attributes(callee)
