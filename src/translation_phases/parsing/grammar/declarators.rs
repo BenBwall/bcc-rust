@@ -20,6 +20,7 @@
 //! the configured nesting-depth limit.
 
 use crate::{
+    configuration::RuleSet,
     translation_phases::{
         SourceVectors,
         parsing::{
@@ -51,14 +52,12 @@ use crate::{
                     GnuKind,
                     GnuValue,
                 },
-                modern::{
-                    ModernKind,
-                    ModernValue,
-                },
                 unexpected_return,
             },
             modern::{
+                AttributePosition,
                 AttributeSpecifier,
+                AttributeSyntax,
                 SpecifierExtension,
                 SpecifierExtensionKind,
             },
@@ -183,7 +182,8 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                 continue;
             }
             if self.attribute_starter(token) {
-                let attributes = self.parse_declarator_attributes(parts)?;
+                let attributes =
+                    self.parse_declarator_attributes(parts, AttributePosition::Entity)?;
                 parts
                     .direct_declarators
                     .push(DirectDeclarator::Attributes(attributes));
@@ -209,7 +209,22 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                 continue;
             }
             if self.attribute_starter(token) {
-                let attributes = self.parse_declarator_attributes(parts)?;
+                let attributes =
+                    self.parse_declarator_attributes(parts, AttributePosition::AfterDeclarator)?;
+                let level = parts.pointer_levels.last().expect("pointer level exists");
+                // Clang takes a standard list after a `*` only before its
+                // qualifiers, and drops one after them with an error
+                // (`Parser::ParseTypeQualifierListOpt`).
+                if attributes.syntax == AttributeSyntax::Standard
+                    && level.written_qualifiers > 0
+                    && self.context.configuration.compiler_identity().rules() == RuleSet::Clang
+                {
+                    self.report(
+                        ParserErrorType::AttributeListNotAllowedHere,
+                        attributes.tokens.first().copied(),
+                    );
+                    continue;
+                }
                 // C23 §6.7.7.2p1: attributes after a `*` appertain to that
                 // pointer.
                 let level = parts
@@ -269,7 +284,8 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                 continue;
             }
             if self.attribute_starter(token) {
-                let attributes = self.parse_declarator_attributes(parts)?;
+                let attributes =
+                    self.parse_declarator_attributes(parts, AttributePosition::Entity)?;
                 parts
                     .direct_declarators
                     .push(DirectDeclarator::Attributes(attributes));
@@ -423,6 +439,9 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
     /// C99: array and function declarators are §6.7.5.2-§6.7.5.3,
     /// pp. 116-121; PDF pp. 128-133.
     fn parse_declarator_suffixes(&mut self, parts: &mut DeclaratorParts<'tu, 'p>) -> Option<()> {
+        // A GNU attribute list or an asm label ends the declarator: GCC and
+        // Clang read no array or function suffix after one.
+        let mut closed = false;
         loop {
             let token = self.cursor.current();
             if self.parse_ms_modifier(parts, token, true) {
@@ -442,16 +461,41 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                     .push(DirectDeclarator::AsmLabel(asm));
                 self.context
                     .merge_into(&mut parts.source_vectors, asm.source_vectors);
+                closed = true;
                 continue;
             }
             if self.attribute_starter(token) {
-                let attributes = self.parse_declarator_attributes(parts)?;
+                let attributes =
+                    self.parse_declarator_attributes(parts, suffix_attribute_position(parts))?;
+                // Clang takes no standard list after an identifier list,
+                // and drops one with an error
+                // (`Parser::ParseFunctionDeclarator`).
+                if attributes.syntax == AttributeSyntax::Standard
+                    && self.context.configuration.compiler_identity().rules() == RuleSet::Clang
+                    && matches!(
+                        parts
+                            .direct_declarators
+                            .iter()
+                            .rev()
+                            .find(|direct| !matches!(direct, DirectDeclarator::Attributes(_))),
+                        Some(DirectDeclarator::KAndRStyleFunction { .. })
+                    )
+                {
+                    self.report(
+                        ParserErrorType::AttributeListNotAllowedHere,
+                        attributes.tokens.first().copied(),
+                    );
+                    continue;
+                }
                 parts
                     .direct_declarators
                     .push(DirectDeclarator::Attributes(attributes));
+                closed |= attributes.syntax == AttributeSyntax::Gnu;
                 continue;
             }
-            let more = if is_operator(token, OperatorTokenType::OpeningSquareBracket) {
+            let more = if closed {
+                false
+            } else if is_operator(token, OperatorTokenType::OpeningSquareBracket) {
                 let token = token.expect("opening-square-bracket token exists");
                 self.merge_source(&mut parts.source_vectors, token);
                 self.consume_token();
@@ -482,7 +526,8 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         loop {
             let token = self.cursor.current();
             if self.attribute_starter(token) {
-                let attributes = self.parse_declarator_attributes(parts)?;
+                let attributes =
+                    self.parse_declarator_attributes(parts, suffix_attribute_position(parts))?;
                 parts
                     .direct_declarators
                     .push(DirectDeclarator::Attributes(attributes));
@@ -753,19 +798,39 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
     }
 
     /// Parses an attribute-specifier sequence at a declarator attachment
-    /// point and merges its provenance into the declarator.
+    /// point, at `position`, and merges its provenance into the declarator.
     /// C23: §6.7.7.1 paragraph 1, p. 126; PDF p. 139.
     fn parse_declarator_attributes(
         &mut self,
         parts: &mut DeclaratorParts<'tu, 'p>,
+        position: AttributePosition,
     ) -> Option<&'tu AttributeSpecifier<'tu>> {
-        let value = self.parse_modern(ModernKind::Attributes, None, self.hard_error_count)?;
-        let ModernValue::Attributes(attributes) = value else {
-            unexpected_return!("declarator attributes protocol: {value:?}")
-        };
+        let attributes = self.parse_positioned_attributes(position)?;
         self.context
             .merge_into(&mut parts.source_vectors, attributes.source_vectors);
         Some(attributes)
+    }
+}
+
+/// The position of an attribute list among a declarator's suffixes: after
+/// an array or function declarator, with only lists between, it appertains
+/// to that type; after the name, a group or anything else, to the declared
+/// entity.
+/// C23: §6.7.7.3 paragraph 1 and §6.7.7.4 paragraph 1, pp. 128-130; PDF
+/// pp. 141-143.
+fn suffix_attribute_position(parts: &DeclaratorParts<'_, '_>) -> AttributePosition {
+    match parts
+        .direct_declarators
+        .iter()
+        .rev()
+        .find(|direct| !matches!(direct, DirectDeclarator::Attributes(_)))
+    {
+        | Some(
+            DirectDeclarator::Array { .. }
+            | DirectDeclarator::Function { .. }
+            | DirectDeclarator::KAndRStyleFunction { .. },
+        ) => AttributePosition::AfterDeclarator,
+        | _ => AttributePosition::Entity,
     }
 }
 

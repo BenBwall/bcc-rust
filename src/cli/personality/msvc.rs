@@ -260,7 +260,9 @@ pub(super) fn plan(invocation: &Invocation) -> Result<Plan, MainError> {
             state.optimization_option(invocation, index, text, letters);
             continue;
         }
-        if known.is_some() && state.own_option(invocation, text, option, &mut arguments) {
+        if state.bcc_own_option(invocation, text, &mut arguments)
+            || (known.is_some() && state.own_option(invocation, text, option, &mut arguments))
+        {
             continue;
         }
         let remaining = arguments.len();
@@ -2546,6 +2548,30 @@ fn bcc_debug_option(text: &str) -> bool {
 }
 
 impl State {
+    /// Passes bcc's own options on to bcc in `cl` and clang-cl, as every
+    /// personality does: `-Xbcc OPTION`, and a `-f` flag of bcc's own that
+    /// neither GCC nor Clang has (`-ffloatn-types`). Returns whether `text`
+    /// was one.
+    fn bcc_own_option<'a>(
+        &mut self,
+        invocation: &Invocation,
+        text: &str,
+        arguments: &mut impl Iterator<Item = &'a OsStr>,
+    ) -> bool {
+        if text == "-Xbcc" {
+            match arguments.next().and_then(OsStr::to_str) {
+                | Some(option) => self.bcc.push(option.into()),
+                | None => self.missing_values(invocation, text, 1),
+            }
+            true
+        } else if known::bcc_own(text) {
+            self.bcc.push(text.into());
+            true
+        } else {
+            false
+        }
+    }
+
     /// Reports `argument`, a GCC or Clang option clang-cl's driver ignores,
     /// with its warning in the group `-Wunknown-argument` at `severity`, and
     /// the option it suggests: `unknown argument ignored in clang-cl:

@@ -75,23 +75,37 @@ mod tests {
         assert!(!text.contains("still"), "{text}");
     }
 
+    /// The objects of the LLVM IR in `output`, by name.
+    fn globals(output: &Output) -> String {
+        stdout(output)
+            .lines()
+            .filter_map(|line| line.strip_prefix('@'))
+            .filter_map(|line| line.split(' ').next())
+            .fold(String::new(), |mut names, name| {
+                names.push_str(name);
+                names.push(' ');
+                names
+            })
+    }
+
     /// GCC 14: `#pragma GCC optimize` reads its list as GCC does, the last
     /// level winning, and redefines `__OPTIMIZE__` and `__OPTIMIZE_SIZE__`
-    /// for it until `pop_options` or `reset_options`; an option that would
-    /// change what the program means is refused by name.
+    /// for it until `pop_options` or `reset_options`, when it compiles; an
+    /// option the functions may rely on is refused by name, and one GCC
+    /// itself ignores gets GCC's warning.
     #[test]
     fn gcc_optimize_pragmas_follow_the_level() {
         let program = "#pragma GCC push_options\n#pragma GCC optimize(\"O0\")\n#ifdef \
-                       __OPTIMIZE__\nint a2;\n#endif\n#pragma GCC pop_options\n#ifdef \
-                       __OPTIMIZE__\nint a4;\n#endif\n#pragma GCC optimize(\"Os\")\n#ifdef \
-                       __OPTIMIZE_SIZE__\nint a5;\n#endif\n#pragma GCC reset_options\n#ifdef \
-                       __OPTIMIZE_SIZE__\nint a6;\n#endif\n#pragma GCC \
-                       optimize(\"O0,O3\")\n#ifdef __OPTIMIZE__\nint \
-                       a7;\n#endif\n__attribute__((optimize(\"3\"), optimize(\"unroll-loops\"))) \
+                       __OPTIMIZE__\nint a2 = 1;\n#endif\n#pragma GCC pop_options\n#ifdef \
+                       __OPTIMIZE__\nint a4 = 1;\n#endif\n#pragma GCC optimize(\"Os\")\n#ifdef \
+                       __OPTIMIZE_SIZE__\nint a5 = 1;\n#endif\n#pragma GCC reset_options\n#ifdef \
+                       __OPTIMIZE_SIZE__\nint a6 = 1;\n#endif\n#pragma GCC \
+                       optimize(\"O0,O3\")\n#ifdef __OPTIMIZE__\nint a7 = \
+                       1;\n#endif\n__attribute__((optimize(\"3\"), optimize(\"unroll-loops\"))) \
                        int f(void) { return 7; }\n";
-        let output = bcc(&["--compiler-identity=gcc", "-O2", "-E"], program);
+        let output = bcc(&["--compiler-identity=gcc", "-O2", "--emit=llvm"], program);
         assert!(output.status.success(), "{}", stderr(&output));
-        let text = stdout(&output);
+        let names = globals(&output);
         for (name, wanted) in [
             ("a2", false),
             ("a4", true),
@@ -100,29 +114,651 @@ mod tests {
             ("a7", true),
         ] {
             assert_eq!(
-                text.contains(&format!("int {name};")),
+                names.contains(&format!("{name} ")),
                 wanted,
-                "{name}\n{text}"
+                "{name}\n{names}"
             );
         }
+        // GCC's `-E` runs no pragma handler and leaves the macros alone.
+        let output = bcc(
+            &["--compiler-identity=gcc", "-E"],
+            "#pragma GCC optimize(\"Ofast\")\n#ifdef __FAST_MATH__\nint fast;\n#endif\n",
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(
+            !stdout(&output).contains("int fast;"),
+            "{}",
+            stdout(&output)
+        );
         let output = bcc(
             &["--compiler-identity=gcc", "-O2", "--emit=ir"],
             "#pragma GCC optimize(\"wrapv\")\nint f(int x) { return x + 1 > x; }\n",
         );
+        assert_eq!(output.status.code(), Some(1));
         assert!(
             stderr(&output).contains("bcc does not implement '#pragma GCC optimize' with 'wrapv'"),
             "{}",
             stderr(&output)
         );
+    }
+
+    /// GCC 14 ignores every option of an `optimize` list that is no
+    /// optimization option, with "bad option" at the pragma (`-Wpragmas`)
+    /// and again at each function declared after it (`-Wattributes`), and
+    /// at the attribute: bcc does the same, where it refused
+    /// `no-strict-overflow` and `-m` options before.
+    #[test]
+    fn options_gcc_ignores_get_its_warning_at_each_occurrence() {
+        let gcc = ["--compiler-identity=gcc", "--emit=llvm"];
         let output = bcc(
-            &["--compiler-identity=gcc", "--emit=ir"],
-            "__attribute__((optimize(\"fast-math\"))) double f(double x) { return x; }\n",
+            &gcc,
+            "#pragma GCC optimize(\"no-strict-overflow\")\ndouble f(double x, double y) { return \
+             x * y; }\nint g(void);\n",
+        );
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        let text = stderr(&output);
+        assert_eq!(
+            text.matches("bad option '-fno-strict-overflow' to pragma 'optimize' [-Wpragmas]")
+                .count(),
+            1,
+            "{text}"
+        );
+        assert_eq!(
+            text.matches("bad option '-fno-strict-overflow' to attribute 'optimize'")
+                .count(),
+            2,
+            "{text}"
+        );
+        for (attribute, spelled) in [
+            ("no-strict-overflow", "-fno-strict-overflow"),
+            ("-mavx2", "-mavx2"),
+            ("no-builtin", "-fno-builtin"),
+            ("trivial-auto-var-init", "-ftrivial-auto-var-init"),
+        ] {
+            let output = bcc(
+                &gcc,
+                &format!(
+                    "__attribute__((optimize(\"{attribute}\"))) double f(double x) {{ return x; \
+                     }}\n"
+                ),
+            );
+            assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+            assert!(
+                stderr(&output).contains(&format!(
+                    "bad option '{spelled}' to attribute 'optimize' [-Wattributes]"
+                )),
+                "{}",
+                stderr(&output)
+            );
+        }
+        let output = bcc(
+            &["--compiler-identity=gcc", "-fsyntax-only"],
+            "__attribute__((optimize(\"rtti\"))) int f(void) { return 0; }\n",
         );
         assert!(
-            stderr(&output).contains("an `optimize` attribute option that would change"),
+            stderr(&output)
+                .contains("command-line option '-frtti' is valid for C++/D/ObjC++ but not for C"),
             "{}",
             stderr(&output)
         );
+        // Clang knows no `optimize` attribute.
+        let output = bcc(
+            &[
+                "--compiler-identity=clang",
+                "-Werror=unknown-attributes",
+                "-fsyntax-only",
+            ],
+            "__attribute__((optimize(\"fast-math\"))) int f(void) { return 7; }\n",
+        );
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        assert!(
+            stderr(&output).contains("optimize") && stderr(&output).contains("unknown-attributes"),
+            "{}",
+            stderr(&output)
+        );
+    }
+
+    /// An `optimize` option whose effect a program can observe, in its
+    /// results, its layout or its object, is refused by name unless the
+    /// command line gives it; protection bcc gives per function is honored
+    /// through the function's attributes.
+    #[test]
+    fn observable_optimize_options_are_honored_or_refused() {
+        let gcc = ["--compiler-identity=gcc", "--emit=llvm"];
+        for option in [
+            "pack-struct",
+            "short-enums",
+            "strict-volatile-bitfields",
+            "stack-protector-all",
+            "patchable-function-entry=5",
+            "trivial-auto-var-init=zero",
+        ] {
+            for program in [
+                format!(
+                    "__attribute__((optimize(\"{option}\"))) int f(void) {{ struct s {{ char c; \
+                     int i; }} v = {{ 0 }}; return (int)sizeof v + v.i; }}\n"
+                ),
+                format!("#pragma GCC optimize(\"{option}\")\nint f(void) {{ return 0; }}\n"),
+            ] {
+                let output = bcc(&gcc, &program);
+                assert_eq!(output.status.code(), Some(1), "{program}");
+                assert!(
+                    stderr(&output).contains(&format!("with '{option}'")),
+                    "{program}: {}",
+                    stderr(&output)
+                );
+            }
+        }
+        // Optimized code keeps no frame pointer unless asked to.
+        let output = bcc(
+            &["--compiler-identity=gcc", "-O2", "--emit=llvm"],
+            "__attribute__((optimize(\"no-omit-frame-pointer\"))) int f(void) { return 0; }\n",
+        );
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        // Asked for what the command line gives, they change nothing.
+        let output = bcc(
+            &["--compiler-identity=gcc", "-fshort-enums", "--emit=llvm"],
+            "__attribute__((optimize(\"short-enums\"))) int f(void) { return 0; }\n",
+        );
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        // A guard where the command line protects some functions, none
+        // where it protects all, and the alignment asked for.
+        let output = bcc(
+            &[
+                "--compiler-identity=gcc",
+                "-fstack-protector",
+                "--emit=llvm",
+            ],
+            "__attribute__((optimize(\"stack-protector-all\"))) int f(void) { return 1; }\n",
+        );
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        assert!(stdout(&output).contains("sspreq"), "{}", stdout(&output));
+        let output = bcc(
+            &[
+                "--compiler-identity=gcc",
+                "-fstack-protector-all",
+                "--emit=llvm",
+            ],
+            "__attribute__((optimize(\"no-stack-protector\"))) int f(void) { return 1; }\nint \
+             g(void) { return 2; }\n",
+        );
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        let text = stdout(&output);
+        let f = text
+            .lines()
+            .find(|line| line.contains("@f("))
+            .unwrap_or_default();
+        let g = text
+            .lines()
+            .find(|line| line.contains("@g("))
+            .unwrap_or_default();
+        assert!(
+            !f.contains("ssp") && text.contains("sspreq"),
+            "{f}\n{g}\n{text}"
+        );
+        let output = bcc(
+            &["--compiler-identity=gcc", "-O2", "--emit=llvm"],
+            "__attribute__((optimize(\"align-functions=32\"))) int f(void) { return 1; }\n",
+        );
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        assert!(stdout(&output).contains("align 32"), "{}", stdout(&output));
+    }
+
+    /// An `optimize` option that only permits more than the command line
+    /// (`Ofast`, `fast-math`, `no-math-errno`) is accepted and ignored under
+    /// GCC's identity, with one warning per unit and severity: compiling
+    /// the function with strict semantics is one of the executions it
+    /// allows, so its code is the code without the attribute. One that asks
+    /// for more than the command line gives is refused by name, whichever
+    /// side the command line leaves it on.
+    #[test]
+    fn gcc_optimize_ignores_what_only_relaxes() {
+        let gcc = [
+            "--compiler-identity=gcc",
+            "--target=x86_64-unknown-linux-gnu",
+        ];
+        let ir = |attribute: &str, options: &[&str]| {
+            let program =
+                format!("{attribute} double f(double x, double y) {{ return x * y + x / y; }}\n");
+            let mut args = gcc.to_vec();
+            args.extend_from_slice(options);
+            args.push("--emit=llvm");
+            let output = bcc(&args, &program);
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{attribute}: {}",
+                stderr(&output)
+            );
+            (stdout(&output), stderr(&output))
+        };
+        let (plain, quiet) = ir("", &[]);
+        assert!(quiet.is_empty(), "{quiet}");
+        for attribute in [
+            "__attribute__((optimize(\"Ofast\")))",
+            "__attribute__((optimize(\"fast-math\", \"O3\")))",
+            "__attribute__((optimize(\"-funsafe-math-optimizations\")))",
+            "__attribute__((optimize(\"wrapv\"), optimize(\"no-wrapv\"), optimize(\"fast-math\")))",
+        ] {
+            let (code, warnings) = ir(attribute, &[]);
+            assert_eq!(code, plain, "{attribute}");
+            assert_eq!(warnings.matches("warning:").count(), 1, "{warnings}");
+            assert!(
+                warnings.contains("in attribute 'optimize'") && warnings.contains("[-Wattributes]"),
+                "{warnings}"
+            );
+        }
+        let (_, warnings) = ir("__attribute__((optimize(\"Ofast\")))", &["-Wno-attributes"]);
+        assert!(warnings.is_empty(), "{warnings}");
+        // Once per unit and severity: a warning a pragma silenced or left a
+        // warning does not keep a later one an error makes from failing.
+        let mut args = gcc.to_vec();
+        args.push("-fsyntax-only");
+        let output = bcc(
+            &args,
+            "__attribute__((optimize(\"Ofast\"))) double f(double x) { return x; \
+             }\n__attribute__((optimize(\"no-math-errno\"))) double g(double x) { return x; }\n",
+        );
+        assert_eq!(
+            stderr(&output).matches("warning:").count(),
+            1,
+            "{}",
+            stderr(&output)
+        );
+        for program in [
+            "#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored \
+             \"-Wattributes\"\n__attribute__((optimize(\"no-math-errno\"))) int one(void) { \
+             return 1; }\n#pragma GCC diagnostic pop\n#pragma GCC diagnostic error \
+             \"-Wattributes\"\n__attribute__((optimize(\"fast-math\"))) int two(void) { return 2; \
+             }\n",
+            "#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored \"-Wpragmas\"\n#pragma \
+             GCC optimize(\"no-math-errno\")\n#pragma GCC diagnostic pop\n#pragma GCC \
+             reset_options\n#pragma GCC diagnostic error \"-Wpragmas\"\n#pragma GCC \
+             optimize(\"fast-math\")\n",
+            "__attribute__((optimize(\"fast-math\"))) int one(void) { return 1; }\n#pragma GCC \
+             diagnostic error \"-Wattributes\"\n__attribute__((optimize(\"fast-math\"))) int \
+             two(void) { return 2; }\n",
+        ] {
+            let output = bcc(&args, program);
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "{program}: {}",
+                stderr(&output)
+            );
+            assert!(
+                stderr(&output).contains("error: bcc ignores"),
+                "{}",
+                stderr(&output)
+            );
+        }
+        // `-Werror` makes the warning an error, of the attribute and of the
+        // pragma alike, which fails the unit and writes no object.
+        for program in [
+            "__attribute__((optimize(\"Ofast\"))) double f(double x) { return x * 2; }\n",
+            "#pragma GCC optimize \"fast-math\"\ndouble f(double x) { return x * 2; }\n",
+        ] {
+            let object = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+                "optimize-werror-{}-{}.o",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            let object_text = object.to_str().unwrap();
+            let mut args = gcc.to_vec();
+            args.extend_from_slice(&["-Werror", "-c", "-o", object_text]);
+            let output = bcc(&args, program);
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "{program}: {}",
+                stderr(&output)
+            );
+            assert!(
+                stderr(&output).contains("error: bcc ignores"),
+                "{}",
+                stderr(&output)
+            );
+            assert!(!object.exists(), "{program}");
+        }
+        // Under -ffast-math the same options ask for nothing more, and
+        // `math-errno` asks for more than the command line gives.
+        let (_, warnings) = ir("__attribute__((optimize(\"Ofast\")))", &["-ffast-math"]);
+        assert!(warnings.is_empty(), "{warnings}");
+        for (attribute, options, option) in [
+            (
+                "__attribute__((optimize(\"math-errno\")))",
+                &["-ffast-math"][..],
+                "math-errno",
+            ),
+            ("__attribute__((optimize(\"wrapv\")))", &[][..], "wrapv"),
+            (
+                "__attribute__((optimize(\"rounding-math\")))",
+                &[][..],
+                "rounding-math",
+            ),
+        ] {
+            let mut args = gcc.to_vec();
+            args.extend_from_slice(options);
+            args.push("-fsyntax-only");
+            let output = bcc(
+                &args,
+                &format!("{attribute} double f(double x) {{ return x; }}\n"),
+            );
+            assert_eq!(output.status.code(), Some(1), "{attribute}");
+            assert!(
+                stderr(&output).contains(&format!(
+                    "bcc does not implement attribute 'optimize' with '{option}'"
+                )),
+                "{attribute}: {}",
+                stderr(&output)
+            );
+        }
+    }
+
+    /// GCC 14 redefines the floating-point macros after `#pragma GCC
+    /// optimize`, which `push_options` saves and `pop_options` and
+    /// `reset_options` restore, as bcc does while it compiles with strict
+    /// semantics; the pragma's warning comes once, and replacing the
+    /// program's own definition is a redefinition.
+    #[test]
+    fn gcc_optimize_pragmas_redefine_the_floating_point_macros() {
+        let program = "#pragma GCC push_options\n#pragma GCC optimize \"fast-math\"\nint a = \
+                       __FAST_MATH__ + __FINITE_MATH_ONLY__ + __NO_MATH_ERRNO__;\n#pragma GCC \
+                       optimize \"no-math-errno\"\n#pragma GCC pop_options\n#ifdef \
+                       __FAST_MATH__\nint b;\n#endif\nint c = __FINITE_MATH_ONLY__;\n#pragma GCC \
+                       optimize \"associative-math\"\n#ifdef __ASSOCIATIVE_MATH__\nint \
+                       d;\n#endif\n#pragma GCC reset_options\n#ifdef __ASSOCIATIVE_MATH__\nint \
+                       e;\n#endif\n";
+        let output = bcc(
+            &[
+                "--compiler-identity=gcc",
+                "--target=x86_64-unknown-linux-gnu",
+                "--emit=llvm",
+            ],
+            program,
+        );
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        let text = stdout(&output);
+        for (line, wanted) in [
+            ("@a = global [4 x i8] c\"\\03\\00\\00\\00\"", true),
+            ("@b =", false),
+            ("@c = global [4 x i8] zeroinitializer", true),
+            ("@d =", true),
+            ("@e =", false),
+        ] {
+            assert_eq!(text.contains(line), wanted, "{line}\n{text}");
+        }
+        let warnings = stderr(&output);
+        assert_eq!(warnings.matches("warning:").count(), 1, "{warnings}");
+        assert!(
+            warnings.contains("'fast-math' in '#pragma GCC optimize'")
+                && warnings.contains("[-Wpragmas]"),
+            "{warnings}"
+        );
+        let output = bcc(
+            &[
+                "--compiler-identity=gcc",
+                "-Werror",
+                "-Wno-pragmas",
+                "--emit=llvm",
+            ],
+            "#define __FAST_MATH__ 7\n#pragma GCC optimize(\"fast-math\")\nint x = \
+             __FAST_MATH__;\n",
+        );
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        assert!(
+            stderr(&output).contains("__FAST_MATH__"),
+            "{}",
+            stderr(&output)
+        );
+    }
+
+    /// A pragma repeated after a function definition redefines nothing of
+    /// the program's (GCC 14 is silent), a C23 enumeration with an
+    /// underlying type is no function body, and an ignored option in a
+    /// system header, which reports nothing, leaves the program's own
+    /// occurrence its warning.
+    #[test]
+    fn gcc_optimize_pragmas_keep_their_own_state() {
+        for (flags, program) in [
+            (
+                &["-O0"][..],
+                "#pragma GCC optimize (\"O2\")\nint f(int x) { return x * 2; }\n#pragma GCC \
+                 optimize (\"O2\")\nint g(int x) { return x * 3; }\n",
+            ),
+            (
+                &["-O2"][..],
+                "#pragma GCC optimize (\"Os\")\nint f(int x) { return x * 2; }\n#pragma GCC \
+                 optimize (\"Os\")\nint g(int x) { return x * 3; }\n",
+            ),
+        ] {
+            let mut args = vec!["--compiler-identity=gcc", "-Wall", "-Werror", "--emit=llvm"];
+            args.extend_from_slice(flags);
+            let output = bcc(&args, program);
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{program}: {}",
+                stderr(&output)
+            );
+        }
+        let output = bcc(
+            &[
+                "--compiler-identity=gcc",
+                "-std=gnu23",
+                "-Wno-pragmas",
+                "--emit=llvm",
+            ],
+            "#pragma GCC optimize (\"fast-math\")\nenum E : int { A1 };\n#pragma GCC \
+             reset_options\n#ifdef __FAST_MATH__\nint mark_fast;\n#else\nint \
+             mark_strict;\n#endif\n",
+        );
+        assert!(
+            globals(&output).contains("mark_strict "),
+            "{}",
+            stdout(&output)
+        );
+        // A parenthesized name after a tag begins a declarator, so the
+        // definition's end puts the command line's options back and the
+        // macros stay, as GCC 14 compiles it.
+        for tag in [
+            "struct S { int a; }; struct S",
+            "union U { int a; }; union U",
+            "enum E { A }; enum E",
+        ] {
+            let output = bcc(
+                &["--compiler-identity=gcc", "-Wno-pragmas", "--emit=llvm"],
+                &format!(
+                    "#pragma GCC optimize (\"fast-math\")\n{tag} (f)(void) {{ return f(); \
+                     }}\n#pragma GCC reset_options\n#ifdef __FAST_MATH__\nint \
+                     mark_fast;\n#else\nint mark_strict;\n#endif\n"
+                ),
+            );
+            assert!(
+                globals(&output).contains("mark_fast "),
+                "{tag}: {}",
+                stderr(&output)
+            );
+        }
+        let directory = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("optimize-system-header-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            directory.join("sys.h"),
+            "#pragma GCC system_header\n#pragma GCC optimize \
+             (\"fast-math\")\n__attribute__((optimize(\"fast-math\"))) static inline double \
+             sys_f(double x) { return x * 2; }\n#pragma GCC reset_options\n",
+        )
+        .unwrap();
+        let include = format!("-I{}", directory.display());
+        for (flag, program) in [
+            (
+                "-Werror=attributes",
+                "#include \"sys.h\"\n__attribute__((optimize(\"fast-math\"))) double g(double x) \
+                 { return x * 3; }\n",
+            ),
+            (
+                "-Werror=pragmas",
+                "#include \"sys.h\"\n#pragma GCC optimize (\"fast-math\")\ndouble g(double x) { \
+                 return x * 3; }\n",
+            ),
+        ] {
+            let output = bcc(
+                &["--compiler-identity=gcc", flag, &include, "-fsyntax-only"],
+                program,
+            );
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "{program}: {}",
+                stderr(&output)
+            );
+            assert!(
+                stderr(&output).contains("error: bcc ignores"),
+                "{}",
+                stderr(&output)
+            );
+        }
+    }
+
+    /// The macros GCC 14.2 defines after each step of every one- and
+    /// two-step sequence of `#pragma GCC optimize`, `push_options`,
+    /// `pop_options`, `reset_options` and function definitions, and of
+    /// chosen longer ones (a pragma repeated after a function, the
+    /// program's own definitions), under six command lines, with GCC's
+    /// count of "redefined" warnings, as
+    /// `scripts/optimize_pragma_macros.py` recorded them: bcc defines the
+    /// same, but refuses `no-fast-math` where the command line gives fast
+    /// math up, since the functions after it may rely on it.
+    #[test]
+    fn gcc_optimize_pragma_macros_match_gcc() {
+        let fixture = include_str!("../fixtures/semantic/optimize-pragma-macros.list");
+        let cases: Vec<(&str, &str, &str, usize)> = fixture
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .map(|line| {
+                let mut fields = line.split('|');
+                (
+                    fields.next().unwrap(),
+                    fields.next().unwrap(),
+                    fields.next().unwrap(),
+                    fields.next().unwrap().parse().unwrap(),
+                )
+            })
+            .collect();
+        assert!(cases.len() > 900, "{}", cases.len());
+        let failures: Vec<String> = std::thread::scope(|scope| {
+            let workers: Vec<_> = cases
+                .chunks(cases.len().div_ceil(4))
+                .map(|chunk| {
+                    scope.spawn(move || {
+                        let mut failures = Vec::new();
+                        for &(flags, steps, defined, redefined) in chunk {
+                            if let Some(failure) =
+                                optimize_pragma_case(flags, steps, defined, redefined)
+                            {
+                                failures.push(failure);
+                            }
+                        }
+                        failures
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .flat_map(|worker| worker.join().unwrap())
+                .collect()
+        });
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// The unit `scripts/optimize_pragma_macros.py` writes for `steps`: an
+    /// object for each macro defined before the first step and after each.
+    fn optimize_pragma_unit(steps: &str) -> String {
+        const MACROS: [(&str, &str); 10] = [
+            ("__OPTIMIZE__", "optimize"),
+            ("__OPTIMIZE_SIZE__", "size"),
+            ("__FAST_MATH__", "fast"),
+            ("__FINITE_MATH_ONLY__", "finite"),
+            ("__NO_MATH_ERRNO__", "errno"),
+            ("__NO_SIGNED_ZEROS__", "zeros"),
+            ("__NO_TRAPPING_MATH__", "trapping"),
+            ("__RECIPROCAL_MATH__", "reciprocal"),
+            ("__ASSOCIATIVE_MATH__", "associative"),
+            ("__SUPPORT_SNAN__", "snan"),
+        ];
+        let mut text = String::new();
+        let probe = |text: &mut String, index: usize| {
+            for (name, short) in MACROS {
+                let directive = if name == "__FINITE_MATH_ONLY__" {
+                    "#if"
+                } else {
+                    "#ifdef"
+                };
+                writeln!(
+                    text,
+                    "{directive} {name}\nint s{index}_{short} = 1;\n#endif"
+                )
+                .unwrap();
+            }
+        };
+        probe(&mut text, 0);
+        for (index, step) in steps.split(' ').enumerate() {
+            let index = index + 1;
+            match step {
+                | "push" | "pop" | "reset" => writeln!(text, "#pragma GCC {step}_options").unwrap(),
+                | "function" => writeln!(text, "void f{index}(void) {{}}").unwrap(),
+                | "define-fast" => writeln!(text, "#define __FAST_MATH__ 7").unwrap(),
+                | "define-fast-1" => writeln!(text, "#define __FAST_MATH__ 1").unwrap(),
+                | "define-optimize" => writeln!(text, "#define __OPTIMIZE__ 2").unwrap(),
+                | option => writeln!(text, "#pragma GCC optimize(\"{option}\")").unwrap(),
+            }
+            probe(&mut text, index);
+        }
+        text
+    }
+
+    /// Compares one case of the recorded macros and GCC's count of
+    /// redefinition warnings, or returns how it differs.
+    fn optimize_pragma_case(
+        flags: &str,
+        steps: &str,
+        defined: &str,
+        redefined: usize,
+    ) -> Option<String> {
+        let mut args = vec!["--compiler-identity=gcc", "-Wno-pragmas", "--emit=llvm"];
+        args.extend(flags.split(' ').filter(|flag| !flag.is_empty()));
+        let output = bcc(&args, &optimize_pragma_unit(steps));
+        let text = stderr(&output);
+        if output.status.code() == Some(1)
+            && text.contains("bcc does not implement '#pragma GCC optimize' with 'no-fast-math'")
+            && flags.contains("-f")
+        {
+            return None;
+        }
+        let mut got: Vec<&str> = Vec::new();
+        let ir = stdout(&output);
+        for line in ir.lines() {
+            if let Some(name) = line
+                .strip_prefix('@')
+                .and_then(|line| line.split(' ').next())
+                && name.starts_with('s')
+            {
+                got.push(name);
+            }
+        }
+        got.sort_unstable();
+        let got = got.join(" ");
+        let warned = text
+            .lines()
+            .filter(|line| line.contains("redefined"))
+            .count();
+        (got != defined || warned != redefined || !output.status.success()).then(|| {
+            format!(
+                "[{flags}] {steps}: GCC {defined:?} with {redefined} redefinitions, bcc {got:?} \
+                 with {warned} {text}"
+            )
+        })
     }
 
     /// Clang takes 16 bytes as always lock free where `cmpxchg16b` is

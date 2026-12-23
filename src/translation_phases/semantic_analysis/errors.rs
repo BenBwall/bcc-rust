@@ -1470,6 +1470,28 @@ pub(crate) enum SemanticErrorKind {
     /// the name.
     /// C99: §6.7.8p14, p. 126; PDF p. 138.
     UnterminatedString,
+    /// Clang's `-Wc++-unterminated-string-initialization` (in `-Wc++-compat`):
+    /// a string literal fills a character array but its null character,
+    /// which C++ refuses, whether or not `nonstring` is written; the
+    /// diagnostic's name is Clang's message.
+    /// Clang: `CheckStringInit` in `clang/lib/Sema/SemaInit.cpp`.
+    CxxUnterminatedString,
+    /// GNU `nonstring` where Clang does not apply it, in Clang's words (the
+    /// diagnostic's name): a `-Wignored-attributes` warning (with its group)
+    /// for a declaration of no character array type or for a standard
+    /// attribute after an array declarator, and an error (without one) for
+    /// a standard attribute after a declaration specifier.
+    /// Clang: `handleNonStringAttr` and `ProcessDeclAttributeList` in
+    /// `clang/lib/Sema/SemaDeclAttr.cpp`.
+    NonstringPlacement(Option<crate::configuration::DiagnosticGroup>),
+    /// Under Clang's rules, an attribute of a standard list in a type
+    /// position that Clang applies to no type, in Clang's words (the
+    /// diagnostic's name): a `-Wignored-attributes` warning (with its group)
+    /// for a `gnu::` attribute after a declarator, and an error (without
+    /// one) otherwise. The spelling is the attribute's, which the note
+    /// names.
+    /// Clang: `processTypeAttrs` in `clang/lib/Sema/SemaType.cpp`.
+    TypePositionAttribute(Option<crate::configuration::DiagnosticGroup>, StringCacheId),
 }
 
 impl SemanticErrorKind {
@@ -1595,6 +1617,8 @@ impl SemanticErrorKind {
             | Self::IgnoredAttribute
             | Self::TargetAttribute(_)
             | Self::AllocSizeAttribute(_)
+            | Self::NonstringPlacement(_)
+            | Self::TypePositionAttribute(..)
             | Self::IgnoredDiscard(_) => "attribute ignored here",
             | Self::IgnoredConvention => "convention ignored on this target",
             | Self::AttributeArguments => "invalid attribute arguments",
@@ -1618,6 +1642,7 @@ impl SemanticErrorKind {
             | Self::WeakUndeclared => "no declaration answers this name",
             | Self::AmbiguousWeakAlias => "the pragma declared this name again",
             | Self::UnterminatedString => "the array drops the null character",
+            | Self::CxxUnterminatedString => "C++ needs room for the null character",
             | Self::AliasCycle => "alias is part of a cycle",
             | Self::AliasTypeMismatch => "alias type differs from its target's",
             | Self::SectionMismatch => "different section",
@@ -1975,6 +2000,21 @@ impl SemanticErrorKind {
             | Self::DllImportVisibility
             | Self::WeakUndeclared
             | Self::AmbiguousWeakAlias => self.attribute_explanation(),
+            | Self::CxxUnterminatedString => (
+                "initializer-string for character array is too long for C++",
+                "C++ [dcl.init.string]: a character array a string literal initializes needs \
+                 room for its null character, which C99 §6.7.8p14 lets it drop",
+            ),
+            | Self::TypePositionAttribute(..) => (
+                "attribute ignored in a type position",
+                "C23 §6.7.1p9, §6.7.7.2p1: a list after a declaration specifier or a declarator \
+                 appertains to that type",
+            ),
+            | Self::NonstringPlacement(_) => (
+                "nonstring attribute ignored",
+                "Clang Attributes Reference, nonstring: the attribute applies to a variable or \
+                 member of character array type, written where it appertains to the declaration",
+            ),
             | Self::UnterminatedString => (
                 "initializer-string for character array is too long for its null character",
                 "C99 §6.7.8p14: an array whose size is known stores the characters of the string \
@@ -2061,6 +2101,8 @@ impl SemanticErrorKind {
                     | crate::configuration::DiagnosticGroup::WeakUndeclared
                     | crate::configuration::DiagnosticGroup::MalformedWarningCheck
                     | crate::configuration::DiagnosticGroup::UnterminatedStringInitialization
+                    | crate::configuration::DiagnosticGroup::CxxUnterminatedStringInitialization
+                    | crate::configuration::DiagnosticGroup::CxxCompat
                     | crate::configuration::DiagnosticGroup::InitializerOverrides
                     | crate::configuration::DiagnosticGroup::GnuFoldingConstant
                     | crate::configuration::DiagnosticGroup::GnuNullPointerArithmetic
@@ -3987,9 +4029,12 @@ impl SemanticErrorKind {
             | Self::Fallthrough(group)
             | Self::Prototype(group, _)
             | Self::Nonnull(group, _) => Some(group),
-            | Self::UndefinedInternal(group) => group,
+            | Self::UndefinedInternal(group)
+            | Self::NonstringPlacement(group)
+            | Self::TypePositionAttribute(group, _) => group,
             | Self::WeakUndeclared => Some(G::WeakUndeclared),
             | Self::UnterminatedString => Some(G::UnterminatedStringInitialization),
+            | Self::CxxUnterminatedString => Some(G::CxxUnterminatedStringInitialization),
             | Self::Unused(rule) => Some(rule.group()),
             | Self::BoolOperation(_) => Some(G::BoolOperation),
             | Self::SignCompare => Some(G::SignCompare),
@@ -4132,6 +4177,13 @@ impl SemanticError {
                     format_in!(arena, "'{name}' attribute ignored"),
                     Some("attributes"),
                 )),
+            // Clang 23 names the attribute as written
+            // (`Sema::DiagnoseUnknownAttribute`).
+            | (F::Clang, SemanticErrorKind::UnknownAttribute) =>
+                return Some((
+                    format_in!(arena, "unknown attribute '{name}' ignored"),
+                    Some("unknown-attributes"),
+                )),
             // GCC 14 names a scope it does not know as such on a
             // declaration (`decl_attributes` in `attribs.cc`); Clang's
             // identity keeps bcc's words.
@@ -4192,6 +4244,11 @@ impl SemanticError {
                 return Some((
                     arena.alloc_str(name),
                     Some("unterminated-string-initialization"),
+                )),
+            | (F::Clang, SemanticErrorKind::CxxUnterminatedString) if self.name.is_some() =>
+                return Some((
+                    arena.alloc_str(name),
+                    Some("c++-unterminated-string-initialization"),
                 )),
             | (F::Clang, SemanticErrorKind::UndefinedInternal(Some(_))) => format_in!(
                 arena,
@@ -4672,6 +4729,8 @@ impl ToDiagnostic for SemanticError {
                 | SemanticErrorKind::GccStatementAttributes
                 | SemanticErrorKind::TargetAttribute(_)
                 | SemanticErrorKind::InvalidTargetAttribute
+                | SemanticErrorKind::NonstringPlacement(_)
+                | SemanticErrorKind::TypePositionAttribute(..)
                 | SemanticErrorKind::Multiversion(_)
                 | SemanticErrorKind::AllocSizeAttribute(_)
                 | SemanticErrorKind::InvalidAllocSizeAttribute
@@ -4784,6 +4843,17 @@ impl ToDiagnostic for SemanticError {
             explanation.option_suffix()
         } else {
             explanation
+        };
+        // The note names the attribute a type position ignores.
+        let note = if let SemanticErrorKind::TypePositionAttribute(_, spelling) = self.kind {
+            format_in!(
+                arena,
+                "C23 §6.7.1p9, §6.7.7.2p1: a list after a declaration specifier or a declarator \
+                 appertains to that type, and Clang applies '{}' to no type",
+                context.string_cache.at(spelling)
+            )
+        } else {
+            note
         };
         let explanation = explanation.label(self.kind.label()).note(note);
         let explanation = match msvc {

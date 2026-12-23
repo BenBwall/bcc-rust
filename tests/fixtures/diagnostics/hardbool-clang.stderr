@@ -1,7 +1,7 @@
-hardbool-clang.c:2:39: warning: unknown attribute ignored: `hardbool` [-Wunknown-attributes]
+hardbool-clang.c:2:39: warning: unknown attribute 'hardbool' ignored [-Wunknown-attributes]
     2 | typedef unsigned char __attribute__ ((hardbool (0x5a))) hb;
-      |                                       ^~~~~~~~
-hardbool-clang.c:3:20: warning: unknown attribute ignored: `gnu::hardbool` [-Wunknown-attributes]
+      |                                       ^~~~~~~~~~~~~~~
+hardbool-clang.c:3:15: warning: unknown attribute 'gnu::hardbool' ignored [-Wunknown-attributes]
     3 | typedef int [[gnu::hardbool]] hi;
-      |                    ^~~~~~~~
+      |               ^~~~~~~~~~~~~
 2 warnings generated.

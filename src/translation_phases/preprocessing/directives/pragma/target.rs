@@ -19,7 +19,9 @@ use super::super::super::{
         PreprocessorErrorType,
         TargetPragmaProblem,
     },
+    language_features::gcc_pragma_floating_macros,
     macro_expansion::MacroDefinition,
+    runtime::DefinitionWatch,
     token::{
         StringTokenType,
         TokenType,
@@ -27,15 +29,18 @@ use super::super::super::{
 };
 use crate::{
     configuration::{
-        OptimizeLevel,
-        optimize_list_level,
-        refused_optimize_option,
+        DiagnosticGroup,
+        GccIgnored,
+        GccOptions,
+        gcc_ignored_option,
+        read_optimize_list,
     },
     diagnostics::format_in,
     target::target_attribute_faults,
     translation_phases::{
         Context,
         SourceVectors,
+        errors::ErrorSeverity,
         pragma_target::{
             TargetMisuse,
             TargetOperation,
@@ -119,18 +124,21 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
             return;
         }
         self.retain_target_pragma(operation, name.source_vectors);
-        // The options GCC saves and restores hold its optimization level.
-        match operation {
-            | TargetOperation::PushOptions => {
-                let level = self.state.optimize_level;
-                self.state.optimize_levels.push(level);
-            },
-            | TargetOperation::PopOptions => {
-                let level = self.state.optimize_levels.pop().flatten();
-                self.set_optimize_level(level);
-            },
-            | TargetOperation::ResetOptions => self.set_optimize_level(None),
-            | _ => {},
+        // The options GCC saves and restores hold its optimization level and
+        // those of `#pragma GCC optimize`; GCC's `-E` runs no handler.
+        if !self.context.phase_four_text {
+            match operation {
+                | TargetOperation::PushOptions => {
+                    let current = self.state.optimize_current;
+                    self.state.optimize_saved.push(current);
+                },
+                | TargetOperation::PopOptions => {
+                    let saved = self.state.optimize_saved.pop().flatten();
+                    self.set_gcc_options(saved, name.source_vectors);
+                },
+                | TargetOperation::ResetOptions => self.set_gcc_options(None, name.source_vectors),
+                | _ => {},
+            }
         }
         let after = self.state.target_regions.gcc().map(|text| text.text);
         if before != after {
@@ -147,74 +155,222 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
 
     /// Reads `#pragma GCC optimize`, whose `optimize` was just read, up to
     /// and including its new-line, under GCC's identity. GCC compiles the
-    /// functions after it with its options; bcc has no per-function
-    /// options, so an option that would change what the program means
-    /// (`configuration/optimize.rs`) is refused by name, and the others,
-    /// levels included, change only how fast its code is. A level is the
-    /// list's last, and GCC 14 then defines `__OPTIMIZE__` and
-    /// `__OPTIMIZE_SIZE__` as it says, until `pop_options` or
-    /// `reset_options`, as bcc does (GCC's `-E` alone leaves them).
+    /// functions after it with its options (`configuration/optimize.rs`):
+    /// an option GCC itself ignores gets GCC's warning (`-Wpragmas`); of
+    /// the others, one the functions may rely on that bcc does not give is
+    /// refused by name, one that only permits more is ignored with bcc's
+    /// warning (`-Wpragmas`, once per unit and severity), and the rest
+    /// change nothing a program can tell. The pragma's strings reach the
+    /// functions after it as an `optimize` attribute would
+    /// (`TargetOperation::Optimize`). GCC 14 redefines `__OPTIMIZE__`,
+    /// `__OPTIMIZE_SIZE__` and the floating-point macros where the options
+    /// in force change, until `pop_options` or `reset_options`, and a
+    /// function definition puts the command line's back in force without
+    /// redefining any (`function_definitions.rs`), as bcc does; GCC's `-E`
+    /// runs no handler and leaves them. Defining `__FAST_MATH__` where bcc
+    /// evaluates strictly keeps every use of it correct: glibc's
+    /// `<math.h>` then claims no `errno` and no exceptions in
+    /// `math_errhandling`, which a program may only rely on less.
     /// GNU extension: GCC manual, "Function Specific Option Pragmas".
-    pub(in crate::translation_phases::preprocessing::directives) fn pragma_gcc_optimize(&mut self) {
+    pub(in crate::translation_phases::preprocessing::directives) fn pragma_gcc_optimize(
+        &mut self,
+        name: PreprocessorToken,
+    ) {
         let mut strings = ArenaVec::new_in(self.scratch);
+        let mut first = None;
         while let Some(token) = Self::next_ignore_whitespace(&mut self.tokenizer, self.context) {
             if token.kind == PreprocessorTokenType::Newline {
                 break;
             }
             if let Some(string) = self.gcc_string(token) {
                 strings.push((string, token.source_vectors));
+                first = first.or(Some(token.source_vectors));
             }
         }
-        let configuration = self.context.configuration;
-        let mut level = None;
-        for (text, source) in strings {
-            if let Some(option) = refused_optimize_option(text, configuration) {
-                let message = format_in!(
-                    self.context.tu_arena(),
-                    "bcc does not implement '#pragma GCC optimize' with '{}': it changes what the \
-                     functions after it mean",
-                    option.trim()
-                );
-                self.context.preprocessor_error(PreprocessorError {
-                    error_type:     PreprocessorErrorType::LanguageConstraint(message),
-                    source_vectors: source,
-                });
-                return;
+        if self.context.phase_four_text || strings.is_empty() {
+            return;
+        }
+        let mut texts = ArenaVec::new_in(self.scratch);
+        texts.extend(strings.iter().map(|&(text, _)| text));
+        let at = |option: &str| {
+            strings
+                .iter()
+                .find(|(text, _)| text.split(',').any(|part| part.trim() == option))
+                .map(|&(_, source)| source)
+        };
+        let pragma_at = name.source_vectors;
+        for option in texts.iter().flat_map(|text| text.split(',')) {
+            if let Some((ignored, (prefix, rest))) = gcc_ignored_option(option) {
+                let spelled = format_in!(self.context.tu_arena(), "{prefix}{rest}");
+                let problem = match ignored {
+                    | GccIgnored::Bad => TargetPragmaProblem::BadOptimizeOption(spelled),
+                    | GccIgnored::OtherLanguage(languages) =>
+                        TargetPragmaProblem::OtherLanguageOption(spelled, languages),
+                };
+                self.target_pragma_problem(problem, pragma_at);
             }
-            level = optimize_list_level(text).or(level);
         }
-        if level.is_some() {
-            self.set_optimize_level(level);
+        let command_line = self.context.configuration;
+        let own = read_optimize_list(&texts, GccOptions::command_line(command_line), command_line);
+        if let Some(option) = own.refused {
+            let message = format_in!(
+                self.context.tu_arena(),
+                "bcc does not implement '#pragma GCC optimize' with '{option}': the functions \
+                 after it may rely on it"
+            );
+            self.context.preprocessor_error(PreprocessorError {
+                error_type:     PreprocessorErrorType::LanguageConstraint(message),
+                source_vectors: at(option).or(first).unwrap_or_default(),
+            });
+            return;
         }
+        if let Some(option) = own.ignored {
+            let source = at(option).or(first).unwrap_or_default();
+            let severity = self
+                .context
+                .configuration_at(source)
+                .diagnostic_severity(DiagnosticGroup::Pragmas);
+            // What a system header, `-w` or the group leaves unreported
+            // uses up nothing.
+            let configuration = self.context.configuration;
+            let severity = severity.filter(|&severity| {
+                !(self
+                    .context
+                    .withholds(ErrorSeverity::Warning, false, source)
+                    || severity == ErrorSeverity::Warning && configuration.suppress_warnings())
+            });
+            let bit = match severity {
+                | Some(ErrorSeverity::Error) => 2,
+                | Some(ErrorSeverity::Warning) => 1,
+                | None => 0,
+            };
+            if self.state.optimize_ignored & bit != bit {
+                self.state.optimize_ignored |= bit;
+                let option = &*self.context.tu_arena().alloc_str(option);
+                self.target_pragma_problem(TargetPragmaProblem::OptimizeIgnored(option), source);
+            }
+        }
+        let joined = format_in!(self.context.tu_arena(), "{}", texts.join(","));
+        let literal = first.unwrap_or_default();
+        let operation = TargetOperation::Optimize(TargetText {
+            text: joined,
+            literal,
+        });
+        let arena = self.state.arena;
+        let own_text = TargetOperation::Optimize(TargetText {
+            text: arena.alloc_str(joined),
+            literal,
+        });
+        _ = self.state.target_regions.apply(own_text, arena);
+        self.retain_target_pragma(operation, pragma_at);
+        let base = self
+            .state
+            .optimize_current
+            .unwrap_or(GccOptions::command_line(command_line));
+        let next = read_optimize_list(&texts, base, command_line).gcc;
+        self.set_gcc_options(Some(next), pragma_at);
     }
 
-    /// Makes `level` (`None` for the command line's) the optimization level
-    /// in force, defining `__OPTIMIZE__` and `__OPTIMIZE_SIZE__` as it says,
-    /// as GCC 14's `c_cpp_builtins_optimize_pragma` does.
-    fn set_optimize_level(&mut self, level: Option<OptimizeLevel>) {
-        let (optimize, size) = self.context.configuration.optimization();
-        let command_line = OptimizeLevel { optimize, size };
-        let before = self.state.optimize_level.unwrap_or(command_line);
-        let after = level.unwrap_or(command_line);
-        self.state.optimize_level = level;
-        for (name, was, is) in [
-            ("__OPTIMIZE__", before.optimize, after.optimize),
-            ("__OPTIMIZE_SIZE__", before.size, after.size),
-        ] {
+    /// Makes `options` (`None` for the command line's) the options GCC has
+    /// in force, redefining the macros whose value differs from those in
+    /// force before, as GCC 14's `c_cpp_builtins_optimize_pragma` does, and
+    /// warning where it replaces a definition of the program's.
+    fn set_gcc_options(&mut self, options: Option<GccOptions>, source: SourceVectors) {
+        let command_line = GccOptions::command_line(self.context.configuration);
+        let before = self.state.optimize_current.unwrap_or(command_line);
+        let after = options.unwrap_or(command_line);
+        self.state.optimize_current = options;
+        // While the options are a pragma's, a function definition's end
+        // puts the command line's back.
+        self.state.definitions = if options.is_some() {
+            DefinitionWatch::start()
+        } else {
+            DefinitionWatch::default()
+        };
+        let macros = |gcc: GccOptions| {
+            let level = [
+                ("__OPTIMIZE__", gcc.level.optimize.then_some(1)),
+                ("__OPTIMIZE_SIZE__", gcc.level.size.then_some(1)),
+            ];
+            level
+                .into_iter()
+                .chain(gcc_pragma_floating_macros(gcc.options))
+        };
+        for (index, ((name, was), (_, is))) in macros(before).zip(macros(after)).enumerate() {
             if was == is {
                 continue;
             }
             let id = self.context.string_cache.intern(name);
-            if is {
-                let value = self.feature_macro_value();
-                _ = self
-                    .state
-                    .macro_definitions
-                    .insert(id, MacroDefinition::ObjectLike { tokenizer: value });
-            } else {
-                _ = self.state.macro_definitions.remove(&id);
+            let owned = self.state.optimize_owned & (1 << index) != 0;
+            match is {
+                | Some(value) => {
+                    // GCC undefines `__FINITE_MATH_ONLY__` first; it defines
+                    // the others over what is there, which warns only where
+                    // that is a different definition of the program's own:
+                    // a pragma's earlier one, which a function definition
+                    // left in force, is none.
+                    if name != "__FINITE_MATH_ONLY__"
+                        && !owned
+                        && let Some(previous) = self.state.macro_definitions.get(&id).cloned()
+                        && !self.is_feature_macro_value(&previous)
+                    {
+                        self.context.preprocessor_error(PreprocessorError {
+                            error_type:
+                                PreprocessorErrorType::MacroRedefinedWithDifferentDefinition(
+                                    self.context.diagnostic_text(name),
+                                    self.context.configuration.extension_policy(),
+                                ),
+                            source_vectors: source,
+                        });
+                    }
+                    let tokenizer = self.number_macro_value(value);
+                    _ = self
+                        .state
+                        .macro_definitions
+                        .insert(id, MacroDefinition::ObjectLike { tokenizer });
+                    self.state.optimize_owned |= 1 << index;
+                },
+                | None => {
+                    _ = self.state.macro_definitions.remove(&id);
+                    self.state.optimize_owned &= !(1 << index);
+                },
             }
         }
+    }
+
+    /// Notes that the program defined or undefined the macro `name`, which
+    /// is then no longer a definition `#pragma GCC optimize` made
+    /// (`Self::set_gcc_options`).
+    pub(in crate::translation_phases::preprocessing::directives) fn disown_optimize_macro(
+        &mut self,
+        name: crate::util::string_cache::StringCacheId,
+    ) {
+        if self.state.optimize_owned == 0 {
+            return;
+        }
+        let name = self.context.string_cache.at(name);
+        let names = ["__OPTIMIZE__", "__OPTIMIZE_SIZE__"].into_iter().chain(
+            gcc_pragma_floating_macros(self.context.configuration)
+                .map(|(macro_name, _)| macro_name),
+        );
+        if let Some(index) = names.into_iter().position(|macro_name| macro_name == name) {
+            self.state.optimize_owned &= !(1 << index);
+        }
+    }
+
+    /// The replacement list `value`, a digit, of a macro a pragma defines.
+    fn number_macro_value(
+        &mut self,
+        value: u8,
+    ) -> crate::translation_phases::preprocessor_tokenizer::TokenSource<'pp> {
+        if value == 1 {
+            return self.feature_macro_value();
+        }
+        let text = format_in!(self.context.tu_arena(), "{value}\n");
+        let index = self
+            .context
+            .add_synthetic_source_file(Path::new("<built-in>/optimize-pragma.h"), text);
+        self.state.lexed_files.open(self.context, index, text)
     }
 
     /// The strings of `#pragma GCC target`'s `tokens`, joined by commas,
@@ -337,8 +493,8 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
         for name in new.iter().filter(|name| !old.contains(name)) {
             let value = self.feature_macro_value();
             let id = self.context.string_cache.intern(name);
-            if let Some(previous) = self.state.macro_definitions.get(&id)
-                && !self.is_feature_macro_value(previous)
+            if let Some(previous) = self.state.macro_definitions.get(&id).cloned()
+                && !self.is_feature_macro_value(&previous)
             {
                 self.context.preprocessor_error(PreprocessorError {
                     error_type:     PreprocessorErrorType::MacroRedefinedWithDifferentDefinition(
@@ -358,20 +514,22 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
     /// Whether `definition` is an object-like macro whose replacement list
     /// is `1`, as a pragma defines a feature macro: redefining it so is no
     /// change (C99 §6.10.3p2, p. 151; PDF p. 163).
-    fn is_feature_macro_value(&self, definition: &MacroDefinition<'_>) -> bool {
+    fn is_feature_macro_value(&mut self, definition: &MacroDefinition<'_>) -> bool {
         let MacroDefinition::ObjectLike { tokenizer } = definition else {
             return false;
         };
-        let mut tokens = tokenizer.spellings().filter(|(kind, _)| {
-            !matches!(
-                kind,
-                PreprocessorTokenType::Newline | PreprocessorTokenType::Whitespace
-            )
-        });
-        tokens
-            .next()
-            .is_some_and(|(_, spelling)| self.context.string_cache.at(spelling) == "1")
-            && tokens.next().is_none()
+        // The replacement list as `#define` reads it, to its line's end.
+        let mut list = tokenizer.clone();
+        let one = super::super::definitions::next_replacement_token(self.context, &mut list)
+            .is_some_and(|(token, _)| {
+                // A number's interned spelling ends in a NUL.
+                self.context
+                    .string_cache
+                    .at(token.contents)
+                    .trim_end_matches('\0')
+                    == "1"
+            });
+        one && super::super::definitions::next_replacement_token(self.context, &mut list).is_none()
     }
 
     /// The replacement list `1` of a feature macro a pragma defines, read
@@ -467,6 +625,8 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
         let operation = match operation {
             | TargetOperation::Target(text) =>
                 TargetOperation::Target(retain(Some(text)).unwrap_or(text)),
+            | TargetOperation::Optimize(text) =>
+                TargetOperation::Optimize(retain(Some(text)).unwrap_or(text)),
             | TargetOperation::ClangPush { namespace, target } => TargetOperation::ClangPush {
                 namespace,
                 target: retain(target),

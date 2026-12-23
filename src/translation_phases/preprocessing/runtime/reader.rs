@@ -134,7 +134,42 @@ impl Expander<'_, '_, '_, '_> {
         if !self.context.gcc_declared_isa.is_empty() && !self.state.as_text {
             self.watch_target_attribute(token);
         }
+        if self.state.definitions.active {
+            self.watch_definitions(token);
+        }
         Some(token)
+    }
+
+    /// Follows the file-scope braces while a `#pragma GCC optimize`'s
+    /// options are in force, which the end of a function definition takes
+    /// out of force for GCC (`function_definitions.rs`).
+    fn watch_definitions(&mut self, token: Token) {
+        use super::{
+            super::token::{
+                KeywordTokenType as K,
+                OperatorTokenType as O,
+                TokenType,
+            },
+            function_definitions::Lexeme,
+        };
+        let lexeme = match token.kind {
+            | TokenType::Operator(O::OpeningParenthesis | O::OpeningSquareBracket) => Lexeme::Open,
+            | TokenType::Operator(O::ClosingParenthesis | O::ClosingSquareBracket) => Lexeme::Close,
+            | TokenType::Operator(O::OpeningCurlyBrace) => Lexeme::OpenBrace,
+            | TokenType::Operator(O::ClosingCurlyBrace) => Lexeme::CloseBrace,
+            | TokenType::Operator(O::Semicolon) => Lexeme::Semicolon,
+            | TokenType::Operator(O::Equals) => Lexeme::Assign,
+            | TokenType::Operator(O::Colon) => Lexeme::Colon,
+            | TokenType::Keyword(K::Struct | K::Union | K::Enum) => Lexeme::Tag,
+            | TokenType::Keyword(K::Attribute | K::Declspec | K::Alignas) => Lexeme::Attribute,
+            | TokenType::Identifier => Lexeme::Identifier,
+            | _ => Lexeme::Other,
+        };
+        if self.state.definitions.next(lexeme) {
+            // GCC's options are the command line's again; the macros stay.
+            self.state.optimize_current = None;
+            self.state.definitions.active = false;
+        }
     }
 
     /// Follows the output toward a GCC `target` attribute, whose option

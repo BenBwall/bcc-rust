@@ -30,6 +30,7 @@ use super::{
     PreprocessorState,
     Resting,
     frames::FileFrame,
+    function_definitions::DefinitionWatch,
     target_attribute::TargetAttributeWatch,
 };
 #[cfg(test)]
@@ -184,8 +185,11 @@ impl<'tu, 'pp> Preprocessor<'tu, 'pp> {
                         pp,
                     ),
                     feature_macro_value: None,
-                    optimize_level: None,
-                    optimize_levels: ArenaVec::new_in(pp),
+                    optimize_current: None,
+                    optimize_saved: ArenaVec::new_in(pp),
+                    optimize_ignored: 0,
+                    optimize_owned: 0,
+                    definitions: DefinitionWatch::default(),
                     target_attribute: TargetAttributeWatch::Idle,
                 },
                 tokenizer,

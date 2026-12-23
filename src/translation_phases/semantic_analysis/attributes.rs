@@ -121,7 +121,10 @@ use crate::{
     target::Target,
     translation_phases::{
         SourceVectors,
-        parsing::AttributeSyntax,
+        parsing::{
+            AttributePosition,
+            AttributeSyntax,
+        },
         preprocessing::{
             KeywordTokenType,
             Token,
@@ -144,6 +147,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         {
             return;
         }
+        self.type_position_verdict(specifier);
         let windows = matches!(
             self.context.configuration.target(),
             Target::WindowsGnu | Target::WindowsMsvc
@@ -188,7 +192,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     SemanticErrorKind::UnknownAttribute
                 };
                 let name = self.context.string_cache.intern(spelling);
-                self.error(kind, attribute.source, Some(name), None);
+                // Clang points at where the attribute begins, its namespace
+                // if it has one (`Sema::DiagnoseUnknownAttribute`).
+                let at = if kind == SemanticErrorKind::UnknownAttribute && !self.gcc_identity() {
+                    self.attribute_extent(specifier, attribute)
+                } else {
+                    attribute.source
+                };
+                self.error(kind, at, Some(name), None);
                 continue;
             };
             if let catalog::Rule::Convention(convention) = rule {
@@ -247,13 +258,37 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
     }
 
+    /// Where `attribute` of `specifier` is written, from its namespace
+    /// through its arguments' closing parenthesis, as Clang ranges an
+    /// attribute in its diagnostics (`ParsedAttr::getRange`).
+    fn attribute_extent(
+        &mut self,
+        specifier: &AttributeSpecifier<'tu>,
+        attribute: written::WrittenAttribute<'_>,
+    ) -> SourceVectors {
+        let mut extent = Some(attribute.scope_source);
+        let last = match attribute.arguments {
+            | Some(arguments) => specifier.tokens.get(attribute.index + 2 + arguments.len()),
+            | None => specifier.tokens.get(attribute.index),
+        };
+        for token in specifier
+            .tokens
+            .get(attribute.index)
+            .into_iter()
+            .chain(last)
+        {
+            self.context.merge_into(&mut extent, token.source_vectors);
+        }
+        extent.unwrap_or(attribute.source)
+    }
+
     /// The entries of `specifier`, with names copied to semantic scratch so
     /// diagnostics can be reported while visiting them.
     fn written_attributes(
         &self,
         specifier: &AttributeSpecifier<'tu>,
     ) -> ArenaVec<'s, written::WrittenAttribute<'s>> {
-        self.copy_written_attributes(specifier, |_| true)
+        self.copy_written_attributes(specifier, |_| true, false)
     }
 
     /// The entries of `specifier` named one of `names`, copied as
@@ -266,7 +301,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         specifier: &AttributeSpecifier<'tu>,
         names: &[&str],
     ) -> ArenaVec<'s, written::WrittenAttribute<'s>> {
-        self.copy_written_attributes(specifier, |name| names.contains(&name))
+        self.copy_written_attributes(specifier, |name| names.contains(&name), false)
     }
 
     /// The entries of `specifier` whose name `wanted` accepts, their names
@@ -275,26 +310,33 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// nested in another's arguments lies inside every enclosing list, so
     /// copying each list's arguments would copy the innermost tokens once
     /// per level.
+    /// With `every`, the attributes a type position ignores
+    /// (`written::written`) are copied too, for the pass that reports them.
     fn copy_written_attributes(
         &self,
         specifier: &AttributeSpecifier<'tu>,
         wanted: impl Fn(&str) -> bool,
+        every: bool,
     ) -> ArenaVec<'s, written::WrittenAttribute<'s>> {
         let scratch = self.scratch;
         let tokens: &'tu [Token] = specifier.tokens;
         let mut list = ArenaVec::new_in(scratch);
-        for attribute in
-            written::written(specifier, self.context).filter(|attribute| wanted(attribute.name))
-        {
+        let attributes: &mut dyn Iterator<Item = written::WrittenAttribute<'_>> = if every {
+            &mut written::every_written(specifier, self.context)
+        } else {
+            &mut written::written(specifier, self.context)
+        };
+        for attribute in attributes.filter(|attribute| wanted(attribute.name)) {
             list.push(written::WrittenAttribute {
-                namespace: attribute.namespace.map(|n| &*scratch.alloc_str(n)),
-                name:      scratch.alloc_str(attribute.name),
-                index:     attribute.index,
+                namespace:    attribute.namespace.map(|n| &*scratch.alloc_str(n)),
+                name:         scratch.alloc_str(attribute.name),
+                index:        attribute.index,
                 // The arguments follow the name and its opening parenthesis.
-                arguments: attribute
+                arguments:    attribute
                     .arguments
                     .map(|arguments| &tokens[attribute.index + 2..][..arguments.len()]),
-                source:    attribute.source,
+                source:       attribute.source,
+                scope_source: attribute.scope_source,
             });
         }
         list
@@ -418,13 +460,21 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
             chain = item.next;
         }
+        self.type_position_attributes(specifiers, declarator);
         let lists = self.declaration_attribute_lists(specifiers, declarator);
+        let typed = self.type_attribute_lists(specifiers, declarator);
         self.pragma_target_attribute(subject, true);
         for &specifier in &lists {
             if !specifier.recovered {
+                self.attributes.type_position = typed
+                    .iter()
+                    .find(|&&(list, _)| std::ptr::eq(list, specifier))
+                    .map(|&(_, after_specifier)| after_specifier);
                 self.entity_attribute_list(subject, specifier);
             }
         }
+        self.attributes.type_position = None;
+        self.finish_optimize(subject);
         self.pragma_target_attribute(subject, false);
         if let (Subject::Function { binding, .. }, Some(declarator)) = (subject, declarator) {
             self.keep_parameter_nonnull(binding, declarator);
@@ -484,6 +534,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
             }
         }
+        // Clang applies no attribute of a type position to the declared
+        // entity (`Analyzer::type_position_attributes`).
+        if !self.gcc_identity() {
+            let typed = self.type_attribute_lists(specifiers, declarator);
+            lists.retain(|list| !typed.iter().any(|&(typed, _)| std::ptr::eq(typed, *list)));
+        }
         lists
     }
 }
@@ -522,30 +578,172 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 }
 
-impl<'tu> Analyzer<'_, 'tu, '_> {
+impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Applies GNU `alloc_size` written in a member declaration's
     /// specifiers to the member `named`, as GCC gives the attribute to the
     /// member's function type (`struct S { __attribute__ ((alloc_size (1)))
     /// void *(*get) (size_t); }`); other specifier attributes describe the
     /// member's type, which type construction reads.
     /// GNU extension: GCC manual, "Common Function Attributes", `alloc_size`.
-    /// Notes GNU `nonstring` written in a member declaration's specifiers,
-    /// which `-Wunterminated-string-initialization` reads; one written
-    /// after the declarator is an entity attribute.
+    /// Notes GNU `nonstring` written in a member declaration's specifiers
+    /// for the member `named` declares, which
+    /// `-Wunterminated-string-initialization` reads: GNU's applies to every
+    /// declarator, and a leading standard one too, but not one after a
+    /// specifier, which appertains to the type. One written after the
+    /// declarator is an entity attribute.
     pub(super) fn member_specifier_nonstring(
         &mut self,
-        tag: usize,
+        named: Option<(
+            usize,
+            crate::translation_phases::parsing::syntax::Identifier,
+            super::TypeId,
+        )>,
         specifiers: Option<&'tu SpecifierExtension<'tu>>,
     ) {
+        self.type_position_attributes(specifiers, None);
+        if named.is_none() {
+            return;
+        }
         let lists = self.declaration_attribute_lists(specifiers, None);
+        let typed = self.type_attribute_lists(specifiers, None);
         for &specifier in &lists {
-            if !specifier.recovered
-                && !self
-                    .written_attributes_named(specifier, &["nonstring"])
-                    .is_empty()
-            {
-                self.member_nonstring(Some(tag));
+            if specifier.recovered {
+                continue;
             }
+            for attribute in self.written_attributes_named(specifier, &["nonstring"]) {
+                if catalog::rule(
+                    specifier.syntax,
+                    attribute.namespace,
+                    attribute.name,
+                    self.context.configuration,
+                )
+                .is_none()
+                {
+                    continue;
+                }
+                self.attributes.type_position = typed
+                    .iter()
+                    .find(|&&(list, _)| std::ptr::eq(list, specifier))
+                    .map(|&(_, after_specifier)| after_specifier);
+                self.apply_nonstring(Subject::Member(named), attribute);
+            }
+        }
+        self.attributes.type_position = None;
+    }
+
+    /// The standard attribute lists of a declaration's `specifiers` and
+    /// `declarator` that appertain to a type rather than to the declared
+    /// entity, each with whether it follows a declaration specifier: the
+    /// parser records each list's position (`AttributePosition`), after a
+    /// declaration specifier (C23 §6.7.1 paragraph 9, p. 98; PDF p. 111) or
+    /// after a `*`, an array or a function declarator (§6.7.7.2 paragraph
+    /// 1, p. 127; PDF p. 140; §6.7.7.3 paragraph 1 and §6.7.7.4 paragraph 1,
+    /// pp. 128-130; PDF pp. 141-143), so a leading sequence of any length,
+    /// however written or expanded, stays the declaration's.
+    pub(super) fn type_attribute_lists(
+        &self,
+        specifiers: Option<&'tu SpecifierExtension<'tu>>,
+        declarator: Option<Declarator<'tu>>,
+    ) -> ArenaVec<'s, (&'tu AttributeSpecifier<'tu>, bool)> {
+        let mut typed = ArenaVec::new_in(self.scratch);
+        let push = |typed: &mut ArenaVec<'s, _>, chain: Option<&'tu SpecifierExtension<'tu>>| {
+            for item in std::iter::successors(chain, |item| item.next) {
+                if let SpecifierExtensionKind::Attributes(specifier) = item.kind {
+                    push_typed(typed, specifier);
+                }
+            }
+        };
+        push(&mut typed, specifiers);
+        let mut declarators = ArenaVec::new_in(self.scratch);
+        declarators.extend(declarator);
+        while let Some(declarator) = declarators.pop() {
+            for level in declarator.pointer.levels {
+                push(&mut typed, level.attributes);
+            }
+            for direct in declarator.kind {
+                match *direct {
+                    | DirectDeclarator::Attributes(specifier) => push_typed(&mut typed, specifier),
+                    | DirectDeclarator::Parenthesized(group) => declarators.push(group.declarator),
+                    | _ => {},
+                }
+            }
+        }
+        typed
+    }
+
+    /// Under Clang's rules, gives each attribute of a type position of
+    /// `specifiers` and `declarator` (`Self::type_attribute_lists`) its
+    /// verdict (`Self::type_position_verdict`), before the declaration's
+    /// own attributes apply.
+    pub(super) fn type_position_attributes(
+        &mut self,
+        specifiers: Option<&'tu SpecifierExtension<'tu>>,
+        declarator: Option<Declarator<'tu>>,
+    ) {
+        if self.gcc_identity() {
+            return;
+        }
+        for (specifier, _) in self.type_attribute_lists(specifiers, declarator) {
+            self.type_position_verdict(specifier);
+        }
+    }
+
+    /// Under Clang's rules, gives each attribute of `specifier`, a standard
+    /// list in a type position, that Clang takes for no type its verdict,
+    /// in Clang's words: an attribute Clang does not know is unknown, but
+    /// after a declarator any `gnu::` one is ignored with a warning, as GCC
+    /// takes it there; any other is an error. A type attribute
+    /// (`vector_size`, `address_space`, a calling convention) applies as
+    /// before, and no other attribute reaches anything else
+    /// (`written::written`). Each list gets its verdict once, whether a
+    /// declaration or a type name holds it.
+    /// Clang: `ParseDeclarationSpecifiers` in `clang/lib/Parse/ParseDecl.cpp`
+    /// and `processTypeAttrs` in `clang/lib/Sema/SemaType.cpp`.
+    fn type_position_verdict(&mut self, specifier: &'tu AttributeSpecifier<'tu>) {
+        let after_specifier = match specifier.position {
+            | AttributePosition::AfterSpecifier => true,
+            | AttributePosition::AfterDeclarator => false,
+            | AttributePosition::Entity => return,
+        };
+        if self.gcc_identity()
+            || specifier.syntax != AttributeSyntax::Standard
+            || specifier.recovered
+            || self
+                .attributes
+                .type_lists_reported
+                .insert(std::ptr::from_ref(specifier).addr(), ())
+                .is_some()
+        {
+            return;
+        }
+        for attribute in self.copy_written_attributes(specifier, |_| true, true) {
+            if catalog::rule(
+                specifier.syntax,
+                attribute.namespace,
+                attribute.name,
+                self.context.configuration,
+            )
+            .is_none()
+                || catalog::clang_type_attribute(attribute.name, after_specifier)
+            {
+                continue;
+            }
+            let ignored = !after_specifier && attribute.namespace == Some("gnu");
+            if !ignored && !catalog::clang_knows_spelling(attribute.namespace, attribute.name) {
+                let spelling = match attribute.namespace {
+                    | Some(namespace) => crate::diagnostics::format_in!(
+                        self.scratch,
+                        "{namespace}::{}",
+                        attribute.name
+                    ),
+                    | None => attribute.name,
+                };
+                let name = self.context.string_cache.intern(spelling);
+                let at = self.attribute_extent(specifier, attribute);
+                self.error(SemanticErrorKind::UnknownAttribute, at, Some(name), None);
+                continue;
+            }
+            self.type_position_attribute(attribute, ignored);
         }
     }
 
@@ -575,6 +773,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
                 self.alloc_size_attribute(Subject::Member(named), attribute);
             }
+        }
+    }
+}
+
+/// Adds `specifier` to `typed` if it is a standard list in a type
+/// position, with whether it follows a declaration specifier.
+fn push_typed<'tu>(
+    typed: &mut ArenaVec<'_, (&'tu AttributeSpecifier<'tu>, bool)>,
+    specifier: &'tu AttributeSpecifier<'tu>,
+) {
+    if specifier.syntax == AttributeSyntax::Standard {
+        match specifier.position {
+            | AttributePosition::AfterSpecifier => typed.push((specifier, true)),
+            | AttributePosition::AfterDeclarator => typed.push((specifier, false)),
+            | AttributePosition::Entity => {},
         }
     }
 }

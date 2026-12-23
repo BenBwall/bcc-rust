@@ -420,10 +420,6 @@ pub(crate) enum UnsupportedAttribute {
     /// Clang `cpu_dispatch`/`cpu_specific`/`target_version` multiversioning,
     /// and Clang's versions of a function by its `target` attributes.
     Multiversioning,
-    /// A GCC `optimize` option that changes what the program means
-    /// (`wrapv`, `fast-math`, `no-builtin`, `Ofast` and the like) or one bcc
-    /// does not know to change nothing, under GCC's identity.
-    OptimizeMeaning,
     /// A constructor or destructor function that takes parameters.
     InitFunctionParameters,
     /// A section name that cannot be carried to the object file.
@@ -477,9 +473,6 @@ impl UnsupportedAttribute {
                  differ between declarations, a `#pragma clang attribute` region's `target` on a \
                  redeclaration, an alias of a multiversioned function whose plain symbol the unit \
                  does not define, `cpu_dispatch`, `cpu_specific`, `target_version`)",
-            | Self::OptimizeMeaning =>
-                "an `optimize` attribute option that would change what the program means, such as \
-                 `wrapv`, `fast-math` or `no-builtin`",
             | Self::InitFunctionParameters => "constructors and destructors with parameters",
             | Self::SectionName => "this section name",
             | Self::AliasThreadLocal => "aliases between thread-local and other objects",

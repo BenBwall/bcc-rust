@@ -33,6 +33,7 @@ use super::{
     icx,
     inlining::ClangInlining,
     known::{
+        self,
         ClangIgnored,
         Compiler,
         clang_ignored,
@@ -2405,6 +2406,17 @@ impl State<'_> {
             }
             return;
         }
+        // Each compiler knows its own `-f` flags, and the personality
+        // refuses the other compiler's as its compiler does, unless bcc's
+        // own command line has the flag and neither compiler does
+        // (`known::bcc_own`).
+        if text.starts_with("-f") && !self.knows_flag(text) && !known::bcc_own(text) {
+            match self.compiler {
+                | Compiler::Gcc => self.unrecognized.push(text.into()),
+                | Compiler::Clang => self.unknown_argument(text),
+            }
+            return;
+        }
         if text.starts_with("-m") {
             self.x86_options.push(text.into());
         }
@@ -2449,17 +2461,6 @@ impl State<'_> {
                     format_args!("use of '-qopenmp' recommended over '-fopenmp'"),
                 );
             }
-        }
-        // Clang knows `-ftrapv` but not its negation, and has no
-        // `-fstrict-volatile-bitfields`.
-        if self.compiler == Compiler::Clang
-            && matches!(
-                text,
-                "-fno-trapv" | "-fstrict-volatile-bitfields" | "-fno-strict-volatile-bitfields"
-            )
-        {
-            self.unknown_argument(text);
-            return;
         }
         // Clang's choice of assembler (Clang command line argument
         // reference, -fintegrated-as).
@@ -3094,6 +3095,16 @@ impl State<'_> {
         // zig stops at its first error, which Clang's driver reports.
         if self.zig.is_none() || self.errors == 1 {
             self.invocation.error(message);
+        }
+    }
+
+    /// Whether this personality's compiler knows the `-f` flag `text`:
+    /// GCC's `--help` lists, where `-fno-` negates any flag, or Clang's own
+    /// spelling ([`known::clang_knows_flag`]).
+    fn knows_flag(&self, text: &str) -> bool {
+        match self.compiler {
+            | Compiler::Gcc => knows(Compiler::Gcc, text),
+            | Compiler::Clang => known::clang_knows_flag(text),
         }
     }
 

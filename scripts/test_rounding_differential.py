@@ -112,7 +112,12 @@ class GeneratorTests(unittest.TestCase):
         pinned = [path for path in (harness.PINNED_CLANG,
                                     harness.PINNED_CLANG.with_suffix(".exe"))
                   if path.is_file()]
-        self.assertEqual(harness.default_clang(), str(pinned[0]) if pinned else "clang")
+        if pinned:
+            self.assertEqual(harness.default_clang(), str(pinned[0]))
+        else:
+            with self.assertRaises(SystemExit) as stopped:
+                harness.default_clang()
+            self.assertIn("is not built", str(stopped.exception))
 
     @unittest.skipUnless(shutil.which("cc"), "needs a C compiler")
     def test_programs_compile_with_the_host_compiler(self):
@@ -156,6 +161,18 @@ class JudgeTests(unittest.TestCase):
             {"I0": ["0 0 1 20"]},
             {"gcc-O0": ["0 0 2 20"], "gcc-O2": ["0 0 2 20"], "clang-O0": ["0 0 3 20"]})
         self.assertEqual(against["neither"], 1)
+
+
+class ReferenceClangTests(unittest.TestCase):
+    def test_a_missing_pinned_clang_stops_instead_of_taking_paths(self):
+        pinned = harness.PINNED_CLANG
+        try:
+            harness.PINNED_CLANG = Path("/does-not-exist/target/llvm/bin/clang")
+            with self.assertRaises(SystemExit) as stopped:
+                harness.default_clang()
+            self.assertIn("--clang", str(stopped.exception))
+        finally:
+            harness.PINNED_CLANG = pinned
 
 
 if __name__ == "__main__":

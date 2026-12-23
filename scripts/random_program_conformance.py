@@ -276,6 +276,7 @@ def configuration(args):
         "deadlines": args.deadlines, "seed_start": args.seed_start,
         "interpret_step_limit": args.interpret_step_limit,
         **({"platform": args.platform} if args.platform != "windows" else {}),
+        **({"wsl_clang": getattr(args, "wsl_clang", None)} if args.platform != "windows" else {}),
     }
 
 
@@ -334,6 +335,7 @@ def command_run(args):
             "jobs": args.jobs, "time_budget_seconds": args.time_budget,
         }
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    PLATFORMS[args.platform].wsl_clang = getattr(args, "wsl_clang", None)
     args.system_includes = PLATFORMS[args.platform].system_includes()
     args.options = config["options"]
     args.defines = config["defines"]
@@ -475,6 +477,7 @@ def command_rerun(args):
         options=config["options"], defines=config["defines"],
         interpret_step_limit=config.get("interpret_step_limit", 100_000_000),
         platform=config.get("platform", "windows"))
+    PLATFORMS[namespace.platform].wsl_clang = config.get("wsl_clang")
     namespace.system_includes = PLATFORMS[namespace.platform].system_includes()
     row = test_program(namespace, args.generator, args.seed)
     print(json.dumps(row, indent=2))
@@ -535,6 +538,8 @@ def main():
     run.add_argument("--platform", choices=list(PLATFORMS), default="windows",
                      help="windows: MinGW-w64 target, programs run natively; "
                           "linux-wsl: x86_64-unknown-linux-gnu, objects linked and programs run by WSL's Clang")
+    run.add_argument("--wsl-clang", help="linux-wsl: the Clang inside WSL (an absolute path or versioned "
+                                         "name such as /usr/bin/clang-18), required there")
     run.add_argument("--define", action="append", default=[], help="extra -D for every compiler")
     run.add_argument("--csmith-option", action="append", default=[], help="extra Csmith option (repeatable)")
     run.add_argument("--yarpgen-option", action="append", default=[], help="extra YARPGen option (repeatable)")

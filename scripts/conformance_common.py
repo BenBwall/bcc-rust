@@ -102,6 +102,11 @@ def mingw_include_dirs(gcc="gcc"):
 
 
 WSL_DISTRO = "Ubuntu"
+# The Clang inside WSL that the linux-wsl platform builds, links and compares
+# with. The distribution pins no version, so it is never looked up as a bare
+# `clang`: the conformance scripts take it from --wsl-clang (an absolute path
+# or versioned name inside WSL, such as /usr/bin/clang-18).
+WSL_CLANG = None
 WSL_SYSROOT = ROOT / "target/sysroots/wsl-ubuntu"
 
 
@@ -135,6 +140,8 @@ class Platform:
 
     def __init__(self, name):
         self.name = name
+        # WSL's Clang, set from --wsl-clang (see WSL_CLANG); required on Linux.
+        self.wsl_clang = WSL_CLANG
         self.linux = name == "linux-wsl"
         self.target = "x86_64-unknown-linux-gnu" if self.linux else TARGET
         self.exe_name = "program" if self.linux else "program.exe"
@@ -148,11 +155,19 @@ class Platform:
     def defines(self):
         return [] if self.linux else list(MINGW_DEFINES)
 
+    def clang_in_wsl(self):
+        """The Clang inside WSL, which must have been named (--wsl-clang)."""
+        if not self.wsl_clang:
+            raise SystemExit("the linux-wsl platform needs --wsl-clang: the Clang inside WSL to "
+                             "compare with (an absolute path or versioned name, such as "
+                             "/usr/bin/clang-18), never a bare `clang` from PATH")
+        return self.wsl_clang
+
     def reference_command(self, sources, output, opt, includes, defines):
         """Build the reference executable; Windows uses the bundled Clang, Linux WSL's."""
         if not self.linux:
             return clang_command(CLANG, sources, output, opt=opt, includes=includes, defines=defines)
-        command = ["clang", opt, "-w", "-fno-strict-aliasing"]
+        command = [self.clang_in_wsl(), opt, "-w", "-fno-strict-aliasing"]
         for directory in includes:
             command += ["-I", to_wsl_path(directory)]
         for define in defines:
@@ -182,7 +197,8 @@ class Platform:
             for define in defines:
                 command += ["-D", define]
             return command + list(extra)
-        command = ["clang", "-O0", "-w", "-fno-strict-aliasing", "-c", to_wsl_path(source), "-o", to_wsl_path(output)]
+        command = [self.clang_in_wsl(), "-O0", "-w", "-fno-strict-aliasing", "-c", to_wsl_path(source),
+                   "-o", to_wsl_path(output)]
         for directory in includes:
             command += ["-I", to_wsl_path(directory)]
         for define in defines:
@@ -198,7 +214,8 @@ class Platform:
         """Link object files with the bundled Clang (Windows) or WSL's Clang (Linux)."""
         if not self.linux:
             return [str(CLANG), f"--target={TARGET}", *map(str, objects), "-o", str(output), *libraries]
-        return wsl_command("clang", *[to_wsl_path(o) for o in objects], "-o", to_wsl_path(output), *libraries)
+        return wsl_command(self.clang_in_wsl(), *[to_wsl_path(o) for o in objects], "-o", to_wsl_path(output),
+                           *libraries)
 
     def run_command(self, exe, deadline, arguments=()):
         if not self.linux:

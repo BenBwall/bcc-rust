@@ -1,5 +1,5 @@
 //! The attribute spellings bundled Clang (LLVM 23.1.1) recognizes in C on
-//! the x86-64 targets bcc supports: the GNU `__attribute__` spelling, the
+//! each target bcc supports: the GNU `__attribute__` spelling, the
 //! `[[gnu::...]]` and `[[clang::...]]` scoped spellings and the
 //! `__declspec` spelling. Clang gives most of its own attributes a
 //! `clang::` scope and GCC's attributes a `gnu::` scope, so
@@ -8,13 +8,14 @@
 //! and `__has_c_attribute` for scoped names, and decides which spellings the
 //! catalog treats as known.
 //!
-//! The table was read from the pinned Clang itself: every identifier-like
-//! string in the `clang` binary (and every suffix of one) was queried with
-//! `__has_attribute`, `__has_c_attribute(gnu::...)`,
+//! `scripts/clang_attribute_spellings.py` generates the table from the
+//! pinned Clang itself: every name of Clang's `AttributeSpellingList.inc`
+//! is queried with `__has_attribute`, `__has_c_attribute(gnu::...)`,
 //! `__has_c_attribute(clang::...)` and `__has_declspec_attribute` under
-//! `-std=c23` for `x86_64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`,
-//! `x86_64-w64-windows-gnu` and `x86_64-pc-windows-msvc`. Unscoped C23
-//! standard attributes are not listed; `catalog::standard` owns them.
+//! `-std=c23 -fdeclspec` for each target bcc supports, and for other targets
+//! whose attributes Clang parses everywhere, and CI checks it.
+//! Unscoped C23 standard attributes are not listed; `catalog::standard`
+//! owns them.
 //! Clang extension: Clang Attributes Reference.
 //! <https://clang.llvm.org/docs/AttributeReference.html>
 //! Clang extension: Clang Language Extensions, "`__has_attribute`".
@@ -35,26 +36,43 @@ pub(in crate::translation_phases::semantic_analysis) fn clang(
         .ok()?;
     let spellings = Spellings(CLANG[index].1);
     let windows = matches!(target, Target::WindowsGnu | Target::WindowsMsvc);
-    let available = if spellings.contains(Spellings::WINDOWS_ONLY) {
+    let available = if spellings.contains(Spellings::OTHER_TARGETS_ONLY) {
+        false
+    } else if spellings.contains(Spellings::WINDOWS_ONLY) {
         windows
     } else if spellings.contains(Spellings::GLIBC_ONLY) {
         target == Target::LinuxGnu
+    } else if spellings.contains(Spellings::WASM_ONLY) {
+        target.is_wasm()
+    } else if spellings.contains(Spellings::X86_ONLY) {
+        !target.is_wasm()
     } else {
         true
     };
     available.then_some(spellings)
 }
 
-/// Whether Clang knows `name` for any target.
-pub(in crate::translation_phases::semantic_analysis) fn listed(name: &str) -> bool {
-    CLANG
+/// The spellings of `name` that Clang recognizes for some target, or
+/// `None` when Clang knows no attribute of that name.
+pub(in crate::translation_phases::semantic_analysis) fn clang_anywhere(
+    name: &str,
+) -> Option<Spellings> {
+    let index = CLANG
         .binary_search_by(|(entry, _)| (*entry).cmp(name))
-        .is_ok()
+        .ok()?;
+    Some(Spellings(CLANG[index].1))
+}
+
+/// Whether Clang knows `name` for any target bcc supports; a GCC
+/// attribute Clang knows only elsewhere (`target_version`) keeps GCC's
+/// spellings.
+pub(in crate::translation_phases::semantic_analysis) fn listed(name: &str) -> bool {
+    clang_anywhere(name).is_some_and(|spellings| !spellings.contains(Spellings::OTHER_TARGETS_ONLY))
 }
 
 /// A set of attribute spellings.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(in crate::translation_phases::semantic_analysis) struct Spellings(u8);
+pub(in crate::translation_phases::semantic_analysis) struct Spellings(u16);
 
 impl Spellings {
     /// `[[clang::name]]`: Clang's own attributes that allow a C spelling.
@@ -67,7 +85,10 @@ impl Spellings {
     pub(in crate::translation_phases::semantic_analysis) const GNU: Self = Self(GNU);
     /// `[[gnu::name]]`: GCC's attributes.
     pub(in crate::translation_phases::semantic_analysis) const GNU_SCOPE: Self = Self(GNU_SCOPE);
+    const OTHER_TARGETS_ONLY: Self = Self(OTHER_TARGETS_ONLY);
+    const WASM_ONLY: Self = Self(WASM_ONLY);
     const WINDOWS_ONLY: Self = Self(WINDOWS_ONLY);
+    const X86_ONLY: Self = Self(X86_ONLY);
 
     pub(in crate::translation_phases::semantic_analysis) const fn contains(
         self,
@@ -77,17 +98,25 @@ impl Spellings {
     }
 }
 
-const GNU: u8 = 1;
-const GNU_SCOPE: u8 = 1 << 1;
-const CLANG_SCOPE: u8 = 1 << 2;
-const DECLSPEC: u8 = 1 << 3;
+const GNU: u16 = 1;
+const GNU_SCOPE: u16 = 1 << 1;
+const CLANG_SCOPE: u16 = 1 << 2;
+const DECLSPEC: u16 = 1 << 3;
 /// Known only for the Windows targets (`dllimport`, `dllexport`, `guard`).
-const WINDOWS_ONLY: u8 = 1 << 4;
+const WINDOWS_ONLY: u16 = 1 << 4;
 /// Known only for glibc's Linux target (`ifunc`).
-const GLIBC_ONLY: u8 = 1 << 5;
+const GLIBC_ONLY: u16 = 1 << 5;
+/// Known only for the WebAssembly targets (`import_module`, `export_name`).
+const WASM_ONLY: u16 = 1 << 6;
+/// Known only for the x86-64 targets (`interrupt`, `nocf_check`).
+const X86_ONLY: u16 = 1 << 7;
+/// Known only for targets bcc does not support (`target_version`), which
+/// Clang still reports out of place on bcc's.
+const OTHER_TARGETS_ONLY: u16 = 1 << 8;
 
 /// Clang's attribute names in byte order, with their spellings.
-const CLANG: &[(&str, u8)] = &[
+const CLANG: &[(&str, u16)] = &[
+    // clang-spellings:start
     ("NSObject", GNU | CLANG_SCOPE),
     ("aarch64_sve_pcs", GNU | CLANG_SCOPE),
     ("aarch64_vector_pcs", GNU | CLANG_SCOPE),
@@ -133,6 +162,7 @@ const CLANG: &[(&str, u8)] = &[
     ("blocking", GNU | CLANG_SCOPE),
     ("blocks", GNU | CLANG_SCOPE),
     ("bounded", GNU),
+    ("bpf_fastcall", GNU | CLANG_SCOPE | OTHER_TARGETS_ONLY),
     ("btf_decl_tag", GNU | CLANG_SCOPE),
     ("btf_type_tag", GNU | CLANG_SCOPE),
     ("builtin_alias", CLANG_SCOPE),
@@ -154,6 +184,8 @@ const CLANG: &[(&str, u8)] = &[
     ("cleanup", GNU | GNU_SCOPE),
     ("clspv_libclc_builtin", GNU | CLANG_SCOPE),
     ("cluster_dims", GNU),
+    ("cmse_nonsecure_call", GNU | OTHER_TARGETS_ONLY),
+    ("cmse_nonsecure_entry", GNU | OTHER_TARGETS_ONLY),
     ("code_align", GNU | CLANG_SCOPE),
     ("code_seg", DECLSPEC),
     ("cold", GNU | GNU_SCOPE),
@@ -201,17 +233,19 @@ const CLANG: &[(&str, u8)] = &[
     ("exclusive_lock_function", GNU),
     ("exclusive_locks_required", GNU),
     ("exclusive_trylock_function", GNU),
+    ("export_name", GNU | CLANG_SCOPE | WASM_ONLY),
     ("ext_vector_type", GNU | CLANG_SCOPE),
     ("external_source_symbol", GNU | CLANG_SCOPE),
     ("fallthrough", GNU | GNU_SCOPE),
+    ("far", GNU | GNU_SCOPE | OTHER_TARGETS_ONLY),
     ("fastcall", GNU | GNU_SCOPE),
     ("flag_enum", GNU | CLANG_SCOPE),
     ("flatten", GNU | GNU_SCOPE),
-    ("force_align_arg_pointer", GNU | GNU_SCOPE),
+    ("force_align_arg_pointer", GNU | GNU_SCOPE | X86_ONLY),
     ("format", GNU | GNU_SCOPE),
     ("format_arg", GNU | GNU_SCOPE),
     ("format_matches", GNU | GNU_SCOPE),
-    ("function_return", GNU | GNU_SCOPE),
+    ("function_return", GNU | GNU_SCOPE | X86_ONLY),
     ("gcc_struct", GNU | GNU_SCOPE),
     ("global", GNU),
     ("gnu_inline", GNU | GNU_SCOPE),
@@ -225,11 +259,14 @@ const CLANG: &[(&str, u8)] = &[
     ("iboutlet", GNU | CLANG_SCOPE),
     ("iboutletcollection", GNU | CLANG_SCOPE),
     ("ifunc", GNU | GNU_SCOPE | GLIBC_ONLY),
+    ("import_module", GNU | CLANG_SCOPE | WASM_ONLY),
+    ("import_name", GNU | CLANG_SCOPE | WASM_ONLY),
     ("init_priority", GNU),
     ("intel_ocl_bicc", GNU),
     ("intel_reqd_sub_group_size", GNU),
     ("internal_linkage", GNU | CLANG_SCOPE),
-    ("interrupt", GNU | GNU_SCOPE),
+    ("interrupt", GNU | GNU_SCOPE | X86_ONLY),
+    ("interrupt_save_fp", GNU | OTHER_TARGETS_ONLY),
     ("launch_bounds", GNU),
     ("layout_version", DECLSPEC),
     ("leaf", GNU | GNU_SCOPE),
@@ -243,6 +280,7 @@ const CLANG: &[(&str, u8)] = &[
     ("lock_returned", GNU),
     ("lockable", GNU),
     ("locks_excluded", GNU),
+    ("long_call", GNU | GNU_SCOPE | OTHER_TARGETS_ONLY),
     ("lto_visibility_public", GNU | CLANG_SCOPE),
     ("m68k_rtd", GNU | CLANG_SCOPE),
     ("malloc", GNU | GNU_SCOPE),
@@ -255,17 +293,18 @@ const CLANG: &[(&str, u8)] = &[
     ("min_vector_width", GNU | CLANG_SCOPE),
     ("minsize", GNU | CLANG_SCOPE),
     ("mode", GNU | GNU_SCOPE),
-    ("model", GNU | GNU_SCOPE),
+    ("model", GNU | GNU_SCOPE | X86_ONLY),
     ("modular_format", GNU | CLANG_SCOPE),
     ("ms_abi", GNU | GNU_SCOPE),
     ("ms_struct", GNU | GNU_SCOPE),
     ("musttail", GNU | CLANG_SCOPE),
     ("naked", GNU | GNU_SCOPE | DECLSPEC),
+    ("near", GNU | GNU_SCOPE | OTHER_TARGETS_ONLY),
     ("neon_polyvector_type", GNU | CLANG_SCOPE),
     ("neon_vector_type", GNU | CLANG_SCOPE),
     ("no_address_safety_analysis", GNU | GNU_SCOPE),
     ("no_builtin", GNU | CLANG_SCOPE),
-    ("no_caller_saved_registers", GNU | GNU_SCOPE),
+    ("no_caller_saved_registers", GNU | GNU_SCOPE | X86_ONLY),
     ("no_cluster", GNU),
     ("no_destroy", GNU),
     ("no_field_protection", GNU | CLANG_SCOPE),
@@ -284,7 +323,7 @@ const CLANG: &[(&str, u8)] = &[
     ("no_stack_protector", GNU | GNU_SCOPE | CLANG_SCOPE),
     ("no_thread_safety_analysis", GNU | CLANG_SCOPE),
     ("noalias", DECLSPEC),
-    ("nocf_check", GNU | GNU_SCOPE),
+    ("nocf_check", GNU | GNU_SCOPE | X86_ONLY),
     ("nocommon", GNU | GNU_SCOPE),
     ("noconvergent", GNU | CLANG_SCOPE | DECLSPEC),
     ("nodebug", GNU | GNU_SCOPE),
@@ -365,16 +404,24 @@ const CLANG: &[(&str, u8)] = &[
     ("pascal", GNU | CLANG_SCOPE),
     ("pass_dynamic_object_size", GNU | CLANG_SCOPE),
     ("pass_object_size", GNU | CLANG_SCOPE),
-    ("patchable_function_entry", GNU | GNU_SCOPE),
+    ("patchable_function_entry", GNU | GNU_SCOPE | X86_ONLY),
     ("pcs", GNU | GNU_SCOPE),
     ("personality", GNU | CLANG_SCOPE),
     ("pointer_field_protection", GNU | CLANG_SCOPE),
     ("pointer_with_type_tag", GNU | CLANG_SCOPE),
     ("preferred_name", GNU),
     ("preferred_type", GNU | CLANG_SCOPE),
+    (
+        "preserve_access_index",
+        GNU | CLANG_SCOPE | OTHER_TARGETS_ONLY,
+    ),
     ("preserve_all", GNU | CLANG_SCOPE),
     ("preserve_most", GNU | CLANG_SCOPE),
-    ("preserve_none", GNU | CLANG_SCOPE),
+    ("preserve_none", GNU | CLANG_SCOPE | X86_ONLY),
+    (
+        "preserve_static_offset",
+        GNU | CLANG_SCOPE | OTHER_TARGETS_ONLY,
+    ),
     ("property", DECLSPEC),
     ("pt_guarded_by", GNU),
     ("pt_guarded_var", GNU),
@@ -400,6 +447,8 @@ const CLANG: &[(&str, u8)] = &[
     ("returns_nonnull", GNU | GNU_SCOPE),
     ("returns_twice", GNU | GNU_SCOPE),
     ("riscv_rvv_vector_bits", GNU),
+    ("riscv_vector_cc", GNU | CLANG_SCOPE | OTHER_TARGETS_ONLY),
+    ("riscv_vls_cc", GNU | CLANG_SCOPE | OTHER_TARGETS_ONLY),
     ("safebuffers", DECLSPEC),
     ("scoped_lockable", GNU),
     ("section", GNU | GNU_SCOPE),
@@ -411,6 +460,8 @@ const CLANG: &[(&str, u8)] = &[
     ("shared_lock_function", GNU),
     ("shared_locks_required", GNU),
     ("shared_trylock_function", GNU),
+    ("short_call", GNU | GNU_SCOPE | OTHER_TARGETS_ONLY),
+    ("signal", GNU | GNU_SCOPE | OTHER_TARGETS_ONLY),
     ("sized_by", GNU | CLANG_SCOPE),
     ("sized_by_or_null", GNU | CLANG_SCOPE),
     ("speculative_load_hardening", GNU | CLANG_SCOPE),
@@ -442,6 +493,7 @@ const CLANG: &[(&str, u8)] = &[
     ("sysv_abi", GNU | GNU_SCOPE),
     ("target", GNU | GNU_SCOPE),
     ("target_clones", GNU | GNU_SCOPE),
+    ("target_version", GNU | GNU_SCOPE | OTHER_TARGETS_ONLY),
     ("test_typestate", GNU),
     ("thiscall", GNU | GNU_SCOPE),
     ("thread", DECLSPEC),
@@ -478,4 +530,5 @@ const CLANG: &[(&str, u8)] = &[
     ("xray_log_args", GNU | CLANG_SCOPE),
     ("xray_never_instrument", GNU | CLANG_SCOPE),
     ("zero_call_used_regs", GNU | GNU_SCOPE),
+    // clang-spellings:end
 ];
