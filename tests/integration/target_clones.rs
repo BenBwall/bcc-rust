@@ -524,6 +524,136 @@ mod tests {
         std::fs::remove_file(source).unwrap();
     }
 
+    /// A clone's direct call of a function that is not multiversioned
+    /// passes and receives its wide vectors in the callee's registers, the
+    /// clone's own features notwithstanding: a 64-byte result that Clang's
+    /// convention returns whole comes back in the YMM (or XMM) registers of
+    /// a callee with fewer features than the clone, which LLVM would read
+    /// from ZMM0 (or YMM0 and YMM1) by the clone's; GCC's convention
+    /// returns it in memory, which every clone reaches. A clone without the
+    /// callee's registers is refused by name.
+    #[test]
+    fn clone_direct_calls_use_the_callees_vector_registers() {
+        let program = |clones: &str, callee: &str| {
+            format!(
+                "typedef int V __attribute__((vector_size(64)));\n{callee} \
+                 __attribute__((noinline)) static V twice(int k) {{ V y; for (int j = 0; j < 16; \
+                 j++) y[j] = 2 * (k + j + 1); return y; }}\nV (*volatile pointer)(int) = \
+                 twice;\n__attribute__((target_clones({clones}))) int f(void) {{ V y = twice(0); \
+                 for (int j = 0; j < 16; j++) if (y[j] != 2 * (j + 1)) return j + 1; return 0; \
+                 }}\nint main(void) {{ return f(); }}\n"
+            )
+        };
+        let avx512 = program(
+            "\"default\", \"avx512f\"",
+            "__attribute__((target(\"avx2\")))",
+        );
+        let avx2 = program("\"default\", \"avx2\"", "");
+        // The clone's call, and only the clone's, is pinned.
+        let call = |ir: &str, clone: &str| {
+            let body = &ir[ir.find(&format!("function @{clone}(")).unwrap()..];
+            let body = &body[..body.find("\n}").unwrap()];
+            body.lines()
+                .find(|line| line.contains("call"))
+                .unwrap()
+                .to_owned()
+        };
+        let ir = emit_ir(&["-mavx2"], &avx512);
+        assert!(
+            call(&ir, "f.avx512f.0").ends_with("vector, wide, ymm_pieces), i32 noundef)"),
+            "{ir}"
+        );
+        assert!(call(&ir, "f.default.1").contains("call @twice("), "{ir}");
+        let ir = emit_ir(&[], &avx2);
+        assert!(
+            call(&ir, "f.avx2.0").ends_with("vector, wide, xmm_pieces), i32 noundef)"),
+            "{ir}"
+        );
+        assert!(call(&ir, "f.default.1").contains("call @twice("), "{ir}");
+        // GCC returns the vector in memory whatever the features.
+        let gcc = emit_ir(&["--compiler-identity=gcc", "-mavx2"], &avx512);
+        assert!(!gcc.contains("_pieces"), "{gcc}");
+        assert!(!emit_ir(&["--compiler-identity=gcc"], &avx2).contains("_pieces"));
+        // A default clone without AVX cannot read the YMM register a callee
+        // with AVX2 returns a 32-byte vector in, but takes the vector it
+        // passes in memory, as the unit's features have it.
+        let narrow = |result: &str, body: &str, call: &str| {
+            format!(
+                "typedef int V \
+                 __attribute__((vector_size(32)));\n__attribute__((target(\"avx2\"), noinline)) \
+                 static {result} twice(V x) {{ {body} }}\n{result} (*volatile pointer)(V) = \
+                 twice;\n__attribute__((target_clones(\"avx2\", \"default\"))) int f(V *p) {{ \
+                 return {call}; }}\n"
+            )
+        };
+        let output = compile(&[], &narrow("V", "return x + x;", "twice(*p)[0]"));
+        assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+        assert!(
+            text(&output.stderr).contains("between functions of which only one has AVX"),
+            "{}",
+            text(&output.stderr)
+        );
+        let output = compile(&[], &narrow("int", "return x[0] + x[7];", "twice(*p)"));
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            eprintln!("skipping the runs: indirect functions run on x86-64 GNU/Linux");
+            return;
+        }
+        #[cfg(target_arch = "x86_64")]
+        let (has_avx2, has_avx512) = (
+            std::arch::is_x86_feature_detected!("avx2"),
+            std::arch::is_x86_feature_detected!("avx512f"),
+        );
+        #[cfg(not(target_arch = "x86_64"))]
+        let (has_avx2, has_avx512) = (false, false);
+        for (source, flags, needs) in [
+            (&avx512, &["-mavx2"][..], has_avx512),
+            (&avx2, &[][..], has_avx2),
+        ] {
+            if !needs {
+                eprintln!("skipping a run whose clone needs a feature this processor lacks");
+                continue;
+            }
+            let path = temporary("wide.c");
+            std::fs::write(&path, source).unwrap();
+            for identity in ["clang", "gcc"] {
+                for arm in [
+                    &["-O0"][..],
+                    &["-O2"],
+                    &["--backend=native"],
+                    &["--backend=native", "--native-object"],
+                ] {
+                    let executable = temporary("wide.exe");
+                    let identity = format!("--compiler-identity={identity}");
+                    let mut args = vec![
+                        identity.as_str(),
+                        "-w",
+                        path.to_str().unwrap(),
+                        "-o",
+                        executable.to_str().unwrap(),
+                    ];
+                    args.extend_from_slice(flags);
+                    args.extend_from_slice(arm);
+                    let output = bcc(&args);
+                    assert_eq!(
+                        output.status.code(),
+                        Some(0),
+                        "{args:?}: {}",
+                        text(&output.stderr)
+                    );
+                    let run = run_native(&mut Command::new(&executable)).unwrap();
+                    std::fs::remove_file(&executable).unwrap();
+                    assert_eq!(run.status.code(), Some(0), "{args:?}: {run:?}");
+                }
+            }
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
     /// The code symbols of `executable` by address, from `nm`.
     fn symbols(executable: &str) -> Vec<(u64, String)> {
         let output = Command::new("nm")

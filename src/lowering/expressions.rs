@@ -2663,6 +2663,43 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
     /// copy for these arguments (`argument_pack.rs`). GNU extension: GCC
     /// manual, "Constructing Calls".
     /// C99: §6.5.2.2 paragraphs 4-7, pp. 71-72; PDF pp. 83-84.
+    /// The callee of a direct call from a `target_clones` clone, if it is
+    /// not itself multiversioned: the call passes its vectors as the callee
+    /// takes them, and [`Unit::match_callee_registers`] refuses only what
+    /// the clone's own registers cannot reach, since neither compiler
+    /// checks a clone by its own features
+    /// ([`Unit::checked_vector_features`]).
+    fn clone_direct(&self, direct: Option<usize>) -> Option<usize> {
+        direct.filter(|&callee| {
+            self.unit.current_clone.is_some()
+                && self
+                    .record
+                    .binding
+                    .is_some_and(|caller| self.unit.clone_versions(caller).is_some())
+                && self.unit.clone_versions(callee).is_none()
+                && crate::abi::Convention::of(self.unit.target) == crate::abi::Convention::SystemV
+        })
+    }
+
+    /// Whether a call of `direct` (none through a pointer) answers to
+    /// [`Unit::check_foreign_vectors`]: one another object may define, and
+    /// one from a body whose own vectors move to other registers, even of
+    /// bcc's own callee (`target_features.rs`), but for a clone's direct
+    /// call of an internal function (`clone_direct`), whose vectors travel
+    /// as the callee takes them.
+    fn checks_foreign_vectors(&self, direct: Option<usize>, clone_direct: Option<usize>) -> bool {
+        let internal = |binding: usize| {
+            self.unit.sema.bindings[binding].linkage
+                == crate::translation_phases::semantic_analysis::Linkage::Internal
+        };
+        direct.is_none_or(|binding| !internal(binding))
+            || clone_direct.is_none_or(|binding| !internal(binding))
+                && self
+                    .record
+                    .binding
+                    .is_some_and(|binding| self.unit.body_moves_vector_registers(binding))
+    }
+
     fn call(
         &mut self,
         count: usize,
@@ -2850,22 +2887,14 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         // as Clang does; the caller's attribute alone refuses the others.
         let clang_direct =
             direct.is_some() && self.unit.rules() != crate::configuration::RuleSet::Gcc;
+        let clone_direct = self.clone_direct(direct);
         let target_threshold = self
             .record
             .binding
             .and_then(|binding| self.unit.body_vector_threshold(binding))
             .filter(|_| !(caller_avx && (own_avx.is_some() || direct.is_none())))
             .filter(|_| !clang_direct);
-        // A caller whose own vectors move to other registers is refused even
-        // for bcc's own callee (`target_features.rs`).
-        if direct.is_none_or(|binding| {
-            self.unit.sema.bindings[binding].linkage
-                != crate::translation_phases::semantic_analysis::Linkage::Internal
-        }) || self
-            .record
-            .binding
-            .is_some_and(|binding| self.unit.body_moves_vector_registers(binding))
-        {
+        if self.checks_foreign_vectors(direct, clone_direct) {
             // Each argument of a call without a prototype is one the callee
             // names (C99 §6.5.2.2p6), whatever `fixed` passes as variadic.
             let named = if open_external { items.len() } else { fixed };
@@ -2900,7 +2929,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             .map_err(|kind| at(kind, source))?;
         // A caller and callee whose features give a vector they exchange
         // different registers cannot call each other, as in Clang.
-        if let Some(callee) = direct {
+        if let Some(callee) = direct.filter(|_| clone_direct.is_none()) {
             self.unit
                 .check_call_features(
                     self.record.binding,
@@ -2922,10 +2951,13 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         }
         // LLVM gives YMM and ZMM registers only to the vectors of a function
         // with AVX or AVX512F, so a caller without them cannot pass them as
-        // the callee takes them.
+        // the callee takes them; outside a clone, a caller whose own
+        // features would pass them otherwise is refused too, as GCC's own
+        // build of the call passes them so.
         // The `...` travel on the stack whatever the features.
         let named = items[..fixed.min(items.len())].iter().map(|item| item.ty);
         if own_avx.is_some()
+            && clone_direct.is_none()
             && self
                 .unit
                 .signature_of(named.clone(), result, variadic, vectors, self.scratch)
@@ -2936,6 +2968,16 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                     .map_err(|kind| at(kind, source))?
         {
             return Err(LoweringError::unsupported(Construct::AvxCallee, source));
+        }
+        // LLVM splits a vector over the widest registers the function has,
+        // so a direct call receives one in the callee's registers, or is
+        // refused where the caller has none of them.
+        if let Some(callee) = direct {
+            let named = fixed.min(items.len());
+            let calling = (self.record.binding, callee);
+            signature = (self.unit)
+                .match_callee_registers(signature, named, calling, self.scratch)
+                .map_err(|kind| at(kind, source))?;
         }
         self.unit.warn_call(
             self.record.binding,

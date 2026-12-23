@@ -1597,10 +1597,11 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
     /// multiversioning had its own features. Clang checks every clone's
     /// body by the first listed clone's features (the declaration's, at
     /// multiversion index 0), so it refuses a call that bcc passes right
-    /// (bcc passes a direct callee's vectors as the callee takes them,
-    /// whatever the clone's features), and compiles, wrong, one that a
-    /// later clone's features would refuse; bcc keeps refusing only what
-    /// it refused before.
+    /// and compiles, wrong, one that a later clone's features would
+    /// refuse. A clone's direct call of a function that is not itself
+    /// multiversioned skips this check: bcc passes the callee's vectors as
+    /// the callee takes them and refuses only what the clone's own
+    /// registers cannot reach ([`Self::match_callee_registers`]).
     /// Clang `X86_64TargetCodeGenInfo::checkFunctionCallABI`
     /// (`clang/lib/CodeGen/Targets/X86.cpp`).
     pub(super) fn checked_vector_features(&self, binding: Option<usize>) -> (bool, bool) {
@@ -1723,6 +1724,87 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             return Err(LoweringErrorKind::Unsupported(Construct::AvxCallee));
         }
         Ok(())
+    }
+
+    /// A direct call's `signature` from the code of function `calling` (or
+    /// a file's initializer) to `callee`, under the callee's convention, with
+    /// each vector that travels whole in vector registers
+    /// ([`AggregateFlags::WIDE`]) checked against the registers the two
+    /// functions' own features give it: LLVM splits such a value into the
+    /// widest registers of the function that passes or receives it, by
+    /// that function's features, whether a `target` attribute, a version or
+    /// a `target_clones` clone gives them. A result the caller would split
+    /// into wider registers than the callee comes back in the callee's
+    /// ([`AggregateFlags::XMM_PIECES`], [`AggregateFlags::YMM_PIECES`]),
+    /// which the caller has too; one the caller would split into narrower
+    /// registers, or an argument the two split differently, is refused, as
+    /// the caller cannot reach the callee's registers. The `...` travel on
+    /// the stack whatever the features, so only the first `named`
+    /// parameters count.
+    /// System V AMD64 psABI §3.2.3, "Passing" and "Returning of Values";
+    /// LLVM `CC_X86_64_C` and `RetCC_X86Common` (`X86CallingConv.td`).
+    pub(super) fn match_callee_registers<'s>(
+        &self,
+        signature: Signature<'s>,
+        named: usize,
+        (calling, callee): (Option<usize>, usize),
+        scratch: &'s Bump,
+    ) -> Result<Signature<'s>, LoweringErrorKind> {
+        if crate::abi::Convention::of(self.target) != crate::abi::Convention::SystemV {
+            return Ok(signature);
+        }
+        let (avx, avx512) = self.caller_vector_features(calling);
+        let body_width = vector_width(avx, avx512);
+        // The callee's own features: a clone's when it calls itself, as GCC
+        // calls the version being lowered.
+        let (avx, avx512) = if self.own_version(callee).is_some() {
+            self.caller_vector_features(Some(callee))
+        } else {
+            self.vector_features(Some(callee))
+        };
+        let callee_width = vector_width(avx, avx512);
+        if body_width == callee_width {
+            return Ok(signature);
+        }
+        let hidden = usize::from(signature.result_param().is_some());
+        let mut pinned = None;
+        for (position, aggregate) in signature.aggregates.iter().enumerate() {
+            let (layout, result) = match aggregate.abi {
+                | ParamAbi::Result(layout) => (layout, true),
+                | ParamAbi::Aggregate(layout) if (aggregate.index as usize) < named + hidden =>
+                    (layout, false),
+                | _ => continue,
+            };
+            if !layout.flags.contains(AggregateFlags::WIDE) {
+                continue;
+            }
+            let theirs = layout.size.min(callee_width);
+            let ours = layout.size.min(body_width);
+            if ours == theirs {
+                continue;
+            }
+            let piece = match theirs {
+                | 16 => AggregateFlags::XMM_PIECES,
+                | 32 => AggregateFlags::YMM_PIECES,
+                | _ => AggregateFlags::empty(),
+            };
+            if !result || ours < theirs || piece.is_empty() {
+                return Err(LoweringErrorKind::Unsupported(Construct::AvxCallee));
+            }
+            pinned = Some((position, layout, piece));
+        }
+        let Some((position, layout, piece)) = pinned else {
+            return Ok(signature);
+        };
+        let aggregates = scratch.alloc_slice_copy(signature.aggregates);
+        aggregates[position].abi = ParamAbi::Result(AggregateLayout {
+            flags: layout.flags | piece,
+            ..layout
+        });
+        Ok(Signature {
+            aggregates,
+            ..signature
+        })
     }
 
     /// `layout`, for a record value of type `ty`, marked if AVX lets the record
