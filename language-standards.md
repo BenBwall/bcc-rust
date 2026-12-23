@@ -3920,7 +3920,13 @@ in `SemaDecl.cpp`, `emitMultiVersionFunctions` in `CodeGenModule.cpp`):
   registers, which the body has too), so a `target_clones("default",
   "avx512f")` clone gets a 64-byte vector from a `target("avx2")` callee
   right, where Clang's build of the same call reads ZMM0 and computes a
-  wrong value. Under Clang's identity a `target` version's direct call is
+  wrong value. In a unit with code whose vector registers are wider than a
+  function's, that function's signature names the registers it returns such
+  a result in (which is where it returns it anyway), so every direct call
+  receives it there, a call that an `always_inline` helper makes and an
+  inliner moves into a clone, a version or a plain `target` function
+  included; a call through a pointer, whose callee neither compiler knows,
+  does not. Under Clang's identity a `target` version's direct call is
   still refused by name where its features and the callee's would give a
   vector different registers, as Clang refuses it. A clone's is refused
   only where the clone lacks the callee's registers: a default clone
