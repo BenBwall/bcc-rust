@@ -63,11 +63,11 @@ pub(in crate::translation_phases::semantic_analysis) fn clang_anywhere(
     Some(Spellings(CLANG[index].1))
 }
 
-/// Whether Clang knows `name` for any target.
+/// Whether Clang knows `name` for any target bcc supports; a GCC
+/// attribute Clang knows only elsewhere (`target_version`) keeps GCC's
+/// spellings.
 pub(in crate::translation_phases::semantic_analysis) fn listed(name: &str) -> bool {
-    CLANG
-        .binary_search_by(|(entry, _)| (*entry).cmp(name))
-        .is_ok()
+    clang_anywhere(name).is_some_and(|spellings| !spellings.contains(Spellings::OTHER_TARGETS_ONLY))
 }
 
 /// A set of attribute spellings.
@@ -297,7 +297,7 @@ const CLANG: &[(&str, u16)] = &[
     ("modular_format", GNU | CLANG_SCOPE),
     ("ms_abi", GNU | GNU_SCOPE),
     ("ms_struct", GNU | GNU_SCOPE),
-    ("musttail", GNU | CLANG_SCOPE | X86_ONLY),
+    ("musttail", GNU | CLANG_SCOPE),
     ("naked", GNU | GNU_SCOPE | DECLSPEC),
     ("near", GNU | GNU_SCOPE | OTHER_TARGETS_ONLY),
     ("neon_polyvector_type", GNU | CLANG_SCOPE),

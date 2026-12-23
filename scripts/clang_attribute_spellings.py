@@ -26,6 +26,9 @@ CLANG = LLVM / "bin" / ("clang.exe" if sys.platform == "win32" else "clang")
 NAMES = LLVM / "include" / "clang" / "Basic" / "AttributeSpellingList.inc"
 TABLE = ROOT / "src" / "translation_phases" / "semantic_analysis" / "attributes" / "catalog" / "spellings.rs"
 START, END = "    // clang-spellings:start\n", "    // clang-spellings:end\n"
+# Options each target is queried with: bcc decides `musttail` on
+# WebAssembly by `-mtail-call` itself (`catalog::without_tail_calls`).
+OPTIONS = {"wasm32-unknown-unknown": ["-mtail-call"], "wasm32-wasip1": ["-mtail-call"]}
 TARGETS = {
     "linux-gnu": "x86_64-unknown-linux-gnu",
     "linux-musl": "x86_64-unknown-linux-musl",
@@ -83,7 +86,8 @@ def known(target, candidates, directory):
             lines.append(f"#if {query.format(name=name)}\nknown {index} {flag}\n#endif")
     source = Path(directory) / "query.c"
     source.write_text("\n".join(lines) + "\n")
-    result = subprocess.run([str(CLANG), f"--target={target}", "-std=c23", "-fdeclspec", "-E", "-P", str(source)],
+    result = subprocess.run([str(CLANG), f"--target={target}", *OPTIONS.get(target, []), "-std=c23", "-fdeclspec",
+                             "-E", "-P", str(source)],
                             capture_output=True, text=True)
     found = {}
     for line in result.stdout.splitlines():
