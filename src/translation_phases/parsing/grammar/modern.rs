@@ -726,6 +726,15 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                 ExpressionBoundary::Argument
             },
         )?;
+        // Semantic analysis finds an attribute's operand by bisection
+        // (`Analyzer::attribute_alignment`).
+        debug_assert!(
+            state
+                .arguments
+                .last()
+                .is_none_or(|last: &AttributeArgument<'tu>| last.index <= state.argument_index),
+            "attribute operands out of order"
+        );
         state.arguments.push(AttributeArgument {
             index:      state.argument_index,
             expression: returned.expression,

@@ -311,10 +311,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         attribute: &AttributeSpecifier<'tu>,
         index: usize,
     ) -> Option<u64> {
-        let argument = attribute
-            .arguments
-            .iter()
-            .find(|argument| argument.index == index)?;
+        // The parser records the operands in the order of their names'
+        // tokens, so the first operand of the name at `index` is found by
+        // bisection: a list of many `aligned` attributes looked for each
+        // from the start of the list, which cost the square of its length.
+        let arguments = attribute.arguments.as_slice();
+        let first = arguments.partition_point(|argument| argument.index < index);
+        let argument = arguments
+            .get(first)
+            .filter(|argument| argument.index == index)?;
         self.attribute_alignment_value(argument.expression)
     }
 
