@@ -287,11 +287,15 @@ mod tests {
     }
 
     /// Runs the compiler as [`run_within`] does on `source` at `size` and at
-    /// a quarter of it, and fails unless the larger input costs less than
-    /// eight times the processor time of the smaller in one of two tries:
-    /// four times the input may cost four times as much, where a cost that
-    /// grows with its square costs sixteen. Each run keeps to `budget`,
-    /// whose wall time only stops a run that never ends.
+    /// a quarter of it, [`LINEAR_TIMES`] times each, and fails unless the
+    /// least processor time of the larger input is less than eight times
+    /// the least of the smaller: four times the input may cost four times
+    /// as much, where a cost that grows with its square costs sixteen. The
+    /// least of several runs is the measure contention inflates least: one
+    /// run of each, retried once, failed once in 100 runs of the module on
+    /// a loaded machine, where these inputs' single runs measure 2.4 to 5.5
+    /// times. Each run keeps to `budget`, whose wall time only stops a run
+    /// that never ends.
     fn assert_linear_within(
         size: usize,
         source: impl Fn(usize) -> String,
@@ -300,21 +304,24 @@ mod tests {
         budget: Budget,
     ) {
         let (few, many) = (source(size / 4), source(size));
-        let mut times = Vec::new();
-        for _ in 0..2 {
-            let reference = run_within(&few, args, compile, budget);
-            let measured = run_within(&many, args, compile, budget);
-            eprintln!("{args:?}: {measured:?} for {size}, {reference:?} for a quarter");
-            if measured < reference * 8 {
-                return;
-            }
-            times.push((measured, reference));
+        let mut references = Vec::new();
+        let mut larger = Vec::new();
+        for _ in 0..LINEAR_TIMES {
+            references.push(run_within(&few, args, compile, budget));
+            larger.push(run_within(&many, args, compile, budget));
         }
-        panic!(
-            "{args:?}: {size} against a quarter took {times:?} of processor time; the bound is \
-             eight times"
+        let reference = references.into_iter().min().unwrap();
+        let measured = larger.into_iter().min().unwrap();
+        eprintln!("{args:?}: {measured:?} for {size}, {reference:?} for a quarter");
+        assert!(
+            measured < reference * 8,
+            "{args:?}: {size} against a quarter took {measured:?} and {reference:?} of processor \
+             time at least; the bound is eight times"
         );
     }
+
+    /// How many times [`assert_linear_within`] runs each of its inputs.
+    const LINEAR_TIMES: usize = 3;
 
     /// The wall time of a run [`assert_linear_within`] times, which only
     /// stops one that never ends, however loaded the machine.
