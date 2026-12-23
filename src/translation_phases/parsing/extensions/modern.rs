@@ -149,18 +149,37 @@ impl ThreadSpelling {
 /// operands also retain expression syntax for semantic constant evaluation.
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub(crate) struct AttributeSpecifier<'tu> {
-    pub(crate) syntax:            AttributeSyntax,
-    pub(crate) tokens:            &'tu [Token],
+    pub(crate) syntax:         AttributeSyntax,
+    pub(crate) tokens:         &'tu [Token],
     /// Attribute-name token index and its parsed alignment operand.
-    pub(crate) arguments:         ArenaList<'tu, AttributeArgument<'tu>>,
-    pub(crate) source_vectors:    SourceVectors,
-    pub(crate) recovered:         bool,
-    /// Whether the sequence follows a declaration specifier in its
-    /// declaration specifiers, where a standard sequence appertains to the
-    /// type they give rather than to the declared entities (C23 §6.7.1
-    /// paragraphs 7 and 9, p. 98; PDF p. 111). Set only by the specifier
-    /// list that owns it.
-    pub(crate) follows_specifier: bool,
+    pub(crate) arguments:      ArenaList<'tu, AttributeArgument<'tu>>,
+    pub(crate) source_vectors: SourceVectors,
+    pub(crate) recovered:      bool,
+    /// Where the sequence stands, which decides whether a standard one
+    /// appertains to the declared entities or to a type.
+    pub(crate) position:       AttributePosition,
+}
+
+/// Where an attribute specifier sequence stands in a declaration. A
+/// standard sequence in a type position appertains to that type rather than
+/// to the declared entities. Semantic analysis reads the position under
+/// Clang's rules, which take only type attributes there
+/// (`semantic_analysis::attributes::written`).
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub(crate) enum AttributePosition {
+    /// Leading a declaration, among the specifiers before any specifier, at
+    /// the start of a declarator, or after its name: the declared entities
+    /// (C23 §6.7.1 paragraph 7, p. 98; PDF p. 111; §6.7.7.1 paragraph 1,
+    /// p. 126; PDF p. 139), or anything that is no declaration.
+    Entity,
+    /// After a declaration specifier: the type the specifiers give (C23
+    /// §6.7.1 paragraph 9, p. 98; PDF p. 111).
+    AfterSpecifier,
+    /// After a `*`, an array or a function declarator: that pointer, array
+    /// or function type (C23 §6.7.7.2 paragraph 1, p. 127; PDF p. 140;
+    /// §6.7.7.3 paragraph 1 and §6.7.7.4 paragraph 1, pp. 128-130; PDF
+    /// pp. 141-143).
+    AfterDeclarator,
 }
 
 /// A recognized attribute's expression operand, associated with its name's

@@ -1479,6 +1479,14 @@ pub(crate) enum SemanticErrorKind {
     /// Clang: `handleNonStringAttr` and `ProcessDeclAttributeList` in
     /// `clang/lib/Sema/SemaDeclAttr.cpp`.
     NonstringPlacement(Option<crate::configuration::DiagnosticGroup>),
+    /// Under Clang's rules, an attribute of a standard list in a type
+    /// position that Clang applies to no type, in Clang's words (the
+    /// diagnostic's name): a `-Wignored-attributes` warning (with its group)
+    /// for a `gnu::` attribute after a declarator, and an error (without
+    /// one) otherwise. The spelling is the attribute's, which the note
+    /// names.
+    /// Clang: `processTypeAttrs` in `clang/lib/Sema/SemaType.cpp`.
+    TypePositionAttribute(Option<crate::configuration::DiagnosticGroup>, StringCacheId),
 }
 
 impl SemanticErrorKind {
@@ -1604,6 +1612,7 @@ impl SemanticErrorKind {
             | Self::TargetAttribute(_)
             | Self::AllocSizeAttribute(_)
             | Self::NonstringPlacement(_)
+            | Self::TypePositionAttribute(..)
             | Self::IgnoredDiscard(_) => "attribute ignored here",
             | Self::IgnoredConvention => "convention ignored on this target",
             | Self::AttributeArguments => "invalid attribute arguments",
@@ -1989,6 +1998,11 @@ impl SemanticErrorKind {
                 "initializer-string for character array is too long for C++",
                 "C++ [dcl.init.string]: a character array a string literal initializes needs \
                  room for its null character, which C99 §6.7.8p14 lets it drop",
+            ),
+            | Self::TypePositionAttribute(..) => (
+                "attribute ignored in a type position",
+                "C23 §6.7.1p9, §6.7.7.2p1: a list after a declaration specifier or a declarator \
+                 appertains to that type",
             ),
             | Self::NonstringPlacement(_) => (
                 "nonstring attribute ignored",
@@ -4004,7 +4018,9 @@ impl SemanticErrorKind {
             | Self::Fallthrough(group)
             | Self::Prototype(group, _)
             | Self::Nonnull(group, _) => Some(group),
-            | Self::UndefinedInternal(group) | Self::NonstringPlacement(group) => group,
+            | Self::UndefinedInternal(group)
+            | Self::NonstringPlacement(group)
+            | Self::TypePositionAttribute(group, _) => group,
             | Self::WeakUndeclared => Some(G::WeakUndeclared),
             | Self::UnterminatedString => Some(G::UnterminatedStringInitialization),
             | Self::CxxUnterminatedString => Some(G::CxxUnterminatedStringInitialization),
@@ -4696,6 +4712,7 @@ impl ToDiagnostic for SemanticError {
                 | SemanticErrorKind::TargetAttribute(_)
                 | SemanticErrorKind::InvalidTargetAttribute
                 | SemanticErrorKind::NonstringPlacement(_)
+                | SemanticErrorKind::TypePositionAttribute(..)
                 | SemanticErrorKind::Multiversion(_)
                 | SemanticErrorKind::AllocSizeAttribute(_)
                 | SemanticErrorKind::InvalidAllocSizeAttribute
@@ -4808,6 +4825,17 @@ impl ToDiagnostic for SemanticError {
             explanation.option_suffix()
         } else {
             explanation
+        };
+        // The note names the attribute a type position ignores.
+        let note = if let SemanticErrorKind::TypePositionAttribute(_, spelling) = self.kind {
+            format_in!(
+                arena,
+                "C23 §6.7.1p9, §6.7.7.2p1: a list after a declaration specifier or a declarator \
+                 appertains to that type, and Clang applies '{}' to no type",
+                context.string_cache.at(spelling)
+            )
+        } else {
+            note
         };
         let explanation = explanation.label(self.kind.label()).note(note);
         let explanation = match msvc {

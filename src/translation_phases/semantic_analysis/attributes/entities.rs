@@ -1666,26 +1666,19 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     }
 
     /// Reports `attribute`, written where it appertains to a type that
-    /// Clang does not take it for, in Clang's words
+    /// Clang does not take it for, in Clang's words: `ignored` with a
+    /// `-Wignored-attributes` warning, else an error
     /// (`Analyzer::type_position_attributes`).
     pub(super) fn type_position_attribute(
         &mut self,
         attribute: WrittenAttribute<'_>,
-        after_specifier: bool,
+        ignored: bool,
     ) {
         let spelled = match attribute.namespace {
             | Some(namespace) => format_in!(self.scratch, "{namespace}::{}", attribute.name),
             | None => attribute.name,
         };
-        let (message, group) = if after_specifier || attribute.namespace != Some("gnu") {
-            (
-                format_in!(
-                    self.scratch,
-                    "'{spelled}' attribute cannot be applied to types"
-                ),
-                None,
-            )
-        } else {
+        let (message, group) = if ignored {
             (
                 format_in!(
                     self.scratch,
@@ -1693,8 +1686,28 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 ),
                 Some(DiagnosticGroup::IgnoredAttributes),
             )
+        } else {
+            (
+                format_in!(
+                    self.scratch,
+                    "'{spelled}' attribute cannot be applied to types"
+                ),
+                None,
+            )
         };
-        self.nonstring_placement(message, group, attribute.scope_source);
+        let spelling = self.context.string_cache.intern(spelled);
+        let message = self.context.string_cache.intern(message);
+        let kind = SemanticErrorKind::TypePositionAttribute(group, spelling);
+        // The diagnostic fails the unit, an error or a warning `-Werror`
+        // promotes, but leaves the declaration valid: Clang drops the
+        // attribute and goes on checking it.
+        let errors = self.semantic_errors;
+        match group {
+            | Some(group) =>
+                self.group_diagnostic(group, kind, attribute.scope_source, Some(message), None),
+            | None => self.error(kind, attribute.scope_source, Some(message), None),
+        }
+        self.semantic_errors = errors;
     }
 
     /// Reports an attribute where Clang does not apply it, in Clang's

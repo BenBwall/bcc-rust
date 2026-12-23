@@ -11,10 +11,12 @@ use std::cell::RefCell;
 use rustc_hash::FxBuildHasher;
 
 use crate::{
+    configuration::CompilerIdentity,
     translation_phases::{
         Context,
         SourceVectors,
         parsing::{
+            AttributePosition,
             AttributeSpecifier,
             AttributeSyntax,
         },
@@ -175,7 +177,7 @@ pub(in crate::translation_phases::semantic_analysis) fn musttail_form(
     context: &Context<'_>,
 ) -> Option<MustTailForm> {
     let configuration = context.configuration;
-    if configuration.compiler_identity() == crate::configuration::CompilerIdentity::Gcc {
+    if configuration.compiler_identity() == CompilerIdentity::Gcc {
         return None;
     }
     written(specifier, context)
@@ -224,8 +226,46 @@ impl MustTailForm {
     }
 }
 
-/// Every attribute of `specifier`, in source order.
+/// The attributes of `specifier` that mean anything where it stands, in
+/// source order. This is the one place that keeps Clang's verdict on a type
+/// position: under Clang's rules a standard list after a declaration
+/// specifier or a declarator (`AttributePosition`) holds only Clang's type
+/// attributes (`catalog::clang_type_attribute`) and the names bcc does not
+/// know, whose unknown-attribute warning reads them here. Every other
+/// attribute there has its verdict, unknown, ignored or an error, from
+/// `Analyzer::type_position_attributes`, which reads `every_written`;
+/// nothing else sees it, so no argument is checked, nothing applies it and
+/// no second diagnostic names it. GCC's rules keep every attribute.
+/// C23: §6.7.1 paragraph 9, p. 98; PDF p. 111; §6.7.7.2 paragraph 1,
+/// p. 127; PDF p. 140.
+/// Clang: `processTypeAttrs` in `clang/lib/Sema/SemaType.cpp`.
 pub(super) fn written<'a>(
+    specifier: &'a AttributeSpecifier<'_>,
+    context: &'a Context<'_>,
+) -> impl Iterator<Item = WrittenAttribute<'a>> {
+    let configuration = context.configuration;
+    let typed = (specifier.syntax == AttributeSyntax::Standard
+        && configuration.compiler_identity() != CompilerIdentity::Gcc)
+        .then_some(specifier.position)
+        .filter(|&position| position != AttributePosition::Entity)
+        .map(|position| position == AttributePosition::AfterSpecifier);
+    every_written(specifier, context).filter(move |attribute| {
+        typed.is_none_or(|after_specifier| {
+            super::catalog::rule(
+                specifier.syntax,
+                attribute.namespace,
+                attribute.name,
+                configuration,
+            )
+            .is_none()
+                || super::catalog::clang_type_attribute(attribute.name, after_specifier)
+        })
+    })
+}
+
+/// Every attribute of `specifier`, in source order, wherever it stands
+/// (`written` keeps those that mean anything there).
+pub(super) fn every_written<'a>(
     specifier: &'a AttributeSpecifier<'_>,
     context: &'a Context<'_>,
 ) -> impl Iterator<Item = WrittenAttribute<'a>> {

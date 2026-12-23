@@ -38,6 +38,7 @@ use crate::{
             errors::ParserErrorType,
             extensions::{
                 modern::{
+                    AttributePosition,
                     AttributeSpecifier,
                     AttributeSyntax,
                     ExtendedType,
@@ -165,8 +166,12 @@ impl<'tu> Parser<'_, 'tu, '_> {
                 continue;
             }
             if self.attribute_starter(Some(token)) {
-                let follows = !list.only_attributes_so_far();
-                let attributes = self.parse_specifier_attributes(follows)?;
+                let position = if list.only_attributes_so_far() {
+                    AttributePosition::Entity
+                } else {
+                    AttributePosition::AfterSpecifier
+                };
+                let attributes = self.parse_positioned_attributes(position)?;
                 let standard = attributes.syntax == AttributeSyntax::Standard;
                 let clang =
                     self.context.configuration.compiler_identity().rules() == RuleSet::Clang;
@@ -178,7 +183,11 @@ impl<'tu> Parser<'_, 'tu, '_> {
                     list.consumed = true;
                     continue;
                 }
-                if follows && standard && clang && list.type_attributes.is_none() {
+                if position == AttributePosition::AfterSpecifier
+                    && standard
+                    && clang
+                    && list.type_attributes.is_none()
+                {
                     list.type_attributes = Some((list.specifiers.extensions, attributes));
                 }
                 list.add_extension(

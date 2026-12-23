@@ -115,6 +115,7 @@ use grammar::{
 pub(crate) use inspection::InspectionOptions;
 use limits::ParserLimits;
 pub(crate) use modern::{
+    AttributePosition,
     AttributeSpecifier,
     AttributeSyntax,
     ExtendedType,

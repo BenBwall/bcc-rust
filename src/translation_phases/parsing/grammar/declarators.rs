@@ -52,13 +52,10 @@ use crate::{
                     GnuKind,
                     GnuValue,
                 },
-                modern::{
-                    ModernKind,
-                    ModernValue,
-                },
                 unexpected_return,
             },
             modern::{
+                AttributePosition,
                 AttributeSpecifier,
                 AttributeSyntax,
                 SpecifierExtension,
@@ -185,7 +182,8 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                 continue;
             }
             if self.attribute_starter(token) {
-                let attributes = self.parse_declarator_attributes(parts)?;
+                let attributes =
+                    self.parse_declarator_attributes(parts, AttributePosition::Entity)?;
                 parts
                     .direct_declarators
                     .push(DirectDeclarator::Attributes(attributes));
@@ -211,7 +209,8 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                 continue;
             }
             if self.attribute_starter(token) {
-                let attributes = self.parse_declarator_attributes(parts)?;
+                let attributes =
+                    self.parse_declarator_attributes(parts, AttributePosition::AfterDeclarator)?;
                 let level = parts.pointer_levels.last().expect("pointer level exists");
                 // Clang takes a standard list after a `*` only before its
                 // qualifiers, and drops one after them with an error
@@ -285,7 +284,8 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                 continue;
             }
             if self.attribute_starter(token) {
-                let attributes = self.parse_declarator_attributes(parts)?;
+                let attributes =
+                    self.parse_declarator_attributes(parts, AttributePosition::Entity)?;
                 parts
                     .direct_declarators
                     .push(DirectDeclarator::Attributes(attributes));
@@ -465,7 +465,8 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                 continue;
             }
             if self.attribute_starter(token) {
-                let attributes = self.parse_declarator_attributes(parts)?;
+                let attributes =
+                    self.parse_declarator_attributes(parts, suffix_attribute_position(parts))?;
                 parts
                     .direct_declarators
                     .push(DirectDeclarator::Attributes(attributes));
@@ -505,7 +506,8 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         loop {
             let token = self.cursor.current();
             if self.attribute_starter(token) {
-                let attributes = self.parse_declarator_attributes(parts)?;
+                let attributes =
+                    self.parse_declarator_attributes(parts, suffix_attribute_position(parts))?;
                 parts
                     .direct_declarators
                     .push(DirectDeclarator::Attributes(attributes));
@@ -776,19 +778,39 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
     }
 
     /// Parses an attribute-specifier sequence at a declarator attachment
-    /// point and merges its provenance into the declarator.
+    /// point, at `position`, and merges its provenance into the declarator.
     /// C23: §6.7.7.1 paragraph 1, p. 126; PDF p. 139.
     fn parse_declarator_attributes(
         &mut self,
         parts: &mut DeclaratorParts<'tu, 'p>,
+        position: AttributePosition,
     ) -> Option<&'tu AttributeSpecifier<'tu>> {
-        let value = self.parse_modern(ModernKind::Attributes, None, self.hard_error_count)?;
-        let ModernValue::Attributes(attributes) = value else {
-            unexpected_return!("declarator attributes protocol: {value:?}")
-        };
+        let attributes = self.parse_positioned_attributes(position)?;
         self.context
             .merge_into(&mut parts.source_vectors, attributes.source_vectors);
         Some(attributes)
+    }
+}
+
+/// The position of an attribute list among a declarator's suffixes: after
+/// an array or function declarator, with only lists between, it appertains
+/// to that type; after the name, a group or anything else, to the declared
+/// entity.
+/// C23: §6.7.7.3 paragraph 1 and §6.7.7.4 paragraph 1, pp. 128-130; PDF
+/// pp. 141-143.
+fn suffix_attribute_position(parts: &DeclaratorParts<'_, '_>) -> AttributePosition {
+    match parts
+        .direct_declarators
+        .iter()
+        .rev()
+        .find(|direct| !matches!(direct, DirectDeclarator::Attributes(_)))
+    {
+        | Some(
+            DirectDeclarator::Array { .. }
+            | DirectDeclarator::Function { .. }
+            | DirectDeclarator::KAndRStyleFunction { .. },
+        ) => AttributePosition::AfterDeclarator,
+        | _ => AttributePosition::Entity,
     }
 }
 
