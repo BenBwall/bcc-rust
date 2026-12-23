@@ -3892,6 +3892,29 @@ in `SemaDecl.cpp`, `emitMultiVersionFunctions` in `CodeGenModule.cpp`):
   `-mavx512f`, external and `static`, against the mathematically correct
   values: no bcc-built program computes a wrong value; the refusals are by
   name.
+  The same caveat covers calls a version's or `target_clones` clone's body
+  makes through a function pointer. Neither compiler knows the pointer's
+  callee, so both pass and return its vectors as the calling body's own
+  instruction set has them, as for a plain `target` function: an `avx2`
+  version or clone returns a 32-byte vector whole in YMM0 from a callee
+  with AVX, so calling a callee whose features differ (one without AVX,
+  returning the unit's way in two XMM registers, or one with AVX-512 where
+  the body has only AVX2, for a 64-byte vector) computes the same wrong
+  value in bcc's program as in Clang's. bcc's direct calls from a version
+  or clone body pass the vectors as the callee takes them; under Clang's
+  identity a `target` version's direct call is refused by name where its
+  features and the callee's would give them different registers, as Clang
+  refuses it, but a clone's is checked by the unit's features, so bcc
+  compiles, right, a clone's call that Clang refuses or (where a later
+  clone has the features) compiles wrong. Measured on 648 programs of a
+  version body calling a `static` or external (bcc- or Clang-built)
+  function directly or through a pointer, for 32- and 64-byte arguments
+  and results, `avx2` and `avx512f` versions and callees, with and without
+  `-mavx` and `-mavx2`, on five arms each: bcc gets right every result
+  Clang's own build gets right and refuses by name only where Clang
+  refuses the call or computes a wrong value; its 360 wrong results are
+  all pointer calls returning a vector to a version whose features the
+  callee's differ from, where Clang's are wrong too.
 - Every unit reads the indirect function's address from the GOT, on both
   back ends, as it reads that of one it only declares, for a plain `ifunc`
   and `target_clones` too: GNU ld fills the GOT and initialized data of a
