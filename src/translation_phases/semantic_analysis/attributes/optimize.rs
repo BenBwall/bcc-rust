@@ -55,7 +55,7 @@ impl Analyzer<'_, '_, '_> {
             let name = self.context.string_cache.intern(attribute.name);
             self.error(
                 SemanticErrorKind::UnknownAttribute,
-                attribute.source,
+                attribute.scope_source,
                 Some(name),
                 None,
             );

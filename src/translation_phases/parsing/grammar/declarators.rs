@@ -467,6 +467,26 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
             if self.attribute_starter(token) {
                 let attributes =
                     self.parse_declarator_attributes(parts, suffix_attribute_position(parts))?;
+                // Clang takes no standard list after an identifier list,
+                // and drops one with an error
+                // (`Parser::ParseFunctionDeclarator`).
+                if attributes.syntax == AttributeSyntax::Standard
+                    && self.context.configuration.compiler_identity().rules() == RuleSet::Clang
+                    && matches!(
+                        parts
+                            .direct_declarators
+                            .iter()
+                            .rev()
+                            .find(|direct| !matches!(direct, DirectDeclarator::Attributes(_))),
+                        Some(DirectDeclarator::KAndRStyleFunction { .. })
+                    )
+                {
+                    self.report(
+                        ParserErrorType::AttributeListNotAllowedHere,
+                        attributes.tokens.first().copied(),
+                    );
+                    continue;
+                }
                 parts
                     .direct_declarators
                     .push(DirectDeclarator::Attributes(attributes));

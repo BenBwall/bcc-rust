@@ -592,11 +592,15 @@ mod tests {
         // TCC compiles both in the native order; Clang ignores the
         // attribute with a warning and the pragma silently.
         directory.write("attribute.c", &format!("{}{ADDRESS}", big[0]));
-        for mode in ["--tcc-mode", "--clang-mode"] {
+        // Each in its own diagnostic format's words.
+        for (mode, warning) in [
+            ("--tcc-mode", "unknown attribute ignored: `scalar_storage_order`"),
+            ("--clang-mode", "unknown attribute 'scalar_storage_order' ignored"),
+        ] {
             let output = directory.bcc(mode, &["-c", "-o", "attribute.o", "attribute.c"]);
             succeeds(&output);
             assert!(
-                stderr(&output).contains("unknown attribute ignored: `scalar_storage_order`"),
+                stderr(&output).contains(warning),
                 "{mode}: {}",
                 stderr(&output)
             );
@@ -829,7 +833,7 @@ mod tests {
         let output = directory.bcc("--clang-mode", &["-fsyntax-only", "sso.c"]);
         succeeds(&output);
         assert!(
-            stderr(&output).contains("unknown attribute ignored: `scalar_storage_order`")
+            stderr(&output).contains("unknown attribute 'scalar_storage_order' ignored")
                 && !stderr(&output).contains("storage order"),
             "{}",
             stderr(&output)

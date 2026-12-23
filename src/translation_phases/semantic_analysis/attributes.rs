@@ -147,6 +147,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         {
             return;
         }
+        self.type_position_verdict(specifier);
         let windows = matches!(
             self.context.configuration.target(),
             Target::WindowsGnu | Target::WindowsMsvc
@@ -191,7 +192,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     SemanticErrorKind::UnknownAttribute
                 };
                 let name = self.context.string_cache.intern(spelling);
-                self.error(kind, attribute.source, Some(name), None);
+                // Clang points at where the attribute begins, its namespace
+                // if it has one (`Sema::DiagnoseUnknownAttribute`).
+                let at = if kind == SemanticErrorKind::UnknownAttribute && !self.gcc_identity() {
+                    self.attribute_extent(specifier, attribute)
+                } else {
+                    attribute.source
+                };
+                self.error(kind, at, Some(name), None);
                 continue;
             };
             if let catalog::Rule::Convention(convention) = rule {
@@ -248,6 +256,30 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.refuse(capability, specifier.source_vectors);
             }
         }
+    }
+
+    /// Where `attribute` of `specifier` is written, from its namespace
+    /// through its arguments' closing parenthesis, as Clang ranges an
+    /// attribute in its diagnostics (`ParsedAttr::getRange`).
+    fn attribute_extent(
+        &mut self,
+        specifier: &AttributeSpecifier<'tu>,
+        attribute: written::WrittenAttribute<'_>,
+    ) -> SourceVectors {
+        let mut extent = Some(attribute.scope_source);
+        let last = match attribute.arguments {
+            | Some(arguments) => specifier.tokens.get(attribute.index + 2 + arguments.len()),
+            | None => specifier.tokens.get(attribute.index),
+        };
+        for token in specifier
+            .tokens
+            .get(attribute.index)
+            .into_iter()
+            .chain(last)
+        {
+            self.context.merge_into(&mut extent, token.source_vectors);
+        }
+        extent.unwrap_or(attribute.source)
     }
 
     /// The entries of `specifier`, with names copied to semantic scratch so
@@ -640,16 +672,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     }
 
     /// Under Clang's rules, gives each attribute of a type position of
-    /// `specifiers` and `declarator` (`Self::type_attribute_lists`) that
-    /// Clang takes for no type its verdict, in Clang's words: an attribute
-    /// Clang does not know is unknown, but after a declarator any `gnu::`
-    /// one is ignored with a warning, as GCC takes it there; any other is
-    /// an error. A type attribute (`vector_size`, `address_space`, a calling
-    /// convention) applies as before, and no other attribute reaches
-    /// anything else (`written::written`). A list the declarators of a
-    /// declaration share is reported once.
-    /// Clang: `ParseDeclarationSpecifiers` in `clang/lib/Parse/ParseDecl.cpp`
-    /// and `processTypeAttrs` in `clang/lib/Sema/SemaType.cpp`.
+    /// `specifiers` and `declarator` (`Self::type_attribute_lists`) its
+    /// verdict (`Self::type_position_verdict`), before the declaration's
+    /// own attributes apply.
     pub(super) fn type_position_attributes(
         &mut self,
         specifiers: Option<&'tu SpecifierExtension<'tu>>,
@@ -658,50 +683,67 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if self.gcc_identity() {
             return;
         }
-        for (specifier, after_specifier) in self.type_attribute_lists(specifiers, declarator) {
-            if specifier.recovered
-                || self
-                    .attributes
-                    .type_lists_reported
-                    .iter()
-                    .any(|&reported| std::ptr::eq(reported, specifier))
+        for (specifier, _) in self.type_attribute_lists(specifiers, declarator) {
+            self.type_position_verdict(specifier);
+        }
+    }
+
+    /// Under Clang's rules, gives each attribute of `specifier`, a standard
+    /// list in a type position, that Clang takes for no type its verdict,
+    /// in Clang's words: an attribute Clang does not know is unknown, but
+    /// after a declarator any `gnu::` one is ignored with a warning, as GCC
+    /// takes it there; any other is an error. A type attribute
+    /// (`vector_size`, `address_space`, a calling convention) applies as
+    /// before, and no other attribute reaches anything else
+    /// (`written::written`). Each list gets its verdict once, whether a
+    /// declaration or a type name holds it.
+    /// Clang: `ParseDeclarationSpecifiers` in `clang/lib/Parse/ParseDecl.cpp`
+    /// and `processTypeAttrs` in `clang/lib/Sema/SemaType.cpp`.
+    fn type_position_verdict(&mut self, specifier: &'tu AttributeSpecifier<'tu>) {
+        let after_specifier = match specifier.position {
+            | AttributePosition::AfterSpecifier => true,
+            | AttributePosition::AfterDeclarator => false,
+            | AttributePosition::Entity => return,
+        };
+        if self.gcc_identity()
+            || specifier.syntax != AttributeSyntax::Standard
+            || specifier.recovered
+            || self
+                .attributes
+                .type_lists_reported
+                .insert(std::ptr::from_ref(specifier).addr(), ())
+                .is_some()
+        {
+            return;
+        }
+        for attribute in self.copy_written_attributes(specifier, |_| true, true) {
+            if catalog::rule(
+                specifier.syntax,
+                attribute.namespace,
+                attribute.name,
+                self.context.configuration,
+            )
+            .is_none()
+                || catalog::clang_type_attribute(attribute.name, after_specifier)
             {
                 continue;
             }
-            self.attributes.type_lists_reported.push(specifier);
-            for attribute in self.copy_written_attributes(specifier, |_| true, true) {
-                if catalog::rule(
-                    specifier.syntax,
-                    attribute.namespace,
-                    attribute.name,
-                    self.context.configuration,
-                )
-                .is_none()
-                    || catalog::clang_type_attribute(attribute.name, after_specifier)
-                {
-                    continue;
-                }
-                let ignored = !after_specifier && attribute.namespace == Some("gnu");
-                if !ignored && !catalog::clang_knows_spelling(attribute.namespace, attribute.name) {
-                    let spelling = match attribute.namespace {
-                        | Some(namespace) => crate::diagnostics::format_in!(
-                            self.scratch,
-                            "{namespace}::{}",
-                            attribute.name
-                        ),
-                        | None => attribute.name,
-                    };
-                    let name = self.context.string_cache.intern(spelling);
-                    self.error(
-                        SemanticErrorKind::UnknownAttribute,
-                        attribute.scope_source,
-                        Some(name),
-                        None,
-                    );
-                    continue;
-                }
-                self.type_position_attribute(attribute, ignored);
+            let ignored = !after_specifier && attribute.namespace == Some("gnu");
+            if !ignored && !catalog::clang_knows_spelling(attribute.namespace, attribute.name) {
+                let spelling = match attribute.namespace {
+                    | Some(namespace) => crate::diagnostics::format_in!(
+                        self.scratch,
+                        "{namespace}::{}",
+                        attribute.name
+                    ),
+                    | None => attribute.name,
+                };
+                let name = self.context.string_cache.intern(spelling);
+                let at = self.attribute_extent(specifier, attribute);
+                self.error(SemanticErrorKind::UnknownAttribute, at, Some(name), None);
+                continue;
             }
+            self.type_position_attribute(attribute, ignored);
         }
     }
 

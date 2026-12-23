@@ -1,6 +1,6 @@
-sema-fallthrough-placement-clang.c:18:14: warning: unknown attribute ignored: `clang::fallthrough` [-Wunknown-attributes]
+sema-fallthrough-placement-clang.c:18:7: warning: unknown attribute 'clang::fallthrough' ignored [-Wunknown-attributes]
    18 |     [[clang::fallthrough]];
-      |              ^~~~~~~~~~~
+      |       ^~~~~~~~~~~~~~~~~~
 sema-fallthrough-placement-clang.c:19:3: warning: unannotated fall-through between switch labels [-Wimplicit-fallthrough]
    19 |   case 6:
       |   ^

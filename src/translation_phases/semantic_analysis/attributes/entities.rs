@@ -791,7 +791,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             let name = self.context.string_cache.intern(attribute.name);
             self.error(
                 SemanticErrorKind::UnknownAttribute,
-                attribute.source,
+                attribute.scope_source,
                 Some(name),
                 None,
             );
@@ -2484,10 +2484,11 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// apply `nonstring`: `Some(true)` after a declaration specifier,
     /// `Some(false)` after an array or function declarator.
     pub(super) type_position: Option<bool>,
-    /// The attribute lists of a type position already reported
-    /// (`Analyzer::type_position_attributes`), which the declarators of one
-    /// declaration share.
-    pub(super) type_lists_reported: ArenaVec<'s, &'tu AttributeSpecifier<'tu>>,
+    /// The attribute lists of a type position already given their verdict
+    /// (`Analyzer::type_position_verdict`), by address: the declarators of
+    /// one declaration share a list, and the declaration and the list's own
+    /// check both reach it.
+    pub(super) type_lists_reported: ArenaMap<'s, usize, ()>,
     /// The `optimize` lists of the declaration being analyzed, a pragma's
     /// first (`optimize.rs`).
     pub(super) optimize_texts: ArenaVec<'s, super::optimize::OptimizeText<'s>>,
@@ -2571,7 +2572,7 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             dll:                 ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             declaration_start:   None,
             type_position:       None,
-            type_lists_reported: ArenaVec::new_in(scratch),
+            type_lists_reported: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             optimize_texts:      ArenaVec::new_in(scratch),
             declaration_static:  false,
             pointer_formats:     ArenaMap::with_hasher_in(FxBuildHasher, scratch),

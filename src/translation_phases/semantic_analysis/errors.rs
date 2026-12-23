@@ -4177,6 +4177,13 @@ impl SemanticError {
                     format_in!(arena, "'{name}' attribute ignored"),
                     Some("attributes"),
                 )),
+            // Clang 23 names the attribute as written
+            // (`Sema::DiagnoseUnknownAttribute`).
+            | (F::Clang, SemanticErrorKind::UnknownAttribute) =>
+                return Some((
+                    format_in!(arena, "unknown attribute '{name}' ignored"),
+                    Some("unknown-attributes"),
+                )),
             // GCC 14 names a scope it does not know as such on a
             // declaration (`decl_attributes` in `attribs.cc`); Clang's
             // identity keeps bcc's words.
