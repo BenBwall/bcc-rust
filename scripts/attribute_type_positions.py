@@ -3,11 +3,15 @@ knows, written where a standard list appertains to a type.
 
 Each name the catalog lists (`attributes/catalog/spellings.rs`, Clang's
 names, and `attributes/catalog/gcc.rs`, GCC's) is written as `gnu::name`,
-and as `clang::name` or the bare standard name where that spelling exists,
-after the last declaration specifier, after a `*` and after an array
-declarator, one declaration a line. A unit holds every name of one position;
-each line's verdict is the most severe diagnostic the compiler gives on it
-(`error`, `warning` or `none`). `--write` stores the verdicts in
+and as `clang::name` or the bare standard name where that spelling exists;
+a name that takes arguments is written a second time with a valid argument
+list (`ARGUMENTS`). Every spelling stands in each position of `POSITIONS`:
+after the last declaration specifier, after a `*`, after an array or a
+function declarator, and beside a calling convention, one declaration a
+line. A unit holds every spelling of one position after the `PRELUDE` line,
+which declares what arguments name; each line's verdict is the most severe
+diagnostic the compiler gives on it (`error`, `warning` or `none`).
+`--write` stores the positions and the verdicts in
 `tests/fixtures/semantic/attribute-type-positions.list`, which
 `tests/integration/unterminated_strings.rs` replays through bcc's Clang and
 GCC identities; `--check` compares them. A name added to the catalog is
@@ -23,17 +27,88 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 CATALOG = ROOT / "src" / "translation_phases" / "semantic_analysis" / "attributes" / "catalog"
 FIXTURE = ROOT / "tests" / "fixtures" / "semantic" / "attribute-type-positions.list"
+# Each position's declaration and the options it needs: a calling
+# convention keyword needs Microsoft extensions. GCC 14 knows no such
+# keyword on x86-64 Linux, so it rejects those lines whatever the attribute.
 POSITIONS = {
-    "specifier": "int [[{attribute}]] v{index};",
-    "pointer": "int * [[{attribute}]] p{index};",
-    "array": "int a{index}[2] [[{attribute}]];",
+    "specifier": ("int [[{attribute}]] v{index};", ""),
+    "pointer": ("int * [[{attribute}]] p{index};", ""),
+    "array": ("int a{index}[2] [[{attribute}]];", ""),
+    "function": ("int f{index}(void) [[{attribute}]];", ""),
+    "cconv-specifier": ("int [[{attribute}]] __cdecl c{index}(void);", "-fms-extensions"),
+    "cconv-function": ("int __cdecl d{index}(void) [[{attribute}]];", "-fms-extensions"),
+    "cconv-pointer": ("int (__cdecl * [[{attribute}]] q{index})(void);", "-fms-extensions"),
 }
+# What the arguments below name, the first line of every unit.
+PRELUDE = "void cl(void *); int t;"
 STANDARD = ("deprecated", "maybe_unused", "nodiscard", "noreturn", "fallthrough",
             "unsequenced", "reproducible")
+# A valid argument list for each attribute that takes one, written beside
+# the argumentless spelling.
+ARGUMENTS = {
+    "abi_tag": '("x")',
+    "access": "(read_only, 1)",
+    "address_space": "(1)",
+    "alias": '("t")',
+    "aligned": "(16)",
+    "alloc_align": "(1)",
+    "alloc_size": "(1)",
+    "annotate": '("x")',
+    "assume": "(1)",
+    "assume_aligned": "(16)",
+    "btf_decl_tag": '("x")',
+    "btf_type_tag": '("x")',
+    "callee_pop_aggregate_return": "(1)",
+    "cleanup": "(cl)",
+    "constructor": "(101)",
+    "copy": "(t)",
+    "deprecated": '("x")',
+    "destructor": "(101)",
+    "error": '("x")',
+    "ext_vector_type": "(4)",
+    "fd_arg": "(1)",
+    "fd_arg_read": "(1)",
+    "fd_arg_write": "(1)",
+    "fentry_name": '("x")',
+    "fentry_section": '("x")',
+    "format": "(printf, 1, 2)",
+    "format_arg": "(1)",
+    "function_return": '("keep")',
+    "hardbool": "(0, 1)",
+    "ifunc": '("t")',
+    "indirect_branch": '("keep")',
+    "min_vector_width": "(128)",
+    "mode": "(SI)",
+    "no_sanitize": '("address")',
+    "nodiscard": '("x")',
+    "nonnull": "(1)",
+    "null_terminated_string_arg": "(1)",
+    "optimize": '("O3")',
+    "patchable_function_entry": "(1)",
+    "regparm": "(2)",
+    "scalar_storage_order": '("big-endian")',
+    "section": '("s")',
+    "sentinel": "(0)",
+    "strict_flex_array": "(1)",
+    "symver": '("t@V1")',
+    "target": '("avx2")',
+    "target_clones": '("avx2", "default")',
+    "target_version": '("default")',
+    "tls_model": '("initial-exec")',
+    "unavailable": '("x")',
+    "vector_size": "(16)",
+    "visibility": '("hidden")',
+    "warn_if_not_aligned": "(8)",
+    "warning": '("x")',
+    "xray_log_args": "(1)",
+    "zero_call_used_regs": '("all")',
+}
 HEADER = """\
 # Clang 23's and GCC 14's verdict on each attribute the catalog knows where
-# a standard list appertains to a type: position|attribute|clang|gcc, each
-# verdict the most severe diagnostic on the line (error, warning or none).
+# a standard list appertains to a type. An `@position` line gives a
+# position's name, declaration and options, `@prelude` the first line of
+# every unit; each other line is position|attribute|clang|gcc, each verdict
+# the most severe diagnostic on the line (error, warning or none).
 # Regenerate with scripts/attribute_type_positions.py --clang <clang>
 # --gcc <gcc-14> --write.
 """
@@ -41,33 +116,39 @@ HEADER = """\
 
 def attributes():
     """The spellings to sweep, in order."""
-    clang = re.findall(r'\("([A-Za-z_0-9]+)",\s*([A-Z_| ]+)\)', (CATALOG / "spellings.rs").read_text())
+    clang = re.findall(r'\(\s*"([A-Za-z_0-9]+)",\s*([A-Z_| ]+?),?\s*\)', (CATALOG / "spellings.rs").read_text())
     gcc = re.findall(r'\("([A-Za-z_0-9]+)", \d', (CATALOG / "gcc.rs").read_text())
     names = sorted({name for name, _ in clang} | set(gcc))
     scoped = {name for name, flags in clang if "CLANG_SCOPE" in flags}
     spellings = []
     for name in names:
-        spellings.append(f"gnu::{name}")
-        if name in scoped:
-            spellings.append(f"clang::{name}")
-    spellings.extend(STANDARD)
+        for spelling in [f"gnu::{name}"] + ([f"clang::{name}"] if name in scoped else []):
+            spellings.append(spelling)
+            if name in ARGUMENTS:
+                spellings.append(spelling + ARGUMENTS[name])
+    for name in STANDARD:
+        spellings.append(name)
+        if name in ARGUMENTS:
+            spellings.append(name + ARGUMENTS[name])
     return spellings
 
 
 def unit(position, spellings):
-    return "".join(POSITIONS[position].format(attribute=attribute, index=index) + "\n"
-                   for index, attribute in enumerate(spellings))
+    template = POSITIONS[position][0]
+    return PRELUDE + "\n" + "".join(template.format(attribute=attribute, index=index) + "\n"
+                                    for index, attribute in enumerate(spellings))
 
 
 def verdicts(command, path, lines):
-    """The most severe diagnostic of each of the `lines` lines."""
+    """The most severe diagnostic of each of the `lines` lines after the
+    prelude."""
     result = subprocess.run([*command, str(path)], capture_output=True, text=True)
     worst = ["none"] * lines
     pattern = re.compile(rf"^{re.escape(str(path))}:(\d+):\d+: (error|warning):")
     for line in result.stderr.splitlines():
         match = pattern.match(line)
         if match:
-            number = int(match.group(1)) - 1
+            number = int(match.group(1)) - 2
             if 0 <= number < lines and worst[number] != "error":
                 worst[number] = match.group(2)
     return worst
@@ -82,14 +163,17 @@ def main():
     mode.add_argument("--check", action="store_true")
     args = parser.parse_args()
     spellings = attributes()
-    rows = []
+    rows = [f"@prelude|{PRELUDE}\n"]
+    rows.extend(f"@position|{position}|{template}|{options}\n"
+                for position, (template, options) in POSITIONS.items())
     with tempfile.TemporaryDirectory() as directory:
-        for position in POSITIONS:
+        for position, (_, options) in POSITIONS.items():
             path = Path(directory) / f"{position}.c"
             path.write_text(unit(position, spellings))
-            clang = verdicts([args.clang, "--target=x86_64-unknown-linux-gnu", "-std=c23",
+            extra = options.split()
+            clang = verdicts([args.clang, "--target=x86_64-unknown-linux-gnu", "-std=c23", *extra,
                               "-ferror-limit=0", "-fsyntax-only"], path, len(spellings))
-            gcc = verdicts([args.gcc, "-std=c23", "-fsyntax-only"], path, len(spellings))
+            gcc = verdicts([args.gcc, "-std=c23", *extra, "-fsyntax-only"], path, len(spellings))
             rows.extend(f"{position}|{attribute}|{c}|{g}\n"
                         for attribute, c, g in zip(spellings, clang, gcc))
     text = HEADER + "".join(rows)

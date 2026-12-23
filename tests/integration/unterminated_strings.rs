@@ -498,57 +498,49 @@ mod tests {
         assert!(text(&output.stderr).is_empty(), "{}", text(&output.stderr));
     }
 
-    /// Every attribute bcc's catalog knows, written where a standard list
-    /// appertains to a type, as `scripts/attribute_type_positions.py`
+    /// Every attribute bcc's catalog knows, with and without a valid
+    /// argument list, written where a standard list appertains to a type
+    /// (after the specifiers, a `*`, an array or a function declarator, and
+    /// beside a calling convention), as `scripts/attribute_type_positions.py`
     /// recorded Clang 23's and GCC 14's verdicts on it: under each
-    /// identity, bcc rejects no line its compiler accepts, but the seven
-    /// argumentless `gnu::error`, `gnu::warning`, `gnu::mode` and
-    /// `gnu::vector_size` lines whose arguments bcc checks where Clang
-    /// ignores the attribute, as `main` did.
+    /// identity, bcc rejects no line its compiler accepts, but the
+    /// `ACCEPTED_GAPS` lines. The fixture gives each position's declaration
+    /// and options.
     #[test]
     fn no_attribute_in_a_type_position_is_rejected_where_its_compiler_accepts_it() {
-        const POSITIONS: [(&str, &str); 3] = [
-            ("specifier", "int [[{}]] v{};"),
-            ("pointer", "int * [[{}]] p{};"),
-            ("array", "int a{1}[2] [[{0}]];"),
-        ];
-        const ACCEPTED_GAPS: [(&str, &str); 7] = [
-            ("specifier", "gnu::vector_size"),
-            ("pointer", "gnu::error"),
-            ("pointer", "gnu::mode"),
-            ("pointer", "gnu::warning"),
-            ("array", "gnu::error"),
-            ("array", "gnu::mode"),
-            ("array", "gnu::warning"),
-        ];
         let fixture = include_str!("../fixtures/semantic/attribute-type-positions.list");
-        let rows: Vec<Vec<&str>> = fixture
-            .lines()
-            .filter(|line| !line.starts_with('#'))
-            .map(|line| line.split('|').collect())
-            .collect();
+        let mut prelude = "";
+        let mut positions = Vec::new();
+        let mut rows: Vec<Vec<&str>> = Vec::new();
+        for line in fixture.lines().filter(|line| !line.starts_with('#')) {
+            if let Some(text) = line.strip_prefix("@prelude|") {
+                prelude = text;
+            } else if let Some(position) = line.strip_prefix("@position|") {
+                positions.push(position.splitn(3, '|').collect::<Vec<_>>());
+            } else {
+                rows.push(line.split('|').collect());
+            }
+        }
+        assert_eq!(positions.len(), 7, "{positions:?}");
         let mut rejected = Vec::new();
-        for (position, template) in POSITIONS {
-            let lines: Vec<&Vec<&str>> = rows.iter().filter(|row| row[0] == position).collect();
-            let source: String = lines
-                .iter()
-                .enumerate()
-                .map(|(index, row)| {
-                    let line = if position == "array" {
-                        template
-                            .replace("{1}", &index.to_string())
-                            .replace("{0}", row[1])
-                    } else {
-                        template
-                            .replacen("{}", row[1], 1)
-                            .replacen("{}", &index.to_string(), 1)
-                    };
-                    line + "\n"
-                })
-                .collect();
+        for position in &positions {
+            let &[name, template, options] = position.as_slice() else {
+                panic!("{position:?}")
+            };
+            let lines: Vec<&Vec<&str>> = rows.iter().filter(|row| row[0] == name).collect();
+            let mut source = format!("{prelude}\n");
+            for (index, row) in lines.iter().enumerate() {
+                source += &template
+                    .replace("{attribute}", row[1])
+                    .replace("{index}", &index.to_string());
+                source.push('\n');
+            }
             for (column, identity) in [(2, "clang"), (3, "gcc")] {
                 let identity = format!("--compiler-identity={identity}");
-                let output = bcc(&[&identity, "-std=c23", "-ferror-limit=0", "--input", &source]);
+                let mut args = vec![identity.as_str(), "-std=c23", "-ferror-limit=0"];
+                args.extend(options.split_whitespace());
+                args.extend(["--input", &source]);
+                let output = bcc(&args);
                 let stderr = text(&output.stderr);
                 for line in stderr.lines() {
                     let Some(rest) = line.strip_prefix("<input>:") else {
@@ -559,18 +551,43 @@ mod tests {
                     if !fields.nth(1).unwrap_or_default().starts_with(" error") {
                         continue;
                     }
-                    let row = lines[number - 1];
+                    // The prelude is the first line.
+                    let row = lines[number - 2];
                     if row[column] != "error"
-                        && !ACCEPTED_GAPS.contains(&(position, row[1]))
-                        && !rejected.contains(&(position, row[1], identity.clone()))
+                        && !ACCEPTED_GAPS.contains(&(name, row[1]))
+                        && !rejected.contains(&(name, row[1], identity.clone()))
                     {
-                        rejected.push((position, row[1], identity.clone()));
+                        rejected.push((name, row[1], identity.clone()));
                     }
                 }
             }
         }
         assert!(rejected.is_empty(), "{rejected:?}");
     }
+
+    /// Lines of the type-position fixture bcc rejects although the
+    /// compiler it follows accepts them, as `main` did: Clang ignores an
+    /// argumentless `gnu::vector_size` after the specifiers with a warning,
+    /// which bcc rejects as invalid; GCC ignores a declaration attribute in
+    /// a type position with a warning (`alias`, `error`, `warning`), which
+    /// GCC's identity applies to the declaration and checks there; and GCC
+    /// warns of `nonnull` naming a parameter a function lacks and knows no
+    /// `selectany` off Windows, both of which bcc rejects.
+    const ACCEPTED_GAPS: [(&str, &str); 13] = [
+        ("specifier", "gnu::vector_size"),
+        ("cconv-specifier", "gnu::vector_size"),
+        ("specifier", "gnu::alias(\"t\")"),
+        ("specifier", "gnu::error(\"x\")"),
+        ("specifier", "gnu::warning(\"x\")"),
+        ("pointer", "gnu::alias(\"t\")"),
+        ("pointer", "gnu::error(\"x\")"),
+        ("pointer", "gnu::warning(\"x\")"),
+        ("array", "gnu::alias(\"t\")"),
+        ("array", "gnu::error(\"x\")"),
+        ("array", "gnu::warning(\"x\")"),
+        ("function", "gnu::nonnull(1)"),
+        ("function", "gnu::selectany"),
+    ];
 
     fn bcc(args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
