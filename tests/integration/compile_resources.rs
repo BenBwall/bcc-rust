@@ -288,14 +288,13 @@ mod tests {
 
     /// Runs the compiler as [`run_within`] does on `source` at `size` and at
     /// a quarter of it, [`LINEAR_TIMES`] times each, and fails unless the
-    /// least processor time of the larger input is less than eight times
-    /// the least of the smaller: four times the input may cost four times
-    /// as much, where a cost that grows with its square costs sixteen. The
-    /// least of several runs is the measure contention inflates least: one
-    /// run of each, retried once, failed once in 100 runs of the module on
-    /// a loaded machine, where these inputs' single runs measure 2.4 to 5.5
-    /// times. Each run keeps to `budget`, whose wall time only stops a run
-    /// that never ends.
+    /// larger input takes less than eight times the processor time of the
+    /// smaller in one of the pairs ([`least_ratio`]): four times the input
+    /// may cost four times as much, where a cost that grows with its square
+    /// costs sixteen in every pair. One run of each, retried once, failed
+    /// once in 100 runs of the module on a loaded machine, where these
+    /// inputs' single runs measure 2.4 to 5.5 times. Each run keeps to
+    /// `budget`, whose wall time only stops a run that never ends.
     fn assert_linear_within(
         size: usize,
         source: impl Fn(usize) -> String,
@@ -304,20 +303,35 @@ mod tests {
         budget: Budget,
     ) {
         let (few, many) = (source(size / 4), source(size));
-        let mut references = Vec::new();
-        let mut larger = Vec::new();
-        for _ in 0..LINEAR_TIMES {
-            references.push(run_within(&few, args, compile, budget));
-            larger.push(run_within(&many, args, compile, budget));
-        }
-        let reference = references.into_iter().min().unwrap();
-        let measured = larger.into_iter().min().unwrap();
+        let pairs: Vec<_> = (0..LINEAR_TIMES)
+            .map(|_| {
+                let reference = run_within(&few, args, compile, budget);
+                (run_within(&many, args, compile, budget), reference)
+            })
+            .collect();
+        let (measured, reference) = least_ratio(&pairs);
         eprintln!("{args:?}: {measured:?} for {size}, {reference:?} for a quarter");
         assert!(
             measured < reference * 8,
-            "{args:?}: {size} against a quarter took {measured:?} and {reference:?} of processor \
-             time at least; the bound is eight times"
+            "{args:?}: {size} against a quarter took {pairs:?} of processor time; the bound is \
+             eight times in one pair"
         );
+    }
+
+    /// The pair of processor times, a larger input's and the smaller one's
+    /// run just before it, whose ratio is least. Each pair ran under much
+    /// the same load, which a ratio cancels, and a pair that a burst of
+    /// load disturbed is passed over; the least time of each size alone
+    /// could set a run of the smaller input that met a quiet moment against
+    /// larger ones that met none, and did once in 100 loaded runs of the
+    /// module (over eight times for `conditional_operands_stay_linear`).
+    fn least_ratio(pairs: &[(Duration, Duration)]) -> (Duration, Duration) {
+        *pairs
+            .iter()
+            .min_by(|a, b| {
+                (a.0.as_nanos() * b.1.as_nanos()).cmp(&(b.0.as_nanos() * a.1.as_nanos()))
+            })
+            .unwrap()
     }
 
     /// How many times [`assert_linear_within`] runs each of its inputs.
@@ -344,8 +358,9 @@ mod tests {
     /// a peak whose square term is as large as its linear term at the full
     /// size grows about seven times as much, and a square alone sixteen.
     ///
-    /// The processor time of each of the two larger sizes is the least of
-    /// [`TIMES`] runs, the measure contention inflates least; the sizes keep
+    /// The processor times are compared in the pair, of [`TIMES`] runs of
+    /// the quarter each followed by one of the whole, whose ratio is least
+    /// ([`least_ratio`]); the sizes keep
     /// the quarter's run several times the compiler's start (6 ms in a debug
     /// build), which would otherwise make growth look slower than it is.
     /// Every run of one input must report the same committed peak. `budget`
@@ -365,19 +380,21 @@ mod tests {
             quarters.push(run_child(&quarter, args, false, budget));
             wholes.push(run_child(&whole, args, false, budget));
         }
-        let least = |runs: &[Run]| {
+        let committed = |runs: &[Run]| {
             assert!(
                 runs.iter().all(|run| run.committed == runs[0].committed),
                 "{args:?}: one input committed {:?} bytes",
                 runs.iter().map(|run| run.committed).collect::<Vec<_>>()
             );
-            (
-                runs.iter().map(|run| run.processor).min().unwrap(),
-                runs[0].committed,
-            )
+            runs[0].committed
         };
-        let (reference, quarter_peak) = least(&quarters);
-        let (measured, whole_peak) = least(&wholes);
+        let (quarter_peak, whole_peak) = (committed(&quarters), committed(&wholes));
+        let pairs: Vec<_> = wholes
+            .iter()
+            .zip(&quarters)
+            .map(|(whole, quarter)| (whole.processor, quarter.processor))
+            .collect();
+        let (measured, reference) = least_ratio(&pairs);
         let largest = wholes.pop().unwrap();
         assert!(
             !largest.messages.contains("nesting depth limit"),
@@ -413,8 +430,8 @@ mod tests {
         (largest.status, largest.messages)
     }
 
-    /// How many times [`assert_growth_linear`] runs each of its two larger
-    /// inputs for the least processor time. With three, 300 runs of each
+    /// How many pairs of runs of its two larger inputs
+    /// [`assert_growth_linear`] times. With three, 300 runs of each
     /// shape alone and beside a second copy of the tests reached 6.09 times
     /// at most, for the recovered conditionals, whose time grows a little
     /// faster than their size; five keep that further below the bound.
