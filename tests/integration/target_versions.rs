@@ -1030,8 +1030,10 @@ int main(void) {
             .lines()
             .find_map(|line| line.strip_prefix("function @twice("))
             .and_then(|rest| rest.split_once(") internal"))
-            .map(|(parameters, _)| format!("({parameters})"))
-            .unwrap_or_else(|| panic!("no definition of twice\n{ir}"));
+            .map_or_else(
+                || panic!("no definition of twice\n{ir}"),
+                |(parameters, _)| format!("({parameters})"),
+            );
         assert!(definition.contains("wide"), "{definition}");
         let mut body = "";
         let mut checked = 0;

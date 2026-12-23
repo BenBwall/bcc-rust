@@ -1403,7 +1403,7 @@ static long long _mm_tzcnt_64(unsigned long long x) { return x != 0; }
         .concat());
         assert!(built.status.success(), "{context}: {}", text(&built.stderr));
         if without_avx512 {
-            let Some(evex) = first_evex_instruction(&executable) else {
+            let Ok(evex) = first_evex_instruction(&executable) else {
                 eprintln!("note: no objdump runs to check its code; skipping {context}");
                 std::fs::remove_file(&executable).unwrap();
                 return None;
@@ -1429,32 +1429,29 @@ static long long _mm_tzcnt_64(unsigned long long x) { return x != 0; }
     /// The first instruction of `executable` that `objdump -d` shows with an
     /// EVEX prefix, the encoding of every AVX-512 instruction: in 64-bit
     /// mode byte 0x62 begins one, after segment and address-size prefixes
-    /// only (Intel SDM vol. 2A §2.7.1). None where no `objdump` runs (the
-    /// pinned LLVM toolchain builds no `llvm-objdump`).
-    fn first_evex_instruction(executable: &Path) -> Option<Option<String>> {
+    /// only (Intel SDM vol. 2A §2.7.1). An error where no `objdump` runs
+    /// (the pinned LLVM toolchain builds no `llvm-objdump`).
+    fn first_evex_instruction(executable: &Path) -> std::io::Result<Option<String>> {
         let output = Command::new("objdump")
             .args(["-d", "-w"])
             .arg(executable)
-            .output()
-            .ok()?;
+            .output()?;
         assert!(output.status.success(), "{}", text(&output.stderr));
-        Some(
-            text(&output.stdout)
-                .lines()
-                .find(|line| {
-                    let mut fields = line.split('\t');
-                    let (Some(address), Some(bytes), Some(_)) =
-                        (fields.next(), fields.next(), fields.next())
-                    else {
-                        return false;
-                    };
-                    address.trim_end().ends_with(':')
-                        && bytes.split_whitespace().find(|byte| {
-                            !matches!(*byte, "26" | "2e" | "36" | "3e" | "64" | "65" | "67")
-                        }) == Some("62")
-                })
-                .map(str::to_owned),
-        )
+        Ok(text(&output.stdout)
+            .lines()
+            .find(|line| {
+                let mut fields = line.split('\t');
+                let (Some(address), Some(bytes), Some(_)) =
+                    (fields.next(), fields.next(), fields.next())
+                else {
+                    return false;
+                };
+                address.trim_end().ends_with(':')
+                    && bytes.split_whitespace().find(|byte| {
+                        !matches!(*byte, "26" | "2e" | "36" | "3e" | "64" | "65" | "67")
+                    }) == Some("62")
+            })
+            .map(str::to_owned))
     }
 
     /// `_xgetbv` under each identity: Clang's macro names the builtin a
