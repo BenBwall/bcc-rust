@@ -1781,6 +1781,25 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         Ok(())
     }
 
+    /// Whether a call whose fixed parameters have the C types `named`
+    /// passes and returns its values alike under `vectors`, the callee's
+    /// convention, and `body`, the calling body's own: the registers a
+    /// callee names for its result ([`Self::function_vectors`]) are its own
+    /// convention's, and [`Self::check_callee_registers`] decides whether
+    /// the caller reaches them.
+    pub(super) fn passes_alike(
+        &self,
+        named: impl IntoIterator<Item = TypeId> + Clone,
+        result: TypeId,
+        variadic: bool,
+        (vectors, body): (VectorAvx, VectorAvx),
+        scratch: &Bump,
+    ) -> Result<bool, LoweringErrorKind> {
+        Ok(self
+            .signature_of(named.clone(), result, variadic, vectors, scratch)?
+            .same_but_pieces(self.signature_of(named, result, variadic, body, scratch)?))
+    }
+
     /// Refuses a direct call, of `signature` under the callee's convention,
     /// from the code of function `calling` (or a file's initializer) to
     /// `callee`, that passes or returns a vector travelling whole in vector

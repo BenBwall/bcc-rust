@@ -1293,7 +1293,7 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                 let align = registers.align.bytes().max(8).min(if offset == 0 {
                     u64::MAX
                 } else {
-                    offset & offset.wrapping_neg()
+                    offset.isolate_lowest_one()
                 });
                 let bytes = self.whole_vector_bytes(address, piece, align);
                 let frozen = if self.signature.result_noundef {

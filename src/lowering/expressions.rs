@@ -2956,22 +2956,12 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         // build of the call passes them so.
         // The `...` travel on the stack whatever the features.
         let named = items[..fixed.min(items.len())].iter().map(|item| item.ty);
-        // The registers a callee names for its result
-        // (`Unit::function_vectors`) are its own convention's, and
-        // `check_callee_registers` decides whether the caller reaches them.
         if own_avx.is_some()
             && clone_direct.is_none()
-            && !self
-                .unit
-                .signature_of(named.clone(), result, variadic, vectors, self.scratch)
+            && !(self.unit)
+                .passes_alike(named, result, variadic, (vectors, caller_vectors), self.scratch)
                 .map_err(|kind| at(kind, source))?
-                .same_but_pieces(
-                    self.unit
-                        .signature_of(named, result, variadic, caller_vectors, self.scratch)
-                        .map_err(|kind| at(kind, source))?,
-                )
-        {
-            return Err(LoweringError::unsupported(Construct::AvxCallee, source));
+        {            return Err(LoweringError::unsupported(Construct::AvxCallee, source));
         }
         // LLVM splits a vector over the widest registers the function has,
         // so a direct call receives one in the callee's registers, or is
