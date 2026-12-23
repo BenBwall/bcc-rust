@@ -1948,6 +1948,17 @@ attribute catalog exactly as bundled Clang does for the selected target
 (`external_source_symbol` is 20230206), including attributes that bcc
 refuses or only accepts, and 0 for other names and vendors; see
 [the attribute status](#gnu-entity-attributes-and-attribute-status-2026-10-14).
+The answers come from a table generated from the pinned Clang for every bcc
+target (`scripts/clang_attribute_spellings.py`, checked in CI). Since PR
+#562 (2026-12-23) the WebAssembly targets answer as Clang does there, 22
+answers for 11 names that changed from the x86-64 table they used before:
+`__has_attribute` and `__has_c_attribute(gnu::...)` of `interrupt`,
+`nocf_check`, `model`, `no_caller_saved_registers`,
+`patchable_function_entry`, `force_align_arg_pointer` and `function_return`
+are now 0, as is `__has_attribute` and `__has_c_attribute(clang::...)` of
+`preserve_none`, while `__has_attribute` and `__has_c_attribute(clang::...)`
+of `import_module`, `import_name` and `export_name` are now 1. The x86-64
+targets answer as before.
 
 Under the GCC identity the queries answer as GCC 14.2 does
 (`catalog/gcc.rs`, read from GCC 14.2's `cc1` for x86-64 Linux, plus the
@@ -4472,11 +4483,17 @@ Windows targets and `ifunc` only for glibc. Non-Windows
 `__declspec(dllimport)` and `__declspec(dllexport)` warn under
 `-Wignored-attributes`; their GNU spellings remain unknown, and attribute
 availability queries remain zero. Unknown names warn as Clang's `-Wunknown-attributes`
-("unknown attribute ignored"); a vendor prefix other than `gnu::` or
-`clang::` is unknown, as in Clang. GCC attributes Clang lacks that bcc
-accepts (`noipa`, `access`, `optimize` and others in the table) keep their
-GNU and `gnu::` spellings, while `__has_attribute` answers Clang's 0 for
-them under the Clang identities and GCC's answer under the GCC identity. Under the GCC identity only, GCC's `scalar_storage_order` (GNU and
+("unknown attribute 'gnu::name' ignored", at the namespace, ranged through
+the name, and for a GNU list through its arguments, as Clang ranges them); a
+vendor prefix other than `gnu::` or `clang::` is unknown, as in Clang. GCC
+attributes Clang lacks (`noipa`, `access`, `optimize`, `copy`, `noplt` and
+the others the table marks GCC-only) are unknown under the Clang identity in
+their GNU and `gnu::` spellings since 2026-12-23, as in Clang: they get
+Clang's unknown-attribute warning and mean nothing (`noipa` no longer marks a
+function `noinline` there, as Clang does not); `__has_attribute` answers
+Clang's 0 for them. The GCC identity keeps GCC's meaning and answers, and
+`target_version`, which GCC implements on AArch64 and RISC-V only, gets
+GCC's "not supported on this machine" warning (`-Wattributes`) there. Under the GCC identity only, GCC's `scalar_storage_order` (GNU and
 `gnu::` spellings) follows GCC: a missing or invalid argument is GCC's error;
 on a structure or union definition the last one names the byte order of the
 record's scalars, `"little-endian"` being the native order of every bcc
@@ -4578,8 +4595,9 @@ Implemented meanings, with Clang's applicability diagnostics:
   member or a parameter are errors, as in Clang; `used` there warns.
 - `noinline` and `noipa` keep the bcc inliner from expanding a function and
   mark it `noinline` for LLVM (bcc has no other interprocedural pass, so
-  `noipa` means the same; LLVM's own interprocedural passes do not see it,
-  as Clang, which does not know `noipa`, does not mark it either).
+  `noipa` means the same under the GCC identity; LLVM's own interprocedural
+  passes do not see it). Under the Clang identity `noipa` is unknown and
+  means nothing, as in Clang.
   `always_inline` asks the inliner to expand every direct call it can copy,
   regardless of size, and LLVM to as well; an `always_inline` GNU or C99
   inline body that supplies no external definition becomes a private copy
@@ -5966,13 +5984,15 @@ attribute: a leading sequence of any length belongs to the declaration,
 however written or expanded from a macro; one after the last declaration
 specifier, a `*`, an array or a function declarator belongs to the type
 (the parser records each list's position), where Clang takes only a type
-attribute such as `address_space` or a calling convention. Any other
-attribute there gets one verdict and then means nothing: one Clang does
-not know (GCC's own, such as `gnu::optimize` or `gnu::noipa`, which bcc
-knows under every identity) is unknown, a warning at its namespace, also
-beside a calling convention; after a declarator any other `gnu::` one is
-ignored with `-Wignored-attributes`; the rest are an error ("cannot be
-applied to types"). `written::written`, which every pass reads attributes
+attribute such as `address_space` or a calling convention (the list
+`catalog/type_attributes.rs`, generated from the pinned Clang by
+`scripts/clang_type_attributes.py` and checked in CI). Any other attribute
+there gets one verdict (`catalog::type_position_verdict`) and then means
+nothing: after a declarator any `gnu::` one, known or not, is ignored with
+`-Wignored-attributes`; one Clang knows for some target (`musttail` on
+WebAssembly without `-mtail-call` too) is an error ("cannot be
+applied to types"), both marked with a caret alone, as Clang marks them;
+any other is unknown, a warning at its namespace. `written::written`, which every pass reads attributes
 through, leaves those attributes out, so none has its arguments checked,
 applies to anything or is reported again, in a declaration or a type
 name (`sizeof(int [[gnu::aligned(16)]])` is an error, as in Clang):
