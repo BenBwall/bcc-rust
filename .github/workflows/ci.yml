@@ -210,6 +210,10 @@ jobs:
           host=$(rustc -vV | sed -n 's/^host: //p')
           BCC="target/$host/debug/bcc-rust" sh web/pipeline/generate.sh --check
       - run: cargo test --features benchmarking-internals --test allocation_count
+      # The table of attribute spellings Clang knows, for every target, from
+      # the pinned Clang the setup restored.
+      - name: Check Clang's attribute spellings
+        run: python3 scripts/clang_attribute_spellings.py --check
       - name: Compare the TCC personality with a real TCC
         run: |
           sudo apt-get update && sudo apt-get install -y tcc
