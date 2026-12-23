@@ -80,6 +80,7 @@ pub use measured::{
     compile_file_measured,
     compile_file_with_arguments_measured,
 };
+pub use memory_report::print as print_memory_report;
 use output::CliOutput;
 use search::CliHeaderSearch;
 
@@ -108,10 +109,14 @@ pub(crate) const COMPILATION_STACK_BYTES: usize = 100 * 1024 * 1024 * 1024;
 )]
 fn run_on_current_thread() -> Result<i32, MainError> {
     let mut arguments: Vec<std::ffi::OsString> = std::env::args_os().collect();
-    match personality::select(&mut arguments) {
+    let result = match personality::select(&mut arguments) {
         | Some(personality) => personality::run(personality, arguments, run_arguments),
         | None => run_arguments(arguments),
-    }
+    };
+    // Every step of the command line ran on this thread, whose region
+    // counts end with it.
+    memory_report::record();
+    result
 }
 
 /// Runs bcc's own command line, `argv[0]` first.
@@ -128,13 +133,10 @@ fn run_arguments(arguments: Vec<std::ffi::OsString>) -> Result<i32, MainError> {
     }
     let matches = Cli::command().try_get_matches_from(arguments)?;
     let args = Cli::from_arg_matches(&matches)?;
-    let result = run_driver(&args, &matches).map_err(|error| driver::report_error(&args, error));
-    // After every job, whatever it ended in: success, errors, or a
-    // resource limit.
     if args.memory_report {
-        memory_report::print();
+        memory_report::request();
     }
-    result
+    run_driver(&args, &matches).map_err(|error| driver::report_error(&args, error))
 }
 
 /// Runs bcc's driver on the parsed command line.
@@ -299,10 +301,12 @@ struct Cli {
     /// personalities pass it.
     #[arg(long, hide = true)]
     literal_one_date_macros: bool,
-    /// Print to stderr, once the command line's work ends, the most bytes
-    /// the compilation's arenas held committed at once and, on Linux, the
-    /// process's peak resident set: `bcc: memory report:
-    /// peak-committed-bytes=N peak-resident-bytes=N`.
+    /// Print one line to stderr as bcc exits, after everything else it
+    /// writes there: `bcc: memory report: peak-committed-bytes=N
+    /// peak-resident-bytes=N`. The first is the most bytes the arenas of
+    /// every job held committed at once; the second, where `/proc` gives
+    /// it, the process's peak resident set. Neither counts the assembler,
+    /// linker or program bcc runs. An argument error prints no report.
     #[arg(long)]
     memory_report: bool,
 }

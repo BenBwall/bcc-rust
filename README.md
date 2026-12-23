@@ -730,16 +730,24 @@ runs, and its memory from the compiler's own `--memory-report`
 (`tests/integration/compile_resources.rs`). A wall-clock limit stays only to
 stop a run that never ends.
 
-`--memory-report` makes bcc write one line to stderr once the command line's
-work ends, whether it succeeded, reported errors or hit a resource limit:
-`bcc: memory report: peak-committed-bytes=N peak-resident-bytes=N`. The first
-field is the most bytes the compilation's arenas and regions held committed at
-once, counted where regions reserve, commit and release, never per allocation;
-the same input and options give the same number on every run of one build and
-host. It leaves out the worker's stack and what libraries allocate outside the
-arenas. The second, Linux only, is the process's own peak resident set
-(`VmHWM`), which varies a little between runs. GCC's `-fmem-report` prints
-its own allocator's statistics in prose; bcc's option is its own. How each stage of the native back end grows on
+`--memory-report` makes bcc write one line to stderr as it exits, after
+everything else it writes there, whether its jobs succeeded, reported errors
+or hit a resource limit: `bcc: memory report: peak-committed-bytes=N
+peak-resident-bytes=N`. One process writes one line, however many units,
+`-save-temps` files, assembler inputs and link steps its command line has.
+The first field is the most bytes the arenas and regions of all its jobs held
+committed at once, counted where regions reserve, commit and release, never
+per allocation; the same command line gives the same number on every run of
+one build and host. It leaves out the compilation worker's stack, what
+libraries allocate outside the arenas, and the assembler, linker or program
+bcc runs as a process of its own. The second field, the process's peak
+resident set (`VmHWM`), is present only where `/proc/self/status` gives it
+(Linux) and varies a little between runs. A command line that ends in an
+argument error runs no job and writes no report. Under the GCC, Clang,
+zig cc and icx personalities the option reaches bcc as `-Xbcc
+--memory-report`; clang-cl, `cl` and TCC do not forward `-Xbcc` on this
+branch. GCC's `-fmem-report` prints its own allocator's statistics in prose;
+bcc's option is its own. How each stage of the native back end grows on
 one huge function is recorded in
 [`docs/research/native-backend-scaling-2026-12-17.md`](docs/research/native-backend-scaling-2026-12-17.md);
 the debug-only allocation checker, which grew with the square of the number of

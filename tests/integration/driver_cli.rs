@@ -96,6 +96,92 @@ mod tests {
         cfg!(all(target_os = "linux", target_env = "gnu")) && Path::new("/usr/lib").is_dir()
     }
 
+    /// `--memory-report` writes exactly one line per process, the last on
+    /// stderr, after every unit, `-save-temps` file, assembler input and
+    /// link step, after errors and the nesting limit, natively and through
+    /// `-Xbcc` under the personalities that forward it. An argument error
+    /// writes none.
+    #[test]
+    fn memory_report_is_one_line_last_on_stderr() {
+        let project = Project::new();
+        for (name, text) in [
+            ("good.c", "int good(void) { return 1; }\n"),
+            ("other.c", "int other(void) { return 2; }\n"),
+            ("prog.c", "int main(void) { return 3; }\n"),
+            ("bad.c", "int x = 1 2;\n"),
+            ("extra.s", ".globl extra\nextra:\n ret\n"),
+        ] {
+            std::fs::write(project.path(name), text).unwrap();
+        }
+        let deep = format!("int x = {}1{};\n", "(".repeat(64), ")".repeat(64));
+        std::fs::write(project.path("deep.c"), deep).unwrap();
+        let reports = |args: &[&str], status: i32| {
+            let output = project.bcc(args);
+            let text = stderr(&output);
+            assert_eq!(output.status.code(), Some(status), "{args:?}: {text}");
+            let lines = text
+                .lines()
+                .filter(|line| line.starts_with("bcc: memory report: "));
+            assert_eq!(lines.count(), 1, "{args:?}: {text}");
+            let last = text.lines().last().unwrap_or_default();
+            assert!(
+                last.starts_with("bcc: memory report: peak-committed-bytes="),
+                "{args:?}: the report is not last\n{text}"
+            );
+        };
+        let target = ["--target=x86_64-unknown-linux-gnu", "-nostdlibinc"];
+        let native: &[(&[&str], i32)] = &[
+            (&["-fsyntax-only", "good.c"], 0),
+            (&["-fsyntax-only", "good.c", "other.c"], 0),
+            (&["-c", "good.c", "extra.s"], 0),
+            (&["-save-temps", "-c", "good.c", "other.c"], 0),
+            (&["-E", "good.c"], 0),
+            (&["--tokens", "good.c"], 0),
+            (&["--interpret", "prog.c"], 3),
+            (&["-fsyntax-only", "bad.c"], 1),
+            (&["--max-nesting-depth=16", "-fsyntax-only", "deep.c"], 1),
+            // A driver error found after the arguments parsed.
+            (&["-c", "good.c", "-o", "good.c"], 1),
+        ];
+        for &(args, status) in native {
+            reports(&[&["--memory-report"], &target[..], args].concat(), status);
+        }
+        if linkable_host() {
+            reports(&["--memory-report", "prog.c", "other.c", "-o", "linked"], 0);
+        }
+        // Under clang-cl, `cl` and TCC `-Xbcc` does not reach bcc yet.
+        for mode in ["--gcc-mode", "--clang-mode", "--zig-cc-mode", "--icx-mode"] {
+            let forwarded = [
+                mode,
+                "-Xbcc",
+                "--memory-report",
+                "--target=x86_64-linux-gnu",
+            ];
+            reports(
+                &[&forwarded[..], &["-fsyntax-only", "good.c", "extra.s"]].concat(),
+                0,
+            );
+            reports(
+                &[&forwarded[..], &["-save-temps", "-c", "good.c", "other.c"]].concat(),
+                0,
+            );
+            reports(&[&forwarded[..], &["-c", "bad.c"]].concat(), 1);
+            if linkable_host() {
+                reports(
+                    &[&forwarded[..], &["prog.c", "other.c", "-o", "linked"]].concat(),
+                    0,
+                );
+            }
+        }
+        let refused = project.bcc(&["--memory-report", "--no-such-option", "good.c"]);
+        assert_eq!(refused.status.code(), Some(2), "{}", stderr(&refused));
+        assert!(
+            !stderr(&refused).contains("bcc: memory report"),
+            "{}",
+            stderr(&refused)
+        );
+    }
+
     #[test]
     fn compile_and_assemble_name_outputs_after_the_sources() {
         let project = Project::new();
