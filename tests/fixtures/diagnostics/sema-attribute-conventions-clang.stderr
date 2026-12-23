@@ -1,0 +1,28 @@
+sema-attribute-conventions-clang.c:2:16: error: 'stdcall' calling convention is not supported for this target [-Werror,-Wignored-attributes]
+    2 | __attribute__((stdcall)) int f1(int x) { return x; }
+      |                ^
+sema-attribute-conventions-clang.c:3:3: error: 'gnu::fastcall' calling convention is not supported for this target [-Werror,-Wignored-attributes]
+    3 | [[gnu::fastcall]] int f2(int x) { return x; }
+      |   ^
+sema-attribute-conventions-clang.c:4:16: error: 'pascal' calling convention is not supported for this target [-Werror,-Wignored-attributes]
+    4 | __attribute__((pascal)) int f3(int x) { return x; }
+      |                ^
+sema-attribute-conventions-clang.c:5:3: error: 'clang::aarch64_vector_pcs' calling convention is not supported for this target [-Werror,-Wignored-attributes]
+    5 | [[clang::aarch64_vector_pcs]] int f4(int x) { return x; }
+      |   ^
+sema-attribute-conventions-clang.c:6:16: error: 'pcs' calling convention is not supported for this target [-Werror,-Wignored-attributes]
+    6 | __attribute__((pcs("aapcs"))) int f5(int x) { return x; }
+      |                ^
+sema-attribute-conventions-clang.c:7:3: error: 'clang::riscv_vector_cc' calling convention is not supported for this target [-Werror,-Wignored-attributes]
+    7 | [[clang::riscv_vector_cc]] int f6(int x) { return x; }
+      |   ^
+sema-attribute-conventions-clang.c:7:3: warning: unknown attribute 'clang::riscv_vector_cc' ignored [-Wunknown-attributes]
+    7 | [[clang::riscv_vector_cc]] int f6(int x) { return x; }
+      |   ^~~~~~~~~~~~~~~~~~~~~~
+sema-attribute-conventions-clang.c:8:31: error: expected string literal as argument of 'target_version' attribute
+    8 | __attribute__((target_version(1))) int f7(void) { return 1; }
+      |                               ^
+sema-attribute-conventions-clang.c:9:16: warning: unknown attribute 'target_version' ignored [-Wunknown-attributes]
+    9 | __attribute__((target_version("default"))) int f8(void) { return 1; }
+      |                ^~~~~~~~~~~~~~~~~~~~~~~~~
+2 warnings and 7 errors generated.

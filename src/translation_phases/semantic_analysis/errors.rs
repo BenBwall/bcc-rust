@@ -1311,8 +1311,9 @@ pub(crate) enum SemanticErrorKind {
     /// this declaration, or whose effect bcc drops.
     /// Clang extension: Clang Attributes Reference.
     IgnoredAttribute,
-    /// Clang `-Wignored-attributes`: a 32-bit x86 calling convention that
-    /// x86-64 targets other than Windows do not support.
+    /// Clang `-Wignored-attributes`: a calling convention the target does
+    /// not support (`catalog::unsupported_convention`), which Clang ignores;
+    /// the name is the attribute as written, with its namespace.
     IgnoredConvention,
     /// Clang: an attribute's arguments have the wrong number or kind.
     /// GNU extension: GCC manual, "Attribute Syntax".
@@ -1507,6 +1508,7 @@ impl SemanticErrorKind {
                 Some(DiagnosticGroup::UnknownAttributes),
             | Self::ExcessiveRegsave(_) => Some(DiagnosticGroup::ExcessiveRegsave),
             | Self::IgnoredAttribute
+            | Self::IgnoredConvention
             | Self::WeakrefWithoutAlias
             | Self::UselessAlignment
             | Self::AttributeAfterDefinition
@@ -3700,7 +3702,8 @@ impl SemanticErrorKind {
             ),
             | Self::IgnoredConvention => (
                 "calling convention is not supported for this target",
-                "Clang -Wignored-attributes: x86-64 outside Windows uses one C calling convention",
+                "Clang -Wignored-attributes: Clang ignores a calling convention its target does \
+                 not support",
             ),
             | Self::AttributeArguments => (
                 "wrong number or kind of attribute arguments",
@@ -4179,6 +4182,14 @@ impl SemanticError {
                 )),
             // Clang 23 names the attribute as written
             // (`Sema::DiagnoseUnknownAttribute`).
+            | (F::Clang, SemanticErrorKind::IgnoredConvention) =>
+                return Some((
+                    format_in!(
+                        arena,
+                        "'{name}' calling convention is not supported for this target"
+                    ),
+                    Some("ignored-attributes"),
+                )),
             | (F::Clang, SemanticErrorKind::UnknownAttribute) =>
                 return Some((
                     format_in!(arena, "unknown attribute '{name}' ignored"),
