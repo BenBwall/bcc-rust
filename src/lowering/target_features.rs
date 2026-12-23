@@ -149,6 +149,14 @@ impl Unit<'_, '_, '_> {
             && self.target_vector_abi(binding)
     }
 
+    /// [`Self::moves_vector_registers`] for the code of function `binding`'s
+    /// body being lowered, a version's or a clone's own included
+    /// ([`Self::code_target`]).
+    pub(super) fn body_moves_vector_registers(&self, binding: usize) -> bool {
+        self.context.configuration.code_options().x86_features.avx()
+            && self.vector_abi_under(self.code_target(binding))
+    }
+
     /// Function `binding`'s `target` attribute, read over the command line.
     /// A multiversioned function has none of its own: calls reach its
     /// versions through the resolver, and Clang passes their arguments as
@@ -336,8 +344,15 @@ impl Unit<'_, '_, '_> {
                     index += 1;
                     continue;
                 }
-                let target = calling
-                    .and_then(|binding| self.attribute_target(binding))
+                // A version's or clone's body has its own features, which
+                // its function's binding does not carry.
+                let target = self
+                    .clone_bodies
+                    .get(&caller)
+                    .map_or_else(
+                        || calling.and_then(|binding| self.attribute_target(binding)),
+                        |body| body.target,
+                    )
                     .unwrap_or(&command_line);
                 match (target.inlined_code(&expanded), calling) {
                     | (Ok(lent), _) => {

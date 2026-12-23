@@ -1124,6 +1124,13 @@ impl<'a, 'm, 'ir> Selector<'a, 'm, 'ir> {
                 let dst = self.result_reg(result);
                 self.save_rounding(dst);
             },
+            | InstData::Nullary {
+                opcode: Opcode::DenormalsAreZero,
+                ..
+            } => {
+                let dst = self.result_reg(result);
+                self.denormals_are_zero(dst);
+            },
             // `rdtsc` writes the counter's halves to `%edx:%eax`, whose
             // 32-bit writes clear the upper halves. Intel SDM Vol. 2B,
             // "RDTSC".

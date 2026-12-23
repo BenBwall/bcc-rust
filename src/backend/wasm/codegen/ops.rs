@@ -218,6 +218,7 @@ impl Codegen<'_, '_, '_, '_, '_> {
             | Opcode::ReturnAddress =>
                 self.refuse("__builtin_return_address (WebAssembly code has no addresses)"),
             | Opcode::ReadTimestamp => self.refuse("reading the time-stamp counter"),
+            | Opcode::DenormalsAreZero => self.refuse("reading MXCSR"),
             // WebAssembly rounds to nearest only.
             | Opcode::GetRounding | Opcode::SaveRounding => {
                 self.emit(Instr::I32Const(1));

@@ -3892,6 +3892,29 @@ in `SemaDecl.cpp`, `emitMultiVersionFunctions` in `CodeGenModule.cpp`):
   `-mavx512f`, external and `static`, against the mathematically correct
   values: no bcc-built program computes a wrong value; the refusals are by
   name.
+  The same caveat covers calls a version's or `target_clones` clone's body
+  makes through a function pointer. Neither compiler knows the pointer's
+  callee, so both pass and return its vectors as the calling body's own
+  instruction set has them, as for a plain `target` function: an `avx2`
+  version or clone returns a 32-byte vector whole in YMM0 from a callee
+  with AVX, so calling a callee whose features differ (one without AVX,
+  returning the unit's way in two XMM registers, or one with AVX-512 where
+  the body has only AVX2, for a 64-byte vector) computes the same wrong
+  value in bcc's program as in Clang's. bcc's direct calls from a version
+  or clone body pass the vectors as the callee takes them; under Clang's
+  identity a `target` version's direct call is refused by name where its
+  features and the callee's would give them different registers, as Clang
+  refuses it, but a clone's is checked by the unit's features, so bcc
+  compiles, right, a clone's call that Clang refuses or (where a later
+  clone has the features) compiles wrong. Measured on 648 programs of a
+  version body calling a `static` or external (bcc- or Clang-built)
+  function directly or through a pointer, for 32- and 64-byte arguments
+  and results, `avx2` and `avx512f` versions and callees, with and without
+  `-mavx` and `-mavx2`, on five arms each: bcc gets right every result
+  Clang's own build gets right and refuses by name only where Clang
+  refuses the call or computes a wrong value; its 360 wrong results are
+  all pointer calls returning a vector to a version whose features the
+  callee's differ from, where Clang's are wrong too.
 - Every unit reads the indirect function's address from the GOT, on both
   back ends, as it reads that of one it only declares, for a plain `ifunc`
   and `target_clones` too: GNU ld fills the GOT and initialized data of a
@@ -4214,10 +4237,19 @@ follows.
   masked forms and its masked loads and stores, CD, BITALG, VBMI, VBMI2,
   IFMA, VNNI and AVX-VNNI, VPOPCNTDQ, VPCLMULQDQ, VAES and GFNI, each with
   Clang's signature and `target`; the differential checks each against the
-  Clang-compiled run on every arm. Not yet: the embedded-rounding and SAE
-  (`_round`) forms, AVX512DQ, the floating reductions, `getexp`,
-  `getmant`, `fixupimm`, `scalef`, `rcp14` and `rsqrt14`, FP16 and BF16
-  (`docs/design/avx512.md`). `<immintrin.h>` loads them only for a
+  Clang-compiled run on every arm. Phase 3 adds what real projects use of
+  the rest: AVX512DQ and its VL forms, the floating reductions (Clang's
+  `-O0` order and flags at every level), `getexp`, `getmant`,
+  `roundscale`, `fixupimm`, `fmaddsub`, `cvt_roundps_epi32` and
+  `cvt_roundpd_epi32` (rounding operand 4 or 8 to 11, checked in each
+  compiler's words), the 16-bit `permutex2var`, and VL's narrowing
+  conversions, each exact in values and MXCSR flags against the hardware
+  in every rounding mode and under denormals-are-zero and flush-to-zero
+  (`scripts/avx512_exact_check.py`); a unit loads them only when it names
+  one. Not yet: the other embedded-rounding
+  and SAE (`_round`) forms, `scalef`, `range`, `reduce`, `rcp14` and
+  `rsqrt14`, the unsigned 64-bit conversions, FP16 and BF16
+  (`docs/design/avx512.md`, "Phase 3"). `<immintrin.h>` loads them only for a
   unit that names what they declare: the command line preprocesses lazily
   first and starts again with them when the unit does
   (`preprocessing/lazy_headers.rs`), so every other unit's tokens, text and

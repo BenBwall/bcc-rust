@@ -17,6 +17,15 @@
 //! ([`IntrinsicHeaders::Eager`]), the include in place, as an unconditional
 //! one would have been. Every other caller compiles eagerly.
 //!
+//! The rarer intrinsics (AVX512DQ, and the special operations, reductions
+//! and conversions of `docs/design/avx512.md`'s phase 3) are a second level:
+//! `__bcc_avx512.h` includes them through
+//! [`crate::headers::LAZY_MORE_INTRINSICS`]. A name of the others restarts
+//! the unit with them but this one left out ([`IntrinsicHeaders::LazyMore`]),
+//! watching its names alone; one of its names, in either pass, restarts it
+//! eagerly. So a unit that uses only the common AVX-512 intrinsics pays
+//! nothing for the rarer ones.
+//!
 //! The watched names are `names.rs`, which `scripts/generate_avx512_headers.py`
 //! writes with the headers: their functions, `typedef`s (an enumeration's
 //! constants too) and macros.
@@ -44,9 +53,24 @@ pub(crate) enum IntrinsicHeaders {
     Eager,
     /// Not yet: the preprocessor watches for a name they declare.
     Lazy,
-    /// The translation unit named one; the lazy pass stopped and must be
-    /// compiled again eagerly.
-    Restart,
+    /// All but the rarer ones, whose names the preprocessor watches for.
+    LazyMore,
+    /// The translation unit named one of the rarer headers' names, or one
+    /// of the others' in a [`Self::Lazy`] pass, which stopped and must be
+    /// compiled again: eagerly, or [`Self::LazyMore`] (`more`).
+    Restart { more: bool },
+}
+
+impl IntrinsicHeaders {
+    /// The pass that compiles a unit again after this one stopped, if it
+    /// did.
+    pub(crate) fn next_pass(self) -> Option<Self> {
+        match self {
+            | Self::Restart { more: true } => Some(Self::LazyMore),
+            | Self::Restart { more: false } => Some(Self::Eager),
+            | _ => None,
+        }
+    }
 }
 
 impl Context<'_> {
@@ -54,7 +78,7 @@ impl Context<'_> {
     /// the caller writes nothing, and the command line compiles the unit
     /// again with them.
     pub(crate) fn restarts_for_lazy_headers(&self) -> bool {
-        self.intrinsic_headers == IntrinsicHeaders::Restart
+        matches!(self.intrinsic_headers, IntrinsicHeaders::Restart { .. })
     }
 }
 
@@ -63,9 +87,12 @@ impl Expander<'_, '_, '_, '_> {
     /// lazy pass: it is left out, and the names those headers declare are
     /// watched from here on.
     pub(super) fn leaves_out_lazy_header(&mut self, path: &Path) -> bool {
-        if self.context.intrinsic_headers != IntrinsicHeaders::Lazy
-            || !crate::headers::is_lazy_intrinsics(path)
-        {
+        let header = match self.context.intrinsic_headers {
+            | IntrinsicHeaders::Lazy => crate::headers::LAZY_INTRINSICS,
+            | IntrinsicHeaders::LazyMore => crate::headers::LAZY_MORE_INTRINSICS,
+            | _ => return false,
+        };
+        if !crate::headers::is_embedded_header(path, header) {
             return false;
         }
         self.state.lazy_watch = true;
@@ -85,16 +112,28 @@ impl Expander<'_, '_, '_, '_> {
     #[inline(never)]
     fn note_watched_name(&mut self, id: StringCacheId) {
         let name = self.context.string_cache.at(id);
-        if name.starts_with('_') && names::NAMES.binary_search(&name).is_ok() {
-            self.context.intrinsic_headers = IntrinsicHeaders::Restart;
-            self.state.lazy_watch = false;
+        if !name.starts_with('_') {
+            return;
         }
+        let rare = names::MORE_NAMES.binary_search(&name).is_ok();
+        let restart = match self.context.intrinsic_headers {
+            | IntrinsicHeaders::Lazy | IntrinsicHeaders::LazyMore if rare =>
+                IntrinsicHeaders::Restart { more: false },
+            | IntrinsicHeaders::Lazy if names::NAMES.binary_search(&name).is_ok() =>
+                IntrinsicHeaders::Restart { more: true },
+            | _ => return,
+        };
+        self.context.intrinsic_headers = restart;
+        self.state.lazy_watch = false;
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::names::NAMES;
+    use super::names::{
+        MORE_NAMES,
+        NAMES,
+    };
 
     /// The watched names are sorted, for the binary search, and are those
     /// of the lazy headers alone: an intrinsic of `<emmintrin.h>` restarts
@@ -114,6 +153,25 @@ mod tests {
         }
         for name in ["_mm_add_epi32", "__m256i", "_mm256_add_epi32", "main"] {
             assert!(NAMES.binary_search(&name).is_err(), "{name}");
+        }
+        // The rarer headers' names are a sorted part of them, without the
+        // others'.
+        assert!(MORE_NAMES.windows(2).all(|pair| pair[0] < pair[1]));
+        for name in MORE_NAMES {
+            assert!(NAMES.binary_search(name).is_ok(), "{name}");
+        }
+        for name in [
+            "_mm512_and_ps",
+            "_mm512_extractf32x8_ps",
+            "_kadd_mask8",
+            "_mm_fpclass_pd_mask",
+            "_mm512_getexp_ps",
+            "_mm512_reduce_add_pd",
+        ] {
+            assert!(MORE_NAMES.binary_search(&name).is_ok(), "{name}");
+        }
+        for name in ["_mm512_add_epi32", "__m512i", "_mm512_shuffle_epi32"] {
+            assert!(MORE_NAMES.binary_search(&name).is_err(), "{name}");
         }
     }
 }

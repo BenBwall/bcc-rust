@@ -114,7 +114,8 @@ GCC_MACROS = {"avx": "__AVX__", "sse2": "__SSE2__", "avx512f": "__AVX512F__",
               "avx512vnni": "__AVX512VNNI__", "avxvnni": "__AVXVNNI__",
               "avx512vpopcntdq": "__AVX512VPOPCNTDQ__", "vpclmulqdq": "__VPCLMULQDQ__",
               "vaes": "__VAES__", "avx512bitalg": "__AVX512BITALG__", "avx512vbmi": "__AVX512VBMI__",
-              "avx512ifma": "__AVX512IFMA__", "gfni": "__GFNI__", "avx512vbmi2": "__AVX512VBMI2__"}
+              "avx512ifma": "__AVX512IFMA__", "gfni": "__GFNI__", "avx512vbmi2": "__AVX512VBMI2__",
+              "avx512dq": "__AVX512DQ__"}
 
 # The names bcc's other headers declare, read with the layout below; their
 # AVX512VL masked forms call bcc's own unmasked function instead
@@ -122,7 +123,9 @@ GCC_MACROS = {"avx": "__AVX__", "sse2": "__SSE2__", "avx512f": "__AVX512F__",
 LAZY = ("__bcc_avx512.h", "avx512fintrin.h", "avx512bwintrin.h", "avx512vlintrin.h",
         "avx512vnniintrin.h", "avx512vpopcntdqintrin.h", "vpclmulqdqintrin.h", "vaesintrin.h",
         "avx512cdintrin.h", "avx512bitalgintrin.h", "avx512vbmiintrin.h", "avx512ifmaintrin.h",
-        "gfniintrin.h", "avx512vbmi2intrin.h")
+        "gfniintrin.h", "avx512vbmi2intrin.h", "__bcc_avx512_more.h", "__bcc_avx512_more_helpers.h",
+        "__bcc_avx512f_more.h", "__bcc_avx512bw_more.h", "__bcc_avx512vl_more.h", "avx512dqintrin.h",
+        "avx512vldqintrin.h")
 
 
 def declared_names(text):
@@ -191,11 +194,27 @@ def func(header, target, width, ret, name, params, body, record=True):
     """A function: `params` are (type, name) pairs, `body` C statements;
     `record` lists it among the intrinsics once."""
     plist = ", ".join(f"{t} {n}" for t, n in params) or "void"
-    body = body.strip("\n")
+    body = split_daz(body.strip("\n"))
     if record and not name.startswith("__"):
         INTRINSICS.append((name, "function", params, set()))
     header.items.append(f"static __inline__ {ret} {attrs(target, width)}\n{name}({plist}) {{\n"
                         f"{body}\n}}\n")
+
+
+def split_daz(body):
+    """`body`, whose statements after `int __daz = <read>;` read `__daz`,
+    as two copies of them, one for `__daz` 1 and one for 0, chosen by the
+    read: each lane loop then knows the bit as a constant, and the copy
+    normal data runs (0) compiles to the code it had before MXCSR's
+    denormals-are-zero bit was consulted, vectorized."""
+    found = re.search(r"^  int __daz = (.*);\n", body, re.MULTILINE)
+    if not found:
+        return body
+    before, after = body[:found.start()], body[found.end():]
+    assert re.search(r"^  return ", after, re.MULTILINE), "both copies must return"
+    copy = lambda bit: re.sub(r"\b__daz\b", bit, after)
+    indented = "\n".join("  " + line if line else line for line in copy("1").split("\n"))
+    return f"{before}  if ({found.group(1)}) {{\n{indented}\n  }}\n{copy('0')}"
 
 
 def ret(expr):
@@ -351,7 +370,22 @@ GFNI = Header("gfniintrin.h", "__GFNIINTRIN_H", "GFNI: GF2P8MULB, GF2P8AFFINEQB,
 VBMI2 = Header("avx512vbmi2intrin.h", "__AVX512VBMI2INTRIN_H",
                "AVX512VBMI2: VPCOMPRESSB/W, VPEXPANDB/W, VPSHLD, VPSHRD.",
                ("avx512vbmi2", "avx512vbmi2,avx512bw", "avx512vbmi2,avx512vl", "avx512vbmi2,avx512vl,avx512bw"))
-HEADERS = [COMMON, F, BW, VL, VNNI, POPCNT, CLMUL, VAES, CD, BITALG, VBMI, IFMA, GFNI, VBMI2]
+DQ = Header("avx512dqintrin.h", "__AVX512DQINTRIN_H", "AVX512DQ, Intel SDM Vol. 2.", ("avx512dq",))
+VLDQ = Header("avx512vldqintrin.h", "__AVX512VLDQINTRIN_H",
+              "AVX512VL's 128- and 256-bit forms of AVX512DQ, Intel SDM Vol. 2.", ("avx512vl,avx512dq",))
+# Phase 3's intrinsics, which `__bcc_avx512_more.h` includes: a lazy pass
+# that has the others leaves them out until the unit names one
+# (`lazy_headers.rs`). The helpers come first.
+COMMON_MORE = Header("__bcc_avx512_more_helpers.h", "__BCC_AVX512_MORE_HELPERS_H",
+                     "The helpers of the AVX-512 intrinsics in `__bcc_avx512_more.h`.")
+F_MORE = Header("__bcc_avx512f_more.h", "__BCC_AVX512F_MORE_H",
+                "AVX512F's special operations, reductions and shuffles, Intel SDM Vol. 2.")
+BW_MORE = Header("__bcc_avx512bw_more.h", "__BCC_AVX512BW_MORE_H", "AVX512BW's VPERMT2W, Intel SDM Vol. 2.")
+VL_MORE = Header("__bcc_avx512vl_more.h", "__BCC_AVX512VL_MORE_H",
+                 "AVX512VL's VPERMT2W, VPERMD/Q/PS/PD, masked broadcasts and narrowing conversions, Intel SDM "
+                 "Vol. 2.")
+MORE = [COMMON_MORE, F_MORE, BW_MORE, VL_MORE, DQ, VLDQ]
+HEADERS = [COMMON, F, BW, VL, VNNI, POPCNT, CLMUL, VAES, CD, BITALG, VBMI, IFMA, GFNI, VBMI2] + MORE
 
 
 def common():
@@ -408,7 +442,7 @@ def mask_lane(lane):
 FLOAT_TYPES = {ftype(lane, bits): (lane, bits) for lane in ("ps", "pd") for bits in (128, 256, 512)}
 
 
-def safe(operand, ty, mask="__U", one=True):
+def safe(operand, ty, mask="__U", one=True, ilane="d"):
     """`operand`, of type `ty`, with each lane its mask bit leaves out
     replaced by 1.0 (`one`) or 0: a value no floating operation raises an
     exception on, so that a masked form raises only what the selected lanes
@@ -418,8 +452,9 @@ def safe(operand, ty, mask="__U", one=True):
     if ty in FLOAT_TYPES:
         lane, bits = FLOAT_TYPES[ty]
     else:
-        # The conversions from integers take 32-bit lanes.
-        lane, bits = "d", {"__m128i": 128, "__m256i": 256, "__m512i": 512}[ty]
+        # The conversions from integers take 32-bit lanes, or 64-bit ones
+        # (`ilane`).
+        lane, bits = ilane, {"__m128i": 128, "__m256i": 256, "__m512i": 512}[ty]
     n = lanes(lane, bits)
     it = itype(bits)
     fill = "1" if one and lane in ("ps", "pd") else "0"
@@ -429,7 +464,7 @@ def safe(operand, ty, mask="__U", one=True):
 
 # The lane-wise floating operations: lane i of the result reads lane i of
 # each operand, so a masked-out lane's operands may be replaced.
-LANEWISE = re.compile(r"(add|sub|mul|div|min|max|sqrt|cvt\w*|fn?m(add|sub))_(ps|pd|epi32)$")
+LANEWISE = re.compile(r"(add|sub|mul|div|min|max|sqrt|cvt\w*|fn?m(add|sub))_(ps|pd|epi32|epi64)$")
 
 
 def safe_call(base, call, params, out):
@@ -438,9 +473,10 @@ def safe_call(base, call, params, out):
     made safe in the lanes the mask leaves out."""
     if not LANEWISE.match(base):
         return call
+    ilane = "q" if base.startswith(("cvtepi64_", "cvtepu64_")) else "d"
     for ty, name in params:
         if ty in FLOAT_TYPES or (out in ("ps", "pd") and ty in ("__m128i", "__m256i", "__m512i")):
-            call = re.sub(rf"\b{name}\b", lambda _: safe(name, ty), call)
+            call = re.sub(rf"\b{name}\b", lambda _: safe(name, ty, ilane=ilane), call)
     return call
 
 
@@ -1993,6 +2029,710 @@ def vl_more():
         macro(h, f"_mm256_maskz_{kind}", ["U", "A", "B", "I"], f"({wide})__bcc_sel_d256((U), (__m256i){name}((A), (B), (I)), (__m256i){{0}})")
 
 
+# Phase 3 (docs/design/avx512.md): the intrinsics real projects use that the
+# earlier phases left out, in the order of their measured use.
+
+def phase3():
+    dq_gates()
+    dq_logic()
+    dq_parts()
+    dq_arithmetic()
+    masks8(DQ, "avx512dq")
+    f_special()
+    f_more3()
+    bw_vl_more()
+
+
+def dq_gate(bits, lane, nb):
+    """The identity function AVX512DQ's macro intrinsics of `bits`-bit
+    instructions pass their `nb`-bit results of `lane` lanes through."""
+    return f"__bcc_avx512{'' if bits == 512 else 'vl'}dq_{lane}{nb}"
+
+
+def dq_target(bits):
+    return "avx512dq" if bits == 512 else "avx512vl,avx512dq"
+
+
+def dq_header(bits):
+    return DQ if bits == 512 else VLDQ
+
+
+def dq_gates():
+    """Identity functions with AVX512DQ (and AVX512VL for the 128- and
+    256-bit instructions) that DQ's macro intrinsics pass their results
+    through: a function without the features is refused, as Clang refuses
+    its builtins there."""
+    for bits, sizes in ((512, (128, 256, 512)), (256, (128, 256))):
+        for lane in ("d", "q", "ps", "pd"):
+            for nb in sizes:
+                t = vtype(lane, nb)
+                func(COMMON_MORE, dq_target(bits), max(bits, nb), t, dq_gate(bits, lane, nb), [(vec(lane, nb), "__A")],
+                     ret(f"({t})__A"))
+
+
+def dq_logic():
+    """VANDPS/PD and their kin with AVX512DQ: the lanes' bits, which raise
+    nothing; AVX's own unmasked forms serve the 128- and 256-bit masked
+    ones."""
+    for bits in (128, 256, 512):
+        h, T, p = dq_header(bits), dq_target(bits), prefix(bits)
+        for lane in ("ps", "pd"):
+            t = vtype(lane, bits)
+            for op, expr in (("and", "a & b"), ("andnot", "~a & b"), ("or", "a | b"), ("xor", "a ^ b")):
+                name = f"{p}_{op}_{lane}"
+                if bits == 512:
+                    exprfn(h, T, bits, name, lane, [(t, "__A"), (t, "__B")],
+                           views(bits, UNSIGNED[INT_OF[lane]], "__A", "__B"), expr)
+                else:
+                    masked_forms(h, T, bits, name, lane, [(t, "__A"), (t, "__B")], f"{name}(__A, __B)")
+
+
+def dq_parts():
+    """VEXTRACTF32X8 and its kin, VINSERTF32X8 and its kin, and the
+    broadcasts of 2- and 8-element parts (VBROADCASTF32X2 and its kin):
+    lane movement only."""
+    for bits in (256, 512):
+        h, T, p = dq_header(bits), dq_target(bits), prefix(bits)
+        for kind, lane, nb in (("i32x8", "d", 256), ("i64x2", "q", 128), ("f32x8", "ps", 256), ("f64x2", "pd", 128)):
+            if nb >= bits:
+                continue
+            v = vec(lane, bits)
+            per, n, count = lanes(lane, nb), lanes(lane, bits), bits // nb
+            out = vtype(lane, nb)
+            integer = lane in ("d", "q")
+            suffix = {"d": "epi32", "q": "epi64", "ps": "ps", "pd": "pd"}[lane]
+            name = f"{p}_extract{kind[0]}{kind[1:]}_{suffix}"
+            idx = ", ".join(f"((I) & {count - 1}) * {per} + {i}" for i in range(per))
+            macro(h, name, ["A", "I"],
+                  f"({out}){dq_gate(bits, lane, nb)}(__builtin_shufflevector(({v})(A), ({v})(A), {idx}))")
+            sel, it = f"__bcc_sel_{mask_lane(lane)}{nb}", itype(nb)
+            base = name[len(p) + 1:]
+            macro(h, f"{p}_mask_{base}", ["W", "U", "A", "I"], f"({out}){sel}((U), ({it}){name}((A), (I)), ({it})(W))")
+            macro(h, f"{p}_maskz_{base}", ["U", "A", "I"], f"({out}){sel}((U), ({it}){name}((A), (I)), ({it}){{0}})")
+            wide = vtype(lane, bits)
+            iname = f"{p}_insert{kind}"
+            pv = vec(lane, nb)
+            widen = ", ".join(str(i) if i < per else "-1" for i in range(n))
+            idx = ", ".join(f"(((I) & {count - 1}) == {i // per} ? {n} + {i % per} : {i})" for i in range(n))
+            macro(h, iname, ["A", "B", "I"],
+                  f"({wide}){dq_gate(bits, lane, bits)}(__builtin_shufflevector(({v})(A), "
+                  f"__builtin_shufflevector(({pv})(B), ({pv})(B), {widen}), {idx}))")
+            wsel, wit = f"__bcc_sel_{mask_lane(lane)}{bits}", itype(bits)
+            macro(h, f"{p}_mask_insert{kind}", ["W", "U", "A", "B", "I"],
+                  f"({wide}){wsel}((U), ({wit}){iname}((A), (B), (I)), ({wit})(W))")
+            macro(h, f"{p}_maskz_insert{kind}", ["U", "A", "B", "I"],
+                  f"({wide}){wsel}((U), ({wit}){iname}((A), (B), (I)), ({wit}){{0}})")
+            del integer
+        # A part's lanes repeated over the whole result.
+        for kind, lane, per in (("f32x2", "ps", 2), ("i32x2", "d", 2), ("f64x2", "pd", 2), ("i64x2", "q", 2),
+                                ("f32x8", "ps", 8), ("i32x8", "d", 8)):
+            n = lanes(lane, bits)
+            if per >= n:
+                continue
+            src_bits = max(128, per * 8 * LANE[lane][1])
+            sv = vec(lane, src_bits)
+            exprfn(h, T, bits, f"{p}_broadcast_{kind}", lane, [(vtype(lane, src_bits), "__A")], [],
+                   f"__builtin_shufflevector(({sv})__A, ({sv})__A, {', '.join(str(i % per) for i in range(n))})")
+    exprfn(VLDQ, dq_target(128), 128, "_mm_broadcast_i32x2", "d", [("__m128i", "__A")], [],
+           "__builtin_shufflevector((__v4si)__A, (__v4si)__A, 0, 1, 0, 1)")
+
+
+def dq_arithmetic():
+    """VPMULLQ, VCVTQQ2PD/PS, VCVTPD2QQ and VCVTPS2QQ (and their truncating
+    forms), VFPCLASSPS/PD, VPMOVM2D/Q and VPMOVD/Q2M."""
+    for bits in (128, 256, 512):
+        h, T, p = dq_header(bits), dq_target(bits), prefix(bits)
+        t = itype(bits)
+        n = lanes("q", bits)
+        qv, uq = vec("q", bits), vec("uq", bits)
+        binary(h, T, bits, f"{p}_mullo_epi64", "q", f"({uq})a * ({uq})b")
+        # Integer to floating rounds in MXCSR's mode, as C's conversions do.
+        exprfn(h, T, bits, f"{p}_cvtepi64_pd", "pd", [(t, "__A")], [],
+               f"__builtin_convertvector(({qv})__A, {vec('pd', bits)})")
+        if bits > 128:
+            fbits = bits // 2
+            exprfn(h, T, fbits, f"{p}_cvtepi64_ps", "ps", [(t, "__A")], [],
+                   f"__builtin_convertvector(({qv})__A, {vec('ps', fbits)})", masks=False)
+            ft, sel = vtype("ps", fbits), f"__bcc_sel_d{fbits}"
+            call = f"(__m{fbits}i){p}_cvtepi64_ps({safe('__A', t, ilane='q')})"
+            func(h, T, bits, ft, f"{p}_mask_cvtepi64_ps", [(ft, "__W"), ("__mmask8", "__U"), (t, "__A")],
+                 ret(f"({ft}){sel}(__U, {call}, (__m{fbits}i)__W)"))
+            func(h, T, bits, ft, f"{p}_maskz_cvtepi64_ps", [("__mmask8", "__U"), (t, "__A")],
+                 ret(f"({ft}){sel}(__U, {call}, (__m{fbits}i){{0}})"))
+        else:
+            # Two lanes converted, the upper two zero, masked or not.
+            func(h, T, 128, "__m128", "_mm_cvtepi64_ps", [(t, "__A")],
+                 "  __v2di a = (__v2di)__A;\n" + ret("(__m128)(__v4sf){(float)a[0], (float)a[1], 0, 0}"))
+            for form, w in (("mask", "__W"), ("maskz", None)):
+                params = ([("__m128", "__W")] if w else []) + [("__mmask8", "__U"), (t, "__A")]
+                keep = "(__m128i)__W" if w else "(__m128i){0}"
+                func(h, T, 128, "__m128", f"_mm_{form}_cvtepi64_ps", params,
+                     f"  __v4sf r = (__v4sf)__bcc_sel_d128(__U & 3, (__m128i)_mm_cvtepi64_ps({safe('__A', t, ilane='q')}), {keep});\n"
+                     + ret("(__m128)__builtin_shufflevector(r, (__v4sf){0}, 0, 1, 4, 5)"))
+        # Floating to 64-bit integers: SSE2's scalar conversions on each
+        # lane, which give the integer indefinite value out of range.
+        for name, src, builtin, sv, fill in (
+                ("cvtpd_epi64", "pd", "__builtin_ia32_cvtsd2si64", "__v2df", "0"),
+                ("cvttpd_epi64", "pd", "__builtin_ia32_cvttsd2si64", "__v2df", "0"),
+                ("cvtps_epi64", "ps", "__builtin_ia32_cvtss2si64", "__v4sf", "0, 0, 0"),
+                ("cvttps_epi64", "ps", "__builtin_ia32_cvttss2si64", "__v4sf", "0, 0, 0")):
+            sbits = bits if src == "pd" else max(128, bits // 2)
+            st, svv = vtype(src, sbits), vec(src, sbits)
+            body = (f"  {svv} a = ({svv})__A;\n  {qv} __r;\n"
+                    + loop(n, f"__r[__i] = {builtin}(({sv}){{a[__i], {fill}}});") + "\n" + ret(f"({t})__r"))
+            func(h, T, bits, t, f"{p}_{name}", [(st, "__A")], body)
+            masked_forms(h, T, bits, f"{p}_{name}", "q", [(st, "__A")], f"{p}_{name}(__A)")
+        for lane in ("ps", "pd"):
+            fpclass(h, T, bits, p, lane)
+        for lane, kind in (("d", "epi32"), ("q", "epi64")):
+            nl = lanes(lane, bits)
+            m, v = mtype(nl), vec(lane, bits)
+            func(h, T, bits, m, f"{p}_mov{kind[:-2].replace('epi', 'epi')}{kind[-2:]}_mask", [(t, "__A")],
+                 f"  {v} a = ({v})__A;\n  {m} __r = 0;\n"
+                 + loop(nl, f"__r |= ({m})((a[__i] < 0) << __i);") + "\n" + ret("__r"))
+            func(h, T, bits, t, f"{p}_movm_{kind}", [(m, "__A")],
+                 f"  {v} __r;\n" + loop(nl, "__r[__i] = __A >> __i & 1 ? -1 : 0;") + "\n" + ret(f"({t})__r"))
+
+
+def fpclass(h, T, bits, p, lane):
+    """VFPCLASSPS/PD: whether each lane is in a class imm8's bits name
+    (QNaN, +0, -0, +inf, -inf, denormal, negative finite, SNaN), from its
+    bits, raising nothing."""
+    ft = vtype(lane, bits)
+    nl = lanes(lane, bits)
+    m = mtype(nl)
+    ul = UNSIGNED[INT_OF[lane]]
+    uv = vec(ul, bits)
+    fn = f"__bcc_fpclass_{lane}{bits}"
+    if lane == "ps":
+        expo, mant, sign, quiet = "0x7f800000u", "0x007fffffu", "0x80000000u", "0x00400000u"
+    else:
+        expo, mant, sign, quiet = ("0x7ff0000000000000ull", "0x000fffffffffffffull",
+                                   "0x8000000000000000ull", "0x0008000000000000ull")
+    body = (f"  {uv} a = ({uv})__A;\n  {m} __r = 0;\n  int __daz = {daz_read(lane, bits, '__A')};\n"
+            + loop(nl, "{\n"
+                   f"      {LANE[ul][0]} x = a[__i], e = x & {expo}, f = x & {mant};\n"
+                   f"      int neg = (x & {sign}) != 0, k;\n"
+                   f"      if (e == {expo} && f)\n        k = f & {quiet} ? 1 : 128;\n"
+                   f"      else if (e == {expo})\n        k = neg ? 16 : 8;\n"
+                   f"      else if (!e && (!f || __daz))\n        k = neg ? 4 : 2;\n"
+                   f"      else\n        k = (!e ? 32 : 0) | (neg ? 64 : 0);\n"
+                   f"      if (k & __I)\n        __r |= ({m})(1u << __i);\n    }}")
+            + "\n" + ret("__r"))
+    func(h, T, bits, m, fn, [(ft, "__A"), ("int", "__I")], body)
+    macro(h, f"{p}_fpclass_{lane}_mask", ["A", "I"], f"{fn}(({ft})(A), {IMM}(I))")
+    macro(h, f"{p}_mask_fpclass_{lane}_mask", ["U", "A", "I"], f"({m})(({m})(U) & {fn}(({ft})(A), {IMM}(I)))")
+
+
+def masks8(h, T):
+    """AVX512DQ's 8-bit mask operations (KANDB and its kin), KADDB/W and
+    KTESTB/W, on the integers the masks are."""
+    m = "__mmask8"
+    for name, expr in (("kand", "__A & __B"), ("kandn", "~__A & __B"), ("kor", "__A | __B"),
+                       ("kxnor", "~(__A ^ __B)"), ("kxor", "__A ^ __B"), ("kadd", "__A + __B")):
+        func(h, T, 512, m, f"_{name}_mask8", [(m, "__A"), (m, "__B")], ret(f"({m})({expr})"))
+    func(h, T, 512, "__mmask16", "_kadd_mask16", [("__mmask16", "__A"), ("__mmask16", "__B")],
+         ret("(__mmask16)(__A + __B)"))
+    func(h, T, 512, m, "_knot_mask8", [(m, "__M")], ret(f"({m})~__M"))
+    func(h, T, 512, "unsigned char", "_kortestc_mask8_u8", [(m, "__A"), (m, "__B")], ret(f"({m})(__A | __B) == 0xff"))
+    func(h, T, 512, "unsigned char", "_kortestz_mask8_u8", [(m, "__A"), (m, "__B")], ret(f"({m})(__A | __B) == 0"))
+    func(h, T, 512, "unsigned char", "_kortest_mask8_u8", [(m, "__A"), (m, "__B"), ("unsigned char *", "__C")],
+         f"  *__C = ({m})(__A | __B) == 0xff;\n" + ret(f"({m})(__A | __B) == 0"))
+    for bits, mm in ((8, m), (16, "__mmask16")):
+        func(h, T, 512, "unsigned char", f"_ktestc_mask{bits}_u8", [(mm, "__A"), (mm, "__B")],
+             ret(f"({mm})(~__A & __B) == 0"))
+        func(h, T, 512, "unsigned char", f"_ktestz_mask{bits}_u8", [(mm, "__A"), (mm, "__B")],
+             ret(f"({mm})(__A & __B) == 0"))
+        func(h, T, 512, "unsigned char", f"_ktest_mask{bits}_u8", [(mm, "__A"), (mm, "__B"), ("unsigned char *", "__C")],
+             f"  *__C = ({mm})(~__A & __B) == 0;\n" + ret(f"({mm})(__A & __B) == 0"))
+    func(h, T, 512, "unsigned int", "_cvtmask8_u32", [(m, "__A")], ret("__A"))
+    func(h, T, 512, m, "_cvtu32_mask8", [("unsigned int", "__A")], ret(f"({m})__A"))
+    func(h, T, 512, m, "_load_mask8", [(f"{m} *", "__A")], ret("*__A"))
+    func(h, T, 512, "void", "_store_mask8", [(f"{m} *", "__A"), (m, "__B")], "  *__A = __B;")
+    for op, expr in (("kshiftli", "__I > 7 ? 0 : __A << __I"), ("kshiftri", "__I > 7 ? 0 : __A >> __I")):
+        fn = f"__bcc_{op}_mask8"
+        func(h, T, 512, m, fn, [(m, "__A"), ("unsigned int", "__I")], ret(f"({m})({expr})"))
+        macro(h, f"_{op}_mask8", ["A", "I"], f"{fn}(({m})(A), {IMM}(I))")
+
+
+# The exact special operations, lane by lane, in plain C on the lanes' bits
+# (Intel SDM Vol. 2, VGETEXPPD, VGETMANTPD, VFIXUPIMMPD, VRNDSCALEPD): each
+# raises what the instruction raises through the arithmetic it computes
+# with, or through `volatile` operands where the instruction raises for a
+# value it does not otherwise compute.
+SPECIAL = r"""typedef enum { _MM_MANT_NORM_1_2, _MM_MANT_NORM_p5_2, _MM_MANT_NORM_p5_1, _MM_MANT_NORM_p75_1p5 } _MM_MANTISSA_NORM_ENUM;
+typedef enum { _MM_MANT_SIGN_src, _MM_MANT_SIGN_zero, _MM_MANT_SIGN_nan } _MM_MANTISSA_SIGN_ENUM;
+"""
+
+
+def daz_read(lane, bits, operand):
+    """Whether denormals are zero for a call whose operand `operand` has
+    `lane` lanes of `bits` bits: MXCSR is read only when one of them is a
+    denormal, so that normal data never waits on `stmxcsr` and the lane
+    loops vectorize."""
+    return f"__bcc_has_denormal_{lane}{bits}({operand}) && __bcc_builtin_ia32_denormals_are_zero()"
+
+
+def denormal_tests():
+    """`__bcc_has_denormal_<lane><bits>(x)`: whether a lane of `x` is a
+    denormal, from its bits, as a vector test that raises nothing."""
+    for lane in ("ps", "pd"):
+        il = INT_OF[lane]
+        ul = UNSIGNED[il]
+        expo, mant = (("0x7f800000u", "0x007fffffu") if lane == "ps" else
+                      ("0x7ff0000000000000ull", "0x000fffffffffffffull"))
+        for bits in (128, 256, 512):
+            uv, sv, n = vec(ul, bits), vec(il, bits), lanes(lane, bits)
+            func(COMMON_MORE, "avx512f", bits, "int", f"__bcc_has_denormal_{lane}{bits}",
+                 [(vtype(lane, bits), "__X")],
+                 f"  {uv} u = ({uv})__X;\n  {sv} __d = ((u & {expo}) == 0) & ((u & {mant}) != 0);\n"
+                 f"  {LANE[il][0]} __any = 0;\n" + loop(n, "__any |= __d[__i];") + "\n" + ret("__any != 0"))
+
+
+def special_helpers():
+    """`__bcc_getexp_<lane>`, `__bcc_getmant_<lane>`,
+    `__bcc_roundscale_<lane>`, `__bcc_fixupimm_<lane>` and
+    `__bcc_cvt_round_<lane>_i32` on one lane of each width."""
+    COMMON_MORE.items.append(SPECIAL)
+    denormal_tests()
+    for lane, el, ut, width, prec, bias, emask, sfx, v, roundb in (
+            ("ps", "float", "unsigned", 32, 23, 127, "0xffu", "f", "__v4sf", "__builtin_ia32_roundps"),
+            ("pd", "double", "unsigned long long", 64, 52, 1023, "0x7ffull", "", "__v2df", "__builtin_ia32_roundpd")):
+        one = f"(({ut})1)"
+        frac = f"(({one} << {prec}) - 1)"
+        quiet = f"({one} << {prec - 1})"
+        inf = f"__builtin_inf{sfx}()"
+        bits_ = (f"  {ut} __u;\n  __builtin_memcpy(&__u, &__x, sizeof __u);\n"
+                 f"  {ut} __e = __u >> {prec} & {emask}, __f = __u & {frac}, __neg = __u >> {width - 1};\n")
+        # Denormals: their exponent read after scaling by 2^(prec + 1),
+        # exact, raising the denormal-operand exception the instruction
+        # raises.
+        scaled = (f"    {el} __y = __x * 0x1p{prec + 1}{sfx};\n    __builtin_memcpy(&__u, &__y, sizeof __u);\n"
+                  f"    __e = (__u >> {prec} & {emask}) - {prec + 1};\n    __f = __u & {frac};\n")
+        target = "avx512f"
+        # A denormal is zero where MXCSR's denormals-are-zero bit is set, as
+        # it is to the instruction, which then raises nothing for it (Intel
+        # SDM Vol. 1, §10.2.3.4): read only for a denormal lane.
+        # getexp and getmant scale a denormal by a product, which raises
+        # the denormal flag as the instruction does where MXCSR's
+        # denormals-are-zero bit is clear, and is zero, raising nothing,
+        # where it is set: the product tells them the bit without reading
+        # MXCSR, so their lane loops stay as fast as without it.
+        zero = "(!__e && (!__f || __daz))"
+        one = (f"    __u = __s << {width - 1} | ({ut}){bias} << {prec};\n"
+               "    __builtin_memcpy(&__x, &__u, sizeof __u);\n    return __x;\n")
+        # A zero or denormal lane is scaled by 2^(prec + 1), `__scale`,
+        # exactly: the product is zero for a zero, and for a denormal
+        # under denormals-are-zero (raising nothing), and normal otherwise,
+        # raising the denormal flag as the instruction does, its exponent
+        # then offset by prec + 1. The callers load `__scale` from a
+        # `volatile` object, so that no compiler computes the product
+        # without the processor, which alone knows MXCSR's bit; the lane
+        # loops stay branch-free.
+        scale = (f"  {el} __y = __e ? __x : __x * __scale;\n"
+                 "  __builtin_memcpy(&__u, &__y, sizeof __u);\n")
+        exponent = f"(int)(__u >> {prec} & {emask}) - (__e ? 0 : {prec + 1})"
+        COMMON_MORE.items.append(f"static const volatile {el} __bcc_denormal_scale_{lane} = 0x1p{prec + 1}{sfx};\n")
+        func(COMMON_MORE, target, 128, el, f"__bcc_getexp_{lane}", [(el, "__x"), (el, "__scale")],
+             bits_ + f"  if (__e == {emask})\n    return __f ? __x + __x : {inf};\n"
+             + scale + f"  if (!(__u << 1))\n    return -{inf};\n"
+             + ret(f"({el})({exponent} - {bias})"))
+        func(COMMON_MORE, target, 128, el, f"__bcc_getmant_{lane}",
+             [(el, "__x"), ("int", "__interval"), ("int", "__sign"), ("int", "__daz"), (el, "__scale")],
+             bits_ + f"  if (__e == {emask} && __f)\n    return __x + __x;\n"
+             # The sign control's NaN comes before an infinity, a normal
+             # number or a denormal one (without the denormal flag), but
+             # after a zero, which a denormal is under denormals-are-zero
+             # (measured on the hardware).
+             f"  {ut} __s = __sign & 1 ? 0 : __neg, __d;\n"
+             f"  if (__sign & 2 && __neg && (__e || (__f && !__daz))) {{\n"
+             f"    volatile {el} __zero = 0;\n    return __zero / __zero;\n  }}\n"
+             f"  if (__e == {emask}) {{\n{one}  }}\n"
+             + scale + f"  if (!(__u << 1)) {{\n{one}  }}\n"
+             f"  int __exponent = {exponent};\n"
+             f"  __f = __u & {frac};\n"
+             f"  switch (__interval & 3) {{\n  case 0:\n    __d = {bias};\n    break;\n"
+             f"  case 1:\n    __d = {bias} - ((__exponent & 1) == 0);\n    break;\n"
+             f"  case 2:\n    __d = {bias - 1};\n    break;\n"
+             f"  default:\n    __d = {bias} - (__f >> {prec - 1});\n    break;\n  }}\n"
+             f"  __u = __s << {width - 1} | __d << {prec} | __f;\n  __builtin_memcpy(&__x, &__u, sizeof __u);\n"
+             + ret("__x"))
+        # VRNDSCALE: 2^-M * round(2^M * x), M = imm8[7:4], rounded as
+        # ROUNDPS/PD round with imm8[3:0]; a lane with no fraction at that
+        # scale stays as it is, and a denormal one rounds as the smallest
+        # normal number of its sign would, without the denormal exception.
+        cases = "".join(f"  case {i}:\n    __y = ({v}){roundb}(__y, {i});\n    break;\n" for i in range(16))
+        func(COMMON_MORE, target, 128, el, f"__bcc_roundscale_{lane}", [(el, "__x"), ("int", "__imm"), ("int", "__daz")],
+             bits_ + f"  int __m = __imm >> 4 & 15;\n"
+             f"  if (__e == {emask})\n    return __x + __x;\n"
+             f"  if ((long long)__e - {bias} >= {prec} - __m)\n    return __x;\n"
+             f"  if (!__e && __f) {{\n    __u = __neg << {width - 1} | ({ut})!__daz << {prec};\n"
+             f"    __builtin_memcpy(&__x, &__u, sizeof __u);\n    if (!(__u << 1))\n      return __x;\n  }}\n"
+             f"  {el} __scale = 1, __unscale = 1;\n"
+             f"  for (int __i = 0; __i < __m; __i++) {{\n    __scale *= 2;\n    __unscale /= 2;\n  }}\n"
+             f"  {v} __y = {{__x * __scale}};\n  switch (__imm & 15) {{\n{cases}  }}\n"
+             + ret("__y[0] * __unscale"))
+        # VFIXUPIMM: the token of `__src`'s class picks a 4-bit response
+        # from the table `__tbl`; imm8 asks for the zero-divide and invalid
+        # exceptions of some tokens (FIXUPIMM_DP).
+        responses = ["__dst", "__x", "__x", f"-__builtin_nan{sfx}(\"\")", f"-{inf}", inf,
+                     f"__neg ? -{inf} : {inf}", "-0.0", "0.0", "-1.0", "1.0", "0.5", "90.0",
+                     # pi/2 rounded to the lane's precision, written exactly:
+                     # an inexact constant raises the inexact flag at run
+                     # time under `FENV_ACCESS`.
+                     "0x1.921fb54442d18p+0" if lane == "pd" else "0x1.921fb6p+0f",
+                     "__DBL_MAX__" if lane == "pd" else "__FLT_MAX__",
+                     "-__DBL_MAX__" if lane == "pd" else "-__FLT_MAX__"]
+        cases = "".join(f"  case {i}:\n    __r = ({el})({r});\n    break;\n" for i, r in enumerate(responses))
+        func(COMMON_MORE, target, 128, el, f"__bcc_fixupimm_{lane}",
+             [(el, "__dst"), (el, "__src"), (ut, "__tbl"), ("int", "__imm"), ("int", "__daz")],
+             f"  {el} __x = __src;\n" + bits_
+             + "  int __token;\n"
+             f"  if (__e == {emask} && __f)\n    __token = __f & {quiet} ? 0 : 1;\n"
+             f"  else if {zero} {{\n    __token = 2;\n    __u = __neg << {width - 1};\n    __builtin_memcpy(&__x, &__u, sizeof __u);\n  }}\n"
+             f"  else if (__u == ({ut}){bias} << {prec})\n    __token = 3;\n"
+             f"  else if (__e == {emask})\n    __token = __neg ? 4 : 5;\n"
+             f"  else\n    __token = __neg ? 6 : 7;\n"
+             f"  {el} __r = 0;\n  switch ((int)(__tbl >> 4 * __token) & 15) {{\n{cases}  }}\n"
+             # Response 2, QNaN(src): the source's bits with a quiet NaN's
+             # exponent and quiet bit set, raising nothing.
+             f"  if ((int)(__tbl >> 4 * __token & 15) == 2) {{\n    __u |= ({ut}){emask} << {prec} | {quiet};\n"
+             f"    __builtin_memcpy(&__r, &__u, sizeof __u);\n  }}\n"
+             f"  static const unsigned char __zero_divide[8] = {{0, 0, 1, 4, 0, 0, 0, 0}};\n"
+             f"  static const unsigned char __invalid[8] = {{0, 16, 2, 8, 32, 128, 64, 0}};\n"
+             f"  volatile {el} __zero = 0, __one = 1;\n"
+             f"  if (__imm & __zero_divide[__token])\n    __one = __one / __zero;\n"
+             f"  if (__imm & __invalid[__token])\n    __zero = __zero / __zero;\n"
+             + ret("__r"))
+        # VCVTPS2DQ and VCVTPD2DQ with an embedded rounding mode, which
+        # suppresses every exception: the integer the lane rounds to in that
+        # mode, or the integer indefinite value, from its bits alone.
+        func(COMMON_MORE, target, 128, "int", f"__bcc_cvt_round_{lane}_i32", [(el, "__x"), ("int", "__mode"), ("int", "__daz")],
+             bits_ + "  unsigned long long __m = __f, __int, __rest, __half;\n"
+             f"  if (__e == {emask})\n    return (int)0x80000000u;\n"
+             f"  if (!__e && (!__m || __daz))\n    return 0;\n"
+             f"  if (__e)\n    __m |= 1ull << {prec};\n  else\n    __e = 1;\n"
+             f"  int __shift = {bias + prec} - (int)__e;\n"
+             f"  if (__shift < -10)\n    return (int)0x80000000u;\n"
+             f"  if (__shift <= 0) {{\n    __int = __m << -__shift;\n    __rest = 0;\n    __half = 1;\n"
+             f"  }} else if (__shift >= 64) {{\n    __int = 0;\n    __rest = 1;\n    __half = 2;\n  }} else {{\n"
+             f"    __int = __m >> __shift;\n    __rest = __m & ((1ull << __shift) - 1);\n"
+             f"    __half = 1ull << (__shift - 1);\n  }}\n"
+             f"  if (__rest) {{\n    switch (__mode & 3) {{\n"
+             f"    case 0:\n      __int += __rest > __half || (__rest == __half && (__int & 1));\n      break;\n"
+             f"    case 1:\n      __int += __neg;\n      break;\n"
+             f"    case 2:\n      __int += !__neg;\n      break;\n"
+             f"    default:\n      break;\n    }}\n  }}\n"
+             f"  if (__int > 0x7fffffffull + __neg)\n    return (int)0x80000000u;\n"
+             + ret("__neg ? (int)(0u - (unsigned)__int) : (int)__int"))
+
+
+def f_special():
+    """AVX512F's exact special operations on 512 bits: VGETEXPPS/PD,
+    VGETMANTPS/PD, VRNDSCALEPS/PD, VFIXUPIMMPS/PD, and VCVTPS2DQ and
+    VCVTPD2DQ with embedded rounding (`_mm512_cvt_round*`)."""
+    h, T, p = F_MORE, "avx512f", "_mm512"
+    special_helpers()
+    reduction_steps()
+    for lane, el, nl in (("ps", "float", 16), ("pd", "double", 8)):
+        t, v, m = vtype(lane, 512), vec(lane, 512), mtype(nl)
+        sel = f"__bcc_sel_{mask_lane(lane)}512"
+        fn = f"__bcc_getexp_{lane}512"
+        func(h, T, 512, t, fn, [(t, "__A"), (m, "__U")],
+             f"  {v} a = ({v})__A, __r = a;\n  {el} __scale = __bcc_denormal_scale_{lane};\n"
+             + loop(nl, f"if (__U >> __i & 1)\n      __r[__i] = __bcc_getexp_{lane}(a[__i], __scale);") + "\n" + ret(f"({t})__r"))
+        func(h, T, 512, t, f"{p}_getexp_{lane}", [(t, "__A")], ret(f"{fn}(__A, ({m})-1)"))
+        func(h, T, 512, t, f"{p}_mask_getexp_{lane}", [(t, "__W"), (m, "__U"), (t, "__A")],
+             ret(f"({t}){sel}(__U, (__m512i){fn}(__A, __U), (__m512i)__W)"))
+        func(h, T, 512, t, f"{p}_maskz_getexp_{lane}", [(m, "__U"), (t, "__A")],
+             ret(f"({t}){sel}(__U, (__m512i){fn}(__A, __U), (__m512i){{0}})"))
+        for op, params, extra in (("getmant", ["A", "B", "C"], ["int", "int"]), ("roundscale", ["A", "B"], ["int"])):
+            fn = f"__bcc_{op}_{lane}512"
+            formals = [(t, "__A")] + [(ty, f"__{chr(66 + i)}") for i, ty in enumerate(extra)]
+            args = ", ".join(n for _, n in formals[1:])
+            func(h, T, 512, t, fn, formals + [(m, "__U")],
+                 # getmant reads MXCSR only for the sign control's NaN, which a
+                 # negative denormal gives without denormals-are-zero.
+                 f"  {v} a = ({v})__A, __r = a;\n"
+                 + (f"  {el} __scale = __bcc_denormal_scale_{lane};\n"
+                    f"  int __daz = (__C & 2) && {daz_read(lane, 512, '__A')};\n" if op == "getmant" else
+                    f"  int __daz = {daz_read(lane, 512, '__A')};\n")
+                 + loop(nl, f"if (__U >> __i & 1)\n      __r[__i] = __bcc_{op}_{lane}(a[__i], {args}, __daz"
+                            + (", __scale);" if op == "getmant" else ");"))
+                 + "\n" + ret(f"({t})__r"))
+            imms = ", ".join(f"{IMM}({q})" for q in params[1:])
+            macro(h, f"{p}_{op}_{lane}", params, f"{fn}(({t})(A), {imms}, ({m})-1)")
+            # The lanes the mask leaves out are not computed, so raise
+            # nothing.
+            macro(h, f"{p}_mask_{op}_{lane}", ["W", "U"] + params,
+                  f"({t}){sel}((U), (__m512i){fn}(({t})(A), {imms}, (U)), (__m512i)(W))")
+            macro(h, f"{p}_maskz_{op}_{lane}", ["U"] + params,
+                  f"({t}){sel}((U), (__m512i){fn}(({t})(A), {imms}, (U)), (__m512i){{0}})")
+        # fixupimm: A where the table says so, B's class decides, C holds
+        # the table; masked-out lanes are not computed.
+        iv = vec(UNSIGNED[INT_OF[lane]], 512)
+        fn = f"__bcc_fixupimm_{lane}512"
+        func(h, T, 512, t, fn, [(t, "__A"), (t, "__B"), ("__m512i", "__C"), ("int", "__I"), (m, "__U")],
+             f"  {v} a = ({v})__A, b = ({v})__B, __r = a;\n  {iv} c = ({iv})__C;\n  int __daz = {daz_read(lane, 512, '__B')};\n"
+             + loop(nl, f"if (__U >> __i & 1)\n      __r[__i] = __bcc_fixupimm_{lane}(a[__i], b[__i], c[__i], __I, __daz);")
+             + "\n" + ret(f"({t})__r"))
+        macro(h, f"{p}_fixupimm_{lane}", ["A", "B", "C", "I"], f"{fn}(({t})(A), ({t})(B), (__m512i)(C), {IMM}(I), ({m})-1)")
+        macro(h, f"{p}_mask_fixupimm_{lane}", ["A", "U", "B", "C", "I"],
+              f"{fn}(({t})(A), ({t})(B), (__m512i)(C), {IMM}(I), (U))")
+        macro(h, f"{p}_maskz_fixupimm_{lane}", ["U", "A", "B", "C", "I"],
+              f"({t}){sel}((U), (__m512i){fn}(({t})(A), ({t})(B), (__m512i)(C), {IMM}(I), (U)), (__m512i){{0}})")
+    # The embedded-rounding conversions to 32-bit integers: the current
+    # direction (4) is the plain conversion; a direction with
+    # `_MM_FROUND_NO_EXC` (8 to 11, the only other operands Clang and GCC
+    # accept) rounds in that direction without raising.
+    for lane, src_t, out_t, nl, plain in (("pd", "__m512d", "__m256i", 8, "_mm512_cvtpd_epi32"),
+                                          ("ps", "__m512", "__m512i", 16, "_mm512_cvtps_epi32")):
+        v = vec(lane, 512)
+        ov = "__v8si" if lane == "pd" else "__v16si"
+        fn = f"__bcc_cvt_round_{lane}_epi32_512"
+        func(h, T, 512, out_t, fn, [(src_t, "__A"), ("int", "__R")],
+             f"  {v} a = ({v})__A;\n  {ov} __r;\n  if (__R == 4)\n    return {plain}(__A);\n"
+             + f"  int __daz = {daz_read(lane, 512, '__A')};\n" + loop(nl, f"__r[__i] = __bcc_cvt_round_{lane}_i32(a[__i], __R & 3, __daz);") + "\n" + ret(f"({out_t})__r"))
+        name = f"{p}_cvt_round{lane}_epi32"
+        macro(h, name, ["A", "R"], f"{fn}(({src_t})(A), {IMM}(R))")
+        bits = 256 if lane == "pd" else 512
+        sel, it = f"__bcc_sel_d{bits}", itype(bits)
+        macro(h, f"{p}_mask_cvt_round{lane}_epi32", ["W", "U", "A", "R"],
+              f"({out_t}){sel}((U), ({it}){fn}({safe(f'(({src_t})(A))', src_t, '(U)')}, {IMM}(R)), ({it})(W))")
+        macro(h, f"{p}_maskz_cvt_round{lane}_epi32", ["U", "A", "R"],
+              f"({out_t}){sel}((U), ({it}){fn}({safe(f'(({src_t})(A))', src_t, '(U)')}, {IMM}(R)), ({it}){{0}})")
+
+
+def f_more3():
+    """AVX512F's VSHUFPS/PD, floating reductions, and VFMADDSUB and
+    VFMSUBADD."""
+    h, T, p = F_MORE, "avx512f", "_mm512"
+    idx = ", ".join(f"((I) >> {2 * (i % 4)} & 3) + {4 * (i // 4)}" + (" + 16" if i % 4 >= 2 else "") for i in range(16))
+    macro(h, f"{p}_shuffle_ps", ["A", "B", "I"],
+          f"(__m512)__bcc_avx512f_ps(__builtin_shufflevector((__v16sf)(A), (__v16sf)(B), {idx}))")
+    idx = ", ".join(f"((I) >> {i} & 1) + {2 * (i // 2)}" + (" + 8" if i % 2 else "") for i in range(8))
+    macro(h, f"{p}_shuffle_pd", ["A", "B", "I"],
+          f"(__m512d)__bcc_avx512f_pd(__builtin_shufflevector((__v8df)(A), (__v8df)(B), {idx}))")
+    for lane in ("ps", "pd"):
+        masked_macros(h, T, f"{p}_shuffle_{lane}", lane, ["A", "B", "I"])
+    for lane, el, nl in (("pd", "double", 8), ("ps", "float", 16)):
+        t, v, m = vtype(lane, 512), vec(lane, 512), mtype(nl)
+        sel = f"__bcc_sel_{mask_lane(lane)}512"
+        reductions_float(h, T, p, lane, el, t, v, m, sel)
+        # VFMADDSUB: even lanes a*b-c, odd lanes a*b+c (VFMSUBADD the other
+        # way), one rounding each; C's sign flipped as bits.
+        ul = UNSIGNED[INT_OF[lane]]
+        uv = vec(ul, 512)
+        bit = "0x80000000u" if lane == "ps" else "0x8000000000000000ull"
+        expo = "0x7f800000u" if lane == "ps" else "0x7ff0000000000000ull"
+        for op, even in (("fmaddsub", True), ("fmsubadd", False)):
+            flips = ", ".join(bit if (i % 2 == 0) == even else "0" for i in range(nl))
+            name = f"{p}_{op}_{lane}"
+            # The NaN that comes out is the instruction's, whichever form
+            # of FMA the compiler picks and whatever it folds: measured,
+            # each form returns the first NaN of the product's operands in
+            # the order it writes them, then the addend's, quieted, C's sign
+            # never flipped, and the default NaN where an invalid operation
+            # makes one; the forms Intel documents for the intrinsics
+            # (VFMADDSUB132PS with A the destination for the mask form,
+            # 231 with C for mask3) and Clang's 213 for the others write the
+            # product A * B, so A, B, then C. Intel SDM Vol. 1, 4.8.3.5;
+            # Vol. 2, VFMADDSUB.
+            quiet = "0x00400000u" if lane == "ps" else "0x0008000000000000ull"
+            func(h, T, 512, t, name, [(t, "__A"), (t, "__B"), (t, "__C")],
+                 f"  {uv} a = ({uv})__A, b = ({uv})__B, c = ({uv})__C;\n"
+                 f"  {LANE[ul][0]} __m = ({LANE[ul][0]})-1 >> 1;\n"
+                 f"  {uv} __r = ({uv})__bcc_builtin_elementwise_fma(({v})__A, ({v})__B, ({v})(c ^ ({uv}){{{flips}}}));\n"
+                 + loop(nl, "{\n"
+                        f"      if ((a[__i] & __m) > {expo})\n        __r[__i] = a[__i] | {quiet};\n"
+                        f"      else if ((b[__i] & __m) > {expo})\n        __r[__i] = b[__i] | {quiet};\n"
+                        f"      else if ((c[__i] & __m) > {expo})\n        __r[__i] = c[__i] | {quiet};\n"
+                        f"      else if ((__r[__i] & __m) > {expo})\n        __r[__i] = ~__m | {expo} | {quiet};\n"
+                        "    }")
+                 + "\n" + ret(f"({t})__r"))
+            fused = f"{name}({safe('__A', t)}, {safe('__B', t)}, {safe('__C', t)})"
+            func(h, T, 512, t, f"{p}_mask_{op}_{lane}", [(t, "__A"), (m, "__U"), (t, "__B"), (t, "__C")],
+                 ret(f"({t}){sel}(__U, (__m512i){fused}, (__m512i)__A)"))
+            func(h, T, 512, t, f"{p}_mask3_{op}_{lane}", [(t, "__A"), (t, "__B"), (t, "__C"), (m, "__U")],
+                 ret(f"({t}){sel}(__U, (__m512i){fused}, (__m512i)__C)"))
+            func(h, T, 512, t, f"{p}_maskz_{op}_{lane}", [(m, "__U"), (t, "__A"), (t, "__B"), (t, "__C")],
+                 ret(f"({t}){sel}(__U, (__m512i){fused}, (__m512i){{0}})"))
+
+
+def reductions_float(h, T, p, lane, el, t, v, m, sel):
+    """The floating reductions, in the order of Clang's -O0 build: each
+    lane of the low half with the same lane of the high half, down to one
+    lane, then the start value (`-0.0` or 1.0) with the result. Each step
+    is the instruction Clang's build runs there (ADDPD, MULPD, MAXPD,
+    MINPD, the low half the first operand), as `reduction_steps` computes
+    it, so the NaN that comes out and the flags are the hardware's at every
+    optimization level."""
+    n = lanes(lane, 512)
+    tree = (f"  {v} __w = ({v})__W;\n  {el} __l[{n}];\n"
+            + loop(n, "__l[__i] = __w[__i];") + "\n"
+            f"  for (int __n = {n // 2}; __n; __n /= 2)\n"
+            "    for (int __i = 0; __i < __n; __i++)\n"
+            f"      __l[__i] = __bcc_{{op}}_{lane}(__l[__i], __l[__i + __n]{{daz}});\n")
+    for op, fill in (("add", "0.0"), ("mul", "1.0"), ("max", f"-__builtin_inf{'f' if lane == 'ps' else ''}()"),
+                     ("min", f"__builtin_inf{'f' if lane == 'ps' else ''}()")):
+        body = tree.replace("{op}", op).replace("{daz}", ", __daz" if op in ("max", "min") else "")
+        if op in ("max", "min"):
+            # The bit read once for the whole reduction.
+            body = f"  int __daz = {daz_read(lane, 512, '__W')};\n" + body
+        if op == "add":
+            # Clang's first step is a 512-bit VADDPS whose second operand's
+            # upper half is zero: the high half's lanes are each added to
+            # zero too, which raises the denormal flag for a denormal one
+            # (beside a NaN, the real step raises nothing for it).
+            dnorm = ("0x7f800000u", "0x7fffffffu", "unsigned") if lane == "ps" else \
+                ("0x7ff0000000000000ull", "0x7fffffffffffffffull", "unsigned long long")
+            body = body.replace(f"  for (int __n = {n // 2};",
+                                f"  for (int __i = {n // 2}; __i < {n}; __i++) {{\n"
+                                f"    {dnorm[2]} __u;\n    __builtin_memcpy(&__u, &__l[__i], sizeof __u);\n"
+                                f"    if (!(__u & {dnorm[0]}) && (__u & {dnorm[1]})) {{\n"
+                                f"      volatile {el} __x = __l[__i], __zero = 0;\n      __x = __x + __zero;\n    }}\n  }}\n"
+                                f"  for (int __n = {n // 2};")
+        if op in ("add", "mul"):
+            # The start value through a `volatile` local, which the compiler
+            # cannot fold away as an identity: `-0.0 + r` is -0 for a +0 in
+            # the downward mode, and both raise the denormal flag for a
+            # denormal r.
+            body += (f"  volatile {el} __start = {'-0.0' if op == 'add' else '1.0'};\n"
+                     + ret(f"__bcc_{op}_{lane}(__start, __l[0])"))
+        else:
+            body += ret("__l[0]")
+        func(h, T, 512, el, f"{p}_reduce_{op}_{lane}", [(t, "__W")], body)
+        func(h, T, 512, el, f"{p}_mask_reduce_{op}_{lane}", [(m, "__M"), (t, "__W")],
+             ret(f"{p}_reduce_{op}_{lane}(({t}){sel}(__M, (__m512i)__W, (__m512i)(({v}){{0}} + ({el}){fill})))"))
+
+
+def reduction_steps():
+    """`__bcc_<op>_<lane>(a, b)`: ADDSS/SD, MULSS/SD, MAXSS/SD and
+    MINSS/SD on one lane, exactly (Intel SDM Vol. 1, 4.8.3.5, "Operating on
+    SNaNs and QNaNs"; Vol. 2, MAXSD): the sum or product is C's, which
+    raises its flags, with the NaN the instruction returns (the first
+    operand's if it is one, else the second's, quieted); the maximum and
+    minimum return the second operand for a NaN or two zeros, raising the
+    invalid flag for any NaN, else the denormal flag for a denormal."""
+    for lane, el, ut, width, prec in (("ps", "float", "unsigned", 32, 23), ("pd", "double", "unsigned long long", 64, 52)):
+        absm, expo, quiet, sign = (("0x7fffffffu", "0x7f800000u", "0x00400000u", "0x80000000u") if lane == "ps" else
+                                   ("0x7fffffffffffffffull", "0x7ff0000000000000ull", "0x0008000000000000ull",
+                                    "0x8000000000000000ull"))
+        bits = (f"  {ut} __ua, __ub;\n  __builtin_memcpy(&__ua, &__a, sizeof __ua);\n"
+                "  __builtin_memcpy(&__ub, &__b, sizeof __ub);\n")
+        for op, sym in (("add", "+"), ("mul", "*")):
+            func(COMMON_MORE, "avx512f", 128, el, f"__bcc_{op}_{lane}", [(el, "__a"), (el, "__b")],
+                 bits + f"  {el} __r = __a {sym} __b;\n"
+                 f"  if ((__ua & {absm}) > {expo}) {{\n    __ua |= {quiet};\n"
+                 "    __builtin_memcpy(&__r, &__ua, sizeof __ua);\n"
+                 f"  }} else if ((__ub & {absm}) > {expo}) {{\n    __ub |= {quiet};\n"
+                 "    __builtin_memcpy(&__r, &__ub, sizeof __ub);\n  }\n" + ret("__r"))
+        for op, cmp in (("max", ">"), ("min", "<")):
+            # The fraction's bits, not the magnitude's: LLVM rewrites a
+            # test of `bits & 0x7fffffff` against zero as a floating
+            # comparison with zero, which a denormal passes under
+            # denormals-are-zero.
+            mant = "0x007fffffu" if lane == "ps" else "0x000fffffffffffffull"
+            denormal = (f"(!(__ua & {expo}) && (__ua & {mant}))", f"(!(__ub & {expo}) && (__ub & {mant}))")
+            func(COMMON_MORE, "avx512f", 128, el, f"__bcc_{op}_{lane}", [(el, "__a"), (el, "__b"), ("int", "__daz")],
+                 bits
+                 # Under denormals-are-zero a denormal operand is the zero
+                 # of its sign, compared and returned as one.
+                 + f"  if (({denormal[0]} || {denormal[1]}) && __daz) {{\n"
+                 f"    if {denormal[0]} {{\n      __ua &= {sign};\n      __builtin_memcpy(&__a, &__ua, sizeof __ua);\n    }}\n"
+                 f"    if {denormal[1]} {{\n      __ub &= {sign};\n      __builtin_memcpy(&__b, &__ub, sizeof __ub);\n    }}\n"
+                 "  }\n"
+                 f"  if ((__ua & {absm}) > {expo} || (__ub & {absm}) > {expo}) {{\n"
+                 f"    volatile {el} __zero = 0;\n    __zero = __zero / __zero;\n    return __b;\n  }}\n"
+                 # The denormal flag through a product that is zero, which
+                 # flush-to-zero leaves alone.
+                 f"  if ({denormal[0]} || {denormal[1]}) {{\n"
+                 f"    volatile {el} __tiny = {'0x1p-149f' if lane == 'ps' else '0x1p-1074'}, __zero = 0;\n"
+                 "    __tiny = __tiny * __zero;\n  }\n"
+                 f"  if (!(__ua & {absm}) && !(__ub & {absm}))\n    return __b;\n"
+                 # The order of the bits as integers, with the sign
+                 # flipping a negative number's.
+                 f"  {ut} __ka = __ua & {sign} ? ~__ua : __ua | {sign};\n"
+                 f"  {ut} __kb = __ub & {sign} ? ~__ub : __ub | {sign};\n"
+                 + ret(f"__ka {cmp} __kb ? __a : __b"))
+
+
+def bw_vl_more():
+    """VPERMT2W (AVX512BW, with AVX512VL at 128 and 256 bits), AVX512VL's
+    VPERMD/Q/PS/PD at 256 bits, the masked broadcasts of a 32- or 64-bit
+    value, and AVX512VL's narrowing conversions (VPMOVDB and its kin)."""
+    for bits in (128, 256, 512):
+        h = BW_MORE if bits == 512 else VL_MORE
+        T = "avx512bw" if bits == 512 else "avx512vl,avx512bw"
+        p, t, n = prefix(bits), itype(bits), lanes("w", bits)
+        v = vec("uw", bits)
+        name = f"{p}_permutex2var_epi16"
+        func(h, T, bits, t, name, [(t, "__A"), (t, "__I"), (t, "__B")],
+             f"  {v} i = ({v})__I, a = ({v})__A, b = ({v})__B, __r = a;\n"
+             + loop(n, f"__r[__i] = i[__i] & {n} ? b[i[__i] & {n - 1}] : a[i[__i] & {n - 1}];") + "\n" + ret(f"({t})__r"))
+        m, sel = mtype(n), f"__bcc_sel_w{bits}"
+        func(h, T, bits, t, f"{p}_mask_permutex2var_epi16", [(t, "__A"), (m, "__U"), (t, "__I"), (t, "__B")],
+             ret(f"({t}){sel}(__U, {name}(__A, __I, __B), __A)"))
+        func(h, T, bits, t, f"{p}_mask2_permutex2var_epi16", [(t, "__A"), (t, "__I"), (m, "__U"), (t, "__B")],
+             ret(f"({t}){sel}(__U, {name}(__A, __I, __B), __I)"))
+        func(h, T, bits, t, f"{p}_maskz_permutex2var_epi16", [(m, "__U"), (t, "__A"), (t, "__I"), (t, "__B")],
+             ret(f"({t}){sel}(__U, {name}(__A, __I, __B), ({t}){{0}})"))
+    h, T = VL_MORE, "avx512vl"
+    for kind, lane in (("epi32", "d"), ("epi64", "q"), ("ps", "ps"), ("pd", "pd")):
+        t, nl = vtype(lane, 256), lanes(lane, 256)
+        iv = vec(UNSIGNED[INT_OF.get(lane, lane)], 256)
+        v = vec(lane, 256)
+        lanefn(h, T, 256, f"_mm256_permutexvar_{kind}", lane, [("__m256i", "__X"), (t, "__Y")],
+               [f"{iv} x = ({iv})__X", f"{v} y = ({v})__Y"], f"y[x[__i] & {nl - 1}]")
+    for bits in (128, 256):
+        p, t = prefix(bits), itype(bits)
+        for kind, lane, c in (("epi32", "d", "int"), ("epi64", "q", "long long")):
+            m, v = mtype(lanes(lane, bits)), vec(lane, bits)
+            sel = f"__bcc_sel_{lane}{bits}"
+            splat = f"({t})(({v}){{0}} + __A)"
+            func(h, T, bits, t, f"{p}_mask_set1_{kind}", [(t, "__O"), (m, "__M"), (c, "__A")],
+                 ret(f"({t}){sel}(__M, {splat}, __O)"))
+            func(h, T, bits, t, f"{p}_maskz_set1_{kind}", [(m, "__M"), (c, "__A")],
+                 ret(f"({t}){sel}(__M, {splat}, ({t}){{0}})"))
+    narrowing_vl(h, T)
+
+
+def narrowing_vl(h, T):
+    """VPMOVDB and its kin at 128 and 256 bits: each lane narrowed by
+    truncation, signed or unsigned saturation into the result's low lanes,
+    the rest zero; masked into a register or stored, only the selected
+    elements, to memory."""
+    for bits in (128, 256):
+        p, it = prefix(bits), itype(bits)
+        for src, dst in (("epi32", "epi8"), ("epi32", "epi16"), ("epi64", "epi8"), ("epi64", "epi16"), ("epi64", "epi32")):
+            sl = {"epi32": "d", "epi64": "q"}[src]
+            dl = {"epi8": "b", "epi16": "w", "epi32": "d"}[dst]
+            n = lanes(sl, bits)
+            ov = vec(UNSIGNED[dl], 128)
+            dbits = 8 * LANE[dl][1]
+            smax, smin, umax = (1 << (dbits - 1)) - 1, -(1 << (dbits - 1)), (1 << dbits) - 1
+            el, m = f"__bcc_{dl}_u", mtype(n)
+            for sat, view, expr in (("", UNSIGNED[sl], "a[__i]"),
+                                    ("s", sl, f"a[__i] > {smax} ? {smax} : a[__i] < {smin} ? {smin} : a[__i]"),
+                                    ("us", UNSIGNED[sl], f"a[__i] > {umax}u ? {umax}u : a[__i]")):
+                name = f"cvt{sat}{src}_{dst}"
+                v = vec(view, bits)
+                fn = f"{p}_{name}"
+                func(h, T, bits, "__m128i", fn, [(it, "__A")],
+                     f"  {v} a = ({v})__A;\n  {ov} __r = ({ov}){{0}};\n" + loop(n, f"__r[__i] = {expr};") + "\n"
+                     + ret("(__m128i)__r"))
+                func(h, T, bits, "__m128i", f"{p}_mask_{name}", [("__m128i", "__W"), (m, "__U"), (it, "__A")],
+                     f"  {ov} __r = ({ov}){fn}(__A), w = ({ov})__W;\n"
+                     + loop(n, "if (!(__U >> __i & 1))\n      __r[__i] = w[__i];") + "\n" + ret("(__m128i)__r"))
+                func(h, T, bits, "__m128i", f"{p}_maskz_{name}", [(m, "__U"), (it, "__A")],
+                     f"  {ov} __r = ({ov}){fn}(__A);\n"
+                     + loop(n, "if (!(__U >> __i & 1))\n      __r[__i] = 0;") + "\n" + ret("(__m128i)__r"))
+                func(h, T, bits, "void", f"{p}_mask_cvt{sat}{src}_storeu_{dst}",
+                     [("void *", "__P"), (m, "__U"), (it, "__A")],
+                     f"  {ov} r = ({ov}){fn}(__A);\n  {el} *__p = ({el} *)__P;\n"
+                     + loop(n, "if (__U >> __i & 1)\n      __p[__i] = r[__i];"))
+
+
 
 def generate():
     common()
@@ -2011,18 +2751,31 @@ def generate():
     small_families()
     gfni()
     avx512vbmi2()
+    phase3()
     public = {name for h in HEADERS for item in h.items for name in declared_names(item)
               if not name.startswith("__")}
     clashes = sorted(public & EXISTING)
     if clashes:
         sys.exit("names other headers declare: " + ", ".join(clashes))
-    attr_lines = [f"#define {name} {value}" for name, value in sorted(ATTRS.items())]
+    # The attribute macros phase 3's headers alone use are defined in
+    # `__bcc_avx512_more.h`, so that a unit without them preprocesses
+    # `__bcc_avx512.h`'s lines as before phase 3.
+    base = "\n".join(item for h in HEADERS if h not in MORE for item in h.items)
+    shared = sorted(name for name in ATTRS if re.search(rf"\b{name}\b", base))
+    own = sorted(name for name in ATTRS if name not in shared)
+    attr_lines = [f"#define {name} {ATTRS[name]}" for name in shared]
+    # Phase 3's headers come through `__bcc_avx512_more.h`, which a lazy
+    # pass that has the others leaves out until the unit names what they
+    # declare (`lazy_headers.rs`).
     COMMON.items = (attr_lines + [""] + COMMON.items
-                    + [f"#include <{h.name}>" for h in HEADERS[1:]] + [""]
-                    + [f"#undef {name}" for name in sorted(ATTRS)] + [""])
+                    + [f"#include <{h.name}>" for h in HEADERS[1:] if h not in MORE]
+                    + [f"#include <{MORE_WRAPPER}>", ""]
+                    + [f"#undef {name}" for name in shared] + [""])
     texts = {h.name: h.text() for h in HEADERS}
+    texts[MORE_WRAPPER] = more_wrapper(own)
     names = sorted({name for text in texts.values() for name in declared_names(text)})
-    texts[NAMES] = names_table(names)
+    more_names = sorted({name for h in MORE for name in declared_names(texts[h.name])})
+    texts[NAMES] = names_table(names, more_names)
     texts[SINGLE] = single_evaluation()
     texts[FLAGS] = masked_flags()
     return texts
@@ -2045,7 +2798,7 @@ def natural_type(name, param):
         if param == "I":
             return "__m512i"
     if "insert" in name and param == "B":
-        width = 256 if "x4" in name and "64" in name else 128
+        width = 256 if "x8" in name or ("x4" in name and "64" in name) else 128
     if name.endswith(("_ps", "_ps_mask")) or re.search(r"f32x[48]", name):
         return ftype("ps", width)
     if re.search(r"f64x[24]", name):
@@ -2082,7 +2835,9 @@ def call_text(name, params, imm, kind, wrap):
     args = []
     for ty, param in params:
         if param in imm:
-            args.append("1")
+            # An embedded rounding operand is 4 or 8 to 11: to nearest
+            # without exceptions.
+            args.append("8" if RULES.get((name, param), (0, 0))[0] == 101 else "1")
         else:
             args.append(wrap(operand(name, ty, param, kind)))
     return f"{name}({', '.join(args)})"
@@ -2152,17 +2907,38 @@ def masked_flags():
     return "\n".join(lines)
 
 
-def names_table(names):
+def names_table(names, more_names):
     lines = ["//! Generated by `scripts/generate_avx512_headers.py`; do not edit.",
              "//!",
              "//! Every name the lazily loaded intrinsic headers declare, sorted: the",
              "//! functions, `typedef`s and macros a lazy pass watches for",
-             "//! (`lazy_headers.rs`).", "",
+             "//! (`lazy_headers.rs`); and those of `__bcc_avx512_more.h`'s headers",
+             "//! alone, which a pass that has the others watches for.", "",
              "#[rustfmt::skip]",
              "pub(super) const NAMES: &[&str] = &["]
     lines += [f'    "{name}",' for name in names]
+    lines += ["];", "", "#[rustfmt::skip]", "pub(super) const MORE_NAMES: &[&str] = &["]
+    lines += [f'    "{name}",' for name in more_names]
     lines += ["];", ""]
     return "\n".join(lines)
+
+
+# The header phase 3's come through.
+MORE_WRAPPER = "__bcc_avx512_more.h"
+
+
+def more_wrapper(attrs):
+    """`__bcc_avx512_more.h`: phase 3's headers, included where
+    `__bcc_avx512.h` includes the others, with its attribute macros still
+    defined, and the attribute macros `attrs` they alone use."""
+    return "\n".join([LICENSE, "/* Phase 3's AVX-512 headers, which a lazy pass may leave out on their own. */",
+                       "#ifndef __BCC_AVX512_H",
+                       f'#error "Never use <{MORE_WRAPPER}> directly; include <immintrin.h> instead."',
+                       "#endif", "", "#ifndef __BCC_AVX512_MORE_H", "#define __BCC_AVX512_MORE_H", ""]
+                      + [f"#define {name} {ATTRS[name]}" for name in attrs] + [""]
+                      + [f"#include <{h.name}>" for h in MORE] + [""]
+                      + [f"#undef {name}" for name in attrs]
+                      + ["", "#endif /* __BCC_AVX512_MORE_H */", ""])
 
 
 def main(argv=None):

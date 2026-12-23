@@ -177,7 +177,7 @@ mod tests {
     /// back end's, whose code has no AVX-512 instruction.
     fn avx512_arms() -> Vec<&'static [&'static str]> {
         let hardware = !skips_without_avx512(
-            &missing_features(&["avx512f", "avx512bw", "avx512vl"]),
+            &missing_features(&["avx512f", "avx512bw", "avx512vl", "avx512dq"]),
             "the LLVM arms",
         );
         arms(&[])
@@ -209,6 +209,7 @@ mod tests {
         "-mavx512f",
         "-mavx512bw",
         "-mavx512vl",
+        "-mavx512dq",
         "-mavx512cd",
         "-mavx512bitalg",
         "-mavx512vbmi",
@@ -325,6 +326,325 @@ mod tests {
                     "{context}: {stdout}"
                 );
             }
+        }
+    }
+
+    /// The AVX-512 operations bcc's headers compute in C (VGETEXP,
+    /// VGETMANT, VRNDSCALE, VFIXUPIMM, VFPCLASS, the embedded-rounding and
+    /// 64-bit conversions, the floating reductions, VFMADDSUB) give the
+    /// hardware's values and MXCSR flags in every rounding mode, with
+    /// denormals-are-zero and flush-to-zero off and on: the pinned Clang's
+    /// output on an AVX-512 host, recorded in `avx512_exact.expected`, with
+    /// the VFMADDSUB and VFMSUBADD instructions run as inline assembly. The
+    /// native back end's code for them has no AVX-512 instruction, only AVX,
+    /// FMA and SSE4.1 ones, so it checks the record on any host with those;
+    /// the interpreter, which runs no MXCSR access, checks the values to
+    /// nearest (`avx512_exact.values.expected`) everywhere; the LLVM arms
+    /// and Clang itself run where the processor has AVX512F, VL and DQ. The
+    /// optimizing arms build under `-frounding-math`, where the flags are
+    /// observable; the direct object writer, which encodes no inline
+    /// assembly, is left out.
+    #[test]
+    fn avx512_exact_operations_match_the_hardware() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let source = fixture("avx512_exact.c");
+        let expected = std::fs::read_to_string(fixture("avx512_exact.expected")).unwrap();
+        let values = std::fs::read_to_string(fixture("avx512_exact.values.expected")).unwrap();
+        let features = ["-mavx512f", "-mavx512vl", "-mavx512dq"];
+        let identities = ["--compiler-identity=clang", "--compiler-identity=gcc"];
+        for identity in identities {
+            let defines = [&features[..], &["-DVALUES_ONLY"]].concat();
+            let flags = ["--interpret", "--opt=none"];
+            let context = format!("{identity} {flags:?}");
+            let stdout = run_arm(identity, &source, &defines, &flags, &context);
+            assert_lines(&stdout, &values, &context);
+        }
+        let native: [&[&str]; 2] = [
+            &["--backend=native"],
+            &["--backend=native", "--opt=bcc", "-frounding-math"],
+        ];
+        let missing = missing_features(&["avx", "fma", "sse4_1"]);
+        if missing.is_empty() {
+            for identity in identities {
+                for flags in native {
+                    let context = format!("{identity} {flags:?}");
+                    let Some(stdout) =
+                        run_arm_without_avx512(identity, &source, &features, flags, &context)
+                    else {
+                        continue;
+                    };
+                    assert_lines(&stdout, &expected, &context);
+                }
+            }
+        } else {
+            eprintln!(
+                "note: the processor lacks {missing:?}; skipping the exact operations' native arms"
+            );
+        }
+        let missing = missing_features(&["avx512f", "avx512vl", "avx512dq"]);
+        if skips_without_avx512(&missing, "the exact AVX-512 operations' LLVM arms") {
+            return;
+        }
+        // Clang's build of VFMADDSUB and VFMSUBADD differs from the
+        // instructions' with NaN operands; with REFERENCE the fixture runs
+        // the instructions themselves.
+        let reference = [&features[..], &["-DREFERENCE"]].concat();
+        let clang = build_and_run("target/llvm/bin/clang", &source, &reference);
+        assert_lines(&clang, &expected, "the pinned Clang");
+        let llvm: [&[&str]; 2] = [&["-O0"], &["-O2", "-frounding-math"]];
+        for identity in identities {
+            for flags in llvm {
+                let context = format!("{identity} {flags:?}");
+                let stdout = run_arm(identity, &source, &features, flags, &context);
+                assert_lines(&stdout, &expected, &context);
+            }
+        }
+    }
+
+    /// Under MXCSR's denormals-are-zero bit a denormal is zero to `getexp`,
+    /// `getmant` (whose `_MM_MANT_SIGN_nan` then gives -1, not the NaN),
+    /// `roundscale`, `fpclass`, the embedded-rounding conversions and the
+    /// max reduction, at plain -O2 too, where no `FENV_ACCESS` keeps the
+    /// compiler from folding a constant denormal's arithmetic, or from
+    /// turning a bit test into a floating comparison: the hardware's
+    /// values, for a denormal read at run time and one known at compile
+    /// time. The native back end's code holds no AVX-512 instruction, so
+    /// its arms run where the processor has AVX, FMA and SSE4.1; the LLVM
+    /// arms need AVX512F and DQ.
+    #[test]
+    fn avx512_denormals_are_zero_at_every_optimization_level() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let missing = missing_features(&["avx", "fma", "sse4_1"]);
+        if !missing.is_empty() {
+            eprintln!(
+                "note: the processor lacks {missing:?}; skipping the denormals-are-zero test"
+            );
+            return;
+        }
+        let source = temporary("avx512_daz.c");
+        std::fs::write(
+            &source,
+            r#"#include <immintrin.h>
+#include <stdio.h>
+#include <string.h>
+static volatile unsigned DEN = 0x00400000u;
+static unsigned bits(const __m512 *v) { unsigned u; memcpy(&u, v, 4); return u; }
+static void row(int daz, float d) {
+  __m512 a = _mm512_set1_ps(d), m = _mm512_set1_ps(-d);
+  _mm_setcsr(0x1f80u | (daz ? 0x40u : 0));
+  __m512 r[3] = {_mm512_getexp_ps(a), _mm512_getmant_ps(m, 0, _MM_MANT_SIGN_nan),
+                 _mm512_roundscale_ps(a, 0x42)};
+  unsigned ge = bits(&r[0]), gm = bits(&r[1]), rs = bits(&r[2]);
+  unsigned fc = _mm512_fpclass_ps_mask(a, 0x20) & 1;
+  __m512i cr = _mm512_cvt_roundps_epi32(m, _MM_FROUND_TO_NEG_INF | _MM_FROUND_NO_EXC);
+  int cri; memcpy(&cri, &cr, 4);
+  float mx = _mm512_reduce_max_ps(_mm512_mask_blend_ps(1, _mm512_set1_ps(-1.0f), m));
+  unsigned mxb; memcpy(&mxb, &mx, 4);
+  _mm_setcsr(0x1f80u);
+  printf("%d %08x %08x %08x %u %d %08x\n", daz, ge, gm, rs, fc, cri, mxb);
+}
+int main(void) {
+  unsigned t = DEN; float d, c;
+  memcpy(&d, &t, 4);
+  t = 0x00400000u; memcpy(&c, &t, 4);
+  for (int daz = 0; daz < 2; daz++) {
+    row(daz, d);
+    row(daz, c);
+  }
+  return 0;
+}
+"#,
+        )
+        .unwrap();
+        let source = source.to_str().unwrap();
+        let expected = "0 c2fe0000 ffc00000 3d800000 1 -1 80400000\n0 c2fe0000 ffc00000 3d800000 \
+                        1 -1 80400000\n1 ff800000 bf800000 00000000 0 0 80000000\n1 ff800000 \
+                        bf800000 00000000 0 0 80000000\n";
+        let features = ["-mavx512f", "-mavx512dq"];
+        let mut arms: Vec<&[&str]> =
+            vec![&["--backend=native"], &["--backend=native", "--opt=bcc"]];
+        let missing = missing_features(&["avx512f", "avx512dq"]);
+        if !skips_without_avx512(&missing, "the denormals-are-zero test's LLVM arms") {
+            arms.extend([&["-O0"][..], &["-O2"], &["-O2", "--opt=bcc"]]);
+        }
+        for flags in arms {
+            let context = format!("{flags:?}");
+            let identity = "--compiler-identity=clang";
+            let stdout = if flags[0] == "--backend=native" {
+                run_arm_without_avx512(identity, source, &features, flags, &context)
+            } else {
+                Some(run_arm(identity, source, &features, flags, &context))
+            };
+            let Some(stdout) = stdout else {
+                continue;
+            };
+            assert_lines(&stdout, expected, &context);
+        }
+    }
+
+    /// VMAXPS and VMINPS and their `pd` forms raise the invalid exception
+    /// for a quiet NaN operand as well as a signaling one, at 256 bits as at
+    /// 128 (`__builtin_ia32_maxps256`, which `_mm512_max_ps` uses too). The
+    /// 512-bit forms run where the processor has AVX512F.
+    #[test]
+    fn wide_maxima_and_minima_signal_on_quiet_nans() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let missing = missing_features(&["avx"]);
+        if !missing.is_empty() {
+            eprintln!("note: the processor lacks {missing:?}; skipping the wide maxima and minima");
+            return;
+        }
+        let source = temporary("wide_max_nan.c");
+        std::fs::write(
+            &source,
+            r#"#include <immintrin.h>
+#include <stdio.h>
+#include <string.h>
+#pragma STDC FENV_ACCESS ON
+static volatile unsigned bits = 0x7fc00000u;
+#define INVALID(expr) (_mm_setcsr(0x1F80), (void)(expr), _mm_getcsr() & 1)
+int main(void) {
+  unsigned b = bits;
+  float q;
+  memcpy(&q, &b, 4);
+  volatile __m256 r;
+  volatile __m256d s;
+  __m256 n = _mm256_set1_ps(q), one = _mm256_set1_ps(1);
+  __m256d nd = _mm256_set1_pd(q), oned = _mm256_set1_pd(1);
+  printf("%u %u %u %u", INVALID(r = _mm256_max_ps(n, one)), INVALID(r = _mm256_min_ps(one, n)),
+         INVALID(s = _mm256_max_pd(nd, oned)), INVALID(s = _mm256_min_pd(oned, nd)));
+#ifdef WIDE
+  volatile __m512 t;
+  printf(" %u %u", INVALID(t = _mm512_max_ps(_mm512_set1_ps(q), _mm512_set1_ps(1))),
+         INVALID(t = _mm512_min_ps(_mm512_set1_ps(1), _mm512_set1_ps(q))));
+#endif
+  printf("\n");
+  return 0;
+}
+"#,
+        )
+        .unwrap();
+        let source = source.to_str().unwrap();
+        let wide = !skips_without_avx512(
+            &missing_features(&["avx512f"]),
+            "the 512-bit maxima and minima",
+        );
+        let (features, expected): (&[&str], &str) = if wide {
+            (&["-mavx512f", "-DWIDE"], "1 1 1 1 1 1\n")
+        } else {
+            (&["-mavx"], "1 1 1 1\n")
+        };
+        for flags in [
+            &["-O0"][..],
+            &["-O2", "-frounding-math"],
+            &["--backend=native"],
+        ] {
+            let context = format!("{flags:?}");
+            let stdout = run_arm(
+                "--compiler-identity=clang",
+                source,
+                features,
+                flags,
+                &context,
+            );
+            assert_lines(&stdout, expected, &context);
+        }
+    }
+
+    /// Under `FENV_ACCESS`, an FMA intrinsic of constants whose exact result
+    /// is a zero, like `0 * 0.75 - 0`, gives `-0` rounding downward at -O2
+    /// too, at every width and in the scalar forms: LLVM's code generation
+    /// folded the constrained `fma` to `+0`, the result to nearest. The
+    /// 512-bit forms run where the processor has AVX512F.
+    #[test]
+    fn dynamic_rounding_fmas_of_constants_round_downward() {
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let missing = missing_features(&["avx", "avx2", "fma"]);
+        if !missing.is_empty() {
+            eprintln!("note: the processor lacks {missing:?}; skipping the FMA rounding test");
+            return;
+        }
+        let source = temporary("fma_constants.c");
+        std::fs::write(
+            &source,
+            r#"#include <immintrin.h>
+#include <stdio.h>
+#include <string.h>
+#pragma STDC FENV_ACCESS ON
+static unsigned long long low(const void *p, unsigned n) {
+  unsigned long long u = 0;
+  memcpy(&u, p, n);
+  return u;
+}
+int main(void) {
+  _mm_setcsr(0x1F80 | 1 << 13);
+  __m128 a = _mm_fmsub_ps(_mm_set1_ps(0), _mm_set1_ps(0.75f), _mm_set1_ps(0));
+  __m256 b = _mm256_fmaddsub_ps(_mm256_set1_ps(0), _mm256_set1_ps(0.75f), _mm256_set1_ps(0));
+  __m128 c = _mm_fmsub_ss(_mm_set1_ps(0), _mm_set1_ps(0.75f), _mm_set1_ps(0));
+  __m128d d = _mm_fmsub_sd(_mm_set1_pd(0), _mm_set1_pd(0.75), _mm_set1_pd(0));
+#ifdef WIDE
+  __m512 e = _mm512_fmaddsub_ps(_mm512_set1_ps(0), _mm512_set1_ps(0.75f), _mm512_set1_ps(0));
+  __m512 f = _mm512_fmsub_ps(_mm512_set1_ps(0), _mm512_set1_ps(0.75f), _mm512_set1_ps(0));
+#endif
+  _mm_setcsr(0x1F80);
+  printf("%llx %llx %llx %llx\n", low(&a, 4), low(&b, 4), low(&c, 4), low(&d, 8));
+#ifdef WIDE
+  printf("%llx %llx\n", low(&e, 4), low(&f, 4));
+#endif
+  return 0;
+}
+"#,
+        )
+        .unwrap();
+        let source = source.to_str().unwrap();
+        let wide = !skips_without_avx512(
+            &missing_features(&["avx512f"]),
+            "the 512-bit FMAs of constants",
+        );
+        let mut expected = String::from("80000000 80000000 80000000 8000000000000000\n");
+        let mut features = vec!["-mfma", "-mavx2"];
+        if wide {
+            expected.push_str("80000000 80000000\n");
+            features.extend(["-mavx512f", "-DWIDE"]);
+        }
+        for flags in [
+            &["-O0"][..],
+            &["-O2"],
+            &["-O2", "-frounding-math", "--opt=bcc"],
+        ] {
+            let context = format!("{flags:?}");
+            let stdout = run_arm(
+                "--compiler-identity=clang",
+                source,
+                &features,
+                flags,
+                &context,
+            );
+            assert_lines(&stdout, &expected, &context);
         }
     }
 
@@ -1033,6 +1353,37 @@ static long long _mm_tzcnt_64(unsigned long long x) { return x != 0; }
         flags: &[&str],
         context: &str,
     ) -> String {
+        run_arm_checking(identity, source, defines, flags, context, false)
+            .expect("an arm with AVX-512 runs")
+    }
+
+    /// The output of `source` in one arm of [`arms`] whose code its test
+    /// runs on a processor without AVX-512: the executable must hold no
+    /// AVX-512 instruction ([`first_evex_instruction`]), on every host,
+    /// though `defines` give the AVX-512 features, so a processor without
+    /// them runs it rather than stopping at an instruction it lacks. None,
+    /// with a note, where no `objdump` runs to check it.
+    fn run_arm_without_avx512(
+        identity: &str,
+        source: &str,
+        defines: &[&str],
+        flags: &[&str],
+        context: &str,
+    ) -> Option<String> {
+        run_arm_checking(identity, source, defines, flags, context, true)
+    }
+
+    /// [`run_arm`], checking with `without_avx512` that the executable holds
+    /// no AVX-512 instruction before it runs, or skipping the arm, with a
+    /// note, where no `objdump` runs to check it.
+    fn run_arm_checking(
+        identity: &str,
+        source: &str,
+        defines: &[&str],
+        flags: &[&str],
+        context: &str,
+        without_avx512: bool,
+    ) -> Option<String> {
         if flags[0] == "--interpret" {
             let output = bcc(&[&[identity, "-w", source][..], defines, flags].concat());
             assert_eq!(
@@ -1041,7 +1392,7 @@ static long long _mm_tzcnt_64(unsigned long long x) { return x != 0; }
                 "{context}: {}",
                 text(&output.stderr)
             );
-            return text(&output.stdout);
+            return Some(text(&output.stdout));
         }
         let executable = temporary("arm.exe");
         let built = bcc(&[
@@ -1051,6 +1402,19 @@ static long long _mm_tzcnt_64(unsigned long long x) { return x != 0; }
         ]
         .concat());
         assert!(built.status.success(), "{context}: {}", text(&built.stderr));
+        if without_avx512 {
+            let Ok(evex) = first_evex_instruction(&executable) else {
+                eprintln!("note: no objdump runs to check its code; skipping {context}");
+                std::fs::remove_file(&executable).unwrap();
+                return None;
+            };
+            if let Some(instruction) = evex {
+                panic!(
+                    "{context}: the arm runs without AVX-512, but its code holds an AVX-512 \
+                     instruction:\n{instruction}"
+                );
+            }
+        }
         let run = run_native(&mut Command::new(&executable)).unwrap();
         std::fs::remove_file(&executable).unwrap();
         assert_eq!(
@@ -1059,7 +1423,35 @@ static long long _mm_tzcnt_64(unsigned long long x) { return x != 0; }
             "{context}: {}",
             exit_report(&run, flags)
         );
-        text(&run.stdout)
+        Some(text(&run.stdout))
+    }
+
+    /// The first instruction of `executable` that `objdump -d` shows with an
+    /// EVEX prefix, the encoding of every AVX-512 instruction: in 64-bit
+    /// mode byte 0x62 begins one, after segment and address-size prefixes
+    /// only (Intel SDM vol. 2A §2.7.1). An error where no `objdump` runs
+    /// (the pinned LLVM toolchain builds no `llvm-objdump`).
+    fn first_evex_instruction(executable: &Path) -> std::io::Result<Option<String>> {
+        let output = Command::new("objdump")
+            .args(["-d", "-w"])
+            .arg(executable)
+            .output()?;
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        Ok(text(&output.stdout)
+            .lines()
+            .find(|line| {
+                let mut fields = line.split('\t');
+                let (Some(address), Some(bytes), Some(_)) =
+                    (fields.next(), fields.next(), fields.next())
+                else {
+                    return false;
+                };
+                address.trim_end().ends_with(':')
+                    && bytes.split_whitespace().find(|byte| {
+                        !matches!(*byte, "26" | "2e" | "36" | "3e" | "64" | "65" | "67")
+                    }) == Some("62")
+            })
+            .map(str::to_owned))
     }
 
     /// `_xgetbv` under each identity: Clang's macro names the builtin a

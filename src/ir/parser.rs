@@ -1061,10 +1061,11 @@ impl<'t, 's> BodyParser<'_, '_, 't, '_, '_, 's> {
                 opcode,
                 ty: Type::I64,
             },
-            | Opcode::GetRounding | Opcode::SaveRounding => InstData::Nullary {
-                opcode,
-                ty: Type::I32,
-            },
+            | Opcode::GetRounding | Opcode::SaveRounding | Opcode::DenormalsAreZero =>
+                InstData::Nullary {
+                    opcode,
+                    ty: Type::I32,
+                },
             | Opcode::Null
             | Opcode::Trap
             | Opcode::DebugTrap
