@@ -25,6 +25,7 @@
 
 mod gcc;
 mod spellings;
+mod type_attributes;
 
 use spellings::Spellings;
 
@@ -180,79 +181,59 @@ pub(in crate::translation_phases::semantic_analysis) fn clang_knows_spelling(
     }
 }
 
-/// Whether Clang takes the known attribute `name` for a type where a
-/// standard list appertains to one (`after_specifier` after a declaration
-/// specifier, else after a `*`, an array or a function declarator): a
-/// calling convention or other function type attribute, an address space,
-/// a vector or bounds type attribute. Clang rejects any other there
-/// (`Analyzer::type_position_attributes`). `nocf_check` is a type attribute
-/// on a declarator only, as Clang refuses it in the specifiers
-/// (`ParseDeclarationSpecifiers`). Measured with the pinned Clang on every
-/// name the catalog knows.
+/// Whether Clang takes the attribute `name` for a type where a standard
+/// list appertains to one (`after_specifier` after a declaration specifier,
+/// else after a `*`, an array or a function declarator), from the list
+/// generated from the pinned Clang (`type_attributes.rs`). Clang rejects or
+/// ignores any other there (`type_position_verdict`).
 pub(in crate::translation_phases::semantic_analysis) fn clang_type_attribute(
     name: &str,
     after_specifier: bool,
 ) -> bool {
-    matches!(
-        name,
-        "aarch64_sve_pcs"
-            | "aarch64_vector_pcs"
-            | "acquire_handle"
-            | "address_space"
-            | "allocating"
-            | "annotate_type"
-            | "blocking"
-            | "btf_type_tag"
-            | "cdecl"
-            | "cfi_salt"
-            | "cfi_unchecked_callee"
-            | "counted_by"
-            | "counted_by_or_null"
-            | "ext_vector_type"
-            | "fastcall"
-            | "lifetime_capture_by"
-            | "lifetime_capture_by_global"
-            | "lifetime_capture_by_this"
-            | "lifetime_capture_by_unknown"
-            | "lifetimebound"
-            | "m68k_rtd"
-            | "matrix_type"
-            | "ms_abi"
-            | "neon_polyvector_type"
-            | "neon_vector_type"
-            | "no_field_protection"
-            | "noderef"
-            | "nonallocating"
-            | "nonblocking"
-            | "ns_returns_retained"
-            | "objc_gc"
-            | "objc_ownership"
-            | "opencl_constant"
-            | "opencl_generic"
-            | "opencl_global"
-            | "opencl_global_device"
-            | "opencl_global_host"
-            | "opencl_local"
-            | "opencl_private"
-            | "overflow_behavior"
-            | "pascal"
-            | "pcs"
-            | "pointer_field_protection"
-            | "preserve_all"
-            | "preserve_most"
-            | "preserve_none"
-            | "regcall"
-            | "regparm"
-            | "sized_by"
-            | "sized_by_or_null"
-            | "stdcall"
-            | "swiftasynccall"
-            | "swiftcall"
-            | "sysv_abi"
-            | "thiscall"
-            | "vector_size"
-            | "vectorcall"
-    ) || name == "nocf_check" && !after_specifier
+    type_attributes::clang_type_attribute(name, after_specifier)
+}
+
+/// What Clang makes of an attribute of a standard list in a type position
+/// that it takes for no type (`type_position_verdict`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::translation_phases::semantic_analysis) enum TypePositionVerdict {
+    /// An attribute bcc knows and Clang does not: Clang's unknown-attribute
+    /// warning.
+    Unknown,
+    /// A `gnu::` attribute after a declarator: ignored with
+    /// `-Wignored-attributes`, as GCC takes it there.
+    Ignored,
+    /// Any other attribute Clang knows: "cannot be applied to types".
+    Misplaced,
+}
+
+/// Clang's verdict on `namespace::name` in a standard list in a type
+/// position (`after_specifier` after a declaration specifier, else after a
+/// `*`, an array or a function declarator), or `None` when the attribute
+/// means something there: a type attribute Clang takes, or a name bcc does
+/// not know, which the name pass reports as unknown. Clang reports an
+/// attribute it knows for any target out of place on every target.
+/// Clang: `processTypeAttrs` in `clang/lib/Sema/SemaType.cpp`.
+pub(in crate::translation_phases::semantic_analysis) fn type_position_verdict(
+    namespace: Option<&str>,
+    name: &str,
+    after_specifier: bool,
+    configuration: CompilerConfiguration,
+) -> Option<TypePositionVerdict> {
+    let known = rule(AttributeSyntax::Standard, namespace, name, configuration).is_some();
+    let clang_knows = clang_knows_spelling(namespace, name);
+    if clang_type_attribute(name, after_specifier) && (known || clang_knows) {
+        return None;
+    }
+    if !after_specifier && namespace == Some("gnu") {
+        Some(TypePositionVerdict::Ignored)
+    } else if clang_knows {
+        Some(TypePositionVerdict::Misplaced)
+    } else if known {
+        Some(TypePositionVerdict::Unknown)
+    } else {
+        None
+    }
 }
 
 /// The rule for `name` in `namespace` on `target`, or `None` when the
@@ -274,6 +255,19 @@ pub(in crate::translation_phases::semantic_analysis) fn rule(
     if configuration.compiler_identity() == CompilerIdentity::Gcc
         && syntax == AttributeSyntax::Standard
         && (namespace == Some("clang") || name.trim_matches('_') == "musttail")
+    {
+        return None;
+    }
+    // Clang knows none of GCC's own attributes (`noipa`, `access`,
+    // `optimize`, …): under its identity a GNU or `gnu::` name Clang knows
+    // for no target bcc supports is unknown, which Clang warns of, and means
+    // nothing (`Sema::DiagnoseUnknownAttribute`).
+    if configuration.compiler_identity() == CompilerIdentity::Clang
+        && matches!(
+            (syntax, namespace),
+            (AttributeSyntax::Gnu, None) | (AttributeSyntax::Standard, Some("gnu"))
+        )
+        && !spellings::listed(name)
     {
         return None;
     }

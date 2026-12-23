@@ -238,6 +238,21 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         windows.then_some(UnsupportedAttribute::CallingConvention),
                     | catalog::Convention::Other => Some(UnsupportedAttribute::CallingConvention),
                 },
+                // GCC implements `target_version` on AArch64 and RISC-V
+                // only and ignores it on bcc's targets with its warning;
+                // Clang does not know it there (`catalog::rule`).
+                // GNU extension: GCC manual, "Common Function Attributes",
+                // `target_version`.
+                | catalog::Rule::Unsupported(UnsupportedAttribute::Multiversioning)
+                    if attribute.name == "target_version" && self.gcc_identity() =>
+                {
+                    self.target_warning(
+                        crate::configuration::DiagnosticGroup::GccAttributes,
+                        "'target_version' attribute is not supported on this machine",
+                        attribute.source,
+                    );
+                    None
+                },
                 | catalog::Rule::Unsupported(capability) => Some(capability),
                 | catalog::Rule::Naked if !self.gcc_identity() => Some(UnsupportedAttribute::Naked),
                 | catalog::Rule::Ignored => {
@@ -259,17 +274,21 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     }
 
     /// Where `attribute` of `specifier` is written, from its namespace
-    /// through its arguments' closing parenthesis, as Clang ranges an
-    /// attribute in its diagnostics (`ParsedAttr::getRange`).
+    /// through its name, and for a GNU or `__declspec` list through its
+    /// arguments' closing parenthesis, as Clang ranges an attribute in its
+    /// diagnostics (`ParsedAttr::getRange`).
     fn attribute_extent(
         &mut self,
         specifier: &AttributeSpecifier<'tu>,
         attribute: written::WrittenAttribute<'_>,
     ) -> SourceVectors {
         let mut extent = Some(attribute.scope_source);
+        // Clang ranges a GNU attribute through its arguments, a standard one
+        // through its name.
         let last = match attribute.arguments {
-            | Some(arguments) => specifier.tokens.get(attribute.index + 2 + arguments.len()),
-            | None => specifier.tokens.get(attribute.index),
+            | Some(arguments) if specifier.syntax != AttributeSyntax::Standard =>
+                specifier.tokens.get(attribute.index + 2 + arguments.len()),
+            | _ => specifier.tokens.get(attribute.index),
         };
         for token in specifier
             .tokens
@@ -717,19 +736,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             return;
         }
         for attribute in self.copy_written_attributes(specifier, |_| true, true) {
-            if catalog::rule(
-                specifier.syntax,
+            let Some(verdict) = catalog::type_position_verdict(
                 attribute.namespace,
                 attribute.name,
+                after_specifier,
                 self.context.configuration,
-            )
-            .is_none()
-                || catalog::clang_type_attribute(attribute.name, after_specifier)
-            {
+            ) else {
                 continue;
-            }
-            let ignored = !after_specifier && attribute.namespace == Some("gnu");
-            if !ignored && !catalog::clang_knows_spelling(attribute.namespace, attribute.name) {
+            };
+            if verdict == catalog::TypePositionVerdict::Unknown {
                 let spelling = match attribute.namespace {
                     | Some(namespace) => crate::diagnostics::format_in!(
                         self.scratch,
@@ -743,7 +758,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.error(SemanticErrorKind::UnknownAttribute, at, Some(name), None);
                 continue;
             }
-            self.type_position_attribute(attribute, ignored);
+            self.type_position_attribute(
+                attribute,
+                verdict == catalog::TypePositionVerdict::Ignored,
+            );
         }
     }
 

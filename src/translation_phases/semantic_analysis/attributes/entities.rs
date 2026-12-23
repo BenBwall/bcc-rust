@@ -1701,11 +1701,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         // The diagnostic fails the unit, an error or a warning `-Werror`
         // promotes, but leaves the declaration valid: Clang drops the
         // attribute and goes on checking it.
+        // Clang points at the attribute with a caret alone.
+        let at = self.context.retain_source_start(attribute.scope_source);
         let errors = self.semantic_errors;
         match group {
-            | Some(group) =>
-                self.group_diagnostic(group, kind, attribute.scope_source, Some(message), None),
-            | None => self.error(kind, attribute.scope_source, Some(message), None),
+            | Some(group) => self.group_diagnostic(group, kind, at, Some(message), None),
+            | None => self.error(kind, at, Some(message), None),
         }
         self.semantic_errors = errors;
     }

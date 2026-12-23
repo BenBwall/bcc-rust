@@ -1,0 +1,37 @@
+sema-attribute-verdicts-werror-clang.c:2:7: error: 'gnu::unused' attribute cannot be applied to types
+    2 | int [[gnu::unused]] v1;
+      |       ^
+sema-attribute-verdicts-werror-clang.c:3:9: error: attribute 'gnu::noipa' ignored, because it cannot be applied to a type [-Werror,-Wignored-attributes]
+    3 | int * [[gnu::noipa]] p1;
+      |         ^
+sema-attribute-verdicts-werror-clang.c:4:9: error: attribute 'gnu::bogus_xyz' ignored, because it cannot be applied to a type [-Werror,-Wignored-attributes]
+    4 | int * [[gnu::bogus_xyz]] p2;
+      |         ^
+sema-attribute-verdicts-werror-clang.c:5:13: error: attribute 'gnu::access' ignored, because it cannot be applied to a type [-Werror,-Wignored-attributes]
+    5 | int a1[2] [[gnu::access(read_only, 1)]];
+      |             ^
+sema-attribute-verdicts-werror-clang.c:6:16: error: attribute 'gnu::error' ignored, because it cannot be applied to a type [-Werror,-Wignored-attributes]
+    6 | int f1(void) [[gnu::error("x")]];
+      |                ^
+sema-attribute-verdicts-werror-clang.c:7:7: warning: unknown attribute 'gnu::bogus_xyz' ignored [-Wunknown-attributes]
+    7 | int [[gnu::bogus_xyz(1, 2)]] v2;
+      |       ^~~~~~~~~~~~~~
+sema-attribute-verdicts-werror-clang.c:8:7: warning: unknown attribute 'clang::bogus' ignored [-Wunknown-attributes]
+    8 | int [[clang::bogus(1, 2)]] v3;
+      |       ^~~~~~~~~~~~
+sema-attribute-verdicts-werror-clang.c:9:3: warning: unknown attribute 'gnu::noipa' ignored [-Wunknown-attributes]
+    9 | [[gnu::noipa]] int w1;
+      |   ^~~~~~~~~~
+sema-attribute-verdicts-werror-clang.c:10:10: warning: unknown attribute 'gnu::access' ignored [-Wunknown-attributes]
+   10 | int w2 [[gnu::access(read_only, 1)]];
+      |          ^~~~~~~~~~~
+sema-attribute-verdicts-werror-clang.c:11:16: warning: unknown attribute 'noipa' ignored [-Wunknown-attributes]
+   11 | __attribute__((noipa)) int f2(void);
+      |                ^~~~~
+sema-attribute-verdicts-werror-clang.c:12:7: warning: unknown attribute 'gnu::noipa' ignored [-Wunknown-attributes]
+   12 | int [[gnu::noipa]] __cdecl f3(void);
+      |       ^~~~~~~~~~
+sema-attribute-verdicts-werror-clang.c:13:36: error: 'gnu::aligned' attribute cannot be applied to types
+   13 | int g1(void) { return sizeof(int [[gnu::aligned(16)]]); }
+      |                                    ^
+6 warnings and 6 errors generated.
