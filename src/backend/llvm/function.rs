@@ -539,6 +539,15 @@ fn registers_type<'id>(api: &Session<'id>, registers: ResultRegisters) -> Ty<'id
     // The verifier enforces the shared return-area layout, so an unpacked
     // LLVM structure places the second part at its explicit register offset.
     debug_assert!(registers.valid_layout(), "verified register return layout");
+    // A call's result pinned to a callee's narrower registers comes back
+    // as that many vectors of their width, which LLVM's return convention
+    // gives XMM0 or YMM0 and on (`RetCC_X86Common`), whatever the caller's
+    // own features would split the whole vector into.
+    if registers.whole != 0 && registers.piece != 0 {
+        let piece = whole_vector_type(api, u64::from(registers.piece));
+        let count = usize::from(registers.whole / registers.piece);
+        return api.structure(&[piece; 4][..count], false);
+    }
     if registers.whole != 0 {
         return whole_vector_type(api, u64::from(registers.whole));
     }

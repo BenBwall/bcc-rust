@@ -859,7 +859,9 @@ fn display_param_abi(abi: ParamAbi<'_>) -> impl fmt::Display + '_ {
         write!(f, "{}(", abi.keyword())?;
         let Some(layout) = abi.layout() else {
             if let ParamAbi::Registers(registers) = abi {
-                for ty in registers.types() {
+                // The first two registers: a whole vector's further pieces
+                // follow from `whole` (`ResultRegisters::parts`).
+                for ty in std::iter::once(registers.first).chain(registers.second) {
                     write!(f, "{ty}, ")?;
                 }
                 if registers.second_offset != 8 {
@@ -870,6 +872,9 @@ fn display_param_abi(abi: ParamAbi<'_>) -> impl fmt::Display + '_ {
                 }
                 if registers.whole != 0 {
                     write!(f, "whole {}, ", registers.whole)?;
+                }
+                if registers.piece != 0 {
+                    write!(f, "piece {}, ", registers.piece)?;
                 }
                 write!(f, "align {}", registers.align.bytes())?;
             }

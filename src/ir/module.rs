@@ -1139,7 +1139,7 @@ impl AggregateLayout<'_> {
 bitflags! {
     /// Properties of an aggregate's members that change how it is passed.
     #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-    pub(crate) struct AggregateFlags: u8 {
+    pub(crate) struct AggregateFlags: u16 {
         /// A member, at some level of nesting, is not at a multiple of its
         /// type's alignment, as in a packed structure.
         const UNALIGNED = 1 << 0;
@@ -1169,12 +1169,21 @@ bitflags! {
         /// classification (`lowering/wide_vectors.rs`). As an argument it is
         /// one YMM register if named and free; as a result, its bytes.
         const WIDE = 1 << 6;
+        /// A [`WIDE`](Self::WIDE) result of a call that comes back in XMM
+        /// registers, 16 bytes each, whatever the calling function's
+        /// features: the registers of a callee without AVX, which lowering
+        /// pins where the caller's own features would split the vector
+        /// otherwise ([`ResultRegisters::piece`]).
+        const XMM_PIECES = 1 << 7;
+        /// The same in YMM registers, 32 bytes each: the registers of a
+        /// callee with AVX but not AVX512F.
+        const YMM_PIECES = 1 << 8;
     }
 }
 
 impl AggregateFlags {
     /// Each flag with its textual name, in printing order.
-    pub(crate) const NAMES: [(Self, &'static str); 7] = [
+    pub(crate) const NAMES: [(Self, &'static str); 9] = [
         (Self::UNALIGNED, "unaligned"),
         (Self::FLEXIBLE, "flexible"),
         (Self::COMPLEX, "complex"),
@@ -1182,7 +1191,22 @@ impl AggregateFlags {
         (Self::VECTOR, "vector"),
         (Self::MEMORY, "memory"),
         (Self::WIDE, "wide"),
+        (Self::XMM_PIECES, "xmm_pieces"),
+        (Self::YMM_PIECES, "ymm_pieces"),
     ];
+
+    /// The width in bytes of the registers a pinned wide result comes back
+    /// in ([`Self::XMM_PIECES`], [`Self::YMM_PIECES`]), or zero for the
+    /// calling function's own.
+    pub(crate) const fn piece(self) -> u16 {
+        if self.contains(Self::XMM_PIECES) {
+            16
+        } else if self.contains(Self::YMM_PIECES) {
+            32
+        } else {
+            0
+        }
+    }
 }
 
 /// One scalar of an aggregate: its byte offset and IR type.
@@ -1215,6 +1239,14 @@ pub(crate) struct ResultRegisters {
     /// the `f128` pieces at offsets 0 and 16, as [`Self::parts`] goes on over
     /// the rest.
     pub(crate) whole:         u16,
+    /// With `whole`, not zero when the vector comes back in registers of
+    /// this many bytes each (16 or 32) whatever the function's own
+    /// features: a call's result as a callee with fewer features returns
+    /// it, from a caller whose own registers would split it otherwise
+    /// ([`AggregateFlags::piece`]). LLVM gives a vector result the registers
+    /// of the function that returns or receives it, so a caller and callee
+    /// whose features differ split it differently.
+    pub(crate) piece:         u16,
 }
 
 impl ResultRegisters {
@@ -1226,6 +1258,10 @@ impl ResultRegisters {
     /// Whether the parts' natural layout agrees with the return area produced
     /// by ABI lowering, including the special complex x87 pair.
     pub(crate) fn valid_layout(self) -> bool {
+        // Pinned registers narrower than the vector they hold.
+        if self.piece != 0 && !(matches!(self.piece, 16 | 32) && self.piece < self.whole) {
+            return false;
+        }
         if self.first == Type::F80 && self.second == Some(Type::F80) {
             return self.second_offset == 16 && self.align.bytes() >= 16;
         }
