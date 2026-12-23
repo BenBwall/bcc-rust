@@ -2554,7 +2554,7 @@ function|clang::no_stack_protector|error|warning
 function|gnu::no_thread_safety_analysis|warning|warning
 function|clang::no_thread_safety_analysis|error|warning
 function|gnu::noalias|warning|warning
-function|gnu::nocf_check|warning|warning
+function|gnu::nocf_check|warning|none
 function|gnu::noclone|warning|warning
 function|gnu::nocommon|warning|warning
 function|gnu::noconvergent|warning|warning
