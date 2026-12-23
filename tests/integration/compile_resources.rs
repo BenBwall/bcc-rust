@@ -138,7 +138,11 @@ mod tests {
         } else {
             _ = command.arg(&input);
         }
-        let child = command
+        #[expect(
+            clippy::zombie_processes,
+            reason = "`Child` below reaps it, or kills and reaps it as a failing test unwinds."
+        )]
+        let spawned = command
             .env_remove("CPATH")
             .env_remove("C_INCLUDE_PATH")
             .stdin(Stdio::null())
@@ -147,7 +151,7 @@ mod tests {
             .spawn()
             .unwrap();
         let mut child = Child {
-            pid:    libc::pid_t::try_from(child.id()).unwrap(),
+            pid:    libc::pid_t::try_from(spawned.id()).unwrap(),
             reaped: false,
         };
         let limit = budget.megabytes << 20;
@@ -367,20 +371,26 @@ mod tests {
         };
         let (reference, quarter_peak) = least(&quarters);
         let (measured, whole_peak) = least(&wholes);
-        let last = wholes.pop().unwrap();
+        let largest = wholes.pop().unwrap();
         assert!(
-            !last.messages.contains("nesting depth limit"),
+            !largest.messages.contains("nesting depth limit"),
             "{args:?}: {size} levels reach the nesting limit, which ends the compilation early"
         );
-        let lower = quarter_peak.checked_sub(smallest).unwrap_or(0) >> 10;
-        let upper = whole_peak.checked_sub(quarter_peak).unwrap_or(0) >> 10;
+        let lower = quarter_peak.saturating_sub(smallest) >> 10;
+        let upper = whole_peak.saturating_sub(quarter_peak) >> 10;
+        // Ratios in hundredths, for the log only; the bounds compare whole
+        // numbers.
+        let hundredths = |over: u128, under: u128| {
+            let ratio = over * 100 / under.max(1);
+            format!("{}.{:02}", ratio / 100, ratio % 100)
+        };
         eprintln!(
-            "{args:?}: {size} took {measured:?} and a quarter {reference:?} ({:.2} times); the \
+            "{args:?}: {size} took {measured:?} and a quarter {reference:?} ({} times); the \
              committed peak grew {upper} KiB from the quarter and {lower} KiB to it from the \
-             sixteenth's {} KiB ({:.2} times)",
-            measured.as_secs_f64() / reference.as_secs_f64(),
+             sixteenth's {} KiB ({} times)",
+            hundredths(measured.as_micros(), reference.as_micros()),
             smallest >> 10,
-            upper as f64 / lower as f64
+            hundredths(u128::from(upper), u128::from(lower))
         );
         assert!(
             lower >= LEAST_INCREMENT,
@@ -393,12 +403,15 @@ mod tests {
              committed peak grew {upper} KiB from the quarter against {lower} KiB to it; the \
              bounds are eight and six times"
         );
-        (last.status, last.messages)
+        (largest.status, largest.messages)
     }
 
     /// How many times [`assert_growth_linear`] runs each of its two larger
-    /// inputs for the least processor time.
-    const TIMES: usize = 3;
+    /// inputs for the least processor time. With three, 300 runs of each
+    /// shape alone and beside a second copy of the tests reached 6.09 times
+    /// at most, for the recovered conditionals, whose time grows a little
+    /// faster than their size; five keep that further below the bound.
+    const TIMES: usize = 5;
 
     /// The least growth, in KiB, from the sixteenth to the quarter that
     /// [`assert_growth_linear`] accepts: twelve times the largest commit

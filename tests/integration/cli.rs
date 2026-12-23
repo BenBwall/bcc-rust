@@ -1271,7 +1271,8 @@ mod tests {
                 .unwrap_or_else(|| panic!("{stderr}"))
         };
         let small = nested_initializer(64);
-        let large = nested_initializer(20_000);
+        // Under 32 KiB, which a Windows command line holds.
+        let large = nested_initializer(4_000);
         let report = ["--memory-report", "-fsyntax-only", "--input"];
         let success = committed(&[&report[..], &[small.as_str()]].concat(), 0);
         assert!(success > 0);
