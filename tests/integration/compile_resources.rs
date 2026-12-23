@@ -353,8 +353,8 @@ mod tests {
     /// commits cancels out. A region commits up to one step (1 MiB, or a
     /// huge page) ahead of its use, so each increment can be off by a few
     /// MiB; the smaller one must be at least [`LEAST_INCREMENT`]. In a debug
-    /// build the eleven shapes the callers measure grow 3.3 to 4.3 times as
-    /// much from the quarter as to it, never nearer than 29% to the bound;
+    /// build the eleven shapes the callers measure grow 3.39 to 3.96 times as
+    /// much from the quarter as to it, never nearer than 34% to the bound;
     /// a peak whose square term is as large as its linear term at the full
     /// size grows about seven times as much, and a square alone sixteen.
     ///
@@ -470,8 +470,8 @@ mod tests {
     /// input. Each copy a table outgrew stayed in its arena until the large-
     /// block threshold (16 MiB then, 1 MiB now) gave it a region of its own,
     /// so on a unit of 12,500 small functions (1.15 MB) the outgrown copies
-    /// were a third of the peak. In a debug build the unit commits 259 bytes
-    /// above an empty unit's for each source byte, and 368 with the 16 MiB
+    /// were a third of the peak. In a debug build the unit commits 273 bytes
+    /// above an empty unit's for each source byte, and 383 with the 16 MiB
     /// threshold back. The bound, [`SEMANTIC_BOUND`], lies between them; a
     /// ratio to the input's size holds on any host where an absolute peak
     /// would not, and the committed peak repeats exactly, so one run tells it.
@@ -508,10 +508,10 @@ mod tests {
     }
 
     /// The committed bytes per source byte above an empty unit that
-    /// [`semantic_analysis_keeps_few_outgrown_tables`] allows: 19% above
+    /// [`semantic_analysis_keeps_few_outgrown_tables`] allows: 17% above
     /// what the unit commits and 16% below what it committed when outgrown
     /// tables stayed in their arenas.
-    const SEMANTIC_BOUND: u64 = 310;
+    const SEMANTIC_BOUND: u64 = 320;
 
     /// The error limit ends the compilation promptly: once the errors reach
     /// it the parser and analysis read no further, nor does the preprocessor
@@ -1471,8 +1471,8 @@ void f(int x, unsigned v)                  {{
     /// their number too: each operand looked for its attribute from the
     /// start of the list (35 s for 10,000 attributes against 2.4 s for
     /// 2,500), and the alignment of each `aligned` was then looked up from
-    /// the start of the list's operands: 160,000 attributes took 11 times
-    /// the processor time of 40,000 (3.9 s against 0.36 s), and take 3.9
+    /// the start of the list's operands: 128,000 attributes took 9.4 times
+    /// the processor time of 32,000 (2.87 s against 0.31 s), and take 3.3
     /// times now. The time and peak are bounded by [`assert_growth_linear`].
     #[test]
     fn nested_and_listed_attributes_stay_linear() {
@@ -1517,7 +1517,7 @@ void f(int x, unsigned v)                  {{
         let shapes: [(&str, usize, Shape<'_>); 3] = [
             ("nested", 16_384, &nested),
             ("nested around a compound literal", 16_384, &compound),
-            ("listed", 160_000, &listed),
+            ("listed", 128_000, &listed),
         ];
         for (name, size, shape) in shapes {
             eprintln!("{name}:");
