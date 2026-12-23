@@ -933,8 +933,29 @@ blockers fixed and asked for the following.
   of 322 programs that differ, all through the third argument of
   `__bcc_builtin_ia32_immediate` or the new `clmulepi64_epi128` guard;
   both changes are intended.
-- **Open follow-ups** (not fixed here, the same on `main`): `nearbyint` of
-  a constant is folded under `-O2 -frounding-math` (`nearbyint(0.5)`
-  rounding upward gives 0; `review5/fold/`); bcc rejects an out-of-range
-  immediate inside `sizeof`, and a floating immediate such as `1.5`, which
-  Clang accepts (`review5/bad/b7`, `b8`).
+- **Follow-ups** (the same on `main` when this audit was written):
+  - Fixed: `nearbyint(0.5)` rounding upward gave 0 under `-O2
+    -frounding-math` with constant operands (`review5/fold/`). LLVM's
+    `InferFunctionAttrs` declares `nearbyint`, `nearbyintf`, `nearbyintl`
+    and the `cbrt` family `memory(none)`, so GVN merged the call with the
+    same call made earlier rounding to nearest, across `fesetround`; the
+    LLVM back end now declares those functions `nobuiltin` where the
+    floating environment is observable. A sweep of `nearbyint`, `rint`,
+    `lrint`, `llrint`, `roundeven` and `cbrt` in their three widths, 14
+    operands each, in all four rounding modes, constant against volatile
+    operands, on LLVM `-O0`, `-O2`, `-O2 -frounding-math`, `--opt=bcc`
+    (with and without `-frounding-math`) and the native back end at `-O0`
+    and `-O2`: before, 98 of 1,012 results differed from Clang `-O0` (the
+    hardware's library results), all `nearbyint` and `cbrt` at `-O2` with
+    constants; after, none. Clang 23's own `-O2 -frounding-math` build
+    gets 56 of them wrong.
+  - Fixed: an out-of-range immediate inside an unevaluated `sizeof` or
+    `typeof` around the intrinsic is accepted, as Clang (whose range
+    check is a warning it gives only where the code runs) and GCC (which
+    checks an immediate when it expands the builtin) accept it; Clang's
+    scale and rounding-operand errors stay errors there, as in Clang.
+  - Open: a floating immediate such as `1.5`, which GCC and Clang convert
+    to `int` (`review5/bad/b8`). bcc's headers use the immediate in
+    integer arithmetic: `__BCC_IMM` (`(I) & 0`) and the index arithmetic
+    of 131 of the 410 macros that check an immediate, so accepting it means
+    rewriting those generator templates.
