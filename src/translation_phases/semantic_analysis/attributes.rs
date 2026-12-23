@@ -671,6 +671,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if self.gcc_identity() {
             return;
         }
+        // A Microsoft modifier among the specifiers or before the name
+        // makes Clang read the specifiers' lists as a declarator's.
+        let ms_modifier = std::iter::successors(specifiers, |item| item.next)
+            .any(|item| matches!(item.kind, SpecifierExtensionKind::MsModifier(_)))
+            || declarator.is_some_and(|declarator| {
+                declarator
+                    .kind
+                    .iter()
+                    .any(|direct| matches!(direct, DirectDeclarator::MsModifier(..)))
+            });
         for (specifier, after_specifier) in self.type_attribute_lists(specifiers, declarator) {
             if specifier.recovered
                 || self
@@ -694,9 +704,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 {
                     continue;
                 }
-                // An attribute Clang does not know is unknown wherever it
-                // stands, as Clang warns of it, not misplaced.
-                if !catalog::clang_knows_spelling(attribute.namespace, attribute.name) {
+                // An attribute Clang does not know is unknown after the
+                // specifiers, as Clang warns of it, not misplaced; after a
+                // declarator Clang ignores any `gnu::` one as no type's.
+                if !catalog::clang_knows_spelling(attribute.namespace, attribute.name)
+                    && (after_specifier && !ms_modifier || attribute.namespace != Some("gnu"))
+                {
                     let spelling = match attribute.namespace {
                         | Some(namespace) => crate::diagnostics::format_in!(
                             self.scratch,
