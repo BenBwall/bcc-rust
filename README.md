@@ -743,10 +743,9 @@ libraries allocate outside the arenas, and the assembler, linker or program
 bcc runs as a process of its own. The second field, the process's peak
 resident set (`VmHWM`), is present only where `/proc/self/status` gives it
 (Linux) and varies a little between runs. A command line that ends in an
-argument error runs no job and writes no report. Under the GCC, Clang,
-zig cc and icx personalities the option reaches bcc as `-Xbcc
---memory-report`; clang-cl, `cl` and TCC do not forward `-Xbcc` on this
-branch. GCC's `-fmem-report` prints its own allocator's statistics in prose;
+argument error runs no job and writes no report. Under a driver personality
+the option reaches bcc as `-Xbcc --memory-report`, as every bcc option does.
+GCC's `-fmem-report` prints its own allocator's statistics in prose;
 bcc's option is its own. How each stage of the native back end grows on
 one huge function is recorded in
 [`docs/research/native-backend-scaling-2026-12-17.md`](docs/research/native-backend-scaling-2026-12-17.md);

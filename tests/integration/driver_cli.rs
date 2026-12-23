@@ -99,8 +99,7 @@ mod tests {
     /// `--memory-report` writes exactly one line per process, the last on
     /// stderr, after every unit, `-save-temps` file, assembler input and
     /// link step, after errors and the nesting limit, natively and through
-    /// `-Xbcc` under the personalities that forward it. An argument error
-    /// writes none.
+    /// `-Xbcc` under every personality. An argument error writes none.
     #[test]
     fn memory_report_is_one_line_last_on_stderr() {
         let project = Project::new();
@@ -149,7 +148,6 @@ mod tests {
         if linkable_host() {
             reports(&["--memory-report", "prog.c", "other.c", "-o", "linked"], 0);
         }
-        // Under clang-cl, `cl` and TCC `-Xbcc` does not reach bcc yet.
         for mode in ["--gcc-mode", "--clang-mode", "--zig-cc-mode", "--icx-mode"] {
             let forwarded = [
                 mode,
@@ -173,6 +171,26 @@ mod tests {
                 );
             }
         }
+        // `cl` ends a failed compilation with 2, as `cl` does.
+        for (mode, failed) in [
+            ("--cl-mode", 2),
+            ("--clang-cl-mode", 1),
+            ("--icx-cl-mode", 1),
+        ] {
+            let forwarded = [mode, "-Xbcc", "--memory-report"];
+            reports(&[&forwarded[..], &["/c", "good.c", "other.c"]].concat(), 0);
+            reports(&[&forwarded[..], &["/c", "bad.c"]].concat(), failed);
+        }
+        // TCC takes no `--target`; bcc does.
+        let forwarded = [
+            "--tcc-mode",
+            "-Xbcc",
+            "--memory-report",
+            "-Xbcc",
+            "--target=x86_64-unknown-linux-gnu",
+        ];
+        reports(&[&forwarded[..], &["-c", "good.c", "other.c"]].concat(), 0);
+        reports(&[&forwarded[..], &["-c", "bad.c"]].concat(), 1);
         let refused = project.bcc(&["--memory-report", "--no-such-option", "good.c"]);
         assert_eq!(refused.status.code(), Some(2), "{}", stderr(&refused));
         assert!(
