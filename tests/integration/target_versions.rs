@@ -987,6 +987,108 @@ __attribute__((target("avx512dq"))) int f(const int *p) {
         }
     }
 
+    /// A version's or `target_clones` clone's body calls a function pointer
+    /// as its own instruction set has the callee take and return vectors,
+    /// which neither compiler can know otherwise: the `call_indirect`'s
+    /// signature is the AVX2 callee definition's, whose 32-byte result
+    /// comes back whole in YMM0, not the unit's pair of XMM registers. A
+    /// direct call passes them as the callee takes them, from a version to
+    /// an external `target("avx2")` function and from a clone to a
+    /// `static` one without `target`. Where the processor has AVX2 the
+    /// program runs the AVX2 bodies on every back end and checks every
+    /// lane.
+    #[test]
+    fn version_bodies_call_pointers_with_their_versions_features() {
+        let source = r#"typedef int V __attribute__((vector_size(32)));
+__attribute__((target("avx2"), noinline)) static V twice(V x) { return x + x; }
+__attribute__((target("avx2"))) V thrice(V x) { return x + x + x; }
+__attribute__((noinline)) static V less(V x) { return x - 1; }
+V (*volatile pointer)(V) = twice;
+__attribute__((target("default"))) int f(const int *p) { return 0; }
+__attribute__((target("avx2"))) int f(const int *p) {
+  V x; __builtin_memcpy(&x, p, 32);
+  V y = pointer(x), z = thrice(x);
+  for (int i = 0; i < 8; i++) if (y[i] != 2 * p[i] || z[i] != 3 * p[i]) return i + 1;
+  return 0;
+}
+__attribute__((target_clones("default", "avx2"))) int g(const int *p) {
+  if (!__builtin_cpu_supports("avx2")) return 0;
+  V x; __builtin_memcpy(&x, p, 32);
+  V y = pointer(x), w = less(x);
+  for (int i = 0; i < 8; i++) if (y[i] != 2 * p[i] || w[i] != p[i] - 1) return i + 11;
+  return 0;
+}
+int main(void) {
+  int in[8];
+  for (int i = 0; i < 8; i++) in[i] = i + 1;
+  int r = f(in);
+  return r ? r : g(in);
+}
+"#;
+        let ir = emit_ir(&["-w"], source);
+        let definition = ir
+            .lines()
+            .find_map(|line| line.strip_prefix("function @twice("))
+            .and_then(|rest| rest.split_once(") internal"))
+            .map(|(parameters, _)| format!("({parameters})"))
+            .unwrap_or_else(|| panic!("no definition of twice\n{ir}"));
+        assert!(definition.contains("wide"), "{definition}");
+        let mut body = "";
+        let mut checked = 0;
+        for line in ir.lines() {
+            if let Some(name) = line.strip_prefix("function @") {
+                body = name.split_once('(').map_or(name, |(name, _)| name);
+            } else if line.trim_start().starts_with("call_indirect") && body.contains(".avx2") {
+                let (_, signature) = line.split_once(" : ").unwrap();
+                assert_eq!(signature, definition, "{body}\n{ir}");
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 2, "{ir}");
+        let avx2 = std::fs::read_to_string("/proc/cpuinfo").is_ok_and(|cpu| {
+            cpu.lines()
+                .find_map(|line| line.strip_prefix("flags"))
+                .is_some_and(|flags| flags.split_whitespace().any(|flag| flag == "avx2"))
+        });
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) || !avx2
+        {
+            eprintln!("note: skipping the run, which needs AVX2 on x86-64 GNU/Linux");
+            return;
+        }
+        let path = temporary("pointers.c");
+        std::fs::write(&path, source).unwrap();
+        for arm in [
+            &["-O0"][..],
+            &["-O2"],
+            &["--backend=native"],
+            &["--backend=native", "--native-object"],
+        ] {
+            let executable = temporary("pointers.exe");
+            let mut args = vec![
+                "-w",
+                path.to_str().unwrap(),
+                "-o",
+                executable.to_str().unwrap(),
+            ];
+            args.extend_from_slice(arm);
+            let output = bcc(&args);
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{arm:?}: {}",
+                text(&output.stderr)
+            );
+            let run = run_native(&mut Command::new(&executable)).unwrap();
+            std::fs::remove_file(&executable).unwrap();
+            assert_eq!(run.status.code(), Some(0), "{arm:?}: {run:?}");
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
     /// A function has one address in a program: in each unit that takes
     /// it, in code or in initialized data, whether the unit defines the
     /// indirect function or only declares it, under GNU ld and the bundled
