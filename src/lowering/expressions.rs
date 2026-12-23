@@ -2866,12 +2866,20 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
             .filter(|&binding| self.unit.body_turns_vectors_on(binding));
         let caller_avx = calling.is_some();
         let command_line = self.unit.command_line_vectors();
-        let caller_vectors =
-            calling.map_or(command_line, |binding| self.unit.body_vectors(binding));
+        // A call through a pointer receives a whole vector result in the
+        // calling code's own registers, which it names as a definition with
+        // those features does (`Unit::code_piece`).
+        let body_piece =
+            (self.unit).code_piece(self.unit.caller_vector_features(self.record.binding));
+        let caller_vectors = calling
+            .map_or(command_line, |binding| self.unit.body_vectors(binding))
+            .with_piece(body_piece);
         let vectors = match own_avx {
             | Some(binding) => self.unit.function_vectors(binding),
             | None if caller_avx && direct.is_none() => caller_vectors,
-            | None => direct.map_or(command_line, |binding| self.unit.function_vectors(binding)),
+            | None => direct.map_or(command_line.with_piece(body_piece), |binding| {
+                self.unit.function_vectors(binding)
+            }),
         };
         // A vector AVX passes whole travels as a named one, since the callee
         // has no `...` to read it from; Clang's `isNoProtoCallVariadic` makes

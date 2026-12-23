@@ -711,6 +711,88 @@ mod tests {
         }
     }
 
+    /// In a unit with code whose vector registers are wider than a
+    /// function's, a call through a pointer names the calling code's own
+    /// registers for a whole vector result by the rule a definition names
+    /// its own, so a call from code with the callee's features has the
+    /// callee's signature exactly: `musttail` through a pointer is kept and
+    /// a tail call through one stays a jump. The interpreter, which keeps a
+    /// result in memory, runs every such call, a pointer call from wider
+    /// code too, as it did before the registers were named.
+    #[test]
+    fn pointer_calls_name_the_calling_codes_registers() {
+        let program = |caller: &str, call: &str| {
+            format!(
+                "typedef int V \
+                 __attribute__((vector_size(64)));\n__attribute__((target(\"avx512f\"))) int \
+                 wider(int x) {{ return x + 1; }}\n__attribute__((noinline)) V twice(int k) {{ V \
+                 y; for (int j = 0; j < 16; j++) y[j] = 2 * (k + j + 1); return y; }}\nV \
+                 (*volatile p)(int) = twice;\n{caller} __attribute__((noinline)) V g(int k) {{ \
+                 {call} }}\nint main(void) {{ V y = g(3); for (int j = 0; j < 16; j++) if (y[j] \
+                 != 2 * (3 + j + 1)) return j + 1; return 0; }}\n"
+            )
+        };
+        let musttail = program("", "__attribute__((musttail)) return p(k);");
+        let tail = program("", "return p(k);");
+        let wider = "typedef int V \
+                     __attribute__((vector_size(64)));\n__attribute__((target(\"avx512f\"))) int \
+                     wider(int x) { return x + 1; }\n__attribute__((noinline)) V twice(int k) { V \
+                     y; for (int j = 0; j < 16; j++) y[j] = 2 * (k + j + 1); return y; }\nV \
+                     (*volatile p)(int) = twice;\n__attribute__((target(\"avx2\"), noinline)) int \
+                     g(int k) { V y = p(k); for (int j = 0; j < 16; j++) if (y[j] != 2 * (k + j + \
+                     1)) return j + 1; return 0; }\nint main(void) { return g(3); }\n"
+            .to_owned();
+        let ir = emit_ir(&[], &tail);
+        let definition = ir
+            .lines()
+            .find(|line| line.starts_with("function @twice("))
+            .unwrap_or_else(|| panic!("no twice in {ir}"));
+        let call = ir
+            .lines()
+            .find(|line| line.contains("call_indirect"))
+            .unwrap_or_else(|| panic!("no pointer call in {ir}"));
+        assert!(definition.contains("vector, wide, xmm_pieces)"), "{ir}");
+        assert!(call.contains("vector, wide, xmm_pieces)"), "{ir}");
+        // `musttail` keeps the call on every back end.
+        let path = temporary("musttail.c");
+        std::fs::write(&path, &musttail).unwrap();
+        for backend in ["--backend=llvm", "--backend=native"] {
+            let assembly = temporary("musttail.s");
+            let output = bcc(&[
+                TARGET,
+                "-ffreestanding",
+                "-w",
+                "-S",
+                backend,
+                path.to_str().unwrap(),
+                "-o",
+                assembly.to_str().unwrap(),
+            ]);
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{backend}: {}",
+                text(&output.stderr)
+            );
+            std::fs::remove_file(assembly).unwrap();
+        }
+        std::fs::remove_file(path).unwrap();
+        for source in [&musttail, &tail, &wider] {
+            let path = temporary("pointer.c");
+            std::fs::write(&path, source).unwrap();
+            for opt in ["--opt=none", "--opt=bcc"] {
+                let output = bcc(&[TARGET, "-w", "--interpret", opt, path.to_str().unwrap()]);
+                assert_eq!(
+                    output.status.code(),
+                    Some(0),
+                    "{opt}: {}",
+                    text(&output.stderr)
+                );
+            }
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
     /// The code symbols of `executable` by address, from `nm`.
     fn symbols(executable: &str) -> Vec<(u64, String)> {
         let output = Command::new("nm")

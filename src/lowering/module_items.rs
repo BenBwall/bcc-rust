@@ -1258,17 +1258,26 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         } else {
             self.command_line_vectors()
         };
-        let (avx, avx512) = self.vector_features(Some(binding));
+        vectors.with_piece(self.code_piece(self.vector_features(Some(binding))))
+    }
+
+    /// The registers, in bytes each, that code with AVX and AVX512F as
+    /// `features` names for a whole vector result it returns or receives
+    /// ([`VectorAvx::piece`]): its own widest, where the unit has code with
+    /// wider ones, else none. One rule for a function's own signature, its
+    /// direct calls and the calls through a pointer that code makes, so
+    /// that two signatures name the same registers exactly when the
+    /// functions' registers are the same.
+    pub(super) fn code_piece(&self, (avx, avx512): (bool, bool)) -> u16 {
         let own = vector_width(avx, avx512);
-        let piece = if own < 64
+        if own < 64
             && own < self.widest_code()
             && crate::abi::Convention::of(self.target) == crate::abi::Convention::SystemV
         {
             u16::try_from(own).unwrap_or(0)
         } else {
             0
-        };
-        VectorAvx { piece, ..vectors }
+        }
     }
 
     /// The widest vector registers, in bytes, that the code of any function
@@ -3914,6 +3923,12 @@ impl VectorAvx {
             zmm:           if avx512 { Zmm::Whole } else { Zmm::Memory },
             piece:         0,
         }
+    }
+
+    /// These vectors with a whole result named as registers of `piece`
+    /// bytes each ([`Self::piece`]).
+    pub(super) const fn with_piece(self, piece: u16) -> Self {
+        Self { piece, ..self }
     }
 
     pub(super) const fn in_zmm(self) -> bool {

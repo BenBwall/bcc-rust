@@ -3925,8 +3925,10 @@ in `SemaDecl.cpp`, `emitMultiVersionFunctions` in `CodeGenModule.cpp`):
   a result in (which is where it returns it anyway), so every direct call
   receives it there, a call that an `always_inline` helper makes and an
   inliner moves into a clone, a version or a plain `target` function
-  included; a call through a pointer, whose callee neither compiler knows,
-  does not. Under Clang's identity a `target` version's direct call is
+  included. A call through a pointer, whose callee neither compiler knows,
+  names the calling code's own registers by the same rule, so that a call
+  from code with the callee's features has the callee's signature exactly
+  (`musttail` through a pointer, or a tail call that becomes a jump). Under Clang's identity a `target` version's direct call is
   still refused by name where its features and the callee's would give a
   vector different registers, as Clang refuses it. A clone's is refused
   only where the clone lacks the callee's registers: a default clone

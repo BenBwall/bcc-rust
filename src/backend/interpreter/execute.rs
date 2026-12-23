@@ -683,7 +683,7 @@ impl Machine<'_, '_, '_> {
             && actual.result == expected.result
             && actual.result_extension == expected.result_extension
             && actual.result_noundef == expected.result_noundef
-            && actual.aggregates == expected.aggregates
+            && crate::ir::same_aggregates_but_pieces(actual.aggregates, expected.aggregates)
             && actual.extensions == expected.extensions
             && actual.params.len() == args.len()
             && actual

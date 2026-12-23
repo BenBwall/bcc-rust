@@ -866,6 +866,32 @@ pub(crate) struct Signature<'ir> {
     pub(crate) chain:            bool,
 }
 
+/// Whether two signatures' aggregate parameters are the same but for the
+/// registers a whole vector result is named as
+/// ([`Signature::same_but_pieces`]).
+pub(crate) fn same_aggregates_but_pieces(
+    mine: &[AggregateParam<'_>],
+    theirs: &[AggregateParam<'_>],
+) -> bool {
+    fn unpinned(abi: ParamAbi<'_>) -> ParamAbi<'_> {
+        match abi {
+            | ParamAbi::Result(layout) => ParamAbi::Result(AggregateLayout {
+                flags: layout.flags - (AggregateFlags::XMM_PIECES | AggregateFlags::YMM_PIECES),
+                ..layout
+            }),
+            | ParamAbi::Registers(registers) => ParamAbi::Registers(ResultRegisters {
+                piece: 0,
+                ..registers
+            }),
+            | abi => abi,
+        }
+    }
+    mine.len() == theirs.len()
+        && mine.iter().zip(theirs).all(|(mine, theirs)| {
+            mine.index == theirs.index && unpinned(mine.abi) == unpinned(theirs.abi)
+        })
+}
+
 impl<'ir> Signature<'ir> {
     /// Whether `self` and `other` are the same signature but for the
     /// registers a whole vector result is named as
@@ -874,33 +900,13 @@ impl<'ir> Signature<'ir> {
     /// result, as the function returns it anyway: a call through a pointer
     /// that does not name them passes and receives the same values.
     pub(crate) fn same_but_pieces(self, other: Signature<'_>) -> bool {
-        fn unpinned(abi: ParamAbi<'_>) -> ParamAbi<'_> {
-            match abi {
-                | ParamAbi::Result(layout) => ParamAbi::Result(AggregateLayout {
-                    flags: layout.flags - (AggregateFlags::XMM_PIECES | AggregateFlags::YMM_PIECES),
-                    ..layout
-                }),
-                | ParamAbi::Registers(registers) => ParamAbi::Registers(ResultRegisters {
-                    piece: 0,
-                    ..registers
-                }),
-                | abi => abi,
-            }
-        }
         Signature {
             aggregates: &[],
             ..self
         } == Signature {
             aggregates: &[],
             ..other
-        } && self.aggregates.len() == other.aggregates.len()
-            && self
-                .aggregates
-                .iter()
-                .zip(other.aggregates)
-                .all(|(mine, theirs)| {
-                    mine.index == theirs.index && unpinned(mine.abi) == unpinned(theirs.abi)
-                })
+        } && same_aggregates_but_pieces(self.aggregates, other.aggregates)
     }
 
     pub(crate) fn fixed_count(&self) -> usize {
