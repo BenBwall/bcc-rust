@@ -442,6 +442,15 @@ typedef int W __attribute__((vector_size(32)));
                 true,
                 true,
             ),
+            // Between the same features, where wider code elsewhere in the
+            // unit makes the callee name its result registers.
+            (
+                "__attribute__((target(\"avx\"), noinline)) static V f(V a) { return a + a; \
+                 }\nvoid *volatile p = (void *)f;\n__attribute__((target(\"avx\"))) V g(V a) { \
+                 return f(a); }\n__attribute__((target(\"avx512f\"))) int k(void) { return 0; }",
+                true,
+                true,
+            ),
             // Through a pointer, and between the same features.
             (
                 "__attribute__((target(\"avx512f\"))) V f(V a) { return a; }\nV (*p)(V) = \
