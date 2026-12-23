@@ -5964,14 +5964,23 @@ declaration valid, as Clang goes on checking it). Where a standard list
 stands decides what it appertains to, under Clang's rules for every
 attribute: a leading sequence of any length belongs to the declaration,
 however written or expanded from a macro; one after the last declaration
-specifier, a `*`, an array or a function declarator belongs to the type,
-where Clang rejects an attribute of the declaration ("cannot be applied to
-types"; a `gnu::` one after a declarator is ignored with
-`-Wignored-attributes` instead) and applies it to nothing, and takes a
-type attribute such as `address_space` or a calling convention; an
-attribute Clang does not know (GCC's own, such as `gnu::optimize` or
-`gnu::noipa`, which bcc knows under every identity) is unknown there, a
-warning; a list between two declaration specifiers (a storage class, a
+specifier, a `*`, an array or a function declarator belongs to the type
+(the parser records each list's position), where Clang takes only a type
+attribute such as `address_space` or a calling convention. Any other
+attribute there gets one verdict and then means nothing: one Clang does
+not know (GCC's own, such as `gnu::optimize` or `gnu::noipa`, which bcc
+knows under every identity) is unknown, a warning at its namespace, also
+beside a calling convention; after a declarator any other `gnu::` one is
+ignored with `-Wignored-attributes`; the rest are an error ("cannot be
+applied to types"). `written::written`, which every pass reads attributes
+through, leaves those attributes out, so none has its arguments checked,
+applies to anything or is reported again, in a declaration or a type
+name (`sizeof(int [[gnu::aligned(16)]])` is an error, as in Clang):
+`int f(void) [[gnu::error("x")]];` is a warning, as in Clang, and
+`gnu::aligned` or `gnu::packed` after a `*` or an array changes no layout
+under the Clang identity, as in Clang (GCC's identity keeps GCC's layout,
+which applies them); a list after a K&R identifier list, a list between
+two declaration specifiers (a storage class, a
 qualifier, a function specifier or a keyword type specifier after it; an
 alignment specifier, a GNU attribute, a `__declspec` or a calling
 convention leaves it for the type), after a pointer's qualifiers or after
@@ -5979,11 +5988,16 @@ a file-scope `__extension__` but under `-fms-extensions` is "an attribute
 list cannot appear here", and dropped. Generated declarations with
 sequences of standard, `gnu::`, `clang::` and unknown-namespace
 attributes in every position, at file scope, in members and in blocks,
-get Clang 23's verdict, and no attribute of the catalog in a type
-position is rejected where Clang or GCC accepts it
-(`tests/fixtures/semantic/attribute-type-positions.list`,
-`scripts/attribute_type_positions.py`) but four argumentless ones whose
-arguments bcc checks there, as before. GNU
+get Clang 23's verdict, and no attribute of the catalog, with or without
+a valid argument list, after the specifiers, a `*`, an array or a function
+declarator or beside a calling convention is rejected where Clang or GCC
+accepts it (`tests/fixtures/semantic/attribute-type-positions.list`,
+`scripts/attribute_type_positions.py`) but the lines the test lists as
+gaps, as before: Clang ignores an argumentless `gnu::vector_size` after the
+specifiers, and GCC ignores a declaration attribute such as `error` or
+`alias` in a type position, both with a warning, where bcc rejects them.
+Which spellings Clang knows comes from the pinned Clang for every bcc
+target (`scripts/clang_attribute_spellings.py`, which CI checks). GNU
 attributes after a declarator's name end it, as in GCC and Clang. Clang's
 `-Wc++-unterminated-string-initialization` follows at the same string,
 whatever `nonstring` or the last character says; bcc models it under its
