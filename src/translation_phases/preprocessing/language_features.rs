@@ -1741,18 +1741,66 @@ fn write_gcc_floating_point_macros(configuration: CompilerConfiguration, out: &m
         out,
         "#define __GCC_IEC_559 {iec_559}\n#define __GCC_IEC_559_COMPLEX {complex}\n"
     );
-    for (defined, name) in [
-        (associative, "__ASSOCIATIVE_MATH__"),
+    for (defined, name) in gcc_floating_flag_macros(configuration) {
+        if defined {
+            _ = writeln!(out, "#define {name} 1");
+        }
+    }
+}
+
+/// The macros GCC defines as 1 for one floating-point option each, and
+/// whether `configuration` defines them ([`write_gcc_floating_point_macros`]).
+fn gcc_floating_flag_macros(configuration: CompilerConfiguration) -> [(bool, &'static str); 6] {
+    use crate::configuration::RelaxedFloatingPoint as Relaxed;
+    let relaxed = |option| configuration.relaxes_floating_point(option);
+    [
+        (configuration.associative_math(), "__ASSOCIATIVE_MATH__"),
         (relaxed(Relaxed::NoMathErrno), "__NO_MATH_ERRNO__"),
         (relaxed(Relaxed::NoSignedZeros), "__NO_SIGNED_ZEROS__"),
         (configuration.no_trapping_math(), "__NO_TRAPPING_MATH__"),
         (relaxed(Relaxed::ReciprocalMath), "__RECIPROCAL_MATH__"),
         (configuration.signaling_nans(), "__SUPPORT_SNAN__"),
-    ] {
-        if defined {
-            _ = writeln!(out, "#define {name} 1");
-        }
-    }
+    ]
+}
+
+/// The floating-point macros GCC 14's `c_cpp_builtins_optimize_pragma`
+/// redefines after `#pragma GCC optimize` changes the options, and their
+/// values under `configuration`: `None` where it leaves one undefined.
+/// GCC leaves `__GCC_IEC_559` and `__GCC_IEC_559_COMPLEX` alone, and reads
+/// `associative-math` as given, where its command line drops it without
+/// `no-signed-zeros` and `no-trapping-math`.
+pub(super) fn gcc_pragma_floating_macros(
+    configuration: CompilerConfiguration,
+) -> [(&'static str, Option<u8>); 8] {
+    let [_, errno, zeros, traps, reciprocal, signaling] =
+        gcc_floating_flag_macros(configuration).map(|(defined, name)| (name, defined.then_some(1)));
+    let associative = configuration
+        .relaxes_floating_point(crate::configuration::RelaxedFloatingPoint::AssociativeMath);
+    [
+        ("__ASSOCIATIVE_MATH__", associative.then_some(1)),
+        errno,
+        zeros,
+        traps,
+        reciprocal,
+        signaling,
+        (
+            "__FINITE_MATH_ONLY__",
+            Some(u8::from(configuration.finite_math_only())),
+        ),
+        ("__FAST_MATH__", gcc_fast_math(configuration).then_some(1)),
+    ]
+}
+
+/// Whether GCC's `fast_math_flags_set_p` holds ([`write_fast_math_macros`]).
+fn gcc_fast_math(configuration: CompilerConfiguration) -> bool {
+    use crate::configuration::RelaxedFloatingPoint as Relaxed;
+    let relaxed = |option| configuration.relaxes_floating_point(option);
+    configuration.finite_math_only()
+        && relaxed(Relaxed::UnsafeMath)
+        && relaxed(Relaxed::NoSignedZeros)
+        && relaxed(Relaxed::NoMathErrno)
+        && configuration.no_trapping_math()
+        && !configuration.standard_excess_precision()
 }
 
 /// `__FINITE_MATH_ONLY__`, 1 when NaNs and infinities are given up
@@ -1780,12 +1828,7 @@ fn write_fast_math_macros(
     let relaxed = |option| configuration.relaxes_floating_point(option);
     let finite = configuration.finite_math_only();
     let fast = if identity == CompilerIdentity::Gcc {
-        finite
-            && relaxed(Relaxed::UnsafeMath)
-            && relaxed(Relaxed::NoSignedZeros)
-            && relaxed(Relaxed::NoMathErrno)
-            && configuration.no_trapping_math()
-            && !configuration.standard_excess_precision()
+        gcc_fast_math(configuration)
     } else {
         finite
             && relaxed(Relaxed::NoMathErrno)

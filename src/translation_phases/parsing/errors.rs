@@ -822,6 +822,14 @@ pub(crate) enum ParserErrorType<'tu> {
     /// C99: struct member specifier-qualifier-list is §6.7.2.1, p. 101;
     /// PDF p. 113, and type-name is §6.7.6, p. 122; PDF p. 134.
     DeclarationSpecifierNotAllowedHere(TokenType),
+    /// Under Clang's rules, a standard attribute specifier sequence where
+    /// Clang takes none: between two declaration specifiers, after a
+    /// file-scope `__extension__`, or after a pointer's qualifiers. Clang
+    /// drops the attributes (`Parser::ProhibitAttributes`); C23 lets a
+    /// sequence follow any declaration specifier (§6.7.1 paragraph 1,
+    /// p. 97; PDF p. 110), but after a `*` only before its qualifiers
+    /// (§6.7.7.1 paragraph 1, pp. 126-127; PDF pp. 139-140).
+    AttributeListNotAllowedHere,
     /// `const` occurred more than once in one qualifier sequence.
     /// C99: §6.7.3 paragraph 4, p. 108; PDF p. 120 says repetition has the
     /// same behavior as one occurrence; this diagnostic is therefore a warning.
@@ -1259,7 +1267,8 @@ impl ParserErrorType<'_> {
             | Self::ExpectedClosingSquareBracketAfterPointerInArrayDirectDeclarator(..)
             | Self::UnsupportedImaginaryTypeSpecifier
             | Self::UnsupportedHasAttribute
-            | Self::DeclarationSpecifierNotAllowedHere(..) => ParserDiagnosticCode::Syntax,
+            | Self::DeclarationSpecifierNotAllowedHere(..)
+            | Self::AttributeListNotAllowedHere => ParserDiagnosticCode::Syntax,
         }
     }
 
@@ -1281,6 +1290,7 @@ impl ParserErrorType<'_> {
         matches!(
             self,
             Self::PragmaInRecord(_)
+                | Self::AttributeListNotAllowedHere
                 | Self::StorageClassRedefinition(..)
                 | Self::ThreadStorageConflict { .. }
                 | Self::ConstexprStorageConflict { .. }
@@ -1376,6 +1386,7 @@ impl ParserErrorType<'_> {
             | Self::ConstexprSpecifiedTwice
             | Self::ThreadLocalSpecifiedTwice(_)
             | Self::DeclarationSpecifierNotAllowedHere(..)
+            | Self::AttributeListNotAllowedHere
             | Self::ConstSpecifiedTwice
             | Self::VolatileSpecifiedTwice
             | Self::RestrictSpecifiedTwice
@@ -1713,6 +1724,12 @@ impl ParserErrorType<'_> {
             .note("C99 §6.7.1p2: a declaration has at most one storage-class specifier"),
             // An alternate keyword spelling, such as `__thread`, is named as
             // written.
+            | Self::AttributeListNotAllowedHere => new("an attribute list cannot appear here")
+                .label("Clang takes no attribute list here")
+                .note(
+                    "Clang takes a standard attribute list in the declaration specifiers only \
+                     after the last of them, and after a `*` only before its qualifiers",
+                ),
             | Self::DeclarationSpecifierNotAllowedHere(token) => new(format_in!(
                 arena,
                 "`{}` is not allowed here",
@@ -1974,6 +1991,7 @@ impl ParserError<'_> {
             | E::ExpectedColonInLabel(position, _) =>
                 format_in!(arena, "expected ':' after '{}'", keyword(position)?),
             | E::ExpectedWhileAfterDoBody(_) => "expected 'while' in do/while loop",
+            | E::AttributeListNotAllowedHere => "an attribute list cannot appear here",
             | E::ConstSpecifiedTwice => self.duplicate_specifier(context, arena, "const"),
             | E::VolatileSpecifiedTwice => self.duplicate_specifier(context, arena, "volatile"),
             | E::RestrictSpecifiedTwice => self.duplicate_specifier(context, arena, "restrict"),

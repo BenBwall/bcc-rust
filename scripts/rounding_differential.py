@@ -530,12 +530,15 @@ def run(command, timeout=120, cwd=None):
 
 
 def default_clang():
-    """The Clang the references run: the pinned one when it is built, else
-    `clang` from `PATH`."""
+    """The Clang the references run: the pinned one. Without it the script
+    stops and asks for `--clang`, never taking a `clang` from `PATH`."""
     for candidate in (PINNED_CLANG, PINNED_CLANG.with_suffix(".exe")):
         if candidate.is_file():
             return str(candidate)
-    return "clang"
+    raise SystemExit(
+        f"the pinned Clang {PINNED_CLANG} is not built: build it, or name the "
+        "reference Clang with --clang"
+    )
 
 
 def reference_command(name, clang):
@@ -672,9 +675,9 @@ def main():
     parser.add_argument("--identities", default="clang,gcc")
     parser.add_argument("--arms", default=",".join(ARMS))
     parser.add_argument("--references", default=",".join(REFERENCES))
-    parser.add_argument("--clang", default=default_clang(),
+    parser.add_argument("--clang",
                         help="the Clang of the clang references (default: the pinned "
-                             "target/llvm/bin/clang when built, else clang from PATH)")
+                             "target/llvm/bin/clang, which must then be built)")
     parser.add_argument("--types", default="",
                         help="add __float128 (f128), _Float16 (f16) and __bf16 (bf16) cases, "
                              "as a comma-separated list")
@@ -682,6 +685,8 @@ def main():
                         help="add the run-time contexts: array bounds, subscripts, conditions, "
                              "returns and arguments")
     args = parser.parse_args()
+    if args.clang is None:
+        args.clang = default_clang()
     args.arms = [arm for arm in args.arms.split(",") if arm]
     args.references = [name for name in args.references.split(",") if name]
     args.identities = args.identities.split(",")

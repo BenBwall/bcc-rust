@@ -1173,7 +1173,7 @@ fn inspect(source: &str, configuration: CompilerConfiguration) -> String {
 #[test]
 fn pointer_attributes_belong_to_the_pointer_level_they_follow() {
     let output = inspect(
-        "int * [[a]] * const [[b]] [[c]] p;\n",
+        "int * [[a]] * [[b]] [[c]] const p;\n",
         mode(CStandard::C23, ExtensionPolicy::Deny),
     );
     let lines: Vec<_> = output
@@ -1205,7 +1205,7 @@ fn pointer_attributes_belong_to_the_pointer_level_they_follow() {
 #[test]
 fn pointer_levels_keep_gnu_and_iso_attribute_chains_in_place() {
     with_parse_configuration(
-        "int * __attribute__((a)) * const __attribute__((b)) [[c]] p, q;",
+        "int * __attribute__((a)) * __attribute__((b)) [[c]] const p, q;",
         mode(CStandard::C23, ExtensionPolicy::Allow).with_gnu_extensions(true),
         |p| {
             assert!(p.errors.is_empty(), "{:?}", p.errors);

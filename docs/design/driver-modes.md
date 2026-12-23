@@ -205,8 +205,8 @@ banner or running a built program. Every option is therefore implemented
 once, in bcc's own command line, and a personality only spells it: `cl
 /DX#5 /c a.c /Foout/` becomes `bcc --target=x86_64-pc-windows-msvc
 -fms-extensions -std=c17 -DX=5 -c -o out/a.obj -x c a.c`. `-Xbcc OPTION`
-passes an option to bcc unchanged in the GCC, Clang and clang-cl
-personalities.
+passes an option to bcc unchanged in every personality, as bcc's own `-f`
+flags reach it ([Whose option it is](#whose-option-it-is)).
 
 What the steps rely on was added to bcc's own driver, so it is available
 without a personality as well:
@@ -753,6 +753,82 @@ calls nor forms them from loops; `-ffreestanding` implies it, and GCC's
 attribute get it; declarations keep the default, as in GCC), `-mwindows`
 on MinGW-w64 (`-Wl,--subsystem,windows`), `cl /Za` (no Microsoft anonymous
 members and no `_MSC_EXTENSIONS`), and `cl /Zc:trigraphs`.
+
+### Whose option it is
+
+A personality takes the `-f` flags its compiler knows, as its compiler spells
+them, and bcc's own, which neither compiler has: the GCC personality knows
+GCC 15's `--help` lists, where `-fno-` negates any flag, and the Clang
+personality the pinned Clang's own spelling of each flag and its negation
+(`--autocomplete`, its driver table, and the two negations Clang takes as
+aliases, `-fno-profile-use` and `-fno-unsigned-char`). A flag of the other
+compiler is refused as the personality's compiler refuses an unknown option:
+GCC's `unrecognized command-line option`, Clang's `unknown argument`
+(`-fsso-struct=native`, `-fstrict-flex-arrays` and
+`-fno-instrument-functions` under `--clang-mode`; `-ftrigraphs` and
+`-fms-anonymous-structs` under `--gcc-mode`). bcc's own flags
+(`-ffloatn-types`, `-fms-declspec`) reach bcc under every personality, and
+in clang-cl too, with `-Xbcc OPTION`; `personality/known.rs` decides which
+are bcc's own from bcc's parser and the two lists, not from a list of its own.
+The table below is generated from the same sources: the flags bcc implements
+that at most one of the two compilers knows (a test checks it).
+
+<!-- option-origin:start -->
+| Option | GCC 15 | Clang 23 | bcc's own |
+| --- | :---: | :---: | :---: |
+| `-fapprox-func` |  | yes |  |
+| `-fcaret-diagnostics` |  | yes |  |
+| `-fcolor-diagnostics` |  | yes |  |
+| `-fdiagnostics-fixit-info` |  | yes |  |
+| `-fdiagnostics-plain-output` | yes |  |  |
+| `-fdiagnostics-show-caret` | yes |  |  |
+| `-ffloatn-types` |  |  | yes |
+| `-fhonor-infinities` |  | yes |  |
+| `-fhonor-nans` |  | yes |  |
+| `-finstrument-function-entry-bare` |  | yes |  |
+| `-finstrument-functions-after-inlining` |  | yes |  |
+| `-finstrument-functions-once` | yes |  |  |
+| `-fms-anonymous-structs` |  | yes |  |
+| `-fms-asm` |  |  | yes |
+| `-fms-calling-conventions` |  |  | yes |
+| `-fms-declspec` |  |  | yes |
+| `-fms-inline` |  |  | yes |
+| `-fms-int-types` |  |  | yes |
+| `-fms-pragma` |  |  | yes |
+| `-fms-seh` |  |  | yes |
+| `-fms-type-qualifiers` |  |  | yes |
+| `-fms-va-args` |  |  | yes |
+| `-fno-approx-func` |  | yes |  |
+| `-fno-caret-diagnostics` |  | yes |  |
+| `-fno-color-diagnostics` |  | yes |  |
+| `-fno-diagnostics-fixit-info` |  | yes |  |
+| `-fno-diagnostics-parseable-fixits` | yes |  |  |
+| `-fno-diagnostics-show-caret` | yes |  |  |
+| `-fno-floatn-types` |  |  | yes |
+| `-fno-honor-infinities` |  | yes |  |
+| `-fno-honor-nans` |  | yes |  |
+| `-fno-instrument-functions` | yes |  |  |
+| `-fno-ms-anonymous-structs` |  | yes |  |
+| `-fno-ms-asm` |  |  | yes |
+| `-fno-ms-calling-conventions` |  |  | yes |
+| `-fno-ms-declspec` |  |  | yes |
+| `-fno-ms-inline` |  |  | yes |
+| `-fno-ms-int-types` |  |  | yes |
+| `-fno-ms-pragma` |  |  | yes |
+| `-fno-ms-seh` |  |  | yes |
+| `-fno-ms-type-qualifiers` |  |  | yes |
+| `-fno-ms-va-args` |  |  | yes |
+| `-fno-signed-bitfields` | yes |  |  |
+| `-fno-strict-flex-arrays` | yes |  |  |
+| `-fno-strict-volatile-bitfields` | yes |  |  |
+| `-fno-trapv` | yes |  |  |
+| `-fno-trigraphs` |  | yes |  |
+| `-fno-unsigned-bitfields` | yes |  |  |
+| `-fstack-protector-explicit` | yes |  |  |
+| `-fstrict-flex-arrays` | yes |  |  |
+| `-fstrict-volatile-bitfields` | yes |  |  |
+| `-ftrigraphs` |  | yes |  |
+<!-- option-origin:end -->
 
 ## GCC
 

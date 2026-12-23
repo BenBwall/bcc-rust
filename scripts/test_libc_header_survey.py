@@ -13,8 +13,10 @@ from unittest.mock import patch
 
 from fetch_libc_sysroots import ar_member, plan, safe_name
 from libc_header_survey import (
-    DEFAULT_BCC_ARGS, bcc_result, clang_status, configurations, expand_template, survey_row,
+    DEFAULT_BCC_ARGS, bcc_result, clang_status, configurations, expand_template, pinned_clang,
+    survey_row,
 )
+import libc_header_survey
 
 
 def result(output, exit_code=0):
@@ -26,6 +28,20 @@ def member(name, kind=tarfile.REGTYPE, linkname=""):
     info.type = kind
     info.linkname = linkname
     return info
+
+
+class PinnedClangTests(unittest.TestCase):
+    def test_the_default_clang_is_the_pinned_one_or_none(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.object(libc_header_survey, "ROOT", root):
+                with self.assertRaises(SystemExit) as raised:
+                    pinned_clang()
+                self.assertIn("pass --clang", str(raised.exception))
+                bundled = root / "target/llvm/bin" / ("clang.exe" if os.name == "nt" else "clang")
+                bundled.parent.mkdir(parents=True)
+                bundled.write_text("")
+                self.assertEqual(pinned_clang(), bundled)
 
 
 class TemplateTests(unittest.TestCase):
