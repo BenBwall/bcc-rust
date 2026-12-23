@@ -24,7 +24,8 @@
 //!   shares with the explorer live in `pipeline/views.rs` and
 //!   `diagnostics/reporter.rs`.
 //! - Code generation: `code_generation.rs`.
-//! - Measurement entry points: `measured.rs`.
+//! - Measurement entry points: `measured.rs`; `--memory-report`:
+//!   `memory_report.rs`.
 //! - CLI fixtures: `tests.rs`.
 //!
 //! C99: translation phases 1-7, §5.1.1.2 paragraph 1, pp. 9-10;
@@ -50,6 +51,7 @@ mod preprocessed;
 
 // Measurements
 mod measured;
+mod memory_report;
 
 use arguments::{
     CliInput,
@@ -126,7 +128,13 @@ fn run_arguments(arguments: Vec<std::ffi::OsString>) -> Result<i32, MainError> {
     }
     let matches = Cli::command().try_get_matches_from(arguments)?;
     let args = Cli::from_arg_matches(&matches)?;
-    run_driver(&args, &matches).map_err(|error| driver::report_error(&args, error))
+    let result = run_driver(&args, &matches).map_err(|error| driver::report_error(&args, error));
+    // After every job, whatever it ended in: success, errors, or a
+    // resource limit.
+    if args.memory_report {
+        memory_report::print();
+    }
+    result
 }
 
 /// Runs bcc's driver on the parsed command line.
@@ -291,6 +299,12 @@ struct Cli {
     /// personalities pass it.
     #[arg(long, hide = true)]
     literal_one_date_macros: bool,
+    /// Print to stderr, once the command line's work ends, the most bytes
+    /// the compilation's arenas held committed at once and, on Linux, the
+    /// process's peak resident set: `bcc: memory report:
+    /// peak-committed-bytes=N peak-resident-bytes=N`.
+    #[arg(long)]
+    memory_report: bool,
 }
 
 // Tests

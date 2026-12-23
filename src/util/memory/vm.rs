@@ -89,7 +89,6 @@ impl GrowingRegion {
                 minimal
             },
         };
-        #[cfg(any(test, feature = "benchmarking-internals"))]
         accounting::update(|usage| usage.committed += target - self.committed);
         self.committed = target;
         #[cfg(feature = "memory-trace")]
@@ -250,7 +249,6 @@ impl Region {
         let base = os_reserve(reserved)?;
         #[cfg(feature = "memory-trace")]
         super::trace::reserved(base.as_ptr() as usize);
-        #[cfg(any(test, feature = "benchmarking-internals"))]
         accounting::update(|usage| {
             usage.regions += 1;
             usage.reserved += reserved;
@@ -426,10 +424,11 @@ pub(crate) const MAX_COMMIT_AHEAD: usize = HUGE_PAGE;
 #[cfg(all(test, not(all(target_os = "linux", not(miri)))))]
 pub(crate) const MAX_COMMIT_AHEAD: usize = MAX_COMMIT_STEP;
 
-/// Per-thread totals of live regions, for tests and benchmarks. Regions are
-/// neither `Send` nor `Sync`, so each one is counted on the thread that owns
-/// it.
-#[cfg(any(test, feature = "benchmarking-internals"))]
+/// Per-thread totals of live regions, for `--memory-report`, tests and
+/// benchmarks. Regions are neither `Send` nor `Sync`, so each one is counted
+/// on the thread that owns it: a compilation's on its worker. The totals
+/// change only as a region is reserved, commits a step or is released, a
+/// few hundred times in a compilation, never per allocation.
 #[cfg_attr(
     windows,
     expect(
@@ -472,6 +471,7 @@ pub(crate) mod accounting {
     }
 
     /// What this thread holds now.
+    #[cfg(any(test, feature = "benchmarking-internals"))]
     pub(crate) fn live() -> Usage {
         LIVE.get()
     }
@@ -482,6 +482,7 @@ pub(crate) mod accounting {
     }
 
     /// Starts a new peak measurement from what this thread holds now.
+    #[cfg(any(test, feature = "benchmarking-internals"))]
     pub(crate) fn reset_peak() {
         PEAK.set(LIVE.get());
     }
@@ -927,7 +928,6 @@ impl Drop for Region {
     fn drop(&mut self) {
         #[cfg(feature = "memory-trace")]
         super::trace::released(self.base.as_ptr() as usize);
-        #[cfg(any(test, feature = "benchmarking-internals"))]
         accounting::update(|usage| {
             usage.regions -= 1;
             usage.reserved -= self.reserved;
@@ -952,7 +952,6 @@ impl Drop for Region {
     }
 }
 
-#[cfg(any(test, feature = "benchmarking-internals"))]
 impl Drop for GrowingRegion {
     fn drop(&mut self) {
         accounting::update(|usage| usage.committed -= self.committed);

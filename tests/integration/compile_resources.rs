@@ -1,11 +1,12 @@
-//! Peak memory and time of whole compilations on inputs whose cost once
-//! grew faster than the input. Each runs the compiler as a child process,
-//! kills it as soon as it outgrows its memory or time budget, and reports
-//! its exact peak resident set (`ru_maxrss`) once it exits. Time is checked
-//! as the child's processor time (`wait4`) against that of a reference
-//! input, either a quarter of the size or another of the same size, which
-//! waiting for a loaded machine does not inflate; the wall-clock budget
-//! only stops a run that never ends.
+//! Memory and time of whole compilations on inputs whose cost once grew
+//! faster than the input. Each runs the compiler as a child process with
+//! `--memory-report` and kills it as soon as it outgrows its memory or time
+//! budget. Memory is the most bytes the compiler's arenas held committed at
+//! once, which it reports as it exits and which the same input repeats to
+//! the byte. Time is the child's processor time (`wait4`), which waiting for
+//! a loaded machine does not inflate, against that of a smaller input of the
+//! same shape or another input of the same size. The wall-clock budget only
+//! stops a run that never ends.
 
 #[cfg(test)]
 #[cfg(target_os = "linux")]
@@ -69,6 +70,16 @@ mod tests {
         }
     }
 
+    /// One compiler run: its `wait4` status, what it wrote to standard error
+    /// other than its memory report, the processor time it used, user and
+    /// system, and the most bytes its arenas held committed at once.
+    struct Run {
+        status:    i32,
+        messages:  String,
+        processor: Duration,
+        committed: u64,
+    }
+
     /// Compiles `source` with `args` and `-c`, failing if the compiler
     /// exceeds `budget` or does not succeed.
     fn compile_within(source: &str, args: &[&str], budget: Budget) {
@@ -78,55 +89,45 @@ mod tests {
     /// Runs the compiler on `source` with `args`, and with `-c` if
     /// `compile`, failing if it exceeds `budget` (wall time, which only
     /// catches a run that does not end) or does not succeed; the processor
-    /// time the compiler used, user and system, which time spent waiting
-    /// for a loaded machine does not inflate.
+    /// time the compiler used.
     fn run_within(source: &str, args: &[&str], compile: bool, budget: Budget) -> Duration {
-        let (status, messages, processor, _) = run_child(source, args, compile, budget);
+        let run = run_child(source, args, compile, budget);
         assert!(
-            libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
-            "{args:?}: status {status:#x}\n{messages}"
+            libc::WIFEXITED(run.status) && libc::WEXITSTATUS(run.status) == 0,
+            "{args:?}: status {:#x}\n{}",
+            run.status,
+            run.messages
         );
-        processor
+        run.processor
     }
 
-    /// Runs the compiler as [`run_within`] does, whether or not it
-    /// succeeds, and returns its `wait4` status, what it wrote to standard
-    /// error, the processor time it used, and the peak of its own resident
-    /// set in bytes, as `VmHWM` read as it exits. `wait4`'s `ru_maxrss`
-    /// cannot tell that peak: it keeps the high-water mark of the process
-    /// that executed the compiler, this test binary, which can be larger.
-    /// Nor can reading `VmHWM` while it runs: a run of a few milliseconds
-    /// grows past the last reading before it ends, and on a loaded machine
-    /// the readings stop for longer than that, so an empty unit whose peak
-    /// is 18.4 MiB was read anywhere from 11 to 18 MiB. So the child stops
-    /// for this test as it exits (`PTRACE_EVENT_EXIT`), with its memory
-    /// still mapped, and the test reads its peak then.
-    fn run_child(
-        source: &str,
-        args: &[&str],
-        compile: bool,
-        budget: Budget,
-    ) -> (i32, String, Duration, u64) {
+    /// The prefix of the line `--memory-report` writes to standard error.
+    const REPORT: &str = "bcc: memory report: ";
+
+    /// Runs the compiler as [`run_within`] does, with `--memory-report`,
+    /// whether or not it succeeds. The report is the compiler's own: a
+    /// parent cannot tell the peak of a child it forked (`wait4`'s
+    /// `ru_maxrss` includes this test binary's image before `exec`, 108 MiB
+    /// against the compiler's 18 MiB once), and reading `/proc` while the
+    /// child runs misses what it does after the last reading. A run without
+    /// the report, or with one that does not parse, fails the test. The
+    /// report's resident peak, which only Linux gives, bounds the run by
+    /// `budget`, as the resident set read while it runs stops a runaway.
+    fn run_child(source: &str, args: &[&str], compile: bool, budget: Budget) -> Run {
         let scratch = Scratch::new();
         let input = scratch.0.join("input.c");
         fs::write(&input, source).unwrap();
         let stderr = fs::File::create(scratch.0.join("stderr.txt")).unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_bcc-rust"));
-        _ = command.args(args);
+        _ = command.args(args).arg("--memory-report");
         // The compiler's arenas ask for transparent huge pages, which a host
-        // grants or not by its fragmentation and `defrag` policy, so a peak
-        // counted in them depends on the host as much as on the compiler
-        // (one unit measured 271 bytes above an empty unit per source byte
-        // on a CI runner and 226 on a loaded development machine). Without
-        // them the peak counts 4 KiB pages and repeats to within a byte per
-        // source byte.
-        // SAFETY: the hooks call only `prctl` and `ptrace`, which are
-        // async-signal-safe and touch no memory of the forked child.
+        // grants or not by its fragmentation and `defrag` policy, so a
+        // resident set counted in them depends on the host as much as on the
+        // compiler. Without them it counts 4 KiB pages.
+        // SAFETY: the hook calls only `prctl`, which touches no memory of
+        // the forked child.
         unsafe {
-            _ = command.pre_exec(|| {
-                disable_huge_pages()?;
-                trace_exit()
-            });
+            _ = command.pre_exec(disable_huge_pages);
         }
         if compile {
             _ = command
@@ -145,88 +146,126 @@ mod tests {
             .stderr(stderr)
             .spawn()
             .unwrap();
-        let pid = libc::pid_t::try_from(child.id()).unwrap();
+        let mut child = Child {
+            pid:    libc::pid_t::try_from(child.id()).unwrap(),
+            reaped: false,
+        };
         let limit = budget.megabytes << 20;
         let start = Instant::now();
-        let mut own_peak = 0;
-        let mut traced = false;
-        let (status, peak, processor) = loop {
+        let (status, processor) = loop {
+            if let Some(exited) = child.try_wait() {
+                break exited;
+            }
+            // Until the child has executed the compiler, `/proc` describes
+            // the forked copy of this test binary.
+            let resident = if executed_compiler(child.pid) {
+                resident_bytes(child.pid)
+            } else {
+                0
+            };
+            let elapsed = start.elapsed();
+            // Dropping the child kills and reaps it.
+            assert!(
+                resident <= limit && elapsed.as_secs() < budget.seconds,
+                "{args:?} exceeded {budget:?}: {} MiB resident after {elapsed:?}",
+                resident >> 20
+            );
+            thread::sleep(Duration::from_millis(1));
+        };
+        let written = fs::read_to_string(scratch.0.join("stderr.txt")).unwrap();
+        let mut messages = String::new();
+        let mut report = None;
+        for line in written.split_inclusive('\n') {
+            match line.strip_prefix(REPORT) {
+                | Some(fields) if report.is_none() => report = Some(fields.trim_end()),
+                | _ => messages.push_str(line),
+            }
+        }
+        let report = report
+            .unwrap_or_else(|| panic!("{args:?}: no memory report, status {status:#x}\n{written}"));
+        let field = |name: &str| {
+            report
+                .split(' ')
+                .find_map(|field| field.strip_prefix(name)?.strip_prefix('='))
+                .and_then(|value| value.parse::<u64>().ok())
+                .unwrap_or_else(|| panic!("{args:?}: no {name} in the memory report {report:?}"))
+        };
+        let committed = field("peak-committed-bytes");
+        let resident = field("peak-resident-bytes");
+        assert!(
+            resident <= limit,
+            "{args:?}: peak {} MiB exceeds {budget:?}",
+            resident >> 20
+        );
+        Run {
+            status,
+            messages,
+            processor,
+            committed,
+        }
+    }
+
+    /// A compiler process this test started and has not reaped. Dropping it
+    /// unreaped, as a failing test unwinds, kills and reaps it, so that no
+    /// test leaves a compiler running or a zombie behind.
+    struct Child {
+        pid:    libc::pid_t,
+        reaped: bool,
+    }
+
+    impl Child {
+        /// The child's `wait4` status and processor time, user and system,
+        /// once it has exited; `None` while it runs.
+        fn try_wait(&mut self) -> Option<(i32, Duration)> {
             let mut status = 0;
             // SAFETY: `rusage` is plain old data that wait4 fills in.
             let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
-            // SAFETY: `pid` is this test's unreaped child; the out-pointers
-            // are live locals.
-            let reaped =
-                unsafe { libc::wait4(pid, &raw mut status, libc::WNOHANG, &raw mut usage) };
-            assert!(reaped >= 0, "wait4: {}", std::io::Error::last_os_error());
-            if reaped == pid && libc::WIFSTOPPED(status) {
-                let signal = if status >> 16 == libc::PTRACE_EVENT_EXIT {
-                    // Exiting, with every mapping still in place.
-                    own_peak = own_peak.max(resident_bytes(pid).1);
-                    0
-                } else if traced {
-                    // A signal on its way to the compiler, which gets it.
-                    libc::WSTOPSIG(status)
-                } else {
-                    // The `SIGTRAP` of its `execve`, which is only this test's.
-                    traced = true;
-                    trace(
-                        libc::PTRACE_SETOPTIONS,
-                        pid,
-                        libc::PTRACE_O_TRACEEXIT | libc::PTRACE_O_EXITKILL,
-                    );
-                    0
+            let reaped = loop {
+                // SAFETY: `pid` is this test's unreaped child; the
+                // out-pointers are live locals.
+                let reaped = unsafe {
+                    libc::wait4(self.pid, &raw mut status, libc::WNOHANG, &raw mut usage)
                 };
-                trace(libc::PTRACE_CONT, pid, signal);
-                continue;
-            }
-            if reaped == pid {
-                // Linux reports `ru_maxrss` in KiB.
-                break (
-                    status,
-                    u64::try_from(usage.ru_maxrss).unwrap() << 10,
-                    processor_time(&usage.ru_utime) + processor_time(&usage.ru_stime),
-                );
-            }
-            // Until the child has executed the compiler, `/proc` describes
-            // the forked copy of this test binary, whose resident set
-            // (shared with every test thread) a loaded machine leaves in
-            // view long enough to be read as the compiler's peak.
-            let (resident, high_water) = if executed_compiler(pid) {
-                resident_bytes(pid)
-            } else {
-                (0, 0)
-            };
-            own_peak = own_peak.max(high_water);
-            let elapsed = start.elapsed();
-            if resident > limit || elapsed.as_secs() >= budget.seconds {
-                // SAFETY: `pid` is this test's unreaped child, so the signal
-                // cannot reach another process.
-                _ = unsafe { libc::kill(pid, libc::SIGKILL) };
-                // SAFETY: As above; this reaps the killed child.
-                _ = unsafe { libc::waitpid(pid, &raw mut status, 0) };
-                // A tracee stopped before the kill must go on to die.
-                while libc::WIFSTOPPED(status) {
-                    trace(libc::PTRACE_CONT, pid, 0);
-                    // SAFETY: As above.
-                    _ = unsafe { libc::waitpid(pid, &raw mut status, 0) };
+                let error = std::io::Error::last_os_error();
+                if reaped >= 0 || error.kind() != std::io::ErrorKind::Interrupted {
+                    assert!(reaped >= 0, "wait4: {error}");
+                    break reaped;
                 }
-                panic!(
-                    "{args:?} exceeded {budget:?}: {} MiB resident after {elapsed:?}",
-                    resident >> 20
-                );
+            };
+            if reaped == 0 {
+                return None;
             }
-            thread::sleep(Duration::from_millis(1));
-        };
-        // std's handle must not wait for the child this loop reaped.
-        drop(child);
-        let messages = fs::read_to_string(scratch.0.join("stderr.txt")).unwrap();
-        assert!(
-            peak <= limit,
-            "{args:?}: peak {} MiB exceeds {budget:?}",
-            peak >> 20
-        );
-        (status, messages, processor, own_peak)
+            self.reaped = true;
+            Some((
+                status,
+                processor_time(&usage.ru_utime) + processor_time(&usage.ru_stime),
+            ))
+        }
+    }
+
+    impl Drop for Child {
+        fn drop(&mut self) {
+            if self.reaped {
+                return;
+            }
+            // SAFETY: `pid` is this test's unreaped child, so the signal
+            // cannot reach another process; it succeeds even on a zombie.
+            if unsafe { libc::kill(self.pid, libc::SIGKILL) } != 0 {
+                eprintln!("kill {}: {}", self.pid, std::io::Error::last_os_error());
+            }
+            let mut status = 0;
+            loop {
+                // SAFETY: As above; this reaps the killed child.
+                if unsafe { libc::waitpid(self.pid, &raw mut status, 0) } == self.pid {
+                    break;
+                }
+                let error = std::io::Error::last_os_error();
+                if error.kind() != std::io::ErrorKind::Interrupted {
+                    eprintln!("waitpid {}: {error}", self.pid);
+                    break;
+                }
+            }
+        }
     }
 
     /// Whether the child `pid` runs the compiler yet, rather than the copy
@@ -277,69 +316,94 @@ mod tests {
     /// stops one that never ends, however loaded the machine.
     const HANG_GUARD: u64 = 300;
 
-    /// Runs the compiler on `source(size)`, `source(size / 2)` and
-    /// `source(size / 4)`, with `args` and whatever their exit status, and
-    /// fails unless, in one of two tries, the largest input costs less than
-    /// eight times the processor time of the quarter, and its peak resident
-    /// set grows from the half's less than three times as much as the
-    /// half's grows from the quarter's, plus [`PEAK_STEP`]. Four times the
-    /// input may cost four times as much, where a cost that grows with its
-    /// square costs sixteen; the time of each run includes the compiler's
-    /// start, which only lowers the ratio. Twice the input may add twice as
-    /// much memory, where a peak that grows with its square adds four times.
+    /// Runs the compiler on `source(size)`, `source(size / 4)` and
+    /// `source(size / 16)`, with `args` and whatever their exit status, and
+    /// fails unless the largest input costs less than eight times the
+    /// processor time of the quarter, and its committed peak grows from the
+    /// quarter's less than six times as much as the quarter's grows from the
+    /// sixteenth's. Four times the input may cost four times as much, where
+    /// a cost that grows with its square costs sixteen.
     ///
-    /// The peak is compared by its increments because it is not
-    /// proportional to the input: a unit reuses some of what an empty unit
-    /// holds, so in a debug build 4,000 parenthesis levels around a
-    /// `#pragma pack` peak 2.6 MiB above an empty unit and 16,000 levels
-    /// 20.5 MiB, 7.8 times as much, where the increments are 5.5 MiB and
-    /// 12.3 MiB. A ratio holds on any host, where an absolute peak differs
-    /// with the page size, transparent huge pages, the allocator and the
-    /// binary's own size; [`run_child`] reads each peak exactly, so the
-    /// increments repeat to within a few hundred KiB. `budget` only stops a
-    /// runaway. Returns what the largest run wrote to standard error and
-    /// its status, for the caller's checks.
+    /// The peak is compared by its increments, in which what every unit
+    /// commits cancels out. A region commits up to one step (1 MiB, or a
+    /// huge page) ahead of its use, so each increment can be off by a few
+    /// MiB; the smaller one must be at least [`LEAST_INCREMENT`]. In a debug
+    /// build the eleven shapes the callers measure grow 3.3 to 4.3 times as
+    /// much from the quarter as to it, never nearer than 29% to the bound;
+    /// a peak whose square term is as large as its linear term at the full
+    /// size grows about seven times as much, and a square alone sixteen.
+    ///
+    /// The processor time of each of the two larger sizes is the least of
+    /// [`TIMES`] runs, the measure contention inflates least; the sizes keep
+    /// the quarter's run several times the compiler's start (6 ms in a debug
+    /// build), which would otherwise make growth look slower than it is.
+    /// Every run of one input must report the same committed peak. `budget`
+    /// only stops a runaway. Returns what the largest run wrote to standard
+    /// error, less the report, and its status, for the caller's checks.
     fn assert_growth_linear(
         size: usize,
         source: impl Fn(usize) -> String,
         args: &[&str],
         budget: Budget,
     ) -> (i32, String) {
-        let (quarter, half, whole) = (source(size / 4), source(size / 2), source(size));
-        let mut tries = Vec::new();
-        for _ in 0..2 {
-            let (_, _, reference, quarter_peak) = run_child(&quarter, args, false, budget);
-            let (_, _, _, half_peak) = run_child(&half, args, false, budget);
-            let (status, messages, measured, whole_peak) = run_child(&whole, args, false, budget);
-            let lower = half_peak.saturating_sub(quarter_peak) >> 10;
-            let upper = whole_peak.saturating_sub(half_peak) >> 10;
-            eprintln!(
-                "{args:?}: {size} took {measured:?} and a quarter {reference:?}; the peak grew \
-                 {upper} KiB from the half and {lower} KiB to it from the quarter's {} KiB",
-                quarter_peak >> 10
-            );
-            if measured < reference * 8 && upper < lower * 3 + PEAK_STEP {
-                return (status, messages);
-            }
-            tries.push((measured, reference, upper, lower));
+        let (sixteenth, quarter, whole) = (source(size / 16), source(size / 4), source(size));
+        let smallest = run_child(&sixteenth, args, false, budget).committed;
+        let mut quarters = Vec::new();
+        let mut wholes = Vec::new();
+        for _ in 0..TIMES {
+            quarters.push(run_child(&quarter, args, false, budget));
+            wholes.push(run_child(&whole, args, false, budget));
         }
-        panic!(
-            "{args:?}: {size} against a quarter took (time, time), and its peak grew from the \
-             half against the half's from the quarter (KiB, KiB), {tries:?}; the bounds are eight \
-             and three times, the latter plus {PEAK_STEP} KiB"
+        let least = |runs: &[Run]| {
+            assert!(
+                runs.iter().all(|run| run.committed == runs[0].committed),
+                "{args:?}: one input committed {:?} bytes",
+                runs.iter().map(|run| run.committed).collect::<Vec<_>>()
+            );
+            (
+                runs.iter().map(|run| run.processor).min().unwrap(),
+                runs[0].committed,
+            )
+        };
+        let (reference, quarter_peak) = least(&quarters);
+        let (measured, whole_peak) = least(&wholes);
+        let last = wholes.pop().unwrap();
+        assert!(
+            !last.messages.contains("nesting depth limit"),
+            "{args:?}: {size} levels reach the nesting limit, which ends the compilation early"
         );
+        let lower = quarter_peak.checked_sub(smallest).unwrap_or(0) >> 10;
+        let upper = whole_peak.checked_sub(quarter_peak).unwrap_or(0) >> 10;
+        eprintln!(
+            "{args:?}: {size} took {measured:?} and a quarter {reference:?} ({:.2} times); the \
+             committed peak grew {upper} KiB from the quarter and {lower} KiB to it from the \
+             sixteenth's {} KiB ({:.2} times)",
+            measured.as_secs_f64() / reference.as_secs_f64(),
+            smallest >> 10,
+            upper as f64 / lower as f64
+        );
+        assert!(
+            lower >= LEAST_INCREMENT,
+            "{args:?}: {size} grows too little from a sixteenth to a quarter ({lower} KiB) for \
+             its increments to tell growth from commit steps"
+        );
+        assert!(
+            measured < reference * 8 && upper < lower * 6,
+            "{args:?}: {size} against a quarter took {measured:?} and {reference:?}, and its \
+             committed peak grew {upper} KiB from the quarter against {lower} KiB to it; the \
+             bounds are eight and six times"
+        );
+        (last.status, last.messages)
     }
 
-    /// What [`assert_growth_linear`] allows the peak's larger increment
-    /// beyond three times the smaller, in KiB. The peak grows in steps as
-    /// its tables outgrow their blocks, so one doubling of the input can
-    /// take a step the next does not: 10,000 listed attributes peak 4.7 MiB
-    /// above 5,000, which peak only 1.8 MiB above 2,500 (2.6 times), and
-    /// 20,000 peak 6.8 MiB above 10,000 (1.5 times). Where a peak grows
-    /// with the input's square the larger increment is four times the
-    /// smaller, which inputs that grow by more than 2 MiB from the quarter
-    /// to the half show.
-    const PEAK_STEP: u64 = 2048;
+    /// How many times [`assert_growth_linear`] runs each of its two larger
+    /// inputs for the least processor time.
+    const TIMES: usize = 3;
+
+    /// The least growth, in KiB, from the sixteenth to the quarter that
+    /// [`assert_growth_linear`] accepts: twelve times the largest commit
+    /// step of a region of ordinary pages (`vm::MAX_COMMIT_STEP`).
+    const LEAST_INCREMENT: u64 = 12 << 10;
 
     /// Turns transparent huge pages off for this process and what it
     /// executes ([`run_child`]); a kernel that refuses fails the spawn
@@ -354,54 +418,26 @@ mod tests {
         }
     }
 
-    /// Makes this process, the child [`run_child`] forks, the tracee of the
-    /// thread that forked it, so that it stops as it executes the compiler
-    /// and again as it exits; a kernel that refuses fails the spawn.
-    fn trace_exit() -> std::io::Result<()> {
-        let none = std::ptr::null_mut::<libc::c_void>();
-        // SAFETY: `PTRACE_TRACEME` ignores its other arguments.
-        if unsafe { libc::ptrace(libc::PTRACE_TRACEME, 0, none, none) } == 0 {
-            Ok(())
-        } else {
-            Err(std::io::Error::last_os_error())
-        }
-    }
-
-    /// Makes the `ptrace` `request` of the stopped tracee `pid` with `data`
-    /// (options or a signal), failing if it fails.
-    fn trace(request: libc::c_uint, pid: libc::pid_t, data: libc::c_int) {
-        // The C library reads the address and data as pointers.
-        let data = std::ptr::without_provenance_mut::<libc::c_void>(usize::try_from(data).unwrap());
-        // SAFETY: `pid` is this thread's tracee, stopped, and neither
-        // request reads or writes through the pointers.
-        let result =
-            unsafe { libc::ptrace(request, pid, std::ptr::null_mut::<libc::c_void>(), data) };
-        assert_eq!(result, 0, "ptrace: {}", std::io::Error::last_os_error());
-    }
-
-    /// The child's current resident set and its peak since it executed
-    /// the compiler (`VmRSS` and `VmHWM`), or 0 once it has exited.
-    fn resident_bytes(pid: libc::pid_t) -> (u64, u64) {
+    /// The child's current resident set (`VmRSS`), which stops a runaway;
+    /// 0 when `/proc` cannot tell it, as once the child has exited.
+    fn resident_bytes(pid: libc::pid_t) -> u64 {
         let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
-        let field = |name: &str| {
-            status
-                .lines()
-                .find_map(|line| line.strip_prefix(name))
-                .and_then(|rest| rest.split_whitespace().next()?.parse::<u64>().ok())
-                .map_or(0, |kilobytes| kilobytes << 10)
-        };
-        (field("VmRSS:"), field("VmHWM:"))
+        status
+            .lines()
+            .find_map(|line| line.strip_prefix("VmRSS:"))
+            .and_then(|rest| rest.split_whitespace().next()?.parse::<u64>().ok())
+            .map_or(0, |kilobytes| kilobytes << 10)
     }
 
     /// Semantic analysis grows a hundred-odd tables side by side with the
     /// input. Each copy a table outgrew stayed in its arena until the large-
     /// block threshold (16 MiB then, 1 MiB now) gave it a region of its own,
     /// so on a unit of 12,500 small functions (1.15 MB) the outgrown copies
-    /// were a third of the peak: in a debug build it rose 327 bytes above an
-    /// empty unit's for each source byte, against 226 now. The bound is 270
-    /// bytes, the smaller of two runs; a ratio to the input's size holds on
-    /// any host where an absolute peak would not, and [`run_child`] keeps
-    /// the host's huge pages out of the peak.
+    /// were a third of the peak. In a debug build the unit commits 259 bytes
+    /// above an empty unit's for each source byte, and 368 with the 16 MiB
+    /// threshold back. The bound, [`SEMANTIC_BOUND`], lies between them; a
+    /// ratio to the input's size holds on any host where an absolute peak
+    /// would not, and the committed peak repeats exactly, so one run tells it.
     #[test]
     fn semantic_analysis_keeps_few_outgrown_tables() {
         let budget = Budget {
@@ -418,23 +454,27 @@ mod tests {
             .unwrap();
         }
         let args = ["-fsyntax-only", "-w"];
-        let mut per_byte = u64::MAX;
-        for _ in 0..2 {
-            let (_, _, _, empty) = run_child("", &args, false, budget);
-            let (status, messages, _, peak) = run_child(&source, &args, false, budget);
-            assert!(
-                libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
-                "status {status:#x}\n{messages}"
-            );
-            let bytes = peak.saturating_sub(empty) / source.len() as u64;
-            eprintln!("{bytes} bytes of peak per source byte above an empty unit");
-            per_byte = per_byte.min(bytes);
-        }
+        let empty = run_child("", &args, false, budget).committed;
+        let run = run_child(&source, &args, false, budget);
         assert!(
-            per_byte <= 270,
-            "semantic analysis peaked {per_byte} bytes above an empty unit per source byte"
+            libc::WIFEXITED(run.status) && libc::WEXITSTATUS(run.status) == 0,
+            "status {:#x}\n{}",
+            run.status,
+            run.messages
+        );
+        let per_byte = run.committed.saturating_sub(empty) / source.len() as u64;
+        eprintln!("{per_byte} committed bytes per source byte above an empty unit");
+        assert!(
+            per_byte <= SEMANTIC_BOUND,
+            "semantic analysis committed {per_byte} bytes above an empty unit per source byte"
         );
     }
+
+    /// The committed bytes per source byte above an empty unit that
+    /// [`semantic_analysis_keeps_few_outgrown_tables`] allows: 19% above
+    /// what the unit commits and 16% below what it committed when outgrown
+    /// tables stayed in their arenas.
+    const SEMANTIC_BOUND: u64 = 310;
 
     /// The error limit ends the compilation promptly: once the errors reach
     /// it the parser and analysis read no further, nor does the preprocessor
@@ -492,8 +532,8 @@ mod tests {
         ] {
             let mut ratios = Vec::new();
             for _ in 0..2 {
-                let unlimited = run_child(&source, &["-ferror-limit=0"], false, budget).2;
-                let limited = run_child(&source, &[], false, budget).2;
+                let unlimited = run_child(&source, &["-ferror-limit=0"], false, budget).processor;
+                let limited = run_child(&source, &[], false, budget).processor;
                 let ratio = limited.as_secs_f64() / unlimited.as_secs_f64();
                 eprintln!("limited {limited:?} against unlimited {unlimited:?}: {ratio:.2}");
                 if ratio < 0.5 {
@@ -712,13 +752,19 @@ mod tests {
         };
         let render = |lines: usize| {
             let source = format!("int a = 1 2\n{}{}", "x\n".repeat(lines), ";\nint b;\n");
-            let (status, messages, processor, _) = run_child(&source, &[], false, budget);
+            let run = run_child(&source, &[], false, budget);
             assert!(
-                libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 1,
-                "status {status:#x}\n{messages}"
+                libc::WIFEXITED(run.status) && libc::WEXITSTATUS(run.status) == 1,
+                "status {:#x}\n{}",
+                run.status,
+                run.messages
             );
-            assert!(messages.contains("1 error generated."), "{messages}");
-            processor
+            assert!(
+                run.messages.contains("1 error generated."),
+                "{}",
+                run.messages
+            );
+            run.processor
         };
         let mut times = Vec::new();
         for _ in 0..2 {
@@ -1094,7 +1140,8 @@ void f(int x, unsigned v)                  {{
     /// reports, also where arrays alternate with the functions. The cost is
     /// linear in time and memory ([`assert_growth_linear`]): in a debug
     /// build, 32,768 levels peak at 104 MiB (81 MiB over an empty unit,
-    /// against 22 MiB for 8,192), and 16,384 took over 3 GiB before. The
+    /// against 22 MiB for 8,192), and 16,384 took over 3 GiB before; 65,536
+    /// keep the quarter's run (37 ms) well above the compiler's start. The
     /// budget only stops a runaway.
     #[test]
     fn functions_returning_functions_report_once_in_linear_time() {
@@ -1112,7 +1159,7 @@ void f(int x, unsigned v)                  {{
             megabytes: 1000,
             seconds:   HANG_GUARD,
         };
-        let (status, messages) = assert_growth_linear(32_768, source, &["-fsyntax-only"], budget);
+        let (status, messages) = assert_growth_linear(65_536, source, &["-fsyntax-only"], budget);
         assert!(
             libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 1,
             "{messages}"
@@ -1130,7 +1177,9 @@ void f(int x, unsigned v)                  {{
     /// ([`assert_growth_linear`]): in a debug build 16,000 levels peak at
     /// 195 MiB with the `FENV_ACCESS` pragma (303 MiB on CI's runner) and
     /// 93 MiB with `pack`, where 4,000 levels took 370 and 350 MiB before
-    /// and 16,000 over 3 GiB. The budget only stops a runaway.
+    /// and 16,000 over 3 GiB. The sizes keep each quarter's run above 45 ms
+    /// of processor time, and `pack`'s 128,000 parentheses stay below the
+    /// default nesting limit (2^18). The budget only stops a runaway.
     #[test]
     fn pragmas_deep_in_nested_constructs_stay_linear() {
         let fenv = |levels: usize| {
@@ -1151,10 +1200,10 @@ void f(int x, unsigned v)                  {{
             megabytes: 1500,
             seconds:   HANG_GUARD,
         };
-        let shapes: [&dyn Fn(usize) -> String; 2] = [&fenv, &pack];
-        for source in shapes {
+        let shapes: [(usize, &dyn Fn(usize) -> String); 2] = [(64_000, &fenv), (128_000, &pack)];
+        for (size, source) in shapes {
             drop(assert_growth_linear(
-                16_000,
+                size,
                 source,
                 &["-fsyntax-only"],
                 budget,
@@ -1172,7 +1221,8 @@ void f(int x, unsigned v)                  {{
     /// ([`assert_growth_linear`]): in a debug build 16,000 levels peak at
     /// 109 MiB for `(` and `a[` (2.5 GiB and over 3 GiB before) and
     /// 351 MiB for `({`, whose statement expressions cost as much before.
-    /// The budget only stops a runaway.
+    /// The sizes keep each quarter's run above 50 ms of processor time. The
+    /// budget only stops a runaway.
     #[test]
     fn stray_operands_deep_in_nested_operands_stay_linear() {
         let shape = |open: &'static str, close: &'static str| {
@@ -1189,9 +1239,13 @@ void f(int x, unsigned v)                  {{
             megabytes: 1500,
             seconds:   HANG_GUARD,
         };
-        for (open, close) in [("(", ")"), ("a[", "]"), ("({", ";})")] {
+        for (size, open, close) in [
+            (128_000, "(", ")"),
+            (64_000, "a[", "]"),
+            (32_000, "({", ";})"),
+        ] {
             drop(assert_growth_linear(
-                16_000,
+                size,
                 shape(open, close),
                 &["-fsyntax-only"],
                 budget,
@@ -1379,7 +1433,10 @@ void f(int x, unsigned v)                  {{
     /// more than 3 GiB. Many attributes in one list cost the square of
     /// their number too: each operand looked for its attribute from the
     /// start of the list (35 s for 10,000 attributes against 2.4 s for
-    /// 2,500). The time and peak are bounded by [`assert_growth_linear`].
+    /// 2,500), and the alignment of each `aligned` was then looked up from
+    /// the start of the list's operands: 160,000 attributes took 11 times
+    /// the processor time of 40,000 (3.9 s against 0.36 s), and take 3.9
+    /// times now. The time and peak are bounded by [`assert_growth_linear`].
     #[test]
     fn nested_and_listed_attributes_stay_linear() {
         let budget = Budget {
@@ -1421,9 +1478,9 @@ void f(int x, unsigned v)                  {{
             source
         };
         let shapes: [(&str, usize, Shape<'_>); 3] = [
-            ("nested", 8192, &nested),
-            ("nested around a compound literal", 8192, &compound),
-            ("listed", 10_000, &listed),
+            ("nested", 16_384, &nested),
+            ("nested around a compound literal", 16_384, &compound),
+            ("listed", 160_000, &listed),
         ];
         for (name, size, shape) in shapes {
             eprintln!("{name}:");
@@ -1442,10 +1499,9 @@ void f(int x, unsigned v)                  {{
     /// of static data peaked 192 MiB above a program with none, 12.0 bytes
     /// per byte in a debug build. The byte and its tag are now arrays of
     /// their own and an object gets a provenance array only once it holds
-    /// a pointer, so the same data costs about two bytes per byte. The
-    /// bound is four, the smaller of two runs; a ratio to the data's size
-    /// holds on any host, and [`run_child`] keeps the host's huge pages out
-    /// of the peak.
+    /// a pointer, so the same data commits 2.24 bytes per byte. The bound
+    /// is four; the committed peak repeats exactly, so one run of each
+    /// tells it.
     #[test]
     fn interpreted_data_costs_few_bytes_per_byte() {
         let budget = Budget {
@@ -1465,31 +1521,27 @@ void f(int x, unsigned v)                  {{
             "--interpret",
         ];
         let data = 16_u64 << 20;
-        let mut per_byte = u64::MAX;
-        for _ in 0..2 {
-            // A program the interpreter refuses would peak low too, so
-            // both must run to their end.
-            let (status, messages, _, empty) = run_child(&program(4096), &args, false, budget);
+        // A program the interpreter refuses would commit little too, so
+        // both must run to their end.
+        let [empty, full] = [program(4096), program(data)].map(|source| {
+            let run = run_child(&source, &args, false, budget);
             assert!(
-                libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
-                "status {status:#x}\n{messages}"
+                libc::WIFEXITED(run.status) && libc::WEXITSTATUS(run.status) == 0,
+                "status {:#x}\n{}",
+                run.status,
+                run.messages
             );
-            let (status, messages, _, peak) = run_child(&program(data), &args, false, budget);
-            assert!(
-                libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
-                "status {status:#x}\n{messages}"
-            );
-            let bytes = peak.saturating_sub(empty) * 100 / data;
-            eprintln!(
-                "{}.{:02} bytes of peak per byte of data",
-                bytes / 100,
-                bytes % 100
-            );
-            per_byte = per_byte.min(bytes);
-        }
+            run.committed
+        });
+        let per_byte = full.saturating_sub(empty) * 100 / data;
+        eprintln!(
+            "{}.{:02} committed bytes per byte of data",
+            per_byte / 100,
+            per_byte % 100
+        );
         assert!(
             per_byte <= 400,
-            "the interpreter peaked {}.{:02} bytes above an empty program per byte of data",
+            "the interpreter committed {}.{:02} bytes above an empty program per byte of data",
             per_byte / 100,
             per_byte % 100
         );

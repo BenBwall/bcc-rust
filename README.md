@@ -725,9 +725,21 @@ the test's thread and checks it against a reference measured beside it, the
 same workload at a quarter of the size (`assert_linear_cost`: at most eight
 times, where a square would be sixteen) or another of the same size
 (`assert_cost_ratio`), in one of three tries. A test of a whole compilation
-reads the child's processor time from `wait4` instead
+reads the child's processor time from `wait4` instead, the least of several
+runs, and its memory from the compiler's own `--memory-report`
 (`tests/integration/compile_resources.rs`). A wall-clock limit stays only to
-stop a run that never ends. How each stage of the native back end grows on
+stop a run that never ends.
+
+`--memory-report` makes bcc write one line to stderr once the command line's
+work ends, whether it succeeded, reported errors or hit a resource limit:
+`bcc: memory report: peak-committed-bytes=N peak-resident-bytes=N`. The first
+field is the most bytes the compilation's arenas and regions held committed at
+once, counted where regions reserve, commit and release, never per allocation;
+the same input and options give the same number on every run of one build and
+host. It leaves out the worker's stack and what libraries allocate outside the
+arenas. The second, Linux only, is the process's own peak resident set
+(`VmHWM`), which varies a little between runs. GCC's `-fmem-report` prints
+its own allocator's statistics in prose; bcc's option is its own. How each stage of the native back end grows on
 one huge function is recorded in
 [`docs/research/native-backend-scaling-2026-12-17.md`](docs/research/native-backend-scaling-2026-12-17.md);
 the debug-only allocation checker, which grew with the square of the number of
