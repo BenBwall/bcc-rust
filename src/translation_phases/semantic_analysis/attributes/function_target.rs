@@ -154,6 +154,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// force, if any, which GCC reads before the declaration's own `target`
     /// attributes (`before`) and Clang after them (`pragma_target.rs`).
     pub(super) fn pragma_target_attribute(&mut self, subject: Subject, before: bool) {
+        if before {
+            self.pragma_optimize_attribute(subject);
+        }
         let (Subject::Function { binding, .. }, Some(pragma)) = (subject, self.pragma_target)
         else {
             return;
@@ -210,6 +213,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             let gcc = matches!(
                 pragma.operation,
                 TargetOperation::Target(_)
+                    | TargetOperation::Optimize(_)
                     | TargetOperation::PushOptions
                     | TargetOperation::PopOptions
                     | TargetOperation::ResetOptions
@@ -220,10 +224,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 // regions root by root, does not: refused rather than
                 // skipped.
                 self.target_refusal(
-                    if gcc {
-                        "'#pragma GCC option' is not allowed inside functions"
-                    } else {
-                        "bcc does not implement '#pragma clang attribute' inside a function"
+                    match pragma.operation {
+                        | TargetOperation::Optimize(_) =>
+                            "'#pragma GCC optimize' is not allowed inside functions",
+                        | _ if gcc => "'#pragma GCC option' is not allowed inside functions",
+                        | _ => "bcc does not implement '#pragma clang attribute' inside a function",
                     },
                     pragma.source,
                 );
@@ -243,6 +248,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             };
             self.target_refusal(misuse, pragma.source);
         }
+        self.pragma_optimize = replay.regions.gcc_optimize();
         if self.gcc_identity() {
             replay.regions.gcc()
         } else {

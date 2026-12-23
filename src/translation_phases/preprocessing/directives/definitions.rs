@@ -348,6 +348,7 @@ impl Expander<'_, '_, '_, '_> {
             .state
             .macro_definitions
             .insert(name.identifier_id(self.context), definition);
+        self.disown_optimize_macro(name.identifier_id(self.context));
         if self.tracing() {
             self.trace_defined(name, is_function_like);
         }
@@ -403,6 +404,7 @@ impl Expander<'_, '_, '_, '_> {
             }
         } else {
             _ = self.state.macro_definitions.remove(&name_id);
+            self.disown_optimize_macro(name_id);
             if self.tracing() {
                 self.trace_undefined(name);
             }
@@ -585,7 +587,7 @@ fn implementation_macro(name: &str) -> bool {
 /// C99: §6.10.3 paragraphs 1 and 7, p. 151; PDF p. 163. A comment
 /// is already part of the whitespace token that replaces it (§5.1.1.2
 /// paragraph 1, phase 3, p. 10; PDF p. 22).
-fn next_replacement_token(
+pub(super) fn next_replacement_token(
     context: &mut Context<'_>,
     source: &mut TokenSource<'_>,
 ) -> Option<(PreprocessorToken, bool)> {

@@ -499,6 +499,18 @@ impl Parser<'_> {
                 continue;
             }
             let text = argument.to_string_lossy().into_owned();
+            // `-Xbcc OPTION` passes an option to bcc itself, as in every
+            // personality.
+            if text == "-Xbcc" {
+                let Some(option) = arguments.get(index) else {
+                    self.invocation
+                        .error(format_args!("option '-Xbcc' needs an argument"));
+                    return Err(MainError::Reported(1));
+                };
+                self.state.options.push(option.clone());
+                index += 1;
+                continue;
+            }
             let rest = &text[1..];
             let Some(&(name, operand)) = OPTIONS.iter().find(|(name, operand)| {
                 rest.strip_prefix(name)
@@ -844,6 +856,8 @@ impl Parser<'_> {
                     ));
                 },
             | "leading-underscore" | "test-coverage" => self.treat(text)?,
+            // bcc's own flags reach bcc, as in every personality.
+            | _ if super::known::bcc_own(text) => self.state.options.push(text.into()),
             | _ =>
                 if implements_language_option(text)
                     && (matches!(

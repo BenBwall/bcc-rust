@@ -17,8 +17,12 @@ primary reference and Clang):
 - `msvc`: x86_64-pc-windows-msvc, Microsoft's `cl.exe` (found through
   `vswhere` and `vcvars64.bat`, primary) and the bundled Clang. `cl.exe` has
   no GNU attributes, so this flavour aligns members with `_Alignas` only.
-- `linux`: x86_64-unknown-linux-gnu, GCC (primary) and Clang inside WSL; bcc's
-  object file is linked inside WSL.
+- `linux`: x86_64-unknown-linux-gnu, GCC (primary) and Clang. On a Linux
+  host both run natively, Clang being `--clang` (the pinned
+  `target/llvm/bin/clang` by default), which also links bcc's object file.
+  On Windows they run inside WSL, Clang being `--wsl-clang` (the WSL
+  distribution's own, `clang` by default), and bcc's object file is linked
+  there.
 
 Each record is classified by whether the references agree and whom bcc
 follows. A failure is a record on which bcc differs from agreeing references
@@ -60,7 +64,19 @@ crash_dialogs.suppress()
 
 ROOT = Path(__file__).resolve().parent.parent
 BCC = ROOT / "target/x86_64-pc-windows-gnu/release/bcc-rust.exe"
-CLANG = ROOT / "target/llvm/bin/clang.exe"
+
+
+def default_clang():
+    """The pinned Clang the repository builds: `clang.exe` on Windows,
+    `clang` elsewhere, whichever exists, never one from PATH."""
+    names = ("clang.exe", "clang") if os.name == "nt" else ("clang", "clang.exe")
+    for name in names:
+        if (ROOT / "target/llvm/bin" / name).is_file():
+            return ROOT / "target/llvm/bin" / name
+    return ROOT / "target/llvm/bin" / names[0]
+
+
+CLANG = default_clang()
 TRIPLES = {"gnu": "x86_64-w64-windows-gnu", "msvc": "x86_64-pc-windows-msvc",
            "linux": "x86_64-unknown-linux-gnu"}
 # (spelling, bits, natural alignment in bytes)
@@ -214,7 +230,7 @@ def run(command, cwd, env=None, timeout=600):
     return result.returncode, result.stdout, result.stderr
 
 
-def build_and_run(target, source, work, bcc, msvc_env):
+def build_and_run(target, source, work, bcc, msvc_env, clang=CLANG, wsl_clang=None):
     """Each compiler's output lines for one program, keyed by compiler name."""
     triple = TRIPLES[target]
     outputs = {}
@@ -247,24 +263,39 @@ def build_and_run(target, source, work, bcc, msvc_env):
         except RuntimeError as error:
             outputs[name] = f"error: {error}"
 
-    if target == "linux":
-        wsrc = wsl_path(source)
-        for name in ("gcc", "clang"):
-            attempt(name, lambda name=name: wsl(name, f"{name} -w -O0 '{wsrc}'"))
+    if target == "linux" and LINUX_HOST:
+        for name, command in linux_references(clang, source).items():
+            attempt(name, lambda command=command, name=name: native(name, command))
         obj = work / f"{stem}_bcc.o"
 
         def bcc_linux():
             checked("compile", [str(bcc), f"--target={triple}", "-w", "-c", str(source), "-o", str(obj)])
-            return wsl("bcc", f"clang '{wsl_path(obj)}'")
+            return native("bcc", [str(clang), str(obj)])
         attempt("bcc", bcc_linux)
+    elif target == "linux":
+        if wsl_clang is None:
+            raise SystemExit(
+                "the linux target on a Windows host needs --wsl-clang: the Clang inside WSL "
+                "(an absolute path or versioned name, such as /usr/bin/clang-18), never a bare "
+                "`clang` from PATH"
+            )
+        wsrc = wsl_path(source)
+        for name, compiler in (("gcc", "gcc"), ("clang", wsl_clang)):
+            attempt(name, lambda name=name, compiler=compiler: wsl(name, f"{compiler} -w -O0 '{wsrc}'"))
+        obj = work / f"{stem}_bcc.o"
+
+        def bcc_wsl():
+            checked("compile", [str(bcc), f"--target={triple}", "-w", "-c", str(source), "-o", str(obj)])
+            return wsl("bcc", f"{wsl_clang} '{wsl_path(obj)}'")
+        attempt("bcc", bcc_wsl)
     elif target == "gnu":
         attempt("gcc", lambda: native("gcc", ["gcc", "-w", "-O0", str(source)]))
-        attempt("clang", lambda: native("clang", [str(CLANG), f"--target={triple}", "-w", "-O0", str(source)]))
+        attempt("clang", lambda: native("clang", [str(clang), f"--target={triple}", "-w", "-O0", str(source)]))
         attempt("bcc", lambda: native("bcc", [str(bcc), f"--target={triple}", "-w", str(source)]))
     else:
         cl = shutil.which("cl.exe", path=msvc_env.get("PATH", msvc_env.get("Path"))) or "cl.exe"
         attempt("cl", lambda: native("cl", [cl, "/nologo", "/std:c11", "/Od", "/w", str(source)], msvc_env))
-        attempt("clang", lambda: native("clang", [str(CLANG), f"--target={triple}", "-w", "-O0", str(source)]))
+        attempt("clang", lambda: native("clang", [str(clang), f"--target={triple}", "-w", "-O0", str(source)]))
         attempt("bcc", lambda: native("bcc", [str(bcc), f"--target={triple}", "-w", str(source)]))
     for leftover in work.glob(f"{stem}_*"):
         leftover.unlink(missing_ok=True)
@@ -272,6 +303,15 @@ def build_and_run(target, source, work, bcc, msvc_env):
 
 
 PRIMARY = {"gnu": "gcc", "msvc": "cl", "linux": "gcc"}
+# Whether the `linux` target's references run natively rather than in WSL.
+LINUX_HOST = sys.platform.startswith("linux")
+
+
+def linux_references(clang, source):
+    """The `linux` target's reference commands on a Linux host: the host's
+    GCC and the given (pinned) Clang, never a `clang` from PATH."""
+    return {"gcc": ["gcc", "-w", "-O0", str(source)],
+            "clang": [str(clang), "-w", "-O0", str(source)]}
 
 
 def compare(target, lines, source_text):
@@ -322,7 +362,8 @@ def job(arguments, seed, msvc_env):
     source = work / f"lf_{seed}.c"
     text = generator.program(arguments.records)
     source.write_text(text, encoding="utf-8")
-    lines = build_and_run(arguments.target, source, work, arguments.bcc, msvc_env)
+    lines = build_and_run(arguments.target, source, work, arguments.bcc, msvc_env,
+                          arguments.clang, arguments.wsl_clang)
     counts, failures = compare(arguments.target, lines, text)
     if not failures and not arguments.keep:
         source.unlink(missing_ok=True)
@@ -342,7 +383,8 @@ def write_fixture(arguments, msvc_env):
         text = generator.program(arguments.records)
         source = work / f"layout_{target}.c"
         source.write_text(text, encoding="utf-8")
-        lines = build_and_run(target, source, work, arguments.bcc, msvc_env)
+        lines = build_and_run(target, source, work, arguments.bcc, msvc_env,
+                              arguments.clang, arguments.wsl_clang)
         counts, _ = compare(target, lines, text)
         print(target, dict(counts))
         clang = set(lines["clang"])
@@ -366,6 +408,10 @@ def main():
     parser.add_argument("--keep", action="store_true", help="keep sources that matched")
     parser.add_argument("--show", type=int, default=20, help="differing records to print")
     parser.add_argument("--fixture", type=Path, help="write the deterministic test programs here")
+    parser.add_argument("--clang", type=Path, default=CLANG,
+                        help="the Clang reference (default: the pinned target/llvm/bin/clang)")
+    parser.add_argument("--wsl-clang",
+                        help="the `linux` target's Clang inside WSL, on a Windows host (required there)")
     arguments = parser.parse_args()
     arguments.bcc = arguments.bcc.resolve()
     arguments.output = arguments.output.resolve()

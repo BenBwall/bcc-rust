@@ -17,6 +17,7 @@ use crate::{
             errors::ParserErrorType,
             extensions::modern::{
                 AttributeArgument,
+                AttributePosition,
                 AttributeSpecifier,
                 AttributeSyntax,
                 GenericAssociation,
@@ -60,10 +61,24 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         let entry = self.enter_production(ProductionKind::Modern)?;
         let result = match self.cursor.current() {
             | Some(token) if kind == ModernKind::Attributes && keyword.is_none() => self
-                .parse_attribute_specifier(token, starting_errors)
+                .parse_attribute_specifier(token, starting_errors, AttributePosition::Entity)
                 .map(ModernValue::Attributes),
             | _ => self.parse_iso_construct(kind, keyword, starting_errors),
         };
+        self.leave_production(entry);
+        result
+    }
+
+    /// Parses an attribute specifier in a list of declaration specifiers or
+    /// in a declarator, recording its `position`
+    /// (`AttributeSpecifier::position`).
+    pub(in crate::translation_phases::parsing) fn parse_positioned_attributes(
+        &mut self,
+        position: AttributePosition,
+    ) -> Option<&'tu AttributeSpecifier<'tu>> {
+        let token = self.cursor.current()?;
+        let entry = self.enter_production(ProductionKind::Modern)?;
+        let result = self.parse_attribute_specifier(token, self.hard_error_count, position);
         self.leave_production(entry);
         result
     }
@@ -314,6 +329,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                     arguments,
                     source_vectors,
                     recovered,
+                    position: AttributePosition::Entity,
                 }))
             },
         }
@@ -360,6 +376,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         &mut self,
         token: Token,
         starting_errors: usize,
+        position: AttributePosition,
     ) -> Option<&'tu AttributeSpecifier<'tu>> {
         let mut state = AttributeState {
             syntax:         AttributeSyntax::Standard,
@@ -404,6 +421,7 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                 arguments,
                 source_vectors,
                 recovered,
+                position,
             })
         });
         self.pools.opaque_tokens.reclaim(&mut state.tokens);

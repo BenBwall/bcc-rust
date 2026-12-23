@@ -84,19 +84,24 @@ pub(crate) enum MsvcFeature {
 }
 
 impl MsvcFeature {
+    /// The feature `-fms-NAME` names.
     pub(crate) fn parse(name: &str) -> Option<Self> {
-        match name {
-            | "declspec" => Some(Self::Declspec),
-            | "int-types" => Some(Self::IntTypes),
-            | "calling-conventions" => Some(Self::CallingConventions),
-            | "type-qualifiers" => Some(Self::TypeQualifiers),
-            | "inline" => Some(Self::Inline),
-            | "seh" => Some(Self::Seh),
-            | "asm" => Some(Self::Asm),
-            | "pragma" => Some(Self::Pragma),
-            | "anonymous-structs" => Some(Self::AnonymousStructs),
-            | "va-args" => Some(Self::VaArgs),
-            | _ => None,
+        Self::ALL.into_iter().find(|feature| feature.name() == name)
+    }
+
+    /// The `NAME` of the feature's `-fms-NAME` and `-fno-ms-NAME` options.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            | Self::Declspec => "declspec",
+            | Self::IntTypes => "int-types",
+            | Self::CallingConventions => "calling-conventions",
+            | Self::TypeQualifiers => "type-qualifiers",
+            | Self::Inline => "inline",
+            | Self::Seh => "seh",
+            | Self::Asm => "asm",
+            | Self::Pragma => "pragma",
+            | Self::AnonymousStructs => "anonymous-structs",
+            | Self::VaArgs => "va-args",
         }
     }
 }
@@ -198,6 +203,20 @@ pub(crate) enum RelaxedFloatingPoint {
 }
 
 impl RelaxedFloatingPoint {
+    /// Every option, in declaration order.
+    pub(crate) const ALL: [Self; 11] = [
+        Self::NoSignedZeros,
+        Self::ReciprocalMath,
+        Self::NoTrappingMath,
+        Self::NoMathErrno,
+        Self::AssociativeMath,
+        Self::CxLimitedRange,
+        Self::CxFortranRules,
+        Self::NoNans,
+        Self::NoInfinities,
+        Self::ApproxFunc,
+        Self::UnsafeMath,
+    ];
     /// What `-ffast-math` gives up and `-fno-fast-math` restores: all but
     /// the complex arithmetic, which they change only when no
     /// `-f[no-]cx-limited-range` was given, as GCC's `set_fast_math_flags`
@@ -228,6 +247,82 @@ impl RelaxedFloatingPoint {
 
     pub(crate) const fn bit(self) -> u16 {
         1 << self as u16
+    }
+}
+
+/// An option that gives up or restores several [`RelaxedFloatingPoint`]
+/// options at once: the command line's `-f[no-]fast-math` and its kin,
+/// and the same names in GCC's `optimize` lists.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum FloatingPointGroup {
+    /// `-f[no-]fast-math`.
+    Fast,
+    /// `-f[no-]unsafe-math-optimizations`.
+    Unsafe,
+    /// `-f[no-]finite-math-only`.
+    Finite,
+}
+
+impl FloatingPointGroup {
+    /// Gives up (`relaxed`) or restores the group's options. `-ffast-math`
+    /// and its `-fno-` form also set the complex arithmetic, unless a
+    /// `-f[no-]cx-limited-range` was given, as GCC's `set_fast_math_flags`
+    /// does (Clang's `-fno-fast-math` would restore it even then).
+    pub(crate) fn apply(
+        self,
+        configuration: super::CompilerConfiguration,
+        relaxed: bool,
+    ) -> super::CompilerConfiguration {
+        let options: &[RelaxedFloatingPoint] = match self {
+            | Self::Fast => &RelaxedFloatingPoint::FAST_MATH,
+            | Self::Unsafe => &RelaxedFloatingPoint::UNSAFE_MATH,
+            | Self::Finite => &RelaxedFloatingPoint::FINITE_MATH,
+        };
+        let configuration = options
+            .iter()
+            .fold(configuration, |configuration, &option| {
+                configuration.with_implied_floating_point(option, relaxed)
+            });
+        // GCC's `-ffast-math` also turns `-fsignaling-nans` off and makes
+        // excess precision fast (`set_fast_math_flags`), unless a later
+        // `-fno-fast-math` cancels it; Clang ignores both options.
+        // Clang's `-fno-fast-math` also restores the target's default
+        // `errno` from the math functions, whatever option chose it before
+        // (`RenderFloatingPointOptions`); only Clang's targets differ.
+        let configuration = match (self, relaxed) {
+            | (Self::Fast, true) => configuration.with_fast_math_side_effects(),
+            | (Self::Fast, false) => configuration
+                .with_fast_math_cancelled()
+                .with_default_math_errno_restored(),
+            | _ => configuration,
+        };
+        let configuration = match self {
+            | Self::Fast => configuration.with_fast_math_given(false, relaxed),
+            | Self::Unsafe => configuration.with_fast_math_given(true, relaxed),
+            | Self::Finite => configuration,
+        };
+        // Clang's `-ffast-math` and `-funsafe-math-optimizations` imply
+        // `-ffp-contract=fast` over an earlier `-ffp-contract=`, and their
+        // `-fno-` forms `on` (`RenderFloatingPointOptions`); GCC's leave the
+        // contraction mode alone.
+        let configuration = if self != Self::Finite
+            && configuration.compiler_identity().rules() == super::RuleSet::Clang
+        {
+            configuration.with_contraction(Some(if relaxed {
+                super::FpContract::Fast
+            } else {
+                super::FpContract::On
+            }))
+        } else {
+            configuration
+        };
+        if self == Self::Fast
+            && !configuration.gives_floating_point(RelaxedFloatingPoint::CxLimitedRange)
+        {
+            configuration.with_implied_floating_point(RelaxedFloatingPoint::CxLimitedRange, relaxed)
+        } else {
+            configuration
+        }
     }
 }
 

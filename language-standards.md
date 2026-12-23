@@ -4067,22 +4067,86 @@ Clang 23:
   function) are reported in its words; the pragma is then ignored.
   `#pragma GCC optimize` and the `optimize` attribute, under GCC's identity,
   read their lists as GCC does (a number is `-O` of it, the last level
-  wins) and are refused by name where an option would change what the
-  program means if honored (`wrapv`, `trapv`, the `fast-math` family,
-  `no-builtin`, `Ofast`, any `-m` option and the other options of
-  `configuration/optimize.rs`), or turns floating exceptions on where
-  `-fno-trapping-math` dropped them; bcc has no per-function options. A
-  level changes only speed, and is accepted; after the pragma, as GCC 14
+  wins, a level resets `-ffast-math` to what it implies before the command
+  line's own floating options come back). GCC applies only its optimization
+  options to a function and ignores any other with "bad option '-f...' to
+  attribute 'optimize'" (`-Wattributes`) or "to pragma 'optimize'"
+  (`-Wpragmas`), at the pragma and again at each function declared after
+  it, and a C++ option with its "valid for C++ but not for C" warning: bcc
+  does the same, from GCC 14's list (`configuration/optimize/
+  gcc-optimize-options.list`, `scripts/update_optimize_options.py`), so
+  `no-strict-overflow`, `strict-overflow`, `no-builtin`, `-m` and `-W`
+  options, `trivial-auto-var-init=` and every unknown name are ignored with
+  GCC's warning, as GCC ignores them. bcc has no per-function options and
+  compiles every function with the command line's, so it applies each of
+  GCC's lists to the options in force before it and compares the result
+  with the command line's (`configuration/optimize.rs`, which lists every
+  option's side). An option that only permits more than the command line
+  (`Ofast`, the `fast-math` family down to `no-signed-zeros`,
+  `no-trapping-math`, `associative-math`, `reciprocal-math` and
+  `no-math-errno`, `cx-limited-range`, `fp-contract=fast`,
+  `allow-store-data-races`, `no-semantic-interposition`,
+  `omit-frame-pointer`, and `no-wrapv` or `no-trapv` under `-fwrapv` or
+  `-ftrapv`) is accepted and ignored, with one warning per unit and
+  severity (`-Wattributes` for the attribute, `-Wpragmas` for the pragma,
+  in bcc's words, since GCC honors the option and has no such warning; a
+  later occurrence an error-making pragma or option reaches is reported
+  again): compiling the function without the permission is one of the
+  executions it allows. Protection bcc gives per function is honored
+  through the function's attributes: `no-stack-protector` as
+  `no_stack_protector`, `stack-protector` and its `-strong` and `-all`
+  forms as `stack_protect` where the command line protects some functions
+  (`-explicit`, which guards only `stack_protect` functions, is met under
+  `-fstack-protector-explicit` and refused otherwise), `align-functions=N`
+  and `min-function-alignment=N` as the
+  function's `aligned`. Every other option whose effect a program can
+  observe, in its results, its layout, its ABI or the contents its object
+  must have, is refused by name unless the command line gives the same:
+  `wrapv`, `trapv`, `wrapv-pointer`, `no-delete-null-pointer-checks`,
+  `single-precision-constant`, `semantic-interposition`, `signaling-nans`,
+  `rounding-math`, `exceptions`, `non-call-exceptions`,
+  `excess-precision=16`, `pack-struct` and `pack-struct=N`,
+  `short-enums`, `short-wchar`, `reg-struct-return`,
+  `strict-volatile-bitfields`, `stack-protector*` without a command-line
+  stack protector, `stack-protector-explicit` under another one,
+  `no-omit-frame-pointer`, `stack-clash-protection`,
+  `stack-check`, `patchable-function-entry=N`, the `harden-*` options, a
+  floating-point guarantee the command line gives up (`math-errno` or
+  `trapping-math` under `-ffast-math`), and an invalid level, which GCC
+  rejects; main accepted the layout and protection options silently and
+  compiled them with the command line's semantics. `no-strict-aliasing`
+  and `float-store` are honored by bcc's output as it is (no type-based
+  alias analysis, each floating type evaluated in its own format). A level
+  changes only speed, and is accepted; after the pragma, as GCC 14
   compiles it, `__OPTIMIZE__` and `__OPTIMIZE_SIZE__` say what the level
-  says, until `pop_options` restores or `reset_options` returns to the
-  command line's (GCC's `-E` leaves them, bcc's `-E` does not; GCC leaves
-  `__NO_INLINE__` alone). The attribute's levels leave the macros alone.
-  Every other option changes only speed or size (`unroll-loops`,
-  `no-inline`, `strict-aliasing`, which bcc's absent type-based alias
-  analysis makes the same as `no-strict-aliasing`, and their kin) and is
-  accepted and ignored, which no program can tell. Clang knows neither the
-  attribute nor GCC's pragma: its identity ignores both (bcc does not give
-  Clang's `-Wunknown-attributes` warning for the attribute), and `#pragma
+  says, and `__FAST_MATH__`, `__FINITE_MATH_ONLY__`, `__NO_MATH_ERRNO__`,
+  `__NO_SIGNED_ZEROS__`, `__NO_TRAPPING_MATH__`, `__RECIPROCAL_MATH__`,
+  `__ASSOCIATIVE_MATH__` and `__SUPPORT_SNAN__` say what the options say,
+  until `pop_options` restores or `reset_options` returns to the command
+  line's. GCC compares each pragma's options with those in force before
+  it, which the end of a function definition puts back to the command
+  line's without redefining a macro, so a macro a region defined stays
+  defined after a `pop_options` or `reset_options` that follows a function
+  of the region; bcc follows the file-scope braces to do the same
+  (`preprocessing/runtime/function_definitions.rs`), and replacing the
+  program's own definition is a redefinition, as in GCC. The states after
+  each step of 169 generated sequences under six command lines, repeated
+  pragmas and the program's own definitions among them, and the
+  redefinition warnings, equal GCC 14's
+  (`tests/fixtures/semantic/optimize-pragma-macros.list`,
+  `scripts/optimize_pragma_macros.py`), but where bcc refuses
+  `no-fast-math` under a command line that gives fast math up. GCC's and
+  bcc's `-E` run no pragma handler and leave them, and GCC leaves
+  `__NO_INLINE__`, `__GCC_IEC_559` and `__GCC_IEC_559_COMPLEX` alone.
+  Defining them while bcc evaluates strictly keeps every use correct:
+  glibc's `<math.h>` reads them only for `math_errhandling`, which then
+  promises less than bcc gives. The attribute's levels and options leave
+  the macros alone. Every other option changes only speed or size
+  (`unroll-loops`, `no-inline`, `strict-aliasing`, which bcc's absent
+  type-based alias analysis makes the same as `no-strict-aliasing`, and
+  their kin) and is accepted and ignored, which no program can tell. Clang
+  knows neither the attribute nor GCC's pragma: its identity ignores both,
+  the attribute with Clang's `-Wunknown-attributes` warning, and `#pragma
   clang optimize off`, which changes only speed, is accepted and ignored.
 - Under Clang's rules, `#pragma clang attribute push(attributes, apply_to =
   subjects)`, a bare `push` followed by `#pragma clang attribute
@@ -4542,7 +4606,7 @@ Implemented meanings, with Clang's applicability diagnostics:
 | Implemented (function multiversioning, x86-64 Linux with glibc) | `target_clones("avx2", "sse4.2", "default")`, and under Clang's identity `target` on several declarations of one function, each a version with its own body (`target("default")`, `target("avx2")`, `target("arch=skylake")`): see [Function multiversioning](#function-multiversioning-2026-12-18) |
 | Dropped with a warning | `common` (bcc emits ordinary definitions), `weak_import` (still weak where the dead-code model folds), `copy` |
 | Supported | `dllimport` and `dllexport`: Clang's diagnostics, `__imp_name` references, export directives, and inline-body retention with COMDAT linkage |
-| Accepted, nothing to honor | hints, diagnostics and optimization promises: `access` (no diagnostics, and object sizes do not read it: its size bounds the access, not the object), `alloc_align`, `artificial`, `assume`, `assume_aligned`, `cold`, `const`, `counted_by`, `designated_init`, `fallthrough`, `flag_enum`, `flatten`, `format`, `format_arg`, `hot`, `leaf`, `malloc`, `maybe_unused`, `may_alias` (no type-based alias analysis), `no_*` instrumentation and sanitizer controls (`no_sanitize` and its spellings keep a function out of the sanitizers bcc has), `noclone`, `nocommon`, `nonstring` (it silences `-Wunterminated-string-initialization`), `noreturn` (its only effect is on which code counts as emitted; see `semantic-analysis.md`), `nothrow`, `optimize` (options that change only speed or size; the others are refused under GCC's identity, see [target pragmas](#target-pragmas-2026-12-18)), `pure`, `retain`, `returns_nonnull` (which `-fsanitize=returns-nonnull-attribute` checks), `sentinel`, `simd`, `tls_model`, `unused`, the thread-safety capability attributes, and the C23 standard attributes; see the catalog for the full list |
+| Accepted, nothing to honor | hints, diagnostics and optimization promises: `access` (no diagnostics, and object sizes do not read it: its size bounds the access, not the object), `alloc_align`, `artificial`, `assume`, `assume_aligned`, `cold`, `const`, `counted_by`, `designated_init`, `fallthrough`, `flag_enum`, `flatten`, `format`, `format_arg`, `hot`, `leaf`, `malloc`, `maybe_unused`, `may_alias` (no type-based alias analysis), `no_*` instrumentation and sanitizer controls (`no_sanitize` and its spellings keep a function out of the sanitizers bcc has), `noclone`, `nocommon`, `nonstring` (it silences `-Wunterminated-string-initialization`), `noreturn` (its only effect is on which code counts as emitted; see `semantic-analysis.md`), `nothrow`, `optimize` (options that change only speed or size; GCC's ignored options get its warning, protection bcc gives per function is honored, and the others are ignored with a warning or refused under GCC's identity, see [target pragmas](#target-pragmas-2026-12-18)), `pure`, `retain`, `returns_nonnull` (which `-fsanitize=returns-nonnull-attribute` checks), `sentinel`, `simd`, `tls_model`, `unused`, the thread-safety capability attributes, and the C23 standard attributes; see the catalog for the full list |
 | Implemented (statement) | `musttail` (`__attribute__((musttail))`, `[[clang::musttail]]`) on a `return` of a call, under Clang's identity: Clang's checks (a `return` whose value is a call, a callee with a prototype, neither function variadic, the same result and parameter types up to qualifiers at every pointer level); the call is marked `musttail` in the IR, its structure or complex result goes straight to the caller's own result object, a variable length array's storage goes with the frame, and a `cleanup` it would skip is refused as Clang refuses it. Every back end makes it a sibling call or refuses it by name; never an ordinary call (`middle-end.md`, "Sibling calls"). On a WebAssembly target Clang 23 knows the attribute only with `-mtail-call` (the tail-call proposal), and so does bcc (2026-12-19): with it the call is a `return_call` or `return_call_indirect` (refused by name when an argument or the result travels through either frame's memory, as LLVM refuses such a WebAssembly tail call) and `__has_attribute (musttail)` is 1; without it `musttail` is an unknown attribute, ignored with a warning, `__has_attribute` answers 0 and the call is an ordinary one, where bcc refused the call before. Not checked: `not_tail_called` and calling-convention mismatches. GCC 14 has no `musttail` (GCC 15 added it): `__has_attribute (musttail)` is 0, `[[gnu::musttail]]` and `[[clang::musttail]]` are ignored with a warning and `__attribute__((musttail)) return` is a syntax error, so under GCC's identity no spelling requires a tail call and the call is an ordinary one (which `-foptimize-sibling-calls` may still make a sibling call). Under GCC's identity bcc gives GCC's error for a `return` after a GNU attribute list that opens a block item ("expected identifier or '(' before 'return'"), `musttail` or any other, as GCC 14 parses those attributes as a declaration's; GCC 14 knows no attribute in the `clang::` namespace either, so under GCC's identity bcc takes both standard spellings of `musttail`, and every `clang::` attribute, as unknown, and warns as GCC 14 does: in GCC's format, on a statement by the attribute's name alone, as GCC words every attribute it leaves on one (`'musttail' attribute ignored [-Wattributes]`, `c_warn_unused_attributes`), and on a declaration with its scope (`'clang::musttail' scoped attribute directive ignored`). Clang's identity keeps its words and groups in every format |
 
 | GCC identity only | `scalar_storage_order` on a structure or union definition, with `#pragma scalar_storage_order` and `-fsso-struct`: implemented ("Scalar storage order" below); a typedef that changes a record's order is refused; ignored with a warning elsewhere; unknown under the other identities |
@@ -5887,11 +5951,59 @@ Clang's `-Wunterminated-string-initialization` under the Clang identities,
 which `-Wextra` holds, at the string, unless the last character kept is
 itself a null character (`"ab\0"`); for every character array and literal
 kind, in braces, members and nested arrays, as Clang 23 gives it. GNU
-`nonstring` on the object silences it; bcc does not follow which member a
-string initializes, so a member declared `nonstring` silences it for every
-string in an object whose type holds that member's record. Clang's
-`-Wc++-unterminated-string-initialization` (`-Wc++-compat`) is not given,
-and GCC 14 has no such warning in C (GCC 15's is not imitated).
+`nonstring` silences it for the declaration it is written on, the object
+or the member whose array the string fills, reached through arrays only,
+as Clang's `CheckStringInit` walks the initialized entity's parents: not
+for the member's neighbours, nor for a member of a record the object
+holds. As in Clang, a `nonstring` Clang does not apply silences nothing:
+one with an argument is an error, one on a typedef or a function, or on a
+declaration of no character array or pointer type, gets Clang's
+`-Wignored-attributes` warning, and one in an unknown namespace is an
+unknown attribute (`-Werror` makes the warnings errors and leaves the
+declaration valid, as Clang goes on checking it). Where a standard list
+stands decides what it appertains to, under Clang's rules for every
+attribute: a leading sequence of any length belongs to the declaration,
+however written or expanded from a macro; one after the last declaration
+specifier, a `*`, an array or a function declarator belongs to the type
+(the parser records each list's position), where Clang takes only a type
+attribute such as `address_space` or a calling convention. Any other
+attribute there gets one verdict and then means nothing: one Clang does
+not know (GCC's own, such as `gnu::optimize` or `gnu::noipa`, which bcc
+knows under every identity) is unknown, a warning at its namespace, also
+beside a calling convention; after a declarator any other `gnu::` one is
+ignored with `-Wignored-attributes`; the rest are an error ("cannot be
+applied to types"). `written::written`, which every pass reads attributes
+through, leaves those attributes out, so none has its arguments checked,
+applies to anything or is reported again, in a declaration or a type
+name (`sizeof(int [[gnu::aligned(16)]])` is an error, as in Clang):
+`int f(void) [[gnu::error("x")]];` is a warning, as in Clang, and
+`gnu::aligned` or `gnu::packed` after a `*` or an array changes no layout
+under the Clang identity, as in Clang (GCC's identity keeps GCC's layout,
+which applies them); a list after a K&R identifier list, a list between
+two declaration specifiers (a storage class, a
+qualifier, a function specifier or a keyword type specifier after it; an
+alignment specifier, a GNU attribute, a `__declspec` or a calling
+convention leaves it for the type), after a pointer's qualifiers or after
+a file-scope `__extension__` but under `-fms-extensions` is "an attribute
+list cannot appear here", and dropped. Generated declarations with
+sequences of standard, `gnu::`, `clang::` and unknown-namespace
+attributes in every position, at file scope, in members and in blocks,
+get Clang 23's verdict, and no attribute of the catalog, with or without
+a valid argument list, after the specifiers, a `*`, an array or a function
+declarator or beside a calling convention is rejected where Clang or GCC
+accepts it (`tests/fixtures/semantic/attribute-type-positions.list`,
+`scripts/attribute_type_positions.py`) but the lines the test lists as
+gaps, as before: Clang ignores an argumentless `gnu::vector_size` after the
+specifiers, and GCC ignores a declaration attribute such as `error` or
+`alias` in a type position, both with a warning, where bcc rejects them.
+Which spellings Clang knows comes from the pinned Clang for every bcc
+target (`scripts/clang_attribute_spellings.py`, which CI checks). GNU
+attributes after a declarator's name end it, as in GCC and Clang. Clang's
+`-Wc++-unterminated-string-initialization` follows at the same string,
+whatever `nonstring` or the last character says; bcc models it under its
+own option, `-Wc++-compat` (whose other warnings it does not give) and
+`-Weverything`. GCC 14 has no such warning in C (GCC 15's is not
+imitated).
 `tests/integration/unterminated_strings.rs` pins it.
 
 So does an element beyond the object (`int a[2] = {1, 2, 3}`): the element is

@@ -106,15 +106,28 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(command[-1], "a")
 
     def test_linux_commands_convert_every_path(self):
-        reference = common.LINUX.reference_command([r"C:\w\a.c"], r"C:\w\ref", "-O2", [r"C:\inc"], ["X=1"])
-        self.assertEqual(reference[4:6], ["clang", "-O2"])
+        platform = common.Platform("linux-wsl")
+        platform.wsl_clang = "/usr/bin/clang-18"
+        reference = platform.reference_command([r"C:\w\a.c"], r"C:\w\ref", "-O2", [r"C:\inc"], ["X=1"])
+        self.assertEqual(reference[4:6], ["/usr/bin/clang-18", "-O2"])
         self.assertIn("/mnt/c/inc", reference)
         self.assertIn("/mnt/c/w/a.c", reference)
         self.assertEqual(reference[-3:], ["-o", "/mnt/c/w/ref", "-lm"])
-        obj = common.LINUX.object_command(r"C:\w\a.c", r"C:\w\a.o", [], [], extra=["-include", r"C:\w\shim.h"])
+        obj = platform.object_command(r"C:\w\a.c", r"C:\w\a.o", [], [], extra=["-include", r"C:\w\shim.h"])
         self.assertEqual(obj[-2:], ["-include", "/mnt/c/w/shim.h"])
-        link = common.LINUX.link_command([r"C:\w\a.o"], r"C:\w\p", ["-ldl"])
+        self.assertEqual(obj[4], "/usr/bin/clang-18")
+        link = platform.link_command([r"C:\w\a.o"], r"C:\w\p", ["-ldl"])
         self.assertEqual(link[-4:], ["/mnt/c/w/a.o", "-o", "/mnt/c/w/p", "-ldl"][-4:])
+        self.assertEqual(link[4], "/usr/bin/clang-18")
+
+    def test_linux_commands_never_fall_back_to_a_bare_clang(self):
+        platform = common.Platform("linux-wsl")
+        for build in (lambda: platform.reference_command(["a.c"], "ref", "-O2", [], []),
+                      lambda: platform.object_command("a.c", "a.o", [], []),
+                      lambda: platform.link_command(["a.o"], "p")):
+            with self.assertRaises(SystemExit) as raised:
+                build()
+            self.assertIn("--wsl-clang", str(raised.exception))
 
     def test_the_two_platforms_differ_in_target_and_defines(self):
         self.assertEqual(common.WINDOWS.target, common.TARGET)

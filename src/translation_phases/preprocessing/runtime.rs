@@ -47,6 +47,7 @@ mod lifecycle;
 
 // Input frames and output reading.
 mod frames;
+mod function_definitions;
 mod reader;
 mod target_attribute;
 
@@ -72,6 +73,7 @@ pub(super) use frames::{
     TokenizerFrame,
     TokenizerFrameType,
 };
+pub(super) use function_definitions::DefinitionWatch;
 pub(super) use lifecycle::Resting;
 pub(crate) use text_output::ReadAt;
 #[cfg(test)]
@@ -179,10 +181,24 @@ pub(super) struct PreprocessorState<'pp> {
     pub(super) target_regions:      TargetRegions<'pp, 'pp>,
     /// The replacement list `1` of the feature macros those pragmas define.
     pub(super) feature_macro_value: Option<TokenSource<'pp>>,
-    /// The optimization level GCC's `#pragma GCC optimize` set, `None` for
-    /// the command line's, and those `push_options` saved.
-    pub(super) optimize_level:      Option<crate::configuration::OptimizeLevel>,
-    pub(super) optimize_levels:     ArenaVec<'pp, Option<crate::configuration::OptimizeLevel>>,
+    /// The options GCC has in force for `#pragma GCC optimize`, whose
+    /// floating-point and optimization macros it redefines, `None` for the
+    /// command line's, and those `push_options` saved
+    /// (`directives/pragma/target.rs`).
+    pub(super) optimize_current:    Option<crate::configuration::GccOptions>,
+    pub(super) optimize_saved:      ArenaVec<'pp, Option<crate::configuration::GccOptions>>,
+    /// The severities bcc's warning for an option the pragma permits and
+    /// bcc ignores was reported with, a bit each (1 a warning, 2 an
+    /// error): the warning comes once per unit and severity.
+    pub(super) optimize_ignored:    u8,
+    /// Which of the macros `#pragma GCC optimize` redefines hold its own
+    /// definition, a bit each in `set_gcc_options`' order: replacing one of
+    /// those is no redefinition of the program's.
+    pub(super) optimize_owned:      u16,
+    /// Where the file-scope function definitions end, which put the command
+    /// line's options back in force for GCC while a pragma's are
+    /// (`function_definitions.rs`).
+    pub(super) definitions:         DefinitionWatch,
     /// How far the output tokens have spelled a GCC `target` attribute,
     /// which declares GCC's builtins of its extensions
     /// (`target_attribute.rs`,

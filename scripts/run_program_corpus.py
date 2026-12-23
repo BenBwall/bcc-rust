@@ -347,6 +347,8 @@ def main():
     parser.add_argument("--bcc", type=Path, default=BCC)
     parser.add_argument("--platform", choices=list(PLATFORMS), default="windows",
                         help="windows (MinGW-w64, run natively) or linux-wsl (glibc headers, objects linked and run in WSL)")
+    parser.add_argument("--wsl-clang", help="linux-wsl: the Clang inside WSL (an absolute path or versioned "
+                                            "name such as /usr/bin/clang-18), required there")
     parser.add_argument("--no-mixed", action="store_true", help="do not substitute Clang objects for refused units")
     args = parser.parse_args()
     args.output = args.output.resolve()
@@ -356,6 +358,7 @@ def main():
     BCC_PATH = args.bcc.resolve(strict=True)
     global PLATFORM
     PLATFORM = PLATFORMS[args.platform]
+    PLATFORM.wsl_clang = args.wsl_clang
     args.output.mkdir(parents=True, exist_ok=True)
     if PLATFORM.linux:
         shim = args.output / "linux_shim.h"

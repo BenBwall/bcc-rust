@@ -24,6 +24,7 @@ use crate::{
     configuration::{
         CStandard,
         Feature,
+        RuleSet,
     },
     translation_phases::{
         SourceVectors,
@@ -37,6 +38,9 @@ use crate::{
             errors::ParserErrorType,
             extensions::{
                 modern::{
+                    AttributePosition,
+                    AttributeSpecifier,
+                    AttributeSyntax,
                     ExtendedType,
                     InterchangeFloat,
                     SpecifierExtension,
@@ -44,6 +48,7 @@ use crate::{
                     SyntaxOperand,
                     ThreadSpelling,
                 },
+                msvc,
                 msvc::calling_convention,
             },
             grammar::{
@@ -110,6 +115,14 @@ impl<'tu> Parser<'_, 'tu, '_> {
                 list.report_incomplete_complex(self);
                 return Some(list.finish(self));
             };
+            list.drop_held_attributes(self);
+            if !self.attribute_starter(Some(token)) {
+                match self.attribute_follower(token) {
+                    | Follower::Misplacing => list.hold_type_attributes(),
+                    | Follower::Accepting => list.type_attributes = None,
+                    | Follower::Transparent => {},
+                }
+            }
 
             // GNU extension: `__extension__` may lead a declaration or a
             // member declaration. Its owner (the declaration, parameter, or
@@ -120,6 +133,15 @@ impl<'tu> Parser<'_, 'tu, '_> {
                     SpecifierMode::Declaration | SpecifierMode::StructMember
                 )
             {
+                // Clang takes no `__extension__` after a member's or a
+                // block-scope declaration's leading attribute lists.
+                if list.consumed
+                    && list.only_attributes_so_far()
+                    && (list.mode == SpecifierMode::StructMember || self.scopes.depth() > 0)
+                    && self.context.configuration.compiler_identity().rules() == RuleSet::Clang
+                {
+                    self.report(ParserErrorType::AttributeListNotAllowedHere, Some(token));
+                }
                 self.set_pedantic_suppression(self.pedantic_suppression + 1);
                 list.add_extension(
                     self,
@@ -144,11 +166,30 @@ impl<'tu> Parser<'_, 'tu, '_> {
                 continue;
             }
             if self.attribute_starter(Some(token)) {
-                let returned =
-                    self.parse_modern(ModernKind::Attributes, None, self.hard_error_count)?;
-                let ModernValue::Attributes(attributes) = returned else {
-                    unexpected_return!("attribute protocol: {returned:?}")
+                let position = if list.only_attributes_so_far() {
+                    AttributePosition::Entity
+                } else {
+                    AttributePosition::AfterSpecifier
                 };
+                let attributes = self.parse_positioned_attributes(position)?;
+                let standard = attributes.syntax == AttributeSyntax::Standard;
+                let clang =
+                    self.context.configuration.compiler_identity().rules() == RuleSet::Clang;
+                if standard && clang && list.after_file_scope_extension(self) {
+                    self.report(
+                        ParserErrorType::AttributeListNotAllowedHere,
+                        attributes.tokens.first().copied(),
+                    );
+                    list.consumed = true;
+                    continue;
+                }
+                if position == AttributePosition::AfterSpecifier
+                    && standard
+                    && clang
+                    && list.type_attributes.is_none()
+                {
+                    list.type_attributes = Some((list.specifiers.extensions, attributes));
+                }
                 list.add_extension(
                     self,
                     SpecifierExtensionKind::Attributes(attributes),
@@ -221,6 +262,42 @@ impl<'tu> Parser<'_, 'tu, '_> {
             }
             list.finish_before(self, token);
             return Some(list.finish(self));
+        }
+    }
+
+    /// How Clang reads `token` after standard attribute lists that follow a
+    /// declaration specifier (`ParseDeclarationSpecifiers`): a storage
+    /// class, a qualifier, a function specifier or a keyword type specifier
+    /// misplaces them; an alignment specifier, a GNU attribute, a
+    /// `__declspec`, a calling convention or a Microsoft modifier but
+    /// `__unaligned` leaves them waiting for what follows; any other token
+    /// (a typedef name, `typeof`, `_Atomic(...)`, a tag specifier, or the
+    /// declarator) takes them for the type.
+    fn attribute_follower(&self, token: Token) -> Follower {
+        let TokenType::Keyword(keyword) = token.kind else {
+            return Follower::Accepting;
+        };
+        match keyword {
+            | KeywordTokenType::Alignas
+            | KeywordTokenType::Attribute
+            | KeywordTokenType::Declspec => Follower::Transparent,
+            | _ if calling_convention(keyword)
+                || keyword != KeywordTokenType::Unaligned && msvc::type_modifier(keyword) =>
+                Follower::Transparent,
+            | KeywordTokenType::Struct
+            | KeywordTokenType::Union
+            | KeywordTokenType::Enum
+            | KeywordTokenType::Typeof
+            | KeywordTokenType::TypeofUnqual => Follower::Accepting,
+            | KeywordTokenType::Atomic
+                if self.cursor.following().is_some_and(|next| {
+                    matches!(
+                        next.kind,
+                        TokenType::Operator(OperatorTokenType::OpeningParenthesis)
+                    )
+                }) =>
+                Follower::Accepting,
+            | _ => Follower::Misplacing,
         }
     }
 
@@ -323,6 +400,22 @@ struct SpecifierList<'tu> {
     source_vectors:        Option<SourceVectors>,
     /// The type specifiers before the last attribute specifier, if any.
     type_at_attributes:    Option<TypeSpecifiers<'tu>>,
+    /// Under Clang's rules, the standard attribute lists read after a
+    /// specifier and not yet followed by one: the chain before the first
+    /// of them, and that first one. Clang takes them for the type only
+    /// when the declaration specifiers end after them, and drops them with
+    /// an error when another specifier follows (`ParseDeclarationSpecifiers`
+    /// in `clang/lib/Parse/ParseDecl.cpp`).
+    type_attributes: Option<(
+        Option<&'tu SpecifierExtension<'tu>>,
+        &'tu AttributeSpecifier<'tu>,
+    )>,
+    /// Whether those lists are out of the chain while the token after them
+    /// is read: the list gives them back if it ends there
+    /// ([`Self::finish`]), and drops them if it goes on.
+    holding_attributes:    bool,
+    /// The chain with those lists, while they are held.
+    held_chain:            Option<&'tu SpecifierExtension<'tu>>,
     /// Whether `inline` (any spelling) and Microsoft's `__forceinline`
     /// have appeared, which `cl` and clang-cl take as two specifiers.
     inline_keywords:       (bool, bool),
@@ -342,11 +435,18 @@ impl<'tu> SpecifierList<'tu> {
             complex_integer: false,
             source_vectors: None,
             type_at_attributes: None,
+            type_attributes: None,
+            holding_attributes: false,
+            held_chain: None,
             inline_keywords: (false, false),
         }
     }
 
     fn finish(&mut self, parser: &mut Parser<'_, 'tu, '_>) -> DeclarationSpecifiers<'tu> {
+        // The lists end the specifiers, and Clang takes them for the type.
+        if std::mem::take(&mut self.holding_attributes) {
+            self.specifiers.extensions = self.held_chain;
+        }
         self.specifiers.source_vectors = self.source_vectors.unwrap_or_default();
         if self.complex_integer {
             self.finish_complex_integer(parser);
@@ -836,6 +936,69 @@ impl<'tu> SpecifierList<'tu> {
         self.report_incomplete_complex(parser);
     }
 
+    /// Whether every specifier the list has read so far is an attribute
+    /// specifier sequence or GNU's `__extension__` (or it has read none),
+    /// so that a standard sequence read next still leads the declaration
+    /// and appertains to its entities (C23 §6.7.1 paragraph 7, p. 98; PDF
+    /// p. 111).
+    fn only_attributes_so_far(&self) -> bool {
+        let mut extension = self.specifiers.extensions;
+        while let Some(item) = extension {
+            if !matches!(
+                item.kind,
+                SpecifierExtensionKind::Attributes(_) | SpecifierExtensionKind::ExtensionMarker
+            ) {
+                return false;
+            }
+            extension = item.next;
+        }
+        self.specifiers.type_specifiers == TypeSpecifiers::Empty
+            && !self.invalid_type_seen
+            && self.complex_token.is_none()
+            && self.specifiers.storage_class.is_none()
+            && self.specifiers.type_qualifiers.is_empty()
+            && !self.specifiers.function_specifiers.is_inline
+            && !self.specifiers.function_specifiers.is_noreturn
+    }
+
+    /// Whether the list leads a file-scope declaration with GNU's
+    /// `__extension__`, after which Clang takes no standard attribute list
+    /// (`Parser::ParseExternalDeclaration` reads the declaration's
+    /// attributes before the keyword).
+    fn after_file_scope_extension(&self, parser: &Parser<'_, 'tu, '_>) -> bool {
+        self.mode == SpecifierMode::Declaration
+            && parser.scopes.depth() == 0
+            && self.only_attributes_so_far()
+            && std::iter::successors(self.specifiers.extensions, |item| item.next)
+                .any(|item| item.kind == SpecifierExtensionKind::ExtensionMarker)
+    }
+
+    /// Takes the standard attribute lists that follow a specifier out of
+    /// the chain before a token that is no attribute list: if the token
+    /// ends the specifiers, [`Self::finish`] gives them back to the type;
+    /// if it is another specifier, [`Self::drop_held_attributes`] drops
+    /// them at the next token.
+    fn hold_type_attributes(&mut self) {
+        if let Some((before, _)) = self.type_attributes {
+            self.holding_attributes = true;
+            self.held_chain = self.specifiers.extensions;
+            self.specifiers.extensions = before;
+        }
+    }
+
+    /// Drops held attribute lists, with Clang's error, once the specifier
+    /// after them was read as one.
+    fn drop_held_attributes(&mut self, parser: &mut Parser<'_, 'tu, '_>) {
+        if std::mem::take(&mut self.holding_attributes)
+            && let Some((_, first)) = self.type_attributes.take()
+        {
+            parser.report(
+                ParserErrorType::AttributeListNotAllowedHere,
+                first.tokens.first().copied(),
+            );
+        }
+    }
+
     fn has_only_attributes(&self) -> bool {
         if self.specifiers.storage_class.is_some()
             || !self.specifiers.type_qualifiers.is_empty()
@@ -1046,8 +1209,7 @@ impl<'tu> SpecifierList<'tu> {
             // silences, unless a pragma inside the mark set the `pedantic`
             // flag again; Clang warns of it by default.
             if parser.pedantic_suppression == 0
-                || parser.context.configuration.compiler_identity().rules()
-                    != crate::configuration::RuleSet::Gcc
+                || parser.context.configuration.compiler_identity().rules() != RuleSet::Gcc
                 || self.complex_token.is_some_and(|token| {
                     parser.context.gcc_pedantic_set_inside_mark(
                         crate::configuration::FeatureOrigin::Gnu,
@@ -1274,6 +1436,15 @@ fn member_declarator_starter(token: Token) -> bool {
                     | OperatorTokenType::Semicolon
             )
     )
+}
+
+/// What a token after attribute lists that follow a specifier does to
+/// them under Clang's rules ([`Parser::attribute_follower`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Follower {
+    Misplacing,
+    Transparent,
+    Accepting,
 }
 
 /// Grammar context controlling which specifier families are legal.
