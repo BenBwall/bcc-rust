@@ -6,15 +6,17 @@ passes it to. This script measures that: for each immediate of each macro
 intrinsic the generator writes, it compiles a call with each of a set of
 values under the pinned Clang and under GCC (`-O0`, where GCC's headers use
 the macro forms), and records the values each accepts and GCC's words for
-the others. It writes scripts/avx512_immediates.tsv, one tab-separated row
+the others. Each call's value is returned, since GCC checks an immediate
+only as it expands the call, which it does not for an unused one. It writes scripts/avx512_immediates.tsv, one tab-separated row
 per immediate:
 
     name parameter clang gcc
 
 `clang` is 0 for no check, `n` for `[0, 2^n - 1]` (an `int` parameter),
 `10 + n` for that range of an `unsigned` one (Clang then prints -1 as
-4294967295), and 100 for a gather's scale; `gcc` is 0 for no check (or an
-intrinsic GCC lacks), 1000 for a scale, and otherwise `100 * position +
+4294967295), 100 for a gather's scale and 101 for an embedded rounding
+operand; `gcc` is 0 for no check (or an intrinsic GCC lacks), 1000 for a
+scale, 1001 for a rounding operand, and otherwise `100 * position +
 10 * named + n`: the range `[0, 2^n - 1]`, whose message names a
 `named`-bit immediate in the last (`position` 0) or the next to last
 argument.
@@ -35,9 +37,9 @@ import generate_avx512_headers as headers  # noqa: E402
 
 CLANG = ROOT / "target/llvm/bin/clang"
 FLAGS = ("-mavx512f -mavx512bw -mavx512vl -mavx512cd -mavx512bitalg -mavx512vbmi -mavx512vbmi2 "
-         "-mavx512ifma -mavx512vnni -mavxvnni -mavx512vpopcntdq -mvpclmulqdq -mvaes -maes -mgfni "
+         "-mavx512ifma -mavx512dq -mavx512vnni -mavxvnni -mavx512vpopcntdq -mvpclmulqdq -mvaes -maes -mgfni "
          "-mpclmul").split()
-VALUES = [-1, 0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 31, 32, 255, 256]
+VALUES = [-1, 0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 15, 16, 31, 32, 255, 256]
 OUT = ROOT / "scripts/avx512_immediates.tsv"
 
 
@@ -57,9 +59,13 @@ def probe(compiler, flags, rows, value, work):
         args = [str(value) if p == target else "1" if p in imm
                 else headers.operand(name, ty, p, "zero")
                 for ty, p in params]
-        lines.append(f"void f{i}(void) {{")
+        # The call's value is returned: GCC drops an unused builtin call
+        # before it expands it, and checks its immediates only there.
+        call = f"{name}({', '.join(args)})"
+        lines.append(f"__typeof__({call}) f{i}(void) {{")
+        where[len(lines)] = i
         where[len(lines) + 1] = i
-        lines += [f"  (void){name}({', '.join(args)});", "}"]
+        lines += [f"  return {call};", "}"]
     source = work / f"probe{value}.c"
     source.write_text("\n".join(lines) + "\n")
     result = subprocess.run([*compiler, *flags, "-O0", "-ferror-limit=0" if compiler[0] == str(CLANG) else "-w",
@@ -100,6 +106,8 @@ def clang_code(values, messages):
         return 0
     if values == [1, 2, 4, 8]:
         return 100
+    if values == [4, 8, 9, 10, 11]:
+        return 101
     return bits(values) + (10 if any("4294967295" in m for m in messages) else 0)
 
 
@@ -108,6 +116,8 @@ def gcc_code(values, messages):
         return 0
     if values == [1, 2, 4, 8]:
         return 1000
+    if values == [4, 8, 9, 10, 11]:
+        return 1001
     (message,) = messages
     named = int(re.search(r"(\d+)-bit", message).group(1))
     return 100 * ("next to last" in message) + 10 * named + bits(values)

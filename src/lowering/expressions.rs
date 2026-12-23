@@ -2800,19 +2800,20 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         }
         // A direct callee whose own `target` attribute turns AVX or AVX512F
         // on takes its vectors as its definition does
-        // (`Unit::function_vectors`), which a caller whose attribute turns
-        // the same on passes alike; such a caller passes them so through a
-        // pointer too, as both compilers classify by the calling function's
-        // instruction set.
+        // (`Unit::function_vectors`), which a caller whose code turns the
+        // same on passes alike; such a caller passes them so through a
+        // pointer too, as both compilers classify by the calling body's
+        // instruction set: its `target` attribute's, or its version's or
+        // clone's own (`Unit::body_vectors`).
         let own_avx = direct.filter(|&binding| self.unit.own_vectors(binding));
         let calling = self
             .record
             .binding
-            .filter(|&binding| self.unit.turns_vectors_on(binding));
+            .filter(|&binding| self.unit.body_turns_vectors_on(binding));
         let caller_avx = calling.is_some();
         let command_line = self.unit.command_line_vectors();
         let caller_vectors =
-            calling.map_or(command_line, |binding| self.unit.target_vectors(binding));
+            calling.map_or(command_line, |binding| self.unit.body_vectors(binding));
         let vectors = match own_avx {
             | Some(binding) => self.unit.function_vectors(binding),
             | None if caller_avx && direct.is_none() => caller_vectors,
@@ -2852,7 +2853,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         let target_threshold = self
             .record
             .binding
-            .and_then(|binding| self.unit.target_vector_threshold(binding))
+            .and_then(|binding| self.unit.body_vector_threshold(binding))
             .filter(|_| !(caller_avx && (own_avx.is_some() || direct.is_none())))
             .filter(|_| !clang_direct);
         // A caller whose own vectors move to other registers is refused even
@@ -2863,7 +2864,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         }) || self
             .record
             .binding
-            .is_some_and(|binding| self.unit.moves_vector_registers(binding))
+            .is_some_and(|binding| self.unit.body_moves_vector_registers(binding))
         {
             // Each argument of a call without a prototype is one the callee
             // names (C99 §6.5.2.2p6), whatever `fixed` passes as variadic.
@@ -2879,7 +2880,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                         vectors,
                         self.record
                             .binding
-                            .map_or(command_line, |binding| self.unit.target_vectors(binding)),
+                            .map_or(command_line, |binding| self.unit.body_vectors(binding)),
                     ),
                 )
                 .map_err(|kind| at(kind, source))?;

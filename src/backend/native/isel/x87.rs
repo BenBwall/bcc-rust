@@ -448,6 +448,33 @@ impl Selector<'_, '_, '_> {
     /// (0 to nearest, 1 downward, 2 upward, 3 toward zero) becomes
     /// `(rc ^ (-((rc ^ rc >> 1) & 1) & 3)) + 1 & 3`: 1, 3, 2, 0.
     /// C99: §5.2.4.2.2 paragraph 7, p. 24; PDF p. 36.
+    /// MXCSR's denormals-are-zero bit (6) in `dst`, 1 or 0, through
+    /// `stmxcsr` to the scratch slot. Intel SDM Vol. 1, §10.2.3.4.
+    pub(super) fn denormals_are_zero(&mut self, dst: Reg) {
+        let csr = self.scratch(SAVED_MXCSR);
+        self.emit(MInst::Mxcsr {
+            store: true,
+            mem:   csr,
+        });
+        self.emit(MInst::Mov {
+            width: Width::B32,
+            dst,
+            src: Operand::Mem(csr),
+        });
+        self.emit(MInst::Shift {
+            op: ShiftOp::Shr,
+            width: Width::B32,
+            dst,
+            amount: ShiftAmount::Imm(6),
+        });
+        self.emit(MInst::Alu {
+            op: AluOp::And,
+            width: Width::B32,
+            dst,
+            src: Operand::Imm(1),
+        });
+    }
+
     pub(super) fn flt_rounds(&mut self, dst: Reg) {
         let saved = self.scratch(SAVED_CONTROL);
         self.emit(MInst::X87ControlWord {

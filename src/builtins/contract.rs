@@ -86,7 +86,9 @@ impl BuiltinDescriptor {
     fn x86_only(&self) -> bool {
         matches!(
             self.operation,
-            BuiltinOperation::ReadTimestamp | BuiltinOperation::X86Instruction(_)
+            BuiltinOperation::ReadTimestamp
+                | BuiltinOperation::DenormalsAreZero
+                | BuiltinOperation::X86Instruction(_)
         ) || (matches!(self.operation, BuiltinOperation::Family(BuiltinFamily::X86))
             && self.availability.feature == Some(Feature::GccOnlyBuiltins))
     }
@@ -474,6 +476,12 @@ pub(crate) enum BuiltinOperation {
     /// downward), which Clang's `<float.h>` defines `FLT_ROUNDS` as.
     /// C99: §5.2.4.2.2 paragraph 7, p. 24; PDF p. 36.
     FltRounds,
+    /// bcc's `__bcc_builtin_ia32_denormals_are_zero()`: 1 where MXCSR's
+    /// denormals-are-zero bit (6) is set, else 0, for the AVX-512 headers'
+    /// lane helpers, which compute on a denormal lane's bits and must take
+    /// it for zero where the instruction does. Intel SDM Vol. 1, §10.2.3.4,
+    /// "Denormals-Are-Zeros".
+    DenormalsAreZero,
     /// An x86 instruction with no operands, ordered against memory accesses
     /// (`__builtin_ia32_pause` and the fences): the instruction's text. GCC
     /// manual, "x86 Built-in Functions".

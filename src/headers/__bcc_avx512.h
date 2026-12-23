@@ -293,6 +293,7 @@ __bcc_avx512vl_256(__m256i __A) {
 #include <avx512ifmaintrin.h>
 #include <gfniintrin.h>
 #include <avx512vbmi2intrin.h>
+#include <__bcc_avx512_more.h>
 
 #undef __BCC_ATTRS_AVX512BITALG_512
 #undef __BCC_ATTRS_AVX512BW_512

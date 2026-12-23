@@ -1393,6 +1393,98 @@
    "{top}/config.log"
   ]
  },
+ "blake3": {
+  "version": "1.5.4",
+  "summary": "BLAKE3's C implementation; its testing Makefile, run-time dispatch over SSE2/SSE4.1/AVX2/AVX-512 (AVX512F and VL intrinsics); test.py, which runs every test vector under each of the 128 forced feature sets",
+  "archives": [
+   {
+    "file": "BLAKE3-1.5.4.tar.gz",
+    "sha256": "ddd24f26a31d23373e63d9be2e723263ac46c8b6d49902ab08024b573fd2a416",
+    "url": "https://github.com/BLAKE3-team/BLAKE3/archive/refs/tags/1.5.4.tar.gz"
+   }
+  ],
+  "top": "BLAKE3-1.5.4",
+  "steps": [
+   {
+    "name": "build",
+    "kind": "build",
+    "cwd": "{top}/c",
+    "argv": [
+     "make",
+     "-f",
+     "Makefile.testing",
+     "CC={cc}",
+     "CFLAGS=-O2 -std=c11 -DBLAKE3_TESTING",
+     "EXTRAFLAGS=",
+     "LDFLAGS=",
+     "all"
+    ],
+    "timeout": 1800
+   },
+   {
+    "name": "test",
+    "kind": "test",
+    "cwd": "{top}/c",
+    "argv": [
+     "python3",
+     "test.py"
+    ],
+    "timeout": 1800
+   }
+  ]
+ },
+ "sleef": {
+  "version": "3.6.1",
+  "summary": "SLEEF vectorized math; CMake, one library per ISA (SSE2 to AVX512F, whose helpers use getexp, getmant, fixupimm, roundscale and cvt_roundpd_epi32); ctest, tester3 comparing every function's outputs with recorded hashes",
+  "archives": [
+   {
+    "file": "sleef-3.6.1.tar.gz",
+    "sha256": "441dcf98c0f22e5d5e553d007f3b93e89eb58e4c66e340da8af5e7f67d1dc24c",
+    "url": "https://github.com/shibatch/sleef/archive/refs/tags/3.6.1.tar.gz"
+   }
+  ],
+  "top": "sleef-3.6.1",
+  "steps": [
+   {
+    "name": "configure",
+    "kind": "configure",
+    "argv": [
+     "cmake",
+     "-S",
+     ".",
+     "-B",
+     "build",
+     "-DCMAKE_BUILD_TYPE=Release",
+     "-DSLEEF_BUILD_TESTS=ON",
+     "-DCMAKE_C_COMPILER={cc}"
+    ],
+    "timeout": 900
+   },
+   {
+    "name": "build",
+    "kind": "build",
+    "argv": [
+     "cmake",
+     "--build",
+     "build",
+     "-j{jobs}"
+    ],
+    "timeout": 5400
+   },
+   {
+    "name": "test",
+    "kind": "test",
+    "argv": [
+     "ctest",
+     "--test-dir",
+     "build",
+     "--output-on-failure"
+    ],
+    "timeout": 3600,
+    "summary": "ctest"
+   }
+  ]
+ },
  "mbedtls": {
   "version": "3.6.2",
   "summary": "Mbed TLS; CMake (-Werror off: with it on, Clang 23 and bcc's Clang personality both stop at a test's unterminated string), AES-NI/PCLMUL/SHA intrinsics or assembly with run-time detection; ctest (its ~100 suites) and the self-test",
