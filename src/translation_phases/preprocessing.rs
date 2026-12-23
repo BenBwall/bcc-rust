@@ -280,7 +280,7 @@ impl Expander<'_, '_, '_, '_> {
     fn next_iterator_item(&mut self) -> Option<Token> {
         // A lazy pass that met an AVX-512 name ends: the command line
         // compiles the unit again with the headers (`lazy_headers.rs`).
-        if self.context.intrinsic_headers == IntrinsicHeaders::Restart {
+        if self.context.restarts_for_lazy_headers() {
             return None;
         }
         if self.next_iterator_item_compacts() {

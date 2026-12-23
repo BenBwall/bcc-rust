@@ -2224,6 +2224,28 @@ pub(super) const BUILTINS: &[BuiltinDescriptor] = &[
         &[],
         0,
     ),
+    // bcc's MXCSR denormals-are-zero bit for its AVX-512 headers' lane
+    // helpers; internal, so `__has_builtin` never names it.
+    BuiltinDescriptor {
+        availability: Availability {
+            feature:    None,
+            naming:     NamingPolicy::Internal,
+            clang_only: false,
+        },
+        ..descriptor(
+            Id::DenormalsAreZero,
+            "__bcc_builtin_ia32_denormals_are_zero",
+            B::DenormalsAreZero,
+            Signature {
+                result:     T::Scalar(S::Int),
+                parameters: &[],
+                prototype:  true,
+                variadic:   false,
+            },
+            &[],
+            0,
+        )
+    },
     // GCC's and Clang's spelling of the same counter read.
     descriptor(
         Id::X86Rdtsc,
@@ -2663,6 +2685,7 @@ const fn descriptor(
         ),
         | B::ReadTimestamp
         | B::FltRounds
+        | B::DenormalsAreZero
         | B::X86Instruction(_)
         | B::DebugTrap
         | B::ClearCache

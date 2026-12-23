@@ -235,6 +235,7 @@ impl<'a, 'id, 'm> Emitter<'a, 'id, 'm, '_> {
         // other values.
         let mut apply_args = None;
         let mut apply_results = ArenaVec::new_in(self.arena);
+        let mut mxcsr = None;
         api.position(blocks[entry.index()].ok_or(std::fmt::Error)?);
         for block in body.blocks() {
             for &inst in body.block_insts(block) {
@@ -260,6 +261,12 @@ impl<'a, 'id, 'm> Emitter<'a, 'id, 'm, '_> {
                                 });
                         apply_args = Some(super::apply::save_arguments(api, signature, params));
                     },
+                    // `stmxcsr` stores to memory: one entry-block slot.
+                    | Opcode::DenormalsAreZero if mxcsr.is_none() => {
+                        let slot = api.alloca(api.ty(Type::I32));
+                        api.alignment(slot, 4);
+                        mxcsr = Some(slot);
+                    },
                     | Opcode::Apply => apply_results.push((
                         inst,
                         super::apply::block(api, crate::abi::apply::RESULT_SIZE),
@@ -274,6 +281,7 @@ impl<'a, 'id, 'm> Emitter<'a, 'id, 'm, '_> {
         let mut builder = BodyBuilder {
             apply_args,
             apply_results,
+            mxcsr,
             tail_result: std::cell::Cell::new(None),
             name: function.name,
             emitter: self,
@@ -661,6 +669,8 @@ struct BodyBuilder<'a, 'id, 'm, 'ir> {
     apply_args:    Option<Val<'id>>,
     /// The result block of each `apply`, an entry-block `alloca`.
     apply_results: ArenaVec<'a, (Inst, Val<'id>)>,
+    /// The entry-block slot `stmxcsr` stores to, if the body reads MXCSR.
+    mxcsr:         Option<Val<'id>>,
     /// A tail call's register result, which the `return` right after it
     /// gives back as it is rather than through the return area.
     tail_result:   std::cell::Cell<Option<Val<'id>>>,
@@ -1202,6 +1212,26 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                 opcode: Opcode::GetRounding | Opcode::SaveRounding,
                 ..
             } => self.intrinsic("llvm.get.rounding", &[], &[]),
+            // MXCSR's bit 6, through `stmxcsr` as an `asm` with side
+            // effects: LLVM moves `llvm.x86.sse.stmxcsr`, which only writes
+            // the slot, across a program's `ldmxcsr` in an `asm` without a
+            // memory clobber (`_mm_setcsr`), and so would read a stale bit.
+            | InstData::Nullary {
+                opcode: Opcode::DenormalsAreZero,
+                ..
+            } => {
+                let slot = self.mxcsr.ok_or(std::fmt::Error)?;
+                let ptr = api.ty(Type::Ptr);
+                let signature = api.signature(api.void(), &[ptr], false);
+                let store = api.inline_asm(signature, "stmxcsr $0", "=*m", true);
+                let call = api.call(signature, store, &[slot]);
+                api.attribute(call, 1, "elementtype", 0, Some(api.ty(Type::I32)), true);
+                let i32 = api.ty(Type::I32);
+                let csr = api.load(i32, slot);
+                api.alignment(csr, 4);
+                let shifted = api.binary(LLVMOpcode::LLVMLShr, csr, api.bits(Type::I32, 6));
+                api.binary(LLVMOpcode::LLVMAnd, shifted, api.bits(Type::I32, 1))
+            },
             | InstData::IndirectBr { addr, dests } => {
                 let dests = self.body.block_list(dests);
                 let branch = api.indirect_br(
@@ -1573,6 +1603,24 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
             // the floating environment is observable, as every floating
             // operation does there; LLVM would fold `llvm.fma` of constants
             // to nearest even at -O0.
+            if constrained == "llvm.experimental.constrained.fma" && self.emitter.dynamic_rounding {
+                // LLVM folds a constrained `fma` of constants whose exact
+                // result is zero, like `0 * 0.75 - 0`, to `+0`, the result
+                // to nearest, where rounding downward gives `-0`, as it
+                // does a constrained `fadd` ([`opaque_operand`]): an addend
+                // it cannot see through leaves nothing to fold. A vector
+                // addend is read with a volatile load, which works at
+                // every width.
+                if let (Some(IntrinsicOperand::Vector(..)), Some(&addend)) =
+                    (signature.operands.get(2), values.get(2))
+                {
+                    api.volatile(addend, true);
+                } else if let (Some(&IntrinsicOperand::Scalar(lane)), Some(addend)) =
+                    (signature.operands.get(2), values.get_mut(2))
+                {
+                    *addend = self.opaque_operand(*addend, lane);
+                }
+            }
             self.constrained(constrained, &values, true, &overloads)
         } else {
             self.intrinsic(signature.llvm, &values, &overloads)

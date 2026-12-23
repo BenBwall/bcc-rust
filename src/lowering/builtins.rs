@@ -871,15 +871,10 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
                 Operand::Void,
             | CommonBuiltin::CpuInit => self.cpu_init(source)?,
             | CommonBuiltin::CpuQuery(processor) => self.cpu_query(instance, processor, source)?,
-            // x86 `__rdtsc` reads the time-stamp counter, as Clang's
-            // `llvm.x86.rdtsc`, and Clang's `__builtin_flt_rounds` the
-            // rounding mode, as `llvm.get.rounding`.
-            | CommonBuiltin::ReadTimestamp | CommonBuiltin::FltRounds => {
-                let (opcode, ty) = if builtin == CommonBuiltin::FltRounds {
-                    (Opcode::GetRounding, Type::I32)
-                } else {
-                    (Opcode::ReadTimestamp, Type::I64)
-                };
+            | CommonBuiltin::ReadTimestamp
+            | CommonBuiltin::FltRounds
+            | CommonBuiltin::DenormalsAreZero => {
+                let (opcode, ty) = environment_read(builtin);
                 Operand::Value(self.inst(InstData::Nullary { opcode, ty }, ty))
             },
             // GCC orders these against memory accesses, and so does a memory
@@ -1909,4 +1904,16 @@ fn strip_parentheses<'tu>(mut e: &'tu Expression<'tu>) -> &'tu Expression<'tu> {
         e = expression;
     }
     e
+}
+
+/// The instruction and result type of a builtin that reads the processor's
+/// state: x86 `__rdtsc` the time-stamp counter, as Clang's
+/// `llvm.x86.rdtsc`; Clang's `__builtin_flt_rounds` the rounding mode, as
+/// `llvm.get.rounding`; and bcc's own query MXCSR's denormals-are-zero bit.
+fn environment_read(builtin: CommonBuiltin) -> (Opcode, Type) {
+    match builtin {
+        | CommonBuiltin::FltRounds => (Opcode::GetRounding, Type::I32),
+        | CommonBuiltin::DenormalsAreZero => (Opcode::DenormalsAreZero, Type::I32),
+        | _ => (Opcode::ReadTimestamp, Type::I64),
+    }
 }

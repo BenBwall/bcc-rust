@@ -243,7 +243,8 @@ pub(super) fn has_side_effects(data: &InstData) -> bool {
                 | Opcode::DebugTrap
                 | Opcode::ReadTimestamp
                 | Opcode::GetRounding
-                | Opcode::SaveRounding,
+                | Opcode::SaveRounding
+                | Opcode::DenormalsAreZero,
             ..
         }
         | InstData::Atomic { .. }

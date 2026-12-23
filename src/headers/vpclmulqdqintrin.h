@@ -43,7 +43,7 @@ __bcc_clmulepi64_epi128_256(__m256i __A, __m256i __B, int __I) {
 }
 
 #define _mm256_clmulepi64_epi128(A, B, I) \
-  ((__m256i)__bcc_clmulepi64_epi128_256((__m256i)(A), (__m256i)(B), __BCC_IMM(I)))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 0, 88)), (__m256i)__bcc_clmulepi64_epi128_256((__m256i)(A), (__m256i)(B), __BCC_IMM(I))))
 
 static __inline__ __m512i __BCC_ATTRS_VPCLMULQDQ_AVX512F_512
 __bcc_clmulepi64_epi128_512(__m512i __A, __m512i __B, int __I) {
@@ -62,6 +62,6 @@ __bcc_clmulepi64_epi128_512(__m512i __A, __m512i __B, int __I) {
 }
 
 #define _mm512_clmulepi64_epi128(A, B, I) \
-  ((__m512i)__bcc_clmulepi64_epi128_512((__m512i)(A), (__m512i)(B), __BCC_IMM(I)))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 0, 88)), (__m512i)__bcc_clmulepi64_epi128_512((__m512i)(A), (__m512i)(B), __BCC_IMM(I))))
 
 #endif /* __VPCLMULQDQINTRIN_H */
