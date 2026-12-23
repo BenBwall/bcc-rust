@@ -152,9 +152,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// In an operand the program never evaluates around the intrinsic
     /// (`sizeof(_mm512_shuffle_epi32(a, 300))`, `typeof`), GCC checks
     /// nothing, as it checks an immediate only when it expands the builtin,
-    /// and Clang keeps its errors for a scale or a rounding operand but
-    /// drops its range check, a warning it gives only where the code runs
-    /// (`-Wargument-outside-range`, `DiagRuntimeBehavior`).
+    /// but for one in a variable-length array's bound there, which the
+    /// operator evaluates; Clang keeps its errors for a scale or a rounding
+    /// operand but drops its range check, a warning it gives only where the
+    /// code runs (`-Wargument-outside-range`, `DiagRuntimeBehavior`), in a
+    /// bound too.
     /// GNU extension: GCC manual, "x86 Built-in Functions"; Clang extension:
     /// Clang Language Extensions, "Builtin Functions".
     pub(in crate::translation_phases::semantic_analysis) fn x86_immediate_rules(
@@ -194,7 +196,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let rounding = |v: i128| matches!(v, 4 | 8..=11);
         let unevaluated = self.unevaluated_beyond_innermost_sizeof();
         let kind = if self.context.configuration.compiler_identity() == CompilerIdentity::Gcc {
-            let Some(v) = constant(self, true).filter(|_| !unevaluated) else {
+            // An array bound holding the call is no integer constant
+            // expression, so the array has variable length and `sizeof` or
+            // `typeof` evaluates the bound, and GCC expands the builtin.
+            // C99: §6.5.3.4p2, p. 80; PDF p. 92.
+            let evaluated = !unevaluated || self.array_bound_typing;
+            let Some(v) = constant(self, true).filter(|_| evaluated) else {
                 return result;
             };
             match gcc {

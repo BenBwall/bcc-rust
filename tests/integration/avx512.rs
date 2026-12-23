@@ -535,7 +535,8 @@ typedef int W __attribute__((vector_size(32)));
     /// limits and words, which differ by intrinsic and form, as
     /// `scripts/probe_avx512_immediates.py` measured; a masked form says so
     /// once. In an operand never evaluated around the intrinsic (`sizeof`,
-    /// `typeof`), GCC checks nothing and Clang only the scale and the
+    /// `typeof`), GCC checks nothing but a variable-length array's bound,
+    /// which the operator evaluates, and Clang only the scale and the
     /// rounding operand, its range check being a warning it gives only
     /// where the code runs.
     #[test]
@@ -611,6 +612,19 @@ typedef int W __attribute__((vector_size(32)));
             (
                 "gcc",
                 "int n = sizeof(_mm512_i32gather_ps(_mm512_setzero_si512(), (void *)0, 3));",
+                None,
+            ),
+            // A variable-length array's bound is evaluated.
+            (
+                "gcc",
+                "int f(__m512i a, int k) { return sizeof(int[k + \
+                 (_mm512_extracti32x4_epi32(a, 4))[0]]); }",
+                Some("the last argument must be a 2-bit immediate"),
+            ),
+            (
+                "clang",
+                "int f(__m512i a, int k) { return sizeof(int[k + \
+                 (_mm512_extracti32x4_epi32(a, 4))[0]]); }",
                 None,
             ),
         ] {
