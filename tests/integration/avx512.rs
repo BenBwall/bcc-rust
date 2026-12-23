@@ -617,14 +617,14 @@ typedef int W __attribute__((vector_size(32)));
             // A variable-length array's bound is evaluated.
             (
                 "gcc",
-                "int f(__m512i a, int k) { return sizeof(int[k + \
-                 (_mm512_extracti32x4_epi32(a, 4))[0]]); }",
+                "int f(__m512i a, int k) { return sizeof(int[k + (_mm512_extracti32x4_epi32(a, \
+                 4))[0]]); }",
                 Some("the last argument must be a 2-bit immediate"),
             ),
             (
                 "clang",
-                "int f(__m512i a, int k) { return sizeof(int[k + \
-                 (_mm512_extracti32x4_epi32(a, 4))[0]]); }",
+                "int f(__m512i a, int k) { return sizeof(int[k + (_mm512_extracti32x4_epi32(a, \
+                 4))[0]]); }",
                 None,
             ),
         ] {

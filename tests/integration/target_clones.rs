@@ -574,7 +574,11 @@ mod tests {
             "ymm_pieces",
             ["f.avx512f.0", "f.default.1"],
         );
-        check(&emit_ir(&[], &avx2), "xmm_pieces", ["f.avx2.0", "f.default.1"]);
+        check(
+            &emit_ir(&[], &avx2),
+            "xmm_pieces",
+            ["f.avx2.0", "f.default.1"],
+        );
         // Without wider code in the unit nothing is named.
         let plain = program("\"default\", \"sse4.2\"", "");
         assert!(!emit_ir(&[], &plain).contains("_pieces"));
@@ -587,7 +591,12 @@ mod tests {
                 let mut args = vec![TARGET, "-w", "--interpret", opt, path.to_str().unwrap()];
                 args.extend_from_slice(flags);
                 let output = bcc(&args);
-                assert_eq!(output.status.code(), Some(0), "{args:?}: {}", text(&output.stderr));
+                assert_eq!(
+                    output.status.code(),
+                    Some(0),
+                    "{args:?}: {}",
+                    text(&output.stderr)
+                );
             }
             std::fs::remove_file(path).unwrap();
         }
@@ -636,20 +645,23 @@ mod tests {
         // do: the call keeps the callee's signature.
         let inlined = |caller: &str| {
             format!(
-                "typedef int V __attribute__((vector_size(64)));\n\
-                 __attribute__((target(\"avx2\"), noinline)) static V twice(int k) {{ V y; for \
-                 (int j = 0; j < 16; j++) y[j] = 2 * (k + j + 1); return y; }}\n\
-                 __attribute__((always_inline)) static inline int check(void) {{ V y = twice(0); \
-                 for (int j = 0; j < 16; j++) if (y[j] != 2 * (j + 1)) return j + 1; return 0; \
-                 }}\n{caller} int f(void) {{ return check(); }}\nint main(void) {{ return f(); \
-                 }}\n"
+                "typedef int V \
+                 __attribute__((vector_size(64)));\n__attribute__((target(\"avx2\"), noinline)) \
+                 static V twice(int k) {{ V y; for (int j = 0; j < 16; j++) y[j] = 2 * (k + j + \
+                 1); return y; }}\n__attribute__((always_inline)) static inline int check(void) \
+                 {{ V y = twice(0); for (int j = 0; j < 16; j++) if (y[j] != 2 * (j + 1)) return \
+                 j + 1; return 0; }}\n{caller} int f(void) {{ return check(); }}\nint main(void) \
+                 {{ return f(); }}\n"
             )
         };
         let wrapped = inlined("__attribute__((target_clones(\"default\", \"avx512f\")))");
         let plain = inlined("__attribute__((target(\"avx512f\")))");
         for source in [&wrapped, &plain] {
             let ir = emit_ir(&["-mavx2"], source);
-            assert!(ir.contains("vector, wide, ymm_pieces), i32 noundef)"), "{ir}");
+            assert!(
+                ir.contains("vector, wide, ymm_pieces), i32 noundef)"),
+                "{ir}"
+            );
         }
         for (source, flags, needs) in [
             (&avx512, &["-mavx2"][..], has_avx512),

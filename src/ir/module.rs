@@ -876,15 +876,15 @@ impl<'ir> Signature<'ir> {
     pub(crate) fn same_but_pieces(self, other: Signature<'_>) -> bool {
         fn unpinned(abi: ParamAbi<'_>) -> ParamAbi<'_> {
             match abi {
-            | ParamAbi::Result(layout) => ParamAbi::Result(AggregateLayout {
-                flags: layout.flags - (AggregateFlags::XMM_PIECES | AggregateFlags::YMM_PIECES),
-                ..layout
-            }),
-            | ParamAbi::Registers(registers) => ParamAbi::Registers(ResultRegisters {
-                piece: 0,
-                ..registers
-            }),
-            | abi => abi,
+                | ParamAbi::Result(layout) => ParamAbi::Result(AggregateLayout {
+                    flags: layout.flags - (AggregateFlags::XMM_PIECES | AggregateFlags::YMM_PIECES),
+                    ..layout
+                }),
+                | ParamAbi::Registers(registers) => ParamAbi::Registers(ResultRegisters {
+                    piece: 0,
+                    ..registers
+                }),
+                | abi => abi,
             }
         }
         Signature {

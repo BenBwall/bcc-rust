@@ -1301,8 +1301,11 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                 } else {
                     api.freeze(bytes)
                 };
-                let part =
-                    api.cast(LLVMOpcode::LLVMBitCast, frozen, whole_vector_type(api, piece));
+                let part = api.cast(
+                    LLVMOpcode::LLVMBitCast,
+                    frozen,
+                    whole_vector_type(api, piece),
+                );
                 result = api.insert_value(result, part, index);
             }
             return result;
