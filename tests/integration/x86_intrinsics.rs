@@ -374,8 +374,11 @@ mod tests {
             for identity in identities {
                 for flags in native {
                     let context = format!("{identity} {flags:?}");
-                    let stdout =
-                        run_arm_without_avx512(identity, &source, &features, flags, &context);
+                    let Some(stdout) =
+                        run_arm_without_avx512(identity, &source, &features, flags, &context)
+                    else {
+                        continue;
+                    };
                     assert_lines(&stdout, &expected, &context);
                 }
             }
@@ -478,18 +481,15 @@ int main(void) {
         }
         for flags in arms {
             let context = format!("{flags:?}");
-            let run = if flags[0] == "--backend=native" {
-                run_arm_without_avx512
+            let identity = "--compiler-identity=clang";
+            let stdout = if flags[0] == "--backend=native" {
+                run_arm_without_avx512(identity, source, &features, flags, &context)
             } else {
-                run_arm
+                Some(run_arm(identity, source, &features, flags, &context))
             };
-            let stdout = run(
-                "--compiler-identity=clang",
-                source,
-                &features,
-                flags,
-                &context,
-            );
+            let Some(stdout) = stdout else {
+                continue;
+            };
             assert_lines(&stdout, expected, &context);
         }
     }
@@ -1354,25 +1354,28 @@ static long long _mm_tzcnt_64(unsigned long long x) { return x != 0; }
         context: &str,
     ) -> String {
         run_arm_checking(identity, source, defines, flags, context, false)
+            .expect("an arm with AVX-512 runs")
     }
 
     /// The output of `source` in one arm of [`arms`] whose code its test
     /// runs on a processor without AVX-512: the executable must hold no
     /// AVX-512 instruction ([`first_evex_instruction`]), on every host,
     /// though `defines` give the AVX-512 features, so a processor without
-    /// them runs it rather than stopping at an instruction it lacks.
+    /// them runs it rather than stopping at an instruction it lacks. None,
+    /// with a note, where no `objdump` runs to check it.
     fn run_arm_without_avx512(
         identity: &str,
         source: &str,
         defines: &[&str],
         flags: &[&str],
         context: &str,
-    ) -> String {
+    ) -> Option<String> {
         run_arm_checking(identity, source, defines, flags, context, true)
     }
 
     /// [`run_arm`], checking with `without_avx512` that the executable holds
-    /// no AVX-512 instruction before it runs.
+    /// no AVX-512 instruction before it runs, or skipping the arm, with a
+    /// note, where no `objdump` runs to check it.
     fn run_arm_checking(
         identity: &str,
         source: &str,
@@ -1380,7 +1383,7 @@ static long long _mm_tzcnt_64(unsigned long long x) { return x != 0; }
         flags: &[&str],
         context: &str,
         without_avx512: bool,
-    ) -> String {
+    ) -> Option<String> {
         if flags[0] == "--interpret" {
             let output = bcc(&[&[identity, "-w", source][..], defines, flags].concat());
             assert_eq!(
@@ -1389,7 +1392,7 @@ static long long _mm_tzcnt_64(unsigned long long x) { return x != 0; }
                 "{context}: {}",
                 text(&output.stderr)
             );
-            return text(&output.stdout);
+            return Some(text(&output.stdout));
         }
         let executable = temporary("arm.exe");
         let built = bcc(&[
@@ -1399,11 +1402,18 @@ static long long _mm_tzcnt_64(unsigned long long x) { return x != 0; }
         ]
         .concat());
         assert!(built.status.success(), "{context}: {}", text(&built.stderr));
-        if without_avx512 && let Some(instruction) = first_evex_instruction(&executable) {
-            panic!(
-                "{context}: the arm runs without AVX-512, but its code holds an AVX-512 \
-                 instruction:\n{instruction}"
-            );
+        if without_avx512 {
+            let Some(evex) = first_evex_instruction(&executable) else {
+                eprintln!("note: no objdump runs to check its code; skipping {context}");
+                std::fs::remove_file(&executable).unwrap();
+                return None;
+            };
+            if let Some(instruction) = evex {
+                panic!(
+                    "{context}: the arm runs without AVX-512, but its code holds an AVX-512 \
+                     instruction:\n{instruction}"
+                );
+            }
         }
         let run = run_native(&mut Command::new(&executable)).unwrap();
         std::fs::remove_file(&executable).unwrap();
@@ -1413,35 +1423,38 @@ static long long _mm_tzcnt_64(unsigned long long x) { return x != 0; }
             "{context}: {}",
             exit_report(&run, flags)
         );
-        text(&run.stdout)
+        Some(text(&run.stdout))
     }
 
     /// The first instruction of `executable` that `objdump -d` shows with an
     /// EVEX prefix, the encoding of every AVX-512 instruction: in 64-bit
     /// mode byte 0x62 begins one, after segment and address-size prefixes
-    /// only (Intel SDM vol. 2A §2.7.1).
-    fn first_evex_instruction(executable: &Path) -> Option<String> {
+    /// only (Intel SDM vol. 2A §2.7.1). None where no `objdump` runs (the
+    /// pinned LLVM toolchain builds no `llvm-objdump`).
+    fn first_evex_instruction(executable: &Path) -> Option<Option<String>> {
         let output = Command::new("objdump")
             .args(["-d", "-w"])
             .arg(executable)
             .output()
-            .expect("objdump runs");
+            .ok()?;
         assert!(output.status.success(), "{}", text(&output.stderr));
-        text(&output.stdout)
-            .lines()
-            .find(|line| {
-                let mut fields = line.split('\t');
-                let (Some(address), Some(bytes), Some(_)) =
-                    (fields.next(), fields.next(), fields.next())
-                else {
-                    return false;
-                };
-                address.trim_end().ends_with(':')
-                    && bytes.split_whitespace().find(|byte| {
-                        !matches!(*byte, "26" | "2e" | "36" | "3e" | "64" | "65" | "67")
-                    }) == Some("62")
-            })
-            .map(str::to_owned)
+        Some(
+            text(&output.stdout)
+                .lines()
+                .find(|line| {
+                    let mut fields = line.split('\t');
+                    let (Some(address), Some(bytes), Some(_)) =
+                        (fields.next(), fields.next(), fields.next())
+                    else {
+                        return false;
+                    };
+                    address.trim_end().ends_with(':')
+                        && bytes.split_whitespace().find(|byte| {
+                            !matches!(*byte, "26" | "2e" | "36" | "3e" | "64" | "65" | "67")
+                        }) == Some("62")
+                })
+                .map(str::to_owned),
+        )
     }
 
     /// `_xgetbv` under each identity: Clang's macro names the builtin a
