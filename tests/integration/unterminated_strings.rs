@@ -497,6 +497,80 @@ mod tests {
         assert!(text(&output.stderr).is_empty(), "{}", text(&output.stderr));
     }
 
+    /// Every attribute bcc's catalog knows, written where a standard list
+    /// appertains to a type, as `scripts/attribute_type_positions.py`
+    /// recorded Clang 23's and GCC 14's verdicts on it: under each
+    /// identity, bcc rejects no line its compiler accepts, but the seven
+    /// argumentless `gnu::error`, `gnu::warning`, `gnu::mode` and
+    /// `gnu::vector_size` lines whose arguments bcc checks where Clang
+    /// ignores the attribute, as `main` did.
+    #[test]
+    fn no_attribute_in_a_type_position_is_rejected_where_its_compiler_accepts_it() {
+        const POSITIONS: [(&str, &str); 3] = [
+            ("specifier", "int [[{}]] v{};"),
+            ("pointer", "int * [[{}]] p{};"),
+            ("array", "int a{1}[2] [[{0}]];"),
+        ];
+        const ACCEPTED_GAPS: [(&str, &str); 7] = [
+            ("specifier", "gnu::vector_size"),
+            ("pointer", "gnu::error"),
+            ("pointer", "gnu::mode"),
+            ("pointer", "gnu::warning"),
+            ("array", "gnu::error"),
+            ("array", "gnu::mode"),
+            ("array", "gnu::warning"),
+        ];
+        let fixture = include_str!("../fixtures/semantic/attribute-type-positions.list");
+        let rows: Vec<Vec<&str>> = fixture
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .map(|line| line.split('|').collect())
+            .collect();
+        let mut rejected = Vec::new();
+        for (position, template) in POSITIONS {
+            let lines: Vec<&Vec<&str>> = rows.iter().filter(|row| row[0] == position).collect();
+            let source: String = lines
+                .iter()
+                .enumerate()
+                .map(|(index, row)| {
+                    let line = if position == "array" {
+                        template
+                            .replace("{1}", &index.to_string())
+                            .replace("{0}", row[1])
+                    } else {
+                        template
+                            .replacen("{}", row[1], 1)
+                            .replacen("{}", &index.to_string(), 1)
+                    };
+                    line + "\n"
+                })
+                .collect();
+            for (column, identity) in [(2, "clang"), (3, "gcc")] {
+                let identity = format!("--compiler-identity={identity}");
+                let output = bcc(&[&identity, "-std=c23", "-ferror-limit=0", "--input", &source]);
+                let stderr = text(&output.stderr);
+                for line in stderr.lines() {
+                    let Some(rest) = line.strip_prefix("<input>:") else {
+                        continue;
+                    };
+                    let mut fields = rest.splitn(3, ':');
+                    let number: usize = fields.next().unwrap().parse().unwrap();
+                    if !fields.nth(1).unwrap_or_default().starts_with(" error") {
+                        continue;
+                    }
+                    let row = lines[number - 1];
+                    if row[column] != "error"
+                        && !ACCEPTED_GAPS.contains(&(position, row[1]))
+                        && !rejected.contains(&(position, row[1], identity.clone()))
+                    {
+                        rejected.push((position, row[1], identity.clone()));
+                    }
+                }
+            }
+        }
+        assert!(rejected.is_empty(), "{rejected:?}");
+    }
+
     fn bcc(args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
             .args([

@@ -558,6 +558,28 @@ mod tests {
             "{}",
             stdout(&output)
         );
+        // A parenthesized name after a tag begins a declarator, so the
+        // definition's end puts the command line's options back and the
+        // macros stay, as GCC 14 compiles it.
+        for tag in [
+            "struct S { int a; }; struct S",
+            "union U { int a; }; union U",
+            "enum E { A }; enum E",
+        ] {
+            let output = bcc(
+                &["--compiler-identity=gcc", "-Wno-pragmas", "--emit=llvm"],
+                &format!(
+                    "#pragma GCC optimize (\"fast-math\")\n{tag} (f)(void) {{ return f(); \
+                     }}\n#pragma GCC reset_options\n#ifdef __FAST_MATH__\nint \
+                     mark_fast;\n#else\nint mark_strict;\n#endif\n"
+                ),
+            );
+            assert!(
+                globals(&output).contains("mark_fast "),
+                "{tag}: {}",
+                stderr(&output)
+            );
+        }
         let directory = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("optimize-system-header-{}", std::process::id()));
         fs::create_dir_all(&directory).unwrap();

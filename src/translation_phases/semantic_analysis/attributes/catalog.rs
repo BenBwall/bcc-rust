@@ -160,6 +160,26 @@ pub(in crate::translation_phases::semantic_analysis) enum Convention {
     Other,
 }
 
+/// Whether Clang 23 itself parses the standard-syntax attribute
+/// `namespace::name` as one it knows: a C23 standard attribute Clang
+/// implements (not `unsequenced` or `reproducible`), or a `gnu::` or
+/// `clang::` spelling Clang lists for some target, since Clang reports a
+/// target's attribute out of place on any target. bcc's catalog knows
+/// GCC's own attributes under every identity (`rule`), which Clang ignores
+/// as unknown ([`clang_knows`] asks about a name in any spelling).
+pub(in crate::translation_phases::semantic_analysis) fn clang_knows_spelling(
+    namespace: Option<&str>,
+    name: &str,
+) -> bool {
+    let spelled = |spelling| spellings::clang_anywhere(name).is_some_and(|s| s.contains(spelling));
+    match namespace {
+        | None => standard(name).is_some() && !matches!(name, "unsequenced" | "reproducible"),
+        | Some("gnu") => spelled(Spellings::GNU_SCOPE),
+        | Some("clang") => spelled(Spellings::CLANG_SCOPE),
+        | Some(_) => false,
+    }
+}
+
 /// Whether Clang takes the known attribute `name` for a type where a
 /// standard list appertains to one (`after_specifier` after a declaration
 /// specifier, else after a `*`, an array or a function declarator): a

@@ -5936,12 +5936,22 @@ specifier, a `*`, an array or a function declarator belongs to the type,
 where Clang rejects an attribute of the declaration ("cannot be applied to
 types"; a `gnu::` one after a declarator is ignored with
 `-Wignored-attributes` instead) and applies it to nothing, and takes a
-type attribute such as `address_space` or a calling convention; one
-between two declaration specifiers, after a pointer's qualifiers or after
-a file-scope `__extension__` is "an attribute list cannot appear here",
-and dropped. 2,158 generated declarations with sequences of standard,
-`gnu::`, `clang::` and unknown-namespace attributes in every position,
-at file scope, in members and in blocks, get Clang 23's verdict. GNU
+type attribute such as `address_space` or a calling convention; an
+attribute Clang does not know (GCC's own, such as `gnu::optimize` or
+`gnu::noipa`, which bcc knows under every identity) is unknown there, a
+warning; a list between two declaration specifiers (a storage class, a
+qualifier, a function specifier or a keyword type specifier after it; an
+alignment specifier, a GNU attribute, a `__declspec` or a calling
+convention leaves it for the type), after a pointer's qualifiers or after
+a file-scope `__extension__` but under `-fms-extensions` is "an attribute
+list cannot appear here", and dropped. Generated declarations with
+sequences of standard, `gnu::`, `clang::` and unknown-namespace
+attributes in every position, at file scope, in members and in blocks,
+get Clang 23's verdict, and no attribute of the catalog in a type
+position is rejected where Clang or GCC accepts it
+(`tests/fixtures/semantic/attribute-type-positions.list`,
+`scripts/attribute_type_positions.py`) but four argumentless ones whose
+arguments bcc checks there, as before. GNU
 attributes after a declarator's name end it, as in GCC and Clang. Clang's
 `-Wc++-unterminated-string-initialization` follows at the same string,
 whatever `nonstring` or the last character says; bcc models it under its

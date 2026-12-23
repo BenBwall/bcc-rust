@@ -694,6 +694,26 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 {
                     continue;
                 }
+                // An attribute Clang does not know is unknown wherever it
+                // stands, as Clang warns of it, not misplaced.
+                if !catalog::clang_knows_spelling(attribute.namespace, attribute.name) {
+                    let spelling = match attribute.namespace {
+                        | Some(namespace) => crate::diagnostics::format_in!(
+                            self.scratch,
+                            "{namespace}::{}",
+                            attribute.name
+                        ),
+                        | None => attribute.name,
+                    };
+                    let name = self.context.string_cache.intern(spelling);
+                    self.error(
+                        SemanticErrorKind::UnknownAttribute,
+                        attribute.source,
+                        Some(name),
+                        None,
+                    );
+                    continue;
+                }
                 self.type_position_attribute(attribute, after_specifier);
             }
         }

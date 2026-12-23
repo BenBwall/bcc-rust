@@ -83,6 +83,9 @@ pub(in crate::translation_phases::preprocessing) struct DefinitionWatch {
     braces:            u32,
     /// Whether the outermost open brace began a function body.
     body:              bool,
+    /// Whether the last file-scope token was an attribute keyword, whose
+    /// parentheses follow.
+    after_attribute:   bool,
     /// What stood at file scope before the next brace.
     before:            Before,
     tag:               Tag,
@@ -92,20 +95,31 @@ impl DefinitionWatch {
     /// Starts the watch at file scope.
     pub(in crate::translation_phases::preprocessing) const fn start() -> Self {
         Self {
-            active:      true,
-            parentheses: 0,
-            braces:      0,
-            body:        false,
-            before:      Before::Nothing,
-            tag:         Tag::None,
+            active:          true,
+            parentheses:     0,
+            braces:          0,
+            body:            false,
+            after_attribute: false,
+            before:          Before::Nothing,
+            tag:             Tag::None,
         }
     }
 
     /// Reads `lexeme`; returns whether it ends a function definition.
     pub(super) fn next(&mut self, lexeme: Lexeme) -> bool {
         let file_scope = self.parentheses == 0 && self.braces == 0;
+        if file_scope {
+            self.after_attribute = lexeme == Lexeme::Attribute;
+        }
         match lexeme {
-            | Lexeme::Open => self.parentheses += 1,
+            // A `(` right after a tag, not after an attribute keyword, can
+            // only begin a declarator: `struct S (f)(void) {`.
+            | Lexeme::Open => {
+                if file_scope && self.tag == Tag::Named && !self.after_attribute {
+                    self.tag = Tag::None;
+                }
+                self.parentheses += 1;
+            },
             | Lexeme::Close => {
                 self.parentheses = self.parentheses.saturating_sub(1);
                 if self.parentheses == 0
@@ -272,6 +286,35 @@ mod tests {
             L::Semicolon,
         ];
         assert_eq!(ends(&lexemes), 0);
+    }
+
+    #[test]
+    fn a_parenthesized_name_after_a_tag_is_a_declarator() {
+        // struct S (f)(void) { } struct __attribute__((p)) T { };
+        let lexemes = [
+            L::Tag,
+            L::Identifier,
+            L::Open,
+            L::Identifier,
+            L::Close,
+            L::Open,
+            L::Other,
+            L::Close,
+            L::OpenBrace,
+            L::CloseBrace,
+            L::Tag,
+            L::Attribute,
+            L::Open,
+            L::Open,
+            L::Identifier,
+            L::Close,
+            L::Close,
+            L::Identifier,
+            L::OpenBrace,
+            L::CloseBrace,
+            L::Semicolon,
+        ];
+        assert_eq!(ends(&lexemes), 1 << 9);
     }
 
     #[test]

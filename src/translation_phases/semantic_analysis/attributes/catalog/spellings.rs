@@ -45,6 +45,17 @@ pub(in crate::translation_phases::semantic_analysis) fn clang(
     available.then_some(spellings)
 }
 
+/// The spellings of `name` that Clang recognizes for some target, or
+/// `None` when Clang knows no attribute of that name.
+pub(in crate::translation_phases::semantic_analysis) fn clang_anywhere(
+    name: &str,
+) -> Option<Spellings> {
+    let index = CLANG
+        .binary_search_by(|(entry, _)| (*entry).cmp(name))
+        .ok()?;
+    Some(Spellings(CLANG[index].1))
+}
+
 /// Whether Clang knows `name` for any target.
 pub(in crate::translation_phases::semantic_analysis) fn listed(name: &str) -> bool {
     CLANG
