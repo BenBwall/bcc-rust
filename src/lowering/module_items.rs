@@ -1250,14 +1250,28 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
     /// AVX512F on where the command line has neither
     /// ([`Self::function_vectors`]).
     pub(super) fn target_vectors(&self, binding: usize) -> VectorAvx {
+        self.vectors_under(self.attribute_target(binding))
+    }
+
+    /// How the code of function `binding`'s body being lowered passes and
+    /// returns vectors of 32 and 64 bytes to a callee that takes them as it
+    /// does ([`Self::target_vectors`] under [`Self::code_target`]): a
+    /// pointer's callee among them, which neither compiler knows, so both
+    /// classify by the calling body's instruction set, a version's or a
+    /// `target_clones` clone's own included.
+    pub(super) fn body_vectors(&self, binding: usize) -> VectorAvx {
+        self.vectors_under(self.code_target(binding))
+    }
+
+    /// [`Self::target_vectors`] for code under `target`, or under the
+    /// command line without one.
+    fn vectors_under(&self, target: Option<&crate::target::FunctionTarget>) -> VectorAvx {
         let gcc = self.rules() == crate::configuration::RuleSet::Gcc;
         let unit = self.command_line_vectors();
-        let (avx, avx512) =
-            self.attribute_target(binding)
-                .map_or((unit.result, unit.in_zmm()), |target| {
-                    let code = target.code();
-                    (code.avx(), code.avx512())
-                });
+        let (avx, avx512) = target.map_or((unit.result, unit.in_zmm()), |target| {
+            let code = target.code();
+            (code.avx(), code.avx512())
+        });
         if gcc {
             VectorAvx {
                 arguments:     avx,
@@ -1296,7 +1310,20 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
     /// Whether function `binding`'s `target` attribute turns AVX or AVX512F
     /// on where the command line has them off, and turns nothing off.
     pub(super) fn turns_vectors_on(&self, binding: usize) -> bool {
-        self.attribute_target(binding).is_some_and(|target| {
+        self.turns_vectors_on_under(self.attribute_target(binding))
+    }
+
+    /// Whether the code of function `binding`'s body being lowered turns AVX
+    /// or AVX512F on where the command line has them off, and turns nothing
+    /// off ([`Self::code_target`]).
+    pub(super) fn body_turns_vectors_on(&self, binding: usize) -> bool {
+        self.turns_vectors_on_under(self.code_target(binding))
+    }
+
+    /// Whether `target` turns AVX or AVX512F on where the command line has
+    /// them off, and turns nothing off.
+    fn turns_vectors_on_under(&self, target: Option<&crate::target::FunctionTarget>) -> bool {
+        target.is_some_and(|target| {
             self.context
                 .configuration
                 .code_options()
@@ -1308,7 +1335,23 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
     /// The smallest vector whose convention function `binding`'s `target`
     /// attribute changes, if it changes one.
     pub(super) fn target_vector_threshold(&self, binding: usize) -> Option<u64> {
-        self.attribute_target(binding).and_then(|target| {
+        self.vector_threshold_under(self.attribute_target(binding))
+    }
+
+    /// The smallest vector whose convention the code of function `binding`'s
+    /// body being lowered changes from the command line's, if it changes
+    /// one ([`Self::code_target`]).
+    pub(super) fn body_vector_threshold(&self, binding: usize) -> Option<u64> {
+        self.vector_threshold_under(self.code_target(binding))
+    }
+
+    /// The smallest vector whose convention `target` changes, if it changes
+    /// one.
+    fn vector_threshold_under(
+        &self,
+        target: Option<&crate::target::FunctionTarget>,
+    ) -> Option<u64> {
+        target.and_then(|target| {
             self.context
                 .configuration
                 .code_options()
@@ -1320,7 +1363,12 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
     /// Whether `binding` has a `target` attribute that changes how vectors of
     /// 32 bytes and more travel.
     pub(super) fn target_vector_abi(&self, binding: usize) -> bool {
-        self.attribute_target(binding).is_some_and(|target| {
+        self.vector_abi_under(self.attribute_target(binding))
+    }
+
+    /// Whether `target` changes how vectors of 32 bytes and more travel.
+    pub(super) fn vector_abi_under(&self, target: Option<&crate::target::FunctionTarget>) -> bool {
+        target.is_some_and(|target| {
             self.context
                 .configuration
                 .code_options()
@@ -1533,11 +1581,33 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
     }
 
     /// AVX and AVX512F in the code of function `binding` being lowered, or
-    /// the command line's: a version's own in a version's body
+    /// the command line's: a version's or clone's own in its body
     /// ([`Self::code_target`]), where [`Self::vector_features`] gives those
     /// the resolver's callers pass by.
     pub(super) fn caller_vector_features(&self, binding: Option<usize>) -> (bool, bool) {
         self.target_vector_features(binding.and_then(|binding| self.code_target(binding)))
+    }
+
+    /// AVX and AVX512F that the refusal of a direct call whose vectors two
+    /// functions' features would give different registers
+    /// ([`Self::check_call_features`]) and `-Wpsabi` read for the code of
+    /// function `binding` being lowered: a `target` version's own, as
+    /// Clang's check reads them ([`Self::caller_vector_features`]), but the
+    /// command line's for a `target_clones` clone, as before
+    /// multiversioning had its own features. Clang checks every clone's
+    /// body by the first listed clone's features (the declaration's, at
+    /// multiversion index 0), so it refuses a call that bcc passes right
+    /// (bcc passes a direct callee's vectors as the callee takes them,
+    /// whatever the clone's features), and compiles, wrong, one that a
+    /// later clone's features would refuse; bcc keeps refusing only what
+    /// it refused before.
+    /// Clang `X86_64TargetCodeGenInfo::checkFunctionCallABI`
+    /// (`clang/lib/CodeGen/Targets/X86.cpp`).
+    pub(super) fn checked_vector_features(&self, binding: Option<usize>) -> (bool, bool) {
+        match binding {
+            | Some(binding) if self.clone_versions(binding).is_some() => self.vector_features(None),
+            | binding => self.caller_vector_features(binding),
+        }
     }
 
     /// AVX and AVX512F in function `binding`'s code, or the command line's.
@@ -1580,7 +1650,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         result: TypeId,
         vectors: VectorAvx,
     ) -> Result<(), LoweringErrorKind> {
-        let (avx, avx512) = self.caller_vector_features(from);
+        let (avx, avx512) = self.checked_vector_features(from);
         let clones = self
             .sema
             .entity_attributes(callee)
