@@ -528,10 +528,12 @@ mod tests {
     /// passes and receives its wide vectors in the callee's registers, the
     /// clone's own features notwithstanding: a 64-byte result that Clang's
     /// convention returns whole comes back in the YMM (or XMM) registers of
-    /// a callee with fewer features than the clone, which LLVM would read
-    /// from ZMM0 (or YMM0 and YMM1) by the clone's; GCC's convention
-    /// returns it in memory, which every clone reaches. A clone without the
-    /// callee's registers is refused by name.
+    /// a callee with fewer features than the clone, which the callee's
+    /// signature names, where LLVM would read ZMM0 (or YMM0 and YMM1) by
+    /// the clone's; so does a call an inliner moves into such code. GCC's
+    /// convention returns it in memory, which every clone reaches. A clone
+    /// without the callee's registers is refused by name. The interpreter
+    /// runs the calls as the direct calls they are.
     #[test]
     fn clone_direct_calls_use_the_callees_vector_registers() {
         let program = |clones: &str, callee: &str| {
@@ -549,27 +551,46 @@ mod tests {
             "__attribute__((target(\"avx2\")))",
         );
         let avx2 = program("\"default\", \"avx2\"", "");
-        // The clone's call, and only the clone's, is pinned.
-        let call = |ir: &str, clone: &str| {
-            let body = &ir[ir.find(&format!("function @{clone}(")).unwrap()..];
-            let body = &body[..body.find("\n}").unwrap()];
-            body.lines()
-                .find(|line| line.contains("call"))
-                .unwrap()
-                .to_owned()
+        // The callee's signature names its own registers, and every clone
+        // calls it directly with that signature.
+        let check = |ir: &str, pieces: &str, clones: [&str; 2]| {
+            let definition = ir
+                .lines()
+                .find(|line| line.starts_with("function @twice("))
+                .unwrap_or_else(|| panic!("no twice in {ir}"));
+            assert!(
+                definition.contains(&format!("vector, wide, {pieces})")),
+                "{definition}"
+            );
+            for clone in clones {
+                let body = &ir[ir.find(&format!("function @{clone}(")).unwrap()..];
+                let body = &body[..body.find("\n}").unwrap()];
+                assert!(body.contains("call @twice("), "{clone}: {ir}");
+                assert!(!body.contains("call_indirect"), "{clone}: {ir}");
+            }
         };
-        let ir = emit_ir(&["-mavx2"], &avx512);
-        assert!(
-            call(&ir, "f.avx512f.0").ends_with("vector, wide, ymm_pieces), i32 noundef)"),
-            "{ir}"
+        check(
+            &emit_ir(&["-mavx2"], &avx512),
+            "ymm_pieces",
+            ["f.avx512f.0", "f.default.1"],
         );
-        assert!(call(&ir, "f.default.1").contains("call @twice("), "{ir}");
-        let ir = emit_ir(&[], &avx2);
-        assert!(
-            call(&ir, "f.avx2.0").ends_with("vector, wide, xmm_pieces), i32 noundef)"),
-            "{ir}"
-        );
-        assert!(call(&ir, "f.default.1").contains("call @twice("), "{ir}");
+        check(&emit_ir(&[], &avx2), "xmm_pieces", ["f.avx2.0", "f.default.1"]);
+        // Without wider code in the unit nothing is named.
+        let plain = program("\"default\", \"sse4.2\"", "");
+        assert!(!emit_ir(&[], &plain).contains("_pieces"));
+        // The interpreter, whose modeled processor picks a clone, calls the
+        // function directly and gets its value.
+        for (source, flags) in [(&avx512, &["-mavx2"][..]), (&avx2, &[][..])] {
+            let path = temporary("interpret.c");
+            std::fs::write(&path, source).unwrap();
+            for opt in ["--opt=none", "--opt=bcc"] {
+                let mut args = vec![TARGET, "-w", "--interpret", opt, path.to_str().unwrap()];
+                args.extend_from_slice(flags);
+                let output = bcc(&args);
+                assert_eq!(output.status.code(), Some(0), "{args:?}: {}", text(&output.stderr));
+            }
+            std::fs::remove_file(path).unwrap();
+        }
         // GCC returns the vector in memory whatever the features.
         let gcc = emit_ir(&["--compiler-identity=gcc", "-mavx2"], &avx512);
         assert!(!gcc.contains("_pieces"), "{gcc}");
@@ -610,9 +631,31 @@ mod tests {
         );
         #[cfg(not(target_arch = "x86_64"))]
         let (has_avx2, has_avx512) = (false, false);
+        // A helper that calls it, inlined into code with wider registers
+        // (a clone, or a plain `target` function), which every inliner may
+        // do: the call keeps the callee's signature.
+        let inlined = |caller: &str| {
+            format!(
+                "typedef int V __attribute__((vector_size(64)));\n\
+                 __attribute__((target(\"avx2\"), noinline)) static V twice(int k) {{ V y; for \
+                 (int j = 0; j < 16; j++) y[j] = 2 * (k + j + 1); return y; }}\n\
+                 __attribute__((always_inline)) static inline int check(void) {{ V y = twice(0); \
+                 for (int j = 0; j < 16; j++) if (y[j] != 2 * (j + 1)) return j + 1; return 0; \
+                 }}\n{caller} int f(void) {{ return check(); }}\nint main(void) {{ return f(); \
+                 }}\n"
+            )
+        };
+        let wrapped = inlined("__attribute__((target_clones(\"default\", \"avx512f\")))");
+        let plain = inlined("__attribute__((target(\"avx512f\")))");
+        for source in [&wrapped, &plain] {
+            let ir = emit_ir(&["-mavx2"], source);
+            assert!(ir.contains("vector, wide, ymm_pieces), i32 noundef)"), "{ir}");
+        }
         for (source, flags, needs) in [
             (&avx512, &["-mavx2"][..], has_avx512),
             (&avx2, &[][..], has_avx2),
+            (&wrapped, &["-mavx2"], has_avx512),
+            (&plain, &["-mavx2"], has_avx512),
         ] {
             if !needs {
                 eprintln!("skipping a run whose clone needs a feature this processor lacks");
@@ -624,7 +667,9 @@ mod tests {
                 for arm in [
                     &["-O0"][..],
                     &["-O2"],
+                    &["-O2", "--opt=bcc"],
                     &["--backend=native"],
+                    &["--backend=native", "-O2"],
                     &["--backend=native", "--native-object"],
                 ] {
                     let executable = temporary("wide.exe");

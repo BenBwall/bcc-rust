@@ -2665,7 +2665,7 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
     /// C99: §6.5.2.2 paragraphs 4-7, pp. 71-72; PDF pp. 83-84.
     /// The callee of a direct call from a `target_clones` clone, if it is
     /// not itself multiversioned: the call passes its vectors as the callee
-    /// takes them, and [`Unit::match_callee_registers`] refuses only what
+    /// takes them, and [`Unit::check_callee_registers`] refuses only what
     /// the clone's own registers cannot reach, since neither compiler
     /// checks a clone by its own features
     /// ([`Unit::checked_vector_features`]).
@@ -2975,8 +2975,8 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         if let Some(callee) = direct {
             let named = fixed.min(items.len());
             let calling = (self.record.binding, callee);
-            signature = (self.unit)
-                .match_callee_registers(signature, named, calling, self.scratch)
+            (self.unit)
+                .check_callee_registers(signature, named, calling)
                 .map_err(|kind| at(kind, source))?;
         }
         self.unit.warn_call(

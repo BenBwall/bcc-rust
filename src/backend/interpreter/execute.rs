@@ -696,10 +696,14 @@ impl Machine<'_, '_, '_> {
         // parameter, once it takes its member's register, has none, and a
         // pointer taking the member says it has. GCC manual, "Common Type
         // Attributes".
+        // Nor are the registers a whole vector result is named as
+        // (`Signature::same_but_pieces`), which the interpreter keeps in
+        // memory.
         crate::ir::Signature {
             noundef: actual.noundef,
             ..expected
-        } == actual
+        }
+        .same_but_pieces(actual)
             || variadic_match(actual, expected)
             || open_host
             || compatible_open_call

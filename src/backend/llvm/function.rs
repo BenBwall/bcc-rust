@@ -1279,6 +1279,34 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
     fn register_return(&self, registers: ResultRegisters, area: Val<'id>) -> Val<'id> {
         let api = self.emitter.api;
         let result_ty = registers_type(api, registers);
+        // Named registers: each piece from its bytes, as one whole vector's.
+        if registers.whole != 0 && registers.piece != 0 {
+            let piece = u64::from(registers.piece);
+            let mut result = api.poison(result_ty);
+            for index in 0..u32::from(registers.whole / registers.piece) {
+                let offset = u64::from(index) * piece;
+                let address = if offset == 0 {
+                    area
+                } else {
+                    api.gep(area, api.bits(Type::I64, u128::from(offset)), true)
+                };
+                let align = registers.align.bytes().max(8).min(if offset == 0 {
+                    u64::MAX
+                } else {
+                    offset & offset.wrapping_neg()
+                });
+                let bytes = self.whole_vector_bytes(address, piece, align);
+                let frozen = if self.signature.result_noundef {
+                    bytes
+                } else {
+                    api.freeze(bytes)
+                };
+                let part =
+                    api.cast(LLVMOpcode::LLVMBitCast, frozen, whole_vector_type(api, piece));
+                result = api.insert_value(result, part, index);
+            }
+            return result;
+        }
         if registers.whole != 0 {
             let bytes = self.whole_vector_bytes(
                 area,

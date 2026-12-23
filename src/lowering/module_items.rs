@@ -267,6 +267,9 @@ pub(super) struct Unit<'a, 'tu, 'ir> {
     pub(super) clone_bodies: ArenaMap<'a, FuncId, super::multiversion::CloneBody<'tu>>,
     /// The version whose body is being lowered, if one is.
     pub(super) current_clone: Option<(FuncId, super::multiversion::CloneBody<'tu>)>,
+    /// The widest vector registers, in bytes, that the code of any function
+    /// of the unit has, once [`Unit::widest_code`] measured them.
+    widest_code: core::cell::Cell<Option<u64>>,
     /// The version of a multiversioned function each version's function
     /// is, by its index (`target_versions.rs`).
     pub(super) version_bodies: ArenaMap<'a, FuncId, usize>,
@@ -1214,6 +1217,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             } else {
                 Zmm::Memory
             },
+            piece:         0,
         }
     }
 
@@ -1237,12 +1241,62 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
     /// psABI has them for its features: whole in ZMM registers under
     /// AVX512F, where the native back end refuses them by name
     /// (`docs/design/avx512.md`).
+    ///
+    /// LLVM spreads a whole vector result over the widest registers of the
+    /// function that returns or receives it, by that function's own
+    /// features, so a caller with wider registers (a `target_clones` clone,
+    /// a version, a `target` function, or code an inliner moved into one)
+    /// would read it from others. Where the unit has such code, a function's
+    /// result that spreads over several of its own registers is named as
+    /// those registers ([`AggregateFlags::XMM_PIECES`],
+    /// [`AggregateFlags::YMM_PIECES`]), which is how the function returns it
+    /// anyway, so that each direct call receives it there whatever the
+    /// calling code's features.
     pub(super) fn function_vectors(&self, binding: usize) -> VectorAvx {
-        if self.own_vectors(binding) {
+        let vectors = if self.own_vectors(binding) {
             self.target_vectors(binding)
         } else {
             self.command_line_vectors()
+        };
+        let (avx, avx512) = self.vector_features(Some(binding));
+        let own = vector_width(avx, avx512);
+        let piece = if own < 64
+            && own < self.widest_code()
+            && crate::abi::Convention::of(self.target) == crate::abi::Convention::SystemV
+        {
+            u16::try_from(own).unwrap_or(0)
+        } else {
+            0
+        };
+        VectorAvx { piece, ..vectors }
+    }
+
+    /// The widest vector registers, in bytes, that the code of any function
+    /// in the unit has: the command line's, a `target` attribute's (a
+    /// version's among them) or a `target_clones` clone's.
+    pub(super) fn widest_code(&self) -> u64 {
+        if let Some(width) = self.widest_code.get() {
+            return width;
         }
+        let (avx, avx512) = self.vector_features(None);
+        let mut widest = vector_width(avx, avx512);
+        for binding in 0..self.sema.bindings.len() {
+            let Some(attributes) = self.sema.entity_attributes(binding) else {
+                continue;
+            };
+            let targets = attributes.target.into_iter().chain(
+                attributes
+                    .clones
+                    .unwrap_or(&[])
+                    .iter()
+                    .filter_map(|version| version.target),
+            );
+            for target in targets {
+                widest = widest.max(vector_width(target.code().avx(), target.code().avx512()));
+            }
+        }
+        self.widest_code.set(Some(widest));
+        widest
     }
 
     /// How the claimed compiler has vectors of 32 and 64 bytes travel to and
@@ -1278,6 +1332,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
                 result:        avx,
                 record_result: avx,
                 zmm:           if avx512 { Zmm::Whole } else { Zmm::Memory },
+                piece:         0,
             }
         } else {
             VectorAvx {
@@ -1601,7 +1656,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
     /// refuse. A clone's direct call of a function that is not itself
     /// multiversioned skips this check: bcc passes the callee's vectors as
     /// the callee takes them and refuses only what the clone's own
-    /// registers cannot reach ([`Self::match_callee_registers`]).
+    /// registers cannot reach ([`Self::check_callee_registers`]).
     /// Clang `X86_64TargetCodeGenInfo::checkFunctionCallABI`
     /// (`clang/lib/CodeGen/Targets/X86.cpp`).
     pub(super) fn checked_vector_features(&self, binding: Option<usize>) -> (bool, bool) {
@@ -1726,32 +1781,29 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         Ok(())
     }
 
-    /// A direct call's `signature` from the code of function `calling` (or
-    /// a file's initializer) to `callee`, under the callee's convention, with
-    /// each vector that travels whole in vector registers
-    /// ([`AggregateFlags::WIDE`]) checked against the registers the two
-    /// functions' own features give it: LLVM splits such a value into the
-    /// widest registers of the function that passes or receives it, by
-    /// that function's features, whether a `target` attribute, a version or
-    /// a `target_clones` clone gives them. A result the caller would split
-    /// into wider registers than the callee comes back in the callee's
-    /// ([`AggregateFlags::XMM_PIECES`], [`AggregateFlags::YMM_PIECES`]),
-    /// which the caller has too; one the caller would split into narrower
-    /// registers, or an argument the two split differently, is refused, as
-    /// the caller cannot reach the callee's registers. The `...` travel on
-    /// the stack whatever the features, so only the first `named`
-    /// parameters count.
+    /// Refuses a direct call, of `signature` under the callee's convention,
+    /// from the code of function `calling` (or a file's initializer) to
+    /// `callee`, that passes or returns a vector travelling whole in vector
+    /// registers ([`AggregateFlags::WIDE`]) the caller cannot reach: LLVM
+    /// splits such a value into the widest registers of the function that
+    /// passes or receives it, by that function's own features, whether a
+    /// `target` attribute, a version or a `target_clones` clone gives them.
+    /// A result the caller would split into wider registers than the callee
+    /// comes back in the callee's, which its signature names
+    /// ([`Self::function_vectors`]) and the caller has too; one the caller
+    /// would split into narrower registers, or an argument the two split
+    /// differently, is refused. The `...` travel on the stack whatever the
+    /// features, so only the first `named` parameters count.
     /// System V AMD64 psABI §3.2.3, "Passing" and "Returning of Values";
     /// LLVM `CC_X86_64_C` and `RetCC_X86Common` (`X86CallingConv.td`).
-    pub(super) fn match_callee_registers<'s>(
+    pub(super) fn check_callee_registers(
         &self,
-        signature: Signature<'s>,
+        signature: Signature<'_>,
         named: usize,
         (calling, callee): (Option<usize>, usize),
-        scratch: &'s Bump,
-    ) -> Result<Signature<'s>, LoweringErrorKind> {
+    ) -> Result<(), LoweringErrorKind> {
         if crate::abi::Convention::of(self.target) != crate::abi::Convention::SystemV {
-            return Ok(signature);
+            return Ok(());
         }
         let (avx, avx512) = self.caller_vector_features(calling);
         let body_width = vector_width(avx, avx512);
@@ -1764,11 +1816,10 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
         };
         let callee_width = vector_width(avx, avx512);
         if body_width == callee_width {
-            return Ok(signature);
+            return Ok(());
         }
         let hidden = usize::from(signature.result_param().is_some());
-        let mut pinned = None;
-        for (position, aggregate) in signature.aggregates.iter().enumerate() {
+        for aggregate in signature.aggregates {
             let (layout, result) = match aggregate.abi {
                 | ParamAbi::Result(layout) => (layout, true),
                 | ParamAbi::Aggregate(layout) if (aggregate.index as usize) < named + hidden =>
@@ -1780,31 +1831,12 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             }
             let theirs = layout.size.min(callee_width);
             let ours = layout.size.min(body_width);
-            if ours == theirs {
-                continue;
-            }
-            let piece = match theirs {
-                | 16 => AggregateFlags::XMM_PIECES,
-                | 32 => AggregateFlags::YMM_PIECES,
-                | _ => AggregateFlags::empty(),
-            };
-            if !result || ours < theirs || piece.is_empty() {
+            let named_registers = u64::from(layout.flags.piece()) == theirs;
+            if ours != theirs && (!result || ours < theirs || !named_registers) {
                 return Err(LoweringErrorKind::Unsupported(Construct::AvxCallee));
             }
-            pinned = Some((position, layout, piece));
         }
-        let Some((position, layout, piece)) = pinned else {
-            return Ok(signature);
-        };
-        let aggregates = scratch.alloc_slice_copy(signature.aggregates);
-        aggregates[position].abi = ParamAbi::Result(AggregateLayout {
-            flags: layout.flags | piece,
-            ..layout
-        });
-        Ok(Signature {
-            aggregates,
-            ..signature
-        })
+        Ok(())
     }
 
     /// `layout`, for a record value of type `ty`, marked if AVX lets the record
@@ -1889,7 +1921,9 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             {
                 params.push(Type::Ptr);
                 let layout = if super::vectors::shape(types, result).is_some() {
-                    self.vector_abi_layout(result, true, vectors.result, vectors.zmm, scratch)?
+                    let layout =
+                        self.vector_abi_layout(result, true, vectors.result, vectors.zmm, scratch)?;
+                    pinned(layout, vectors.piece)
                 } else {
                     self.with_wide_record(
                         result,
@@ -3832,6 +3866,11 @@ pub(super) struct VectorAvx {
     pub(super) result:        bool,
     pub(super) record_result: bool,
     pub(super) zmm:           Zmm,
+    /// Not zero for a function whose whole vector result spreads over
+    /// several of its registers, of this many bytes each (16 or 32), in a
+    /// unit where other code has wider ones: its signature names them
+    /// ([`Unit::function_vectors`]).
+    pub(super) piece:         u16,
 }
 
 /// Where vectors of 64 bytes travel ([`VectorAvx`]).
@@ -3854,6 +3893,7 @@ impl VectorAvx {
             result:        avx,
             record_result: avx,
             zmm:           if avx512 { Zmm::Whole } else { Zmm::Memory },
+            piece:         0,
         }
     }
 
@@ -3980,6 +4020,7 @@ impl<'a, 'tu, 'ir> Unit<'a, 'tu, 'ir> {
             clones: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tables),
             clone_bodies: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tables),
             current_clone: None,
+            widest_code: core::cell::Cell::new(None),
             version_bodies: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, tables),
             indirect_definitions: ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, tables),
         })
@@ -4017,5 +4058,24 @@ pub(super) const fn vector_width(avx: bool, avx512: bool) -> u64 {
         32
     } else {
         16
+    }
+}
+
+/// `layout`, a result's, named as the registers of `piece` bytes it comes
+/// back in where it travels whole over several of them
+/// ([`VectorAvx::piece`]).
+fn pinned(layout: AggregateLayout<'_>, piece: u16) -> AggregateLayout<'_> {
+    let flag = match piece {
+        | 16 => AggregateFlags::XMM_PIECES,
+        | 32 => AggregateFlags::YMM_PIECES,
+        | _ => return layout,
+    };
+    if layout.flags.contains(AggregateFlags::WIDE) && layout.size > u64::from(piece) {
+        AggregateLayout {
+            flags: layout.flags | flag,
+            ..layout
+        }
+    } else {
+        layout
     }
 }
