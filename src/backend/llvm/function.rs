@@ -539,7 +539,7 @@ fn registers_type<'id>(api: &Session<'id>, registers: ResultRegisters) -> Ty<'id
     // The verifier enforces the shared return-area layout, so an unpacked
     // LLVM structure places the second part at its explicit register offset.
     debug_assert!(registers.valid_layout(), "verified register return layout");
-    // A call's result pinned to a callee's narrower registers comes back
+    // A result named as a function's narrower registers comes back
     // as that many vectors of their width, which LLVM's return convention
     // gives XMM0 or YMM0 and on (`RetCC_X86Common`), whatever the caller's
     // own features would split the whole vector into.

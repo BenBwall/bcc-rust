@@ -1329,7 +1329,7 @@ fn result_registers(registers: ResultRegisters) -> impl Iterator<Item = (i32, Ty
 /// AVX-512 (psABI §3.2.3, "Returning of Values": the SSEUP eightbytes
 /// follow their SSE one in the same register). Without AVX they are
 /// `%xmm0` to `%xmm3`, 16 bytes each, as LLVM legalizes the vector Clang
-/// returns whole. A call's result pinned to a callee's narrower registers
+/// returns whole. A result named as a function's narrower registers
 /// ([`ResultRegisters::piece`]) fills those whatever the caller's features.
 fn whole_registers(
     registers: ResultRegisters,

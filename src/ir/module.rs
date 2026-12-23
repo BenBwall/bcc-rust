@@ -1205,14 +1205,14 @@ bitflags! {
         /// classification (`lowering/wide_vectors.rs`). As an argument it is
         /// one YMM register if named and free; as a result, its bytes.
         const WIDE = 1 << 6;
-        /// A [`WIDE`](Self::WIDE) result of a call that comes back in XMM
-        /// registers, 16 bytes each, whatever the calling function's
-        /// features: the registers of a callee without AVX, which lowering
-        /// pins where the caller's own features would split the vector
-        /// otherwise ([`ResultRegisters::piece`]).
+        /// A [`WIDE`](Self::WIDE) result that comes back in XMM registers,
+        /// 16 bytes each, whatever the calling function's features: a
+        /// function without AVX names the registers it returns the vector
+        /// in, so that a caller with wider ones, which would split it
+        /// otherwise, receives it there ([`ResultRegisters::piece`]).
         const XMM_PIECES = 1 << 7;
-        /// The same in YMM registers, 32 bytes each: the registers of a
-        /// callee with AVX but not AVX512F.
+        /// The same in YMM registers, 32 bytes each: those of a function
+        /// with AVX but not AVX512F.
         const YMM_PIECES = 1 << 8;
     }
 }
@@ -1276,12 +1276,12 @@ pub(crate) struct ResultRegisters {
     /// the rest.
     pub(crate) whole:         u16,
     /// With `whole`, not zero when the vector comes back in registers of
-    /// this many bytes each (16 or 32) whatever the function's own
-    /// features: a call's result as a callee with fewer features returns
-    /// it, from a caller whose own registers would split it otherwise
-    /// ([`AggregateFlags::piece`]). LLVM gives a vector result the registers
-    /// of the function that returns or receives it, so a caller and callee
-    /// whose features differ split it differently.
+    /// this many bytes each (16 or 32) whatever the caller's features: those
+    /// the function returns it in, which it names for callers whose own
+    /// registers would split it otherwise ([`AggregateFlags::piece`]). LLVM
+    /// gives a vector result the registers of the function that returns or
+    /// receives it, so a caller and callee whose features differ split it
+    /// differently.
     pub(crate) piece:         u16,
 }
 
