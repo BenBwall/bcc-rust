@@ -2681,6 +2681,23 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         })
     }
 
+    /// [`Unit::check_callee_registers`] for a call of `direct`, none through
+    /// a pointer, whose first `named` arguments are named.
+    fn check_direct_registers(
+        &self,
+        signature: crate::ir::Signature<'_>,
+        direct: Option<usize>,
+        named: usize,
+        source: SourceVectors,
+    ) -> Result<(), LoweringError> {
+        let Some(callee) = direct else {
+            return Ok(());
+        };
+        (self.unit)
+            .check_callee_registers(signature, named, (self.record.binding, callee))
+            .map_err(|kind| at(kind, source))
+    }
+
     /// Whether a call of `direct` (none through a pointer) answers to
     /// [`Unit::check_foreign_vectors`]: one another object may define, and
     /// one from a body whose own vectors move to other registers, even of
@@ -2959,20 +2976,21 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         if own_avx.is_some()
             && clone_direct.is_none()
             && !(self.unit)
-                .passes_alike(named, result, variadic, (vectors, caller_vectors), self.scratch)
+                .passes_alike(
+                    named,
+                    result,
+                    variadic,
+                    (vectors, caller_vectors),
+                    self.scratch,
+                )
                 .map_err(|kind| at(kind, source))?
-        {            return Err(LoweringError::unsupported(Construct::AvxCallee, source));
+        {
+            return Err(LoweringError::unsupported(Construct::AvxCallee, source));
         }
         // LLVM splits a vector over the widest registers the function has,
         // so a direct call receives one in the callee's registers, or is
         // refused where the caller has none of them.
-        if let Some(callee) = direct {
-            let named = fixed.min(items.len());
-            let calling = (self.record.binding, callee);
-            (self.unit)
-                .check_callee_registers(signature, named, calling)
-                .map_err(|kind| at(kind, source))?;
-        }
+        self.check_direct_registers(signature, direct, fixed.min(items.len()), source)?;
         self.unit.warn_call(
             self.record.binding,
             direct,
