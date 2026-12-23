@@ -70,10 +70,20 @@ FAMILIES = {
 }
 
 
+GCC_TABLE = TABLE.parent / "gcc.rs"
+
+
 def names():
     """Clang's attribute names that are identifiers without leading
-    underscores."""
-    listed = re.findall(r'ATTR_NAME\("([^"]+)"\)', NAMES.read_text())
+    underscores, from its `AttributeSpellingList.inc` when the installation
+    has Clang's own headers; else the names the committed table and GCC's
+    table list, so that `--check` still verifies every row (CI's
+    installation leaves the headers out)."""
+    if NAMES.is_file():
+        listed = re.findall(r'ATTR_NAME\("([^"]+)"\)', NAMES.read_text())
+    else:
+        listed = [name for name, _ in entries(committed()[1])]
+        listed += re.findall(r'\("([A-Za-z_0-9]+)", \d', GCC_TABLE.read_text())
     # bcc reads a name without its surrounding underscores, as Clang does.
     return sorted({name for name in listed if re.fullmatch(r"[A-Za-z][A-Za-z_0-9]*", name)})
 
@@ -130,7 +140,7 @@ def table():
 def entries(block):
     """The `(name, flags)` entries of a table block, however rustfmt wraps
     them."""
-    return re.findall(r'\(\s*"(\w+)",\s*([A-Z_| ]+?),?\s*\)', block)
+    return re.findall(r'\(\s*"(\w+)",\s*([A-Z0-9_| ]+?),?\s*\)', block)
 
 
 def committed():
@@ -146,17 +156,30 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--write", action="store_true")
     mode.add_argument("--check", action="store_true")
+    parser.add_argument("--require-clang", action="store_true",
+                        help="fail instead of skipping when the pinned Clang is not built (CI)")
     args = parser.parse_args()
-    if not CLANG.is_file() or not NAMES.is_file():
+    if not CLANG.is_file():
         print(f"skipped: the pinned Clang is not built ({CLANG})")
-        return 0 if args.check else 1
+        return 1 if args.write or args.require_clang else 0
+    if args.write and not NAMES.is_file():
+        print(f"--write needs Clang's attribute list ({NAMES})", file=sys.stderr)
+        return 1
     head, current, tail = committed()
     rows = table()
     if args.check:
         # rustfmt may wrap a long entry; the entries are what count.
-        if entries(current) != entries(rows):
+        if NAMES.is_file():
+            ok = entries(current) == entries(rows)
+        else:
+            # Without Clang's list, the committed rows are checked, and no
+            # other name may be known to Clang.
+            ok = sorted(entries(current)) == sorted(entries(rows))
+        if not ok:
             print(f"{TABLE.relative_to(ROOT)} differs from what the pinned Clang knows", file=sys.stderr)
             return 1
+        source = NAMES.name if NAMES.is_file() else "the committed and GCC tables"
+        print(f"checked {len(entries(current))} rows against {CLANG}, names from {source}")
         return 0
     TABLE.write_text(head + START + rows + END + tail)
     return 0
