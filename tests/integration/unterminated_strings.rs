@@ -539,11 +539,13 @@ mod tests {
                 let identity = format!("--compiler-identity={identity}");
                 let mut args = vec![identity.as_str(), "-std=c23", "-ferror-limit=0"];
                 args.extend(options.split_whitespace());
-                args.extend(["--input", &source]);
-                let output = bcc(&args);
+                args.push("-");
+                // A unit is too long for a Windows command line (32,767
+                // characters), so it goes through standard input.
+                let output = bcc_stdin(&args, &source);
                 let stderr = text(&output.stderr);
                 for line in stderr.lines() {
-                    let Some(rest) = line.strip_prefix("<input>:") else {
+                    let Some(rest) = line.strip_prefix("<stdin>:") else {
                         continue;
                     };
                     let mut fields = rest.splitn(3, ':');
@@ -602,6 +604,31 @@ mod tests {
             .env_remove("CLICOLOR_FORCE")
             .output()
             .unwrap()
+    }
+
+    /// [`bcc`] with `input` on standard input.
+    fn bcc_stdin(args: &[&str], input: &str) -> Output {
+        use std::io::Write as _;
+        let mut child = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+            .args([
+                "--target=x86_64-unknown-linux-gnu",
+                "-ffreestanding",
+                "-fsyntax-only",
+                "--diagnostic-format=clang",
+            ])
+            .args(args)
+            .env("NO_COLOR", "1")
+            .env_remove("CLICOLOR_FORCE")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        // The child reads the whole unit before it writes a diagnostic.
+        stdin.write_all(input.as_bytes()).unwrap();
+        drop(stdin);
+        child.wait_with_output().unwrap()
     }
 
     fn text(bytes: &[u8]) -> String {
