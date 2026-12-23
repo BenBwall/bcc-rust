@@ -10,10 +10,16 @@ Each name Clang's own `AttributeSpellingList.inc` lists is queried with
 carries the flag of the family it is known for, and one known only for
 targets bcc does not support (`target_version`), which Clang still parses
 on bcc's, carries `OTHER_TARGETS_ONLY`. `--write` rewrites the table,
-`--check` compares it; both need the pinned Clang (`target/llvm`), and
-`--check` without it says it is skipped and passes.
+`--check` compares it. Both need the pinned Clang (`target/llvm`):
+without it `--check` says it is skipped and passes, or fails under
+`--require-clang`, as CI runs it. Without Clang's own headers (CI's
+installation leaves them out) `--check` takes its names from the committed
+and GCC tables, checks every row against the live Clang, and checks the
+row count and name digest `--write` records, so a deleted or added row
+fails too.
 """
 import argparse
+import hashlib
 from pathlib import Path
 import re
 import subprocess
@@ -137,6 +143,16 @@ def table():
     return "".join(rows)
 
 
+def summary(block):
+    """The line recording how many rows the table has and a digest of their
+    sorted names, which `--check` compares without Clang's own list, so a
+    row deleted or added by hand fails it."""
+    names = sorted(name for name, _ in entries(block))
+    digest = hashlib.sha256("\n".join(names).encode()).hexdigest()
+    # Two lines, which rustfmt's comment width leaves as they are.
+    return f"    // {len(names)} names, sha256 of the sorted names:\n    // {digest}\n"
+
+
 def entries(block):
     """The `(name, flags)` entries of a table block, however rustfmt wraps
     them."""
@@ -175,13 +191,16 @@ def main():
             # Without Clang's list, the committed rows are checked, and no
             # other name may be known to Clang.
             ok = sorted(entries(current)) == sorted(entries(rows))
+        # The recorded count and digest catch a row deleted or added by
+        # hand, which the live queries cannot see without Clang's list.
+        ok = ok and summary(current) in current
         if not ok:
             print(f"{TABLE.relative_to(ROOT)} differs from what the pinned Clang knows", file=sys.stderr)
             return 1
         source = NAMES.name if NAMES.is_file() else "the committed and GCC tables"
         print(f"checked {len(entries(current))} rows against {CLANG}, names from {source}")
         return 0
-    TABLE.write_text(head + START + rows + END + tail)
+    TABLE.write_text(head + START + summary(rows) + rows + END + tail)
     return 0
 
 

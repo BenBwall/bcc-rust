@@ -63,9 +63,10 @@ pub(in crate::translation_phases::semantic_analysis) fn clang_anywhere(
     Some(Spellings(CLANG[index].1))
 }
 
-/// Whether Clang knows `name` for any target bcc supports; a GCC
-/// attribute Clang knows only elsewhere (`target_version`) keeps GCC's
-/// spellings.
+/// Whether Clang knows `name` for any target bcc supports. A GCC
+/// attribute Clang knows only elsewhere (`target_version`) is not listed:
+/// it keeps GCC's spellings under GCC's identity and is unknown under
+/// Clang's (`catalog::rule`).
 pub(in crate::translation_phases::semantic_analysis) fn listed(name: &str) -> bool {
     clang_anywhere(name).is_some_and(|spellings| !spellings.contains(Spellings::OTHER_TARGETS_ONLY))
 }
@@ -117,6 +118,8 @@ const OTHER_TARGETS_ONLY: u16 = 1 << 8;
 /// Clang's attribute names in byte order, with their spellings.
 const CLANG: &[(&str, u16)] = &[
     // clang-spellings:start
+    // 404 names, sha256 of the sorted names:
+    // a05cb0aa0f01d596198c4674763f46a3adcf3554eb9a02f554a0dc3d6f9d58ba
     ("NSObject", GNU | CLANG_SCOPE),
     ("aarch64_sve_pcs", GNU | CLANG_SCOPE),
     ("aarch64_vector_pcs", GNU | CLANG_SCOPE),

@@ -40,6 +40,14 @@ class TableTests(unittest.TestCase):
         for name in ("export_name", "import_module", "import_name"):
             self.assertIn("WASM_ONLY", rows[name])
 
+    def test_the_recorded_count_and_digest_catch_a_deleted_row(self):
+        # Without Clang's own list, CI sees a deleted row only through them.
+        block = spellings.committed()[1]
+        self.assertIn(spellings.summary(block), block)
+        deleted = re.sub(r'\n\s*\("model", [A-Z0-9_| ]+\),', "", block, count=1)
+        self.assertNotEqual(deleted, block)
+        self.assertNotIn(spellings.summary(deleted), deleted)
+
     def test_check_is_skipped_visibly_without_the_pinned_clang(self):
         missing = Path(spellings.ROOT / "target" / "no-such-llvm" / "bin" / "clang")
         output = io.StringIO()
