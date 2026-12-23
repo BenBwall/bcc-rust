@@ -331,6 +331,8 @@ specifier|clang::modular_format|error|warning
 specifier|gnu::ms_abi|warning|warning
 specifier|gnu::ms_hook_prologue|warning|warning
 specifier|gnu::ms_struct|error|warning
+specifier|gnu::musttail|warning|warning
+specifier|clang::musttail|error|warning
 specifier|gnu::naked|error|warning
 specifier|gnu::near|error|warning
 specifier|gnu::neon_polyvector_type|warning|warning
@@ -1055,6 +1057,8 @@ pointer|clang::modular_format|error|warning
 pointer|gnu::ms_abi|warning|warning
 pointer|gnu::ms_hook_prologue|warning|warning
 pointer|gnu::ms_struct|warning|warning
+pointer|gnu::musttail|warning|warning
+pointer|clang::musttail|error|warning
 pointer|gnu::naked|warning|warning
 pointer|gnu::near|warning|warning
 pointer|gnu::neon_polyvector_type|warning|warning
@@ -1779,6 +1783,8 @@ array|clang::modular_format|error|warning
 array|gnu::ms_abi|warning|warning
 array|gnu::ms_hook_prologue|warning|warning
 array|gnu::ms_struct|warning|warning
+array|gnu::musttail|warning|warning
+array|clang::musttail|error|warning
 array|gnu::naked|warning|warning
 array|gnu::near|warning|warning
 array|gnu::neon_polyvector_type|warning|warning
@@ -2503,6 +2509,8 @@ function|clang::modular_format|error|warning
 function|gnu::ms_abi|warning|none
 function|gnu::ms_hook_prologue|warning|warning
 function|gnu::ms_struct|warning|warning
+function|gnu::musttail|warning|warning
+function|clang::musttail|error|warning
 function|gnu::naked|warning|warning
 function|gnu::near|warning|warning
 function|gnu::neon_polyvector_type|warning|warning
@@ -3227,6 +3235,8 @@ cconv-specifier|clang::modular_format|error|error
 cconv-specifier|gnu::ms_abi|warning|error
 cconv-specifier|gnu::ms_hook_prologue|warning|error
 cconv-specifier|gnu::ms_struct|error|error
+cconv-specifier|gnu::musttail|warning|error
+cconv-specifier|clang::musttail|error|error
 cconv-specifier|gnu::naked|error|error
 cconv-specifier|gnu::near|error|error
 cconv-specifier|gnu::neon_polyvector_type|warning|error
@@ -3951,6 +3961,8 @@ cconv-function|clang::modular_format|error|error
 cconv-function|gnu::ms_abi|error|error
 cconv-function|gnu::ms_hook_prologue|warning|error
 cconv-function|gnu::ms_struct|warning|error
+cconv-function|gnu::musttail|warning|error
+cconv-function|clang::musttail|error|error
 cconv-function|gnu::naked|warning|error
 cconv-function|gnu::near|warning|error
 cconv-function|gnu::neon_polyvector_type|warning|error
@@ -4675,6 +4687,8 @@ cconv-pointer|clang::modular_format|error|error
 cconv-pointer|gnu::ms_abi|warning|error
 cconv-pointer|gnu::ms_hook_prologue|warning|error
 cconv-pointer|gnu::ms_struct|warning|error
+cconv-pointer|gnu::musttail|warning|error
+cconv-pointer|clang::musttail|error|error
 cconv-pointer|gnu::naked|warning|error
 cconv-pointer|gnu::near|warning|error
 cconv-pointer|gnu::neon_polyvector_type|warning|error

@@ -594,8 +594,14 @@ mod tests {
         directory.write("attribute.c", &format!("{}{ADDRESS}", big[0]));
         // Each in its own diagnostic format's words.
         for (mode, warning) in [
-            ("--tcc-mode", "unknown attribute ignored: `scalar_storage_order`"),
-            ("--clang-mode", "unknown attribute 'scalar_storage_order' ignored"),
+            (
+                "--tcc-mode",
+                "unknown attribute ignored: `scalar_storage_order`",
+            ),
+            (
+                "--clang-mode",
+                "unknown attribute 'scalar_storage_order' ignored",
+            ),
         ] {
             let output = directory.bcc(mode, &["-c", "-o", "attribute.o", "attribute.c"]);
             succeeds(&output);
