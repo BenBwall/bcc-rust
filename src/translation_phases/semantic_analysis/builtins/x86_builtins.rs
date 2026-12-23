@@ -31,6 +31,10 @@ use crate::{
             Floating,
             SemanticErrorKind,
             expressions::ExpressionInfo,
+            functions::{
+                EnclosingOperands,
+                PendingImmediate,
+            },
             types::{
                 Scalar,
                 TypeId,
@@ -150,13 +154,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// The codes come from probing Clang 23 and GCC 14 (`gcc -O0`, the
     /// macro forms) on each intrinsic (`scripts/generate_avx512_headers.py`).
     /// In an operand the program never evaluates around the intrinsic
-    /// (`sizeof(_mm512_shuffle_epi32(a, 300))`, `typeof`), GCC checks
-    /// nothing, as it checks an immediate only when it expands the builtin,
-    /// but for one in a variable-length array's bound there, which the
-    /// operator evaluates; Clang keeps its errors for a scale or a rounding
-    /// operand but drops its range check, a warning it gives only where the
-    /// code runs (`-Wargument-outside-range`, `DiagRuntimeBehavior`), in a
-    /// bound too.
+    /// (`sizeof(_mm512_shuffle_epi32(a, 300))`, `_Alignof`, `_Generic`'s
+    /// controlling operand), GCC checks nothing, as it checks an immediate
+    /// only when it expands the builtin, and Clang keeps its errors for a
+    /// scale or a rounding operand but drops its range check, a warning it
+    /// gives only where the code runs (`-Wargument-outside-range`,
+    /// `DiagRuntimeBehavior`). Whether a `sizeof` or `typeof` operand is
+    /// evaluated follows from its type, known once it is analyzed, so such
+    /// a check waits for it ([`Self::operand_evaluated`]).
     /// GNU extension: GCC manual, "x86 Built-in Functions"; Clang extension:
     /// Clang Language Extensions, "Builtin Functions".
     pub(in crate::translation_phases::semantic_analysis) fn x86_immediate_rules(
@@ -165,7 +170,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         args: &[&'tu Expression<'tu>],
     ) -> ExpressionInfo<'tu> {
         let result = Self::expression_result(e, self.types.scalar(Scalar::Int));
-        let &[value, clang, gcc] = args else {
+        let &[value, clang, gcc_rule] = args else {
             self.error(
                 SemanticErrorKind::InvalidArgumentCount,
                 e.source_vectors,
@@ -180,7 +185,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 .filter(|_| info.ice)
                 .and_then(|v| this.wide.convert(v, 32, true).to_i128())
         };
-        let (Some(clang), Some(gcc)) = (code(self, clang), code(self, gcc)) else {
+        let (Some(clang), Some(gcc_rule)) = (code(self, clang), code(self, gcc_rule)) else {
             return result;
         };
         let info = self.expression_info(value);
@@ -194,17 +199,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         };
         let scale = |v: i128| matches!(v, 1 | 2 | 4 | 8);
         let rounding = |v: i128| matches!(v, 4 | 8..=11);
-        let unevaluated = self.unevaluated_beyond_innermost_sizeof();
-        let kind = if self.context.configuration.compiler_identity() == CompilerIdentity::Gcc {
-            // An array bound holding the call is no integer constant
-            // expression, so the array has variable length and `sizeof` or
-            // `typeof` evaluates the bound, and GCC expands the builtin.
-            // C99: §6.5.3.4p2, p. 80; PDF p. 92.
-            let evaluated = !unevaluated || self.array_bound_typing;
-            let Some(v) = constant(self, true).filter(|_| evaluated) else {
+        let gcc = self.context.configuration.compiler_identity() == CompilerIdentity::Gcc;
+        // Whether the check waits for the operands around it: every one of
+        // GCC's, which it makes when it expands the builtin, and Clang's
+        // range check, which it gives only where the code runs; Clang's
+        // scale and rounding checks hold everywhere.
+        let (kind, deferred) = if gcc {
+            let Some(v) = constant(self, true) else {
                 return result;
             };
-            match gcc {
+            let kind = match gcc_rule {
                 | 0 => None,
                 | 1000 => (!scale(v)).then_some(SemanticErrorKind::GccImmediate(
                     "the last argument must be scale 1, 2, 4, 8",
@@ -221,28 +225,55 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         ))
                     })
                 },
-            }
+            };
+            (kind, true)
         } else {
             let Some(v) = constant(self, clang <= 10) else {
                 return result;
             };
             match clang {
-                | 0 => None,
-                | 100 => (!scale(v)).then_some(SemanticErrorKind::ScaleImmediate),
-                | 101 => (!rounding(v)).then_some(SemanticErrorKind::RoundingImmediate),
-                | _ if unevaluated => None,
+                | 0 => (None, false),
+                | 100 => (
+                    (!scale(v)).then_some(SemanticErrorKind::ScaleImmediate),
+                    false,
+                ),
+                | 101 => (
+                    (!rounding(v)).then_some(SemanticErrorKind::RoundingImmediate),
+                    false,
+                ),
                 | rule => {
                     let high = (1 << (rule % 10)) - 1;
-                    (!(0..=high).contains(&v)).then(|| SemanticErrorKind::ImmediateOutOfRange {
-                        value: i64::try_from(v).unwrap_or(i64::MAX),
-                        low:   0,
-                        high:  i32::try_from(high).unwrap_or(i32::MAX),
-                    })
+                    let kind = (!(0..=high).contains(&v)).then(|| {
+                        SemanticErrorKind::ImmediateOutOfRange {
+                            value: i64::try_from(v).unwrap_or(i64::MAX),
+                            low:   0,
+                            high:  i32::try_from(high).unwrap_or(i32::MAX),
+                        }
+                    });
+                    (kind, true)
                 },
             }
         };
-        if let Some(kind) = kind {
-            self.error(kind, value.source_vectors, None, None);
+        let Some(kind) = kind else {
+            return result;
+        };
+        let operands = if deferred {
+            self.operands_beyond_innermost_sizeof()
+        } else {
+            EnclosingOperands::Evaluated
+        };
+        match operands {
+            | EnclosingOperands::Evaluated => self.error(kind, value.source_vectors, None, None),
+            | EnclosingOperands::Unevaluated => {},
+            | EnclosingOperands::Pending { sizeof, context } =>
+                self.functions.pending_immediates.push(PendingImmediate {
+                    kind,
+                    source: value.source_vectors,
+                    highlights: self.highlights,
+                    sizeof,
+                    context,
+                    clang: !gcc,
+                }),
         }
         result
     }

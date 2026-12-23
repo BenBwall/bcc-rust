@@ -949,11 +949,24 @@ blockers fixed and asked for the following.
     hardware's library results), all `nearbyint` and `cbrt` at `-O2` with
     constants; after, none. Clang 23's own `-O2 -frounding-math` build
     gets 56 of them wrong.
-  - Fixed: an out-of-range immediate inside an unevaluated `sizeof` or
-    `typeof` around the intrinsic is accepted, as Clang (whose range
+  - Fixed: an out-of-range immediate inside an operand the program never
+    evaluates around the intrinsic is accepted, as Clang (whose range
     check is a warning it gives only where the code runs) and GCC (which
     checks an immediate when it expands the builtin) accept it; Clang's
     scale and rounding-operand errors stay errors there, as in Clang.
+    Whether a `sizeof` or `typeof` operand is evaluated follows from its
+    type (C99 §6.5.3.4p2): GCC's when it has variable-length array type
+    (variably modified, under `typeof`), Clang's the same but only for an
+    expression operand, never a type name. Measured against Clang 23 and
+    GCC 13.3 on 110 programs (two review rounds' `imm/` sets): every
+    `sizeof`, `typeof`, `_Alignof` and `_Generic` form agrees under both
+    identities. The differences that remain are the same on `main`: a
+    variable-length array declaration's bound, where Clang accepts the
+    immediate; operands that only a constant condition leaves unevaluated
+    (`0 && E`, `1 ? 0 : E`, `if (0)`, an unselected `_Generic` association
+    or `__builtin_choose_expr` operand, `__builtin_constant_p`), which
+    both compilers accept and bcc refuses; and `_mm512_add_round_ps`,
+    which bcc does not provide.
   - Open: a floating immediate such as `1.5`, which GCC and Clang convert
     to `int` (`review5/bad/b8`). bcc's headers use the immediate in
     integer arithmetic: `__BCC_IMM` (`(I) & 0`) and the index arithmetic
