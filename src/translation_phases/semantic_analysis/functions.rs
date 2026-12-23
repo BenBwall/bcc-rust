@@ -2774,6 +2774,25 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         false
     }
 
+    /// [`Self::in_unevaluated_operand`] beyond the innermost `sizeof`: an
+    /// operand the program never evaluates around the `sizeof` in which a
+    /// header checks an intrinsic's immediate
+    /// (`__bcc_builtin_ia32_immediate`), so that the check knows the
+    /// intrinsic's own call is never evaluated either.
+    /// C99: §6.5.3.4p2, p. 80; PDF p. 92.
+    pub(super) fn unevaluated_beyond_innermost_sizeof(&self) -> bool {
+        self.functions
+            .sizeof
+            .is_some_and(|index| self.functions.sizeof_contexts[index].parent.is_some())
+            || self.unevaluated_operands > 0
+            || self.in_reference_context(|kind| {
+                matches!(
+                    kind,
+                    ReferenceContextKind::Typeof(_) | ReferenceContextKind::Unevaluated
+                )
+            })
+    }
+
     /// Whether the expression being analyzed is an operand the program does
     /// not evaluate: of `sizeof`, `typeof` or `_Alignof`, of a `_Generic`, or
     /// of a `&&`, `||` or `?:` that a constant decides. GCC calls this

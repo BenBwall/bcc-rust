@@ -149,6 +149,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// argument.
     /// The codes come from probing Clang 23 and GCC 14 (`gcc -O0`, the
     /// macro forms) on each intrinsic (`scripts/generate_avx512_headers.py`).
+    /// In an operand the program never evaluates around the intrinsic
+    /// (`sizeof(_mm512_shuffle_epi32(a, 300))`, `typeof`), GCC checks
+    /// nothing, as it checks an immediate only when it expands the builtin,
+    /// and Clang keeps its errors for a scale or a rounding operand but
+    /// drops its range check, a warning it gives only where the code runs
+    /// (`-Wargument-outside-range`, `DiagRuntimeBehavior`).
     /// GNU extension: GCC manual, "x86 Built-in Functions"; Clang extension:
     /// Clang Language Extensions, "Builtin Functions".
     pub(in crate::translation_phases::semantic_analysis) fn x86_immediate_rules(
@@ -186,8 +192,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         };
         let scale = |v: i128| matches!(v, 1 | 2 | 4 | 8);
         let rounding = |v: i128| matches!(v, 4 | 8..=11);
+        let unevaluated = self.unevaluated_beyond_innermost_sizeof();
         let kind = if self.context.configuration.compiler_identity() == CompilerIdentity::Gcc {
-            let Some(v) = constant(self, true) else {
+            let Some(v) = constant(self, true).filter(|_| !unevaluated) else {
                 return result;
             };
             match gcc {
@@ -216,6 +223,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | 0 => None,
                 | 100 => (!scale(v)).then_some(SemanticErrorKind::ScaleImmediate),
                 | 101 => (!rounding(v)).then_some(SemanticErrorKind::RoundingImmediate),
+                | _ if unevaluated => None,
                 | rule => {
                     let high = (1 << (rule % 10)) - 1;
                     (!(0..=high).contains(&v)).then(|| SemanticErrorKind::ImmediateOutOfRange {

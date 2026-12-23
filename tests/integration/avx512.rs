@@ -534,7 +534,10 @@ typedef int W __attribute__((vector_size(32)));
     /// compiler's header passes them to: Clang's range and scale, GCC's
     /// limits and words, which differ by intrinsic and form, as
     /// `scripts/probe_avx512_immediates.py` measured; a masked form says so
-    /// once.
+    /// once. In an operand never evaluated around the intrinsic (`sizeof`,
+    /// `typeof`), GCC checks nothing and Clang only the scale and the
+    /// rounding operand, its range check being a warning it gives only
+    /// where the code runs.
     #[test]
     fn immediates_are_checked_as_each_compiler_checks_them() {
         let head = "#include <immintrin.h>\n";
@@ -582,6 +585,32 @@ typedef int W __attribute__((vector_size(32)));
             (
                 "clang",
                 "__m512i f(__m512i a) { return _mm512_ternarylogic_epi32(a, a, a, 300); }",
+                None,
+            ),
+            (
+                "clang",
+                "int n = sizeof(_mm512_shuffle_epi32(_mm512_setzero_si512(), 300));",
+                None,
+            ),
+            (
+                "gcc",
+                "int n = sizeof(_mm512_shuffle_epi32(_mm512_setzero_si512(), 300));",
+                None,
+            ),
+            (
+                "clang",
+                "int f(__m512i a) { typeof(_mm512_extracti32x4_epi32(a, 4)) v = {0}; return \
+                 sizeof v; }",
+                None,
+            ),
+            (
+                "clang",
+                "int n = sizeof(_mm512_i32gather_ps(_mm512_setzero_si512(), (void *)0, 3));",
+                Some("scale argument must be 1, 2, 4, or 8"),
+            ),
+            (
+                "gcc",
+                "int n = sizeof(_mm512_i32gather_ps(_mm512_setzero_si512(), (void *)0, 3));",
                 None,
             ),
         ] {
