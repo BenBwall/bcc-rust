@@ -7,6 +7,7 @@
 #[expect(
     clippy::disallowed_types,
     clippy::disallowed_macros,
+    clippy::disallowed_methods,
     reason = "Tests own command inputs and captured output."
 )]
 mod tests {
