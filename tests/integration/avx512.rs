@@ -863,6 +863,8 @@ typedef int W __attribute__((vector_size(32)));
     /// never the reverse.
     #[test]
     fn gcc_checks_immediates_in_the_code_its_fold_keeps() {
+        use std::fmt::Write as _;
+
         const FORMS: [&str; 11] = [
             "if (@) { r = E; }",
             "r = (@) ? E : r;",
@@ -1011,9 +1013,10 @@ typedef int W __attribute__((vector_size(32)));
                     } else {
                         ""
                     };
-                    text += &format!(
+                    _ = writeln!(
+                        text,
                         "int f_{name}_{index}(__m512i a, int k) {{ const int n = 0; \
-                         {constexpr}int r = 0; {} return r; }}\n",
+                         {constexpr}int r = 0; {} return r; }}",
                         form.replace('E', E).replace('@', condition),
                     );
                     if verdict == '1' {
@@ -1030,9 +1033,10 @@ typedef int W __attribute__((vector_size(32)));
                     ("O0", '1')
                 };
                 let line = text.lines().count() + 1;
-                text += &format!(
+                _ = writeln!(
+                    text,
                     "__attribute__((optimize(\"{own}\"))) int f_own(__m512i a) {{ const int n = \
-                     0; int r = 0; if (n) {{ r = {E}; }} return r; }}\n"
+                     0; int r = 0; if (n) {{ r = {E}; }} return r; }}"
                 );
                 if verdict == '1' {
                     expected.push(line);
