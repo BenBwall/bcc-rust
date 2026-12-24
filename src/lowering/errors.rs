@@ -104,6 +104,15 @@ pub(crate) enum LoweringErrorKind {
         builtin: &'static str,
         feature: &'static str,
     },
+    /// An `asm` operand of 32 (64) bytes in an `x` or `v` register, in a
+    /// function without AVX (AVX-512F), whose registers hold at most 16
+    /// (32) bytes: GCC's "impossible constraint", Clang's "invalid input
+    /// size" or "invalid output size" for the constraint as written.
+    /// GNU extension: GCC manual, "Machine Constraints", x86 family.
+    AsmVectorSize {
+        output:     bool,
+        constraint: StringCacheId,
+    },
     /// `caller` calls the external function `routine` by name, or reads the
     /// external object, which the unit gives to something else
     /// (`runtime_calls.rs`).
@@ -532,6 +541,7 @@ impl LoweringErrorKind {
                 "an always_inline function needs a target feature the calling function lacks",
             | Self::BuiltinFeature { .. } =>
                 "a builtin needs a target feature the calling function lacks",
+            | Self::AsmVectorSize { .. } => "impossible constraint in 'asm'",
             | Self::RuntimeName { .. } => "a runtime symbol's name is taken",
             | Self::MustTailCleanup => "cannot perform a tail call from this return statement",
         }
@@ -604,6 +614,13 @@ impl ToDiagnostic for LoweringError {
                          support for '{feature}'"
                     )
                 }
+            },
+            | LoweringErrorKind::AsmVectorSize { output, constraint }
+                if context.configuration.compiler_identity() != CompilerIdentity::Gcc =>
+            {
+                let constraint = context.string_cache.at(constraint).trim_matches('"');
+                let role = if output { "output" } else { "input" };
+                format_in!(arena, "invalid {role} size for constraint '{constraint}'")
             },
             | LoweringErrorKind::BuiltinFeature { builtin, feature } =>
                 if context.configuration.compiler_identity() == CompilerIdentity::Gcc {

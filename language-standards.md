@@ -1472,7 +1472,18 @@ goto labels; file assembly and declarator assembly labels have explicit AST
 variants. Semantic analysis checks statement-level assembly (constraints,
 operand lvalues and constants, clobbers, template references and goto
 labels) and retains it for lowering; see
-[middle-end.md](middle-end.md#gnu-inline-assembly-2026-10-26). A known
+[middle-end.md](middle-end.md#gnu-inline-assembly-2026-10-26). The x86
+`x` and `v` constraints ([GCC Machine Constraints](https://gcc.gnu.org/onlinedocs/gcc/Machine-Constraints.html))
+take scalars, 16-byte values and vectors of 32 and 64 bytes in `%ymm` and
+`%zmm` registers on both back ends, with the `%x`, `%t` and `%g`
+modifiers ([x86 Operand Modifiers](https://gcc.gnu.org/onlinedocs/gcc/Extended-Asm.html#x86-Operand-Modifiers)),
+when the function has AVX (32 bytes) or AVX-512F (64 bytes); without it the
+operand is GCC's "impossible constraint in 'asm'" or Clang's "invalid
+input size for constraint 'x'", and GCC's silent drop of an output-only
+statement is not copied. The native back end keeps `v` to the low sixteen
+registers; see
+[middle-end.md](middle-end.md#vector-operands-in-ymm-and-zmm-registers-2026-12-24).
+A known
 difference: GCC accepts an empty input constraint (`"" (x)`), and GCC and
 Clang an empty alternative in one (`",r"`, `"=r,"`); bcc refuses both under
 either identity. A declarator

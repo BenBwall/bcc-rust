@@ -3513,7 +3513,7 @@ back end keeps in two general registers) goes in through a temporary that
 `fp128` with the `x` constraint. The
 listing writes the substituted template between `#APP` and `#NO_APP`; the
 direct object encoder cannot read it, so such a module is assembled by the
-bundled clang and `--native-object` refuses it. Operand modifiers outside `b h w k q V z a x`
+bundled clang and `--native-object` refuses it. Operand modifiers outside `b h w k q V z a x t g`
 (registers), `a H` (memory) and `c P p a n` (immediates) are refused, as is
 a clobber of `%rsp` or `%rbp`; see
 [docs/design/native-backend.md](docs/design/native-backend.md).
@@ -3563,6 +3563,65 @@ and through the native back end with and without the bcc optimizer;
 `backend/native/tests/inline_asm.rs` checks register choice, template
 substitution, saved registers, flag outputs, fully spilled functions and
 the native refusals.
+
+### Vector operands in `%ymm` and `%zmm` registers (2026-12-24)
+
+GCC's `x` and `v` constraints (GCC manual, "Machine Constraints", x86
+family: `x` any SSE register, `v` any EVEX-encodable one, `%xmm0`-`%xmm31`)
+take a 32- or 64-byte vector into a `%ymm` or `%zmm` register, as an input,
+an output, a `+` operand, a matching input (`"0"`) or the register
+alternative of `xm` and `vm`; 16-byte operands keep the path above. The
+function that holds the statement needs AVX for 32 bytes and AVX-512F for 64
+(its `target` attribute or the command line's `-m` options,
+`caller_vector_features`). Without it GCC's identity reports "impossible
+constraint in 'asm'" and Clang's "invalid input size for constraint 'x'" or
+"invalid output size for constraint '=x'" (`LoweringErrorKind::AsmVectorSize`,
+an error at the operand). One deviation: GCC 13.3 reports only an input,
+and drops a statement whose output alone lacks the feature; bcc reports
+both. The template modifiers `%x`, `%t` and `%g` name the `%xmm`, `%ymm` and
+`%zmm` register of an operand (GCC manual, "x86 Operand Modifiers"), and
+clobbers name any width (`"ymm1"`, `"zmm16"`, `"k1"`, `registers.rs`).
+
+The IR has no vector values, so a vector operand is
+`AsmConstraint::Vector { bytes, extended }` (`x32`, `v64` in the text) whose
+value is the `ptr` to its object: for an input the object holding its
+value, for an output the object it is stored to, for a `+` operand both,
+and a matching input names the output and passes its own address. The LLVM
+back end loads each input as `<N x i64>` before the call, passes Clang's `x`
+or `v`, and stores each result after it, so LLVM's register allocator
+chooses among `%xmm0`-`%xmm15` for `x` and `%xmm0`-`%xmm31` for `v` (with
+AVX-512) and reports "inline assembly requires more registers than
+available" where none is left, as for Clang. The native back end gives the
+operand a register of the SSE class (`%xmm0`-`%xmm13` in its allocation
+order, then the spill scratch registers `%xmm14` and `%xmm15`, which hold
+nothing between the vector's load and store unless another output of the
+statement is copied out of an SSE register), loads each input with `vmovups`
+right before the statement, stores each output right after it, and then
+runs `vzeroupper`, which keeps every scalar in a low half, as GCC and Clang
+clear the upper halves before returning. It keeps no `%xmm16`-`%xmm31`, so
+`v` takes only the low sixteen there, and a statement that leaves none is
+refused by name ("inline assembly with more register operands than free
+registers"). On Win64, `%xmm6`-`%xmm15` are callee-saved in their low 128
+bits only, which both back ends save when a statement's operand or clobber
+lands there; the upper halves are the caller's to keep. The interpreter
+refuses every `asm` statement, these included.
+
+Evidence: `tests/integration/inline_asm_vectors.rs` checks the IR LLVM
+receives, the native listing (loads, the template's register names under
+each modifier, the store, `vzeroupper`), each width's feature in both
+identities, the refusals, Win64's saved registers, and runs programs of
+every operand form, register pressure, and each of the sixteen low
+registers as the only one left, through both back ends at O0 and O2 where
+the host has AVX2 or AVX-512F. A differential of 352 generated statements
+(moves, integer and floating arithmetic, shuffles, blends, inputs, outputs,
+`+` and matching operands, early clobbers, `xm`, modifiers, clobber sets
+and the sixteen-register sweep, under `target` attributes and under
+`-mavx2`/`-mavx512f`) compared every value with Clang 23 at O0: Clang and
+GCC 13.3 at O0 and O2 and bcc's eight configurations (both identities, both
+back ends, O0 and O2) agree on all 3,872 results. libdeflate 1.22, whose
+`adler32_template.h` keeps up to twelve `%zmm` operands of `"+v"` in one
+statement, builds and passes its tests under the GCC and Clang
+personalities on both back ends.
 
 ## GCC's builtin setjmp and longjmp (2026-10-27)
 

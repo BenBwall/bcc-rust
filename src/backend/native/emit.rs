@@ -2301,7 +2301,23 @@ fn write_asm_operand(
             | Some(b'V') => out.write_str(register.name(Width::B64)),
             | Some(b'z') => out.write_char(width.suffix()),
             | Some(b'a') => write!(out, "({})", RegName(register, Width::B64)),
+            // An SSE register's `%ymm` and `%zmm` names.
+            | Some(b't') => write!(out, "%ymm{}", register.index() - 16),
+            | Some(b'g') => write!(out, "%zmm{}", register.index() - 16),
             | _ => write!(out, "{}", RegName(register, width)),
+        },
+        // A vector register by the name of its width, or the width the
+        // modifier asks: `x` the `%xmm`, `t` the `%ymm`, `g` the `%zmm` one.
+        | AsmLocation::Vector(register, bytes) => {
+            let prefix = match modifier {
+                | Some(b'x') => "xmm",
+                | Some(b't') => "ymm",
+                | Some(b'g') => "zmm",
+                | _ if bytes == 64 => "zmm",
+                | _ => "ymm",
+            };
+            // The general registers come first in `PReg`'s numbering.
+            write!(out, "%{prefix}{}", register.index() - 16)
         },
         // The top of the x87 stack is `%st`, as GCC and Clang print it.
         | AsmLocation::X87(0) => out.write_str("%st"),

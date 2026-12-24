@@ -10,7 +10,9 @@
 //! input shares its output's. `%rsp`, `%rbp` (the frame pointer) and the
 //! allocator's spill scratch registers (`%xmm14`, `%xmm15`, and `%r10` and
 //! `%r11` unless an operand fixes either, `spill_scratch`) are never
-//! assigned. Inputs are
+//! assigned, except that a `%ymm` or `%zmm` operand, loaded from and stored
+//! to its object right beside the statement, may take `%xmm14` or `%xmm15`
+//! when no other register is free. Inputs are
 //! materialized first and then copied into their registers; a memory
 //! operand in a frame object or at a defined symbol is written as that
 //! operand, any other passes its address in a register (shared by operands
@@ -205,6 +207,9 @@ impl Selector<'_, '_, '_> {
         // The operands that take a free register of their class, with the
         // registers each may take, most constrained first.
         let taken = outputs.union(inputs);
+        let sse_outputs = operands
+            .iter()
+            .any(|operand| operand.output && matches!(operand.constraint, AsmConstraint::Sse));
         let mut pending = ArenaVec::new_in(self.arena);
         for (index, (operand, &value)) in operands.iter().zip(values).enumerate() {
             if registers[index].is_some() {
@@ -212,7 +217,7 @@ impl Selector<'_, '_, '_> {
             }
             let (class, mask) = match operand.constraint {
                 | AsmConstraint::General(mask) => (RegClass::Gpr, mask),
-                | AsmConstraint::Sse => (RegClass::Xmm, u16::MAX),
+                | AsmConstraint::Sse | AsmConstraint::Vector { .. } => (RegClass::Xmm, u16::MAX),
                 // A frame object or a defined symbol is addressed directly,
                 // and operands at one address (a `+m` output and its read)
                 // share the register that holds it.
@@ -249,6 +254,16 @@ impl Selector<'_, '_, '_> {
             // registers where the function gave them up, and, for an output
             // that is not early-clobber, the registers fixed inputs hold,
             // since the statement reads its inputs before it writes.
+            // A vector moves between its object and its register with no
+            // other instruction that could need the spill scratch registers
+            // between them, so it may take `%xmm14` or `%xmm15` once the
+            // allocation order is exhausted, unless another output of the
+            // statement is copied out of an SSE register.
+            if matches!(operand.constraint, AsmConstraint::Vector { .. }) && !sse_outputs {
+                candidates.extend(SCRATCH_XMM.into_iter().filter(|&register| {
+                    !clobbered.contains(register) && !taken.contains(register)
+                }));
+            }
             if class == RegClass::Gpr {
                 if self.func.scratch != SCRATCH {
                     candidates.extend(
@@ -304,6 +319,9 @@ impl Selector<'_, '_, '_> {
         // The 16-byte inputs of SSE registers, each stored to a temporary
         // from which `movups` loads its register.
         let mut quadwords = ArenaVec::new_in(self.arena);
+        // The vector inputs of `%ymm` and `%zmm` registers, loaded from
+        // their objects with `vmovups`.
+        let mut vectors = ArenaVec::new_in(self.arena);
         let mut locations = ArenaVec::with_capacity_in(operands.len(), self.arena);
         for (index, (operand, &value)) in operands.iter().zip(values).enumerate() {
             let register = registers[index];
@@ -323,6 +341,17 @@ impl Selector<'_, '_, '_> {
                 | AsmConstraint::X87(_) | AsmConstraint::Tied(_)
                     if stack_position(index).is_some() =>
                     AsmLocation::X87(stack_position(index).unwrap_or(0)),
+                // A vector, or an input tied to one, in the register of its
+                // width; an input is loaded from the object at its `ptr`.
+                | AsmConstraint::Vector { .. } | AsmConstraint::Tied(_)
+                    if let Some(bytes) = vector_bytes(operands, index, bytes_of(operand)) =>
+                {
+                    let register = register.expect("a vector operand has a register");
+                    if !operand.output {
+                        vectors.push((register, vector_form(bytes), self.address(value)));
+                    }
+                    AsmLocation::Vector(register, bytes)
+                },
                 | _ => {
                     let register = register.expect("a register operand has a register");
                     if !operand.output && sse_quadword(register, operand.ty) {
@@ -386,10 +415,19 @@ impl Selector<'_, '_, '_> {
                 mem,
             });
         }
+        for &(register, form, mem) in &vectors {
+            self.emit(MInst::VectorMove {
+                form,
+                load: true,
+                reg: Reg::Phys(register),
+                mem,
+            });
+        }
         let used = moves
             .iter()
             .map(|&(register, _)| register)
             .chain(quadwords.iter().map(|&(register, _)| register))
+            .chain(vectors.iter().map(|&(register, ..)| register))
             .fold(PRegSet::EMPTY, PRegSet::with);
         let defined = registers
             .iter()
@@ -415,6 +453,17 @@ impl Selector<'_, '_, '_> {
                     results.push((dst, pointer, operand.ty));
                 },
                 | AsmConstraint::Memory | AsmConstraint::X87(_) => {},
+                // A vector output is stored to its object from its register.
+                | AsmConstraint::Vector { bytes, .. } => {
+                    let register = registers[index].expect("a vector output has a register");
+                    let mem = self.address(pointer);
+                    self.emit(MInst::VectorMove {
+                        form: vector_form(bytes),
+                        load: false,
+                        reg: Reg::Phys(register),
+                        mem,
+                    });
+                },
                 // A 16-byte output is stored from its register with `movups`.
                 | _ if let Some(register) = registers[index]
                     && sse_quadword(register, operand.ty) =>
@@ -434,6 +483,16 @@ impl Selector<'_, '_, '_> {
                     results.push((dst, pointer, operand.ty));
                 },
             }
+        }
+        // The statement left values in the upper halves of the vector
+        // registers, and its outputs are stored: `vzeroupper` spares the
+        // SSE code after it the transition, as GCC and Clang do before
+        // returning. It keeps the low 128 bits, where any scalar lives.
+        if operands
+            .iter()
+            .any(|operand| matches!(operand.constraint, AsmConstraint::Vector { .. }))
+        {
+            self.emit(MInst::VZero { all: false });
         }
         if let Some(plan) = x87
             && optional.is_none()
@@ -780,6 +839,38 @@ fn condition_code(condition: u8) -> Cond {
 /// values an SSE register holds whole (`__int128`, `__float128`, a vector),
 /// which a temporary passes in and out, as GCC moves it with `movdqa`.
 /// GNU extension: GCC manual, "Machine Constraints", x86 family (`x`).
+/// The bytes of the vector register operand `index` takes: its own, or for
+/// an input tied to a vector output that output's; `None` for any other
+/// operand. `own` is the operand's own width if it is a vector.
+fn vector_bytes(operands: &[crate::ir::AsmOperand], index: usize, own: Option<u8>) -> Option<u8> {
+    match operands[index].constraint {
+        | AsmConstraint::Vector { .. } => own,
+        | AsmConstraint::Tied(output) => match operands.get(output as usize)?.constraint {
+            | AsmConstraint::Vector { bytes, .. } => Some(bytes),
+            | _ => None,
+        },
+        | _ => None,
+    }
+}
+
+/// A vector operand's own width.
+fn bytes_of(operand: &crate::ir::AsmOperand) -> Option<u8> {
+    match operand.constraint {
+        | AsmConstraint::Vector { bytes, .. } => Some(bytes),
+        | _ => None,
+    }
+}
+
+/// The form of a move of a vector of `bytes`: `vmovups` of a `%ymm` or,
+/// with AVX-512F, a `%zmm` register.
+fn vector_form(bytes: u8) -> VectorForm {
+    if bytes == 64 {
+        VectorForm::Evex512
+    } else {
+        VectorForm::Vex256
+    }
+}
+
 fn sse_quadword(register: PReg, ty: crate::ir::Type) -> bool {
     register.class() == RegClass::Xmm && matches!(ty, crate::ir::Type::I128 | crate::ir::Type::F128)
 }

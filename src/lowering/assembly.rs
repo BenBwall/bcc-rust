@@ -38,6 +38,7 @@ use super::{
     FunctionLowerer,
     Item,
     LoweringError,
+    LoweringErrorKind,
     Operand,
     Place,
     Task,
@@ -179,7 +180,11 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
                     ));
                 } else if operand.role == AsmRole::Update {
                     let current = next()?;
-                    let value = if widened.is_some() {
+                    let value = if matches!(descriptor.constraint, AsmConstraint::Vector { .. }) {
+                        // The vector is read from its object before the
+                        // assembly and written back to it after.
+                        self.memory_operand(current, source)?.0
+                    } else if widened.is_some() {
                         self.tied_value(current, descriptor.ty, source)?
                     } else {
                         self.register_value(current, descriptor.ty, source)?
@@ -475,6 +480,21 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
         borrowed: Option<&mut u16>,
     ) -> Result<(AsmOperand, Value, Option<Type>), LoweringError> {
         let source = operand.expression.source_vectors;
+        if let AsmOperandKind::Register(AsmRegisterClass::Vector { extended }) = operand.kind {
+            let (address, _, bytes) = self.memory_operand(place, source)?;
+            let constraint = self.vector_constraint(operand, bytes, extended)?;
+            return Ok((
+                AsmOperand {
+                    output: true,
+                    early_clobber: operand.early_clobber,
+                    constraint,
+                    ty: Type::Ptr,
+                    bytes,
+                },
+                address,
+                None,
+            ));
+        }
         if operand.kind == AsmOperandKind::Memory {
             let (address, ty, bytes) = self.memory_operand(place, source)?;
             return Ok((
@@ -560,6 +580,9 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
                 continue;
             };
             let output_facts = &facts.operands[output as usize];
+            if let AsmOperandKind::Register(AsmRegisterClass::Vector { .. }) = output_facts.kind {
+                continue;
+            }
             let info = self.info(output_facts.expression)?;
             let own = self.register_type(info.ty.unqualified(), source)?;
             let info = self.info(operand.expression)?;
@@ -610,6 +633,18 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
                     address,
                 )
             },
+            | AsmOperandKind::Register(AsmRegisterClass::Vector { extended }) => {
+                let item = item.ok_or_else(missing)?;
+                let (address, _, bytes) = self.memory_operand(item, source)?;
+                let constraint = self.vector_constraint(operand, bytes, extended)?;
+                (
+                    AsmOperand {
+                        bytes,
+                        ..descriptor(constraint, Type::Ptr)
+                    },
+                    address,
+                )
+            },
             | AsmOperandKind::Register(class) => {
                 let item = item.ok_or_else(missing)?;
                 let value_type = self.register_type(item.ty, source)?;
@@ -623,6 +658,16 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
                 let (tied, _) = outputs.get(output as usize).ok_or_else(|| {
                     LoweringError::missing("a tied asm output is missing", source)
                 })?;
+                if let AsmConstraint::Vector { .. } = tied.constraint {
+                    // The input's vector, of the output's type, is loaded
+                    // into the output's register.
+                    let (address, _, _) = self.memory_operand(item, source)?;
+                    return Ok((
+                        descriptor(AsmConstraint::Tied(output), Type::Ptr),
+                        address,
+                        None,
+                    ));
+                }
                 let own = self.register_type(item.ty, source)?;
                 if own.is_int() && own.bits() < tied.ty.bits() {
                     print = Some(own);
@@ -660,6 +705,40 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
                 return Err(LoweringError::missing("a flag operand is an input", source)),
         };
         Ok((descriptor, value, print))
+    }
+
+    /// The IR constraint of a vector operand of `bytes` in an `x` or `v`
+    /// register (`extended`): a `%ymm` register needs AVX in the function's
+    /// code and a `%zmm` register AVX-512F, as both compilers require,
+    /// GCC's "impossible constraint in 'asm'" and Clang's "invalid input
+    /// size" ("output size") otherwise.
+    /// GNU extension: GCC manual, "Machine Constraints", x86 family.
+    fn vector_constraint(
+        &self,
+        operand: &AsmOperandFacts<'tu>,
+        bytes: u32,
+        extended: bool,
+    ) -> Result<AsmConstraint, LoweringError> {
+        let source = operand.expression.source_vectors;
+        let (avx, avx512) = self.unit.caller_vector_features(self.record.binding);
+        let allowed = match bytes {
+            | 32 => avx,
+            | 64 => avx512,
+            | _ => false,
+        };
+        if !allowed {
+            return Err(LoweringError {
+                kind:   LoweringErrorKind::AsmVectorSize {
+                    output:     operand.role.writes(),
+                    constraint: operand.constraint,
+                },
+                source: Some(source),
+            });
+        }
+        Ok(AsmConstraint::Vector {
+            bytes: u8::try_from(bytes).unwrap_or(0),
+            extended,
+        })
     }
 
     /// The address of a memory operand's lvalue, the scalar type it holds
@@ -1004,7 +1083,7 @@ fn register_class(
             };
             Ok((AsmConstraint::X87(register), ty))
         },
-        | AsmRegisterClass::Other(_) => Err(unsupported()),
+        | AsmRegisterClass::Other(_) | AsmRegisterClass::Vector { .. } => Err(unsupported()),
     }
 }
 

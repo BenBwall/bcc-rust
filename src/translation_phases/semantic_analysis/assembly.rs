@@ -528,6 +528,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 expression: operand.expression,
                 role,
                 kind,
+                constraint: operand.constraint.contents,
                 early_clobber: constraint.early_clobber,
             });
         }
@@ -594,6 +595,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             Some(AsmOperandKind::Register(
                                 AsmRegisterClass::General(_)
                                     | AsmRegisterClass::Sse
+                                    | AsmRegisterClass::Vector { .. }
                                     | AsmRegisterClass::Other(_)
                             ))
                         )
@@ -659,7 +661,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
             // GCC's front end makes the object of an operand that must be
             // in memory addressable.
-            if constraint.general == 0 && !constraint.sse && constraint.other.is_none() {
+            if constraint.general == 0 && constraint.sse.is_none() && constraint.other.is_none() {
                 self.note_gcc_addressable(info.expression);
             }
             return Ok(AsmOperandKind::Memory);
@@ -717,7 +719,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
             // GCC's front end makes the object of an operand that must be
             // in memory addressable.
-            if constraint.general == 0 && !constraint.sse && constraint.other.is_none() {
+            if constraint.general == 0 && constraint.sse.is_none() && constraint.other.is_none() {
                 self.note_gcc_addressable(info.expression);
             }
             return Ok(AsmOperandKind::Memory);
@@ -754,7 +756,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 float == target_float && (!float || bits == target),
             | _ =>
                 value == self.value_type_of(output_info.ty)
-                    && (self.arithmetic(value) || self.sse_quadword(value)),
+                    && (self.arithmetic(value)
+                        || self.sse_quadword(value)
+                        || self.wide_vector(value)),
         };
         if !fits {
             return Err(AsmFault::TiedType);
@@ -930,8 +934,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if constraint.general != 0 && self.assembly_register_bits(ty).is_some() {
             return Some(AsmRegisterClass::General(constraint.general));
         }
-        if constraint.sse && (self.assembly_register_bits(ty).is_some() || self.sse_quadword(ty)) {
+        if constraint.sse.is_some()
+            && (self.assembly_register_bits(ty).is_some() || self.sse_quadword(ty))
+        {
             return Some(AsmRegisterClass::Sse);
+        }
+        if constraint.sse.is_some() && self.wide_vector(ty) {
+            return Some(AsmRegisterClass::Vector {
+                extended: constraint.sse == Some(constraints::SseRegisters::Extended),
+            });
         }
         let arithmetic = self.arithmetic(ty) || self.pointer_target(ty).is_some();
         constraint
@@ -994,6 +1005,20 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             )
     }
 
+    /// Whether `ty` is a vector of 32 or 64 bytes, which a `%ymm` or `%zmm`
+    /// register holds whole; lowering checks that the function has AVX or
+    /// AVX-512F for it.
+    /// GNU extension: GCC manual, "Machine Constraints", x86 family (`x`,
+    /// `v`).
+    fn wide_vector(&self, ty: TypeId) -> bool {
+        let ty = self.value_type_of(ty);
+        self.vector(ty).is_some()
+            && self
+                .types
+                .layout(ty)
+                .is_some_and(|layout| matches!(layout.size, 32 | 64))
+    }
+
     /// Whether `ty` is an array, structure or union, whose object a register
     /// operand moves as its bytes.
     fn byte_aggregate(&self, ty: TypeId) -> bool {
@@ -1009,7 +1034,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// general registers or an SSE register in GCC and Clang, which bcc
     /// does not model, as it does not for `__int128`.
     fn impossible_register(&self, ty: TypeId, constraint: &Constraint<'_>) -> bool {
-        let register = constraint.general != 0 || constraint.sse || constraint.other.is_some();
+        let register =
+            constraint.general != 0 || constraint.sse.is_some() || constraint.other.is_some();
         register
             && self.byte_aggregate(ty)
             && !matches!(
