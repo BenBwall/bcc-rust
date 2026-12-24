@@ -424,11 +424,11 @@ pub(crate) const MAX_COMMIT_AHEAD: usize = HUGE_PAGE;
 #[cfg(all(test, not(all(target_os = "linux", not(miri)))))]
 pub(crate) const MAX_COMMIT_AHEAD: usize = MAX_COMMIT_STEP;
 
-/// Per-thread totals of live regions, for `--memory-report`, tests and
-/// benchmarks. Regions are neither `Send` nor `Sync`, so each one is counted
-/// on the thread that owns it: a compilation's on its worker. The totals
-/// change only as a region is reserved, commits a step or is released, a
-/// few hundred times in a compilation, never per allocation.
+/// Per-thread totals of live regions, for tests and benchmarks, and the
+/// process-wide committed total and peak `--memory-report` gives. Regions are
+/// neither `Send` nor `Sync`, so each one is counted on the thread that owns
+/// it. The totals change only as a region is reserved, commits a step or is
+/// released, a few hundred times in a compilation, never per allocation.
 #[cfg_attr(
     windows,
     expect(
@@ -437,7 +437,13 @@ pub(crate) const MAX_COMMIT_AHEAD: usize = MAX_COMMIT_STEP;
     )
 )]
 pub(crate) mod accounting {
-    use std::cell::Cell;
+    use std::{
+        cell::Cell,
+        sync::atomic::{
+            AtomicUsize,
+            Ordering,
+        },
+    };
 
     /// Live regions, their reserved address space, and their committed bytes.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -458,10 +464,25 @@ pub(crate) mod accounting {
         static PEAK: Cell<Usage> = const { Cell::new(NONE) };
     }
 
+    /// The bytes every thread's regions hold committed now, and the most
+    /// they held at once since the process started: `--memory-report`'s
+    /// figure, which counts a thread that renders output beside the
+    /// compilation worker too.
+    static PROCESS_COMMITTED: AtomicUsize = AtomicUsize::new(0);
+    static PROCESS_PEAK: AtomicUsize = AtomicUsize::new(0);
+
     pub(super) fn update(change: impl FnOnce(&mut Usage)) {
         let mut live = LIVE.get();
+        let before = live.committed;
         change(&mut live);
         LIVE.set(live);
+        if live.committed > before {
+            let grown = live.committed - before;
+            let total = PROCESS_COMMITTED.fetch_add(grown, Ordering::Relaxed) + grown;
+            _ = PROCESS_PEAK.fetch_max(total, Ordering::Relaxed);
+        } else if live.committed < before {
+            _ = PROCESS_COMMITTED.fetch_sub(before - live.committed, Ordering::Relaxed);
+        }
         let peak = PEAK.get();
         PEAK.set(Usage {
             regions:   peak.regions.max(live.regions),
@@ -476,7 +497,14 @@ pub(crate) mod accounting {
         LIVE.get()
     }
 
+    /// The most bytes all threads' regions held committed at once since the
+    /// process started. An earlier compilation's peak stays in it.
+    pub(crate) fn process_peak() -> usize {
+        PROCESS_PEAK.load(Ordering::Relaxed)
+    }
+
     /// Each total's largest value on this thread since the last reset.
+    #[cfg(any(test, feature = "benchmarking-internals"))]
     pub(crate) fn peak() -> Usage {
         PEAK.get()
     }

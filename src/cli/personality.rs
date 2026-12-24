@@ -111,6 +111,8 @@ pub(super) fn run(
                 arguments,
                 stdin,
             } => {
+                // What the program writes to stderr may end mid-line.
+                super::memory_report::note_program_ran();
                 let mut command = Command::new(&program);
                 _ = command.args(arguments);
                 #[cfg(unix)]

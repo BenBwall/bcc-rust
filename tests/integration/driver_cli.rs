@@ -12,6 +12,7 @@
 #[cfg(test)]
 mod tests {
     use std::{
+        fmt::Write as _,
         io::Write as _,
         path::{
             Path,
@@ -96,12 +97,9 @@ mod tests {
         cfg!(all(target_os = "linux", target_env = "gnu")) && Path::new("/usr/lib").is_dir()
     }
 
-    /// `--memory-report` writes exactly one line per process, the last on
-    /// stderr, after every unit, `-save-temps` file, assembler input and
-    /// link step, after errors and the nesting limit, natively and through
-    /// `-Xbcc` under every personality. An argument error writes none.
-    #[test]
-    fn memory_report_is_one_line_last_on_stderr() {
+    /// A project for the `--memory-report` tests: units that compile, fail,
+    /// nest past a small limit, run, and leave a line of stderr unfinished.
+    fn memory_report_project() -> Project {
         let project = Project::new();
         for (name, text) in [
             ("good.c", "int good(void) { return 1; }\n"),
@@ -109,24 +107,43 @@ mod tests {
             ("prog.c", "int main(void) { return 3; }\n"),
             ("bad.c", "int x = 1 2;\n"),
             ("extra.s", ".globl extra\nextra:\n ret\n"),
+            (
+                "partial.c",
+                "typedef struct _IO_FILE FILE;\nextern FILE *stderr;\nint fprintf(FILE *, const \
+                 char *, ...);\nint main(void) { fprintf(stderr, \"partial\"); return 0; }\n",
+            ),
         ] {
             std::fs::write(project.path(name), text).unwrap();
         }
         let deep = format!("int x = {}1{};\n", "(".repeat(64), ")".repeat(64));
         std::fs::write(project.path("deep.c"), deep).unwrap();
+        project
+    }
+
+    /// The prefix of `--memory-report`'s line.
+    const MEMORY_REPORT: &str = "bcc: memory report: peak-committed-bytes=";
+
+    /// `--memory-report=FILE` writes exactly one line per process to the
+    /// file, and none to stderr, after every unit, `-save-temps` file,
+    /// assembler input and link step, after errors and the nesting limit,
+    /// natively and through `-Xbcc` under every personality, also where a
+    /// personality's plan ends before any bcc step. A file it cannot create
+    /// is an error before any job; an argument error writes no report.
+    #[test]
+    fn memory_report_file_holds_one_line() {
+        let project = memory_report_project();
         let reports = |args: &[&str], status: i32| {
+            drop(std::fs::remove_file(project.path("report.txt")));
             let output = project.bcc(args);
             let text = stderr(&output);
             assert_eq!(output.status.code(), Some(status), "{args:?}: {text}");
-            let lines = text
-                .lines()
-                .filter(|line| line.starts_with("bcc: memory report: "));
-            assert_eq!(lines.count(), 1, "{args:?}: {text}");
-            let last = text.lines().last().unwrap_or_default();
+            assert!(!text.contains("bcc: memory report"), "{args:?}: {text}");
+            let report = std::fs::read_to_string(project.path("report.txt")).unwrap();
             assert!(
-                last.starts_with("bcc: memory report: peak-committed-bytes="),
-                "{args:?}: the report is not last\n{text}"
+                report.starts_with(MEMORY_REPORT) && report.lines().count() == 1,
+                "{args:?}: {report:?}"
             );
+            assert!(report.ends_with('\n'), "{args:?}: {report:?}");
         };
         let target = ["--target=x86_64-unknown-linux-gnu", "-nostdlibinc"];
         let native: &[(&[&str], i32)] = &[
@@ -137,22 +154,35 @@ mod tests {
             (&["-E", "good.c"], 0),
             (&["--tokens", "good.c"], 0),
             (&["--interpret", "prog.c"], 3),
+            (&["--interpret", "partial.c"], 0),
             (&["-fsyntax-only", "bad.c"], 1),
             (&["--max-nesting-depth=16", "-fsyntax-only", "deep.c"], 1),
             // A driver error found after the arguments parsed.
             (&["-c", "good.c", "-o", "good.c"], 1),
         ];
         for &(args, status) in native {
-            reports(&[&["--memory-report"], &target[..], args].concat(), status);
+            reports(
+                &[&["--memory-report=report.txt"], &target[..], args].concat(),
+                status,
+            );
         }
         if linkable_host() {
-            reports(&["--memory-report", "prog.c", "other.c", "-o", "linked"], 0);
+            reports(
+                &[
+                    "--memory-report=report.txt",
+                    "prog.c",
+                    "other.c",
+                    "-o",
+                    "linked",
+                ],
+                0,
+            );
         }
         for mode in ["--gcc-mode", "--clang-mode", "--zig-cc-mode", "--icx-mode"] {
             let forwarded = [
                 mode,
                 "-Xbcc",
-                "--memory-report",
+                "--memory-report=report.txt",
                 "--target=x86_64-linux-gnu",
             ];
             reports(
@@ -164,6 +194,8 @@ mod tests {
                 0,
             );
             reports(&[&forwarded[..], &["-c", "bad.c"]].concat(), 1);
+            // The plan ends before any bcc step: a missing input.
+            reports(&[&forwarded[..], &["-c", "missing.c"]].concat(), 1);
             if linkable_host() {
                 reports(
                     &[&forwarded[..], &["prog.c", "other.c", "-o", "linked"]].concat(),
@@ -171,13 +203,25 @@ mod tests {
                 );
             }
         }
+        // Only an assembler input, which a syntax check leaves unused: no
+        // bcc step runs.
+        reports(
+            &[
+                "--clang-mode",
+                "-Xbcc",
+                "--memory-report=report.txt",
+                "-fsyntax-only",
+                "extra.s",
+            ],
+            0,
+        );
         // `cl` ends a failed compilation with 2, as `cl` does.
         for (mode, failed) in [
             ("--cl-mode", 2),
             ("--clang-cl-mode", 1),
             ("--icx-cl-mode", 1),
         ] {
-            let forwarded = [mode, "-Xbcc", "--memory-report"];
+            let forwarded = [mode, "-Xbcc", "--memory-report=report.txt"];
             reports(&[&forwarded[..], &["/c", "good.c", "other.c"]].concat(), 0);
             reports(&[&forwarded[..], &["/c", "bad.c"]].concat(), failed);
         }
@@ -185,19 +229,139 @@ mod tests {
         let forwarded = [
             "--tcc-mode",
             "-Xbcc",
-            "--memory-report",
+            "--memory-report=report.txt",
             "-Xbcc",
             "--target=x86_64-unknown-linux-gnu",
         ];
         reports(&[&forwarded[..], &["-c", "good.c", "other.c"]].concat(), 0);
         reports(&[&forwarded[..], &["-c", "bad.c"]].concat(), 1);
-        let refused = project.bcc(&["--memory-report", "--no-such-option", "good.c"]);
-        assert_eq!(refused.status.code(), Some(2), "{}", stderr(&refused));
+        if linkable_host() {
+            reports(
+                &[
+                    "--tcc-mode",
+                    "-Xbcc",
+                    "--memory-report=report.txt",
+                    "-run",
+                    "partial.c",
+                ],
+                0,
+            );
+        }
+
+        // Earlier cases compiled `good.c` too.
+        drop(std::fs::remove_file(project.path("good.o")));
+        let unwritable = project.bcc(&["--memory-report=no-such-dir/report.txt", "-c", "good.c"]);
+        assert_eq!(unwritable.status.code(), Some(1), "{}", stderr(&unwritable));
         assert!(
-            !stderr(&refused).contains("bcc: memory report"),
+            stderr(&unwritable).contains("cannot write the memory report to"),
             "{}",
-            stderr(&refused)
+            stderr(&unwritable)
         );
+        assert!(!project.path("good.o").exists(), "a job ran");
+
+        drop(std::fs::remove_file(project.path("report.txt")));
+        let refused = project.bcc(&["--memory-report=report.txt", "--no-such-option", "good.c"]);
+        assert_eq!(refused.status.code(), Some(2), "{}", stderr(&refused));
+        assert!(!project.path("report.txt").exists());
+    }
+
+    /// Without a file the line is the last on stderr. After a program bcc
+    /// ran left its line of stderr unfinished, the report starts a line of
+    /// its own.
+    #[test]
+    fn memory_report_is_the_last_line_on_stderr() {
+        let project = memory_report_project();
+        let last_line = |args: &[&str], status: i32| {
+            let output = project.bcc(args);
+            let text = stderr(&output);
+            assert_eq!(output.status.code(), Some(status), "{args:?}: {text}");
+            assert_eq!(
+                text.matches("bcc: memory report").count(),
+                1,
+                "{args:?}: {text}"
+            );
+            let last = text.lines().last().unwrap_or_default();
+            assert!(last.starts_with(MEMORY_REPORT), "{args:?}: {text}");
+            text
+        };
+        let target = ["--target=x86_64-unknown-linux-gnu", "-nostdlibinc"];
+        for (args, status) in [
+            (&["-fsyntax-only", "good.c", "other.c"][..], 0),
+            (&["-fsyntax-only", "bad.c"], 1),
+            (&["-c", "good.c", "-o", "good.c"], 1),
+        ] {
+            drop(last_line(
+                &[&["--memory-report"], &target[..], args].concat(),
+                status,
+            ));
+        }
+        let interpreted = last_line(
+            &[
+                &["--memory-report"],
+                &target[..],
+                &["--interpret", "partial.c"],
+            ]
+            .concat(),
+            0,
+        );
+        assert!(
+            interpreted.starts_with("partial\nbcc: memory report: "),
+            "{interpreted:?}"
+        );
+        if linkable_host() {
+            let run = last_line(
+                &[
+                    "--tcc-mode",
+                    "-Xbcc",
+                    "--memory-report",
+                    "-run",
+                    "partial.c",
+                ],
+                0,
+            );
+            assert!(run.starts_with("partial\nbcc: memory report: "), "{run:?}");
+        }
+    }
+
+    /// The committed peak is the whole process's: `--raw-syntax` renders
+    /// the tree in an arena on a thread of its own beside the compilation
+    /// worker's, which the peak counts. Each mode repeats its number.
+    #[test]
+    fn memory_report_counts_every_thread() {
+        let project = Project::new();
+        let mut source = String::new();
+        for index in 0..2000 {
+            writeln!(
+                source,
+                "int f{index}(int a, int b) {{ int c = a * {index} + b; return c > {index} ? c : \
+                 b; }}"
+            )
+            .unwrap();
+        }
+        std::fs::write(project.path("unit.c"), source).unwrap();
+        let committed = |mode: &str| {
+            let mut peaks = Vec::new();
+            for _ in 0..2 {
+                let output = project.bcc(&["--memory-report=report.txt", mode, "unit.c"]);
+                assert!(output.status.success(), "{mode}: {}", stderr(&output));
+                let report = std::fs::read_to_string(project.path("report.txt")).unwrap();
+                let bytes = report
+                    .strip_prefix(MEMORY_REPORT)
+                    .and_then(|rest| rest.split_whitespace().next()?.parse::<u64>().ok())
+                    .unwrap_or_else(|| panic!("{mode}: {report:?}"));
+                peaks.push(bytes);
+            }
+            assert_eq!(peaks[0], peaks[1], "{mode}: {peaks:?}");
+            peaks[0]
+        };
+        let parsed = committed("--syntax-tree");
+        let rendered = committed("--raw-syntax");
+        // The renderer's arena holds the whole tree's debug text, more than
+        // a mebibyte for this unit, while the worker's arenas stay live.
+        assert!(rendered > parsed + (1 << 20), "{rendered} against {parsed}");
+        let checked = committed("-fsyntax-only");
+        assert!(committed("--semantic-types") >= checked);
+        assert!(committed("--tokens") >= committed("-E"));
     }
 
     #[test]

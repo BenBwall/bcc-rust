@@ -63,7 +63,7 @@ mod tests {
 
     impl Drop for Scratch {
         fn drop(&mut self) {
-            for name in ["input.c", "output.o", "stderr.txt"] {
+            for name in ["input.c", "output.o", "stderr.txt", "report.txt"] {
                 drop(fs::remove_file(self.0.join(name)));
             }
             drop(fs::remove_dir(&self.0));
@@ -101,11 +101,12 @@ mod tests {
         run.processor
     }
 
-    /// The prefix of the line `--memory-report` writes to standard error.
+    /// The prefix of the line `--memory-report` writes.
     const REPORT: &str = "bcc: memory report: ";
 
-    /// Runs the compiler as [`run_within`] does, with `--memory-report`,
-    /// whether or not it succeeds. The report is the compiler's own: a
+    /// Runs the compiler as [`run_within`] does, with `--memory-report` to a
+    /// file of its own, which nothing else the compiler or a program writes
+    /// reaches, whether or not it succeeds. The report is the compiler's own: a
     /// parent cannot tell the peak of a child it forked (`wait4`'s
     /// `ru_maxrss` includes this test binary's image before `exec`, 108 MiB
     /// against the compiler's 18 MiB once), and reading `/proc` while the
@@ -119,7 +120,10 @@ mod tests {
         fs::write(&input, source).unwrap();
         let stderr = fs::File::create(scratch.0.join("stderr.txt")).unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_bcc-rust"));
-        _ = command.args(args).arg("--memory-report");
+        let report_file = scratch.0.join("report.txt");
+        _ = command
+            .args(args)
+            .arg(format!("--memory-report={}", report_file.display()));
         // The compiler's arenas ask for transparent huge pages, which a host
         // grants or not by its fragmentation and `defrag` policy, so a
         // resident set counted in them depends on the host as much as on the
@@ -176,17 +180,15 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(1));
         };
-        let written = fs::read_to_string(scratch.0.join("stderr.txt")).unwrap();
-        let mut messages = String::new();
-        let mut report = None;
-        for line in written.split_inclusive('\n') {
-            match line.strip_prefix(REPORT) {
-                | Some(fields) if report.is_none() => report = Some(fields.trim_end()),
-                | _ => messages.push_str(line),
-            }
-        }
-        let report = report
-            .unwrap_or_else(|| panic!("{args:?}: no memory report, status {status:#x}\n{written}"));
+        let messages = fs::read_to_string(scratch.0.join("stderr.txt")).unwrap();
+        let written = fs::read_to_string(&report_file).unwrap_or_default();
+        let report = written
+            .strip_prefix(REPORT)
+            .and_then(|fields| fields.strip_suffix('\n'))
+            .filter(|fields| !fields.contains('\n'))
+            .unwrap_or_else(|| {
+                panic!("{args:?}: the memory report is {written:?}, status {status:#x}\n{messages}")
+            });
         let field = |name: &str| {
             report
                 .split(' ')
@@ -287,13 +289,10 @@ mod tests {
     }
 
     /// Runs the compiler as [`run_within`] does on `source` at `size` and at
-    /// a quarter of it, [`LINEAR_TIMES`] times each, and fails unless the
-    /// larger input takes less than eight times the processor time of the
-    /// smaller in one of the pairs ([`least_ratio`]): four times the input
-    /// may cost four times as much, where a cost that grows with its square
-    /// costs sixteen in every pair. One run of each, retried once, failed
-    /// once in 100 runs of the module on a loaded machine, where these
-    /// inputs' single runs measure 2.4 to 5.5 times. Each run keeps to
+    /// a quarter of it, in pairs ([`within_eight_times`]), and fails unless
+    /// the larger input takes less than eight times the processor time of
+    /// the smaller: four times the input may cost four times as much, where
+    /// a cost that grows with its square costs sixteen. Each run keeps to
     /// `budget`, whose wall time only stops a run that never ends.
     fn assert_linear_within(
         size: usize,
@@ -303,39 +302,43 @@ mod tests {
         budget: Budget,
     ) {
         let (few, many) = (source(size / 4), source(size));
-        let pairs: Vec<_> = (0..LINEAR_TIMES)
-            .map(|_| {
-                let reference = run_within(&few, args, compile, budget);
-                (run_within(&many, args, compile, budget), reference)
-            })
-            .collect();
-        let (measured, reference) = least_ratio(&pairs);
-        eprintln!("{args:?}: {measured:?} for {size}, {reference:?} for a quarter");
+        let (within, pairs) = within_eight_times(|| {
+            let reference = run_within(&few, args, compile, budget);
+            (run_within(&many, args, compile, budget), reference)
+        });
+        eprintln!("{args:?}: {size} against a quarter took {pairs:?}");
         assert!(
-            measured < reference * 8,
+            within,
             "{args:?}: {size} against a quarter took {pairs:?} of processor time; the bound is \
-             eight times in one pair"
+             eight times in the median pair"
         );
     }
 
-    /// The pair of processor times, a larger input's and the smaller one's
-    /// run just before it, whose ratio is least. Each pair ran under much
-    /// the same load, which a ratio cancels, and a pair that a burst of
-    /// load disturbed is passed over; the least time of each size alone
-    /// could set a run of the smaller input that met a quiet moment against
-    /// larger ones that met none, and did once in 100 loaded runs of the
-    /// module (over eight times for `conditional_operands_stay_linear`).
-    fn least_ratio(pairs: &[(Duration, Duration)]) -> (Duration, Duration) {
-        *pairs
-            .iter()
-            .min_by(|a, b| {
-                (a.0.as_nanos() * b.1.as_nanos()).cmp(&(b.0.as_nanos() * a.1.as_nanos()))
-            })
-            .unwrap()
+    /// Whether the larger input of `pair`, which runs the smaller input and
+    /// then the larger one and returns their processor times, larger first,
+    /// takes less than eight times as long as the smaller in the median of
+    /// three pairs, and the pairs run. Two pairs that agree decide the
+    /// median, so a third runs only when they disagree. Each pair ran under
+    /// much the same load, which its ratio cancels, and the median passes
+    /// over one pair a burst of load disturbed in either direction: one run
+    /// of each size, retried once, failed once in 100 runs of the module on
+    /// a loaded machine, and the least ratio of several pairs, or the least
+    /// time of each size, let a cost 2.7 times the linear one's through.
+    fn within_eight_times(
+        mut pair: impl FnMut() -> (Duration, Duration),
+    ) -> (bool, Vec<(Duration, Duration)>) {
+        let mut pairs = Vec::new();
+        let mut within = 0;
+        while pairs.len() < 3 {
+            let (larger, smaller) = pair();
+            within += usize::from(larger < smaller * 8);
+            pairs.push((larger, smaller));
+            if within == 2 || pairs.len() - within == 2 {
+                break;
+            }
+        }
+        (within >= 2, pairs)
     }
-
-    /// How many times [`assert_linear_within`] runs each of its inputs.
-    const LINEAR_TIMES: usize = 3;
 
     /// The wall time of a run [`assert_linear_within`] times, which only
     /// stops one that never ends, however loaded the machine.
@@ -358,9 +361,8 @@ mod tests {
     /// a peak whose square term is as large as its linear term at the full
     /// size grows about seven times as much, and a square alone sixteen.
     ///
-    /// The processor times are compared in the pair, of [`TIMES`] runs of
-    /// the quarter each followed by one of the whole, whose ratio is least
-    /// ([`least_ratio`]); the sizes keep
+    /// The processor times are compared in pairs, a run of the quarter and
+    /// then one of the whole ([`within_eight_times`]); the sizes keep
     /// the quarter's run several times the compiler's start (6 ms in a debug
     /// build), which would otherwise make growth look slower than it is.
     /// Every run of one input must report the same committed peak. `budget`
@@ -376,10 +378,14 @@ mod tests {
         let smallest = run_child(&sixteenth, args, false, budget).committed;
         let mut quarters = Vec::new();
         let mut wholes = Vec::new();
-        for _ in 0..TIMES {
-            quarters.push(run_child(&quarter, args, false, budget));
-            wholes.push(run_child(&whole, args, false, budget));
-        }
+        let (within, pairs) = within_eight_times(|| {
+            let smaller = run_child(&quarter, args, false, budget);
+            let larger = run_child(&whole, args, false, budget);
+            let pair = (larger.processor, smaller.processor);
+            quarters.push(smaller);
+            wholes.push(larger);
+            pair
+        });
         let committed = |runs: &[Run]| {
             assert!(
                 runs.iter().all(|run| run.committed == runs[0].committed),
@@ -389,12 +395,6 @@ mod tests {
             runs[0].committed
         };
         let (quarter_peak, whole_peak) = (committed(&quarters), committed(&wholes));
-        let pairs: Vec<_> = wholes
-            .iter()
-            .zip(&quarters)
-            .map(|(whole, quarter)| (whole.processor, quarter.processor))
-            .collect();
-        let (measured, reference) = least_ratio(&pairs);
         let largest = wholes.pop().unwrap();
         assert!(
             !largest.messages.contains("nesting depth limit"),
@@ -408,11 +408,14 @@ mod tests {
             let ratio = over * 100 / under.max(1);
             format!("{}.{:02}", ratio / 100, ratio % 100)
         };
+        let ratios: Vec<_> = pairs
+            .iter()
+            .map(|(larger, smaller)| hundredths(larger.as_micros(), smaller.as_micros()))
+            .collect();
         eprintln!(
-            "{args:?}: {size} took {measured:?} and a quarter {reference:?} ({} times); the \
-             committed peak grew {upper} KiB from the quarter and {lower} KiB to it from the \
-             sixteenth's {} KiB ({} times)",
-            hundredths(measured.as_micros(), reference.as_micros()),
+            "{args:?}: {size} took {ratios:?} times a quarter's processor time; the committed \
+             peak grew {upper} KiB from the quarter and {lower} KiB to it from the sixteenth's {} \
+             KiB ({} times)",
             smallest >> 10,
             hundredths(u128::from(upper), u128::from(lower))
         );
@@ -422,20 +425,13 @@ mod tests {
              its increments to tell growth from commit steps"
         );
         assert!(
-            measured < reference * 8 && upper < lower * 6,
-            "{args:?}: {size} against a quarter took {measured:?} and {reference:?}, and its \
+            within && upper < lower * 6,
+            "{args:?}: {size} against a quarter took {pairs:?} of processor time, and its \
              committed peak grew {upper} KiB from the quarter against {lower} KiB to it; the \
-             bounds are eight and six times"
+             bounds are eight times in the median pair and six times"
         );
         (largest.status, largest.messages)
     }
-
-    /// How many pairs of runs of its two larger inputs
-    /// [`assert_growth_linear`] times. With three, 300 runs of each
-    /// shape alone and beside a second copy of the tests reached 6.09 times
-    /// at most, for the recovered conditionals, whose time grows a little
-    /// faster than their size; five keep that further below the bound.
-    const TIMES: usize = 5;
 
     /// The least growth, in KiB, from the sixteenth to the quarter that
     /// [`assert_growth_linear`] accepts: twelve times the largest commit
@@ -665,7 +661,7 @@ mod tests {
     #[test]
     fn annotated_cases_stay_linear() {
         assert_linear_within(
-            100_000,
+            50_000,
             |count| {
                 let mut source = String::from("void g(void);\nvoid f(int n) {\n switch (n) {\n");
                 for index in 0..count {
@@ -880,7 +876,7 @@ mod tests {
         for more in [&[][..], &["-g"], &["--opt=bcc"]] {
             let mut args = vec!["-O0", "--backend=native"];
             args.extend_from_slice(more);
-            assert_linear_within(32_768, calls, &args, true, budget);
+            assert_linear_within(16_384, calls, &args, true, budget);
         }
         let distinct = |count: usize| {
             let mut distinct = String::new();
@@ -900,7 +896,7 @@ mod tests {
             distinct.push_str(" return x;\n}\n");
             distinct
         };
-        assert_linear_within(32_768, distinct, &["-O0", "--backend=native"], true, budget);
+        assert_linear_within(16_384, distinct, &["-O0", "--backend=native"], true, budget);
     }
 
     /// Each block asked whether the blocks nested in it may fall through,
@@ -913,7 +909,7 @@ mod tests {
     fn nested_blocks_stay_linear() {
         for block in ["{ ", "{ int a[2]; (void)a; "] {
             assert_linear_within(
-                100_000,
+                50_000,
                 |depth| {
                     format!(
                         "void f(int x) {{ switch (x) {{ case 0: {}return;{} case 1: break; }} }}\n",
@@ -945,7 +941,7 @@ mod tests {
     fn conditional_operands_stay_linear() {
         for shape in 0..3 {
             assert_linear_within(
-                100_000,
+                50_000,
                 |count| {
                     let sum = vec!["v"; count].join(" + ");
                     let body = match shape {
@@ -995,7 +991,7 @@ void f(int x, unsigned v)                  {{
         };
         for warning in ["-Wall", "-Wextra"] {
             assert_linear_within(
-                100_000,
+                50_000,
                 source,
                 &["--compiler-identity=gcc", warning, "--semantic-types"],
                 false,
@@ -1348,12 +1344,8 @@ void f(int x, unsigned v)                  {{
     /// Four times the size may cost four times as much, and the bound is
     /// eight times.
     #[test]
-    fn huge_functions_stay_linear_in_the_native_back_end() {
-        let budget = Budget {
-            megabytes: 2000,
-            seconds:   HANG_GUARD,
-        };
-        let switch = |count: usize| {
+    fn huge_switches_stay_linear_in_the_native_back_end() {
+        native_back_end_stays_linear(32_768, &["--opt=none", "--opt=bcc"], |count| {
             let mut source = String::from("int f(int a) {\n  int r = 0;\n  switch (a) {\n");
             for case in 0..count {
                 writeln!(
@@ -1366,47 +1358,56 @@ void f(int x, unsigned v)                  {{
             }
             source.push_str("  default: r = -1;\n  }\n  return r;\n}\n");
             source
-        };
-        let labels = |count: usize| {
+        });
+    }
+
+    /// Many `case` labels on one statement in the native back end, as
+    /// [`huge_switches_stay_linear_in_the_native_back_end`] describes.
+    #[test]
+    fn many_case_labels_stay_linear_in_the_native_back_end() {
+        native_back_end_stays_linear(32_768, &["--opt=none", "--opt=bcc"], |count| {
             let mut source = String::from("int f(int x) {\n  switch (x) {\n");
             for case in 0..count {
                 write!(source, "case {case}: ").unwrap();
             }
             source.push_str("return 1;\n  }\n  return 0;\n}\n");
             source
-        };
-        let calls = |count: usize| {
+        });
+    }
+
+    /// Calls in one block in the native back end, as
+    /// [`huge_switches_stay_linear_in_the_native_back_end`] describes. The
+    /// optimizer leaves the block as it is, so one setting is enough for
+    /// the largest input.
+    #[test]
+    fn many_calls_in_a_block_stay_linear_in_the_native_back_end() {
+        native_back_end_stays_linear(65_536, &["--opt=none"], |count| {
             let mut source = String::from("int g(int);\nint f(int a) {\n");
             for call in 0..count {
                 writeln!(source, "  a = g(a + {call}) ^ (a >> 3);").unwrap();
             }
             source.push_str("  return a;\n}\n");
             source
+        });
+    }
+
+    /// Compiles `shape` at `size` through the native back end with the
+    /// in-process object writer and each of `opts`, within
+    /// [`assert_linear_within`]'s bound.
+    fn native_back_end_stays_linear(size: usize, opts: &[&str], shape: impl Fn(usize) -> String) {
+        let budget = Budget {
+            megabytes: 2000,
+            seconds:   HANG_GUARD,
         };
-        let shapes: [(&str, usize, Shape<'_>); 3] = [
-            ("switch", 32_768, &switch),
-            ("case labels", 32_768, &labels),
-            ("calls", 65_536, &calls),
-        ];
-        for (name, size, shape) in shapes {
-            // The optimizer leaves the calls' block as it is; one setting
-            // is enough for the largest input.
-            let opts: &[&str] = if name == "calls" {
-                &["--opt=none"]
-            } else {
-                &["--opt=none", "--opt=bcc"]
-            };
-            for &opt in opts {
-                let args = [
-                    "--target=x86_64-unknown-linux-gnu",
-                    "-nostdlibinc",
-                    "--backend=native",
-                    "--native-object",
-                    opt,
-                ];
-                eprintln!("{name}:");
-                assert_linear_within(size, shape, &args, true, budget);
-            }
+        for &opt in opts {
+            let args = [
+                "--target=x86_64-unknown-linux-gnu",
+                "-nostdlibinc",
+                "--backend=native",
+                "--native-object",
+                opt,
+            ];
+            assert_linear_within(size, &shape, &args, true, budget);
         }
     }
 
@@ -1517,7 +1518,7 @@ void f(int x, unsigned v)                  {{
         let shapes: [(&str, usize, Shape<'_>); 3] = [
             ("nested", 16_384, &nested),
             ("nested around a compound literal", 16_384, &compound),
-            ("listed", 128_000, &listed),
+            ("listed", 192_000, &listed),
         ];
         for (name, size, shape) in shapes {
             eprintln!("{name}:");

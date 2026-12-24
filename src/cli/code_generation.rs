@@ -852,6 +852,8 @@ fn interpret(
         limits.steps = steps;
     }
     let result = interpreter::run_main_with_limits(module, &mut host, limits, main);
+    // What the program writes to stderr may end mid-line.
+    super::memory_report::note_program_ran();
     let (mut stdout, mut stderr) = (io::stdout().lock(), io::stderr().lock());
     let forwarded = host.emit(|channel, bytes| match channel {
         | interpreter::Channel::Output => stdout.write_all(bytes).and_then(|()| stdout.flush()),

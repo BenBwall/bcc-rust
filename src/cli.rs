@@ -109,14 +109,14 @@ pub(crate) const COMPILATION_STACK_BYTES: usize = 100 * 1024 * 1024 * 1024;
 )]
 fn run_on_current_thread() -> Result<i32, MainError> {
     let mut arguments: Vec<std::ffi::OsString> = std::env::args_os().collect();
-    let result = match personality::select(&mut arguments) {
-        | Some(personality) => personality::run(personality, arguments, run_arguments),
+    match personality::select(&mut arguments) {
+        | Some(personality) => {
+            // A plan can end before any step reads the option.
+            memory_report::request_forwarded(&arguments);
+            personality::run(personality, arguments, run_arguments)
+        },
         | None => run_arguments(arguments),
-    };
-    // Every step of the command line ran on this thread, whose region
-    // counts end with it.
-    memory_report::record();
-    result
+    }
 }
 
 /// Runs bcc's own command line, `argv[0]` first.
@@ -133,8 +133,19 @@ fn run_arguments(arguments: Vec<std::ffi::OsString>) -> Result<i32, MainError> {
     }
     let matches = Cli::command().try_get_matches_from(arguments)?;
     let args = Cli::from_arg_matches(&matches)?;
-    if args.memory_report {
-        memory_report::request();
+    if let Some(file) = &args.memory_report
+        && let Err(error) = memory_report::request(file.as_deref())
+    {
+        let path = file
+            .as_deref()
+            .unwrap_or(std::path::Path::new(""))
+            .display();
+        driver::report(
+            &args,
+            driver::Severity::Error,
+            format_args!("cannot write the memory report to '{path}': {error}"),
+        );
+        return Ok(1);
     }
     run_driver(&args, &matches).map_err(|error| driver::report_error(&args, error))
 }
@@ -301,14 +312,20 @@ struct Cli {
     /// personalities pass it.
     #[arg(long, hide = true)]
     literal_one_date_macros: bool,
-    /// Print one line to stderr as bcc exits, after everything else it
-    /// writes there: `bcc: memory report: peak-committed-bytes=N
-    /// peak-resident-bytes=N`. The first is the most bytes the arenas of
-    /// every job held committed at once; the second, where `/proc` gives
-    /// it, the process's peak resident set. Neither counts the assembler,
-    /// linker or program bcc runs. An argument error prints no report.
-    #[arg(long)]
-    memory_report: bool,
+    /// Write one line as bcc exits, to FILE (created or truncated now) or
+    /// else to stderr after everything else bcc writes there: `bcc: memory
+    /// report: peak-committed-bytes=N peak-resident-bytes=N`. The first is
+    /// the most bytes the arenas of every thread held committed at once over
+    /// the whole process; the second, where `/proc` gives it, the process's
+    /// peak resident set. Neither counts the assembler, linker or program
+    /// bcc runs; after a program bcc ran wrote to stderr, the stderr form
+    /// starts with a newline. An argument error prints no report.
+    #[arg(long, value_name = "FILE", num_args = 0..=1, require_equals = true)]
+    #[expect(
+        clippy::option_option,
+        reason = "Clap's form of an option whose value is optional: absent, bare, or with a file."
+    )]
+    memory_report: Option<Option<std::path::PathBuf>>,
 }
 
 // Tests
