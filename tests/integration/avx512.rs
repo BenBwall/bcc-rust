@@ -751,6 +751,67 @@ typedef int W __attribute__((vector_size(32)));
                  return n; }",
                 Some("the last argument must be a 2-bit immediate"),
             ),
+            // GCC reads a `const` object's value only when it optimizes:
+            // at `-O0` the arm it guards is expanded, and so is code that
+            // only an arm ending in a jump would leave out, but not in a
+            // function GCC optimizes
+            // (`gcc_checks_immediates_in_the_code_its_fold_keeps`).
+            (
+                "gcc",
+                "int f(__m512i a) { const int n = 0; int r = 0; if (n) { r = 1; } else { return \
+                 0; } r = (_mm512_extracti32x4_epi32(a, 4))[0]; return r; }",
+                Some("the last argument must be a 2-bit immediate"),
+            ),
+            (
+                "gcc",
+                "int f(__m512i a) { const int n = 0; int r = 0; if (n) { r = 1; } int g(void) { \
+                 return 0; } if (n) { r = (_mm512_extracti32x4_epi32(a, 4))[0]; } return r + g(); \
+                 }",
+                Some("the last argument must be a 2-bit immediate"),
+            ),
+            (
+                "gcc",
+                "__attribute__((optimize(\"O2\"))) int f(__m512i a) { const int n = 0; int r = 0; \
+                 if (n) { r = (_mm512_extracti32x4_epi32(a, 4))[0]; } return r; }",
+                None,
+            ),
+            (
+                "gcc",
+                "__attribute__((optimize(\"O0\"))) int f(__m512i a) { static const int n = 0; int \
+                 r = 0; if (n) { r = (_mm512_extracti32x4_epi32(a, 4))[0]; } return r; }",
+                Some("the last argument must be a 2-bit immediate"),
+            ),
+            // Clang queues its range check for its control-flow graph,
+            // which holds no type name: in the bound of a variable-length
+            // array in a cast, `va_arg` or compound literal type, Clang 23
+            // gives no error and evaluates the bound with the immediate's
+            // low eight bits, as bcc does (the same results on the LLVM and
+            // native back ends at `-O0` and `-O2`, regression sweep of
+            // 2026-12-24, F1). GCC checks it as it expands the builtin.
+            (
+                "clang",
+                "void *f(__m512i v, void *p) { return (int (*)[_mm512_shuffle_epi32(v, 300)[0] + \
+                 1])p + 1; }",
+                None,
+            ),
+            (
+                "clang",
+                "void *f(__m512i v, __builtin_va_list ap) { return __builtin_va_arg(ap, int \
+                 (*)[_mm512_shuffle_epi32(v, 300)[0] + 1]); }",
+                None,
+            ),
+            (
+                "clang",
+                "void *f(__m512i v, void *p) { return (int (*)[_mm512_shuffle_epi32(v, 300)[0] + \
+                 1]){p}; }",
+                None,
+            ),
+            (
+                "gcc",
+                "void *f(__m512i v, void *p) { return (int (*)[_mm512_shuffle_epi32(v, 300)[0] + \
+                 1])p + 1; }",
+                Some("the last argument must be an 8-bit immediate"),
+            ),
         ] {
             let output = bcc(
                 &[
@@ -784,6 +845,228 @@ typedef int W __attribute__((vector_size(32)));
             "{}",
             stderr(&masked)
         );
+    }
+
+    /// Which immediate checks GCC makes, as measured: GCC checks an
+    /// immediate when it expands the builtin, after its fold has dropped
+    /// code that cannot run, and what that fold knows depends on the level.
+    /// Without optimization it reads no object, so a `const` local or a
+    /// `static const` object keeps the code it guards, which GCC then
+    /// checks; from `-O1` it propagates their values too. Each row is a
+    /// condition, then the verdicts, one character per form of `FORMS`
+    /// (1 rejected, 0 accepted, - not a valid program), of GCC at `-O0`
+    /// and at `-O2` (GCC 13.3; GCC 14.2 for C23's `constexpr`) and of bcc's
+    /// GCC identity at each. bcc may refuse what GCC takes (it cannot see
+    /// that GCC folds an address comparison, a floating or
+    /// `__builtin_constant_p` condition, or a loop or `switch` that never
+    /// runs its body: `docs/research/regression-sweep-2026-12-24.md`, O3),
+    /// never the reverse.
+    #[test]
+    fn gcc_checks_immediates_in_the_code_its_fold_keeps() {
+        const FORMS: [&str; 11] = [
+            "if (@) { r = E; }",
+            "r = (@) ? E : r;",
+            "r = (@) && E;",
+            "r = !(@) || E;",
+            "do { } while (0); if (@) { r = E; }",
+            "while (@) { r = E; break; }",
+            "for (; @;) { r = E; break; }",
+            "switch (@) { case 1: r = E; }",
+            "if (k) { return r; r = E; }",
+            "goto L; r = E; L:",
+            "if (k) { __builtin_abort(); r = E; }",
+        ];
+        const E: &str = "(_mm512_shuffle_epi32(a, 300))[0]";
+        let table = [
+            (
+                "lit",
+                "0",
+                "00000000000",
+                "00000000000",
+                "00000111000",
+                "00000111000",
+            ),
+            (
+                "enum",
+                "ZE0",
+                "00000000000",
+                "00000000000",
+                "00000111000",
+                "00000111000",
+            ),
+            (
+                "macro",
+                "ZERO",
+                "00000000000",
+                "00000000000",
+                "00000111000",
+                "00000111000",
+            ),
+            (
+                "sizeof",
+                "(sizeof(int) == 3)",
+                "00000000000",
+                "00000000000",
+                "00000111000",
+                "00000111000",
+            ),
+            (
+                "cast",
+                "(int)0.5",
+                "00000000000",
+                "00000000000",
+                "00000111000",
+                "00000111000",
+            ),
+            (
+                "float",
+                "0.0",
+                "0000000-000",
+                "0000000-000",
+                "1110111-000",
+                "1110111-000",
+            ),
+            (
+                "null_addr",
+                "(&g == 0)",
+                "00000000000",
+                "00000000000",
+                "00000111000",
+                "00000111000",
+            ),
+            (
+                "addr",
+                "(&g == &h)",
+                "00000001000",
+                "00000000000",
+                "11111111000",
+                "11111111000",
+            ),
+            (
+                "bcp",
+                "__builtin_constant_p(k)",
+                "00000000000",
+                "00000000000",
+                "11111111000",
+                "11111111000",
+            ),
+            (
+                "constexpr",
+                "c",
+                "00000000000",
+                "00000000000",
+                "00000111000",
+                "00000111000",
+            ),
+            (
+                "const_local",
+                "n",
+                "11111111000",
+                "00000000000",
+                "11111111000",
+                "00000111000",
+            ),
+            (
+                "static_const",
+                "s",
+                "11111111000",
+                "00000000000",
+                "11111111000",
+                "00000111000",
+            ),
+        ];
+        for (name, _, gcc_o0, gcc_o2, bcc_o0, bcc_o2) in table {
+            for (gcc, bcc) in [(gcc_o0, bcc_o0), (gcc_o2, bcc_o2)] {
+                assert!(
+                    gcc.chars()
+                        .zip(bcc.chars())
+                        .all(|(gcc, bcc)| gcc != '1' || bcc == '1'),
+                    "{name}: bcc must refuse whatever GCC refuses"
+                );
+            }
+        }
+        for (level, std) in [
+            ("-O0", "-std=gnu17"),
+            ("-O2", "-std=gnu17"),
+            ("-O0", "-std=gnu23"),
+            ("-O2", "-std=gnu23"),
+        ] {
+            let mut text = String::from(
+                "#include <immintrin.h>\n#define ZERO 0\nenum { ZE0 };\nint g, h;\nstatic const \
+                 int s = 0;\n",
+            );
+            let mut expected = Vec::new();
+            for (name, condition, _, _, bcc_o0, bcc_o2) in table {
+                if (name == "constexpr") != (std == "-std=gnu23") {
+                    continue;
+                }
+                let verdicts = if level == "-O0" { bcc_o0 } else { bcc_o2 };
+                for (index, (form, verdict)) in FORMS.iter().zip(verdicts.chars()).enumerate() {
+                    if verdict == '-' {
+                        continue;
+                    }
+                    let line = text.lines().count() + 1;
+                    let constexpr = if name == "constexpr" {
+                        "constexpr int c = 0; "
+                    } else {
+                        ""
+                    };
+                    text += &format!(
+                        "int f_{name}_{index}(__m512i a, int k) {{ const int n = 0; \
+                         {constexpr}int r = 0; {} return r; }}\n",
+                        form.replace('E', E).replace('@', condition),
+                    );
+                    if verdict == '1' {
+                        expected.push(line);
+                    }
+                }
+            }
+            // A function's own level, as an `optimize` attribute gives it,
+            // decides for its code.
+            if std == "-std=gnu17" {
+                let (own, verdict) = if level == "-O0" {
+                    ("O2", '0')
+                } else {
+                    ("O0", '1')
+                };
+                let line = text.lines().count() + 1;
+                text += &format!(
+                    "__attribute__((optimize(\"{own}\"))) int f_own(__m512i a) {{ const int n = \
+                     0; int r = 0; if (n) {{ r = {E}; }} return r; }}\n"
+                );
+                if verdict == '1' {
+                    expected.push(line);
+                }
+            }
+            let output = bcc(
+                &[
+                    "--compiler-identity=gcc",
+                    std,
+                    level,
+                    "-mavx512f",
+                    "-fmax-errors=0",
+                    "-fsyntax-only",
+                ],
+                &text,
+            );
+            let errors = stderr(&output);
+            let mut rejected: Vec<usize> = errors
+                .lines()
+                .filter_map(|line| {
+                    let place = line.trim_start().strip_prefix("--> ")?;
+                    let mut parts = place.rsplitn(3, ':');
+                    _ = parts.next();
+                    parts.next()?.parse().ok()
+                })
+                .collect();
+            rejected.dedup();
+            assert_eq!(rejected, expected, "{level} {std}:\n{text}\n{errors}");
+            assert_eq!(
+                output.status.success(),
+                expected.is_empty(),
+                "{level} {std}"
+            );
+        }
     }
 
     /// GCC's VAES does not bring AES, and its VAES intrinsics need only

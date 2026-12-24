@@ -323,6 +323,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.functions.dead,
         )));
         self.work
+            .push(Work::FunctionWork(FunctionWork::RestoreGccUnfoldedRead(
+                self.functions.gcc_unfolded_read,
+            )));
+        self.work
             .push(Work::FunctionWork(FunctionWork::RestoreUnvisited(
                 self.functions.unvisited,
             )));
@@ -340,6 +344,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.functions.emission.weak_horizon,
             )));
         self.functions.dead = false;
+        self.functions.gcc_unfolded_read = false;
         self.functions.unvisited = false;
         self.functions.emission.orphan = None;
         // Clang emits this body where it is defined, or after the unit.
@@ -713,6 +718,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | FunctionWork::RestoreReferenceContext(previous) =>
                 self.functions.reference_context = previous,
             | FunctionWork::RestoreDead(dead) => self.functions.dead = dead,
+            | FunctionWork::RestoreGccUnfoldedRead(read) => self.functions.gcc_unfolded_read = read,
             | FunctionWork::RestoreUnvisited(unvisited) => self.functions.unvisited = unvisited,
             | FunctionWork::RestoreOrphan(orphan) => self.functions.emission.orphan = orphan,
             | FunctionWork::RestoreElided(elided) => self.functions.elided = elided,
@@ -2824,18 +2830,31 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// `__builtin_constant_p` operand, all of which GCC folds away before it
     /// expands a builtin. Every `_Generic` association counts as expanded:
     /// the selected one is, and which one that is is not known yet.
-    /// C99: §6.5.13p4, p. 89; PDF p. 101; §6.5.15p4, p. 90; PDF p. 102.
-    /// GNU extension: GCC manual, "Other Builtins".
+    ///
+    /// GCC's fold depends on the optimization level: without optimization
+    /// it reads no object, so `const int n = 0; if (n) ...` keeps its arm,
+    /// while from `-O1` it propagates the value and drops the arm. Once
+    /// this function has a condition that only reading an object decides
+    /// ([`State::gcc_unfolded_read`]), code generation's skipped code is
+    /// no longer known to be what GCC discards, and only the operands that
+    /// no level expands count: `__builtin_choose_expr`'s unselected one, a
+    /// `__builtin_constant_p` operand, and the operand an integer constant
+    /// `&&` or `||` skips. `tests/integration/avx512.rs` holds the matrix
+    /// of conditions measured against GCC 13 and 14.
+    /// C99: §6.5.13p4, p. 89; PDF p. 101; §6.5.15p4, p. 90; PDF p. 102;
+    /// §6.6p6, p. 95; PDF p. 107. GNU extension: GCC manual, "Other
+    /// Builtins".
     pub(super) fn unexpanded_beyond_innermost_sizeof(&self) -> bool {
-        (self.functions.generic_selections == 0 && self.functions.skipped_operand)
-            || self.functions.dead
+        let folded = !self.functions.gcc_unfolded_read
+            && (self.functions.dead
+                || self.in_reference_context(|kind| {
+                    matches!(kind, ReferenceContextKind::ConditionalArm { .. })
+                }));
+        folded
+            || (self.functions.generic_selections == 0 && self.functions.skipped_operand)
             || self.functions.selections.unselected
             || self.in_reference_context(|kind| {
-                matches!(
-                    kind,
-                    ReferenceContextKind::ConstantQuery { .. }
-                        | ReferenceContextKind::ConditionalArm { .. }
-                )
+                matches!(kind, ReferenceContextKind::ConstantQuery { .. })
             })
     }
 
@@ -3595,6 +3614,8 @@ pub(super) enum FunctionWork<'tu> {
     RestoreReferenceContext(Option<usize>),
     /// Sets whether code generation skips the code that follows.
     RestoreDead(bool),
+    /// Sets [`State::gcc_unfolded_read`] again after a nested function.
+    RestoreGccUnfoldedRead(bool),
     /// Sets whether code generation visits the code that follows
     /// ([`State::unvisited`]).
     RestoreUnvisited(bool),
@@ -4036,6 +4057,12 @@ pub(super) struct State<'tu, 's> {
     /// does not return, until a label (`CodeGenFunction::EmitStmt`;
     /// [`super::emission`]).
     pub(super) dead: bool,
+    /// Under GCC's rules without optimization, code generation's fold
+    /// ([`Analyzer::folded_integer`]) has decided a condition of this
+    /// function that reads an object, such as a `const` local, which GCC's
+    /// own fold at `-O0` does not read: from there on, what `dead` and a
+    /// skipped `?:` arm say about the code GCC discards no longer holds.
+    pub(super) gcc_unfolded_read: bool,
     /// The operand being analyzed is not evaluated, though its enclosing code
     /// may be: the right operand of a `&&` or `||` that its left operand
     /// decides, or part of a `_Generic`.
@@ -4085,6 +4112,10 @@ pub(super) struct State<'tu, 's> {
     /// operand and of each association's expression, with the emission
     /// model's block state at each boundary.
     generic_marks: ArenaMap<'s, usize, ArenaVec<'s, EmissionMark>>,
+    /// Under GCC's identity, whether GCC optimizes each function an
+    /// `optimize` attribute or pragma gives a level of its own, by function
+    /// identity; any other function takes the command line's level.
+    pub(super) gcc_levels: ArenaMap<'s, StringCacheId, bool>,
     /// The warnings held while a generic selection is analyzed.
     held_warnings: ArenaVec<'s, HeldWarning>,
     definition_contexts: ArenaVec<'s, DefinitionContext>,
@@ -4120,6 +4151,7 @@ impl<'s> State<'_, 's> {
             generic_selections: 0,
             selections: Selections::default(),
             dead: false,
+            gcc_unfolded_read: false,
             elided: false,
             unvisited: false,
             switch_dead: false,
@@ -4133,6 +4165,7 @@ impl<'s> State<'_, 's> {
             inline_objects: ArenaVec::new_in(scratch),
             outside: [None; 2],
             generic_marks: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            gcc_levels: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             held_warnings: ArenaVec::new_in(scratch),
             definition_contexts: ArenaVec::new_in(scratch),
             optional_local_bindings: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
