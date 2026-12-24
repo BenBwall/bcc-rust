@@ -677,6 +677,85 @@ mod tests {
         assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
     }
 
+    /// The files bcc names itself are refused as well: the object or
+    /// assembly `-c` and `-S` write after the input without `-o`, the `.d`
+    /// file of `-MD`, and under a personality its default executable and
+    /// `-save-temps` files. Another spelling of an output that does not
+    /// exist yet (`sub/../n.o`) is found once the report file is opened,
+    /// which is then removed again, so the output is never corrupted.
+    #[test]
+    fn memory_report_refuses_the_files_bcc_names_itself() {
+        let project = memory_report_project();
+        let path = |name: &str| project.path(name);
+        std::fs::create_dir(path("sub")).unwrap();
+        let executable = if cfg!(windows) { "a.exe" } else { "a.out" };
+        for (args, name, role) in [
+            (&["-c", "good.c"][..], "good.o", "output file"),
+            (&["-S", "good.c"], "good.s", "output file"),
+            (&["-c", "good.c", "-MD"], "good.d", "dependency file"),
+            (&["--gcc-mode", "-c", "good.c"], "good.o", "output file"),
+            (
+                &["--gcc-mode", "good.c", "prog.c"],
+                executable,
+                "output file",
+            ),
+            (
+                &["--gcc-mode", "-save-temps", "-c", "good.c"],
+                "good.i",
+                "output file",
+            ),
+            (
+                &["--gcc-mode", "-c", "good.c", "-MD"],
+                "good.d",
+                "dependency file",
+            ),
+        ] {
+            std::fs::write(path(name), "sentinel").unwrap();
+            let option = format!("--memory-report={name}");
+            let report = if args[0] == "--gcc-mode" {
+                vec!["-Xbcc", option.as_str()]
+            } else {
+                vec![option.as_str()]
+            };
+            let output = project.bcc(&[args, &report].concat());
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "{args:?}: {}",
+                stderr(&output)
+            );
+            assert!(
+                stderr(&output).contains(&format!(
+                    "cannot write the memory report to '{name}': it is the {role} '{name}'"
+                )),
+                "{args:?}: {}",
+                stderr(&output)
+            );
+            assert_eq!(
+                std::fs::read_to_string(path(name)).unwrap(),
+                "sentinel",
+                "{args:?}"
+            );
+            std::fs::remove_file(path(name)).unwrap();
+        }
+        for report in ["sub/../n.o", "./n.o"] {
+            let option = format!("--memory-report={report}");
+            let output = project.bcc(&[option.as_str(), "-c", "good.c", "-o", "n.o"]);
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "{report}: {}",
+                stderr(&output)
+            );
+            assert!(
+                stderr(&output).contains("it is the output file 'n.o'"),
+                "{}",
+                stderr(&output)
+            );
+            assert!(!path("n.o").exists(), "{report} left a file behind");
+        }
+    }
+
     /// Without a file the line is the last on stderr. After a program bcc
     /// ran left its line of stderr unfinished, the report starts a line of
     /// its own.

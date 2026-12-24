@@ -452,28 +452,20 @@ fn request_report(
             steps.push(step_files(arguments)?);
         }
     }
-    if let Some(file) = file {
-        let files = steps.iter().flat_map(|step| {
+    let files: Vec<_> = steps
+        .iter()
+        .flat_map(|step| {
             step.files
                 .iter()
                 .map(|(role, path)| (*role, path.as_path()))
-        });
-        let binary_stdout = steps.iter().any(|step| step.binary_stdout);
-        if let Some(conflict) = super::memory_report::conflict(file, files, binary_stdout) {
-            return Some(command_line_error(
-                invocation,
-                format_args!(
-                    "cannot write the memory report to '{}': {conflict}",
-                    file.display()
-                ),
-            ));
-        }
-    }
-    let error = super::memory_report::request(file).err()?;
+        })
+        .collect();
+    let binary_stdout = steps.iter().any(|step| step.binary_stdout);
+    let refusal = super::memory_report::request(file, &files, binary_stdout).err()?;
     Some(command_line_error(
         invocation,
         format_args!(
-            "cannot write the memory report to '{}': {error}",
+            "cannot write the memory report to '{}': {refusal}",
             file.unwrap_or(Path::new("")).display()
         ),
     ))

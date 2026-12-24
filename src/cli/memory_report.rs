@@ -19,8 +19,9 @@
 //! bcc writes there, unless bcc writes binary output there (an object, an
 //! executable or bitcode to `-o -`, `--emit=llvm-bc`), which a line would
 //! corrupt, and the option is then a driver error before any job. So is a
-//! file the command line names as an input, an output or a dependency file
-//! (`-MF`), which the report would overwrite or be overwritten by. A
+//! file the command line reads or writes, named or derived (an input, the
+//! output, the dependency file, the object `-c` names after its input),
+//! which the report would overwrite or be overwritten by ([`request`]). A
 //! process killed by a signal leaves the file empty.
 //!
 //! The committed peak comes from the counts every region keeps
@@ -82,15 +83,34 @@ static RAN_PROGRAM: AtomicBool = AtomicBool::new(false);
 /// is stderr or stdout itself (`/dev/stderr`, or the file stderr is
 /// redirected to) is not opened, which would truncate that stream's output:
 /// the report goes to stderr as without a file, or follows the output on
-/// stdout. The caller checks the file with [`conflict`] first.
+/// stdout, unless `binary_stdout` says bcc writes binary output there.
+///
+/// The file may be none of `files`, the files the command line reads or
+/// writes. Each that exists is compared with it first, by identity, so a
+/// link counts; then the file is opened without truncating it, created if
+/// it is new, and compared again with each of `files`, so that any other
+/// spelling of it (`sub/../a.o`, another case on a file system that ignores
+/// case) now names the opened file and is found, whatever the order in
+/// which the jobs will open their outputs. Only then is it truncated; a
+/// file this request created for a refused name is removed again.
 ///
 /// # Errors
-/// The file cannot be created.
-pub(super) fn request(file: Option<&Path>) -> std::io::Result<()> {
+/// The file is one of `files` or stdout with binary output, or cannot be
+/// opened.
+pub(super) fn request<'a>(
+    file: Option<&Path>,
+    files: &[(Role, &'a Path)],
+    binary_stdout: bool,
+) -> Result<(), Refusal<'a>> {
     let sink = match file {
         | Some(path) if is_stream(path, Stream::Stderr) => None,
-        | Some(path) if is_stream(path, Stream::Stdout) => Some(Sink::Stdout),
-        | Some(path) => Some(Sink::File(File::create(path)?)),
+        | Some(path) if is_stream(path, Stream::Stdout) => {
+            if binary_stdout {
+                return Err(Refusal::Conflict(Conflict::BinaryStdout));
+            }
+            Some(Sink::Stdout)
+        },
+        | Some(path) => Some(Sink::File(open_report(path, files)?)),
         | None => None,
     };
     *SINK
@@ -98,6 +118,66 @@ pub(super) fn request(file: Option<&Path>) -> std::io::Result<()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = sink;
     REQUESTED.store(true, Ordering::Relaxed);
     Ok(())
+}
+
+/// Opens the report file `path` for [`request`]: refused when it is one of
+/// `files`, compared before and after opening, and truncated only then.
+fn open_report<'a>(path: &Path, files: &[(Role, &'a Path)]) -> Result<File, Refusal<'a>> {
+    use super::output_file::is_opened_file;
+    let conflict = |role, file| Refusal::Conflict(Conflict::File(role, file));
+    if std::fs::metadata(path).is_ok()
+        && let Some(&(role, file)) = files.iter().find(|&&(_, file)| {
+            std::fs::metadata(file).is_ok()
+                && super::output_file::is_input(file, path).unwrap_or(false)
+        })
+    {
+        return Err(conflict(role, file));
+    }
+    let (opened, created) = match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
+        | Ok(opened) => (opened, true),
+        | Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => (
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .map_err(Refusal::Io)?,
+            false,
+        ),
+        | Err(error) => return Err(Refusal::Io(error)),
+    };
+    if let Some(&(role, file)) = files
+        .iter()
+        .find(|&&(_, file)| is_opened_file(&opened, file))
+    {
+        drop(opened);
+        if created {
+            drop(std::fs::remove_file(path));
+        }
+        return Err(conflict(role, file));
+    }
+    opened.set_len(0).map_err(Refusal::Io)?;
+    Ok(opened)
+}
+
+/// Why a request for the report failed.
+#[derive(Debug)]
+pub(super) enum Refusal<'a> {
+    /// The file is one bcc reads or writes, or stdout with binary output.
+    Conflict(Conflict<'a>),
+    /// The file cannot be opened.
+    Io(std::io::Error),
+}
+
+impl std::fmt::Display for Refusal<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            | Self::Conflict(conflict) => conflict.fmt(f),
+            | Self::Io(error) => error.fmt(f),
+        }
+    }
 }
 
 /// Where `--memory-report` sends the report.
@@ -170,24 +250,6 @@ impl std::fmt::Display for Conflict<'_> {
             | Self::File(role, path) => write!(f, "it is the {} '{}'", role.name(), path.display()),
         }
     }
-}
-
-/// Checks that the report file `report` is no file the command line reads
-/// or writes (`files`, by identity, so a link counts), and that it is not
-/// stdout when `binary_stdout` says bcc writes binary output there: the
-/// report would truncate the file or follow binary output, or the job
-/// would overwrite the report.
-pub(super) fn conflict<'a>(
-    report: &Path,
-    mut files: impl Iterator<Item = (Role, &'a Path)>,
-    binary_stdout: bool,
-) -> Option<Conflict<'a>> {
-    if binary_stdout && is_stream(report, Stream::Stdout) {
-        return Some(Conflict::BinaryStdout);
-    }
-    files
-        .find(|&(_, path)| path != Path::new("-") && super::output_file::same_file(report, path))
-        .map(|(role, path)| Conflict::File(role, path))
 }
 
 /// A standard stream the report file may name.

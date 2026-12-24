@@ -750,9 +750,15 @@ the line follows everything else bcc writes there (`bcc -E a.c
 the report), except where bcc writes binary output there (an object, an
 executable or bitcode to `-o -`, `--emit=llvm-bc`), which a line would
 corrupt: the option is then an error before any job. So is a file the command
-line reads or writes, compared by identity so that a link counts: an input,
-the `-o` output or the `-MF` dependency file (`cannot write the memory report
-to 'a.o': it is the output file 'a.o'`). Given more than once, the last option wins
+line reads or writes: an input, the `-o` output, the `-MF` dependency file,
+and the files bcc names itself (the object or assembly `-c` and `-S` write
+after each input without `-o`, the `.d` file of `-MD`, and under a
+personality its default executable and `-save-temps` files), for example
+`cannot write the memory report to 'a.o': it is the output file 'a.o'`. The
+files are compared by identity, so a link counts, and again once the report
+file is open, so that any other spelling of it (`sub/../a.o`, another case
+on a file system that ignores case) is found too, before the file is
+truncated; a report file bcc created for a refused name is removed. Given more than once, the last option wins
 and the files of the earlier ones are not created. One process writes one
 line, however many units, `-save-temps` files, assembler inputs and link
 steps its command line has. The first field is the most bytes the arenas and

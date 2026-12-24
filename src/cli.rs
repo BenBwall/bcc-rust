@@ -120,7 +120,6 @@ fn run_on_current_thread() -> Result<i32, MainError> {
 /// command line, `argv[0]` first, which the step then reports as it runs.
 #[expect(
     clippy::disallowed_types,
-    clippy::disallowed_methods,
     reason = "Personalities hand each step over as owned OS strings, and the files outlive its \
               parse."
 )]
@@ -130,10 +129,7 @@ fn step_files(arguments: &[std::ffi::OsString]) -> Option<personality::StepFiles
         let matches = Cli::command().try_get_matches_from(arguments).ok()?;
         let args = Cli::from_arg_matches(&matches).ok()?;
         Some(personality::StepFiles {
-            files:         args
-                .named_files()
-                .map(|(role, path)| (role, path.to_path_buf()))
-                .collect(),
+            files:         args.named_files(),
             binary_stdout: args.binary_stdout(),
         })
     })
@@ -154,26 +150,23 @@ fn run_arguments(arguments: Vec<std::ffi::OsString>) -> Result<i32, MainError> {
     let matches = Cli::command().try_get_matches_from(arguments)?;
     let args = Cli::from_arg_matches(&matches)?;
     if let Some(file) = &args.memory_report {
-        let path = file.as_deref().unwrap_or(std::path::Path::new(""));
-        let conflict = file.as_deref().and_then(|file| {
-            memory_report::conflict(file, args.named_files(), args.binary_stdout())
-        });
-        let refuse = |reason: &dyn std::fmt::Display| {
+        let named = args.named_files();
+        let files: Vec<_> = named
+            .iter()
+            .map(|(role, path)| (*role, path.as_path()))
+            .collect();
+        if let Err(refusal) = memory_report::request(file.as_deref(), &files, args.binary_stdout())
+        {
+            let path = file.as_deref().unwrap_or(std::path::Path::new(""));
             driver::report(
                 &args,
                 driver::Severity::Error,
                 format_args!(
-                    "cannot write the memory report to '{}': {reason}",
+                    "cannot write the memory report to '{}': {refusal}",
                     path.display()
                 ),
             );
-            Ok(1)
-        };
-        if let Some(conflict) = conflict {
-            return refuse(&conflict);
-        }
-        if let Err(error) = memory_report::request(file.as_deref()) {
-            return refuse(&error);
+            return Ok(1);
         }
     }
     run_driver(&args, &matches).map_err(|error| driver::report_error(&args, error))
@@ -352,7 +345,8 @@ struct Cli {
     /// with a newline. A FILE that is stderr itself goes to stderr as without
     /// one; one that is stdout itself follows bcc's output there, and is an
     /// error where that output is binary (-o - with -c). So is a FILE that is
-    /// an input, the -o output or the -MF file. The last option given wins. A
+    /// an input, the -o output, the -MF file or a file bcc names itself (the
+    /// object of -c without -o), by identity. The last option given wins. A
     /// process killed by a signal leaves FILE empty. An argument error,
     /// --help and --version write nothing.
     #[arg(long, value_name = "FILE", num_args = 0..=1, require_equals = true)]

@@ -398,30 +398,71 @@ fn optimization_level(value: &str) -> Result<&str, clap::Error> {
 }
 
 impl Cli {
-    /// The files the command line names that bcc reads or writes: its input
-    /// files, its output (`-o`) and its dependency file (`-MF`); `-` is
-    /// stdin or stdout, which [`Self::binary_stdout`] covers.
-    pub(super) fn named_files(
-        &self,
-    ) -> impl Iterator<Item = (super::memory_report::Role, &std::path::Path)> {
+    /// The files bcc reads or writes for this command line: its input
+    /// files, its output (`-o`), the dependency file (`-MF`), and the files
+    /// it names itself: each input's object or assembly in the working
+    /// directory for `-c` or `-S` without `-o` (`a.o`, `a.s`, `a.ll`,
+    /// `a.bc`), and the `.d` file `-MD` writes beside it or that output
+    /// without `-MF`. `-` is stdin or stdout, which [`Self::binary_stdout`]
+    /// covers.
+    #[expect(
+        clippy::disallowed_types,
+        clippy::disallowed_methods,
+        reason = "The paths are startup paths beside clap's, checked once before any job."
+    )]
+    pub(super) fn named_files(&self) -> Vec<(super::memory_report::Role, PathBuf)> {
+        use std::path::Path;
+
         use super::memory_report::Role;
-        self.input
+        let generation = &self.code_generation;
+        let output = generation.output_path.as_deref();
+        let mut files: Vec<(Role, PathBuf)> = self
+            .input
             .input_files
             .iter()
-            .map(|path| (Role::Input, path.as_path()))
-            .chain(
-                self.code_generation
-                    .output_path
-                    .as_deref()
-                    .map(|path| (Role::Output, path)),
-            )
-            .chain(
-                self.driver
-                    .dependency_file
-                    .as_deref()
-                    .map(|path| (Role::Dependencies, path)),
-            )
-            .filter(|&(_, path)| path != std::path::Path::new("-"))
+            .map(|path| (Role::Input, path.clone()))
+            .collect();
+        files.extend(output.map(|path| (Role::Output, path.to_path_buf())));
+        files.extend(
+            self.driver
+                .dependency_file
+                .as_deref()
+                .map(|path| (Role::Dependencies, path.to_path_buf())),
+        );
+        // The outputs bcc names after each input, as GCC does.
+        let extension = match (generation.object, generation.assembly, generation.emit_llvm) {
+            | _ if self.driver.preprocess || self.driver.dependencies.is_some() => None,
+            | (_, true, false) => Some("s"),
+            | (_, true, true) => Some("ll"),
+            | (true, _, false) => Some("o"),
+            | (true, _, true) => Some("bc"),
+            | _ => None,
+        };
+        let mut objects = Vec::new();
+        for input in &self.input.input_files {
+            let name = Path::new(input.file_name().unwrap_or(input.as_os_str()));
+            if let Some(extension) = extension {
+                let derived =
+                    output.map_or_else(|| name.with_extension(extension), Path::to_path_buf);
+                if output.is_none() {
+                    files.push((Role::Output, derived.clone()));
+                }
+                objects.push(derived);
+            }
+            if self.driver.write_dependencies.is_some() && self.driver.dependency_file.is_none() {
+                files.push((Role::Dependencies, name.with_extension("d")));
+            }
+        }
+        if self.driver.write_dependencies.is_some() && self.driver.dependency_file.is_none() {
+            files.extend(
+                objects
+                    .iter()
+                    .chain(output.map(Path::to_path_buf).iter())
+                    .map(|path| (Role::Dependencies, path.with_extension("d"))),
+            );
+        }
+        files.retain(|(_, path)| path != Path::new("-"));
+        files
     }
 
     /// Whether bcc writes binary output to stdout: bitcode or a WebAssembly

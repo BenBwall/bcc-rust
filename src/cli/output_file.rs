@@ -41,18 +41,30 @@ pub(super) fn is_input(input: &Path, output: &Path) -> io::Result<bool> {
     }
 }
 
-/// Whether `a` and `b` name one file: by identity when both exist (as
-/// [`is_input`] compares, a link counts), by their absolute spelling when
-/// neither does, since both would then be created at that path; a file that
-/// exists and one that does not are two files.
-pub(super) fn same_file(a: &Path, b: &Path) -> bool {
-    match (fs::metadata(a), fs::metadata(b)) {
-        | (Ok(_), Ok(_)) => is_input(a, b).unwrap_or(false),
-        | (Err(_), Err(_)) => match (std::path::absolute(a), std::path::absolute(b)) {
-            | (Ok(a), Ok(b)) => a == b,
+/// Whether `path` names the file `opened` is open on, by identity, so a
+/// link or another spelling of it counts; `false` where `path` names no
+/// file or its identity cannot be read.
+pub(super) fn is_opened_file(opened: &fs::File, path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+
+        let (Ok(named), Ok(open)) = (fs::metadata(path), opened.metadata()) else {
+            return false;
+        };
+        (named.dev(), named.ino()) == (open.dev(), open.ino())
+    }
+    #[cfg(windows)]
+    {
+        match (File::open(path), identity(opened)) {
+            | (Ok(named), Ok(open)) => identity(&named).is_ok_and(|named| named == open),
             | _ => false,
-        },
-        | _ => false,
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (opened, path);
+        false
     }
 }
 
