@@ -85,6 +85,7 @@ pub(super) fn run(
     personality: Personality,
     arguments: Vec<OsString>,
     run_bcc: impl Fn(Vec<OsString>) -> Result<i32, MainError>,
+    step_files: impl Fn(&[OsString]) -> Option<StepFiles>,
 ) -> Result<i32, MainError> {
     let invocation = Invocation::new(personality, arguments);
     let plan = match personality {
@@ -109,19 +110,18 @@ pub(super) fn run(
         .as_deref()
         .and_then(super::memory_report::Destination::of)
         .map(|destination| destination.file());
+    // An empty name is an argument error, as bcc's own parser makes it.
+    if file == Some(Some(Path::new(""))) {
+        return Ok(command_line_error(
+            &invocation,
+            format_args!("the option '--memory-report=' needs a file name"),
+        ));
+    }
     if !answers
         && let Some(file) = file
-        && let Err(error) = super::memory_report::request(file)
+        && let Some(status) = request_report(&invocation, &plan, file, &step_files)
     {
-        let path = file.unwrap_or(Path::new("")).display();
-        invocation.error(format_args!(
-            "cannot write the memory report to '{path}': {error}"
-        ));
-        return Ok(if personality == Personality::Msvc {
-            msvc::ERROR_STATUS
-        } else {
-            1
-        });
+        return Ok(status);
     }
     let mut status = 0;
     for step in plan.steps {
@@ -423,6 +423,76 @@ impl Invocation {
             &format_args!("{}: warning: {message}\n", self.name).to_string(),
             true,
         );
+    }
+}
+
+/// What a step of bcc's reads and writes, for the memory report's checks.
+pub(super) struct StepFiles {
+    /// The files its command line names.
+    pub(super) files:         Vec<(super::memory_report::Role, PathBuf)>,
+    /// Whether it writes binary output to stdout.
+    pub(super) binary_stdout: bool,
+}
+
+/// Asks for the memory report, to `file` if given, before the plan's first
+/// step, and returns the status to exit with if that fails. The steps of
+/// bcc's are read first: if bcc's parser refuses one, that step reports
+/// the error when it runs and the plan reports nothing, as bcc's own
+/// argument errors do, so no file is created. A file that a step reads or
+/// writes, or stdout where one writes binary output, is refused by name.
+fn request_report(
+    invocation: &Invocation,
+    plan: &Plan,
+    file: Option<&Path>,
+    step_files: &impl Fn(&[OsString]) -> Option<StepFiles>,
+) -> Option<i32> {
+    let mut steps = Vec::new();
+    for step in &plan.steps {
+        if let Step::Bcc(arguments) | Step::Link(arguments) = step {
+            steps.push(step_files(arguments)?);
+        }
+    }
+    if let Some(file) = file {
+        let files = steps.iter().flat_map(|step| {
+            step.files
+                .iter()
+                .map(|(role, path)| (*role, path.as_path()))
+        });
+        let binary_stdout = steps.iter().any(|step| step.binary_stdout);
+        if let Some(conflict) = super::memory_report::conflict(file, files, binary_stdout) {
+            return Some(command_line_error(
+                invocation,
+                format_args!(
+                    "cannot write the memory report to '{}': {conflict}",
+                    file.display()
+                ),
+            ));
+        }
+    }
+    let error = super::memory_report::request(file).err()?;
+    Some(command_line_error(
+        invocation,
+        format_args!(
+            "cannot write the memory report to '{}': {error}",
+            file.unwrap_or(Path::new("")).display()
+        ),
+    ))
+}
+
+/// Reports an error in the driver's own words before any step runs, and
+/// returns the status it exits with: `cl`'s `cl : Command line error :
+/// MESSAGE` and status 2, or `NAME: error: MESSAGE` and status 1 (clang-cl
+/// and icx-cl word errors as Clang does).
+fn command_line_error(invocation: &Invocation, message: std::fmt::Arguments<'_>) -> i32 {
+    if invocation.personality == Personality::Msvc {
+        print(
+            &format!("{} : Command line error : {message}\n", invocation.name),
+            true,
+        );
+        msvc::ERROR_STATUS
+    } else {
+        invocation.error(message);
+        1
     }
 }
 

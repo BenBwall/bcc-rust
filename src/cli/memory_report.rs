@@ -14,6 +14,13 @@
 //! (`--interpret`, TCC's `-run`) may have left a line unfinished, so after
 //! one the report starts with a newline of its own. The last request
 //! wins, and a file that is stderr itself goes to stderr as without one. A
+//! file that is stdout itself (`/dev/stdout`, or the file stdout is
+//! redirected to) is not truncated either: the line follows everything else
+//! bcc writes there, unless bcc writes binary output there (an object, an
+//! executable or bitcode to `-o -`, `--emit=llvm-bc`), which a line would
+//! corrupt, and the option is then a driver error before any job. So is a
+//! file the command line names as an input, an output or a dependency file
+//! (`-MF`), which the report would overwrite or be overwritten by. A
 //! process killed by a signal leaves the file empty.
 //!
 //! The committed peak comes from the counts every region keeps
@@ -53,8 +60,16 @@ use std::{
 /// Whether a step of the command line asked for the report.
 static REQUESTED: AtomicBool = AtomicBool::new(false);
 
-/// The file the report goes to, if the option named one.
-static FILE: Mutex<Option<File>> = Mutex::new(None);
+/// Where the report goes when not to stderr.
+static SINK: Mutex<Option<Sink>> = Mutex::new(None);
+
+/// A destination of the report other than stderr.
+enum Sink {
+    /// The file the option named.
+    File(File),
+    /// A file that is stdout itself, which the line follows.
+    Stdout,
+}
 
 /// Whether bcc ran a program whose output reached its stderr.
 static RAN_PROGRAM: AtomicBool = AtomicBool::new(false);
@@ -64,20 +79,23 @@ static RAN_PROGRAM: AtomicBool = AtomicBool::new(false);
 /// and a driver personality whose own parser read `-Xbcc
 /// --memory-report[=FILE]` calls it before its plan's first step. The last
 /// request wins: the file of an earlier one is not written to. A file that
-/// is stderr itself (`/dev/stderr`, or the file stderr is redirected to) is
-/// not opened, which would truncate stderr's output, and the report goes to
-/// stderr as without a file.
+/// is stderr or stdout itself (`/dev/stderr`, or the file stderr is
+/// redirected to) is not opened, which would truncate that stream's output:
+/// the report goes to stderr as without a file, or follows the output on
+/// stdout. The caller checks the file with [`conflict`] first.
 ///
 /// # Errors
 /// The file cannot be created.
 pub(super) fn request(file: Option<&Path>) -> std::io::Result<()> {
-    let created = match file {
-        | Some(path) if !is_stderr(path) => Some(File::create(path)?),
-        | _ => None,
+    let sink = match file {
+        | Some(path) if is_stream(path, Stream::Stderr) => None,
+        | Some(path) if is_stream(path, Stream::Stdout) => Some(Sink::Stdout),
+        | Some(path) => Some(Sink::File(File::create(path)?)),
+        | None => None,
     };
-    *FILE
+    *SINK
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = created;
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = sink;
     REQUESTED.store(true, Ordering::Relaxed);
     Ok(())
 }
@@ -114,9 +132,74 @@ impl<'a> Destination<'a> {
     }
 }
 
-/// Whether `path` names the file stderr writes to.
+/// What bcc reads or writes at a path of its command line.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Role {
+    /// An input file.
+    Input,
+    /// The output (`-o`).
+    Output,
+    /// The dependency file (`-MF`).
+    Dependencies,
+}
+
+impl Role {
+    /// How a diagnostic names a file of this role.
+    const fn name(self) -> &'static str {
+        match self {
+            | Self::Input => "input file",
+            | Self::Output => "output file",
+            | Self::Dependencies => "dependency file",
+        }
+    }
+}
+
+/// Why the report cannot go to the file a request names.
+#[derive(Debug)]
+pub(super) enum Conflict<'a> {
+    /// The file is stdout, where bcc writes binary output.
+    BinaryStdout,
+    /// The command line reads or writes the file as `role`.
+    File(Role, &'a Path),
+}
+
+impl std::fmt::Display for Conflict<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            | Self::BinaryStdout => f.write_str("it is stdout, where bcc writes binary output"),
+            | Self::File(role, path) => write!(f, "it is the {} '{}'", role.name(), path.display()),
+        }
+    }
+}
+
+/// Checks that the report file `report` is no file the command line reads
+/// or writes (`files`, by identity, so a link counts), and that it is not
+/// stdout when `binary_stdout` says bcc writes binary output there: the
+/// report would truncate the file or follow binary output, or the job
+/// would overwrite the report.
+pub(super) fn conflict<'a>(
+    report: &Path,
+    mut files: impl Iterator<Item = (Role, &'a Path)>,
+    binary_stdout: bool,
+) -> Option<Conflict<'a>> {
+    if binary_stdout && is_stream(report, Stream::Stdout) {
+        return Some(Conflict::BinaryStdout);
+    }
+    files
+        .find(|&(_, path)| path != Path::new("-") && super::output_file::same_file(report, path))
+        .map(|(role, path)| Conflict::File(role, path))
+}
+
+/// A standard stream the report file may name.
+#[derive(Clone, Copy)]
+enum Stream {
+    Stdout,
+    Stderr,
+}
+
+/// Whether `path` names the file `stream` writes to.
 #[cfg(unix)]
-fn is_stderr(path: &Path) -> bool {
+fn is_stream(path: &Path, stream: Stream) -> bool {
     use std::os::{
         fd::AsFd as _,
         unix::fs::MetadataExt as _,
@@ -124,18 +207,22 @@ fn is_stderr(path: &Path) -> bool {
     let Ok(target) = std::fs::metadata(path) else {
         return false;
     };
-    let Ok(stderr) = std::io::stderr().as_fd().try_clone_to_owned() else {
+    let descriptor = match stream {
+        | Stream::Stdout => std::io::stdout().as_fd().try_clone_to_owned(),
+        | Stream::Stderr => std::io::stderr().as_fd().try_clone_to_owned(),
+    };
+    let Ok(descriptor) = descriptor else {
         return false;
     };
-    File::from(stderr)
+    File::from(descriptor)
         .metadata()
-        .is_ok_and(|stderr| stderr.dev() == target.dev() && stderr.ino() == target.ino())
+        .is_ok_and(|stream| stream.dev() == target.dev() && stream.ino() == target.ino())
 }
 
-/// Whether `path` names the file stderr writes to; Windows has no name for
-/// a process's own stderr, so a file is always a file of its own.
+/// Whether `path` names the file `stream` writes to; Windows has no name
+/// for a process's own streams, so a file is always a file of its own.
 #[cfg(not(unix))]
-fn is_stderr(_: &Path) -> bool {
+fn is_stream(_: &Path, _: Stream) -> bool {
     false
 }
 
@@ -164,12 +251,24 @@ pub fn print() {
         }
         writeln!(out)
     };
-    let mut file = FILE
+    let mut sink = SINK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(file) = file.as_mut() {
-        drop(write(file));
-        return;
+    match sink.as_mut() {
+        | Some(Sink::File(file)) => {
+            drop(write(file));
+            return;
+        },
+        | Some(Sink::Stdout) => {
+            let mut stdout = std::io::stdout().lock();
+            if RAN_PROGRAM.load(Ordering::Relaxed) {
+                drop(writeln!(stdout));
+            }
+            drop(write(&mut stdout));
+            drop(stdout.flush());
+            return;
+        },
+        | None => {},
     }
     let mut stderr = std::io::stderr().lock();
     if RAN_PROGRAM.load(Ordering::Relaxed) {

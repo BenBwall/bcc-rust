@@ -476,6 +476,207 @@ mod tests {
         assert!(last.starts_with(MEMORY_REPORT), "{text}");
     }
 
+    /// A report file that is stdout itself is not truncated either: the
+    /// line follows the text bcc writes there, natively and under a
+    /// personality, and is refused by name, before any job, where bcc
+    /// writes binary output there.
+    #[cfg(unix)]
+    #[test]
+    fn memory_report_to_dev_stdout_follows_text_and_refuses_binary() {
+        let project = memory_report_project();
+        let to_stdout = |args: &[&str]| {
+            let out = std::fs::File::create(project.path("out.txt")).unwrap();
+            let output = project.command(args).stdout(out).output().unwrap();
+            let text = std::fs::read_to_string(project.path("out.txt")).unwrap();
+            (output, text)
+        };
+        for args in [
+            &["--memory-report=/dev/stdout", "-E", "good.c"][..],
+            &[
+                "--gcc-mode",
+                "-E",
+                "good.c",
+                "-Xbcc",
+                "--memory-report=/dev/stdout",
+            ],
+            &["--memory-report=/dev/stdout", "-S", "good.c", "-o", "-"],
+        ] {
+            let (output, text) = to_stdout(args);
+            succeeds(&output);
+            assert!(text.contains("good"), "{args:?}: {text}");
+            assert_eq!(text.matches("bcc: memory report").count(), 1, "{text}");
+            let last = text.lines().last().unwrap_or_default();
+            assert!(last.starts_with(MEMORY_REPORT), "{args:?}: {text}");
+        }
+        for (args, message) in [
+            (
+                &["--memory-report=/dev/stdout", "-c", "good.c", "-o", "-"][..],
+                "error: cannot write the memory report to '/dev/stdout': it is stdout, where bcc \
+                 writes binary output",
+            ),
+            (
+                &[
+                    "--gcc-mode",
+                    "-Xbcc",
+                    "--memory-report=/dev/stdout",
+                    "-c",
+                    "good.c",
+                    "-o",
+                    "-",
+                ],
+                "gcc: error: cannot write the memory report to '/dev/stdout': it is stdout, where \
+                 bcc writes binary output",
+            ),
+        ] {
+            let (output, text) = to_stdout(args);
+            assert_eq!(output.status.code(), Some(1), "{args:?}");
+            assert!(stderr(&output).contains(message), "{}", stderr(&output));
+            assert!(text.is_empty(), "{args:?} wrote {text}");
+        }
+    }
+
+    /// The report file may not be a file the command line reads or writes:
+    /// an input, the output or the dependency file, by identity, so a link
+    /// counts. Natively and under every personality the option is then a
+    /// driver error before any job, in the personality's words, and the
+    /// file keeps its content. An empty name is an argument error under a
+    /// personality as natively, and so is a step's own refused option:
+    /// neither creates the file.
+    #[test]
+    fn memory_report_refuses_the_files_bcc_reads_and_writes() {
+        let project = memory_report_project();
+        let path = |name: &str| project.path(name);
+        std::fs::write(path("good.o"), "object").unwrap();
+        let unchanged = || {
+            assert_eq!(
+                std::fs::read_to_string(path("good.c")).unwrap(),
+                "int good(void) { return 1; }\n"
+            );
+            assert_eq!(std::fs::read_to_string(path("good.o")).unwrap(), "object");
+        };
+        for (report, role, extra) in [
+            ("good.c", "input file", &[][..]),
+            ("good.o", "output file", &[][..]),
+            ("good.d", "dependency file", &["-MD", "-MF", "good.d"][..]),
+        ] {
+            let option = format!("--memory-report={report}");
+            let output = project.bcc(
+                &[
+                    &[option.as_str(), "-c", "good.c", "-o", "good.o"][..],
+                    extra,
+                ]
+                .concat(),
+            );
+            assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+            assert!(
+                stderr(&output).contains(&format!(
+                    "error: cannot write the memory report to '{report}': it is the {role} \
+                     '{report}'"
+                )),
+                "{}",
+                stderr(&output)
+            );
+            assert!(!path("good.d").exists() || report != "good.d");
+            unchanged();
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(path("good.c"), path("alias.c")).unwrap();
+            let output = project.bcc(&["--memory-report=alias.c", "-c", "good.c", "-o", "x.o"]);
+            assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+            assert!(stderr(&output).contains("it is the input file 'good.c'"));
+            unchanged();
+        }
+        for (mode, name, args, status) in [
+            (
+                "--gcc-mode",
+                "gcc:",
+                &["-c", "good.c", "-o", "good.o"][..],
+                1,
+            ),
+            (
+                "--clang-mode",
+                "clang:",
+                &["-c", "good.c", "-o", "good.o"],
+                1,
+            ),
+            (
+                "--zig-cc-mode",
+                "zig:",
+                &["-c", "good.c", "-o", "good.o"],
+                1,
+            ),
+            ("--icx-mode", "icx:", &["-c", "good.c", "-o", "good.o"], 1),
+            ("--tcc-mode", "tcc:", &["-c", "good.c", "-o", "good.o"], 1),
+            ("--cl-mode", "cl :", &["/c", "good.c", "/Fogood.o"], 2),
+            (
+                "--clang-cl-mode",
+                "clang-cl:",
+                &["/c", "good.c", "/Fogood.o"],
+                1,
+            ),
+            (
+                "--icx-cl-mode",
+                "icx-cl:",
+                &["/c", "good.c", "/Fogood.o"],
+                1,
+            ),
+        ] {
+            let output =
+                project.bcc(&[&[mode, "-Xbcc", "--memory-report=good.o"][..], args].concat());
+            assert_eq!(
+                output.status.code(),
+                Some(status),
+                "{mode}: {}",
+                stderr(&output)
+            );
+            let text = stderr(&output);
+            assert!(
+                text.contains("cannot write the memory report to 'good.o': it is the output file")
+                    && text.contains(name),
+                "{mode}: {text}"
+            );
+            if mode == "--cl-mode" {
+                assert!(
+                    text.contains("cl : Command line error : cannot write"),
+                    "{text}"
+                );
+            }
+            unchanged();
+
+            let output = project.bcc(&[&[mode, "-Xbcc", "--memory-report="][..], args].concat());
+            assert_eq!(
+                output.status.code(),
+                Some(status),
+                "{mode}: {}",
+                stderr(&output)
+            );
+            assert!(
+                stderr(&output).contains("the option '--memory-report=' needs a file name"),
+                "{mode}: {}",
+                stderr(&output)
+            );
+
+            let output = project.bcc(
+                &[
+                    &[
+                        mode,
+                        "-Xbcc",
+                        "--memory-report=report.txt",
+                        "-Xbcc",
+                        "--no-such-option",
+                    ][..],
+                    args,
+                ]
+                .concat(),
+            );
+            assert_eq!(output.status.code(), Some(2), "{mode}: {}", stderr(&output));
+            assert!(!path("report.txt").exists(), "{mode} created the report");
+        }
+        let output = project.bcc(&["--memory-report=", "-c", "good.c"]);
+        assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    }
+
     /// Without a file the line is the last on stderr. After a program bcc
     /// ran left its line of stderr unfinished, the report starts a line of
     /// its own.

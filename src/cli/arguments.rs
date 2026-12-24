@@ -340,6 +340,21 @@ fn quote_for_make(target: &str) -> String {
     quoted
 }
 
+/// Whether [`optimization_level`] keeps its warnings to itself, while a
+/// driver personality reads a step's command line ahead of running it
+/// ([`quietly`]), which then warns once.
+static QUIET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Runs `read` with the warnings of argument normalization silenced, for a
+/// command line that is read again when it runs.
+pub(super) fn quietly<T>(read: impl FnOnce() -> T) -> T {
+    use std::sync::atomic::Ordering;
+    QUIET.store(true, Ordering::Relaxed);
+    let result = read();
+    QUIET.store(false, Ordering::Relaxed);
+    result
+}
+
 /// Clang's numeric aliases are driver policy, before clap sees the internal
 /// optimization option. Invalid values retain the spelling the user supplied.
 #[expect(
@@ -366,19 +381,71 @@ fn optimization_level(value: &str) -> Result<&str, clap::Error> {
         | 2 => "2",
         | 3 => "3",
         | 4 if value == "4" => {
-            eprintln!("warning: -O4 is equivalent to -O3 [-Wdeprecated]");
+            if !QUIET.load(std::sync::atomic::Ordering::Relaxed) {
+                eprintln!("warning: -O4 is equivalent to -O3 [-Wdeprecated]");
+            }
             "3"
         },
         | _ => {
-            eprintln!(
-                "warning: optimization level '-O{value}' is not supported; using '-O3' instead"
-            );
+            if !QUIET.load(std::sync::atomic::Ordering::Relaxed) {
+                eprintln!(
+                    "warning: optimization level '-O{value}' is not supported; using '-O3' instead"
+                );
+            }
             "3"
         },
     })
 }
 
 impl Cli {
+    /// The files the command line names that bcc reads or writes: its input
+    /// files, its output (`-o`) and its dependency file (`-MF`); `-` is
+    /// stdin or stdout, which [`Self::binary_stdout`] covers.
+    pub(super) fn named_files(
+        &self,
+    ) -> impl Iterator<Item = (super::memory_report::Role, &std::path::Path)> {
+        use super::memory_report::Role;
+        self.input
+            .input_files
+            .iter()
+            .map(|path| (Role::Input, path.as_path()))
+            .chain(
+                self.code_generation
+                    .output_path
+                    .as_deref()
+                    .map(|path| (Role::Output, path)),
+            )
+            .chain(
+                self.driver
+                    .dependency_file
+                    .as_deref()
+                    .map(|path| (Role::Dependencies, path)),
+            )
+            .filter(|&(_, path)| path != std::path::Path::new("-"))
+    }
+
+    /// Whether bcc writes binary output to stdout: bitcode or a WebAssembly
+    /// module from `--emit` without a file, or an object, an executable or
+    /// bitcode to `-o -`; preprocessed text, dependency rules, assembly and
+    /// IR are text.
+    pub(super) fn binary_stdout(&self) -> bool {
+        use super::code_generation::Emit;
+        let generation = &self.code_generation;
+        let to_stdout = generation
+            .output_path
+            .as_deref()
+            .is_none_or(|path| path == std::path::Path::new("-"));
+        match generation.emit {
+            | Some(Emit::LlvmBc | Emit::Wasm) => to_stdout,
+            | Some(_) => false,
+            | None =>
+                generation.output_path.as_deref() == Some(std::path::Path::new("-"))
+                    && !self.driver.preprocess
+                    && self.driver.dependencies.is_none()
+                    && !generation.assembly,
+        }
+    }
+
     pub(super) fn configuration(&self) -> CompilerConfiguration {
         let configuration =
             CompilerConfiguration::new(self.standard.standard, ExtensionPolicy::Allow)

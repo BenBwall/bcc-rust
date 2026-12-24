@@ -41,6 +41,21 @@ pub(super) fn is_input(input: &Path, output: &Path) -> io::Result<bool> {
     }
 }
 
+/// Whether `a` and `b` name one file: by identity when both exist (as
+/// [`is_input`] compares, a link counts), by their absolute spelling when
+/// neither does, since both would then be created at that path; a file that
+/// exists and one that does not are two files.
+pub(super) fn same_file(a: &Path, b: &Path) -> bool {
+    match (fs::metadata(a), fs::metadata(b)) {
+        | (Ok(_), Ok(_)) => is_input(a, b).unwrap_or(false),
+        | (Err(_), Err(_)) => match (std::path::absolute(a), std::path::absolute(b)) {
+            | (Ok(a), Ok(b)) => a == b,
+            | _ => false,
+        },
+        | _ => false,
+    }
+}
+
 /// A failed object compile removes stale output too, after `is_input` has
 /// protected the source and its aliases. Devices, directories and FIFOs are
 /// not object files; inspecting them never opens a potentially blocking file.

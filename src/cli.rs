@@ -110,9 +110,33 @@ pub(crate) const COMPILATION_STACK_BYTES: usize = 100 * 1024 * 1024 * 1024;
 fn run_on_current_thread() -> Result<i32, MainError> {
     let mut arguments: Vec<std::ffi::OsString> = std::env::args_os().collect();
     match personality::select(&mut arguments) {
-        | Some(personality) => personality::run(personality, arguments, run_arguments),
+        | Some(personality) => personality::run(personality, arguments, run_arguments, step_files),
         | None => run_arguments(arguments),
     }
+}
+
+/// The files a driver personality's step of bcc's reads and writes, for
+/// the memory report's checks, or `None` if bcc's parser refuses its
+/// command line, `argv[0]` first, which the step then reports as it runs.
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_methods,
+    reason = "Personalities hand each step over as owned OS strings, and the files outlive its \
+              parse."
+)]
+fn step_files(arguments: &[std::ffi::OsString]) -> Option<personality::StepFiles> {
+    arguments::quietly(|| {
+        let arguments = normalize_language_arguments(arguments.iter().cloned()).ok()?;
+        let matches = Cli::command().try_get_matches_from(arguments).ok()?;
+        let args = Cli::from_arg_matches(&matches).ok()?;
+        Some(personality::StepFiles {
+            files:         args
+                .named_files()
+                .map(|(role, path)| (role, path.to_path_buf()))
+                .collect(),
+            binary_stdout: args.binary_stdout(),
+        })
+    })
 }
 
 /// Runs bcc's own command line, `argv[0]` first.
@@ -129,19 +153,28 @@ fn run_arguments(arguments: Vec<std::ffi::OsString>) -> Result<i32, MainError> {
     }
     let matches = Cli::command().try_get_matches_from(arguments)?;
     let args = Cli::from_arg_matches(&matches)?;
-    if let Some(file) = &args.memory_report
-        && let Err(error) = memory_report::request(file.as_deref())
-    {
-        let path = file
-            .as_deref()
-            .unwrap_or(std::path::Path::new(""))
-            .display();
-        driver::report(
-            &args,
-            driver::Severity::Error,
-            format_args!("cannot write the memory report to '{path}': {error}"),
-        );
-        return Ok(1);
+    if let Some(file) = &args.memory_report {
+        let path = file.as_deref().unwrap_or(std::path::Path::new(""));
+        let conflict = file.as_deref().and_then(|file| {
+            memory_report::conflict(file, args.named_files(), args.binary_stdout())
+        });
+        let refuse = |reason: &dyn std::fmt::Display| {
+            driver::report(
+                &args,
+                driver::Severity::Error,
+                format_args!(
+                    "cannot write the memory report to '{}': {reason}",
+                    path.display()
+                ),
+            );
+            Ok(1)
+        };
+        if let Some(conflict) = conflict {
+            return refuse(&conflict);
+        }
+        if let Err(error) = memory_report::request(file.as_deref()) {
+            return refuse(&error);
+        }
     }
     run_driver(&args, &matches).map_err(|error| driver::report_error(&args, error))
 }
@@ -317,8 +350,11 @@ struct Cli {
     /// resident set. Neither counts the assembler, linker or program bcc
     /// runs; after a program bcc ran wrote to stderr, the stderr form starts
     /// with a newline. A FILE that is stderr itself goes to stderr as without
-    /// one. The last option given wins. A process killed by a signal leaves
-    /// FILE empty. An argument error, --help and --version write nothing.
+    /// one; one that is stdout itself follows bcc's output there, and is an
+    /// error where that output is binary (-o - with -c). So is a FILE that is
+    /// an input, the -o output or the -MF file. The last option given wins. A
+    /// process killed by a signal leaves FILE empty. An argument error,
+    /// --help and --version write nothing.
     #[arg(long, value_name = "FILE", num_args = 0..=1, require_equals = true)]
     #[expect(
         clippy::option_option,

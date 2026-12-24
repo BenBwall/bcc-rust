@@ -743,7 +743,16 @@ its last line of stderr unfinished, so after one the report starts with a
 newline of its own. A file that is stderr itself (`/dev/stderr`, or the file
 stderr is redirected to) is not opened, which would truncate it: the report
 goes to stderr as without a file (on Windows, which names no such file, a
-file is always a file of its own). Given more than once, the last option wins
+file is always a file of its own). A file that is stdout itself
+(`/dev/stdout`, or the file stdout is redirected to) is not truncated either:
+the line follows everything else bcc writes there (`bcc -E a.c
+--memory-report=/dev/stdout > a.i` keeps the preprocessed text and ends with
+the report), except where bcc writes binary output there (an object, an
+executable or bitcode to `-o -`, `--emit=llvm-bc`), which a line would
+corrupt: the option is then an error before any job. So is a file the command
+line reads or writes, compared by identity so that a link counts: an input,
+the `-o` output or the `-MF` dependency file (`cannot write the memory report
+to 'a.o': it is the output file 'a.o'`). Given more than once, the last option wins
 and the files of the earlier ones are not created. One process writes one
 line, however many units, `-save-temps` files, assembler inputs and link
 steps its command line has. The first field is the most bytes the arenas and
@@ -764,7 +773,13 @@ own parser reads `-Xbcc` as an option (not among a program's arguments after
 TCC's `-run FILE`, for example); the report covers every exit once the
 personality's plan runs, with 0 where no step of bcc's ran, and none where
 the personality refused its command line (an unknown option, Clang's missing
-input) or only prints an answer (`--help`, `--version`, `-v` alone, a query). GCC's `-fmem-report`
+input), where bcc's own parser refuses a step's options (`-Xbcc --bogus`: the
+file is not created, and the step reports the argument error with status 2)
+or where the plan only prints an answer (`--help`, `--version`, `-v` alone, a
+query). The checks above cover every step's files, and their errors are the
+personality's own (`gcc: error: ...` with status 1, `cl : Command line error :
+...` with status 2); so is an empty name (`-Xbcc --memory-report=`), which
+natively is an argument error of bcc's parser (status 2). GCC's `-fmem-report`
 prints its own allocator's statistics in prose; bcc's option is its own. How each stage of the native back end grows on
 one huge function is recorded in
 [`docs/research/native-backend-scaling-2026-12-17.md`](docs/research/native-backend-scaling-2026-12-17.md);
