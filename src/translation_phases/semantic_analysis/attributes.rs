@@ -510,7 +510,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             && specifier.syntax == AttributeSyntax::Gnu
             && let Some(arguments) = attribute.arguments
             && let Some(first) = arguments.first()
-            && !self.string_literal_argument(arguments)
+            && !string_literal_argument(arguments)
         {
             // Clang points at the argument with a caret alone.
             let at = self.context.retain_source_start(first.source_vectors);
@@ -529,57 +529,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             );
         }
         false
-    }
-
-    /// Whether the first of `arguments` is a string literal as Clang reads
-    /// one: within any number of enclosing parentheses, one or more string
-    /// literal tokens, which concatenate (a macro has expanded already).
-    /// Clang parses the argument as an expression and takes a string literal
-    /// with its parentheses ignored; a name, a number, a cast, a comma
-    /// expression or a `_Generic` is no string literal, whatever its value.
-    /// Clang: `Parser::ParseAttributeArgsCommon` in
-    /// `clang/lib/Parse/ParseDecl.cpp` (`Expr::IgnoreParens`).
-    fn string_literal_argument(&self, arguments: &[Token]) -> bool {
-        let is = |token: &Token, operator: OperatorTokenType| matches!(token.kind, TokenType::Operator(actual) if actual == operator);
-        // The first argument: the tokens before a comma outside parentheses.
-        let mut depth = 0usize;
-        let end = arguments
-            .iter()
-            .position(|token| {
-                if is(token, OperatorTokenType::OpeningParenthesis) {
-                    depth += 1;
-                } else if is(token, OperatorTokenType::ClosingParenthesis) {
-                    depth = depth.saturating_sub(1);
-                }
-                depth == 0 && is(token, OperatorTokenType::Comma)
-            })
-            .unwrap_or(arguments.len());
-        let mut first = &arguments[..end];
-        // Strip parentheses that enclose the whole argument.
-        while let [open, inner @ .., close] = first
-            && is(open, OperatorTokenType::OpeningParenthesis)
-            && is(close, OperatorTokenType::ClosingParenthesis)
-            && {
-                let mut depth = 0usize;
-                inner.iter().all(|token| {
-                    if is(token, OperatorTokenType::OpeningParenthesis) {
-                        depth += 1;
-                    } else if is(token, OperatorTokenType::ClosingParenthesis) {
-                        if depth == 0 {
-                            return false;
-                        }
-                        depth -= 1;
-                    }
-                    true
-                })
-            }
-        {
-            first = inner;
-        }
-        !first.is_empty()
-            && first
-                .iter()
-                .all(|token| matches!(token.kind, TokenType::String(_)))
     }
 
     /// GCC's `target_version` under its identity: GCC implements it on
@@ -1015,6 +964,57 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
         }
     }
+}
+
+/// Whether the first of `arguments` is a string literal as Clang reads
+/// one: within any number of enclosing parentheses, one or more string
+/// literal tokens, which concatenate (a macro has expanded already).
+/// Clang parses the argument as an expression and takes a string literal
+/// with its parentheses ignored; a name, a number, a cast, a comma
+/// expression or a `_Generic` is no string literal, whatever its value.
+/// Clang: `Parser::ParseAttributeArgsCommon` in
+/// `clang/lib/Parse/ParseDecl.cpp` (`Expr::IgnoreParens`).
+fn string_literal_argument(arguments: &[Token]) -> bool {
+    let is = |token: &Token, operator: OperatorTokenType| matches!(token.kind, TokenType::Operator(actual) if actual == operator);
+    // The first argument: the tokens before a comma outside parentheses.
+    let mut depth = 0usize;
+    let end = arguments
+        .iter()
+        .position(|token| {
+            if is(token, OperatorTokenType::OpeningParenthesis) {
+                depth += 1;
+            } else if is(token, OperatorTokenType::ClosingParenthesis) {
+                depth = depth.saturating_sub(1);
+            }
+            depth == 0 && is(token, OperatorTokenType::Comma)
+        })
+        .unwrap_or(arguments.len());
+    let mut first = &arguments[..end];
+    // Strip parentheses that enclose the whole argument.
+    while let [open, inner @ .., close] = first
+        && is(open, OperatorTokenType::OpeningParenthesis)
+        && is(close, OperatorTokenType::ClosingParenthesis)
+        && {
+            let mut depth = 0usize;
+            inner.iter().all(|token| {
+                if is(token, OperatorTokenType::OpeningParenthesis) {
+                    depth += 1;
+                } else if is(token, OperatorTokenType::ClosingParenthesis) {
+                    if depth == 0 {
+                        return false;
+                    }
+                    depth -= 1;
+                }
+                true
+            })
+        }
+    {
+        first = inner;
+    }
+    !first.is_empty()
+        && first
+            .iter()
+            .all(|token| matches!(token.kind, TokenType::String(_)))
 }
 
 /// Adds `specifier` to `typed` if it is a standard list in a type
