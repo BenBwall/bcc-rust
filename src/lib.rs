@@ -181,6 +181,7 @@ pub use cli::{
     MainError,
     compile_file_measured,
     compile_file_with_arguments_measured,
+    print_memory_report,
     run,
 };
 // Only the `coz_preprocessing` example emits coz progress points.

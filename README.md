@@ -725,9 +725,34 @@ the test's thread and checks it against a reference measured beside it, the
 same workload at a quarter of the size (`assert_linear_cost`: at most eight
 times, where a square would be sixteen) or another of the same size
 (`assert_cost_ratio`), in one of three tries. A test of a whole compilation
-reads the child's processor time from `wait4` instead
+reads the child's processor time from `wait4` instead, in pairs of a smaller
+and a larger run whose median ratio counts, and its memory from the compiler's
+own `--memory-report=FILE`
 (`tests/integration/compile_resources.rs`). A wall-clock limit stays only to
-stop a run that never ends. How each stage of the native back end grows on
+stop a run that never ends.
+
+`--memory-report[=FILE]` makes bcc write one line as it exits, whether its
+jobs succeeded, reported errors or hit a resource limit: `bcc: memory report:
+peak-committed-bytes=N peak-resident-bytes=N`. With a file the line is the
+file's whole content; bcc creates or truncates the file as it reads the option,
+and one it cannot create is an error before any job. Without a file the line is
+the last thing bcc writes to stderr; a program bcc ran (`--interpret`, TCC's
+`-run`) may leave its last line of stderr unfinished, so after one the report
+starts with a newline of its own. One process writes one line, however many
+units, `-save-temps` files, assembler inputs and link steps its command line
+has, and also where a driver personality's plan ends before any job (with 0).
+The first field is the most bytes the arenas and regions of every thread held
+committed at once over the whole process (an earlier unit's peak stays in it),
+counted where regions reserve, commit and release, never per allocation; the
+same command line gives the same number on every run of one build and host. It
+leaves out thread stacks, what libraries allocate outside the arenas, and the
+assembler, linker or program bcc runs as a process of its own. The second
+field, the process's peak resident set (`VmHWM`), is present only where
+`/proc/self/status` gives it (Linux) and varies a little between runs. An
+argument error, `--help` and `--version` write no report. Under a driver
+personality the option reaches bcc as `-Xbcc --memory-report[=FILE]`, as every
+bcc option does. GCC's `-fmem-report` prints its own allocator's statistics in
+prose; bcc's option is its own. How each stage of the native back end grows on
 one huge function is recorded in
 [`docs/research/native-backend-scaling-2026-12-17.md`](docs/research/native-backend-scaling-2026-12-17.md);
 the debug-only allocation checker, which grew with the square of the number of
