@@ -442,6 +442,15 @@ typedef int W __attribute__((vector_size(32)));
                 true,
                 true,
             ),
+            // Between the same features, where wider code elsewhere in the
+            // unit makes the callee name its result registers.
+            (
+                "__attribute__((target(\"avx\"), noinline)) static V f(V a) { return a + a; \
+                 }\nvoid *volatile p = (void *)f;\n__attribute__((target(\"avx\"))) V g(V a) { \
+                 return f(a); }\n__attribute__((target(\"avx512f\"))) int k(void) { return 0; }",
+                true,
+                true,
+            ),
             // Through a pointer, and between the same features.
             (
                 "__attribute__((target(\"avx512f\"))) V f(V a) { return a; }\nV (*p)(V) = \
@@ -534,7 +543,11 @@ typedef int W __attribute__((vector_size(32)));
     /// compiler's header passes them to: Clang's range and scale, GCC's
     /// limits and words, which differ by intrinsic and form, as
     /// `scripts/probe_avx512_immediates.py` measured; a masked form says so
-    /// once.
+    /// once. In an operand never evaluated around the intrinsic (`sizeof`,
+    /// `typeof`), GCC checks nothing, and Clang only the scale and the
+    /// rounding operand, its range check being a warning it gives only
+    /// where the code runs; whether a `sizeof` or `typeof` operand runs
+    /// follows from its type.
     #[test]
     fn immediates_are_checked_as_each_compiler_checks_them() {
         let head = "#include <immintrin.h>\n";
@@ -582,6 +595,84 @@ typedef int W __attribute__((vector_size(32)));
             (
                 "clang",
                 "__m512i f(__m512i a) { return _mm512_ternarylogic_epi32(a, a, a, 300); }",
+                None,
+            ),
+            (
+                "clang",
+                "int n = sizeof(_mm512_shuffle_epi32(_mm512_setzero_si512(), 300));",
+                None,
+            ),
+            (
+                "gcc",
+                "int n = sizeof(_mm512_shuffle_epi32(_mm512_setzero_si512(), 300));",
+                None,
+            ),
+            (
+                "clang",
+                "int f(__m512i a) { typeof(_mm512_extracti32x4_epi32(a, 4)) v = {0}; return \
+                 sizeof v; }",
+                None,
+            ),
+            (
+                "clang",
+                "int n = sizeof(_mm512_i32gather_ps(_mm512_setzero_si512(), (void *)0, 3));",
+                Some("scale argument must be 1, 2, 4, or 8"),
+            ),
+            (
+                "gcc",
+                "int n = sizeof(_mm512_i32gather_ps(_mm512_setzero_si512(), (void *)0, 3));",
+                None,
+            ),
+            // A variable-length array's bound is evaluated.
+            (
+                "gcc",
+                "int f(__m512i a, int k) { return sizeof(int[k + (_mm512_extracti32x4_epi32(a, \
+                 4))[0]]); }",
+                Some("the last argument must be a 2-bit immediate"),
+            ),
+            (
+                "clang",
+                "int f(__m512i a, int k) { return sizeof(int[k + (_mm512_extracti32x4_epi32(a, \
+                 4))[0]]); }",
+                None,
+            ),
+            // Clang evaluates an expression operand of variable-length array
+            // type, and of variably modified type under `typeof`, but no
+            // type name; GCC evaluates by the operand's type alone.
+            (
+                "clang",
+                "int f(__m512i a, int k, void *p) { return sizeof(*(int (*)[k + \
+                 (_mm512_extracti32x4_epi32(a, 4))[0]])p); }",
+                Some("argument value 4 is outside the valid range [0, 3]"),
+            ),
+            (
+                "clang",
+                "int f(__m512i a, int k, void *p) { typeof(int (*)[k + \
+                 (_mm512_extracti32x4_epi32(a, 4))[0]]) q = p; return sizeof *q; }",
+                None,
+            ),
+            (
+                "gcc",
+                "int f(__m512i a, int k, void *p) { typeof(int (*)[k + \
+                 (_mm512_extracti32x4_epi32(a, 4))[0]]) q = p; return sizeof *q; }",
+                Some("the last argument must be a 2-bit immediate"),
+            ),
+            (
+                "gcc",
+                "int f(__m512i a, int k) { return sizeof(int (*)[k + \
+                 (_mm512_extracti32x4_epi32(a, 4))[0]]); }",
+                None,
+            ),
+            (
+                "gcc",
+                "int f(__m512i a, int k) { return _Alignof(int[k + (_mm512_extracti32x4_epi32(a, \
+                 4))[0]]); }",
+                None,
+            ),
+            (
+                "gcc",
+                "int f(__m512i a, int k) { return \
+                 sizeof(int[k][sizeof(_mm512_extracti32x4_epi32(a, 4))]); }",
                 None,
             ),
         ] {

@@ -135,6 +135,7 @@ pub(super) fn declare<'id, 'a, 'm>(
             api.unwinding(value);
         } else {
             math_without_errno(api, value, module, function.name);
+            rounding_dependent(api, value, module, function.name);
         }
         sections(api, value, function.attributes);
         machine_entry(api, value, function);
@@ -601,6 +602,46 @@ fn floating_point<'id>(api: &Session<'id>, function: Val<'id>, module: &Module<'
     }
     if flags.no_trapping {
         api.string_attribute(function, "no-trapping-math", "true");
+    }
+}
+
+/// The library functions LLVM 23's `InferFunctionAttrs` declares
+/// `memory(none)` whose results depend on the rounding mode: `nearbyint`
+/// rounds to an integer in it and `cbrt` computes in it.
+/// C99: §7.12.9.3 paragraph 2, p. 232; PDF p. 244; §7.12.7.1 paragraph 2,
+/// p. 228; PDF p. 240.
+/// The others that pass declares so (`fabs`, `ceil`, `floor`, `round`,
+/// `roundeven`, `trunc`, `copysign`, `fmax`, `fmin`) are exact in every
+/// mode, and `rint`, `lrint` and `llrint` write `errno` memory to it.
+const ROUNDING_DEPENDENT: [&str; 6] = [
+    "nearbyint",
+    "nearbyintf",
+    "nearbyintl",
+    "cbrt",
+    "cbrtf",
+    "cbrtl",
+];
+
+/// Marks a declared library function whose result depends on the rounding
+/// mode, but which LLVM would otherwise declare reading no memory
+/// ([`ROUNDING_DEPENDENT`]), `nobuiltin` where the floating environment is
+/// observable (`Module::floating_environment_access`): with `memory(none)`
+/// LLVM merges two calls of the same operand across a change of the mode
+/// (`fesetround`) and hoists one out of a loop that changes it, so a
+/// `nearbyint(0.5)` rounding upward gives the result of an earlier call
+/// rounding to nearest. Clang calls these through constrained intrinsics
+/// there; bcc calls the library, which LLVM then knows by name only.
+/// C99: §7.6 paragraph 1, p. 187; PDF p. 199 (a control mode affects the
+/// arithmetic that follows); §7.6.1 paragraph 2, p. 189; PDF p. 201
+/// (`FENV_ACCESS`).
+fn rounding_dependent<'id>(
+    api: &Session<'id>,
+    function: Val<'id>,
+    module: &Module<'_>,
+    name: &str,
+) {
+    if module.floating_environment_access() && ROUNDING_DEPENDENT.contains(&name) {
+        api.attribute(function, FUNCTION_INDEX, "nobuiltin", 0, None, false);
     }
 }
 

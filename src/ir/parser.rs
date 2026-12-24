@@ -1838,7 +1838,8 @@ impl<'t> Cursor<'_, 't> {
     /// The description of an aggregate parameter after its type, if one
     /// follows: `aggregate`, `result`, `byval`, `indirect` or `sret` with a
     /// layout, as `(size N, align N[, flag]...[, [offset: ty, ...]])`, or
-    /// `registers(ty[, ty][, offset N][, complex], align N)`.
+    /// `registers(ty[, ty][, offset N][, complex][, whole N][, piece N], align
+    /// N)`.
     fn param_abi<'s>(&mut self, scratch: &'s Bump) -> Result<Option<ParamAbi<'s>>, ParseError<'t>> {
         let TokenKind::Ident(keyword) = self.peek().kind else {
             return Ok(None);
@@ -1929,7 +1930,8 @@ impl<'t> Cursor<'_, 't> {
         Ok(FirstMember { size, extension })
     }
 
-    /// `registers(ty[, ty][, offset N][, complex], align N)`.
+    /// `registers(ty[, ty][, offset N][, complex][, whole N][, piece N], align
+    /// N)`.
     fn result_registers<'s>(&mut self) -> Result<ParamAbi<'s>, ParseError<'t>> {
         _ = self.next();
         self.expect(TokenKind::LParen, "`(`")?;
@@ -1937,7 +1939,7 @@ impl<'t> Cursor<'_, 't> {
         self.expect(TokenKind::Comma, "`,`")?;
         let second = if matches!(
             self.peek().kind,
-            TokenKind::Ident("align" | "offset" | "complex" | "whole")
+            TokenKind::Ident("align" | "offset" | "complex" | "whole" | "piece")
         ) {
             None
         } else {
@@ -1967,6 +1969,15 @@ impl<'t> Cursor<'_, 't> {
         } else {
             0
         };
+        let piece = if self.eat(TokenKind::Ident("piece")) {
+            let (token, bytes) = self.unsigned()?;
+            let bytes =
+                u16::try_from(bytes).map_err(|_| token.error(ParseErrorKind::NumberTooLarge))?;
+            self.expect(TokenKind::Comma, "`,`")?;
+            bytes
+        } else {
+            0
+        };
         let align = self.align()?;
         self.expect(TokenKind::RParen, "`)`")?;
         Ok(ParamAbi::Registers(ResultRegisters {
@@ -1976,6 +1987,7 @@ impl<'t> Cursor<'_, 't> {
             complex,
             align,
             whole,
+            piece,
         }))
     }
 }

@@ -866,7 +866,49 @@ pub(crate) struct Signature<'ir> {
     pub(crate) chain:            bool,
 }
 
+/// Whether two signatures' aggregate parameters are the same but for the
+/// registers a whole vector result is named as
+/// ([`Signature::same_but_pieces`]).
+pub(crate) fn same_aggregates_but_pieces(
+    mine: &[AggregateParam<'_>],
+    theirs: &[AggregateParam<'_>],
+) -> bool {
+    fn unpinned(abi: ParamAbi<'_>) -> ParamAbi<'_> {
+        match abi {
+            | ParamAbi::Result(layout) => ParamAbi::Result(AggregateLayout {
+                flags: layout.flags - (AggregateFlags::XMM_PIECES | AggregateFlags::YMM_PIECES),
+                ..layout
+            }),
+            | ParamAbi::Registers(registers) => ParamAbi::Registers(ResultRegisters {
+                piece: 0,
+                ..registers
+            }),
+            | abi => abi,
+        }
+    }
+    mine.len() == theirs.len()
+        && mine.iter().zip(theirs).all(|(mine, theirs)| {
+            mine.index == theirs.index && unpinned(mine.abi) == unpinned(theirs.abi)
+        })
+}
+
 impl<'ir> Signature<'ir> {
+    /// Whether `self` and `other` are the same signature but for the
+    /// registers a whole vector result is named as
+    /// ([`AggregateFlags::XMM_PIECES`], [`ResultRegisters::piece`]), which
+    /// only say where a caller with wider vector registers finds the
+    /// result, as the function returns it anyway: a call through a pointer
+    /// that does not name them passes and receives the same values.
+    pub(crate) fn same_but_pieces(self, other: Signature<'_>) -> bool {
+        Signature {
+            aggregates: &[],
+            ..self
+        } == Signature {
+            aggregates: &[],
+            ..other
+        } && same_aggregates_but_pieces(self.aggregates, other.aggregates)
+    }
+
     pub(crate) fn fixed_count(&self) -> usize {
         self.variadic_fixed
             .map_or(self.params.len(), |n| n as usize)
@@ -1139,7 +1181,7 @@ impl AggregateLayout<'_> {
 bitflags! {
     /// Properties of an aggregate's members that change how it is passed.
     #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-    pub(crate) struct AggregateFlags: u8 {
+    pub(crate) struct AggregateFlags: u16 {
         /// A member, at some level of nesting, is not at a multiple of its
         /// type's alignment, as in a packed structure.
         const UNALIGNED = 1 << 0;
@@ -1169,12 +1211,21 @@ bitflags! {
         /// classification (`lowering/wide_vectors.rs`). As an argument it is
         /// one YMM register if named and free; as a result, its bytes.
         const WIDE = 1 << 6;
+        /// A [`WIDE`](Self::WIDE) result that comes back in XMM registers,
+        /// 16 bytes each, whatever the calling function's features: a
+        /// function without AVX names the registers it returns the vector
+        /// in, so that a caller with wider ones, which would split it
+        /// otherwise, receives it there ([`ResultRegisters::piece`]).
+        const XMM_PIECES = 1 << 7;
+        /// The same in YMM registers, 32 bytes each: those of a function
+        /// with AVX but not AVX512F.
+        const YMM_PIECES = 1 << 8;
     }
 }
 
 impl AggregateFlags {
     /// Each flag with its textual name, in printing order.
-    pub(crate) const NAMES: [(Self, &'static str); 7] = [
+    pub(crate) const NAMES: [(Self, &'static str); 9] = [
         (Self::UNALIGNED, "unaligned"),
         (Self::FLEXIBLE, "flexible"),
         (Self::COMPLEX, "complex"),
@@ -1182,7 +1233,22 @@ impl AggregateFlags {
         (Self::VECTOR, "vector"),
         (Self::MEMORY, "memory"),
         (Self::WIDE, "wide"),
+        (Self::XMM_PIECES, "xmm_pieces"),
+        (Self::YMM_PIECES, "ymm_pieces"),
     ];
+
+    /// The width in bytes of the registers a pinned wide result comes back
+    /// in ([`Self::XMM_PIECES`], [`Self::YMM_PIECES`]), or zero for the
+    /// calling function's own.
+    pub(crate) const fn piece(self) -> u16 {
+        if self.contains(Self::XMM_PIECES) {
+            16
+        } else if self.contains(Self::YMM_PIECES) {
+            32
+        } else {
+            0
+        }
+    }
 }
 
 /// One scalar of an aggregate: its byte offset and IR type.
@@ -1215,6 +1281,14 @@ pub(crate) struct ResultRegisters {
     /// the `f128` pieces at offsets 0 and 16, as [`Self::parts`] goes on over
     /// the rest.
     pub(crate) whole:         u16,
+    /// With `whole`, not zero when the vector comes back in registers of
+    /// this many bytes each (16 or 32) whatever the caller's features: those
+    /// the function returns it in, which it names for callers whose own
+    /// registers would split it otherwise ([`AggregateFlags::piece`]). LLVM
+    /// gives a vector result the registers of the function that returns or
+    /// receives it, so a caller and callee whose features differ split it
+    /// differently.
+    pub(crate) piece:         u16,
 }
 
 impl ResultRegisters {
@@ -1226,6 +1300,10 @@ impl ResultRegisters {
     /// Whether the parts' natural layout agrees with the return area produced
     /// by ABI lowering, including the special complex x87 pair.
     pub(crate) fn valid_layout(self) -> bool {
+        // Pinned registers narrower than the vector they hold.
+        if self.piece != 0 && !(matches!(self.piece, 16 | 32) && self.piece < self.whole) {
+            return false;
+        }
         if self.first == Type::F80 && self.second == Some(Type::F80) {
             return self.second_offset == 16 && self.align.bytes() >= 16;
         }

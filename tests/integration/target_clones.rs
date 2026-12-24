@@ -524,6 +524,275 @@ mod tests {
         std::fs::remove_file(source).unwrap();
     }
 
+    /// A clone's direct call of a function that is not multiversioned
+    /// passes and receives its wide vectors in the callee's registers, the
+    /// clone's own features notwithstanding: a 64-byte result that Clang's
+    /// convention returns whole comes back in the YMM (or XMM) registers of
+    /// a callee with fewer features than the clone, which the callee's
+    /// signature names, where LLVM would read ZMM0 (or YMM0 and YMM1) by
+    /// the clone's; so does a call an inliner moves into such code. GCC's
+    /// convention returns it in memory, which every clone reaches. A clone
+    /// without the callee's registers is refused by name. The interpreter
+    /// runs the calls as the direct calls they are.
+    #[test]
+    fn clone_direct_calls_use_the_callees_vector_registers() {
+        let program = |clones: &str, callee: &str| {
+            format!(
+                "typedef int V __attribute__((vector_size(64)));\n{callee} \
+                 __attribute__((noinline)) static V twice(int k) {{ V y; for (int j = 0; j < 16; \
+                 j++) y[j] = 2 * (k + j + 1); return y; }}\nV (*volatile pointer)(int) = \
+                 twice;\n__attribute__((target_clones({clones}))) int f(void) {{ V y = twice(0); \
+                 for (int j = 0; j < 16; j++) if (y[j] != 2 * (j + 1)) return j + 1; return 0; \
+                 }}\nint main(void) {{ return f(); }}\n"
+            )
+        };
+        let avx512 = program(
+            "\"default\", \"avx512f\"",
+            "__attribute__((target(\"avx2\")))",
+        );
+        let avx2 = program("\"default\", \"avx2\"", "");
+        // The callee's signature names its own registers, and every clone
+        // calls it directly with that signature.
+        let check = |ir: &str, pieces: &str, clones: [&str; 2]| {
+            let definition = ir
+                .lines()
+                .find(|line| line.starts_with("function @twice("))
+                .unwrap_or_else(|| panic!("no twice in {ir}"));
+            assert!(
+                definition.contains(&format!("vector, wide, {pieces})")),
+                "{definition}"
+            );
+            for clone in clones {
+                let body = &ir[ir.find(&format!("function @{clone}(")).unwrap()..];
+                let body = &body[..body.find("\n}").unwrap()];
+                assert!(body.contains("call @twice("), "{clone}: {ir}");
+                assert!(!body.contains("call_indirect"), "{clone}: {ir}");
+            }
+        };
+        check(
+            &emit_ir(&["-mavx2"], &avx512),
+            "ymm_pieces",
+            ["f.avx512f.0", "f.default.1"],
+        );
+        check(
+            &emit_ir(&[], &avx2),
+            "xmm_pieces",
+            ["f.avx2.0", "f.default.1"],
+        );
+        // Without wider code in the unit nothing is named.
+        let plain = program("\"default\", \"sse4.2\"", "");
+        assert!(!emit_ir(&[], &plain).contains("_pieces"));
+        // The interpreter, whose modeled processor picks a clone, calls the
+        // function directly and gets its value.
+        for (source, flags) in [(&avx512, &["-mavx2"][..]), (&avx2, &[][..])] {
+            let path = temporary("interpret.c");
+            std::fs::write(&path, source).unwrap();
+            for opt in ["--opt=none", "--opt=bcc"] {
+                let mut args = vec![TARGET, "-w", "--interpret", opt, path.to_str().unwrap()];
+                args.extend_from_slice(flags);
+                let output = bcc(&args);
+                assert_eq!(
+                    output.status.code(),
+                    Some(0),
+                    "{args:?}: {}",
+                    text(&output.stderr)
+                );
+            }
+            std::fs::remove_file(path).unwrap();
+        }
+        // GCC returns the vector in memory whatever the features.
+        let gcc = emit_ir(&["--compiler-identity=gcc", "-mavx2"], &avx512);
+        assert!(!gcc.contains("_pieces"), "{gcc}");
+        assert!(!emit_ir(&["--compiler-identity=gcc"], &avx2).contains("_pieces"));
+        // A default clone without AVX cannot read the YMM register a callee
+        // with AVX2 returns a 32-byte vector in, but takes the vector it
+        // passes in memory, as the unit's features have it.
+        let narrow = |result: &str, body: &str, call: &str| {
+            format!(
+                "typedef int V \
+                 __attribute__((vector_size(32)));\n__attribute__((target(\"avx2\"), noinline)) \
+                 static {result} twice(V x) {{ {body} }}\n{result} (*volatile pointer)(V) = \
+                 twice;\n__attribute__((target_clones(\"avx2\", \"default\"))) int f(V *p) {{ \
+                 return {call}; }}\n"
+            )
+        };
+        let output = compile(&[], &narrow("V", "return x + x;", "twice(*p)[0]"));
+        assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+        assert!(
+            text(&output.stderr).contains("between functions of which only one has AVX"),
+            "{}",
+            text(&output.stderr)
+        );
+        let output = compile(&[], &narrow("int", "return x[0] + x[7];", "twice(*p)"));
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            eprintln!("skipping the runs: indirect functions run on x86-64 GNU/Linux");
+            return;
+        }
+        #[cfg(target_arch = "x86_64")]
+        let (has_avx2, has_avx512) = (
+            std::arch::is_x86_feature_detected!("avx2"),
+            std::arch::is_x86_feature_detected!("avx512f"),
+        );
+        #[cfg(not(target_arch = "x86_64"))]
+        let (has_avx2, has_avx512) = (false, false);
+        // A helper that calls it, inlined into code with wider registers
+        // (a clone, or a plain `target` function), which every inliner may
+        // do: the call keeps the callee's signature.
+        let inlined = |caller: &str| {
+            format!(
+                "typedef int V \
+                 __attribute__((vector_size(64)));\n__attribute__((target(\"avx2\"), noinline)) \
+                 static V twice(int k) {{ V y; for (int j = 0; j < 16; j++) y[j] = 2 * (k + j + \
+                 1); return y; }}\n__attribute__((always_inline)) static inline int check(void) \
+                 {{ V y = twice(0); for (int j = 0; j < 16; j++) if (y[j] != 2 * (j + 1)) return \
+                 j + 1; return 0; }}\n{caller} int f(void) {{ return check(); }}\nint main(void) \
+                 {{ return f(); }}\n"
+            )
+        };
+        let wrapped = inlined("__attribute__((target_clones(\"default\", \"avx512f\")))");
+        let plain = inlined("__attribute__((target(\"avx512f\")))");
+        for source in [&wrapped, &plain] {
+            let ir = emit_ir(&["-mavx2"], source);
+            assert!(
+                ir.contains("vector, wide, ymm_pieces), i32 noundef)"),
+                "{ir}"
+            );
+        }
+        for (source, flags, needs) in [
+            (&avx512, &["-mavx2"][..], has_avx512),
+            (&avx2, &[][..], has_avx2),
+            (&wrapped, &["-mavx2"], has_avx512),
+            (&plain, &["-mavx2"], has_avx512),
+        ] {
+            if !needs {
+                eprintln!("skipping a run whose clone needs a feature this processor lacks");
+                continue;
+            }
+            let path = temporary("wide.c");
+            std::fs::write(&path, source).unwrap();
+            for identity in ["clang", "gcc"] {
+                for arm in [
+                    &["-O0"][..],
+                    &["-O2"],
+                    &["-O2", "--opt=bcc"],
+                    &["--backend=native"],
+                    &["--backend=native", "-O2"],
+                    &["--backend=native", "--native-object"],
+                ] {
+                    let executable = temporary("wide.exe");
+                    let identity = format!("--compiler-identity={identity}");
+                    let mut args = vec![
+                        identity.as_str(),
+                        "-w",
+                        path.to_str().unwrap(),
+                        "-o",
+                        executable.to_str().unwrap(),
+                    ];
+                    args.extend_from_slice(flags);
+                    args.extend_from_slice(arm);
+                    let output = bcc(&args);
+                    assert_eq!(
+                        output.status.code(),
+                        Some(0),
+                        "{args:?}: {}",
+                        text(&output.stderr)
+                    );
+                    let run = run_native(&mut Command::new(&executable)).unwrap();
+                    std::fs::remove_file(&executable).unwrap();
+                    assert_eq!(run.status.code(), Some(0), "{args:?}: {run:?}");
+                }
+            }
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    /// In a unit with code whose vector registers are wider than a
+    /// function's, a call through a pointer names the calling code's own
+    /// registers for a whole vector result by the rule a definition names
+    /// its own, so a call from code with the callee's features has the
+    /// callee's signature exactly: `musttail` through a pointer is kept and
+    /// a tail call through one stays a jump. The interpreter, which keeps a
+    /// result in memory, runs every such call, a pointer call from wider
+    /// code too, as it did before the registers were named.
+    #[test]
+    fn pointer_calls_name_the_calling_codes_registers() {
+        let program = |caller: &str, call: &str| {
+            format!(
+                "typedef int V \
+                 __attribute__((vector_size(64)));\n__attribute__((target(\"avx512f\"))) int \
+                 wider(int x) {{ return x + 1; }}\n__attribute__((noinline)) V twice(int k) {{ V \
+                 y; for (int j = 0; j < 16; j++) y[j] = 2 * (k + j + 1); return y; }}\nV \
+                 (*volatile p)(int) = twice;\n{caller} __attribute__((noinline)) V g(int k) {{ \
+                 {call} }}\nint main(void) {{ V y = g(3); for (int j = 0; j < 16; j++) if (y[j] \
+                 != 2 * (3 + j + 1)) return j + 1; return 0; }}\n"
+            )
+        };
+        let musttail = program("", "__attribute__((musttail)) return p(k);");
+        let tail = program("", "return p(k);");
+        let wider = "typedef int V \
+                     __attribute__((vector_size(64)));\n__attribute__((target(\"avx512f\"))) int \
+                     wider(int x) { return x + 1; }\n__attribute__((noinline)) V twice(int k) { V \
+                     y; for (int j = 0; j < 16; j++) y[j] = 2 * (k + j + 1); return y; }\nV \
+                     (*volatile p)(int) = twice;\n__attribute__((target(\"avx2\"), noinline)) int \
+                     g(int k) { V y = p(k); for (int j = 0; j < 16; j++) if (y[j] != 2 * (k + j + \
+                     1)) return j + 1; return 0; }\nint main(void) { return g(3); }\n"
+            .to_owned();
+        let ir = emit_ir(&[], &tail);
+        let definition = ir
+            .lines()
+            .find(|line| line.starts_with("function @twice("))
+            .unwrap_or_else(|| panic!("no twice in {ir}"));
+        let call = ir
+            .lines()
+            .find(|line| line.contains("call_indirect"))
+            .unwrap_or_else(|| panic!("no pointer call in {ir}"));
+        assert!(definition.contains("vector, wide, xmm_pieces)"), "{ir}");
+        assert!(call.contains("vector, wide, xmm_pieces)"), "{ir}");
+        // `musttail` keeps the call on every back end.
+        let path = temporary("musttail.c");
+        std::fs::write(&path, &musttail).unwrap();
+        for backend in ["--backend=llvm", "--backend=native"] {
+            let assembly = temporary("musttail.s");
+            let output = bcc(&[
+                TARGET,
+                "-ffreestanding",
+                "-w",
+                "-S",
+                backend,
+                path.to_str().unwrap(),
+                "-o",
+                assembly.to_str().unwrap(),
+            ]);
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{backend}: {}",
+                text(&output.stderr)
+            );
+            std::fs::remove_file(assembly).unwrap();
+        }
+        std::fs::remove_file(path).unwrap();
+        for source in [&musttail, &tail, &wider] {
+            let path = temporary("pointer.c");
+            std::fs::write(&path, source).unwrap();
+            for opt in ["--opt=none", "--opt=bcc"] {
+                let output = bcc(&[TARGET, "-w", "--interpret", opt, path.to_str().unwrap()]);
+                assert_eq!(
+                    output.status.code(),
+                    Some(0),
+                    "{opt}: {}",
+                    text(&output.stderr)
+                );
+            }
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
     /// The code symbols of `executable` by address, from `nm`.
     fn symbols(executable: &str) -> Vec<(u64, String)> {
         let output = Command::new("nm")

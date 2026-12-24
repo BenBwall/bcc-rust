@@ -346,6 +346,71 @@ struct s {
         );
     }
 
+    /// `nearbyint` and `cbrt` compute in the rounding mode, but LLVM
+    /// declares them reading no memory, and would merge two calls of one
+    /// operand across `fesetround` or hoist one out of a loop that changes
+    /// the mode: where the environment is accessible the LLVM back end
+    /// declares them `nobuiltin`, so LLVM knows them by name only.
+    #[test]
+    fn rounding_dependent_library_calls_stay_in_their_modes() {
+        let source = "double nearbyint(double); float cbrtf(float); double rint(double);\ndouble \
+                      f(double x) { return nearbyint(x) + cbrtf(x) + rint(x); }\n";
+        let declaration = |text: &str, name: &str| {
+            let line = text
+                .lines()
+                .find(|line| line.starts_with("declare") && line.contains(&format!("@{name}(")))
+                .unwrap_or_else(|| panic!("no {name} in {text}"));
+            let group = line.rsplit(' ').next().unwrap();
+            group.starts_with('#').then(|| {
+                text.lines()
+                    .find(|attributes| attributes.starts_with(&format!("attributes {group} = ")))
+                    .unwrap()
+                    .to_owned()
+            })
+        };
+        let pragma = format!("#pragma STDC FENV_ACCESS ON\n{source}");
+        for (flags, source) in [
+            (&["-frounding-math"][..], source),
+            (&["--compiler-identity=gcc", "-frounding-math"], source),
+            (&[], pragma.as_str()),
+        ] {
+            let mut arguments = flags.to_vec();
+            arguments.push("--emit=llvm");
+            let text = stdout(&arguments, source);
+            for name in ["nearbyint", "cbrtf"] {
+                let attributes = declaration(&text, name).unwrap_or_default();
+                assert!(attributes.contains("nobuiltin"), "{flags:?} {name}: {text}");
+            }
+            let rint = declaration(&text, "rint").unwrap_or_default();
+            assert!(!rint.contains("nobuiltin"), "{flags:?}: {text}");
+        }
+        let text = stdout(&["--emit=llvm"], source);
+        assert!(!text.contains("nobuiltin"), "{text}");
+        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            return;
+        }
+        let program = r#"#include <fenv.h>
+#include <math.h>
+#include <stdio.h>
+#pragma STDC FENV_ACCESS ON
+int main(void) {
+    static const int modes[] = { FE_TONEAREST, FE_UPWARD, FE_DOWNWARD, FE_TOWARDZERO };
+    for (int i = 0; i < 4; i++) {
+        fesetround(modes[i]);
+        printf("%g %g ", nearbyint(0.5), nearbyintf(-1.5f));
+    }
+    fesetround(FE_UPWARD);
+    double up = nearbyint(2.5);
+    fesetround(FE_TONEAREST);
+    printf("%g %g\n", up, nearbyint(2.5));
+    return 0;
+}
+"#;
+        for (what, printed) in run_arms(&[], program) {
+            assert_eq!(printed, "0 -2 1 -1 0 -2 0 -1 3 2\n", "{what}");
+        }
+    }
+
     /// The constants of GCC's `torture/fp-double-convert-float-1` and
     /// `fp-uint64-convert-double-1`, converted in each rounding mode at run
     /// time, on both back ends with and without bcc's optimizer and at
