@@ -194,8 +194,6 @@ mod tests {
                 0,
             );
             reports(&[&forwarded[..], &["-c", "bad.c"]].concat(), 1);
-            // The plan ends before any bcc step: a missing input.
-            reports(&[&forwarded[..], &["-c", "missing.c"]].concat(), 1);
             if linkable_host() {
                 reports(
                     &[&forwarded[..], &["prog.c", "other.c", "-o", "linked"]].concat(),
@@ -263,6 +261,219 @@ mod tests {
         let refused = project.bcc(&["--memory-report=report.txt", "--no-such-option", "good.c"]);
         assert_eq!(refused.status.code(), Some(2), "{}", stderr(&refused));
         assert!(!project.path("report.txt").exists());
+    }
+
+    /// Under every personality `--memory-report` is the option only where
+    /// the personality's own parser reads `-Xbcc` as an option: a linker's
+    /// or a program's arguments that spell it are left to them, and the
+    /// file they name keeps its content. A plan that only prints an answer
+    /// (`--help`, `--version`, `-v` alone) and a command line the parser
+    /// refuses write no report; a file that cannot be created is an error
+    /// before any step, also where no step of bcc's would run; and the last
+    /// option given wins, the earlier one's file not being created.
+    #[test]
+    fn memory_report_follows_each_personality_parser() {
+        let project = memory_report_project();
+        let path = |name: &str| project.path(name);
+        let run = |args: &[&str], status: i32| {
+            for name in ["report.txt", "first.txt", "lib.a"] {
+                drop(std::fs::remove_file(path(name)));
+            }
+            std::fs::write(path("sentinel.txt"), "sentinel").unwrap();
+            let output = project.bcc(args);
+            assert_eq!(
+                output.status.code(),
+                Some(status),
+                "{args:?}: {}",
+                stderr(&output)
+            );
+            assert_eq!(
+                std::fs::read_to_string(path("sentinel.txt")).unwrap(),
+                "sentinel",
+                "{args:?} wrote to a file only a linker's or program's argument names"
+            );
+            output
+        };
+        let reported = |name: &str| {
+            std::fs::read_to_string(path(name)).is_ok_and(|text| text.starts_with(MEMORY_REPORT))
+        };
+        let gnu = ["--gcc-mode", "--clang-mode", "--zig-cc-mode", "--icx-mode"];
+        let cl = ["--cl-mode", "--clang-cl-mode", "--icx-cl-mode"];
+
+        // Arguments that are not the personality's options.
+        let linked = [
+            "-Xlinker",
+            "-Xbcc",
+            "-Xlinker",
+            "--memory-report=sentinel.txt",
+        ];
+        for mode in gnu {
+            drop(run(&[&[mode, "-c", "good.c"][..], &linked].concat(), 0));
+        }
+        for mode in cl {
+            let args = [
+                mode,
+                "/c",
+                "good.c",
+                "/link",
+                "-Xbcc",
+                "--memory-report=sentinel.txt",
+            ];
+            drop(run(&args, 0));
+        }
+        drop(run(
+            &[
+                "--tcc-mode",
+                "-c",
+                "good.c",
+                "-Wl,-Xbcc,--memory-report=sentinel.txt",
+            ],
+            0,
+        ));
+        if linkable_host() {
+            let output = run(
+                &[
+                    "--tcc-mode",
+                    "-run",
+                    "partial.c",
+                    "-Xbcc",
+                    "--memory-report=sentinel.txt",
+                ],
+                0,
+            );
+            assert!(
+                stderr(&output).starts_with("partial"),
+                "{}",
+                stderr(&output)
+            );
+        }
+
+        // Answers and refused command lines write no report.
+        let report = ["-Xbcc", "--memory-report=report.txt"];
+        for mode in gnu.into_iter().chain(["--tcc-mode"]) {
+            for answer in ["--help", "--version", "-v"] {
+                drop(run(&[&[mode][..], &report, &[answer]].concat(), 0));
+                assert!(!path("report.txt").exists(), "{mode} {answer}");
+            }
+            drop(run(
+                &[&[mode][..], &report, &["--no-such-option", "good.c"]].concat(),
+                1,
+            ));
+            assert!(
+                !path("report.txt").exists(),
+                "{mode} with an unknown option"
+            );
+        }
+        for mode in cl {
+            drop(run(&[&[mode][..], &report, &["/?"]].concat(), 0));
+            assert!(!path("report.txt").exists(), "{mode} /?");
+        }
+        // clang-cl and icx-cl read an unknown `/` option as a file that is
+        // missing; `cl` warns and compiles.
+        for mode in ["--clang-cl-mode", "--icx-cl-mode"] {
+            drop(run(
+                &[&[mode][..], &report, &["/nosuchoption", "/c", "good.c"]].concat(),
+                1,
+            ));
+            assert!(
+                !path("report.txt").exists(),
+                "{mode} with an unknown option"
+            );
+        }
+
+        // A file that cannot be created stops every plan before its first
+        // step, one of bcc's or not.
+        let unwritable = ["-Xbcc", "--memory-report=no-such-dir/report.txt"];
+        let prepare = project.bcc(&["-c", "good.c", "-o", "good.o"]);
+        assert!(prepare.status.success(), "{}", stderr(&prepare));
+        let output = run(
+            &[
+                &["--tcc-mode"][..],
+                &unwritable,
+                &["-ar", "rcs", "lib.a", "good.o"],
+            ]
+            .concat(),
+            1,
+        );
+        assert!(stderr(&output).contains("cannot write the memory report to"));
+        assert!(!path("lib.a").exists(), "the archive was written");
+        for mode in gnu {
+            for job in [&["-fsyntax-only", "extra.s"][..], &["-E", "good.c"]] {
+                let output = run(&[&[mode][..], &unwritable, job].concat(), 1);
+                assert!(
+                    stderr(&output).contains("cannot write the memory report to"),
+                    "{mode} {job:?}: {}",
+                    stderr(&output)
+                );
+            }
+        }
+        for (mode, status) in [
+            ("--cl-mode", 2),
+            ("--clang-cl-mode", 1),
+            ("--icx-cl-mode", 1),
+        ] {
+            let output = run(
+                &[&[mode][..], &unwritable, &["/c", "good.c"]].concat(),
+                status,
+            );
+            assert!(stderr(&output).contains("cannot write the memory report to"));
+        }
+        // The archive plan, with a file that can be created, reports.
+        drop(run(
+            &[
+                &["--tcc-mode"][..],
+                &report,
+                &["-ar", "rcs", "lib.a", "good.o"],
+            ]
+            .concat(),
+            0,
+        ));
+        assert!(reported("report.txt"), "the archive plan wrote no report");
+
+        // The last option wins, and the earlier file is not created.
+        let twice = ["--memory-report=first.txt", "--memory-report=report.txt"];
+        drop(run(&[&twice[..], &["-fsyntax-only", "good.c"]].concat(), 0));
+        assert!(reported("report.txt") && !path("first.txt").exists());
+        let forwarded_twice = ["-Xbcc", twice[0], "-Xbcc", twice[1]];
+        for mode in gnu.into_iter().chain(["--tcc-mode"]) {
+            drop(run(
+                &[&[mode][..], &forwarded_twice, &["-c", "good.c"]].concat(),
+                0,
+            ));
+            assert!(
+                reported("report.txt") && !path("first.txt").exists(),
+                "{mode}"
+            );
+        }
+        for mode in cl {
+            drop(run(
+                &[&[mode][..], &forwarded_twice, &["/c", "good.c"]].concat(),
+                0,
+            ));
+            assert!(
+                reported("report.txt") && !path("first.txt").exists(),
+                "{mode}"
+            );
+        }
+    }
+
+    /// A report file that is stderr itself is not opened, which would
+    /// truncate what bcc wrote there: the report is stderr's last line.
+    #[cfg(unix)]
+    #[test]
+    fn memory_report_to_dev_stderr_keeps_stderr() {
+        let project = memory_report_project();
+        let log = std::fs::File::create(project.path("log.txt")).unwrap();
+        let status = project
+            .command(&["--memory-report=/dev/stderr", "-fsyntax-only", "bad.c"])
+            .stderr(log)
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(1));
+        let text = std::fs::read_to_string(project.path("log.txt")).unwrap();
+        assert!(text.contains("1 error generated."), "{text}");
+        let last = text.lines().last().unwrap_or_default();
+        assert!(last.starts_with(MEMORY_REPORT), "{text}");
     }
 
     /// Without a file the line is the last on stderr. After a program bcc

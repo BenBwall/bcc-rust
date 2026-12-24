@@ -2335,7 +2335,10 @@ impl State<'_> {
                 let mut none = std::iter::empty();
                 drop(self.argument(operand, &mut none));
             },
-            | "-Xbcc" => self.out.push(operand.into()),
+            | "-Xbcc" => {
+                self.invocation.forwarded(operand.as_ref());
+                self.out.push(operand.into());
+            },
             | "-Xassembler" => {
                 self.out.push("-Xassembler".into());
                 self.out.push(operand.into());
