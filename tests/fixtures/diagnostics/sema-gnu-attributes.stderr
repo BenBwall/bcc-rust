@@ -54,13 +54,13 @@ warning: attribute ignored: `constructor` [-Wignored-attributes]
    |
    = note: Clang -Wignored-attributes: the attribute does not apply to this declaration, or bcc drops its effect (see language-standards.md, "Attribute status")
 
-warning: calling convention is not supported for this target: `stdcall`
+warning: calling convention is not supported for this target: `stdcall` [-Wignored-attributes]
   --> sema-gnu-attributes.c:16:40
    |
 16 | void stdcall_here(void) __attribute__((stdcall));
-   |                                        ^^^^^^^ convention ignored on this target
+   |                                        ^ convention ignored on this target
    |
-   = note: Clang -Wignored-attributes: x86-64 outside Windows uses one C calling convention
+   = note: Clang -Wignored-attributes: Clang ignores a calling convention its target does not support
 
 error: attribute only applies to functions and global variables: `section`
   --> sema-gnu-attributes.c:18:34
