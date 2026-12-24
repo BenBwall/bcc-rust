@@ -149,10 +149,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             ) else {
                 continue;
             };
-            // Clang's `device_kernel`, a calling convention its targets
-            // other than the GPU and OpenCL ones ignore (with
-            // `Analyzer::clang_unsupported_convention`'s warning), applies
-            // to functions alone: on anything else it is Clang's error.
+            // Clang's `device_kernel`, a calling convention it warns its
+            // targets other than the GPU and OpenCL ones do not support,
+            // applies to functions alone: on a function it gets that
+            // warning (and is refused by name where Clang applies it
+            // regardless, `catalog::applied_convention`), on anything else
+            // Clang's error.
             // Clang: `handleDeviceKernelAttr` in
             // `clang/lib/Sema/SemaDeclAttr.cpp`.
             if attribute.name == "device_kernel" && !self.gcc_identity() {

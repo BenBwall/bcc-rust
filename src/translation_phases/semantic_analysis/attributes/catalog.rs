@@ -27,6 +27,7 @@
 //! C23: §6.7.13.2p1-3, pp. 142-143; PDF pp. 155-156 (standard attributes
 //! and implementation-defined vendor prefixes).
 
+mod conventions;
 mod gcc;
 mod spellings;
 mod type_attributes;
@@ -203,15 +204,19 @@ pub(in crate::translation_phases::semantic_analysis) fn clang_type_attribute(
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::translation_phases::semantic_analysis) enum UnsupportedConvention {
     /// "'name' calling convention is not supported for this target", a
-    /// `-Wignored-attributes` warning: Clang ignores the convention.
-    Ignored,
+    /// `-Wignored-attributes` warning. Whether Clang then applies the
+    /// convention anyway is the measured table's to say
+    /// (`applied_convention`): it does `device_kernel` on x86-64.
+    Warning,
     /// The same words as an error (`swiftasynccall` on WebAssembly).
     Error,
     /// "'regparm' is not valid on this platform", an error.
     InvalidPlatform,
 }
 
-/// Whether Clang 23 supports the calling convention `name` on `target`,
+/// Whether Clang 23 warns that it does not support the calling convention
+/// `name` on `target` (which says nothing of whether it applies it:
+/// `applied_convention` does),
 /// measured with the pinned Clang on every bcc target: x86-64 supports
 /// neither another architecture's conventions (`aarch64_*`, `pcs`,
 /// `riscv_*`, `m68k_rtd`) nor `pascal`, and outside Windows not the 32-bit
@@ -241,12 +246,23 @@ pub(in crate::translation_phases::semantic_analysis) fn unsupported_convention(
             | "regparm" => Some(UnsupportedConvention::InvalidPlatform),
             | "swiftasynccall" => Some(UnsupportedConvention::Error),
             | "vectorcall" | "ms_abi" | "preserve_most" | "preserve_all" | "preserve_none"
-            | "regcall" | "intel_ocl_bicc" => Some(UnsupportedConvention::Ignored),
-            | _ => (elsewhere || x86_32).then_some(UnsupportedConvention::Ignored),
+            | "regcall" | "intel_ocl_bicc" => Some(UnsupportedConvention::Warning),
+            | _ => (elsewhere || x86_32).then_some(UnsupportedConvention::Warning),
         };
     }
     let windows = matches!(target, Target::WindowsGnu | Target::WindowsMsvc);
-    (elsewhere || x86_32 && !windows).then_some(UnsupportedConvention::Ignored)
+    (elsewhere || x86_32 && !windows).then_some(UnsupportedConvention::Warning)
+}
+
+/// Whether the compiler bcc's identity follows (`gcc` for GCC 14, else
+/// Clang 23) applies the calling convention `name` on `target`, from the
+/// code each emits (`conventions.rs`); `None` when unmeasured.
+pub(in crate::translation_phases::semantic_analysis) fn applied_convention(
+    name: &str,
+    target: Target,
+    gcc: bool,
+) -> Option<bool> {
+    conventions::applied(name, target, gcc)
 }
 
 /// Whether Clang knows `name` in `syntax` and `namespace` for some target.
@@ -620,6 +636,7 @@ fn gnu(name: &str) -> Option<Rule> {
         | "aarch64_vector_pcs"
         | "aarch64_sve_pcs"
         | "riscv_vector_cc"
+        | "device_kernel"
         | "no_callee_saved_registers" => Rule::Convention(Convention::Other),
         | "interrupt" => Rule::Interrupt,
         | "no_caller_saved_registers" => Rule::NoCallerSaved,

@@ -210,16 +210,36 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.error(kind, at, Some(name), None);
                 continue;
             };
-            // A convention Clang ignores on the target, which no compiler
-            // applies there, leaves the target's own under Clang's rules.
+            // What the identity's compiler does with a convention on this
+            // target, measured from its code (`catalog::applied_convention`):
+            // one it does not apply leaves the target's own, and one it
+            // applies, which bcc implements only as the target's own, is
+            // refused by name. GCC's identity off Linux keeps the catalog's
+            // rule, unmeasured.
             let rule = match rule {
-                | catalog::Rule::Convention(_)
-                    if !self.gcc_identity()
-                        && catalog::unsupported_convention(
-                            attribute.name,
-                            self.context.configuration.target(),
-                        ) == Some(catalog::UnsupportedConvention::Ignored) =>
-                    catalog::Rule::Convention(catalog::Convention::Default),
+                | catalog::Rule::Convention(convention) => match catalog::applied_convention(
+                    attribute.name,
+                    self.context.configuration.target(),
+                    self.gcc_identity(),
+                ) {
+                    | Some(false)
+                        if matches!(
+                            convention,
+                            catalog::Convention::Other
+                                | catalog::Convention::Microsoft
+                                | catalog::Convention::SystemV
+                        ) =>
+                        catalog::Rule::Convention(catalog::Convention::Default),
+                    | Some(true)
+                        if matches!(
+                            convention,
+                            catalog::Convention::Default
+                                | catalog::Convention::X86
+                                | catalog::Convention::Pascal
+                        ) =>
+                        catalog::Rule::Convention(catalog::Convention::Other),
+                    | _ => rule,
+                },
                 | rule => rule,
             };
             if let catalog::Rule::Convention(convention) = rule {
@@ -446,7 +466,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         // Clang points at the attribute with a caret alone.
         let at = self.context.retain_source_start(attribute.scope_source);
         match verdict {
-            | catalog::UnsupportedConvention::Ignored => {
+            | catalog::UnsupportedConvention::Warning => {
                 let name = self.context.string_cache.intern(spelled);
                 self.error(SemanticErrorKind::IgnoredConvention, at, Some(name), None);
                 // In a type position Clang says no more of a convention bcc's

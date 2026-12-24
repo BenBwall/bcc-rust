@@ -64,6 +64,8 @@ jobs:
         run: python3 scripts/update_optimize_options.py --check --gcc gcc-14
       - name: GCC optimize pragma macro matrix matches GCC 14
         run: python3 scripts/optimize_pragma_macros.py --check --gcc gcc-14
+      - name: The conventions GCC 14 applies, from its code
+        run: python3 scripts/calling_convention_effects.py --check --only gcc --gcc gcc-14
       - name: GCC type-position attribute verdicts match GCC 14
         run: python3 scripts/attribute_type_positions.py --check --only gcc --gcc gcc-14
 
@@ -221,6 +223,8 @@ jobs:
         run: python3 scripts/clang_attribute_spellings.py --check --require-clang
       - name: Check Clang's type attributes
         run: python3 scripts/clang_type_attributes.py --check --require-clang
+      - name: Check the conventions Clang applies, from its code
+        run: python3 scripts/calling_convention_effects.py --check --only clang --require-clang
       - name: Check Clang's type-position attribute verdicts
         run: python3 scripts/attribute_type_positions.py --check --only clang --clang target/llvm/bin/clang
       - name: Compare the TCC personality with a real TCC
