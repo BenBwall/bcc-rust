@@ -992,6 +992,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.function_records[function].va_arg_pack = true;
             }
         }
+        for i in 0..self.functions.pending_immediates.len() {
+            let pending = self.functions.pending_immediates[i];
+            if self.operand_evaluated(pending.sizeof, pending.context, pending.clang) {
+                let highlights = std::mem::replace(&mut self.highlights, pending.highlights);
+                self.error(pending.kind, pending.source, None, None);
+                self.highlights = highlights;
+            }
+        }
         for i in 0..self.functions.label_address_uses.len() {
             let LabelAddressUse {
                 label,
@@ -2774,6 +2782,84 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         false
     }
 
+    /// Where the innermost `sizeof`, in which a header checks an
+    /// intrinsic's immediate (`__bcc_builtin_ia32_immediate`), stands among
+    /// the operands around it ([`EnclosingOperands`]).
+    pub(super) fn operands_beyond_innermost_sizeof(&self) -> EnclosingOperands {
+        let sizeof = self
+            .functions
+            .sizeof
+            .and_then(|index| self.functions.sizeof_contexts[index].parent);
+        let mut typeofs = 0;
+        let mut unevaluated = false;
+        let mut next = self.functions.reference_context;
+        while let Some(index) = next {
+            let context = self.functions.reference_contexts[index];
+            match context.kind {
+                | ReferenceContextKind::Typeof(_) => typeofs += 1,
+                | ReferenceContextKind::Unevaluated => unevaluated = true,
+                | _ => {},
+            }
+            next = context.parent;
+        }
+        // An unevaluated operand that opens no typeof context: `_Generic`'s
+        // controlling operand.
+        if unevaluated || self.unevaluated_operands > typeofs {
+            EnclosingOperands::Unevaluated
+        } else if sizeof.is_none() && typeofs == 0 {
+            EnclosingOperands::Evaluated
+        } else {
+            EnclosingOperands::Pending {
+                sizeof,
+                context: self.functions.reference_context,
+            }
+        }
+    }
+
+    /// Whether code in sizeof context `sizeof` and reference context
+    /// `context`, all analyzed, runs, by the rule of the compiler the
+    /// identity follows: GCC's, that `sizeof` evaluates an operand of
+    /// variable-length array type and `typeof` one of variably modified
+    /// type ([`Self::context_evaluated`]), or, under Clang's rules, the
+    /// same but for a type name, which Clang analyzes as unevaluated
+    /// whatever its type (only an expression operand becomes potentially
+    /// evaluated, `Sema::TransformToPotentiallyEvaluated`).
+    /// C99: §6.5.3.4p2, p. 80; PDF p. 92.
+    pub(super) fn operand_evaluated(
+        &self,
+        sizeof: Option<usize>,
+        context: Option<usize>,
+        clang: bool,
+    ) -> bool {
+        if !self.context_evaluated(sizeof, context) {
+            return false;
+        }
+        if !clang {
+            return true;
+        }
+        let mut sizeof = sizeof;
+        while let Some(index) = sizeof {
+            let size = self.functions.sizeof_contexts[index];
+            if matches!(size.expression.kind, ExpressionType::SizeofType(_)) {
+                return false;
+            }
+            sizeof = size.parent;
+        }
+        let mut context = context;
+        while let Some(index) = context {
+            let reference = self.functions.reference_contexts[index];
+            if let ReferenceContextKind::Typeof(super::ExtendedType::Typeof {
+                operand: super::SyntaxOperand::Type(_),
+                ..
+            }) = reference.kind
+            {
+                return false;
+            }
+            context = reference.parent;
+        }
+        true
+    }
+
     /// Whether the expression being analyzed is an operand the program does
     /// not evaluate: of `sizeof`, `typeof` or `_Alignof`, of a `_Generic`, or
     /// of a `&&`, `||` or `?:` that a constant decides. GCC calls this
@@ -3769,6 +3855,34 @@ struct GeneratedBreak {
     reference_context: Option<usize>,
 }
 
+/// Where an operand stands among the operands around it that the program
+/// may not evaluate ([`Analyzer::operands_beyond_innermost_sizeof`]).
+#[derive(Clone, Copy)]
+pub(super) enum EnclosingOperands {
+    /// In none of them.
+    Evaluated,
+    /// In one never evaluated: `_Alignof`, `_Generic`'s controlling operand.
+    Unevaluated,
+    /// In `sizeof` or `typeof` operands, evaluated or not by their types,
+    /// which are known once they are analyzed.
+    Pending {
+        sizeof:  Option<usize>,
+        context: Option<usize>,
+    },
+}
+
+/// An immediate check in [`EnclosingOperands::Pending`] operands, which
+/// reports `kind` at `source` if they are evaluated.
+#[derive(Clone, Copy)]
+pub(super) struct PendingImmediate {
+    pub(super) kind:       SemanticErrorKind,
+    pub(super) source:     SourceVectors,
+    pub(super) highlights: [SourceVectors; 2],
+    pub(super) sizeof:     Option<usize>,
+    pub(super) context:    Option<usize>,
+    pub(super) clang:      bool,
+}
+
 /// A use of a GNU argument pack builtin, by function record and evaluation
 /// contexts ([`Analyzer::argument_pack_use`]).
 #[derive(Clone, Copy)]
@@ -3914,6 +4028,9 @@ pub(super) struct State<'tu, 's> {
     /// and references remain independent of this code-generation fact.
     generated_breaks: ArenaVec<'s, GeneratedBreak>,
     argument_pack_uses: ArenaVec<'s, ArgumentPackUse>,
+    /// Immediate checks waiting until the operands around them are typed
+    /// ([`Analyzer::operand_evaluated`]).
+    pub(super) pending_immediates: ArenaVec<'s, PendingImmediate>,
     label_address_uses: ArenaVec<'s, LabelAddressUse>,
     inline_objects: ArenaVec<'s, InlineObject>,
     /// The `__func__` and `__PRETTY_FUNCTION__` objects of file scope.
@@ -3966,6 +4083,7 @@ impl<'s> State<'_, 's> {
             arm_ends: ArenaVec::new_in(scratch),
             generated_breaks: ArenaVec::new_in(scratch),
             argument_pack_uses: ArenaVec::new_in(scratch),
+            pending_immediates: ArenaVec::new_in(scratch),
             label_address_uses: ArenaVec::new_in(scratch),
             inline_objects: ArenaVec::new_in(scratch),
             outside: [None; 2],

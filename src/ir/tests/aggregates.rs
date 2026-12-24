@@ -38,6 +38,8 @@ function @one(ptr registers(i32, align 4)) external
 
 function @whole(ptr registers(f128, f128, offset 16, whole 32, align 32), ptr vector_register(size \
                         32, align 32, vector, wide)) external
+
+function @pinned(ptr registers(f128, f128, offset 16, whole 64, piece 32, align 64)) external
 ";
 
 #[test]
@@ -75,6 +77,53 @@ fn register_pairs_must_have_the_eightbyte_return_area_layout() {
     }
 }
 
+/// A whole vector result pinned to narrower registers than it fills: 16
+/// or 32 bytes each, which only a result wider than one of them has.
+#[test]
+fn pinned_registers_must_be_narrower_than_the_whole_result() {
+    for (piece, whole, valid) in [
+        (16, 64, true),
+        (32, 64, true),
+        (32, 128, true),
+        (32, 32, false),
+        (64, 128, false),
+        (8, 64, false),
+    ] {
+        let arena = Bump::new();
+        let text = format!(
+            "abi lowered\nfunction @f(ptr registers(f128, f128, offset 16, whole {whole}, piece \
+             {piece}, align 64)) external\n"
+        );
+        let module = parse(&arena, &text);
+        assert_eq!(
+            verify(&module, Profile::PostAbi).is_empty(),
+            valid,
+            "{text}"
+        );
+    }
+}
+
+/// A call's wide result pinned to a callee's XMM or YMM registers, before
+/// ABI lowering.
+#[test]
+fn pinned_results_round_trip() {
+    let text = "\
+function @wide(ptr result(size 64, align 64, vector, wide)) external {
+block0(v0: ptr):
+    v1 = func_addr @wide
+    call_indirect v1(v0) : (ptr result(size 64, align 64, vector, wide, xmm_pieces))
+    call_indirect v1(v0) : (ptr result(size 64, align 64, vector, wide, ymm_pieces))
+    return
+}
+";
+    assert_round_trip(text);
+    let arena = Bump::new();
+    assert_eq!(
+        verify(&parse(&arena, text), Profile::PreAbi),
+        Vec::<String>::new()
+    );
+}
+
 #[test]
 fn aggregate_parameters_round_trip() {
     assert_round_trip(PRE_ABI);
@@ -103,7 +152,7 @@ fn each_profile_accepts_only_its_own_kinds() {
     );
     let post = parse(&arena, POST_ABI);
     assert_eq!(verify(&post, Profile::PostAbi), Vec::<String>::new());
-    assert_eq!(verify(&post, Profile::PreAbi).len(), 6);
+    assert_eq!(verify(&post, Profile::PreAbi).len(), 7);
 }
 
 #[test]

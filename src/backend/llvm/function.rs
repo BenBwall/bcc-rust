@@ -539,6 +539,15 @@ fn registers_type<'id>(api: &Session<'id>, registers: ResultRegisters) -> Ty<'id
     // The verifier enforces the shared return-area layout, so an unpacked
     // LLVM structure places the second part at its explicit register offset.
     debug_assert!(registers.valid_layout(), "verified register return layout");
+    // A result named as a function's narrower registers comes back
+    // as that many vectors of their width, which LLVM's return convention
+    // gives XMM0 or YMM0 and on (`RetCC_X86Common`), whatever the caller's
+    // own features would split the whole vector into.
+    if registers.whole != 0 && registers.piece != 0 {
+        let piece = whole_vector_type(api, u64::from(registers.piece));
+        let count = usize::from(registers.whole / registers.piece);
+        return api.structure(&[piece; 4][..count], false);
+    }
     if registers.whole != 0 {
         return whole_vector_type(api, u64::from(registers.whole));
     }
@@ -1270,6 +1279,37 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
     fn register_return(&self, registers: ResultRegisters, area: Val<'id>) -> Val<'id> {
         let api = self.emitter.api;
         let result_ty = registers_type(api, registers);
+        // Named registers: each piece from its bytes, as one whole vector's.
+        if registers.whole != 0 && registers.piece != 0 {
+            let piece = u64::from(registers.piece);
+            let mut result = api.poison(result_ty);
+            for index in 0..u32::from(registers.whole / registers.piece) {
+                let offset = u64::from(index) * piece;
+                let address = if offset == 0 {
+                    area
+                } else {
+                    api.gep(area, api.bits(Type::I64, u128::from(offset)), true)
+                };
+                let align = registers.align.bytes().max(8).min(if offset == 0 {
+                    u64::MAX
+                } else {
+                    offset.isolate_lowest_one()
+                });
+                let bytes = self.whole_vector_bytes(address, piece, align);
+                let frozen = if self.signature.result_noundef {
+                    bytes
+                } else {
+                    api.freeze(bytes)
+                };
+                let part = api.cast(
+                    LLVMOpcode::LLVMBitCast,
+                    frozen,
+                    whole_vector_type(api, piece),
+                );
+                result = api.insert_value(result, part, index);
+            }
+            return result;
+        }
         if registers.whole != 0 {
             let bytes = self.whole_vector_bytes(
                 area,
