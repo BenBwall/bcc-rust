@@ -1237,6 +1237,58 @@ mod tests {
         assert!(raised.stderr.is_empty(), "{raised:?}");
     }
 
+    /// `--memory-report` writes its line after a success, after errors and
+    /// after the nesting limit stops the parser, and the committed peak it
+    /// reports repeats exactly and grows with the input.
+    #[test]
+    fn memory_report_follows_every_ending_and_repeats() {
+        let committed = |arguments: &[&str], status: i32| {
+            let output = run(arguments);
+            assert_eq!(
+                output.status.code(),
+                Some(status),
+                "{arguments:?}: {output:?}"
+            );
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let report = stderr
+                .lines()
+                .filter_map(|line| line.strip_prefix("bcc: memory report: "))
+                .collect::<Vec<_>>();
+            assert_eq!(report.len(), 1, "{arguments:?}: {stderr}");
+            let fields = report[0].split(' ').collect::<Vec<_>>();
+            assert_eq!(
+                fields.len(),
+                if cfg!(target_os = "linux") { 2 } else { 1 },
+                "{stderr}"
+            );
+            if cfg!(target_os = "linux") {
+                let resident = fields[1].strip_prefix("peak-resident-bytes=").unwrap();
+                assert!(resident.parse::<u64>().unwrap() > 0, "{stderr}");
+            }
+            fields[0]
+                .strip_prefix("peak-committed-bytes=")
+                .and_then(|bytes| bytes.parse::<u64>().ok())
+                .unwrap_or_else(|| panic!("{stderr}"))
+        };
+        let small = nested_initializer(64);
+        // Under 32 KiB, which a Windows command line holds.
+        let large = nested_initializer(4_000);
+        let report = ["--memory-report", "-fsyntax-only", "--input"];
+        let success = committed(&[&report[..], &[small.as_str()]].concat(), 0);
+        assert!(success > 0);
+        assert_eq!(
+            committed(&[&report[..], &[small.as_str()]].concat(), 0),
+            success
+        );
+        let grown = committed(&[&report[..], &[large.as_str()]].concat(), 0);
+        assert!(grown > success, "{grown} against {success}");
+        _ = committed(&[&report[..], &["int x = 1 2;"]].concat(), 1);
+        _ = committed(
+            &[&["--max-nesting-depth=16"], &report[..], &[small.as_str()]].concat(),
+            1,
+        );
+    }
+
     #[test]
     fn default_nesting_limit_accepts_deep_generated_input() {
         // Far deeper than GCC or Clang accept on default stacks; the
