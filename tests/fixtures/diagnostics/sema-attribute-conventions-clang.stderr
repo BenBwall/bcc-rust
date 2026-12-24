@@ -25,4 +25,13 @@ sema-attribute-conventions-clang.c:8:31: error: expected string literal as argum
 sema-attribute-conventions-clang.c:9:16: warning: unknown attribute 'target_version' ignored [-Wunknown-attributes]
     9 | __attribute__((target_version("default"))) int f8(void) { return 1; }
       |                ^~~~~~~~~~~~~~~~~~~~~~~~~
-2 warnings and 7 errors generated.
+sema-attribute-conventions-clang.c:11:21: error: 'device_kernel' attribute only applies to functions
+   11 | int (__attribute__((device_kernel)) *f10)(int);
+      |                     ^
+sema-attribute-conventions-clang.c:12:28: error: 'device_kernel' attribute only applies to functions
+   12 | typedef int __attribute__((device_kernel)) f11(int);
+      |                            ^
+sema-attribute-conventions-clang.c:13:16: error: 'device_kernel' calling convention is not supported for this target [-Werror,-Wignored-attributes]
+   13 | __attribute__((device_kernel)) int f12(int x) { return x; }
+      |                ^
+2 warnings and 10 errors generated.

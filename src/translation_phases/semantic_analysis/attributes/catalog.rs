@@ -227,6 +227,7 @@ pub(in crate::translation_phases::semantic_analysis) fn unsupported_convention(
     let elsewhere = matches!(
         name,
         "pascal"
+            | "device_kernel"
             | "pcs"
             | "m68k_rtd"
             | "aarch64_vector_pcs"
@@ -337,6 +338,24 @@ pub(in crate::translation_phases::semantic_analysis) fn rule(
             (AttributeSyntax::Gnu, None) | (AttributeSyntax::Standard, Some("gnu"))
         )
         && !spellings::listed(name)
+    {
+        return None;
+    }
+    // A calling convention no compiler applies on the target, which GCC 14
+    // does not know there either (`pcs`, `aarch64_*`, `riscv_*` on x86-64):
+    // under GCC's identity it is unknown, as GCC warns of it ("attribute
+    // directive ignored"), and the function keeps the target's convention.
+    if configuration.compiler_identity() == CompilerIdentity::Gcc
+        && matches!(
+            (syntax, namespace),
+            (AttributeSyntax::Gnu, None) | (AttributeSyntax::Standard, Some("gnu"))
+        )
+        && unsupported_convention(name, target).is_some()
+        && gcc::gcc(
+            name,
+            matches!(target, Target::WindowsGnu | Target::WindowsMsvc),
+        )
+        .is_none()
     {
         return None;
     }

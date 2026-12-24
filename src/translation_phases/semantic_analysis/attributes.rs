@@ -127,6 +127,7 @@ use crate::{
         },
         preprocessing::{
             KeywordTokenType,
+            OperatorTokenType,
             Token,
             TokenType,
         },
@@ -208,6 +209,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 };
                 self.error(kind, at, Some(name), None);
                 continue;
+            };
+            // A convention Clang ignores on the target, which no compiler
+            // applies there, leaves the target's own under Clang's rules.
+            let rule = match rule {
+                | catalog::Rule::Convention(_)
+                    if !self.gcc_identity()
+                        && catalog::unsupported_convention(
+                            attribute.name,
+                            self.context.configuration.target(),
+                        ) == Some(catalog::UnsupportedConvention::Ignored) =>
+                    catalog::Rule::Convention(catalog::Convention::Default),
+                | rule => rule,
             };
             if let catalog::Rule::Convention(convention) = rule {
                 use super::CallingConvention as C;
@@ -413,7 +426,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         specifier: &AttributeSpecifier<'tu>,
         attribute: written::WrittenAttribute<'_>,
     ) -> bool {
-        if !catalog::clang_knows_written(specifier.syntax, attribute.namespace, attribute.name) {
+        // `device_kernel` applies to functions alone, which its entity
+        // check knows (`Analyzer::entity_attribute_list`).
+        if attribute.name == "device_kernel"
+            || !catalog::clang_knows_written(specifier.syntax, attribute.namespace, attribute.name)
+        {
             return false;
         }
         let Some(verdict) =
@@ -432,7 +449,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | catalog::UnsupportedConvention::Ignored => {
                 let name = self.context.string_cache.intern(spelled);
                 self.error(SemanticErrorKind::IgnoredConvention, at, Some(name), None);
-                false
+                // In a type position Clang says no more of a convention bcc's
+                // catalog leaves unknown (`riscv_vector_cc` on x86-64);
+                // elsewhere it also gives its unknown-attribute warning.
+                specifier.syntax == AttributeSyntax::Standard
+                    && specifier.position != AttributePosition::Entity
+                    && catalog::rule(
+                        specifier.syntax,
+                        attribute.namespace,
+                        attribute.name,
+                        self.context.configuration,
+                    )
+                    .is_none()
             },
             | catalog::UnsupportedConvention::Error => {
                 let text = crate::diagnostics::format_in!(
@@ -480,12 +508,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         if attribute.name == "target_version"
             && specifier.syntax == AttributeSyntax::Gnu
-            && let Some(first) = attribute.arguments.and_then(<[Token]>::first)
-            && !matches!(first.kind, TokenType::String(_))
+            && let Some(arguments) = attribute.arguments
+            && let Some(first) = arguments.first()
+            && !self.string_literal_argument(arguments)
         {
+            // Clang points at the argument with a caret alone.
+            let at = self.context.retain_source_start(first.source_vectors);
             self.target_refusal(
                 "expected string literal as argument of 'target_version' attribute",
-                first.source_vectors,
+                at,
             );
             return true;
         }
@@ -498,6 +529,57 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             );
         }
         false
+    }
+
+    /// Whether the first of `arguments` is a string literal as Clang reads
+    /// one: within any number of enclosing parentheses, one or more string
+    /// literal tokens, which concatenate (a macro has expanded already).
+    /// Clang parses the argument as an expression and takes a string literal
+    /// with its parentheses ignored; a name, a number, a cast, a comma
+    /// expression or a `_Generic` is no string literal, whatever its value.
+    /// Clang: `Parser::ParseAttributeArgsCommon` in
+    /// `clang/lib/Parse/ParseDecl.cpp` (`Expr::IgnoreParens`).
+    fn string_literal_argument(&self, arguments: &[Token]) -> bool {
+        let is = |token: &Token, operator: OperatorTokenType| matches!(token.kind, TokenType::Operator(actual) if actual == operator);
+        // The first argument: the tokens before a comma outside parentheses.
+        let mut depth = 0usize;
+        let end = arguments
+            .iter()
+            .position(|token| {
+                if is(token, OperatorTokenType::OpeningParenthesis) {
+                    depth += 1;
+                } else if is(token, OperatorTokenType::ClosingParenthesis) {
+                    depth = depth.saturating_sub(1);
+                }
+                depth == 0 && is(token, OperatorTokenType::Comma)
+            })
+            .unwrap_or(arguments.len());
+        let mut first = &arguments[..end];
+        // Strip parentheses that enclose the whole argument.
+        while let [open, inner @ .., close] = first
+            && is(open, OperatorTokenType::OpeningParenthesis)
+            && is(close, OperatorTokenType::ClosingParenthesis)
+            && {
+                let mut depth = 0usize;
+                inner.iter().all(|token| {
+                    if is(token, OperatorTokenType::OpeningParenthesis) {
+                        depth += 1;
+                    } else if is(token, OperatorTokenType::ClosingParenthesis) {
+                        if depth == 0 {
+                            return false;
+                        }
+                        depth -= 1;
+                    }
+                    true
+                })
+            }
+        {
+            first = inner;
+        }
+        !first.is_empty()
+            && first
+                .iter()
+                .all(|token| matches!(token.kind, TokenType::String(_)))
     }
 
     /// GCC's `target_version` under its identity: GCC implements it on

@@ -149,6 +149,27 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             ) else {
                 continue;
             };
+            // Clang's `device_kernel`, a calling convention its targets
+            // other than the GPU and OpenCL ones ignore (with
+            // `Analyzer::clang_unsupported_convention`'s warning), applies
+            // to functions alone: on anything else it is Clang's error.
+            // Clang: `handleDeviceKernelAttr` in
+            // `clang/lib/Sema/SemaDeclAttr.cpp`.
+            if attribute.name == "device_kernel" && !self.gcc_identity() {
+                if matches!(subject, Subject::Function { .. }) {
+                    let spelled = match attribute.namespace {
+                        | Some(namespace) => format_in!(self.scratch, "{namespace}::device_kernel"),
+                        | None => "device_kernel",
+                    };
+                    let name = self.context.string_cache.intern(spelled);
+                    let at = self.context.retain_source_start(attribute.scope_source);
+                    self.error(SemanticErrorKind::IgnoredConvention, at, Some(name), None);
+                } else {
+                    let at = self.context.retain_source_start(attribute.source);
+                    self.target_refusal("'device_kernel' attribute only applies to functions", at);
+                }
+                continue;
+            }
             // A statement's attribute, which no declaration takes.
             if attribute.name == "fallthrough" {
                 if let Some(form) = super::written::fallthrough_form(specifier, self.context) {
