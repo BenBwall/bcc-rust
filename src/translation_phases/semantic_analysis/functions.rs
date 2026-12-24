@@ -2816,6 +2816,51 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
+    /// Whether GCC leaves the code around the innermost `sizeof` (a header's
+    /// immediate check, `__bcc_builtin_ia32_immediate`) out of what it
+    /// expands: code after a jump or a constant condition that never runs
+    /// (`if (0)`), an operand a constant `&&`, `||` or `?:` skips, the
+    /// operand `__builtin_choose_expr` does not select, and a
+    /// `__builtin_constant_p` operand, all of which GCC folds away before it
+    /// expands a builtin. Every `_Generic` association counts as expanded:
+    /// the selected one is, and which one that is is not known yet.
+    /// C99: §6.5.13p4, p. 89; PDF p. 101; §6.5.15p4, p. 90; PDF p. 102.
+    /// GNU extension: GCC manual, "Other Builtins".
+    pub(super) fn unexpanded_beyond_innermost_sizeof(&self) -> bool {
+        (self.functions.generic_selections == 0 && self.functions.skipped_operand)
+            || self.functions.dead
+            || self.functions.selections.unselected
+            || self.in_reference_context(|kind| {
+                matches!(
+                    kind,
+                    ReferenceContextKind::ConstantQuery { .. }
+                        | ReferenceContextKind::ConditionalArm { .. }
+                )
+            })
+    }
+
+    /// Whether Clang reports a warning about what runs (`DiagRuntimeBehavior`)
+    /// in the expression being analyzed whether or not its control-flow
+    /// graph reaches it: in a `__builtin_constant_p` operand, an association
+    /// of a `_Generic` or an operand of `__builtin_choose_expr`, which its
+    /// graph does not hold.
+    pub(super) fn clang_reports_unreached(&self) -> bool {
+        self.functions.generic_selections != 0
+            || self.functions.selections.dropped
+            || self.functions.selections.unselected
+            || self.in_reference_context(|kind| {
+                matches!(kind, ReferenceContextKind::ConstantQuery { .. })
+            })
+    }
+
+    /// The innermost `sizeof` expression around the expression being
+    /// analyzed, which code that is reached reaches too.
+    pub(super) fn innermost_sizeof(&self) -> Option<&'tu Expression<'tu>> {
+        self.functions
+            .sizeof
+            .map(|index| self.functions.sizeof_contexts[index].expression)
+    }
+
     /// Whether code in sizeof context `sizeof` and reference context
     /// `context`, all analyzed, runs, by the rule of the compiler the
     /// identity follows: GCC's, that `sizeof` evaluates an operand of

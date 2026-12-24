@@ -675,6 +675,82 @@ typedef int W __attribute__((vector_size(32)));
                  sizeof(int[k][sizeof(_mm512_extracti32x4_epi32(a, 4))]); }",
                 None,
             ),
+            // Code a constant condition leaves out: Clang's range check, which
+            // it gives only where its control-flow graph reaches the code
+            // (but in `__builtin_constant_p` and a selection's operands),
+            // and GCC's checks, made as GCC expands a builtin.
+            (
+                "clang",
+                "int f(__m512i a) { int n = 0; n = 0 && (_mm512_extracti32x4_epi32(a, 4))[0]; \
+                 return n; }",
+                None,
+            ),
+            (
+                "clang",
+                "int f(__m512i a) { int n = 0; n = 1 ? 0 : (_mm512_extracti32x4_epi32(a, 4))[0]; \
+                 return n; }",
+                None,
+            ),
+            (
+                "clang",
+                "int f(__m512i a) { int n = 0; if (0) { n = (_mm512_extracti32x4_epi32(a, 4))[0]; \
+                 } return n; }",
+                None,
+            ),
+            (
+                "clang",
+                "int f(__m512i a) { int n = 0; n = 1 && (_mm512_extracti32x4_epi32(a, 4))[0]; \
+                 return n; }",
+                Some("argument value 4 is outside the valid range [0, 3]"),
+            ),
+            (
+                "clang",
+                "int f(__m512i a) { int n = 0; n = __builtin_choose_expr(1, 0, \
+                 (_mm512_extracti32x4_epi32(a, 4))[0]); return n; }",
+                Some("argument value 4 is outside the valid range [0, 3]"),
+            ),
+            (
+                "clang",
+                "int f(__m512i a) { int n = 0; n = \
+                 __builtin_constant_p((_mm512_extracti32x4_epi32(a, 4))[0]); return n; }",
+                Some("argument value 4 is outside the valid range [0, 3]"),
+            ),
+            (
+                "gcc",
+                "int f(__m512i a) { int n = 0; n = 0 && (_mm512_extracti32x4_epi32(a, 4))[0]; \
+                 return n; }",
+                None,
+            ),
+            (
+                "gcc",
+                "int f(__m512i a) { int n = 0; if (0) { n = (_mm512_extracti32x4_epi32(a, 4))[0]; \
+                 } return n; }",
+                None,
+            ),
+            (
+                "gcc",
+                "int f(__m512i a) { int n = 0; return n; n = (_mm512_extracti32x4_epi32(a, \
+                 4))[0]; return n; }",
+                None,
+            ),
+            (
+                "gcc",
+                "int f(__m512i a) { int n = 0; n = __builtin_choose_expr(1, 0, \
+                 (_mm512_extracti32x4_epi32(a, 4))[0]); return n; }",
+                None,
+            ),
+            (
+                "gcc",
+                "int f(__m512i a) { int n = 0; n = \
+                 __builtin_constant_p((_mm512_extracti32x4_epi32(a, 4))[0]); return n; }",
+                None,
+            ),
+            (
+                "gcc",
+                "int f(__m512i a) { int n = 0; n = 1 && (_mm512_extracti32x4_epi32(a, 4))[0]; \
+                 return n; }",
+                Some("the last argument must be a 2-bit immediate"),
+            ),
         ] {
             let output = bcc(
                 &[

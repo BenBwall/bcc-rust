@@ -263,6 +263,25 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             EnclosingOperands::Evaluated
         };
         match operands {
+            // GCC expands no builtin in code it folds away.
+            | EnclosingOperands::Evaluated if gcc && self.unexpanded_beyond_innermost_sizeof() => {
+            },
+            // Clang's range check is a `DiagRuntimeBehavior` warning, given
+            // only where its control-flow graph reaches the code; it takes
+            // an operand that a selection drops, and a
+            // `__builtin_constant_p` operand, for reached.
+            | EnclosingOperands::Evaluated
+                if deferred
+                    && !gcc
+                    && !self.clang_reports_unreached()
+                    && let Some(anchor) = self.innermost_sizeof() =>
+                self.warn_if_reachable(
+                    anchor,
+                    crate::configuration::DiagnosticGroup::ArgumentOutsideRange,
+                    kind,
+                    value.source_vectors,
+                    None,
+                ),
             | EnclosingOperands::Evaluated => self.error(kind, value.source_vectors, None, None),
             | EnclosingOperands::Unevaluated => {},
             | EnclosingOperands::Pending { sizeof, context } =>
