@@ -798,6 +798,10 @@ the [2026-12-17 rerun](docs/research/gcc-torture-execute-linux-2026-12-17.md) on
 and that record's fixes, 1,616 and 2,016), and the
 [2026-12-18 rerun](docs/research/gcc-torture-execute-linux-2026-12-18.md) on `main` after #541,
 part of a [regression sweep](docs/research/regression-sweep-2026-12-18.md) (every count unchanged),
+the [2026-12-20 rerun](docs/research/gcc-torture-execute-linux-2026-12-20.md) after #556, part of the
+[2026-12-20 sweep](docs/research/regression-sweep-2026-12-20.md), and the
+[2026-12-24 sweep](docs/research/regression-sweep-2026-12-24.md) after #564 (torture 1,534 and 1,616
+with `--implemented-options` under the Clang and GCC identities; `gcc.dg` 2,016 in all four arms),
 before treating a failure as a miscompile.
 `--x-file-options` applies the flags a source's DejaGnu `.x` file sets with a
 top-level `set additional_flags` or `lappend additional_flags` (such as
