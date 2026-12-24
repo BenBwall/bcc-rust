@@ -149,7 +149,7 @@ impl Analyzer<'_, '_, '_> {
         let command_line = self.context.configuration;
         let list = read_optimize_list(&texts, GccOptions::command_line(command_line), command_line);
         // Whether GCC folds what reading an object decides depends on the
-        // level (`Self::unexpanded_beyond_innermost_sizeof`).
+        // level (`Self::gcc_optimizes`).
         let identity = self.function_identity(binding);
         _ = self
             .functions

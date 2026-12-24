@@ -144,69 +144,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let Some(Value::Integer(value)) = self.evaluate_value(condition, 0) else {
             return None;
         };
-        if self.expression_contains_label(condition) {
-            return None;
-        }
-        self.note_gcc_unfolded_read(condition);
-        Some(value)
-    }
-
-    /// Records that this fold decided `condition` by reading an object
-    /// (`gcc_unfolded_read` on the function state), which GCC's fold does
-    /// only when it optimizes: a `const` object, which is no constant
-    /// expression, though Clang's evaluator, and GCC's static initializers
-    /// under §6.6p10, read its value. A `constexpr` object is a named
-    /// constant, which GCC folds at every level, and an object whose
-    /// address alone is taken is not read.
-    /// C99: §6.6p6, p. 95; PDF p. 107; §6.6p10, p. 96; PDF p. 108.
-    /// C23 (N3220): §6.6 paragraph 7, p. 95; PDF p. 108.
-    fn note_gcc_unfolded_read(&mut self, condition: &'tu Expression<'tu>) {
-        let configuration = self.context.configuration;
-        if configuration.compiler_identity().rules() != crate::configuration::RuleSet::Gcc
-            || self.expression_info(condition).ice
-        {
-            return;
-        }
-        let level = self
-            .functions
-            .current
-            .and_then(|function| function.binding)
-            .and_then(|binding| {
-                let identity = self.function_identity(binding);
-                self.functions.gcc_levels.get(&identity).copied()
-            });
-        if level.unwrap_or(configuration.optimization().0) {
-            return;
-        }
-        let mut work = ArenaVec::new_in(self.scratch);
-        work.push(condition);
-        while let Some(current) = work.pop() {
-            match current.kind {
-                | ExpressionType::Unary {
-                    operator: UnaryOperator::AddressOf,
-                    operand_expression,
-                } if matches!(
-                    Self::without_parentheses(operand_expression).kind,
-                    ExpressionType::Identifier(_)
-                ) => {},
-                | ExpressionType::Identifier(_) => {
-                    let Some(binding) = self.expression_info(current).binding else {
-                        continue;
-                    };
-                    if matches!(
-                        self.bindings[binding].kind,
-                        BindingKind::Object | BindingKind::Parameter
-                    ) && !self.constexpr_objects.contains_key(&binding)
-                    {
-                        self.functions.gcc_unfolded_read = true;
-                        return;
-                    }
-                },
-                | _ => super::labels::expression_children(self.scratch, current, |child| {
-                    work.push(child);
-                }),
-            }
-        }
+        (!self.expression_contains_label(condition)).then_some(value)
     }
 
     /// The truth value code generation folds `condition` to: see

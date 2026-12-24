@@ -265,6 +265,40 @@ def arguments(text, start):
 RULES = {(name, param): (int(clang), int(gcc))
          for name, param, clang, gcc in (line.split() for line in
                                          (ROOT / "scripts/avx512_immediates.tsv").read_text().splitlines())}
+# The range-checked immediates whose header uses an out-of-range value as
+# Clang's instruction does, measured: with each value out of range in the
+# bound of a variable-length array in a cast, `va_arg` or compound literal
+# type, or under `sizeof` or `typeof` (where Clang compiles it), bcc's code
+# on the LLVM and native back ends at -O0 and -O2 gives Clang 23's results
+# on 200 inputs (the regression sweep of 2026-12-24, F1). Only these get the
+# code plus 200 (`x86_immediate_rules`); any other immediate, a new one
+# included, keeps its range error wherever bcc's code might run. Not
+# listed: `_mm512_getmant_ps`'s interval `B`, which the header passes apart
+# from the sign control, so the bits above the interval do not reach it
+# as in the instruction's encoding (`(C << 2) | B`).
+EXACT_OUT_OF_RANGE = {
+    ("_mm256_extractf32x4_ps", "I"),
+    ("_mm512_alignr_epi32", "I"),
+    ("_mm512_alignr_epi64", "I"),
+    ("_mm512_cmp_epi32_mask", "P"),
+    ("_mm512_cmp_ps_mask", "P"),
+    ("_mm512_extractf64x4_pd", "I"),
+    ("_mm512_extracti32x4_epi32", "I"),
+    ("_mm512_extracti64x2_epi64", "I"),
+    ("_mm512_fixupimm_ps", "I"),
+    ("_mm512_getmant_ps", "C"),
+    ("_mm512_insertf64x4", "I"),
+    ("_mm512_inserti32x4", "I"),
+    ("_mm512_mask_extracti32x4_epi32", "I"),
+    ("_mm512_mask_shuffle_epi32", "I"),
+    ("_mm512_permute_ps", "C"),
+    ("_mm512_permutex_epi64", "C"),
+    ("_mm512_roundscale_ps", "B"),
+    ("_mm512_shuffle_epi32", "I"),
+    ("_mm512_shuffle_i32x4", "I"),
+    ("_mm512_shuffle_ps", "I"),
+    ("_mm_cmp_epi32_mask", "P"),
+}
 # The macro intrinsics that check an immediate: their unchecked bodies, for
 # the masked forms that pass an immediate on, which check it themselves
 # (one call, one diagnostic, as with Clang's and GCC's builtins).
@@ -296,7 +330,8 @@ def macro(header, name, params, body, imm=None):
             body = re.sub(rf"\b{inner}\(", f"__bcc_unchecked{inner}(", body)
             unchecked_twin(inner)
     checks = [(p, RULES.get((name, p), (0, 0))) for p in params if p in imm]
-    checks = [f"(void)sizeof(__bcc_builtin_ia32_immediate(({p}), {clang}, {gcc}))"
+    checks = [f"(void)sizeof(__bcc_builtin_ia32_immediate(({p}), "
+              f"{clang_code(name, p, clang)}, {gcc}))"
               for p, (clang, gcc) in checks if (clang, gcc) != (0, 0)]
     if checks:
         CHECKED[name] = (header, params, body, None)
@@ -306,6 +341,15 @@ def macro(header, name, params, body, imm=None):
     header.items.append(f"#define {name}({', '.join(params)}) \\\n  ({text})\n")
     if checks:
         CHECKED[name] = (header, params, body, len(header.items) - 1)
+
+
+def clang_code(name, param, clang):
+    """The Clang code of `name`'s immediate `param`, plus 200 for a range
+    check of an immediate in `EXACT_OUT_OF_RANGE`."""
+    if (name, param) in EXACT_OUT_OF_RANGE:
+        assert 0 < clang < 100, (name, param, clang)
+        return clang + 200
+    return clang
 
 
 def unchecked_twin(name):
