@@ -194,6 +194,10 @@ def main():
         # The recorded count and digest catch a row deleted or added by
         # hand, which the live queries cannot see without Clang's list.
         ok = ok and summary(current) in current
+        # `catalog::spellings` finds a row by binary search: the rows must
+        # stay in byte order, which the sorted comparisons above ignore.
+        names = [name for name, _ in entries(current)]
+        ok = ok and names == sorted(set(names))
         if not ok:
             print(f"{TABLE.relative_to(ROOT)} differs from what the pinned Clang knows", file=sys.stderr)
             return 1

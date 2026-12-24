@@ -97,3 +97,35 @@ const TYPE_ATTRIBUTES: &[(&str, u8)] = &[
     ("vectorcall", SPECIFIER | DECLARATOR),
     // clang-type-attributes:end
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        DECLARATOR,
+        SPECIFIER,
+        TYPE_ATTRIBUTES,
+        clang_type_attribute,
+    };
+
+    /// `clang_type_attribute` finds a name by binary search, so a row out of
+    /// order would hide it and its neighbours.
+    #[test]
+    fn the_list_is_sorted_and_every_row_is_found() {
+        assert!(
+            TYPE_ATTRIBUTES.windows(2).all(|pair| pair[0].0 < pair[1].0),
+            "sorted"
+        );
+        for &(name, positions) in TYPE_ATTRIBUTES {
+            assert_eq!(
+                clang_type_attribute(name, true),
+                positions & SPECIFIER != 0,
+                "{name}"
+            );
+            assert_eq!(
+                clang_type_attribute(name, false),
+                positions & DECLARATOR != 0,
+                "{name}"
+            );
+        }
+    }
+}

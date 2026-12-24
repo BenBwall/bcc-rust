@@ -535,3 +535,25 @@ const CLANG: &[(&str, u16)] = &[
     ("zero_call_used_regs", GNU | GNU_SCOPE),
     // clang-spellings:end
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        CLANG,
+        clang_anywhere,
+    };
+
+    /// `clang`, `clang_anywhere` and `listed` find a name by binary search,
+    /// so a row out of order would hide it and its neighbours.
+    #[test]
+    fn the_table_is_sorted_and_every_row_is_found() {
+        assert!(CLANG.windows(2).all(|pair| pair[0].0 < pair[1].0), "sorted");
+        for &(name, flags) in CLANG {
+            assert_eq!(
+                clang_anywhere(name).map(|found| found.0),
+                Some(flags),
+                "{name}"
+            );
+        }
+    }
+}
