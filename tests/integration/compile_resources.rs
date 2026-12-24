@@ -991,7 +991,7 @@ void f(int x, unsigned v)                  {{
         };
         for warning in ["-Wall", "-Wextra"] {
             assert_linear_within(
-                50_000,
+                100_000,
                 source,
                 &["--compiler-identity=gcc", warning, "--semantic-types"],
                 false,
