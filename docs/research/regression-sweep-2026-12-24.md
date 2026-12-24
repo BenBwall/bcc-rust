@@ -13,10 +13,18 @@ one filter, the `optimize` attribute and pragma classification,
 `nonstring`, driver personality options, the Clang attribute-spelling
 table) and #564 (clone calls receive a wide result in the callee's
 registers, `nearbyint`/`cbrt` in their rounding modes, immediates in
-`sizeof`/`typeof` by operand type). The sweep reran every survey with a
-recorded baseline on the combined `main` (`29d2456b3`, #564's merge) beside
-the baseline's binary, the differential generators, the real-world
-diagnostics and builds, and the CI timings.
+`sizeof`/`typeof` by operand type). The sweep ran, on the combined `main`
+(`29d2456b3`, #564's merge) beside the baseline's binary, the top-level
+torture surveys (native and WebAssembly), the three `gcc.dg` countings,
+`dfp`, the multiversioning and x86 intrinsic differentials, the
+malformed-input sweep, the real-world diagnostics and builds, and the CI
+timings. It did not repeat, of what earlier sweeps measured: the recursive
+torture countings; the malformed-input sweep beyond seed 2,000 (2026-12-20
+ran 8,000); the reduced diagnostic corpora of 2026-12-20 (the
+repository's fixtures and programs and the 1,076-source `gcc.dg` slice;
+only the real-world set was rerun); `layout_fuzz.py` and the extension
+pragma matrices' `--check`; the random-program conformance subset; and
+OpenBLAS, which only the x86 intrinsics audit built.
 
 **Result.** No survey, differential or real-world count moved against the
 baseline except where a pull request moved it on purpose. Every difference:
@@ -182,17 +190,65 @@ each by its own rule, and refuse it in code that runs:
   operands of `_Generic` and `__builtin_choose_expr`, which Clang's graph
   does not hold, still report it, as Clang does; so do the scale and
   rounding-operand errors, which are hard errors in Clang.
-- GCC checks an immediate when it expands the builtin, after it has folded
-  away dead code. Under the GCC identity the checks now skip code after a
-  jump or a constant condition (`if (0)`, after `return`), an operand a
-  constant `&&`, `||` or `?:` skips, `__builtin_choose_expr`'s unselected
-  operand and a `__builtin_constant_p` operand.
+- GCC checks an immediate when it expands the builtin, after its fold has
+  dropped code that cannot run, and what that fold knows depends on the
+  level. Measured on a matrix of twelve kinds of condition (an integer
+  literal, an enumeration constant, a macro, a `sizeof` comparison, a cast
+  of a floating constant, a floating constant, address comparisons with
+  null and between objects, `__builtin_constant_p`, C23 `constexpr`, a
+  `const` local and a `static const` object) in eleven forms (`if`, `?:`,
+  `&&`, `||`, `while`, `for`, `switch`, and code after `return`, `goto`
+  and `__builtin_abort ()`) at `-O0` and `-O2` with GCC 13.3 (GCC 14.2 for
+  `constexpr`): a constant expression drops the code at every level, but
+  GCC reads an object's value only when it optimizes, so a `const` local
+  or `static const` object keeps the code it guards at `-O0` (an error)
+  and drops it from `-O1` (accepted). bcc's emission model folds as Clang's
+  code generation does, reading `const` objects at every level, so under
+  the GCC identity a fold that read an object now stops the check from
+  being skipped for the rest of that function, unless the function, by
+  the command line or an `optimize` attribute or pragma, is optimized
+  (`gcc_unfolded_read`). What no level expands is still skipped: code
+  after a jump, the operand an integer constant `&&` or `||` skips,
+  `__builtin_choose_expr`'s unselected operand and a `__builtin_constant_p`
+  operand. bcc follows the level it is run at, and still refuses some code
+  GCC drops (O3), never the reverse.
+  `gcc_checks_immediates_in_the_code_its_fold_keeps` commits the matrix:
+  GCC's verdict and bcc's in every cell, at both levels.
 
-Over 36 programs (three intrinsics, a range immediate, a wide range immediate
-and a gather scale, in twelve contexts each, `build/scratch.sweep1224/imm2/`)
-against Clang 23.1.5 and GCC 13.3: before, 24 cells differed; after, every
-Clang-identity cell agrees and six GCC-identity cells still differ (O3).
-`immediates_are_checked_as_each_compiler_checks_them` gains twelve cases.
+Over the 36 programs `regression_sweep.py immediates-corpus` writes (three
+intrinsics, a range immediate, a wide range immediate and a gather scale,
+each in twelve contexts), compiled at `-mavx512f -O0 -c` by each identity
+against Clang 23.1.5 and GCC 13.3 (`regression_sweep.py immediates`, 72
+comparisons): on `main` 34 differ, 10 under the Clang identity (`extract`
+and `shuffle` after `return`, `0 && E`, `1 ? 0 : E`, `if (0)` and
+`while (0)`; a gather scale is a hard error in Clang too) and 24 under the
+GCC identity (each intrinsic in those five contexts and in
+`__builtin_choose_expr`, `__builtin_constant_p` and an unselected
+`_Generic` association). With the fix, 6 differ, all under the GCC
+identity and all refusals of what GCC accepts: each intrinsic in an
+unselected `_Generic` association and in a `while (0)` body (O3); every
+Clang-identity cell agrees.
+`immediates_are_checked_as_each_compiler_checks_them` gains 20 cases.
+
+The reachability walk that queues Clang's check does not visit a type
+name, so where an immediate stands in the bound of a variable-length
+array in a cast, `va_arg` or compound literal type, Clang 23 gives no
+error and evaluates the bound with the immediate reduced to its eight
+bits. bcc now does the same (`main` refused it). Run on 64 vectors, the
+objects of Clang at `-O0` and `-O2` and of bcc's LLVM and native back ends
+at each level compute the same results for those three shapes and for
+`sizeof` and `typeof` of such a type (which `main` already accepted, as
+Clang does). The code differs, not what it computes: Clang's objects
+shuffle with `vpshufd $236` (only the 64-bit element `[0]` matters), bcc's
+LLVM `-O2` object reads its two lanes with `vmovd` and `vpextrd $3`, and
+bcc's other objects copy the lanes one by one, by the mask the
+immediate's low eight bits give, as Clang's IR does. Every other position checked against Clang 23 (a
+compound literal's elements and VLA type, an evaluated `sizeof` or
+`typeof` operand of variably modified type, a `_Generic` association and
+its type, a statement expression, an array designator, a block-scope VLA
+and its typedef, a parameter's VLA bound, `_Static_assert`) reports
+where Clang reports; bcc still refuses a block-scope or parameter VLA
+bound and a typedef's, which Clang takes, as `main` does.
 
 ## Observations
 
@@ -223,11 +279,35 @@ SLEEF's tests pass. Not a correctness defect.
 
 ### O3: immediates GCC drops that bcc's GCC identity still checks
 
-After F1, two forms remain under the GCC identity, both refused on the
-baseline too: an unselected `_Generic` association (bcc does not know which
-association is selected when it checks, so every association counts as
-expanded, and the selected one must be) and the body of `while (0)`, which
-GCC removes before expansion and bcc's emission model, Clang's, keeps.
+After F1, bcc's GCC identity still refuses an out-of-range immediate in
+these places, where GCC 13.3 and 14.2 drop the code before they expand the
+builtin and accept the program at `-O0` and `-O2` (each refused on the
+baseline and `main` too, with `-mavx512f -c`):
+
+```c
+#include <immintrin.h>
+/* the body of a loop that never runs */
+int f1(__m512i a) { while (0) return _mm512_cmp_epi32_mask(a, a, 8); return 0; }
+int f2(__m512i a) { for (; 0;) return _mm512_cmp_epi32_mask(a, a, 8); return 0; }
+/* a case a constant switch does not select */
+int f3(__m512i a) { switch (1) { case 0: return _mm512_cmp_epi32_mask(a, a, 8); default: return 0; } }
+/* an unselected _Generic association */
+int f4(__m512i a) { return _Generic(0, int: 0, default: _mm512_cmp_epi32_mask(a, a, 8)); }
+/* an always_inline function called only from code GCC drops */
+static inline __attribute__((always_inline)) int g(__m512i a) { return _mm512_cmp_epi32_mask(a, a, 8); }
+int f5(__m512i a) { return 0 && g(a); }
+```
+
+and, from F1's matrix, code guarded by a condition GCC folds and bcc does
+not under the GCC identity: an address comparison (`&g == &h`), a floating
+constant (`0.0`) or `__builtin_constant_p (k)` of a parameter, in an `if`,
+`?:`, `&&` or `while`. Each is a refusal where GCC compiles, never an
+acceptance where GCC refuses. bcc's emission model is Clang's, which keeps
+a `while (0)` body and an unselected `switch` case; the `_Generic`
+association is checked before bcc knows which association is selected, so
+every association counts as expanded (the selected one must); and an
+`always_inline` body is checked where it is defined, before its callers
+are known.
 
 ### O4: the workspace cleaner and queued builds
 
@@ -239,23 +319,47 @@ cost one cold build; nothing measured was affected.
 
 ## Reproduce
 
+The surveys and comparisons run through `scripts/regression_sweep.py`
+(`--help` on each subcommand), which takes the binary, corpus, identity
+and arms as arguments; `scripts/test_regression_sweep.py` tests its
+command lines and result parsing. With `d` a scratch directory holding the
+two binaries, GCC 15.2.0's source tree in `$d/corpus`, and each binary's
+own `scripts/` (`git archive <commit> scripts | tar -x -C $d/<name>`):
+
 ```sh
-d=build/scratch.sweep1224
-git archive a3982f96b scripts | tar -x -C $d/basescripts
-git archive 29d2456b3 scripts | tar -x -C $d/mainscripts
-BIN=$d/bin/bcc-base-a3982f96b SFX=-base SCR=$d/basescripts STAGES="top dg dfp wtop" bash $d/runs.sh
-BIN=$d/bin/bcc-main-29d2456b3 SFX=-main SCR=$d/mainscripts STAGES="top dg dfp wtop" bash $d/runs.sh
-bash $d/reruns.sh; bash $d/wreruns.sh            # the timeouts, alone
-python3 $d/tools/compare.py $d/execute-top-base $d/execute-top-main   # and each other pair
-bash $d/dp.sh $d/bin/bcc-base-a3982f96b base; bash $d/dp.sh $d/bin/bcc-main-29d2456b3 main
-python3 $d/tools/dpcmp.py                         # real-world diagnostics, unit by unit
-bash $d/diffs.sh                                  # multiversion, x86 intrinsics, malformed input
-bash $d/rw.sh                                     # real-world builds
-python3 $d/ci/ci.py RUN...                        # CI step timings
+s="python3 scripts/regression_sweep.py"
+for who in base main; do
+  b=$d/bin/bcc-$who
+  for id in clang gcc; do
+    $s survey --survey torture --bcc $b --corpus $d/corpus --identity $id \
+      --scripts $d/$who/scripts --output $d/top-$id-$who --memory-max 6G
+    $s survey --survey torture --bcc $b --corpus $d/corpus --identity $id \
+      --implemented-options --scripts $d/$who/scripts --output $d/top-$id-impl-$who
+    $s survey --survey torture --bcc $b --corpus $d/corpus --identity $id --arms W0,W1 \
+      --implemented-options --scripts $d/$who/scripts --output $d/wtop-$id-$who
+  done
+  $s survey --survey dg --bcc $b --corpus $d/corpus --identity gcc --arms A0,B0 \
+    --scripts $d/$who/scripts --output $d/dg-noflags-$who
+  $s survey --survey dg --bcc $b --corpus $d/corpus --identity gcc --arms A0,B0,A1,B1 \
+    --all-flags --scripts $d/$who/scripts --output $d/dg-all-$who
+  $s survey --survey dg --bcc $b --corpus $d/corpus --identity gcc --arms A0,B0,A1,B1 \
+    --all-flags --implemented-options --scripts $d/$who/scripts --output $d/dg-impl-$who
+done
+$s survey ... --jobs 1 --match memclr.c --match memcpy-a1.c   # timeouts, alone
+$s compare $d/top-clang-base $d/top-clang-main                  # and each other pair
+python3 scripts/diagnostic_parity.py run --bcc $b --identity clang --reference clang ...
+$s diagnostics-compare $d/dp-base $d/dp-main                    # unit by unit
+$s immediates-corpus $d/imm
+$s immediates --bcc $b --identity clang --reference clang --corpus $d/imm
+$s immediates --bcc $b --identity gcc --reference gcc --corpus $d/imm
+python3 scripts/real_world_builds.py run --cc $b --project xxhash --arm bcc ...
+$s builds-summary $d/rw-main
+$s ci-timings 50596221810 51501786792 ...                       # needs gh
 ```
 
-`runs.sh` runs each survey in its own scope (`MemoryMax=6G`,
-`MemorySwapMax=0`) with three workers and a 60-second deadline, the corpus
-being GCC 15.2.0's testsuite (`build/scratch.M0ECQg/dg/gcc-15.2.0`, copied
-to `$d/corpus`) and the `dfp` harness `build/scratch.decfloat/run_dfp.py`.
-The `gcc.dg` runs use the GCC identity, as before.
+Each survey ran in its own scope (`MemoryMax=6G`, `MemorySwapMax=0`) with
+three workers and a 60-second deadline; the `dfp` harness is
+`build/scratch.decfloat/run_dfp.py`, outside the repository. The
+multiversioning, x86 intrinsic and malformed-input runs are those
+scripts' own commands with `--count 200 --seed 1`, `audit` for each
+identity, and `--seed 1 --count 2000`.

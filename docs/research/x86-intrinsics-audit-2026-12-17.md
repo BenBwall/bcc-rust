@@ -969,8 +969,10 @@ blockers fixed and asked for the following.
     `if (0)` and code after `return` pass; a `__builtin_constant_p`
     operand and a selection's operands still report it, as in Clang), and
     under the GCC identity the checks skip what GCC folds away before it
-    expands a builtin. Still refused under the GCC identity, which GCC
-    accepts: an unselected `_Generic` association and a `while (0)` body.
+    expands a builtin, at the level bcc runs at (GCC reads a `const`
+    object only when it optimizes). Still refused under the GCC identity,
+    which GCC accepts: the forms the sweep's O3 lists, among them an
+    unselected `_Generic` association and a `while (0)` body.
   - Open: a floating immediate such as `1.5`, which GCC and Clang convert
     to `int` (`review5/bad/b8`). bcc's headers use the immediate in
     integer arithmetic: `__BCC_IMM` (`(I) & 0`) and the index arithmetic
