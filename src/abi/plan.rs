@@ -198,6 +198,7 @@ impl<'s> ResultPlan<'s> {
                 second_offset: 16,
                 align:         raised(layout, Align::from_bytes(16).expect("a power of two")).align,
                 whole:         u16::try_from(layout.size).expect("four vector registers' size"),
+                piece:         layout.flags.piece(),
             },
         }
     }
@@ -301,6 +302,7 @@ pub(super) fn lowered_signature<'s>(
                     second:        None,
                     align:         Align::from_bytes(16).unwrap(),
                     whole:         0,
+                    piece:         0,
                 }),
             );
             params.push(Type::Ptr);

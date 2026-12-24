@@ -195,6 +195,7 @@ pub(crate) use module::{
     Symbol,
     SymbolAttributes,
     Visibility,
+    same_aggregates_but_pieces,
     valid_section_name,
 };
 pub(crate) use parser::{

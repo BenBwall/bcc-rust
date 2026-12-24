@@ -85,6 +85,7 @@ pub(super) fn result(layout: AggregateLayout<'_>) -> ResultPlan<'_> {
                 second:        None,
                 align:         layout.align,
                 whole:         0,
+                piece:         0,
             },
         };
     }
@@ -101,6 +102,7 @@ pub(super) fn result(layout: AggregateLayout<'_>) -> ResultPlan<'_> {
                 second: None,
                 align: layout.align,
                 whole: 0,
+                piece: 0,
             },
         },
         | None => ResultPlan::Memory(layout),

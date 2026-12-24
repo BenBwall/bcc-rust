@@ -3895,26 +3895,68 @@ in `SemaDecl.cpp`, `emitMultiVersionFunctions` in `CodeGenModule.cpp`):
   The same caveat covers calls a version's or `target_clones` clone's body
   makes through a function pointer. Neither compiler knows the pointer's
   callee, so both pass and return its vectors as the calling body's own
-  instruction set has them, as for a plain `target` function: an `avx2`
-  version or clone returns a 32-byte vector whole in YMM0 from a callee
-  with AVX, so calling a callee whose features differ (one without AVX,
-  returning the unit's way in two XMM registers, or one with AVX-512 where
-  the body has only AVX2, for a 64-byte vector) computes the same wrong
-  value in bcc's program as in Clang's. bcc's direct calls from a version
-  or clone body pass the vectors as the callee takes them; under Clang's
-  identity a `target` version's direct call is refused by name where its
-  features and the callee's would give them different registers, as Clang
-  refuses it, but a clone's is checked by the unit's features, so bcc
-  compiles, right, a clone's call that Clang refuses or (where a later
-  clone has the features) compiles wrong. Measured on 648 programs of a
-  version body calling a `static` or external (bcc- or Clang-built)
-  function directly or through a pointer, for 32- and 64-byte arguments
-  and results, `avx2` and `avx512f` versions and callees, with and without
-  `-mavx` and `-mavx2`, on five arms each: bcc gets right every result
-  Clang's own build gets right and refuses by name only where Clang
-  refuses the call or computes a wrong value; its 360 wrong results are
-  all pointer calls returning a vector to a version whose features the
-  callee's differ from, where Clang's are wrong too.
+  instruction set has them, as for a plain `target` function: a body whose
+  vector registers differ from the callee's (one has AVX and the other not,
+  for 32 bytes; one has AVX-512, AVX alone or neither and the other another
+  of these, for 64 bytes) reads a returned vector from the wrong registers,
+  and under the GCC identity passes an argument in them too, whichever
+  version or clone the body is and in either direction, and bcc's program
+  computes the same wrong value as the reference compiler's. Under
+  the GCC identity such a call can crash rather than compute: GCC's
+  convention returns a vector of 32 bytes or more from a callee without the
+  features through a hidden pointer that the calling body, which expects the
+  vector in a register, never passes, so the callee writes through whatever
+  `%rdi` holds. bcc's two back ends lower that call alike (the vector in
+  `%ymm0`, no pointer); LLVM's code happens to leave a stack address there,
+  so its build prints a wrong value, and the native back end's a copied data
+  word, so its build crashes (exit 139), as GCC's own build does in the
+  64-byte rows.
+  bcc's direct calls from a version or clone body pass and receive the
+  vectors as the callee takes them. Arguments travel alike under either
+  identity: in memory or in the one YMM or ZMM register both functions have.
+  A result Clang's convention returns whole, which LLVM spreads over up to
+  four of the widest registers each function has, comes back from a callee
+  with narrower registers than the body in the callee's own (XMM or YMM
+  registers, which the body has too), so a `target_clones("default",
+  "avx512f")` clone gets a 64-byte vector from a `target("avx2")` callee
+  right, where Clang's build of the same call reads ZMM0 and computes a
+  wrong value. In a unit with code whose vector registers are wider than a
+  function's, that function's signature names the registers it returns such
+  a result in (which is where it returns it anyway), so every direct call
+  receives it there, a call that an `always_inline` helper makes and an
+  inliner moves into a clone, a version or a plain `target` function
+  included. A call through a pointer, whose callee neither compiler knows,
+  names the calling code's own registers by the same rule, so that a call
+  from code with the callee's features has the callee's signature exactly
+  (`musttail` through a pointer, or a tail call that becomes a jump). Under Clang's identity a `target` version's direct call is
+  still refused by name where its features and the callee's would give a
+  vector different registers, as Clang refuses it. A clone's is refused
+  only where the clone lacks the callee's registers: a default clone
+  without AVX calling a callee with AVX that returns a 32-byte vector in
+  YMM0, or a 64-byte one in YMM0 and YMM1. Clang checks every clone by the
+  first listed clone's features, so it accepts such a call when the AVX
+  clone comes first and its build's default clone reads the wrong
+  registers (unseen on a processor whose resolver picks the AVX clone, which
+  is why Clang's program looks right there); it refuses, by the first
+  clone's features, calls that bcc compiles right in every clone. A clone
+  that inlines an `always_inline` helper whose features it lacks (an
+  `avx512f` helper in `target_clones("avx512f", "default")`) is refused by
+  name: Clang accepts it, but its default clone calls the helper out of line
+  and so runs AVX-512 instructions on a processor without them. Measured
+  on 648 programs of a version body calling a `static` or external (bcc-
+  or Clang-built) function directly or through a pointer, for 32- and
+  64-byte arguments and results, `avx2` and `avx512f` versions and callees,
+  with and without `-mavx` and `-mavx2`, on five arms each, and on 216
+  programs of `target_clones` bodies under each identity, every clone
+  called directly besides the one the resolver picks, on three arms each:
+  bcc gets right every result the reference compiler's own build gets
+  right in every clone, computes no wrong value on a direct call, and
+  refuses by name only where the reference compiler refuses the call or
+  its own build computes a wrong value or crashes; its wrong results are
+  all pointer calls between a body and a callee whose registers differ,
+  returning a vector (and under the GCC identity passing one too, which
+  GCC's convention gives the body's registers), where the reference
+  compiler's are wrong too.
 - Every unit reads the indirect function's address from the GOT, on both
   back ends, as it reads that of one it only declares, for a plain `ifunc`
   and `target_clones` too: GNU ld fills the GOT and initialized data of a

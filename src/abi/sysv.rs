@@ -135,6 +135,7 @@ pub(super) fn result<'s>(
                 second_offset: 16,
                 align:         layout.align,
                 whole:         0,
+                piece:         0,
             },
         });
     }
@@ -160,6 +161,7 @@ pub(super) fn result<'s>(
                             layout.align
                         },
                         whole:         0,
+                        piece:         0,
                     },
                 });
             },
@@ -182,6 +184,7 @@ pub(super) fn result<'s>(
             second:        second.map(integer),
             align:         layout.align,
             whole:         0,
+            piece:         0,
         },
     };
     if classes == [Class::X87, Class::X87Up] {
@@ -239,6 +242,7 @@ fn parts(layout: AggregateLayout<'_>, classes: [Class; 2]) -> Result<Option<Part
                 second:        Some(high),
                 align:         layout.align,
                 whole:         0,
+                piece:         0,
             };
             let low = if registers.valid_layout() {
                 low
