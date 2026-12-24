@@ -507,6 +507,7 @@ impl Parser<'_> {
                         .error(format_args!("option '-Xbcc' needs an argument"));
                     return Err(MainError::Reported(1));
                 };
+                self.invocation.forwarded(option);
                 self.state.options.push(option.clone());
                 index += 1;
                 continue;

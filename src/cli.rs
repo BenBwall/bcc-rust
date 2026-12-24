@@ -24,7 +24,8 @@
 //!   shares with the explorer live in `pipeline/views.rs` and
 //!   `diagnostics/reporter.rs`.
 //! - Code generation: `code_generation.rs`.
-//! - Measurement entry points: `measured.rs`.
+//! - Measurement entry points: `measured.rs`; `--memory-report`:
+//!   `memory_report.rs`.
 //! - CLI fixtures: `tests.rs`.
 //!
 //! C99: translation phases 1-7, §5.1.1.2 paragraph 1, pp. 9-10;
@@ -50,6 +51,7 @@ mod preprocessed;
 
 // Measurements
 mod measured;
+mod memory_report;
 
 use arguments::{
     CliInput,
@@ -78,6 +80,7 @@ pub use measured::{
     compile_file_measured,
     compile_file_with_arguments_measured,
 };
+pub use memory_report::print as print_memory_report;
 use output::CliOutput;
 use search::CliHeaderSearch;
 
@@ -126,6 +129,20 @@ fn run_arguments(arguments: Vec<std::ffi::OsString>) -> Result<i32, MainError> {
     }
     let matches = Cli::command().try_get_matches_from(arguments)?;
     let args = Cli::from_arg_matches(&matches)?;
+    if let Some(file) = &args.memory_report
+        && let Err(error) = memory_report::request(file.as_deref())
+    {
+        let path = file
+            .as_deref()
+            .unwrap_or(std::path::Path::new(""))
+            .display();
+        driver::report(
+            &args,
+            driver::Severity::Error,
+            format_args!("cannot write the memory report to '{path}': {error}"),
+        );
+        return Ok(1);
+    }
     run_driver(&args, &matches).map_err(|error| driver::report_error(&args, error))
 }
 
@@ -291,6 +308,23 @@ struct Cli {
     /// personalities pass it.
     #[arg(long, hide = true)]
     literal_one_date_macros: bool,
+    /// Write one line as bcc exits, to FILE (created or truncated before
+    /// any job; one bcc cannot create is an error) or else to stderr after
+    /// everything else bcc writes there: `bcc: memory report:
+    /// peak-committed-bytes=N peak-resident-bytes=N`. The first is the most
+    /// bytes the arenas of every thread held committed at once over the
+    /// whole process; the second, where `/proc` gives it, the process's peak
+    /// resident set. Neither counts the assembler, linker or program bcc
+    /// runs; after a program bcc ran wrote to stderr, the stderr form starts
+    /// with a newline. A FILE that is stderr itself goes to stderr as without
+    /// one. The last option given wins. A process killed by a signal leaves
+    /// FILE empty. An argument error, --help and --version write nothing.
+    #[arg(long, value_name = "FILE", num_args = 0..=1, require_equals = true)]
+    #[expect(
+        clippy::option_option,
+        reason = "Clap's form of an option whose value is optional: absent, bare, or with a file."
+    )]
+    memory_report: Option<Option<std::path::PathBuf>>,
 }
 
 // Tests
