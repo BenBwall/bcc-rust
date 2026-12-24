@@ -501,7 +501,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     }
 
     /// GCC's `target_version` under its identity: GCC implements it on
-    /// AArch64 and RISC-V only and ignores it on bcc's targets with its
+    /// 64-bit Arm and RISC-V only and ignores it on bcc's targets with its
     /// warning, after checking its one argument: another number of them,
     /// or an identifier nothing declares, is GCC's error.
     /// GNU extension: GCC manual, "Common Function Attributes",
