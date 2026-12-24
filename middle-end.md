@@ -3576,9 +3576,11 @@ function that holds the statement needs AVX for 32 bytes and AVX-512F for 64
 `caller_vector_features`). Without it GCC's identity reports "impossible
 constraint in 'asm'" and Clang's "invalid input size for constraint 'x'" or
 "invalid output size for constraint '=x'" (`LoweringErrorKind::AsmVectorSize`,
-an error at the operand). One deviation: GCC 13.3 reports only an input,
-and drops a statement whose output alone lacks the feature; bcc reports
-both. The template modifiers `%x`, `%t` and `%g` name the `%xmm`, `%ymm` and
+an error at the operand). One deviation: GCC 13.3 drops a statement that
+is not volatile and whose outputs are all dead before it checks them, at
+`-O2` only, so such a statement compiles there; bcc reports it at every
+level, as GCC does at `-O0` and for a volatile statement or a live output.
+The template modifiers `%x`, `%t` and `%g` name the `%xmm`, `%ymm` and
 `%zmm` register of an operand (GCC manual, "x86 Operand Modifiers"), and
 clobbers name any width (`"ymm1"`, `"zmm16"`, `"k1"`, `registers.rs`).
 
@@ -3605,6 +3607,38 @@ registers"). On Win64, `%xmm6`-`%xmm15` are callee-saved in their low 128
 bits only, which both back ends save when a statement's operand or clobber
 lands there; the upper halves are the caller's to keep. The interpreter
 refuses every `asm` statement, these included.
+
+A GNU local register variable (`register v8 x asm("ymm3")`, GCC manual,
+"Local Register Variables") places its operand in its register, as for a
+general register: semantic analysis records its SSE register
+(`RegisterVariable::Sse`, `%xmm3`, `%ymm3` and `%zmm3` being one hard
+register), and lowering narrows `x` and `v` to it
+(`AsmConstraint::SseRegister` for a scalar or 16-byte value, `Vector {
+register }` for a vector, printed `{xmm3}`, `{ymm3}`, `{zmm3}`). LLVM gets
+Clang's `{ymm3}`, an `i128` there passing as `<2 x i64>`, which LLVM takes
+in a named register; the native back end fixes the operand to the
+register. A register outside the class is refused by name: an x87, MMX or
+mask register, `%xmm16`-`%xmm31` for `x` or for a scalar or 16-byte value,
+and, on the native back end, `%xmm16`-`%xmm31` at all and a scalar in its
+spill scratch registers `%xmm14` and `%xmm15` (a vector or 16-byte value
+may hold them, unless a scalar SSE output beside it is copied out). Under
+GCC's rules the registers above `%xmm15` exist where the command line
+enables AVX-512F, and a clobber of any width of the variable's register is
+an error, as in GCC ("asm-specifier for variable conflicts with asm clobber
+list", as for a general register);
+Clang checks only the general registers there and refuses a name narrower
+than the value (`%xmm3` for a 32-byte vector: "register 'XMM3' allocated
+for constraint '{xmm3}' does not match required type"), which GCC takes as
+the whole register.
+
+An input tied to a `+` output, which is an input already
+(`"+r" (a) : "0" (b)`), is GCC's "inconsistent operand constraints in an
+'asm'" and Clang's "invalid input constraint '0' in asm"; before
+2026-12-24 it reached LLVM, which crashed on it. Under `-masm=intel` the
+native back end refuses a module with inline assembly by name: lowering
+picks the Intel alternative of each `{att|intel}` group, and the native
+listing writes operands in AT&T syntax, which an Intel template would read
+in the wrong order (the LLVM back end prints them in Intel syntax).
 
 Evidence: `tests/integration/inline_asm_vectors.rs` checks the IR LLVM
 receives, the native listing (loads, the template's register names under

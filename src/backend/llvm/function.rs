@@ -1954,6 +1954,18 @@ impl<'m> BodyBuilder<'_, '_, 'm, '_> {
                 | _ => None,
             }
             .map(|bytes| api.vector(api.ty(Type::I64), u32::from(bytes) / 8));
+            // An `i128` in a named SSE register passes as `<2 x i64>`: LLVM
+            // takes an `i128` in `x` but not in `{xmm3}`.
+            let quadword = operand.ty == Type::I128
+                && match operand.constraint {
+                    | C::SseRegister(_) => true,
+                    | C::Tied(output) => matches!(
+                        asm.operands.get(output as usize).map(|o| o.constraint),
+                        Some(C::SseRegister(_))
+                    ),
+                    | _ => false,
+                };
+            let quadword = quadword.then(|| api.vector(api.ty(Type::I64), 2));
             match operand.constraint {
                 | C::Memory => {
                     constraints.push_str("*m");
@@ -1973,6 +1985,18 @@ impl<'m> BodyBuilder<'_, '_, 'm, '_> {
                                 .ok_or(EmitError::AsmRegisterSet(operand.constraint))?,
                         ),
                         | C::Sse => constraints.push('x'),
+                        // A local register variable's register, by the name
+                        // of the operand's width, as Clang passes it.
+                        | C::SseRegister(register) => write!(constraints, "{{xmm{register}}}")?,
+                        | C::Vector {
+                            bytes,
+                            register: Some(register),
+                            ..
+                        } => write!(
+                            constraints,
+                            "{{{}mm{register}}}",
+                            if bytes == 64 { 'z' } else { 'y' }
+                        )?,
                         | C::Vector { extended, .. } =>
                             constraints.push(if extended { 'v' } else { 'x' }),
                         // Clang's spellings of GCC's `t`, `u` and `f`; LLVM's
@@ -1999,6 +2023,17 @@ impl<'m> BodyBuilder<'_, '_, 'm, '_> {
                             params.push(ty);
                             values.push(load);
                         },
+                        | None if let Some(ty) = quadword =>
+                            if operand.output {
+                                results.push((ty, arg, operand.bytes));
+                            } else {
+                                params.push(ty);
+                                values.push(api.cast(
+                                    LLVMOpcode::LLVMBitCast,
+                                    self.value(arg)?,
+                                    ty,
+                                ));
+                            },
                         | None if operand.output =>
                             results.push((api.ty(operand.ty), arg, operand.bytes)),
                         | None => {

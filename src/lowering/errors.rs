@@ -113,6 +113,16 @@ pub(crate) enum LoweringErrorKind {
         output:     bool,
         constraint: StringCacheId,
     },
+    /// Clang's identity: a local register variable whose register name is
+    /// narrower than its value (`%xmm3` for a 32-byte vector), which Clang
+    /// passes to LLVM as written and LLVM refuses; GCC takes the name as the
+    /// whole register. `register` is its number and `bytes` the width its
+    /// name spells (16 for `xmm`).
+    /// GNU extension: GCC manual, "Local Register Variables".
+    AsmRegisterVariableSize {
+        register: u8,
+        bytes:    u8,
+    },
     /// `caller` calls the external function `routine` by name, or reads the
     /// external object, which the unit gives to something else
     /// (`runtime_calls.rs`).
@@ -542,6 +552,8 @@ impl LoweringErrorKind {
             | Self::BuiltinFeature { .. } =>
                 "a builtin needs a target feature the calling function lacks",
             | Self::AsmVectorSize { .. } => "impossible constraint in 'asm'",
+            | Self::AsmRegisterVariableSize { .. } =>
+                "a register variable's register does not match its type",
             | Self::RuntimeName { .. } => "a runtime symbol's name is taken",
             | Self::MustTailCleanup => "cannot perform a tail call from this return statement",
         }
@@ -621,6 +633,18 @@ impl ToDiagnostic for LoweringError {
                 let constraint = context.string_cache.at(constraint).trim_matches('"');
                 let role = if output { "output" } else { "input" };
                 format_in!(arena, "invalid {role} size for constraint '{constraint}'")
+            },
+            | LoweringErrorKind::AsmRegisterVariableSize { register, bytes } => {
+                let (lower, upper) = match bytes {
+                    | 32 => ('y', 'Y'),
+                    | 64 => ('z', 'Z'),
+                    | _ => ('x', 'X'),
+                };
+                format_in!(
+                    arena,
+                    "register '{upper}MM{register}' allocated for constraint \
+                     '{{{lower}mm{register}}}' does not match required type"
+                )
             },
             | LoweringErrorKind::BuiltinFeature { builtin, feature } =>
                 if context.configuration.compiler_identity() == CompilerIdentity::Gcc {

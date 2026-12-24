@@ -588,6 +588,22 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         .iter()
                         .position(|&known| known == Some(name)),
                 };
+                // A `+` output is already an input of its own; GCC and Clang
+                // refuse a second input tied to it.
+                if output.is_some_and(|output| {
+                    constraints[output]
+                        .get(column)
+                        .is_some_and(|tied| tied.role == Some(AsmRole::Update))
+                }) {
+                    // GCC reports the statement, Clang the constraint.
+                    return Err(
+                        if self.context.configuration.compiler_identity().rules() == RuleSet::Gcc {
+                            (AsmFault::TiedUpdate, asm.source_vectors, None)
+                        } else {
+                            at_constraint(AsmFault::TiedUpdate)
+                        },
+                    );
+                }
                 let output = output
                     .filter(|&output| {
                         matches!(
@@ -794,6 +810,29 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             } = expression.kind
             {
                 expression = inner;
+            }
+            // Under GCC's rules an SSE register variable conflicts with a
+            // clobber of any width of its register (`"xmm3"` for a variable
+            // in `%ymm3`, one hard register); Clang checks only the general
+            // registers' names and passes the rest to LLVM.
+            let sse_placed = gcc
+                && matches!(
+                    facts.kind,
+                    AsmOperandKind::Register(
+                        AsmRegisterClass::Sse | AsmRegisterClass::Vector { .. }
+                    ) | AsmOperandKind::Tied(_)
+                );
+            if sse_placed
+                && let Some(binding) = self.expression_info(expression).binding
+                && let Some(&register) = self.sse_register_variables.get(&binding)
+                && clobbers.sse & (1 << register) != 0
+            {
+                self.assembly_error(
+                    AsmFault::RegisterVariableClobbered,
+                    operand.expression.source_vectors,
+                    None,
+                );
+                return false;
             }
             if placed && let Some(binding) = self.expression_info(expression).binding {
                 let register = self.register_variables.get(&binding).copied().or(
@@ -1167,6 +1206,8 @@ pub(crate) enum AsmFault {
     /// A variable that is const, or has a const member, as an output.
     ReadOnlyVariable,
     TiedOperand,
+    /// An input tied to a `+` output, which is an input already.
+    TiedUpdate,
     TiedType,
     UnknownRegister,
     ClobberConflict,
@@ -1205,6 +1246,7 @@ impl AsmFault {
             | Self::OutputConstraint
             | Self::InputConstraint
             | Self::TiedOperand => "invalid constraint",
+            | Self::TiedUpdate => "matching constraint names a '+' output",
             | Self::OutputLvalue | Self::InputLvalue => "not an addressable lvalue",
             | Self::ReadOnlyVariable => "read-only variable",
             | Self::ImpossibleOutput | Self::ImpossibleInput => "no register has its size",
@@ -1302,6 +1344,11 @@ impl AsmFault {
                 "invalid lvalue in asm output",
                 "C99 §6.5.16p2: an output is a modifiable lvalue, as an assignment's left \
                  operand; the variable is const or has a const member",
+            ),
+            | Self::TiedUpdate => (
+                "input tied to an output that is read and written",
+                "GNU Extended Asm: a '+' output is also an input; no other input may name it in a \
+                 matching constraint",
             ),
             | Self::TiedOperand => (
                 "invalid matching constraint",

@@ -4320,6 +4320,13 @@ impl SemanticError {
                 "invalid lvalue in asm output",
             | (F::Gcc, SemanticErrorKind::InvalidAsm(AsmFault::ImpossibleOutput)) =>
                 "impossible constraint in 'asm'",
+            | (F::Gcc, SemanticErrorKind::InvalidAsm(AsmFault::TiedUpdate)) =>
+                "inconsistent operand constraints in an 'asm'",
+            | (F::Clang, SemanticErrorKind::InvalidAsm(AsmFault::TiedUpdate)) => format_in!(
+                arena,
+                "invalid input constraint '{}' in asm",
+                name.trim_matches('"')
+            ),
             | _ => return None,
         };
         Some((message, if format == F::Tcc { None } else { group }))

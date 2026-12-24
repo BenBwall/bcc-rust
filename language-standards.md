@@ -1479,9 +1479,12 @@ take scalars, 16-byte values and vectors of 32 and 64 bytes in `%ymm` and
 modifiers ([x86 Operand Modifiers](https://gcc.gnu.org/onlinedocs/gcc/Extended-Asm.html#x86-Operand-Modifiers)),
 when the function has AVX (32 bytes) or AVX-512F (64 bytes); without it the
 operand is GCC's "impossible constraint in 'asm'" or Clang's "invalid
-input size for constraint 'x'", and GCC's silent drop of an output-only
-statement is not copied. The native back end keeps `v` to the low sixteen
-registers; see
+input size for constraint 'x'" (GCC 13.3 drops a dead, non-volatile
+statement at `-O2` before checking it; bcc reports it at every level). A
+local register variable in `%xmm`, `%ymm` or `%zmm` places its `x` or `v`
+operand in that register on both back ends. The native back end keeps `v`
+to the low sixteen registers and refuses `-masm=intel` with inline
+assembly by name; see
 [middle-end.md](middle-end.md#vector-operands-in-ymm-and-zmm-registers-2026-12-24).
 A known
 difference: GCC accepts an empty input constraint (`"" (x)`), and GCC and

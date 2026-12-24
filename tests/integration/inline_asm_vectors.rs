@@ -357,6 +357,75 @@ mod tests {
         )
     }
 
+    /// Exits with 0, or with the number of the first check that fails. A
+    /// local register variable in each of the sixteen low registers holds
+    /// its operand there, for each role (input, output, `+` and an output
+    /// with a tied input) and for a 32-byte vector, a 16-byte one and a
+    /// `double` (`%xmm14` and `%xmm15` but for the scalar, which the native
+    /// back end refuses there); each template names the register, not the
+    /// operand, so a value elsewhere gives a wrong sum.
+    fn register_variable_program() -> String {
+        let mut program = format!(
+            "{TYPES}typedef long long v2q __attribute__((vector_size(16)));\n#define T \
+             __attribute__((target(\"avx2\"), noinline))\nT static int same(v4q a, v4q b) {{ for \
+             (int i = 0; i < 4; i++) if (a[i] != b[i]) return 0; return 1; }}\n"
+        );
+        let mut checks = String::new();
+        for register in 0..16 {
+            let r = register;
+            writeln!(
+                program,
+                "T static v4q in{r}(v4q a) {{ register v4q x asm(\"ymm{r}\") = a; v4q y; __asm__ \
+                 volatile(\"vmovdqu %%ymm{r}, %0\" : \"=x\"(y) : \"x\"(x)); return y; }}\nT \
+                 static v4q out{r}(void) {{ register v4q x asm(\"ymm{r}\"); __asm__ \
+                 volatile(\"vpcmpeqd %%ymm{r}, %%ymm{r}, %%ymm{r}\" : \"=x\"(x)); return x; }}\nT \
+                 static v4q both{r}(v4q a) {{ register v4q x asm(\"ymm{r}\") = a; __asm__ \
+                 volatile(\"vpaddq %%ymm{r}, %%ymm{r}, %%ymm{r}\" : \"+v\"(x)); return x; }}\nT \
+                 static v4q tied{r}(v4q a) {{ register v4q x asm(\"ymm{r}\"); __asm__ \
+                 volatile(\"vpaddq %%ymm{r}, %%ymm{r}, %%ymm{r}\" : \"=x\"(x) : \"0\"(a)); return \
+                 x; }}\nT static v2q half{r}(v2q a) {{ register v2q x asm(\"xmm{r}\") = a; \
+                 __asm__ volatile(\"vpaddq %%xmm{r}, %%xmm{r}, %%xmm{r}\" : \"+x\"(x)); return x; \
+                 }}"
+            )
+            .unwrap();
+            let base = 10 + 10 * r;
+            writeln!(
+                checks,
+                "if (!same(in{r}(a), a)) return {};\nif (!same(out{r}(), ones)) return {};\nif \
+                 (!same(both{r}(a), a + a)) return {};\nif (!same(tied{r}(a), a + a)) return \
+                 {};\n{{ v2q h = half{r}(low); if (h[0] != 2 * low[0] || h[1] != 2 * low[1]) \
+                 return {}; }}",
+                base,
+                base + 1,
+                base + 2,
+                base + 3,
+                base + 4
+            )
+            .unwrap();
+            if register < 14 {
+                writeln!(
+                    program,
+                    "T static double scalar{r}(double a) {{ register double x asm(\"xmm{r}\") = \
+                     a; __asm__ volatile(\"addsd %%xmm{r}, %%xmm{r}\" : \"+x\"(x)); return x; }}"
+                )
+                .unwrap();
+                writeln!(
+                    checks,
+                    "if (scalar{r}({r}.5) != 2 * {r}.5) return {};",
+                    base + 5
+                )
+                .unwrap();
+            }
+        }
+        write!(
+            program,
+            "T int main(void) {{\nv4q a = {{0x1234567, -0x7654321, 0x11112222, -5}}, ones = {{-1, \
+             -1, -1, -1}};\nv2q low = {{0x1234567, -0x7654321}};\n{checks}return 0;\n}}\n"
+        )
+        .unwrap();
+        program
+    }
+
     /// The programs run through LLVM at O0 and O2 and the native back end
     /// at O0 and O2, each where the host's processor has the features;
     /// otherwise the test says what it skipped.
@@ -377,6 +446,11 @@ mod tests {
                 "avx512f",
                 std::arch::is_x86_feature_detected!("avx512f"),
                 avx512_program(),
+            ),
+            (
+                "avx2",
+                std::arch::is_x86_feature_detected!("avx2"),
+                register_variable_program(),
             ),
         ];
         #[cfg(not(target_arch = "x86_64"))]
@@ -408,6 +482,233 @@ mod tests {
                 eprintln!("skipping: the host's processor lacks {feature}; compiled only");
             }
         }
+    }
+
+    /// A local register variable's register reaches LLVM as Clang's
+    /// constraint, `{ymm3}`, `{zmm19}`, and `{xmm5}` with an `i128` passed
+    /// as `<2 x i64>`, and the native back end loads the operand into it.
+    #[test]
+    fn register_variables_place_their_operands() {
+        let source = format!(
+            "{TYPES}typedef long long v2q \
+             __attribute__((vector_size(16)));\n__attribute__((target(\"avx512f\"))) void f(v4q \
+             *p, v8q *q, __int128 *r) {{ register v4q x asm(\"ymm3\") = *p; register v8q y \
+             asm(\"zmm19\") = *q; register __int128 z asm(\"xmm5\") = *r; __asm__(\"op %0 %1 %2\" \
+             : \"+x\"(x), \"+v\"(y), \"+x\"(z)); *p = x; *q = y; *r = z; }}\n"
+        );
+        let output = bcc(
+            &source,
+            &["--target=x86_64-unknown-linux-gnu", "--emit=llvm"],
+        );
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        let llvm = text(&output.stdout);
+        assert!(llvm.contains("\"={ymm3},={zmm19},={xmm5},0,1,2,"), "{llvm}");
+        assert!(llvm.contains("(<4 x i64> "), "{llvm}");
+        assert!(llvm.contains("<2 x i64>"), "{llvm}");
+        let native = format!(
+            "{TYPES}__attribute__((target(\"avx2\"))) void f(v4q *p) {{ register v4q x \
+             asm(\"ymm3\") = *p; __asm__(\"op %0\" : \"+x\"(x)); *p = x; }}\n"
+        );
+        let output = bcc(
+            &native,
+            &[
+                "--target=x86_64-unknown-linux-gnu",
+                "--backend=native",
+                "-S",
+                "-o",
+                "-",
+            ],
+        );
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        let listing = text(&output.stdout);
+        assert!(listing.contains("op %ymm3"), "{listing}");
+        assert!(listing.contains("vmovups\t%ymm3, ("), "{listing}");
+    }
+
+    /// What each compiler refuses of a local register variable in an SSE
+    /// register, and what bcc refuses by name: a clobber of the variable's
+    /// register (GCC, any width; Clang passes it on), a name narrower than
+    /// the value (Clang's LLVM error; GCC takes the register), a register
+    /// outside the operand's class, and `%xmm16`-`%xmm31` on the native
+    /// back end.
+    #[test]
+    fn register_variable_conflicts_and_refusals() {
+        let linux = "--target=x86_64-unknown-linux-gnu";
+        let clobbered = format!(
+            "{TYPES}__attribute__((target(\"avx2\"))) void f(v4q *p) {{ register v4q x \
+             asm(\"ymm3\") = *p; __asm__(\"\" : \"+x\"(x) :: \"xmm3\"); *p = x; }}\n"
+        );
+        let output = bcc(
+            &clobbered,
+            &[linux, "--compiler-identity=gcc", "--emit=llvm"],
+        );
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            text(&output.stderr)
+                .contains("asm-specifier for variable conflicts with asm clobber list"),
+            "{}",
+            text(&output.stderr)
+        );
+        let output = bcc(&clobbered, &[linux, "--emit=llvm"]);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+
+        let narrow = format!(
+            "{TYPES}__attribute__((target(\"avx2\"))) void f(v4q *p) {{ register v4q x \
+             asm(\"xmm3\") = *p; __asm__(\"\" : \"+x\"(x)); *p = x; }}\n"
+        );
+        let output = bcc(&narrow, &[linux, "--emit=llvm"]);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            text(&output.stderr).contains(
+                "register 'XMM3' allocated for constraint '{xmm3}' does not match required type"
+            ),
+            "{}",
+            text(&output.stderr)
+        );
+        let output = bcc(&narrow, &[linux, "--compiler-identity=gcc", "--emit=llvm"]);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert!(
+            text(&output.stdout).contains("{ymm3}"),
+            "{}",
+            text(&output.stdout)
+        );
+
+        let refused = "not yet supported by lowering: an asm operand in this local register \
+                       variable's register";
+        for source in [
+            format!(
+                "{TYPES}__attribute__((target(\"avx2\"))) void f(v4q *p) {{ register v4q x \
+                 asm(\"eax\") = *p; __asm__(\"\" : \"+x\"(x)); *p = x; }}\n"
+            ),
+            format!(
+                "{TYPES}__attribute__((target(\"avx512f\"))) void f(v8q *p) {{ register v8q x \
+                 asm(\"zmm19\") = *p; __asm__(\"\" : \"+x\"(x)); *p = x; }}\n"
+            ),
+            "void f(int *p) { register int x asm(\"xmm3\") = *p; __asm__(\"\" : \"+r\"(x)); *p = \
+             x; }\n"
+                .to_owned(),
+        ] {
+            let output = bcc(&source, &[linux, "--emit=llvm"]);
+            assert_eq!(output.status.code(), Some(1), "{source}");
+            assert!(
+                text(&output.stderr).contains(refused),
+                "{}",
+                text(&output.stderr)
+            );
+        }
+        let high = format!(
+            "{TYPES}__attribute__((target(\"avx512f\"))) void f(v8q *p) {{ register v8q x \
+             asm(\"zmm19\") = *p; __asm__(\"\" : \"+v\"(x)); *p = x; }}\n"
+        );
+        let output = bcc(&high, &[linux, "--backend=native", "-S", "-o", "-"]);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            text(&output.stderr).contains(
+                "not yet supported by the native back end: inline assembly with an operand in a \
+                 register variable in %xmm16-%xmm31"
+            ),
+            "{}",
+            text(&output.stderr)
+        );
+    }
+
+    /// An input tied to a `+` output, which is an input already, is each
+    /// compiler's error, before any back end sees it (LLVM crashed on it).
+    #[test]
+    fn inputs_tied_to_update_operands_are_errors() {
+        for source in [
+            "void f(int *p, int *q) { __asm__ volatile(\"\" : \"+r\"(*p) : \"0\"(*q)); }\n",
+            "typedef int v4 __attribute__((vector_size(16)));\nvoid f(v4 *p, v4 *q) { __asm__ \
+             volatile(\"\" : \"+x\"(*p) : \"0\"(*q)); }\n",
+            "typedef int v8 __attribute__((vector_size(32)));\n__attribute__((target(\"avx2\"))) \
+             void f(v8 *p, v8 *q) { __asm__ volatile(\"\" : \"+x\"(*p) : \"0\"(*q)); }\n",
+            "void f(int *p, int *q, int *r) { __asm__ volatile(\"add %1, %1\\n\\tmov %1, %0\" : \
+             \"=r\"(*p), \"+r\"(*q) : \"1\"(*r)); }\n",
+        ] {
+            let number = if source.contains("\"1\"") { '1' } else { '0' };
+            for (identity, message) in [
+                (
+                    "clang",
+                    format!("invalid input constraint '{number}' in asm"),
+                ),
+                (
+                    "gcc",
+                    "inconsistent operand constraints in an 'asm'".to_owned(),
+                ),
+            ] {
+                for back_end in ["--backend=llvm", "--backend=native"] {
+                    let output = bcc(
+                        source,
+                        &[
+                            "--target=x86_64-unknown-linux-gnu",
+                            &format!("--compiler-identity={identity}"),
+                            &format!("--diagnostic-format={identity}"),
+                            back_end,
+                            "-O2",
+                            "-c",
+                            "-o",
+                            "-",
+                        ],
+                    );
+                    assert_eq!(
+                        output.status.code(),
+                        Some(1),
+                        "{source}: {}",
+                        text(&output.stderr)
+                    );
+                    assert!(
+                        text(&output.stderr).contains(&format!("error: {message}")),
+                        "{source}: {}",
+                        text(&output.stderr)
+                    );
+                }
+            }
+        }
+    }
+
+    /// Under `-masm=intel` the native back end refuses inline assembly by
+    /// name: it writes operands in AT&T syntax, which an Intel template
+    /// would read in the wrong order; the LLVM back end prints them in
+    /// Intel syntax.
+    #[test]
+    fn native_refuses_intel_syntax_assembly() {
+        let source = "int f(int x, int y) { __asm__(\"{subl %1, %0|sub %0, %1}\" : \"+r\"(x) : \
+                      \"r\"(y)); return x; }\n";
+        let output = bcc(
+            source,
+            &[
+                "--target=x86_64-unknown-linux-gnu",
+                "-masm=intel",
+                "--backend=native",
+                "-S",
+                "-o",
+                "-",
+            ],
+        );
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            text(&output.stderr).contains(
+                "not yet supported by the native back end: inline assembly with -masm=intel"
+            ),
+            "{}",
+            text(&output.stderr)
+        );
+        let output = bcc(
+            source,
+            &[
+                "--target=x86_64-unknown-linux-gnu",
+                "-masm=intel",
+                "-S",
+                "-o",
+                "-",
+            ],
+        );
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert!(
+            text(&output.stdout).contains("\tsub\teax, esi"),
+            "{}",
+            text(&output.stdout)
+        );
     }
 
     /// The host target the programs run on, if any.

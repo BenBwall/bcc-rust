@@ -169,6 +169,7 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             cl_initializers: ArenaVec::new_in(scratch),
             optimize_ignored: 0,
             register_variables: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            sse_register_variables: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             global_registers: ArenaVec::new_in(scratch),
             global_register_clobbers: ArenaVec::new_in(scratch),
             ice_operands: ArenaMap::with_hasher_in(FxBuildHasher, scratch),

@@ -328,10 +328,12 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
     /// `constraint`, narrowed to the register a GNU register variable
     /// operand names, as GCC and Clang place one: the only effect of a local
     /// variable's register (GCC manual, "Local Register Variables"). Without
-    /// `register` GCC and Clang ignore the label. A local variable's
-    /// register that lowering cannot place the operand in (not a general
-    /// register, or outside the operand's class, as `%rsp` is outside `r`)
-    /// is refused, never ignored.
+    /// `register` GCC and Clang ignore the label. A general register
+    /// narrows `r` and its kin, an SSE register (`%xmm3`, `%ymm3` or `%zmm3`,
+    /// one hard register) `x` and `v`. A local variable's register that
+    /// lowering cannot place the operand in (an x87, MMX or mask register,
+    /// or one outside the operand's class, as `%rsp` is outside `r` and
+    /// `%xmm16` outside `x`) is refused, never ignored.
     ///
     /// A global register variable is its register as an input, an output
     /// and both, so the template reads and assigns the variable through the
@@ -372,15 +374,44 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
                         operand.expression.source_vectors,
                     )
                 };
-                let (AsmConstraint::General(mask), RegisterVariable::General(register)) =
-                    (constraint, register)
-                else {
-                    return Err(refused());
-                };
-                if mask & (1 << register) == 0 {
-                    return Err(refused());
+                // Clang passes the register's name to LLVM, which refuses
+                // one narrower than the value.
+                if let RegisterVariable::Sse { register, bytes } = register
+                    && self.unit.context.configuration.compiler_identity().rules()
+                        == crate::configuration::RuleSet::Clang
+                    && let AsmConstraint::Vector { bytes: wide, .. } = constraint
+                    && bytes < wide
+                {
+                    return Err(LoweringError {
+                        kind:   LoweringErrorKind::AsmRegisterVariableSize { register, bytes },
+                        source: Some(operand.expression.source_vectors),
+                    });
                 }
-                AsmConstraint::General(1 << register)
+                match (constraint, register) {
+                    | (AsmConstraint::General(mask), RegisterVariable::General(register))
+                        if mask & (1 << register) != 0 =>
+                        AsmConstraint::General(1 << register),
+                    // `x` names `%xmm0`-`%xmm15`; a scalar or 16-byte value
+                    // in `%xmm16`-`%xmm31` is not placed.
+                    | (AsmConstraint::Sse, RegisterVariable::Sse { register, .. })
+                        if register < 16 =>
+                        AsmConstraint::SseRegister(register),
+                    // A vector in the register of any width's name, which
+                    // GCC and Clang take as the one hard register.
+                    | (
+                        AsmConstraint::Vector {
+                            bytes,
+                            extended,
+                            register: None,
+                        },
+                        RegisterVariable::Sse { register, .. },
+                    ) if register < 16 || extended => AsmConstraint::Vector {
+                        bytes,
+                        extended: register >= 16,
+                        register: Some(register),
+                    },
+                    | _ => return Err(refused()),
+                }
             },
         };
         // A fixed register the constraint names for another value is
@@ -483,6 +514,10 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
         if let AsmOperandKind::Register(AsmRegisterClass::Vector { extended }) = operand.kind {
             let (address, _, bytes) = self.memory_operand(place, source)?;
             let constraint = self.vector_constraint(operand, bytes, extended)?;
+            let constraint = match borrowed {
+                | Some(borrowed) => self.pinned(operand, constraint, borrowed)?,
+                | None => constraint,
+            };
             return Ok((
                 AsmOperand {
                     output: true,
@@ -637,6 +672,7 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
                 let item = item.ok_or_else(missing)?;
                 let (address, _, bytes) = self.memory_operand(item, source)?;
                 let constraint = self.vector_constraint(operand, bytes, extended)?;
+                let constraint = self.pinned(operand, constraint, borrowed)?;
                 (
                     AsmOperand {
                         bytes,
@@ -738,6 +774,7 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
         Ok(AsmConstraint::Vector {
             bytes: u8::try_from(bytes).unwrap_or(0),
             extended,
+            register: None,
         })
     }
 

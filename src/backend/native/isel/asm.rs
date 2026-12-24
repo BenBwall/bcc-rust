@@ -168,15 +168,71 @@ impl Selector<'_, '_, '_> {
         let mut early = PRegSet::EMPTY;
         let mut registers = ArenaVec::with_capacity_in(operands.len(), self.arena);
         registers.resize(operands.len(), None);
+        // Whether a scalar output of the statement is copied out of an SSE
+        // register into a virtual one, which may need the SSE spill scratch
+        // registers; 16-byte and vector outputs are stored from theirs.
+        let sse_outputs = operands.iter().any(|operand| {
+            operand.output
+                && matches!(
+                    operand.constraint,
+                    AsmConstraint::Sse | AsmConstraint::SseRegister(_)
+                )
+                && !matches!(operand.ty, crate::ir::Type::I128 | crate::ir::Type::F128)
+        });
         // Fixed registers first, so the free choices avoid them.
         for (index, operand) in operands.iter().enumerate() {
-            let AsmConstraint::General(mask) = operand.constraint else {
-                continue;
+            let register = match operand.constraint {
+                | AsmConstraint::General(mask) if mask.is_power_of_two() =>
+                    PReg::ALL[mask.trailing_zeros() as usize],
+                // A local register variable's SSE register.
+                | AsmConstraint::SseRegister(number)
+                | AsmConstraint::Vector {
+                    register: Some(number),
+                    ..
+                } => {
+                    if number >= 16 {
+                        return Err(Construct::InlineAsm(
+                            "an operand in a register variable in %xmm16-%xmm31",
+                        ));
+                    }
+                    let register = PReg::ALL[16 + usize::from(number)];
+                    // A vector or 16-byte value moves between memory and
+                    // the register right beside the statement, so it may
+                    // hold a spill scratch register, as a vector may when
+                    // chosen freely; a scalar is copied from a virtual
+                    // register, which may need one.
+                    if SCRATCH_XMM.contains(&register) {
+                        let moved = matches!(operand.constraint, AsmConstraint::Vector { .. })
+                            || matches!(operand.ty, crate::ir::Type::I128 | crate::ir::Type::F128);
+                        if !moved || sse_outputs {
+                            return Err(Construct::InlineAsm(
+                                "a scalar operand, or an operand beside a scalar SSE output, in a \
+                                 register variable in %xmm14 or %xmm15",
+                            ));
+                        }
+                        if clobbered.contains(register)
+                            || outputs.contains(register)
+                            || inputs.contains(register)
+                        {
+                            return Err(Construct::InlineAsm(
+                                "operands that need the same register",
+                            ));
+                        }
+                        registers[index] = Some(register);
+                        if operand.output {
+                            outputs = outputs.with(register);
+                            if operand.early_clobber {
+                                early = early.with(register);
+                            }
+                        } else {
+                            inputs = inputs.with(register);
+                        }
+                        continue;
+                    }
+                    register
+                },
+                | _ => continue,
             };
-            if !mask.is_power_of_two() {
-                continue;
-            }
-            let register = PReg::ALL[mask.trailing_zeros() as usize];
             // Two inputs that are one value hold one fixed register: a
             // global register variable named twice (`"r" (x), "r" (x)`).
             let repeated = !operand.output
@@ -207,9 +263,6 @@ impl Selector<'_, '_, '_> {
         // The operands that take a free register of their class, with the
         // registers each may take, most constrained first.
         let taken = outputs.union(inputs);
-        let sse_outputs = operands
-            .iter()
-            .any(|operand| operand.output && matches!(operand.constraint, AsmConstraint::Sse));
         let mut pending = ArenaVec::new_in(self.arena);
         for (index, (operand, &value)) in operands.iter().zip(values).enumerate() {
             if registers[index].is_some() {
@@ -217,7 +270,9 @@ impl Selector<'_, '_, '_> {
             }
             let (class, mask) = match operand.constraint {
                 | AsmConstraint::General(mask) => (RegClass::Gpr, mask),
-                | AsmConstraint::Sse | AsmConstraint::Vector { .. } => (RegClass::Xmm, u16::MAX),
+                | AsmConstraint::Sse
+                | AsmConstraint::SseRegister(_)
+                | AsmConstraint::Vector { .. } => (RegClass::Xmm, u16::MAX),
                 // A frame object or a defined symbol is addressed directly,
                 // and operands at one address (a `+m` output and its read)
                 // share the register that holds it.
