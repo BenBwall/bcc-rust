@@ -94,6 +94,35 @@ pub(super) fn run(
         | Personality::ZigCc => zig::plan(&invocation)?,
         | Personality::Icx => icx::plan(&invocation)?,
     };
+    // The report covers every exit once the plan runs; a plan that only
+    // prints answers `--help`, `--version`, `-v` alone or a query and
+    // writes none, nor does a command line the parser refused (an unknown
+    // option, a missing input), as an argument error of bcc's own writes
+    // none.
+    let answers = !plan.steps.is_empty()
+        && plan
+            .steps
+            .iter()
+            .all(|step| matches!(step, Step::Print { .. }));
+    let option = invocation.memory_report.take();
+    let file = option
+        .as_deref()
+        .and_then(super::memory_report::Destination::of)
+        .map(|destination| destination.file());
+    if !answers
+        && let Some(file) = file
+        && let Err(error) = super::memory_report::request(file)
+    {
+        let path = file.unwrap_or(Path::new("")).display();
+        invocation.error(format_args!(
+            "cannot write the memory report to '{path}': {error}"
+        ));
+        return Ok(if personality == Personality::Msvc {
+            msvc::ERROR_STATUS
+        } else {
+            1
+        });
+    }
     let mut status = 0;
     for step in plan.steps {
         if status != 0 && (!plan.keep_going || matches!(step, Step::Link(_))) {
@@ -304,16 +333,19 @@ fn target_named(triple: &str) -> Option<Target> {
 
 /// A command line a personality reads.
 pub(super) struct Invocation {
-    personality: Personality,
+    personality:   Personality,
     /// `argv[0]`, which bcc's own options follow in each step.
-    program:     OsString,
+    program:       OsString,
     /// What diagnostics call the driver: the name it was run as, or the
     /// personality's.
-    name:        String,
+    name:          String,
     /// The target the executable's prefix names.
-    target:      Option<Target>,
+    target:        Option<Target>,
     /// The arguments after `argv[0]`.
-    arguments:   Vec<OsString>,
+    arguments:     Vec<OsString>,
+    /// The last `--memory-report[=FILE]` the personality's parser read as
+    /// `-Xbcc`'s operand.
+    memory_report: std::cell::RefCell<Option<OsString>>,
 }
 
 impl Invocation {
@@ -346,6 +378,20 @@ impl Invocation {
             name,
             target,
             arguments,
+            memory_report: std::cell::RefCell::new(None),
+        }
+    }
+
+    /// Notes `option`, which the personality's parser read as `-Xbcc`'s
+    /// operand, for `--memory-report`: the report is the process's, so it
+    /// is asked for before the plan's first step, where an archive, a link
+    /// or an assembler-only plan runs no step of bcc's that would. Only the
+    /// parser knows which arguments are options (not a program's arguments
+    /// after TCC's `-run FILE`, a linker's after `cl`'s `/link`, or inputs
+    /// after `--`), so it alone says where the option was given.
+    fn forwarded(&self, option: &std::ffi::OsStr) {
+        if super::memory_report::Destination::of(option).is_some() {
+            *self.memory_report.borrow_mut() = Some(option.to_owned());
         }
     }
 

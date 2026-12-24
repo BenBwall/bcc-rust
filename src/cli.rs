@@ -110,11 +110,7 @@ pub(crate) const COMPILATION_STACK_BYTES: usize = 100 * 1024 * 1024 * 1024;
 fn run_on_current_thread() -> Result<i32, MainError> {
     let mut arguments: Vec<std::ffi::OsString> = std::env::args_os().collect();
     match personality::select(&mut arguments) {
-        | Some(personality) => {
-            // A plan can end before any step reads the option.
-            memory_report::request_forwarded(&arguments);
-            personality::run(personality, arguments, run_arguments)
-        },
+        | Some(personality) => personality::run(personality, arguments, run_arguments),
         | None => run_arguments(arguments),
     }
 }
@@ -312,14 +308,17 @@ struct Cli {
     /// personalities pass it.
     #[arg(long, hide = true)]
     literal_one_date_macros: bool,
-    /// Write one line as bcc exits, to FILE (created or truncated now) or
-    /// else to stderr after everything else bcc writes there: `bcc: memory
-    /// report: peak-committed-bytes=N peak-resident-bytes=N`. The first is
-    /// the most bytes the arenas of every thread held committed at once over
-    /// the whole process; the second, where `/proc` gives it, the process's
-    /// peak resident set. Neither counts the assembler, linker or program
-    /// bcc runs; after a program bcc ran wrote to stderr, the stderr form
-    /// starts with a newline. An argument error prints no report.
+    /// Write one line as bcc exits, to FILE (created or truncated before
+    /// any job; one bcc cannot create is an error) or else to stderr after
+    /// everything else bcc writes there: `bcc: memory report:
+    /// peak-committed-bytes=N peak-resident-bytes=N`. The first is the most
+    /// bytes the arenas of every thread held committed at once over the
+    /// whole process; the second, where `/proc` gives it, the process's peak
+    /// resident set. Neither counts the assembler, linker or program bcc
+    /// runs; after a program bcc ran wrote to stderr, the stderr form starts
+    /// with a newline. A FILE that is stderr itself goes to stderr as without
+    /// one. The last option given wins. A process killed by a signal leaves
+    /// FILE empty. An argument error, --help and --version write nothing.
     #[arg(long, value_name = "FILE", num_args = 0..=1, require_equals = true)]
     #[expect(
         clippy::option_option,

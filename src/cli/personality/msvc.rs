@@ -2560,7 +2560,10 @@ impl State {
     ) -> bool {
         if text == "-Xbcc" {
             match arguments.next().and_then(OsStr::to_str) {
-                | Some(option) => self.bcc.push(option.into()),
+                | Some(option) => {
+                    invocation.forwarded(option.as_ref());
+                    self.bcc.push(option.into());
+                },
                 | None => self.missing_values(invocation, text, 1),
             }
             true
