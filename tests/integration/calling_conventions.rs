@@ -76,7 +76,7 @@ mod tests {
                     text(&plain.stderr)
                 );
                 for (name, clang_bits, gcc_bits) in &rows {
-                    let applies = |bits: &str| bits.split(" | ").any(|bit| bit == target_bit);
+                    let on_target = |bits: &str| bits.split(" | ").any(|bit| bit == target_bit);
                     // A call needs what GCC applies: a convention Clang
                     // applies nowhere but GCC applies
                     // (`no_callee_saved_registers`) Clang's own build
@@ -84,9 +84,9 @@ mod tests {
                     // identity on every target (GCC is measured on x86-64
                     // Linux only).
                     let applied = if gcc {
-                        applies(gcc_bits)
+                        on_target(gcc_bits)
                     } else {
-                        applies(clang_bits) || (clang_bits == "0" && gcc_bits != "0")
+                        on_target(clang_bits) || (clang_bits == "0" && gcc_bits != "0")
                     };
                     let written = ARGUMENTS
                         .iter()
