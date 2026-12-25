@@ -1452,13 +1452,33 @@ pub(super) fn with_identity_macros<'a>(
     }
     // The WebAssembly tail-call proposal, which `-mtail-call` adds to
     // Clang's default CPU.
+    // The WebAssembly processor `-mcpu=` names, where bcc's code has the
+    // feature: Clang's default processor's macros (`generic`, the frozen
+    // definitions') that it leaves out are undefined. A feature bcc's code
+    // does not use (SIMD, atomics) stays undefined, as an x86 feature
+    // without intrinsics does; tail calls follow `wasm_tail_call`.
+    if let Some(row) = configuration.code_options().wasm_cpu {
+        let (_, own) = crate::target::WASM_CPUS[usize::from(row)];
+        let (_, default) = crate::target::WASM_CPUS[0];
+        for name in default.iter().filter(|name| !own.contains(name)) {
+            _ = writeln!(out, "#undef {name}");
+        }
+    }
     if configuration.code_options().wasm_tail_call {
         out.push_str("#define __wasm_tail_call__ 1\n");
     }
-    // What `-mavx2` and `-march=` ask for.
+    // What `-mavx2` and `-march=` ask for, and the processor `-march=` and
+    // `-mtune=` name in place of the target definitions' own.
     let x86 = configuration.code_options().x86_features;
     for feature in x86.macros() {
         _ = writeln!(out, "#define {feature} 1");
+    }
+    let (removed, added) = x86.processor_macros();
+    for name in removed {
+        _ = writeln!(out, "#undef {name}");
+    }
+    for name in added {
+        _ = writeln!(out, "#define {name} 1");
     }
     if identity == CompilerIdentity::Gcc && x86.fast_fma() {
         for name in ["", "F", "F32", "F32x", "F64"] {

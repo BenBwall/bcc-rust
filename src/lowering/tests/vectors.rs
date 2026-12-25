@@ -340,7 +340,9 @@ fn foreign_vector_conventions_are_refused() {
         // option bcc only warns about.
         accepted(definition, compiler, &["-mavx512f"]);
         refused(definition, compiler, &["-mavx512fp16"], foreign);
-        refused(definition, compiler, &["-march=haswell"], foreign);
+        // A named processor is modelled: its AVX2 passes the vector in a
+        // YMM register as the reference does.
+        accepted(definition, compiler, &["-march=haswell"]);
         accepted(definition, compiler, &["-mavx512f", "-mno-avx"]);
         accepted(definition, compiler, &["-march=haswell", "-march=x86-64"]);
         let local = "static V f(V a) { return a; } V *g(V *p) { *p = f(*p); return p; }";

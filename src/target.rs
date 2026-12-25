@@ -80,8 +80,11 @@ pub(crate) use x86_features::{
     LLVM_FEATURES_BYTES,
     LentFeatures,
     UNKNOWN_VECTOR_ABI,
+    WASM_CPUS,
+    WASM_VALID,
     X86Features,
     is_feature_option,
+    processor_option_fault,
     target_attribute_faults,
 };
 
