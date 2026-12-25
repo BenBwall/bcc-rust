@@ -1763,3 +1763,29 @@ WebAssembly (GCC identity, no runner flags, W0), against #550's merged run
 in the [WebAssembly triage](wasm-arm-triage-2026-12-19.md): 1,800 and
 1,800, every test with its class and every failing arm (317) with its
 message.
+
+## Rerun on `main` at `29d2456b3` (2026-12-24)
+
+Run as the 2026-12-20 rerun, as part of the
+[regression sweep of 2026-12-24](regression-sweep-2026-12-24.md): the
+tracked runner, GCC identity, three workers, a 60-second deadline, the
+dev-profile binary of `main` after #557 to #564 beside the binary of the
+2026-12-20 rerun (`a3982f96b`) with its own runner. The baseline's counts
+equal the 2026-12-20 rerun's:
+
+| Binary | Runner flags | A0 pass | B0 pass | A1 pass | B1 pass | Pass in every arm run |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `a3982f96b` | none | 1,987 | 1,989 | | | 1,987 |
+| `main` at `29d2456b3` | none | 1,988 | 1,990 | | | 1,988 |
+| `a3982f96b` | all three | 2,009 | 2,011 | 2,016 | 2,018 | 2,006 |
+| `main` at `29d2456b3` | all three | 2,010 | 2,012 | 2,017 | 2,019 | 2,007 |
+| `a3982f96b` | all three, `--implemented-options` | 2,018 | 2,024 | 2,025 | 2,031 | 2,015 |
+| `main` at `29d2456b3` | all three, `--implemented-options` | 2,019 | 2,025 | 2,026 | 2,032 | 2,016 |
+
+The two tests the 2026-12-20 rerun moved went back, the same way in every
+arm of all three countings, both from #562's classification of `optimize`
+options, which ignores the ones that only permit transformations:
+`pr91734` passes again, and `sinatan-1` is a wrong result again (cluster O:
+its expected output needs GCC's `sin (atan (x))` fold under `Ofast`). Every
+other arm failing in both runs fails with the same message (256, 410 and
+366 such arms).

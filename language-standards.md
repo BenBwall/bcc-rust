@@ -3545,14 +3545,13 @@ functions; GCC takes `_mm_extract_epi8` anywhere when it does not optimize.
 refused builtin at its spelling in the header's macro, where Clang gives it at
 the call, as for the AVX macros.
 
-A `-march=` bcc ignores (`-march=haswell`, `-march=core2`; see
-`docs/design/driver-modes.md`) still names a processor: its features up to
-SSE4.2 (SSE3, SSSE3, SSE4.1, SSE4.2, POPCNT and CRC32, as GCC 14 or Clang
-23 gives that processor) are lent, so code built with `-march=haswell` that
-calls `_mm_round_ps` unconditionally keeps compiling, while
-`-march=core2`, which has SSSE3 and no SSE4.1, refuses SSE4.1's intrinsics as
-both compilers do. A processor the table does not know lends all six. `cl`
-and TCC lend all six in every function, since `cl` takes every intrinsic
+Every processor GCC 14 or Clang 23 takes after `-march=` is modelled
+([Processors](#processors-for--march--mtune-and--mcpu-2026-12-25)), so
+`-march=haswell` gives AVX2 and its macros as both compilers do. Features
+are still lent where a personality passes `--lent-x86-features=` (for a
+processor bcc would ignore, of which none is left): its features up to
+SSE4.2 (SSE3, SSSE3, SSE4.1, SSE4.2, POPCNT and CRC32), and `cl` and TCC
+lend all six in every function, since `cl` takes every intrinsic
 without `/arch` and TCC has no `target` attribute; clang-cl refuses them as
 Clang does (measured with `clang --driver-mode=cl` 23.1.5). Lending
 leaves the predefined macros and the command line's code alone: a function
@@ -3566,8 +3565,8 @@ LLVM's always-inliner expand it there at every optimization level (an
 `extern inline` `gnu_inline` wrapper has no other definition to call). A
 function whose own `target` attribute turned such a feature off is refused
 at the call, as both compilers refuse to inline it there; Clang names the
-first feature its function lacks, AVX under `-march=haswell`, where bcc,
-which lends nothing from AVX on, names SSE4.1. A wrapper without
+first feature its function lacks (AVX under `-march=haswell`, which bcc
+names too now that it models the processor). A wrapper without
 `always_inline` that borrowed is a function of its own: bcc's inliner and
 LLVM's expand it only into callers with its features, so its calls stay
 calls. An explicit `-mno-sse4.1` takes the feature (and what needs it) back.
@@ -4283,11 +4282,9 @@ follows.
   `-mprefer-vector-width=` changes no macro in either compiler and stays a
   tuning option bcc ignores. `-march=x86-64-v4` is a level of its own
   (AVX512F, VL, BW, DQ and CD); `arch=` of a processor with AVX-512 in a
-  `target` attribute gives its features; `-march=` of a named processor
-  (`skylake-avx512`, `znver4` and every other) is still ignored with a
-  warning under the personalities, lending its features up to SSE4.2, and
-  refused by bcc's own command line, which takes `x86-64`, `x86-64-v2` to
-  `v4` and `native` (`docs/design/avx512.md`, "Features").
+  `target` attribute gives its features, and so does `-march=` of a named
+  processor (`skylake-avx512`, `znver4` and every other either compiler
+  takes; [Processors](#processors-for--march--mtune-and--mcpu-2026-12-25)).
   `-march=native` finds the AVX-512 subfeatures, VPCLMULQDQ, VAES, GFNI and
   AVX-VNNI, and defines no macro of a feature bcc does not implement (SSE4A,
   AVX512BF16, AVX512VP2INTERSECT and others, which Clang defines on Zen 5).
@@ -7392,3 +7389,67 @@ that a bit-field is narrower than its enumeration's values, and GCC's
 enumeration over a narrower type. `_Thread_local` beside `enum E : T;` is
 not refused under GCC's rules. Clang names its pre-C23 warning group
 `-Wfixed-enum-extension`; bcc's is `-Wc23-extensions`.
+
+## Processors for `-march`, `-mtune` and `-mcpu` (2026-12-25)
+
+`-march=NAME` takes every processor the identity's compiler takes for
+x86-64, `-mtune=NAME` every one its `-mtune=` takes, and wasm32's `-mcpu=`
+Clang's `generic`, `lime1` and `bleeding-edge`. The names, the macros each
+defines and each compiler's refusals are measured from the pinned Clang 23
+and GCC 14.2 by `scripts/measure_x86_processors.py` into
+`src/target/x86_features/processors/{clang,gcc}.rs`, with the fixture
+`tests/fixtures/x86_processors/` that `tests/integration/x86_processors.rs`
+compares bcc's predefined macros with; CI checks Clang's half
+(`--check --only clang`), GCC's where its `cc1` is. A processor's features
+are those `table.rs` gives it per compiler (measured by
+`scripts/measure_x86_target_attribute.py`), or for GCC's `knl` and `knm`,
+which its `arch=` refuses, those its `-march=` macros name.
+
+- **Features.** `-march=NAME` enables the processor's features as its
+  compiler does: what LLVM may generate, intrinsics without a `target`
+  attribute, the vector convention for 32- and 64-byte vectors and
+  `-Wpsabi`, `cmpxchg16b` (`__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16` where the
+  processor has it, not on the first K8s), GCC's `__FP_FAST_FMA` (FMA4
+  counts), and the native back end's selection where it already reads a
+  feature. A `-m<feature>` or `-mno-<feature>` outranks the processor's
+  default wherever it stands, and a later `-march=` replaces an earlier
+  one's processor, as in both compilers. The macros of features bcc has no
+  intrinsics for (`__INVPCID__`, `__SGX__`, `__AVX512FP16__` and others
+  the fixture lists after `|`) stay undefined, as for `-march=native`
+  since 2026-12-04. LLVM keeps the generic `x86-64` processor and receives
+  the features: bcc has no tuning model, so code is scheduled for no
+  processor in particular.
+- **Processor macros.** Clang's `-march=` replaces the target's `__k8`,
+  `__k8__` (and Clang's `__tune_k8__`, which bcc leaves out without
+  `-march=`) with the processor's (`__corei7`, `__corei7__`,
+  `__tune_corei7__` for `haswell`; none for `x86-64-v3`); Clang's
+  `-mtune=` changes no macro. GCC's `-march=` defines the processor's own
+  (`__haswell`, `__core_avx2` and their `__` forms) and the tuning macros of
+  the last `-mtune=`, or of that processor (`__tune_haswell__`,
+  `__tune_core_avx2__`), and `generic`'s none after `-march=x86-64`; a
+  `-mtune=` alone adds its tuning macros. `#pragma GCC target("arch=...")`
+  changes them as it changes the features, under GCC's rules.
+- **`-march=native`** reads the processor running bcc (CPUID for the
+  features, LLVM's host name for the macros, `__znver5__` on Zen 5) as
+  Clang does; under GCC's rules the same name, which GCC 14 detects alike.
+- **Refusals**, as each compiler words them: Clang's `unknown target CPU
+  'NAME'` with its note listing the valid names, and `unsupported option
+  '-mcpu=' for target`; GCC's `bad value 'NAME' for '-march=' switch` with
+  its note, `'generic' CPU can be used only for '-mtune=' switch`, `CPU you
+  selected does not support x86-64 instruction set` for a 32-bit processor,
+  its warning for a deprecated processor (`-march=knl`, `-mtune=x86-64`),
+  and its deprecated `-mcpu=`, which it reads as `-mtune=`. Under a
+  personality GCC's come from `cc1` (`cc1: error: ...`) and Clang's from its
+  front end (no driver name), as the real compilers print them.
+- **wasm32 `-mcpu=`**: `generic` (the default), `lime1` (no bulk memory or
+  reference types macros) and `bleeding-edge` (with tail calls, as
+  `-mtail-call` gives them, which an explicit `-m[no-]tail-call` decides);
+  the macros of proposals bcc's WebAssembly code does not use (SIMD,
+  atomics, extended constants) stay undefined. `mvp` is refused by name:
+  bcc's code uses sign extension, non-trapping float-to-int conversion and
+  bulk memory, which it lacks.
+- **Not modelled**: tuning (no scheduling model, so `-mtune=` changes only
+  GCC's macros); GCC's `__BIGGEST_ALIGNMENT__` of 32 or 64 with AVX or
+  AVX-512, which stays 16 as for `-mavx`; GCC's "did you mean" suggestion
+  after a misspelled processor. Floating-point contraction is unchanged:
+  bcc does not fuse `a * b + c` where the references would with FMA.

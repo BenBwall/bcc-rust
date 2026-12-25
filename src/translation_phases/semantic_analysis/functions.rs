@@ -2816,6 +2816,28 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
+    /// Whether Clang reports a warning about what runs (`DiagRuntimeBehavior`)
+    /// in the expression being analyzed whether or not its control-flow
+    /// graph reaches it: in a `__builtin_constant_p` operand, an association
+    /// of a `_Generic` or an operand of `__builtin_choose_expr`, which its
+    /// graph does not hold.
+    pub(super) fn clang_reports_unreached(&self) -> bool {
+        self.functions.generic_selections != 0
+            || self.functions.selections.dropped
+            || self.functions.selections.unselected
+            || self.in_reference_context(|kind| {
+                matches!(kind, ReferenceContextKind::ConstantQuery { .. })
+            })
+    }
+
+    /// The innermost `sizeof` expression around the expression being
+    /// analyzed, which code that is reached reaches too.
+    pub(super) fn innermost_sizeof(&self) -> Option<&'tu Expression<'tu>> {
+        self.functions
+            .sizeof
+            .map(|index| self.functions.sizeof_contexts[index].expression)
+    }
+
     /// Whether code in sizeof context `sizeof` and reference context
     /// `context`, all analyzed, runs, by the rule of the compiler the
     /// identity follows: GCC's, that `sizeof` evaluates an operand of
