@@ -193,10 +193,84 @@ the analysis does not reset (17 MB here); the list is now reused.
 
 ## Found on the way
 
-`case (1 << 31):` in a C23 `switch` reaches lowering without its dispatch
-block: `internal error: lowering is missing a semantic fact: a case label
-has no dispatch block` (on `main` too; `c23-constants.c` of the full
-corpus, `--gcc-mode -S`). Not fixed here.
+`case (1 << 31):` and `case INT_MAX + 1:` under an ISO `-std` reached
+lowering without a dispatch block (`internal error: lowering is missing a
+semantic fact`, on `main` too): `RequireConstant` took the folded value, and
+`case_value` kept it only in GNU modes. GCC and Clang take it in every mode,
+with at most a pedantic or overflow warning; bcc does too since the review
+round (`tests/integration/case_labels.rs`).
+
+## Review round (2026-12-25)
+
+An independent review generated a second corpus (random expression trees
+aimed at range reasoning, 81,314 lines: x86-64 Linux, x86-64 Windows (MSVC)
+and wasm32, GNU17 and C23, nine option sets) and compiled 2,757 real units
+(musl, zlib-ng, libsodium, mbedtls, redis, zstd, libuv, libdeflate, BLAKE3,
+xxHash, the GCC torture suite). It found a panic (a 128-bit float-to-integer
+bound), false positives in default-on groups (the all-bits bit-field idiom,
+a file-scope initializer's dead `?:` arm, constants whose value does not
+change), `_Atomic` targets, `long double` read as x87 on every target, and
+super-quadratic time in nested assignments (115 s for 4,000 levels at
+default flags). The generator is now `scripts/conversion_random.py`
+(`conversion_probes.py generate --random FILES`). After the fixes, by the
+review's measure (a warning bcc gives that neither Clang 23 nor `main`
+gives, keyed by line, column and group, the family's groups only):
+
+| option set | review's head | now | of which the same line and group at another column |
+| --- | ---: | ---: | ---: |
+| default flags | 25 | 5 | 5 |
+| `-Wall -Wextra` | 25 | 5 | 5 |
+| `-Wsign-compare` | 25 | 5 | 5 |
+| `-Wshorten-64-to-32` | 58 | 11 | 5 |
+| `-Wimplicit-int-conversion` | 215 | 30 | 7 |
+| `-Wfloat-conversion` | 236 | 28 | 11 |
+| `-Wsign-conversion` | 103 | 66 | 50 |
+| `-Wconversion`, `-Weverything` | 558 | 129 | 63 |
+
+The column cases are one limitation bcc's provenance documents
+(`source_vectors.rs`, `file_vector`): a macro expanded inside another
+macro's argument, as `SYS_ID(LLONG_MAX)`, is placed at the outer
+invocation, where Clang follows the argument to the inner macro's name.
+Arguments are prescanned and replayed from copied provenance, so the fix
+belongs to the preprocessor and moves every diagnostic's place; it is not
+made here. The other cases under `-Wconversion` (66) are evaluator
+differences of single expressions: floating arithmetic bcc's evaluator does
+not fold (`(g, 0.1) + 1.0` it now folds; a `long double` operation on a
+binary128 target it does not), a `__builtin_ffs` operand's conversion
+(missed), and conditional operands of mixed signedness under casts. The
+crossed corpus of this record still gives no warning Clang does not, in any
+of its 21 option sets, with the same misses as above.
+
+Real code (2,706 units compiled by all three, 64 with errors left out):
+under default flags and `-Wall -Wextra` no warning bcc gives is new against
+`main` and Clang (9 pre-existing `-Wall -Wextra` ones: `-Wimplicit-int` and
+one `-Wmissing-braces` in the torture suite); under `-Wconversion
+-Wsign-conversion` none is new but the 18 macro-argument columns above (9 in
+the family), and no unit fails under `-Werror` where Clang passes. 10,704
+generated statements with 128-bit and `_BitInt` operands up to 200 bits,
+under three option sets, never panic.
+
+Generated code stays byte for byte `main`'s (`6cd8d7b36`, with #571): the
+300 torture programs, both identities, LLVM IR at `-O0` and `-O2` and native
+assembly at `-O0` and `-O2`, 2,400 outputs.
+
+Cost, the same dev build, the Clang identity, `-fsyntax-only`, the least
+user plus system time of nine interleaved runs against `main` (the host was
+shared; `-w`, where the walk does nothing, shows the noise):
+
+| unit | `-w` main / branch | default main / branch | `-Wconversion` main / branch |
+| --- | --- | --- | --- |
+| `sqlite3.c` | 4.21 / 4.66 s | 4.41 / 4.82 s, +10 MB | 4.32 / 4.43 s |
+| redis `module.c` | 0.72 / 0.70 s | 0.70 / 0.73 s | 0.69 / 0.74 s |
+| zstd `zstd_compress.c` | 0.70 / 0.68 s | 0.66 / 0.71 s | 0.68 / 0.71 s |
+
+With only the default groups on, a conversion is examined only when its
+operand is an integer constant or it joins two enumerations, and each
+expression's range and value are computed once per full expression
+(`tests/integration/compile_resources.rs`,
+`implicit_conversion_walks_stay_linear`). The noise on this host (the
+`-w` row moves by 10%) does not let these runs show whether the default
+cost is within 3%; no instruction counter is available here.
 
 ## Reproduce
 
