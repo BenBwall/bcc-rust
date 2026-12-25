@@ -119,7 +119,7 @@ function designator (with or without `&`) of a function with the default
 convention is cast to a pointer with a non-default one:
 
 ```
-cast.c:9:10: warning: cast between incompatible calling conventions 'cdecl' and 'vectorcall'; calls through this pointer may abort at runtime [-Wcast-calling-convention]
+cast.c:10:12: warning: cast between incompatible calling conventions 'cdecl' and 'vectorcall'; calls through this pointer may abort at runtime [-Wcast-calling-convention]
 cast.c:3:5: note: consider defining 'plain' with the 'vectorcall' calling convention
 ```
 

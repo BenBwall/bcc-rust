@@ -1634,7 +1634,11 @@ int main(void) { char name[20]; tmpnam(name); FILE *w = fopen(name, \"w\"); fput
         assert_eq!(status, 0);
         if limit.rlim_max < OWN_DESCRIPTORS {
             // The host cannot hold the interpreter's table beside the
-            // compiler's own descriptors.
+            // compiler's own descriptors: say so rather than pass quietly.
+            eprintln!(
+                "skipped: the hard RLIMIT_NOFILE is {}, below the {OWN_DESCRIPTORS} the test needs",
+                limit.rlim_max
+            );
             return;
         }
         let path = temporary("full-table.txt");
