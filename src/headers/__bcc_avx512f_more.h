@@ -53,7 +53,7 @@ __bcc_getmant_ps512(__m512 __A, int __B, int __C, __mmask16 __U) {
 }
 
 #define _mm512_getmant_ps(A, B, C) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 4, 44)), (void)sizeof(__bcc_builtin_ia32_immediate((C), 2, 42)), __bcc_getmant_ps512((__m512)(A), __BCC_IMM(B), __BCC_IMM(C), (__mmask16)-1)))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 4, 44)), (void)sizeof(__bcc_builtin_ia32_immediate((C), 202, 42)), __bcc_getmant_ps512((__m512)(A), __BCC_IMM(B), __BCC_IMM(C), (__mmask16)-1)))
 
 #define _mm512_mask_getmant_ps(W, U, A, B, C) \
   (((void)sizeof(__bcc_builtin_ia32_immediate((B), 4, 44)), (void)sizeof(__bcc_builtin_ia32_immediate((C), 2, 42)), __extension__ ({ __typeof__((U)) __bcc_U_mm512_mask_getmant_ps = (U); (__m512)__bcc_sel_d512((__bcc_U_mm512_mask_getmant_ps), (__m512i)__bcc_getmant_ps512((__m512)(A), __BCC_IMM(B), __BCC_IMM(C), (__bcc_U_mm512_mask_getmant_ps)), (__m512i)(W)); })))
@@ -77,7 +77,7 @@ __bcc_roundscale_ps512(__m512 __A, int __B, __mmask16 __U) {
 }
 
 #define _mm512_roundscale_ps(A, B) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 88)), __bcc_roundscale_ps512((__m512)(A), __BCC_IMM(B), (__mmask16)-1)))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((B), 208, 88)), __bcc_roundscale_ps512((__m512)(A), __BCC_IMM(B), (__mmask16)-1)))
 
 #define _mm512_mask_roundscale_ps(W, U, A, B) \
   (((void)sizeof(__bcc_builtin_ia32_immediate((B), 8, 88)), __extension__ ({ __typeof__((U)) __bcc_U_mm512_mask_roundscale_ps = (U); (__m512)__bcc_sel_d512((__bcc_U_mm512_mask_roundscale_ps), (__m512i)__bcc_roundscale_ps512((__m512)(A), __BCC_IMM(B), (__bcc_U_mm512_mask_roundscale_ps)), (__m512i)(W)); })))
@@ -102,7 +102,7 @@ __bcc_fixupimm_ps512(__m512 __A, __m512 __B, __m512i __C, int __I, __mmask16 __U
 }
 
 #define _mm512_fixupimm_ps(A, B, C, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 88)), __bcc_fixupimm_ps512((__m512)(A), (__m512)(B), (__m512i)(C), __BCC_IMM(I), (__mmask16)-1)))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 208, 88)), __bcc_fixupimm_ps512((__m512)(A), (__m512)(B), (__m512i)(C), __BCC_IMM(I), (__mmask16)-1)))
 
 #define _mm512_mask_fixupimm_ps(A, U, B, C, I) \
   (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 88)), __bcc_fixupimm_ps512((__m512)(A), (__m512)(B), (__m512i)(C), __BCC_IMM(I), (U))))
@@ -260,7 +260,7 @@ __bcc_cvt_round_ps_epi32_512(__m512 __A, int __R) {
   (((void)sizeof(__bcc_builtin_ia32_immediate((R), 101, 1001)), __extension__ ({ __typeof__((U)) __bcc_U_mm512_maskz_cvt_roundps_epi32 = (U); (__m512i)__bcc_sel_d512((__bcc_U_mm512_maskz_cvt_roundps_epi32), (__m512i)__bcc_cvt_round_ps_epi32_512((__m512)__bcc_sel_d512((__bcc_U_mm512_maskz_cvt_roundps_epi32), (__m512i)((__m512)(A)), (__m512i)(__v16sf){1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}), __BCC_IMM(R)), (__m512i){0}); })))
 
 #define _mm512_shuffle_ps(A, B, I) \
-  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 8, 88)), (__m512)__bcc_avx512f_ps(__builtin_shufflevector((__v16sf)(A), (__v16sf)(B), ((I) >> 0 & 3) + 0, ((I) >> 2 & 3) + 0, ((I) >> 4 & 3) + 0 + 16, ((I) >> 6 & 3) + 0 + 16, ((I) >> 0 & 3) + 4, ((I) >> 2 & 3) + 4, ((I) >> 4 & 3) + 4 + 16, ((I) >> 6 & 3) + 4 + 16, ((I) >> 0 & 3) + 8, ((I) >> 2 & 3) + 8, ((I) >> 4 & 3) + 8 + 16, ((I) >> 6 & 3) + 8 + 16, ((I) >> 0 & 3) + 12, ((I) >> 2 & 3) + 12, ((I) >> 4 & 3) + 12 + 16, ((I) >> 6 & 3) + 12 + 16))))
+  (((void)sizeof(__bcc_builtin_ia32_immediate((I), 208, 88)), (__m512)__bcc_avx512f_ps(__builtin_shufflevector((__v16sf)(A), (__v16sf)(B), ((I) >> 0 & 3) + 0, ((I) >> 2 & 3) + 0, ((I) >> 4 & 3) + 0 + 16, ((I) >> 6 & 3) + 0 + 16, ((I) >> 0 & 3) + 4, ((I) >> 2 & 3) + 4, ((I) >> 4 & 3) + 4 + 16, ((I) >> 6 & 3) + 4 + 16, ((I) >> 0 & 3) + 8, ((I) >> 2 & 3) + 8, ((I) >> 4 & 3) + 8 + 16, ((I) >> 6 & 3) + 8 + 16, ((I) >> 0 & 3) + 12, ((I) >> 2 & 3) + 12, ((I) >> 4 & 3) + 12 + 16, ((I) >> 6 & 3) + 12 + 16))))
 
 #define __bcc_unchecked_mm512_shuffle_ps(A, B, I) \
   ((__m512)__bcc_avx512f_ps(__builtin_shufflevector((__v16sf)(A), (__v16sf)(B), ((I) >> 0 & 3) + 0, ((I) >> 2 & 3) + 0, ((I) >> 4 & 3) + 0 + 16, ((I) >> 6 & 3) + 0 + 16, ((I) >> 0 & 3) + 4, ((I) >> 2 & 3) + 4, ((I) >> 4 & 3) + 4 + 16, ((I) >> 6 & 3) + 4 + 16, ((I) >> 0 & 3) + 8, ((I) >> 2 & 3) + 8, ((I) >> 4 & 3) + 8 + 16, ((I) >> 6 & 3) + 8 + 16, ((I) >> 0 & 3) + 12, ((I) >> 2 & 3) + 12, ((I) >> 4 & 3) + 12 + 16, ((I) >> 6 & 3) + 12 + 16)))

@@ -153,6 +153,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// argument.
     /// The codes come from probing Clang 23 and GCC 14 (`gcc -O0`, the
     /// macro forms) on each intrinsic (`scripts/generate_avx512_headers.py`).
+    /// A range code plus 200 says that the header uses an out-of-range value
+    /// as Clang's instruction does (its low eight bits, as measured), so
+    /// bcc may compile it wherever Clang does; without it the range error
+    /// holds wherever bcc's code might run, even where Clang's graph does
+    /// not look (the bound of a variable-length array in a type name).
     /// In an operand the program never evaluates around the intrinsic
     /// (`sizeof(_mm512_shuffle_epi32(a, 300))`, `_Alignof`, `_Generic`'s
     /// controlling operand), GCC checks nothing, as it checks an immediate
@@ -187,6 +192,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         };
         let (Some(clang), Some(gcc_rule)) = (code(self, clang), code(self, gcc_rule)) else {
             return result;
+        };
+        let (clang, exact) = if clang >= 200 {
+            (clang - 200, true)
+        } else {
+            (clang, false)
         };
         let info = self.expression_info(value);
         if self.types.unanalyzed(info.ty) {
@@ -263,8 +273,38 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             EnclosingOperands::Evaluated
         };
         match operands {
+            // Clang's range check is a `DiagRuntimeBehavior` warning, given
+            // only where its control-flow graph reaches the code; it takes
+            // an operand that a selection drops, and a
+            // `__builtin_constant_p` operand, for reached. Where its graph
+            // does not look, only a header that uses the value as Clang's
+            // instruction does may let the code through.
+            | EnclosingOperands::Evaluated
+                if deferred
+                    && !gcc
+                    && !self.clang_reports_unreached()
+                    && let Some(anchor) = self.innermost_sizeof() =>
+                if exact {
+                    self.warn_if_reachable(
+                        anchor,
+                        crate::configuration::DiagnosticGroup::ArgumentOutsideRange,
+                        kind,
+                        value.source_vectors,
+                        None,
+                    );
+                } else {
+                    self.warn_unless_unreachable(
+                        anchor,
+                        crate::configuration::DiagnosticGroup::ArgumentOutsideRange,
+                        kind,
+                        value.source_vectors,
+                    );
+                },
             | EnclosingOperands::Evaluated => self.error(kind, value.source_vectors, None, None),
             | EnclosingOperands::Unevaluated => {},
+            // A type name Clang analyzes as unevaluated may still be
+            // evaluated, as a variable-length array's bound: only an exact
+            // header lets it through.
             | EnclosingOperands::Pending { sizeof, context } =>
                 self.functions.pending_immediates.push(PendingImmediate {
                     kind,
@@ -272,7 +312,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     highlights: self.highlights,
                     sizeof,
                     context,
-                    clang: !gcc,
+                    clang: !gcc && exact,
                 }),
         }
         result

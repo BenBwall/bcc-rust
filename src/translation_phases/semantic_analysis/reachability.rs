@@ -154,6 +154,10 @@ enum Held {
     /// It is in an operand a selection drops, which neither the graph nor
     /// the walk holds ([`Analyzer::in_selection_operand`]).
     Dropped,
+    /// It stands for code bcc's emission keeps: reported unless the walk
+    /// finds it unreachable, even where the walk never comes to it, as in
+    /// the bound of a variable-length array in a type name.
+    Required,
 }
 
 /// Whether Clang gives the warning `kind` as it finishes a full expression
@@ -417,6 +421,35 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         });
     }
 
+    /// [`Self::warn_if_reachable`] for the warning about code bcc's emission
+    /// keeps whether or not Clang's graph holds it ([`Held::Required`]):
+    /// an immediate whose out-of-range value bcc's header does not use as
+    /// Clang's instruction does.
+    pub(super) fn warn_unless_unreachable(
+        &mut self,
+        anchor: &'tu Expression<'tu>,
+        group: DiagnosticGroup,
+        kind: SemanticErrorKind,
+        site: SourceVectors,
+    ) {
+        let Some(function) = self.functions.current else {
+            self.group_diagnostic(group, kind, site, None, None);
+            return;
+        };
+        self.reachability.deferred.push(DeferredWarning {
+            function: function.id,
+            anchor: std::ptr::from_ref(anchor).addr(),
+            group,
+            kind,
+            site,
+            name: None,
+            highlights: self.highlights,
+            held: Held::Required,
+            unchecked: false,
+            rejected: false,
+        });
+    }
+
     /// Where Clang's warnings about the function whose body is `body` go,
     /// which it gives as it finishes the function, after what it reported in
     /// the body and once it has read past the closing brace
@@ -578,9 +611,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         // conversions is about it only from a full
                         // expression of its own, in a statement expression.
                         | None =>
-                            warning.held == Held::Dropped
-                                && !warning.unchecked
-                                && !warning.rejected,
+                            warning.held == Held::Required
+                                || (warning.held == Held::Dropped
+                                    && !warning.unchecked
+                                    && !warning.rejected),
                     }
                 } {
                     analyzer.with_highlights(warning.highlights, |analyzer| {
