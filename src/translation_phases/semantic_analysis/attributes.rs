@@ -840,8 +840,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             chain = item.next;
         }
         self.type_position_attributes(specifiers, declarator);
-        self.attributes.declaration_inlining = None;
-        self.attributes.declaration_clones = false;
+        self.attributes.declaration = entities::DeclarationClones::default();
         let lists = self.declaration_attribute_lists(specifiers, declarator);
         if matches!(subject, Subject::Function { .. }) {
             self.check_convention_conflicts(&lists);

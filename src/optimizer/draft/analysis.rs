@@ -27,19 +27,22 @@ thread_local! {
 }
 
 impl<'s> Draft<'_, 's> {
-    /// Counts one whole-function analysis of the draft (`analyzed_blocks`).
-    fn note_analysis(&self) {
+    /// Counts one whole-function analysis of a draft of `blocks` blocks
+    /// (`analyzed_blocks`).
+    fn note_analysis(blocks: usize) {
         #[cfg(test)]
-        ANALYZED_BLOCKS.with(|blocks| {
-            blocks.set(blocks.get() + u64::try_from(self.blocks.len()).unwrap_or(u64::MAX));
+        ANALYZED_BLOCKS.with(|analyzed| {
+            analyzed.set(analyzed.get() + u64::try_from(blocks).unwrap_or(u64::MAX));
         });
+        #[cfg(not(test))]
+        let _ = blocks;
     }
 
     /// The blocks reachable from the entry, in reverse post-order, found by
     /// a depth-first search on an explicit stack. An entry `(block, true)`
     /// closes a block whose successors were pushed.
     pub(in crate::optimizer) fn reverse_post_order(&self) -> ArenaVec<'s, Block> {
-        self.note_analysis();
+        Self::note_analysis(self.blocks.len());
         let mut order = ArenaVec::new_in(self.scratch);
         let mut visited = ArenaVec::with_capacity_in(self.blocks.len(), self.scratch);
         visited.resize(self.blocks.len(), false);
@@ -84,7 +87,7 @@ impl<'s> Draft<'_, 's> {
     /// being the only one: a block nothing reaches still names its targets
     /// until `simplify-cfg` removes it, and lowering it needs them alive.
     pub(in crate::optimizer) fn incoming_edge_counts(&self) -> ArenaVec<'s, u32> {
-        self.note_analysis();
+        Self::note_analysis(self.blocks.len());
         let mut counts = ArenaVec::with_capacity_in(self.blocks.len(), self.scratch);
         counts.resize(self.blocks.len(), 0_u32);
         for block in self.alive_blocks() {
@@ -106,7 +109,7 @@ impl<'s> Draft<'_, 's> {
     /// Every edge into every block from the live blocks, reachable or not,
     /// as rows of one array.
     pub(in crate::optimizer) fn incoming_edges(&self) -> IncomingEdges<'s> {
-        self.note_analysis();
+        Self::note_analysis(self.blocks.len());
         let blocks = self.blocks.len();
         let mut starts = ArenaVec::with_capacity_in(blocks + 1, self.scratch);
         starts.resize(blocks + 1, 0_u32);
@@ -168,7 +171,7 @@ impl<'s> Draft<'_, 's> {
     /// [`DominatorTree::from_cfg`](crate::ir::DominatorTree::from_cfg). A
     /// removed block has no edges.
     pub(in crate::optimizer) fn control_flow_graph(&self) -> ControlFlowGraph<'s> {
-        self.note_analysis();
+        Self::note_analysis(self.blocks.len());
         ControlFlowGraph::from_successors(self.blocks.len(), self.scratch, |block, add| {
             let data = self.block(block);
             if data.alive {
@@ -180,7 +183,7 @@ impl<'s> Draft<'_, 's> {
     /// How many times each original value is used by the instructions and
     /// terminators of the live blocks, after replacement.
     pub(in crate::optimizer) fn use_counts(&self) -> ArenaVec<'s, u32> {
-        self.note_analysis();
+        Self::note_analysis(self.blocks.len());
         let mut counts = ArenaVec::with_capacity_in(self.value_count(), self.scratch);
         counts.resize(self.value_count(), 0_u32);
         for block in self.alive_blocks() {

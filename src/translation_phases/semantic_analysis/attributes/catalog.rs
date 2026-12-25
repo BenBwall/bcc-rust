@@ -714,10 +714,6 @@ fn gnu(name: &str) -> Option<Rule> {
             Rule::Unsupported(U::Multiversioning),
         | "address_space" => Rule::Unsupported(U::AddressSpace),
         | "noinline" | "noipa" => Rule::NoInline,
-        // GCC's stack scrubbing: an interface its "at-calls" mode changes is
-        // refused where the declared entity is known (`strub.rs`); the other
-        // modes leave every call as it is.
-        | "strub" => Rule::Accepted,
         | "no_stack_protector" => Rule::NoStackProtector,
         | "no_split_stack" => Rule::NoSplitStack,
         | "stack_protect" => Rule::StackProtect,
@@ -882,7 +878,11 @@ fn gnu(name: &str) -> Option<Rule> {
         | "allocating"
         | "noderef"
         | "lifetimebound"
-        | "unavailable" => Rule::Accepted,
+        | "unavailable"
+        // GCC's stack scrubbing: an interface its "at-calls" mode changes is
+        // refused where the declared entity is known (`strub.rs`); the other
+        // modes leave every call as it is.
+        | "strub" => Rule::Accepted,
         | _ => return None,
     })
 }

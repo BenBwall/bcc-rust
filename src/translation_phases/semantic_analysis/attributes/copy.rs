@@ -197,16 +197,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         match catalog::rule(syntax, namespace, name, self.context.configuration) {
             | Some(Rule::Convention(Convention::Microsoft)) if windows => CopiedEffect::None,
             | Some(Rule::Convention(Convention::SystemV)) if !windows => CopiedEffect::None,
-            | Some(Rule::Convention(
-                Convention::Default | Convention::X86 | Convention::Pascal,
-            )) => CopiedEffect::None,
             | Some(
-                Rule::Convention(_)
+                Rule::Convention(Convention::Microsoft | Convention::SystemV | Convention::Other)
                 | Rule::Representation
                 | Rule::RecordLayout
                 | Rule::Unsupported(_),
             ) => CopiedEffect::Refused,
-            | Some(Rule::Accepted | Rule::Ignored) | None => CopiedEffect::None,
+            | Some(
+                Rule::Convention(Convention::Default | Convention::X86 | Convention::Pascal)
+                | Rule::Accepted
+                | Rule::Ignored,
+            )
+            | None => CopiedEffect::None,
             | Some(_) => CopiedEffect::Applied,
         }
     }

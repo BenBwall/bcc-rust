@@ -1630,10 +1630,8 @@ int main(void) { char name[20]; tmpnam(name); FILE *w = fopen(name, \"w\"); fput
             rlim_max: 0,
         };
         // SAFETY: `limit` is a live, writable `rlimit`.
-        assert_eq!(
-            unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) },
-            0
-        );
+        let status = unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) };
+        assert_eq!(status, 0);
         if limit.rlim_max < OWN_DESCRIPTORS {
             // The host cannot hold the interpreter's table beside the
             // compiler's own descriptors.

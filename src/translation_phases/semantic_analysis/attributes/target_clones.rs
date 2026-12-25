@@ -102,11 +102,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return;
         }
         if !gcc {
-            if let Some(name) = self.attributes.declaration_inlining {
+            if let Some(name) = self.attributes.declaration.inlining {
                 self.clone_inlining_conflict(name, binding);
                 return;
             }
-            self.attributes.declaration_clones = true;
+            self.attributes.declaration.clones = true;
         }
         if !gcc && let Some(&(blocker, source)) = self.attributes.clone_blockers.get(&entity) {
             self.clone_blocked(blocker, source);

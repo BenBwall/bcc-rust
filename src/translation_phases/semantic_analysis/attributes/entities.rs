@@ -765,11 +765,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             } else {
                 "noinline"
             };
-            if self.attributes.declaration_clones {
+            if self.attributes.declaration.clones {
                 self.clone_inlining_conflict(name, binding);
                 return;
             }
-            self.attributes.declaration_inlining = Some(name);
+            self.attributes.declaration.inlining = Some(name);
         }
         let attributes = self.attributes.entity(entity);
         if attributes.inlining != Inlining::Never {
@@ -2460,6 +2460,16 @@ fn follows_definition(rule: Rule, name: &str) -> bool {
     ) && name != "noreturn"
 }
 
+/// What one declaration writes of `target_clones` and the inlining
+/// attributes.
+#[derive(Clone, Copy, Default)]
+pub(super) struct DeclarationClones {
+    /// The inlining attribute written, `noinline` or `always_inline`.
+    pub(super) inlining: Option<&'static str>,
+    /// Whether `target_clones` is written.
+    pub(super) clones:   bool,
+}
+
 /// Attribute work in semantic scratch.
 pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 's> {
     /// Specifier lists already checked by name, by address.
@@ -2470,18 +2480,16 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// compound literal's), by address, outside its parameters: Clang
     /// ignores a declaration attribute there (`device_kernel`).
     pub(in crate::translation_phases::semantic_analysis) type_name_lists: ArenaMap<'s, usize, ()>,
-    /// The inlining attribute (`noinline` or `always_inline`) the
-    /// declaration being applied writes, and whether it writes
-    /// `target_clones`: Clang refuses the two together on one declaration
-    /// only (`target_clones.rs`).
-    pub(super) declaration_inlining: Option<&'static str>,
+    /// What the declaration being applied writes of `target_clones` and
+    /// the inlining attributes, which Clang refuses together on one
+    /// declaration only (`target_clones.rs`).
+    pub(super) declaration: DeclarationClones,
     /// Under GCC's identity, each binding's written attribute lists, for a
     /// later `copy` naming it (`copy.rs`).
     pub(super) written_lists: ArenaMap<'s, usize, &'s super::copy::WrittenList<'tu, 's>>,
     /// While `copy` applies a declaration's lists to another, the names it
     /// carries; every other attribute of those lists is passed over.
     pub(super) copy_filter: Option<&'s [&'s str]>,
-    pub(super) declaration_clones: bool,
     pub(in crate::translation_phases::semantic_analysis) refusals: ArenaVec<'s, AttributeRefusal>,
     pub(in crate::translation_phases::semantic_analysis) conventions:
         ArenaVec<'s, super::super::ConventionFacts>,
@@ -2610,47 +2618,46 @@ impl<'tu, 's> AttributeState<'tu, 's> {
 
     pub(in crate::translation_phases::semantic_analysis) fn new(scratch: &'s Bump) -> Self {
         Self {
-            checked:              ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            on_statement:         false,
-            type_name_lists:      ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            declaration_inlining: None,
-            written_lists:        ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            copy_filter:          None,
-            declaration_clones:   false,
-            refusals:             ArenaVec::new_in(scratch),
-            conventions:          ArenaVec::new_in(scratch),
-            entities:             ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            machine_entries:      false,
-            call_diagnostics:     ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            sections:             ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            initializers:         ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            aliases:              ArenaVec::new_in(scratch),
-            weakrefs:             ArenaVec::new_in(scratch),
-            bare_weakrefs:        ArenaVec::new_in(scratch),
-            alias_names:          ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            weak:                 super::weak_pragmas::WeakPragmaState::new_in(scratch),
-            nonstring:            ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            pending_cleanups:     ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            before_definition:    ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            initializing_jumps:   ArenaVec::new_in(scratch),
-            pending_dll:          ArenaVec::new_in(scratch),
-            targets:              ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            clone_blockers:       ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            versions:             super::target_versions::VersionState::new(scratch),
-            dll:                  ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            declaration_start:    None,
-            type_position:        None,
-            type_lists_reported:  ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            optimize_texts:       ArenaVec::new_in(scratch),
-            declaration_static:   false,
-            pointer_formats:      ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            alloc_sizes:          ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            nonnull:              ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            parameter_nonnull:    None,
-            own_nonnull:          ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            modified_parameters:  ArenaSet::with_hasher_in(FxBuildHasher, scratch),
-            availability:         super::availability::AvailabilityState::new(scratch),
-            discard:              super::discard::DiscardState::new(scratch),
+            checked:             ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            on_statement:        false,
+            type_name_lists:     ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            declaration:         DeclarationClones::default(),
+            written_lists:       ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            copy_filter:         None,
+            refusals:            ArenaVec::new_in(scratch),
+            conventions:         ArenaVec::new_in(scratch),
+            entities:            ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            machine_entries:     false,
+            call_diagnostics:    ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            sections:            ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            initializers:        ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            aliases:             ArenaVec::new_in(scratch),
+            weakrefs:            ArenaVec::new_in(scratch),
+            bare_weakrefs:       ArenaVec::new_in(scratch),
+            alias_names:         ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            weak:                super::weak_pragmas::WeakPragmaState::new_in(scratch),
+            nonstring:           ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            pending_cleanups:    ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            before_definition:   ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            initializing_jumps:  ArenaVec::new_in(scratch),
+            pending_dll:         ArenaVec::new_in(scratch),
+            targets:             ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            clone_blockers:      ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            versions:            super::target_versions::VersionState::new(scratch),
+            dll:                 ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            declaration_start:   None,
+            type_position:       None,
+            type_lists_reported: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            optimize_texts:      ArenaVec::new_in(scratch),
+            declaration_static:  false,
+            pointer_formats:     ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            alloc_sizes:         ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            nonnull:             ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            parameter_nonnull:   None,
+            own_nonnull:         ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            modified_parameters: ArenaSet::with_hasher_in(FxBuildHasher, scratch),
+            availability:        super::availability::AvailabilityState::new(scratch),
+            discard:             super::discard::DiscardState::new(scratch),
         }
     }
 
