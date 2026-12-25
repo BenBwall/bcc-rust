@@ -1354,6 +1354,9 @@ pub(crate) enum SemanticErrorKind {
     /// diagnostic's name), as GCC refuses a part it does not know.
     /// GNU extension: GCC manual, "x86 Function Attributes", `target`.
     InvalidTargetAttribute,
+    /// GCC's `copy` where bcc does not give what GCC 14's gives
+    /// (`attributes/copy.rs`); the name is the message.
+    UnsupportedCopy,
     /// Clang's refusal of a declaration of a function its `target`
     /// attribute multiversions, in its words (the diagnostic's name), with
     /// the note its other place carries.
@@ -1646,6 +1649,7 @@ impl SemanticErrorKind {
             | Self::AttributeSubject => "not a function or global variable",
             | Self::InvalidTargetAttribute => "invalid target attribute",
             | Self::AttributeError => "invalid attribute",
+            | Self::UnsupportedCopy => "copy not carried here",
             | Self::Multiversion(_) => "invalid version of a multiversioned function",
             | Self::InvalidAllocSizeAttribute => "invalid alloc_size attribute",
             | Self::WeakInternal => "weak declaration without external linkage",
@@ -1979,6 +1983,7 @@ impl SemanticErrorKind {
             | Self::AttributeWarning(_)
             | Self::AttributeError
             | Self::InvalidTargetAttribute
+            | Self::UnsupportedCopy
             | Self::Multiversion(_)
             | Self::AllocSizeAttribute(_)
             | Self::InvalidAllocSizeAttribute
@@ -3788,6 +3793,12 @@ impl SemanticErrorKind {
                 "GCC Common Function Attributes, alloc_size: one or two operands, each an integer \
                  constant naming an integer parameter, counted from one",
             ),
+            | Self::UnsupportedCopy => (
+                "the copy attribute is not yet supported here",
+                "GCC Common Attributes, copy: bcc gives a function, a variable or a member what \
+                 GCC 14's copy gives it in the cases language-standards.md lists, and refuses the \
+                 others rather than give a declaration another layout, section or linkage",
+            ),
             | Self::InvalidTargetAttribute => (
                 "invalid target attribute",
                 "GCC x86 Function Attributes, target: the text lists features and options GCC \
@@ -4809,6 +4820,7 @@ impl ToDiagnostic for SemanticError {
                 | SemanticErrorKind::AttributeWarning(_)
                 | SemanticErrorKind::AttributeError
                 | SemanticErrorKind::InvalidTargetAttribute
+                | SemanticErrorKind::UnsupportedCopy
                 | SemanticErrorKind::NonstringPlacement(_)
                 | SemanticErrorKind::TypePositionAttribute(..)
                 | SemanticErrorKind::Multiversion(_)

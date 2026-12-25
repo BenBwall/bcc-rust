@@ -130,6 +130,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         let linked = self.attribute_entity(subject);
         for attribute in self.written_attributes(specifier) {
+            if self
+                .attributes
+                .copy_filter
+                .is_some_and(|names| !names.contains(&attribute.name))
+            {
+                continue;
+            }
             self.note_attribute_references(subject, specifier, attribute);
             // GCC ignores `scalar_storage_order` with a warning on anything
             // declared but a typedef, which `storage_order.rs` checks.
@@ -316,6 +323,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | Rule::NoInstrument => self.no_instrument(subject, attribute),
                 | Rule::NoSanitize => self.no_sanitize(subject, attribute),
                 | Rule::ReturnsNonnull => self.returns_nonnull(subject, attribute),
+                | Rule::Copy if self.gcc_identity() && self.attributes.copy_filter.is_none() =>
+                    self.copy_attribute(subject, specifier, attribute),
                 | _ => {},
             }
         }
@@ -1826,6 +1835,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         &mut self,
     ) -> SymbolFacts<'tu> {
         let tu = self.types.tu;
+        self.finish_copies();
         self.finish_counts();
         self.finish_weak_pragmas();
         self.finish_clones();
@@ -2488,9 +2498,19 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// the inlining attributes, which Clang refuses together on one
     /// declaration only (`target_clones.rs`).
     pub(super) declaration: DeclarationClones,
+    /// Under GCC's identity, each entity's written attribute lists, for a
+    /// later `copy` naming it (`copy.rs`).
+    pub(super) written_lists: ArenaMap<'s, EntityId, &'s super::copy::WrittenList<'tu, 's>>,
+    /// Under GCC's identity, each list with a `copy`, by address, where
+    /// written; and those a case bcc carries handled (`copy.rs`).
+    pub(super) copy_lists: ArenaVec<'s, (usize, SourceVectors)>,
+    pub(super) copy_handled: ArenaMap<'s, usize, ()>,
     /// Counts untagged records name without declaring them, which a record
     /// taking one as an anonymous member may declare (`counted_by.rs`).
     pub(super) pending_counts: ArenaVec<'s, super::counted_by::PendingCount>,
+    /// While `copy` applies a declaration's lists to another, the names it
+    /// carries; every other attribute of those lists is passed over.
+    pub(super) copy_filter: Option<&'s [&'s str]>,
     pub(in crate::translation_phases::semantic_analysis) refusals: ArenaVec<'s, AttributeRefusal>,
     pub(in crate::translation_phases::semantic_analysis) conventions:
         ArenaVec<'s, super::super::ConventionFacts>,
@@ -2623,6 +2643,10 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             on_statement:        false,
             type_name_lists:     ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             declaration:         DeclarationClones::default(),
+            written_lists:       ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            copy_filter:         None,
+            copy_lists:          ArenaVec::new_in(scratch),
+            copy_handled:        ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             pending_counts:      ArenaVec::new_in(scratch),
             refusals:            ArenaVec::new_in(scratch),
             conventions:         ArenaVec::new_in(scratch),
