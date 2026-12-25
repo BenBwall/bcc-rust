@@ -850,17 +850,19 @@ typedef int W __attribute__((vector_size(32)));
     /// Which immediate checks GCC makes, as measured: GCC checks an
     /// immediate when it expands the builtin, after its fold has dropped
     /// code that cannot run, and what that fold knows depends on the level.
-    /// Without optimization it reads no object, so a `const` local or a
-    /// `static const` object keeps the code it guards, which GCC then
-    /// checks; from `-O1` it propagates their values too. Each row is a
+    /// Without optimization it reads no object, so a `const` local, a
+    /// `static const` object, a string literal's element, a compound
+    /// literal or a statement expression keeps the code it guards, which
+    /// GCC then checks; from `-O1` it reads them too. Each row is a
     /// condition, then the verdicts, one character per form of `FORMS`
-    /// (1 rejected, 0 accepted, - not a valid program), of GCC at `-O0`
-    /// and at `-O2` (GCC 13.3; GCC 14.2 for C23's `constexpr`) and of bcc's
-    /// GCC identity at each. bcc may refuse what GCC takes (it cannot see
-    /// that GCC folds an address comparison, a floating or
-    /// `__builtin_constant_p` condition, or a loop or `switch` that never
-    /// runs its body: `docs/research/regression-sweep-2026-12-24.md`, O3),
-    /// never the reverse.
+    /// (1 rejected, 0 accepted, - not a valid program): of GCC at `-O0`, at
+    /// `-O2`, and at `-O2` under `#pragma GCC optimize ("O0")` (GCC 13.3;
+    /// GCC 14.2 for C23's `constexpr`), then of bcc's GCC identity at each.
+    /// Without optimization bcc takes a condition as decided only when it
+    /// is an integer constant expression, so it refuses some code GCC
+    /// drops (an address comparison or a floating constant:
+    /// `docs/research/regression-sweep-2026-12-24.md`, O3), never the
+    /// reverse.
     #[test]
     fn gcc_checks_immediates_in_the_code_its_fold_keeps() {
         use std::fmt::Write as _;
@@ -879,106 +881,149 @@ typedef int W __attribute__((vector_size(32)));
             "if (k) { __builtin_abort(); r = E; }",
         ];
         const E: &str = "(_mm512_shuffle_epi32(a, 300))[0]";
-        let table = [
+        // (name, condition, GCC: -O0, -O2, -O2 with O0; bcc: the same)
+        let table: [(&str, &str, [&str; 3], [&str; 3]); 23] = [
             (
                 "lit",
                 "0",
-                "00000000000",
-                "00000000000",
-                "00000111000",
-                "00000111000",
+                ["00000000000", "00000000000", "00000000000"],
+                ["00000000000", "00000000000", "00000000000"],
             ),
             (
                 "enum",
                 "ZE0",
-                "00000000000",
-                "00000000000",
-                "00000111000",
-                "00000111000",
+                ["00000000000", "00000000000", "00000000000"],
+                ["00000000000", "00000000000", "00000000000"],
             ),
             (
                 "macro",
                 "ZERO",
-                "00000000000",
-                "00000000000",
-                "00000111000",
-                "00000111000",
+                ["00000000000", "00000000000", "00000000000"],
+                ["00000000000", "00000000000", "00000000000"],
             ),
             (
                 "sizeof",
                 "(sizeof(int) == 3)",
-                "00000000000",
-                "00000000000",
-                "00000111000",
-                "00000111000",
+                ["00000000000", "00000000000", "00000000000"],
+                ["00000000000", "00000000000", "00000000000"],
             ),
             (
                 "cast",
                 "(int)0.5",
-                "00000000000",
-                "00000000000",
-                "00000111000",
-                "00000111000",
+                ["00000000000", "00000000000", "00000000000"],
+                ["00000000000", "00000000000", "00000000000"],
             ),
             (
                 "float",
                 "0.0",
-                "0000000-000",
-                "0000000-000",
-                "1110111-000",
-                "1110111-000",
+                ["0000000-000", "0000000-000", "0000000-000"],
+                ["1111111-000", "1110111-000", "1111111-000"],
             ),
             (
                 "null_addr",
                 "(&g == 0)",
-                "00000000000",
-                "00000000000",
-                "00000111000",
-                "00000111000",
+                ["00000000000", "00000000000", "00000000000"],
+                ["11111111000", "00000111000", "11111111000"],
             ),
             (
                 "addr",
                 "(&g == &h)",
-                "00000001000",
-                "00000000000",
-                "11111111000",
-                "11111111000",
+                ["00000001000", "00000000000", "00000001000"],
+                ["11111111000", "11111111000", "11111111000"],
             ),
             (
                 "bcp",
                 "__builtin_constant_p(k)",
-                "00000000000",
-                "00000000000",
-                "11111111000",
-                "11111111000",
+                ["00000000000", "00000000000", "00000000000"],
+                ["00000000000", "11111111000", "00000000000"],
             ),
             (
                 "constexpr",
                 "c",
-                "00000000000",
-                "00000000000",
-                "00000111000",
-                "00000111000",
+                ["00000000000", "00000000000", "00000000000"],
+                ["00000000000", "00000000000", "00000000000"],
             ),
             (
                 "const_local",
                 "n",
-                "11111111000",
-                "00000000000",
-                "11111111000",
-                "00000111000",
+                ["11111111000", "00000000000", "11111111000"],
+                ["11111111000", "00000111000", "11111111000"],
             ),
             (
                 "static_const",
                 "s",
-                "11111111000",
-                "00000000000",
-                "11111111000",
-                "00000111000",
+                ["11111111000", "00000000000", "11111111000"],
+                ["11111111000", "00000111000", "11111111000"],
+            ),
+            (
+                "strindex",
+                "\"\\0\"[0]",
+                ["11111111000", "00000000000", "11111111000"],
+                ["11111111000", "00000111000", "11111111000"],
+            ),
+            (
+                "strderef",
+                "*\"\\0\"",
+                ["11111111000", "00000000000", "11111111000"],
+                ["11111111000", "00000111000", "11111111000"],
+            ),
+            (
+                "strindex2",
+                "\"ab\"[1] - 98",
+                ["11111111000", "00000000000", "11111111000"],
+                ["11111111000", "00000111000", "11111111000"],
+            ),
+            (
+                "widestr",
+                "L\"\\0\"[0]",
+                ["11111111000", "00000000000", "11111111000"],
+                ["11111111000", "00000111000", "11111111000"],
+            ),
+            (
+                "strcast",
+                "*(const char *)\"\\0\"",
+                ["11111111000", "00000000000", "11111111000"],
+                ["11111111000", "00000111000", "11111111000"],
+            ),
+            (
+                "complit_chars",
+                "(char[]){\"\\0\"}[0]",
+                ["11111111000", "00000000000", "11111111000"],
+                ["11111111000", "00000111000", "11111111000"],
+            ),
+            (
+                "complit_ints",
+                "((int[]){0})[0]",
+                ["11111111000", "00000000000", "11111111000"],
+                ["11111111000", "00000111000", "11111111000"],
+            ),
+            (
+                "complit_const_ints",
+                "((const int[]){0})[0]",
+                ["11111111000", "00000000000", "11111111000"],
+                ["11111111000", "00000111000", "11111111000"],
+            ),
+            (
+                "complit_struct",
+                "((struct S){0}).x",
+                ["11111111000", "00000000000", "11111111000"],
+                ["11111111000", "00000111000", "11111111000"],
+            ),
+            (
+                "complit_const_struct",
+                "((const struct S){0}).x",
+                ["11111111000", "00000000000", "11111111000"],
+                ["11111111000", "00000111000", "11111111000"],
+            ),
+            (
+                "stmtexpr",
+                "({ n; })",
+                ["11111111000", "00000000000", "11111111000"],
+                ["11111111000", "00000111000", "11111111000"],
             ),
         ];
-        for (name, _, gcc_o0, gcc_o2, bcc_o0, bcc_o2) in table {
-            for (gcc, bcc) in [(gcc_o0, bcc_o0), (gcc_o2, bcc_o2)] {
+        for (name, _, gcc, bcc) in table {
+            for (gcc, bcc) in gcc.iter().zip(bcc) {
                 assert!(
                     gcc.chars()
                         .zip(bcc.chars())
@@ -987,89 +1032,92 @@ typedef int W __attribute__((vector_size(32)));
                 );
             }
         }
-        for (level, std) in [
-            ("-O0", "-std=gnu17"),
-            ("-O2", "-std=gnu17"),
-            ("-O0", "-std=gnu23"),
-            ("-O2", "-std=gnu23"),
-        ] {
-            let mut text = String::from(
-                "#include <immintrin.h>\n#define ZERO 0\nenum { ZE0 };\nint g, h;\nstatic const \
-                 int s = 0;\n",
-            );
-            let mut expected = Vec::new();
-            for (name, condition, _, _, bcc_o0, bcc_o2) in table {
-                if (name == "constexpr") != (std == "-std=gnu23") {
-                    continue;
+        for (column, level, pragma) in [(0, "-O0", false), (1, "-O2", false), (2, "-O2", true)] {
+            for std in ["-std=gnu17", "-std=gnu23"] {
+                let mut text = String::new();
+                if pragma {
+                    text += "#pragma GCC optimize (\"O0\")\n";
                 }
-                let verdicts = if level == "-O0" { bcc_o0 } else { bcc_o2 };
-                for (index, (form, verdict)) in FORMS.iter().zip(verdicts.chars()).enumerate() {
-                    if verdict == '-' {
+                text += "#include <immintrin.h>\n#define ZERO 0\nenum { ZE0 };\nint g, h;\nstatic \
+                         const int s = 0;\nstruct S { int x; };\n";
+                let mut expected = Vec::new();
+                for (name, condition, _, bcc) in table {
+                    if (name == "constexpr") != (std == "-std=gnu23") {
                         continue;
                     }
-                    let line = text.lines().count() + 1;
-                    let constexpr = if name == "constexpr" {
-                        "constexpr int c = 0; "
+                    for (index, (form, verdict)) in
+                        FORMS.iter().zip(bcc[column].chars()).enumerate()
+                    {
+                        if verdict == '-' {
+                            continue;
+                        }
+                        let line = text.lines().count() + 1;
+                        let constexpr = if name == "constexpr" {
+                            "constexpr int c = 0; "
+                        } else {
+                            ""
+                        };
+                        _ = writeln!(
+                            text,
+                            "int f_{name}_{index}(__m512i a, int k) {{ const int n = 0; \
+                             {constexpr}int r = 0; {} return r; }}",
+                            form.replace('E', E).replace('@', condition),
+                        );
+                        if verdict == '1' {
+                            expected.push(line);
+                        }
+                    }
+                }
+                // A function's own `optimize` attribute decides for its code.
+                if std == "-std=gnu17" && !pragma {
+                    let (own, verdict) = if level == "-O0" {
+                        ("O2", '0')
                     } else {
-                        ""
+                        ("O0", '1')
                     };
+                    let line = text.lines().count() + 1;
                     _ = writeln!(
                         text,
-                        "int f_{name}_{index}(__m512i a, int k) {{ const int n = 0; \
-                         {constexpr}int r = 0; {} return r; }}",
-                        form.replace('E', E).replace('@', condition),
+                        "__attribute__((optimize(\"{own}\"))) int f_own(__m512i a) {{ const int n \
+                         = 0; int r = 0; if (n) {{ r = {E}; }} return r; }}"
                     );
                     if verdict == '1' {
                         expected.push(line);
                     }
                 }
-            }
-            // A function's own level, as an `optimize` attribute gives it,
-            // decides for its code.
-            if std == "-std=gnu17" {
-                let (own, verdict) = if level == "-O0" {
-                    ("O2", '0')
-                } else {
-                    ("O0", '1')
-                };
-                let line = text.lines().count() + 1;
-                _ = writeln!(
-                    text,
-                    "__attribute__((optimize(\"{own}\"))) int f_own(__m512i a) {{ const int n = \
-                     0; int r = 0; if (n) {{ r = {E}; }} return r; }}"
+                let output = bcc(
+                    &[
+                        "--compiler-identity=gcc",
+                        std,
+                        level,
+                        "-mavx512f",
+                        "-fmax-errors=0",
+                        "-fsyntax-only",
+                    ],
+                    &text,
                 );
-                if verdict == '1' {
-                    expected.push(line);
-                }
+                let errors = stderr(&output);
+                let mut rejected: Vec<usize> = errors
+                    .lines()
+                    .filter_map(|line| {
+                        let place = line.trim_start().strip_prefix("--> ")?;
+                        let mut parts = place.rsplitn(3, ':');
+                        _ = parts.next();
+                        parts.next()?.parse().ok()
+                    })
+                    .collect();
+                rejected.sort_unstable();
+                rejected.dedup();
+                assert_eq!(
+                    rejected, expected,
+                    "{level} {pragma} {std}:\n{text}\n{errors}"
+                );
+                assert_eq!(
+                    output.status.success(),
+                    expected.is_empty(),
+                    "{level} {std}"
+                );
             }
-            let output = bcc(
-                &[
-                    "--compiler-identity=gcc",
-                    std,
-                    level,
-                    "-mavx512f",
-                    "-fmax-errors=0",
-                    "-fsyntax-only",
-                ],
-                &text,
-            );
-            let errors = stderr(&output);
-            let mut rejected: Vec<usize> = errors
-                .lines()
-                .filter_map(|line| {
-                    let place = line.trim_start().strip_prefix("--> ")?;
-                    let mut parts = place.rsplitn(3, ':');
-                    _ = parts.next();
-                    parts.next()?.parse().ok()
-                })
-                .collect();
-            rejected.dedup();
-            assert_eq!(rejected, expected, "{level} {std}:\n{text}\n{errors}");
-            assert_eq!(
-                output.status.success(),
-                expected.is_empty(),
-                "{level} {std}"
-            );
         }
     }
 
