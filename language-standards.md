@@ -4600,10 +4600,22 @@ Open items that predate the rule and contradict it, recorded on
   the two its incompatible-convention error, both of which bcc lacks
   (`-fsyntax-only` accepts what Clang rejects; generating code for such a
   unit is refused).
-- An attribute argument list with unbalanced parentheses in a standard
-  list, `[[gnu::target_version(("default")]]` or `[[gnu::foo(("x")]]`, is
-  bcc's parse error, where Clang 23 skips the unknown attribute's tokens to
-  the closing `]]` and only warns.
+- An attribute argument list with unbalanced delimiters in a standard
+  list is bcc's parse error under both identities. GCC 14 rejects every
+  such list ("expected ')' before ']' token"), as C23 §6.7.13.2 asks a
+  balanced token sequence, and so does Clang 23 for an attribute it knows
+  (`[[gnu::aligned((8)]]`, `[[deprecated(("x")]]`). For one it does not
+  know, Clang decides so while parsing and skips the argument with
+  `Parser::SkipUntil(tok::r_paren)`, which skips nested `()`, `[]` and
+  `{}` and stops before a closer that matches a delimiter open anywhere in
+  the parse (the list's own `[[`, or an enclosing parenthesis or brace):
+  `[[gnu::foo(("x")]]`, `[[gnu::target_version(("default")]]`,
+  `[[gnu::foo({)]]` and `[[clang::foo((1)]]` get only the unknown-attribute
+  warning, while `[[gnu::foo((]]`, `[[gnu::foo(]]` and `[[gnu::foo([)]]`
+  consume a `]` of the list and are Clang's "expected ']'" error (measured
+  on 14 forms). Matching it would need the parser to know Clang's
+  attribute names, a semantic table, and the depth of every delimiter open
+  around the list, and to give Clang's follow-on errors, so it stays open.
 
 Under the GCC identity only, GCC's `scalar_storage_order` (GNU and
 `gnu::` spellings) follows GCC: a missing or invalid argument is GCC's error;
