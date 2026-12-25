@@ -552,6 +552,12 @@ impl X86Features {
         }
     }
 
+    /// Whether AVX-512VL gives the 16- and 32-byte forms of the EVEX
+    /// instructions, which reach `%xmm16`-`%xmm31` for those widths.
+    pub(crate) const fn avx512vl(self) -> bool {
+        self.enabled() & AVX512VL != 0
+    }
+
     /// Whether vectors of 64 bytes travel whole in ZMM registers.
     /// System V AMD64 psABI §3.2.3, "Classification", rule 1, `__m512`.
     pub(crate) const fn avx512(self) -> bool {

@@ -113,11 +113,11 @@ pub(crate) enum LoweringErrorKind {
         output:     bool,
         constraint: StringCacheId,
     },
-    /// Clang's identity: a local register variable whose register name is
-    /// narrower than its value (`%xmm3` for a 32-byte vector), which Clang
-    /// passes to LLVM as written and LLVM refuses; GCC takes the name as the
-    /// whole register. `register` is its number and `bytes` the width its
-    /// name spells (16 for `xmm`).
+    /// Clang's identity: a local register variable whose register name is of
+    /// another width than its value's (`%xmm3` for a 32-byte vector, `%ymm3`
+    /// for a `double`), which Clang passes to LLVM as written and LLVM
+    /// refuses; GCC takes the name as the whole register. `register` is its
+    /// number and `bytes` the width its name spells (16 for `xmm`).
     /// GNU extension: GCC manual, "Local Register Variables".
     AsmRegisterVariableSize {
         register: u8,

@@ -162,12 +162,19 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
                 let place = next()?;
                 let widened = widths[outputs.len()];
                 let pin = displaced & (1 << outputs.len()) == 0;
+                // A local register variable that is an input tied to this
+                // output puts the output, and so itself, in its register.
+                let index = u32::try_from(outputs.len()).unwrap_or(u32::MAX);
+                let tied_variable = facts.operands.iter().find(|input| {
+                    input.kind == AsmOperandKind::Tied(index)
+                        && matches!(self.register_variable_operand(input), Some((_, false)))
+                });
                 let (descriptor, value, print) = self.output_operand(
                     operand,
                     place,
                     widened,
                     &mut writes,
-                    pin.then_some(&mut borrowed),
+                    pin.then_some((&mut borrowed, tied_variable)),
                 )?;
                 prints.push(print);
                 if operand.role == AsmRole::Update && operand.kind == AsmOperandKind::Memory {
@@ -354,11 +361,27 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
     fn pinned(
         &self,
         operand: &AsmOperandFacts<'tu>,
+        tied: Option<&AsmOperandFacts<'tu>>,
         constraint: AsmConstraint,
         borrowed: &mut u16,
     ) -> Result<AsmConstraint, LoweringError> {
         let fixed = self.unit.module.fixed_registers();
-        let variable = self.register_variable_operand(operand);
+        let own = self.register_variable_operand(operand);
+        // An output whose tied input is a local register variable takes
+        // that variable's register; one that is a register variable of
+        // another register itself cannot be in both, and is refused.
+        let variable = match (
+            own,
+            tied.and_then(|input| self.register_variable_operand(input)),
+        ) {
+            | (None, Some(input)) => Some(input),
+            | (Some(own), Some(input)) if !same_register(own.0, input.0) =>
+                return Err(LoweringError::unsupported(
+                    Construct::RegisterVariableOperand,
+                    operand.expression.source_vectors,
+                )),
+            | (own, _) => own,
+        };
         let pinned = match variable {
             | None => constraint,
             | Some((register, true)) => match (constraint, register) {
@@ -375,12 +398,17 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
                     )
                 };
                 // Clang passes the register's name to LLVM, which refuses
-                // one narrower than the value.
+                // one of another width than the value's register: `%xmm`
+                // for a scalar or 16 bytes, `%ymm` for 32, `%zmm` for 64.
+                let width = match constraint {
+                    | AsmConstraint::Vector { bytes, .. } => Some(bytes),
+                    | AsmConstraint::Sse => Some(16),
+                    | _ => None,
+                };
                 if let RegisterVariable::Sse { register, bytes } = register
                     && self.unit.context.configuration.compiler_identity().rules()
                         == crate::configuration::RuleSet::Clang
-                    && let AsmConstraint::Vector { bytes: wide, .. } = constraint
-                    && bytes < wide
+                    && width.is_some_and(|width| width != bytes)
                 {
                     return Err(LoweringError {
                         kind:   LoweringErrorKind::AsmRegisterVariableSize { register, bytes },
@@ -508,14 +536,14 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
         place: Item,
         widened: Option<Type>,
         writes: &mut ArenaVec<'_, Write>,
-        borrowed: Option<&mut u16>,
+        borrowed: Option<(&mut u16, Option<&AsmOperandFacts<'tu>>)>,
     ) -> Result<(AsmOperand, Value, Option<Type>), LoweringError> {
         let source = operand.expression.source_vectors;
         if let AsmOperandKind::Register(AsmRegisterClass::Vector { extended }) = operand.kind {
             let (address, _, bytes) = self.memory_operand(place, source)?;
             let constraint = self.vector_constraint(operand, bytes, extended)?;
             let constraint = match borrowed {
-                | Some(borrowed) => self.pinned(operand, constraint, borrowed)?,
+                | Some((borrowed, tied)) => self.pinned(operand, tied, constraint, borrowed)?,
                 | None => constraint,
             };
             return Ok((
@@ -551,7 +579,7 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
                 let (constraint, register) = register_class(class, value_type, source)?;
                 // A displaced output takes any register of its class.
                 let constraint = match borrowed {
-                    | Some(borrowed) => self.pinned(operand, constraint, borrowed)?,
+                    | Some((borrowed, tied)) => self.pinned(operand, tied, constraint, borrowed)?,
                     | None => constraint,
                 };
                 (constraint, register)
@@ -672,7 +700,7 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
                 let item = item.ok_or_else(missing)?;
                 let (address, _, bytes) = self.memory_operand(item, source)?;
                 let constraint = self.vector_constraint(operand, bytes, extended)?;
-                let constraint = self.pinned(operand, constraint, borrowed)?;
+                let constraint = self.pinned(operand, None, constraint, borrowed)?;
                 (
                     AsmOperand {
                         bytes,
@@ -685,7 +713,7 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
                 let item = item.ok_or_else(missing)?;
                 let value_type = self.register_type(item.ty, source)?;
                 let (constraint, register) = register_class(class, value_type, source)?;
-                let constraint = self.pinned(operand, constraint, borrowed)?;
+                let constraint = self.pinned(operand, None, constraint, borrowed)?;
                 let value = self.register_value(item, register, source)?;
                 (descriptor(constraint, register), value)
             },
@@ -1251,3 +1279,15 @@ type Write = (Value, Item, Type, Type, TypeId);
 /// The prefix of an `asm goto` statement's local labels; `.L` keeps them
 /// out of the symbol table on ELF and COFF.
 const GOTO_PREFIX: &str = ".Lbcc_asm_goto";
+
+/// Whether two register variables name one register: `%xmm3`, `%ymm3` and
+/// `%zmm3` are one hard register.
+fn same_register(a: RegisterVariable, b: RegisterVariable) -> bool {
+    match (a, b) {
+        | (
+            RegisterVariable::Sse { register: a, .. },
+            RegisterVariable::Sse { register: b, .. },
+        ) => a == b,
+        | (a, b) => a == b,
+    }
+}

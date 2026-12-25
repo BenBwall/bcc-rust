@@ -704,6 +704,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         .insert(self.bindings.len() - 1, register);
                     continue;
                 },
+                // GCC holds a 16- or 32-byte value in `%xmm16`-`%xmm31`
+                // only with AVX-512VL's forms of the instructions.
+                | RegisterName::Sse { register, .. }
+                    if rules == RuleSet::Gcc
+                        && register >= 16
+                        && !self
+                            .context
+                            .configuration
+                            .code_options()
+                            .x86_features
+                            .avx512vl()
+                        && self
+                            .types
+                            .layout(self.bindings[self.bindings.len() - 1].ty)
+                            .is_some_and(|layout| matches!(layout.size, 16 | 32)) =>
+                    SemanticErrorKind::RegisterUnsuitableType,
                 | RegisterName::Sse { register, .. } => {
                     _ = self
                         .sse_register_variables

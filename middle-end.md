@@ -3613,7 +3613,11 @@ A GNU local register variable (`register v8 x asm("ymm3")`, GCC manual,
 "Local Register Variables") places its operand in its register, as for a
 general register: semantic analysis records its SSE register
 (`RegisterVariable::Sse`, `%xmm3`, `%ymm3` and `%zmm3` being one hard
-register), and lowering narrows `x` and `v` to it
+register), and lowering narrows `x` and `v` to it, for an input, an
+output, a `+` operand, and an input tied to an output, which puts the
+output in the variable's register too (as GCC does at `-O2`; a tied
+output that is a variable of another register is refused by name), for
+general registers as well
 (`AsmConstraint::SseRegister` for a scalar or 16-byte value, `Vector {
 register }` for a vector, printed `{xmm3}`, `{ymm3}`, `{zmm3}`). LLVM gets
 Clang's `{ymm3}`, an `i128` there passing as `<2 x i64>`, which LLVM takes
@@ -3624,13 +3628,16 @@ and, on the native back end, `%xmm16`-`%xmm31` at all and a scalar in its
 spill scratch registers `%xmm14` and `%xmm15` (a vector or 16-byte value
 may hold them, unless a scalar SSE output beside it is copied out). Under
 GCC's rules the registers above `%xmm15` exist where the command line
-enables AVX-512F, and a clobber of any width of the variable's register is
-an error, as in GCC ("asm-specifier for variable conflicts with asm clobber
-list", as for a general register);
-Clang checks only the general registers there and refuses a name narrower
-than the value (`%xmm3` for a 32-byte vector: "register 'XMM3' allocated
-for constraint '{xmm3}' does not match required type"), which GCC takes as
-the whole register.
+enables AVX-512F, though a 16- or 32-byte value there needs AVX-512VL
+("register specified for 'x' isn't suitable for data type"), and a clobber
+of any width of the variable's register is GCC's "'asm' specifier for
+variable 'x' conflicts with 'asm' clobber list" at the statement. Clang
+checks only the general registers there ("asm-specifier for input or
+output variable conflicts with asm clobber list", at the clobber) and
+refuses a name of another width than the value's register (`%xmm3` for a
+32-byte vector, `%ymm3` for a `double`: "register 'XMM3' allocated for
+constraint '{xmm3}' does not match required type"), which GCC takes as the
+whole register.
 
 An input tied to a `+` output, which is an input already
 (`"+r" (a) : "0" (b)`), is GCC's "inconsistent operand constraints in an
@@ -3640,6 +3647,8 @@ native back end refuses a module with inline assembly by name: lowering
 picks the Intel alternative of each `{att|intel}` group, and the native
 listing writes operands in AT&T syntax, which an Intel template would read
 in the wrong order (the LLVM back end prints them in Intel syntax).
+File-scope assembly, which has no operands, is written between
+`.intel_syntax noprefix` and `.att_syntax` there, as LLVM writes it.
 
 Evidence: `tests/integration/inline_asm_vectors.rs` checks the IR LLVM
 receives, the native listing (loads, the template's register names under

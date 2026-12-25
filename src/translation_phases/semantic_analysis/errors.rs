@@ -318,6 +318,9 @@ pub(crate) enum SemanticErrorKind {
     InaccessibleRegister,
     /// GCC: a local register variable's register cannot hold a variable.
     RegisterNotGeneral,
+    /// GCC: a local register variable's register cannot hold its type, as
+    /// `%xmm16`-`%xmm31` hold a 16- or 32-byte value only with AVX-512VL.
+    RegisterUnsuitableType,
     /// GCC: a global register variable has an initializer.
     /// GNU extension: GCC manual, "Global Register Variables".
     GlobalRegisterInitializer,
@@ -1799,6 +1802,7 @@ impl SemanticErrorKind {
             | Self::InvalidRegisterName | Self::UnknownRegisterName => "not a register name",
             | Self::InaccessibleRegister => "not accessible on this target",
             | Self::RegisterNotGeneral => "not a register a variable can live in",
+            | Self::RegisterUnsuitableType => "the register cannot hold this type",
             | Self::GlobalRegisterInitializer => "a register has no initial value",
             | Self::GlobalRegisterStack => "an x87 stack register",
             | Self::GlobalRegisterCallClobbered => "a call may change this register",
@@ -2731,6 +2735,11 @@ impl SemanticErrorKind {
                 "the register specified for the variable is not general enough to be used as a \
                  register variable",
                 "GNU local register variables: the flags hold no variable",
+            ),
+            | Self::RegisterUnsuitableType => (
+                "register specified for the variable isn't suitable for data type",
+                "GNU local register variables: %xmm16-%xmm31 hold a 16- or 32-byte value only \
+                 with AVX-512VL",
             ),
             | Self::GlobalRegisterInitializer => (
                 "global register variable has initial value",
@@ -4335,6 +4344,17 @@ impl SemanticError {
                 "impossible constraint in 'asm'",
             | (F::Gcc, SemanticErrorKind::InvalidAsm(AsmFault::TiedUpdate)) =>
                 "inconsistent operand constraints in an 'asm'",
+            | (F::Gcc, SemanticErrorKind::RegisterUnsuitableType) => format_in!(
+                arena,
+                "register specified for '{name}' isn't suitable for data type"
+            ),
+            | (F::Gcc, SemanticErrorKind::InvalidAsm(AsmFault::RegisterVariableClobbered)) =>
+                format_in!(
+                    arena,
+                    "'asm' specifier for variable '{name}' conflicts with 'asm' clobber list"
+                ),
+            | (F::Clang, SemanticErrorKind::InvalidAsm(AsmFault::RegisterVariableClobbered)) =>
+                "asm-specifier for input or output variable conflicts with asm clobber list",
             | (F::Clang, SemanticErrorKind::InvalidAsm(AsmFault::TiedUpdate)) => format_in!(
                 arena,
                 "invalid input constraint '{}' in asm",

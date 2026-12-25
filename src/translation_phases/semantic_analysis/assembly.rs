@@ -827,10 +827,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 && let Some(&register) = self.sse_register_variables.get(&binding)
                 && clobbers.sse & (1 << register) != 0
             {
+                // GCC reports the statement, Clang the operand.
+                let source = if gcc {
+                    asm.source_vectors
+                } else {
+                    operand.expression.source_vectors
+                };
                 self.assembly_error(
                     AsmFault::RegisterVariableClobbered,
-                    operand.expression.source_vectors,
-                    None,
+                    source,
+                    variable_name(expression),
                 );
                 return false;
             }
@@ -844,7 +850,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 let source = operand.expression.source_vectors;
                 match register {
                     | Some(register) if clobbers.general & (1 << register) != 0 => {
-                        self.assembly_error(AsmFault::RegisterVariableClobbered, source, None);
+                        // GCC reports the statement, Clang the clobber.
+                        let at = if gcc {
+                            asm.source_vectors
+                        } else {
+                            self.general_clobber(asm, register).unwrap_or(source)
+                        };
+                        self.assembly_error(
+                            AsmFault::RegisterVariableClobbered,
+                            at,
+                            variable_name(expression),
+                        );
                         return false;
                     },
                     | Some(_) => {},
@@ -889,7 +905,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.global_register_of(binding)
                 && clobbers & (1 << register) != 0
             {
-                self.assembly_error(AsmFault::RegisterVariableClobbered, source, None);
+                let name = self.bindings[binding].name.name;
+                self.assembly_error(AsmFault::RegisterVariableClobbered, source, Some(name));
             }
         }
     }
@@ -898,6 +915,29 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// alternatives are chosen; [`Self::check_assembly`] reports a clobber
     /// that names no register afterwards.
     fn x87_clobbers(&self, asm: &'tu Asm<'tu>) -> u8 {
+        self.clobbers_of(asm).x87
+    }
+
+    /// Where the first clobber of general register `register` is written.
+    fn general_clobber(&self, asm: &'tu Asm<'tu>, register: u8) -> Option<SourceVectors> {
+        asm.clobbers.iter().find_map(|token| {
+            let TokenType::String(StringTokenType::String(id)) = token.kind else {
+                return None;
+            };
+            let name = self.context.literal_text_in(self.scratch, id, false)?;
+            let mut clobbers = AsmClobbers::default();
+            _ = registers::clobber(
+                name,
+                self.context.configuration.compiler_identity().rules(),
+                &mut clobbers,
+            );
+            (clobbers.general & (1 << register) != 0).then_some(token.source_vectors)
+        })
+    }
+
+    /// The registers the statement's clobbers name, read before the
+    /// operands' alternatives are chosen.
+    fn clobbers_of(&self, asm: &'tu Asm<'tu>) -> AsmClobbers {
         let mut clobbers = AsmClobbers::default();
         for token in asm.clobbers {
             if let TokenType::String(StringTokenType::String(id)) = token.kind
@@ -910,7 +950,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 );
             }
         }
-        clobbers.x87
+        clobbers
     }
 
     /// Checks the x87 operands (`t`, `u`, `f`) against GCC's register-stack
@@ -1346,7 +1386,7 @@ impl AsmFault {
                  operand; the variable is const or has a const member",
             ),
             | Self::TiedUpdate => (
-                "input tied to an output that is read and written",
+                "invalid input constraint in asm: the output it matches is read and written",
                 "GNU Extended Asm: a '+' output is also an input; no other input may name it in a \
                  matching constraint",
             ),

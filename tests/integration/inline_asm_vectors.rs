@@ -402,6 +402,21 @@ mod tests {
                 base + 4
             )
             .unwrap();
+            // The variable as the input tied to an ordinary output puts the
+            // output in its register too, as GCC does at -O2.
+            writeln!(
+                program,
+                "T static v4q tiedin{r}(v4q a) {{ register v4q x asm(\"ymm{r}\") = a; v4q o; \
+                 __asm__ volatile(\"vpaddq %%ymm{r}, %%ymm{r}, %%ymm{r}\" : \"=x\"(o) : \
+                 \"0\"(x)); return o; }}"
+            )
+            .unwrap();
+            writeln!(
+                checks,
+                "if (!same(tiedin{r}(a), a + a)) return {};",
+                base + 6
+            )
+            .unwrap();
             if register < 14 {
                 writeln!(
                     program,
@@ -417,6 +432,12 @@ mod tests {
                 .unwrap();
             }
         }
+        // A general register variable tied the same way.
+        program.push_str(
+            "T static long tiedgpr(long a) { register long x asm(\"rbx\") = a; long o; __asm__ \
+             volatile(\"addq %%rbx, %%rbx\" : \"=r\"(o) : \"0\"(x)); return o; }\n",
+        );
+        checks.push_str("if (tiedgpr(21) != 42) return 9;\n");
         write!(
             program,
             "T int main(void) {{\nv4q a = {{0x1234567, -0x7654321, 0x11112222, -5}}, ones = {{-1, \
@@ -709,6 +730,158 @@ mod tests {
             "{}",
             text(&output.stdout)
         );
+    }
+
+    /// Each identity's refusals of a register variable's register: Clang's
+    /// LLVM refuses a name of another width than the value's register
+    /// (`%ymm3` for a `double` or 16 bytes, `%zmm3` for 32 bytes); GCC
+    /// holds a 16- or 32-byte value in `%xmm16`-`%xmm31` only with
+    /// AVX-512VL. Each gives its compiler's words, as for a clobber of the
+    /// variable's register.
+    #[test]
+    fn register_variables_keep_each_identitys_rules() {
+        let linux = "--target=x86_64-unknown-linux-gnu";
+        for (declaration, name) in [
+            ("double x asm(\"ymm3\") = *p", "YMM3"),
+            ("v2q x asm(\"zmm3\") = *p", "ZMM3"),
+            ("v4q x asm(\"zmm3\") = *p", "ZMM3"),
+        ] {
+            let ty = declaration.split(' ').next().unwrap();
+            let source = format!(
+                "{TYPES}typedef long long v2q \
+                 __attribute__((vector_size(16)));\n__attribute__((target(\"avx512f\"))) void \
+                 f({ty} *p) {{ register {declaration}; __asm__(\"\" : \"+v\"(x)); *p = x; }}\n"
+            );
+            let output = bcc(
+                &source,
+                &[linux, "--diagnostic-format=clang", "--emit=llvm"],
+            );
+            assert_eq!(output.status.code(), Some(1), "{declaration}");
+            let lower = name.to_ascii_lowercase();
+            assert!(
+                text(&output.stderr).contains(&format!(
+                    "error: register '{name}' allocated for constraint '{{{lower}}}' does not \
+                     match required type"
+                )),
+                "{declaration}: {}",
+                text(&output.stderr)
+            );
+            let output = bcc(&source, &[linux, "--compiler-identity=gcc", "--emit=llvm"]);
+            assert!(
+                output.status.success(),
+                "{declaration}: {}",
+                text(&output.stderr)
+            );
+        }
+        let high = format!(
+            "{TYPES}void f(v4q *p) {{ register v4q x asm(\"ymm19\") = *p; __asm__(\"\" : \
+             \"+v\"(x)); *p = x; }}\n"
+        );
+        let gcc = [
+            linux,
+            "--compiler-identity=gcc",
+            "--diagnostic-format=gcc",
+            "-mavx512f",
+            "--emit=llvm",
+        ];
+        let output = bcc(&high, &gcc);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            text(&output.stderr)
+                .contains("error: register specified for 'x' isn't suitable for data type"),
+            "{}",
+            text(&output.stderr)
+        );
+        let output = bcc(&high, &[&gcc[..], &["-mavx512vl"]].concat());
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert!(
+            text(&output.stdout).contains("{ymm19}"),
+            "{}",
+            text(&output.stdout)
+        );
+
+        let clobbered = "void f(long *p) { register long x asm(\"rbx\") = *p; __asm__(\"\" : \
+                         \"+r\"(x) :: \"rbx\"); *p = x; }\n";
+        let output = bcc(
+            clobbered,
+            &[
+                linux,
+                "--compiler-identity=gcc",
+                "--diagnostic-format=gcc",
+                "--emit=llvm",
+            ],
+        );
+        assert!(
+            text(&output.stderr).contains(
+                "error: 'asm' specifier for variable 'x' conflicts with 'asm' clobber list"
+            ),
+            "{}",
+            text(&output.stderr)
+        );
+        let output = bcc(
+            clobbered,
+            &[linux, "--diagnostic-format=clang", "--emit=llvm"],
+        );
+        assert!(
+            text(&output.stderr).contains(
+                "error: asm-specifier for input or output variable conflicts with asm clobber list"
+            ),
+            "{}",
+            text(&output.stderr)
+        );
+    }
+
+    /// File-scope assembly in Intel syntax under `-masm=intel` reaches the
+    /// assembler between `.intel_syntax noprefix` and `.att_syntax`, on the
+    /// native back end as on LLVM's, and runs.
+    #[test]
+    fn native_file_scope_assembly_follows_masm_intel() {
+        let source = "__asm__(\".text\\n.globl seven\\nseven:\\n\\tmov eax, 7\\n\\tret\");\nint \
+                      seven(void);\nint main(void) { return seven() == 7 ? 0 : 1; }\n";
+        let output = bcc(
+            source,
+            &[
+                "--target=x86_64-unknown-linux-gnu",
+                "-masm=intel",
+                "--backend=native",
+                "-S",
+                "-o",
+                "-",
+            ],
+        );
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        let listing = text(&output.stdout);
+        let intel = listing
+            .find(".intel_syntax noprefix")
+            .unwrap_or_else(|| panic!("{listing}"));
+        let mov = listing.find("mov eax, 7").unwrap();
+        let att = listing[mov..].find(".att_syntax").map(|at| at + mov);
+        assert!(intel < mov && att.is_some(), "{listing}");
+        if !cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+            eprintln!("skipping: the host cannot run an x86-64 Linux program");
+            return;
+        }
+        for back_end in ["--backend=native", "--backend=llvm"] {
+            let executable = temporary("intel.exe");
+            let built = bcc(
+                source,
+                &[
+                    "--target=x86_64-unknown-linux-gnu",
+                    "-masm=intel",
+                    back_end,
+                    "-o",
+                    executable.to_str().unwrap(),
+                ],
+            );
+            assert!(
+                built.status.success(),
+                "{back_end}: {}",
+                text(&built.stderr)
+            );
+            let run = run_native(&mut Command::new(&executable)).unwrap();
+            assert_eq!(run.status.code(), Some(0), "{back_end}");
+            std::fs::remove_file(executable).unwrap();
+        }
     }
 
     /// The host target the programs run on, if any.

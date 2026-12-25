@@ -1483,9 +1483,12 @@ operand is GCC's "impossible constraint in 'asm'" or Clang's "invalid
 input size for constraint 'x'" (GCC 13.3 drops a dead, non-volatile
 statement at `-O2` before checking it; bcc reports it at every level). A
 local register variable in `%xmm`, `%ymm` or `%zmm` places its `x` or `v`
-operand in that register on both back ends. The native back end keeps `v`
-to the low sixteen registers and refuses `-masm=intel` with inline
-assembly by name; see
+operand in that register on both back ends, as an input, an output, a `+`
+operand or an input tied to an output, with each identity's refusals of a
+register that does not fit the value. The native back end keeps `v` to the
+low sixteen registers, refuses `-masm=intel` with inline assembly by name,
+and writes Intel file-scope assembly between `.intel_syntax noprefix` and
+`.att_syntax`; see
 [middle-end.md](middle-end.md#vector-operands-in-ymm-and-zmm-registers-2026-12-24).
 A known
 difference: GCC accepts an empty input constraint (`"" (x)`), and GCC and
