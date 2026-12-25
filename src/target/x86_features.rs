@@ -1619,6 +1619,7 @@ pub(crate) fn processor_option_fault(
 
 /// LLVM's name for the processor running the compiler, which `-march=native`
 /// names in the macros as the reference compilers do, read once.
+#[cfg(feature = "native")]
 fn native_name() -> Option<&'static str> {
     static NAME: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
     *NAME.get_or_init(|| {
@@ -1640,6 +1641,13 @@ fn native_name() -> Option<&'static str> {
         }
         known
     })
+}
+
+/// Without LLVM (the explorer) the host processor has no name, and
+/// `-march=native` keeps the base processor macros.
+#[cfg(not(feature = "native"))]
+const fn native_name() -> Option<&'static str> {
+    None
 }
 
 /// The features of the processor running the compiler.
