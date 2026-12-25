@@ -227,6 +227,11 @@ jobs:
         run: python3 scripts/calling_convention_effects.py --check --only clang --require-clang
       - name: Check Clang's type-position attribute verdicts
         run: python3 scripts/attribute_type_positions.py --check --only clang --clang target/llvm/bin/clang
+      # What Clang's `-march=`, `-mtune=` and wasm32 `-mcpu=` take and
+      # define, and the fixture tests/integration/x86_processors.rs reads;
+      # GCC's half is checked where GCC 14.2's cc1 is (`--cc1`).
+      - name: Check Clang's processor options
+        run: python3 scripts/measure_x86_processors.py --check --only clang --require-clang --clang target/llvm/bin/clang
       - name: Compare the TCC personality with a real TCC
         run: |
           sudo apt-get update && sudo apt-get install -y tcc
