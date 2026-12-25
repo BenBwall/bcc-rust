@@ -484,7 +484,11 @@ mod tests {
             let mut name = String::new();
             for line in std::fs::read_to_string(&path).unwrap().lines() {
                 if let Some(define) = line.strip_prefix("#define ") {
-                    name = define.split(['(', ' ']).next().unwrap_or_default().to_owned();
+                    name = define
+                        .split(['(', ' '])
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned();
                 }
                 for check in line.split("__bcc_builtin_ia32_immediate((").skip(1) {
                     let (parameter, rest) = check.split_once("), ").unwrap();
