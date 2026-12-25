@@ -1470,14 +1470,19 @@ pub(super) fn with_identity_macros<'a>(
     // What `-mavx2` and `-march=` ask for, and the processor `-march=` and
     // `-mtune=` name in place of the target definitions' own.
     let x86 = configuration.code_options().x86_features;
+    // `cl` defines for its `/arch:` only the `__AVX*__` macros it documents,
+    // and no processor's. Microsoft C++ documentation, "Predefined macros".
+    let msvc = identity == CompilerIdentity::Msvc;
     for feature in x86.macros() {
-        _ = writeln!(out, "#define {feature} 1");
+        if !msvc || MSVC_ARCH_MACROS.contains(&feature) {
+            _ = writeln!(out, "#define {feature} 1");
+        }
     }
     let (removed, added) = x86.processor_macros();
-    for name in removed {
+    for name in removed.iter().filter(|_| !msvc) {
         _ = writeln!(out, "#undef {name}");
     }
-    for name in added {
+    for name in added.filter(|_| !msvc) {
         _ = writeln!(out, "#define {name} 1");
     }
     if identity == CompilerIdentity::Gcc && x86.fast_fma() {
@@ -1485,7 +1490,7 @@ pub(super) fn with_identity_macros<'a>(
             _ = writeln!(out, "#define __FP_FAST_FMA{name} 1");
         }
     }
-    if x86.has_compare_and_swap_16() {
+    if x86.has_compare_and_swap_16() && !msvc {
         out.push_str("#define __GCC_HAVE_SYNC_COMPARE_AND_SWAP_16 1\n");
     }
     // The compilers number their protector macros differently.
@@ -2094,3 +2099,17 @@ fn has_builtin(context: &mut Context<'_>, spelling: &str) -> bool {
         | NamingPolicy::GnuOrdinary | NamingPolicy::Internal => false,
     }
 }
+
+/// The feature macros `cl` defines for its `/arch:` values: AVX and AVX2,
+/// and AVX-512's foundation, conflict detection, byte and word, doubleword
+/// and quadword, and vector length extensions. Microsoft C++ documentation,
+/// "Predefined macros".
+const MSVC_ARCH_MACROS: [&str; 7] = [
+    "__AVX__",
+    "__AVX2__",
+    "__AVX512F__",
+    "__AVX512CD__",
+    "__AVX512BW__",
+    "__AVX512DQ__",
+    "__AVX512VL__",
+];

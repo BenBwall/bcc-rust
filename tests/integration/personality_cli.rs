@@ -13527,6 +13527,149 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
         assert_eq!(cl_expand("--clang-cl-mode", &[], "\"??=\""), "\"??=\"");
     }
 
+    /// clang-cl's `/arch:` values for x86-64 select the features and
+    /// processor macros clang-cl gives them, as
+    /// `scripts/measure_x86_processors.py` measured them (the `arch` lines
+    /// of `tests/fixtures/x86_processors/clang.list`), with the macros of
+    /// the features bcc leaves out undefined; a `-march=` replaces it, an
+    /// `-m` option outranks it, and the last decides. Another value is
+    /// clang-cl's warning. `cl` takes `AVX`, `AVX2` and `AVX512` with the
+    /// same features and only the `__AVX*__` macros it documents.
+    #[test]
+    fn arch_selects_each_compilers_features() {
+        use std::collections::BTreeSet;
+        let fixture = include_str!("../fixtures/x86_processors/clang.list");
+        let scope: BTreeSet<&str> = fixture
+            .lines()
+            .find_map(|line| line.strip_prefix("scope "))
+            .unwrap()
+            .split(' ')
+            .collect();
+        let directory = Directory::new();
+        directory.write("x.c", "int x;\n");
+        directory.write("empty.c", "");
+        // clang-cl lists its macros with `/clang:-dM`.
+        let names = |mode: &str, options: &[&str]| -> BTreeSet<String> {
+            let args = [options, &["/E", "/clang:-dM", "empty.c"]].concat();
+            let output = directory.bcc(mode, &args);
+            succeeds(&output);
+            stdout(&output)
+                .lines()
+                .filter_map(|line| line.strip_prefix("#define "))
+                .filter_map(|line| line.split(' ').next())
+                .map(str::to_owned)
+                .collect()
+        };
+        let mut checked = 0;
+        for line in fixture
+            .lines()
+            .filter_map(|line| line.strip_prefix("arch "))
+        {
+            let words: Vec<&str> = line.split(' ').collect();
+            let split = words.iter().position(|&word| word == "|").unwrap();
+            let expected: BTreeSet<&str> = words[1..split].iter().copied().collect();
+            let option = format!("/arch:{}", words[0]);
+            let found = names("--clang-cl-mode", &[&option]);
+            let actual: BTreeSet<&str> = found
+                .iter()
+                .map(String::as_str)
+                .filter(|name| scope.contains(name) || expected.contains(name))
+                .collect();
+            assert_eq!(actual, expected, "{option}");
+            for name in &words[split + 1..] {
+                assert!(!found.contains(*name), "{option} defines {name}");
+            }
+            checked += 1;
+        }
+        assert_eq!(checked, 6);
+        let clang_cl = |options: &[&str]| names("--clang-cl-mode", options);
+        let replaced = clang_cl(&["/arch:AVX512", "-march=x86-64"]);
+        assert!(!replaced.contains("__AVX__") && !replaced.contains("__corei7"));
+        for options in [["/arch:AVX2", "-mno-avx2"], ["-mno-avx2", "/arch:AVX2"]] {
+            let found = clang_cl(&options);
+            assert!(
+                found.contains("__AVX__") && !found.contains("__AVX2__"),
+                "{options:?}"
+            );
+        }
+        let last = clang_cl(&["/arch:AVX2", "/arch:AVX"]);
+        assert!(last.contains("__AVX__") && !last.contains("__AVX2__"));
+        for value in ["SSE2", "IA32", "AVX10.1/256"] {
+            let output =
+                directory.bcc("--clang-cl-mode", &["/c", &format!("/arch:{value}"), "x.c"]);
+            succeeds(&output);
+            assert_eq!(
+                stderr(&output),
+                format!(
+                    "clang-cl: warning: ignoring invalid /arch: argument '{value}'; for 64-bit \
+                     expected one of AVX, AVX10.1, AVX10.2, AVX2, AVX512, AVX512F \
+                     [-Wunused-command-line-argument]\n"
+                )
+            );
+        }
+        let invalid_last = clang_cl(&["/arch:AVX2", "/arch:SSE2"]);
+        assert!(!invalid_last.contains("__AVX__"));
+        // `cl`: the documented macros alone, of those clang-cl defines for
+        // `/arch:AVX512`, listed through a probe.
+        let probed: Vec<&str> = [
+            "__AVX__",
+            "__AVX2__",
+            "__AVX512BW__",
+            "__AVX512CD__",
+            "__AVX512DQ__",
+            "__AVX512F__",
+            "__AVX512VL__",
+            "__SSE3__",
+            "__SSE4_2__",
+            "__FMA__",
+            "__corei7",
+            "__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16",
+        ]
+        .into();
+        let probe = probed
+            .iter()
+            .map(|name| format!("#ifdef {name}\n\"{name}\"\n#endif\n"))
+            .collect::<Vec<_>>()
+            .concat();
+        directory.write("probe.c", &probe);
+        let cl = |options: &[&str]| -> Vec<String> {
+            let args = [&["/nologo"], options, &["/E", "probe.c"]].concat();
+            let output = directory.bcc("--msvc-mode", &args);
+            succeeds(&output);
+            let mut found: Vec<String> = stdout(&output)
+                .lines()
+                .filter_map(|line| line.strip_prefix('"')?.strip_suffix('"'))
+                .map(str::to_owned)
+                .collect();
+            found.sort();
+            found
+        };
+        assert_eq!(cl(&["/arch:AVX"]), ["__AVX__"]);
+        assert_eq!(cl(&["/arch:AVX2"]), ["__AVX2__", "__AVX__"]);
+        assert_eq!(
+            cl(&["/arch:AVX512"]),
+            [
+                "__AVX2__",
+                "__AVX512BW__",
+                "__AVX512CD__",
+                "__AVX512DQ__",
+                "__AVX512F__",
+                "__AVX512VL__",
+                "__AVX__"
+            ]
+        );
+        assert_eq!(cl(&["/arch:AVX2", "/arch:SSE2"]), Vec::<String>::new());
+        let output = directory.bcc("--msvc-mode", &["/nologo", "/c", "/arch:bogus", "x.c"]);
+        succeeds(&output);
+        assert!(
+            stderr(&output).contains(
+                "cl : Command line warning D9002 : ignoring unknown option '/arch:bogus'"
+            ),
+            "{}",
+            stderr(&output)
+        );
+    }
+
     #[test]
     fn cl_options_that_change_the_program_are_refused() {
         let directory = Directory::new();
@@ -13534,8 +13677,8 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
         for (option, message) in [
             ("/Gv", "cl : Command line error : '/Gv' is not supported"),
             (
-                "/arch:AVX2",
-                "cl : Command line error : '/arch:AVX2' is not supported",
+                "/arch:AVX10.1",
+                "cl : Command line error : '/arch:AVX10.1' is not supported",
             ),
             (
                 "/volatile:ms",

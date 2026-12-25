@@ -356,10 +356,23 @@ impl State {
     /// stopped the command line.
     pub(super) fn report_unused(&mut self, invocation: &Invocation) -> bool {
         let unused = std::mem::take(&mut self.unused);
+        let arch = std::mem::take(&mut self.arch_warnings);
         if self.errors != 0 {
             return false;
         }
         let severity = self.unused_severity;
+        // clang-cl warns of an `/arch:` value it does not take as it
+        // builds the job, before the arguments the job leaves unused.
+        for message in arch {
+            if self.driver_warning(
+                invocation,
+                severity,
+                "unused-command-line-argument",
+                &message,
+            ) {
+                return true;
+            }
+        }
         for shown in unused {
             let message = format!("argument unused during compilation: '{shown}'");
             if self.driver_warning(

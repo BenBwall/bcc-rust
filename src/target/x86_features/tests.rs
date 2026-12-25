@@ -604,3 +604,105 @@ fn cx16_options_reach_target_functions() {
         );
     }
 }
+
+/// The macros of `features` within `scope`: the features', the processor's,
+/// GCC's `__FP_FAST_FMA` family and `__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16`.
+fn macro_set<'s>(
+    features: X86Features,
+    clang: bool,
+    scope: &std::collections::BTreeSet<&'s str>,
+) -> std::collections::BTreeSet<&'s str> {
+    let fast_fma = ["", "F", "F32", "F32x", "F64"].map(|tail| format!("__FP_FAST_FMA{tail}"));
+    let mut found: Vec<String> = features
+        .macros()
+        .chain(features.processor_macros().1)
+        .map(str::to_owned)
+        .collect();
+    if !clang && features.fast_fma() {
+        found.extend(fast_fma);
+    }
+    if features.has_compare_and_swap_16() {
+        found.push("__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16".to_owned());
+    }
+    scope
+        .iter()
+        .copied()
+        .filter(|name| found.iter().any(|found| found == name))
+        .collect()
+}
+
+/// `-march=NAME -mno-FEATURE`, in either order, takes away what GCC 14.2
+/// and Clang 23 take away, for every processor and every feature bcc
+/// implements, as `scripts/measure_x86_processors.py` measured them
+/// (`tests/fixtures/x86_processors/{clang,gcc}-without.list`): what needs
+/// the feature, and under GCC what comes only by default with it (CRC32
+/// with SSE4.2, EVEX512 with AVX512F on `knl`).
+#[test]
+fn turning_a_feature_off_takes_what_each_compiler_takes() {
+    use std::collections::{
+        BTreeMap,
+        BTreeSet,
+    };
+    for (fixture, clang) in [
+        (
+            include_str!("../../../tests/fixtures/x86_processors/clang-without.list"),
+            true,
+        ),
+        (
+            include_str!("../../../tests/fixtures/x86_processors/gcc-without.list"),
+            false,
+        ),
+    ] {
+        let mut scope = BTreeSet::new();
+        let mut features = Vec::new();
+        let mut processors = Vec::new();
+        let mut removed: BTreeMap<(&str, &str), BTreeSet<&str>> = BTreeMap::new();
+        for line in fixture.lines().filter(|line| !line.starts_with('#')) {
+            let mut words = line.split(' ');
+            match words.next() {
+                | Some("scope") => scope.extend(words),
+                | Some("features") => features.extend(words),
+                | Some("march") => processors.extend(words),
+                | Some("-") => {
+                    let feature = words.next().unwrap();
+                    let processor = *processors.last().unwrap();
+                    assert!(
+                        removed
+                            .insert((processor, feature), words.collect())
+                            .is_none()
+                    );
+                },
+                | _ => panic!("{line}"),
+            }
+        }
+        assert!(processors.len() > 70 && features.len() > 40);
+        let mut wrong = Vec::new();
+        for &processor in &processors {
+            let march = format!("-march={processor}");
+            let base = macro_set(command_line(&[&march], clang), clang, &scope);
+            for &feature in &features {
+                let off = format!("-mno-{feature}");
+                let expected = removed
+                    .get(&(processor, feature))
+                    .cloned()
+                    .unwrap_or_default();
+                for options in [[&*march, &*off], [&*off, &*march]] {
+                    let left = macro_set(command_line(&options, clang), clang, &scope);
+                    let actual: BTreeSet<&str> = base.difference(&left).copied().collect();
+                    if actual != expected {
+                        wrong.push(format!(
+                            "{} {options:?}: takes {actual:?}, the compiler {expected:?}",
+                            if clang { "clang" } else { "gcc" }
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "{} wrong, as {:#?}",
+            wrong.len(),
+            &wrong[..wrong.len().min(20)]
+        );
+    }
+}

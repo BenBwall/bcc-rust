@@ -1191,35 +1191,73 @@ impl Cli {
                 }
                 continue;
             }
-            let Some((message, note, error)) = crate::target::processor_option_fault(option, clang)
-            else {
+            let Some(fault) = crate::target::processor_option_fault(option, clang) else {
                 continue;
             };
-            if clang && option.starts_with("-mcpu=") {
-                report(
-                    self,
-                    Severity::Error,
-                    format_args!("unsupported option '-mcpu=' for target '{triple}'"),
-                );
-            } else if option.starts_with("-mcpu=") {
-                // GCC's driver warns of its deprecated `-mcpu=`.
-                report(self, Severity::Warning, format_args!("{message}"));
-            } else {
-                // The compiler proper refuses a processor, or warns of a
-                // deprecated one: GCC's `cc1`, Clang's front end.
-                let severity = if error {
-                    Severity::Error
+            if let Some(name) = option.strip_prefix("-mcpu=") {
+                if clang {
+                    // Clang's driver warns of the empty value before it
+                    // refuses the option.
+                    if name.is_empty() {
+                        report(
+                            self,
+                            Severity::Warning,
+                            format_args!(
+                                "joined argument expects additional value: '-mcpu=' \
+                                 [-Wunused-command-line-argument]"
+                            ),
+                        );
+                    }
+                    report(
+                        self,
+                        Severity::Error,
+                        format_args!("unsupported option '-mcpu=' for target '{triple}'"),
+                    );
+                    failed = true;
+                    continue;
+                }
+                // GCC's driver warns of its deprecated `-mcpu=`, then reads
+                // it as `-mtune=`, which reports its own fault.
+                report(self, Severity::Warning, format_args!("{fault}"));
+                let Some(fault) = (if name.is_empty() {
+                    Some(crate::target::ProcessorFault::missing("-mcpu="))
                 } else {
-                    Severity::Warning
+                    crate::target::processor_fault("-mtune=", name, false)
+                }) else {
+                    continue;
                 };
-                report_compiler(self, severity, format_args!("{message}"));
+                self.report_processor_fault(&fault);
+                failed |= fault.error;
+                continue;
             }
-            if let Some(note) = note {
-                report_compiler(self, Severity::Note, format_args!("{note}"));
-            }
-            failed |= error;
+            self.report_processor_fault(&fault);
+            failed |= fault.error;
         }
         failed
+    }
+
+    /// Reports one fault of a processor option: from the driver (`gcc:`) or
+    /// the compiler proper (GCC's `cc1:`, Clang's front end), with the note
+    /// that lists the valid names after an unknown one.
+    fn report_processor_fault(&self, fault: &crate::target::ProcessorFault<'_>) {
+        use super::driver::{
+            Severity,
+            report,
+            report_compiler,
+        };
+        let severity = if fault.error {
+            Severity::Error
+        } else {
+            Severity::Warning
+        };
+        if fault.driver {
+            report(self, severity, format_args!("{fault}"));
+        } else {
+            report_compiler(self, severity, format_args!("{fault}"));
+        }
+        if let Some(note) = fault.note() {
+            report_compiler(self, Severity::Note, format_args!("{note}"));
+        }
     }
 
     /// Reports the x86 feature options a WebAssembly target has no use for,

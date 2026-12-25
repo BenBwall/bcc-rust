@@ -22,6 +22,16 @@ compiler does with a probe:
   checks the two agree.
 - wasm32's `-mcpu=` names and the `__wasm_*__` macros each defines, from
   Clang alone (GCC has no WebAssembly target).
+- What `-mno-FEATURE` takes away from each processor's `-march=`, for every
+  feature bcc implements, in both orders: the fixture
+  tests/fixtures/x86_processors/{clang,gcc}-without.list, which the unit
+  tests of src/target/x86_features.rs compare the feature model with.
+- Clang's order of a processor's features when it refuses to inline an
+  `always_inline` function with `target("arch=NAME")` into one without them
+  (it names the first the caller lacks), found by giving the caller each
+  named feature in turn.
+- clang-cl's `/arch:` values for x86-64: the processor macros and features
+  each selects, measured like a processor's, and the warning for the rest.
 
 Pass `--cc1` the `cc1` of GCC 14.2 for x86_64-linux-gnu (as
 scripts/update_gcc_target_macros.py does) and `--clang` the pinned Clang.
@@ -29,10 +39,12 @@ scripts/update_gcc_target_macros.py does) and `--clang` the pinned Clang.
 Clang's half alone, as CI does with the pinned Clang.
 """
 import argparse
+import os
 import re
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -62,6 +74,14 @@ class Compiler:
         error = re.search(r"error: (.*)", out.stderr) or re.search(r"warning: (.*)", out.stderr)
         note = re.search(r"note: (.*)", out.stderr)
         return out.returncode, macros(out.stdout), error and error[1], note and note[1]
+
+
+def clang_cl_compiler(clang):
+    def run(options):
+        return subprocess.run([clang, "--driver-mode=cl", "--target=x86_64-pc-windows-msvc", *options,
+                               "/E", "/clang:-dM", "/TC", "-"],
+                              input="", capture_output=True, text=True)
+    return Compiler("clang-cl", run)
 
 
 def clang_compiler(clang, triple=TRIPLE):
@@ -141,6 +161,102 @@ def measure(compiler, names):
     return base, results, always, cpu
 
 
+def llvm_names():
+    """Each feature's LLVM name in table.rs, for Clang's words."""
+    table = (ROOT / "src/target/x86_features/table.rs").read_text()
+    return set(re.findall(r'llvm: Some\("([^"]+)"\)', table))
+
+
+def inline_order(clang, arch):
+    """The features of `target("arch=ARCH")` in the order Clang names them when
+    it refuses to inline an `always_inline` function with that attribute into
+    a function that lacks them: the first the caller lacks. Each feature it
+    names is given to the caller in turn; what a named one brings along is
+    never named, and a caller with it has those too."""
+    have, seen = [], []
+    known = llvm_names()
+    while True:
+        attribute = '__attribute__((target("%s")))' % ",".join(have) if have else ""
+        source = ('static inline __attribute__((always_inline, target("arch=%s"))) int h(int x) '
+                  '{ return x; }\n%s int f(int x) { return h(x); }\n' % (arch, attribute))
+        out = subprocess.run([clang, "--target=" + TRIPLE, "-S", "-emit-llvm", "-o", os.devnull,
+                              "-x", "c", "-"], input=source, capture_output=True, text=True)
+        found = re.search(r"requires target feature '([^']+)'", out.stderr)
+        if not found:
+            assert out.returncode == 0, (arch, out.stderr)
+            return [name for name in seen if name in known]
+        assert found[1] not in seen, (arch, found[1])
+        seen.append(found[1])
+        have.append(found[1])
+
+
+def implemented_features():
+    """The features bcc implements, by the name of their `-m` option."""
+    implemented = set(implemented_macros())
+    table = (ROOT / "src/target/x86_features/table.rs").read_text()
+    return [name for name, macro in re.findall(
+        r'Feature \{ name: "([^"]+)", llvm: [^,]+, macro_name: "([^"]+)"', table) if macro in implemented]
+
+
+def without(compiler, names, version):
+    """The fixture of what `-mno-FEATURE` takes from each processor's
+    `-march=`: per processor and feature, the macros of `scope` that the
+    reference no longer defines, where there are any; the same in either
+    order, which this checks."""
+    scope = set(implemented_macros())
+    probe = lambda options: compiler.probe(options)
+    # Clang has no `-mno-evex512`.
+    features = [feature for feature in implemented_features() if probe(["-mno-" + feature])[0] == 0]
+    jobs = [(name, None) for name in names] + [(name, feature) for name in names for feature in features]
+
+    def run(job):
+        name, feature = job
+        if feature is None:
+            return job, [probe(["-march=" + name])]
+        return job, [probe(["-march=" + name, "-mno-" + feature]), probe(["-mno-" + feature, "-march=" + name])]
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        results = dict(pool.map(run, jobs))
+    lines = [
+        "# Generated by scripts/measure_x86_processors.py from %s; do not edit." % version,
+        "# For each processor `-march=` takes and each feature bcc implements, the macros",
+        "# of `scope` that `-mno-FEATURE` takes away, in either order, where it takes any.",
+        "scope " + " ".join(sorted(scope)),
+        "features " + " ".join(features),
+    ]
+    for name in names:
+        base = results[(name, None)][0]
+        if base[0] != 0:
+            continue
+        lines.append("march " + name)
+        kept = {k for k in base[1] if k in scope}
+        for feature in features:
+            after, before = results[(name, feature)]
+            assert after[0] == 0 and before[0] == 0, (name, feature)
+            removed = sorted(kept - {k for k in after[1] if k in scope})
+            assert {k for k in after[1] if k in scope} == {k for k in before[1] if k in scope}, (name, feature)
+            if removed:
+                lines.append(" ".join(["-", feature, *removed]))
+    return "\n".join(lines) + "\n"
+
+
+def msvc_arch(clang_cl, cpu, constants):
+    """clang-cl's `/arch:` values for x86-64: (rows, the valid list its warning
+    names). A row is (value, processor macros, features, cx16, found)."""
+    base = clang_cl.probe([])[1]
+    rows, valid = [], None
+    for value in ["IA32", "SSE", "SSE2", "SSE4.2", "AVX", "AVX2", "AVX512", "AVX512F", "AVX10.1",
+                  "AVX10.1/256", "AVX10.1/512", "AVX10.2", "AVX10.2/512", "bcc-unknown"]:
+        status, found, error, note = clang_cl.probe(["/arch:" + value])
+        assert status == 0, (value, error)
+        if error and "ignoring invalid /arch: argument" in error:
+            valid = re.search(r"expected one of (.*?) \[", error)[1]
+            continue
+        own = sorted(k for k in found if CPU_MACRO.match(k) and k not in base)
+        features = sorted(constants[k] for k in found if k in constants)
+        rows.append((value, own, features, "__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16" in found, found))
+    return rows, valid
+
+
 def kind_of(error):
     if "can be used only for" in error:
         return "TuneOnly"
@@ -164,8 +280,14 @@ def rust_list(items):
     return "&[" + ", ".join('"%s"' % item for item in items) + "]"
 
 
-def table(compiler, version, names, wasm=None):
+def table(compiler, version, names, wasm=None, clang=None, clang_cl=None):
     base, results, always, cpu = measure(compiler, names)
+    constants = feature_constants()
+    arch_rows, arch_valid = msvc_arch(clang_cl, cpu, constants) if clang_cl else ([], None)
+    inline_arch = table_arch(compiler.name) if clang else set()
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        orders = dict(zip(sorted(inline_arch), pool.map(lambda name: inline_order(clang, name),
+                                                       sorted(inline_arch))))
     gcc = compiler.name == "gcc"
     lines = [
         "//! Generated by `scripts/measure_x86_processors.py` from probes of",
@@ -198,11 +320,17 @@ def table(compiler, version, names, wasm=None):
         "/// Then the warning the compiler gives with each, if it gives one, and",
         "/// the features of a processor `table.rs` has none for (one `arch=`",
         "/// does not take), from the feature macros `-march=` defines, and",
-        "/// whether it has `cmpxchg16b` (`__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16`).",
-        "#[rustfmt::skip]",
-        "pub(in crate::target::x86_features) static OPTIONS: [Row; %d] = [" % len(names),
+        "/// whether it has `cmpxchg16b` (`__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16`),",
+        "/// and the order of its features in which Clang names the first a",
+        "/// caller lacks when it refuses to inline a function with `arch=NAME`.",
     ]
-    constants = feature_constants()
+    if arch_rows:
+        lines += ["/// clang-cl's `/arch:` values follow, as processors named `/arch:VALUE`."]
+    lines += [
+        "#[rustfmt::skip]",
+        "pub(in crate::target::x86_features) static OPTIONS: [Row; %d] = ["
+        % (len(names) + len(arch_rows)),
+    ]
     with_features = table_arch(compiler.name) | {"x86-64", "x86-64-v2", "x86-64-v3", "x86-64-v4"}
     for name in names:
         march, mtune = results[name]
@@ -227,8 +355,12 @@ def table(compiler, version, names, wasm=None):
         else:
             features = "None"
         cx16 = "true" if march[0] == "ok" and "__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16" in march[1] else "false"
-        lines.append('    Row { name: "%s", arch: %s, tune: %s, arch_warning: %s, tune_warning: %s, features: %s, cx16: %s },'
-                     % (name, choice(march, arch_own), choice(mtune, tune_own), warn(march), warn(mtune), features, cx16))
+        lines.append('    Row { name: "%s", arch: %s, tune: %s, arch_warning: %s, tune_warning: %s, features: %s, cx16: %s, inline: %s },'
+                     % (name, choice(march, arch_own), choice(mtune, tune_own), warn(march), warn(mtune), features, cx16,
+                        rust_list(orders.get(name, []))))
+    for value, own, features, cx16, _ in arch_rows:
+        lines.append('    Row { name: "/arch:%s", arch: Choice::Macros(%s), tune: Choice::Unknown, arch_warning: None, tune_warning: None, features: Some(%s), cx16: %s, inline: &[] },'
+                     % (value, rust_list(own), " | ".join(features) or "0", "true" if cx16 else "false"))
     # The feature constants the rows name, in rustfmt's order (numbers
     # compared as numbers).
     used = sorted({c for line in lines if "features: Some(" in line
@@ -255,6 +387,13 @@ def table(compiler, version, names, wasm=None):
         'pub(in crate::target::x86_features) const VALID_TUNE: &str = "%s";'
         % note_list(results, "mtune", compiler.name),
     ]
+    if arch_valid is not None:
+        lines += [
+            "",
+            "/// The `/arch:` values clang-cl's warning about another one lists.",
+            "#[rustfmt::skip]",
+            'pub(crate) const MSVC_ARCH_VALID: &str = "%s";' % arch_valid,
+        ]
     if wasm is not None:
         wbase, wresults, _, _ = measure(wasm, ["generic", "mvp", "lime1", "bleeding-edge", "bcc-unknown"])
         wasm_macros = lambda found: sorted(k for k in found if k.startswith("__wasm_"))
@@ -302,6 +441,10 @@ def table(compiler, version, names, wasm=None):
             kept = sorted(cpu(found) + [k for k in found if k in implemented])
             left = sorted(k for k in found if k in features and k not in implemented)
             fixture.append(" ".join([option, name, *kept, "|", *left]))
+    for value, own, _, _, found in arch_rows:
+        kept = sorted(own + [k for k in found if k in implemented])
+        left = sorted(k for k in found if k in features and k not in implemented)
+        fixture.append(" ".join(["arch", value, *kept, "|", *left]))
     return text, "\n".join(fixture) + "\n"
 
 
@@ -337,9 +480,12 @@ def main():
             version = subprocess.run([args.clang, "--version"], capture_output=True, text=True).stdout
             version = "Clang " + re.search(r"version (\S+)", version)[1]
             text, fixture = table(clang_compiler(args.clang), version, names,
-                                  wasm=clang_compiler(args.clang, WASM))
+                                  wasm=clang_compiler(args.clang, WASM), clang=args.clang,
+                                  clang_cl=clang_cl_compiler(args.clang))
             ok &= write_or_check(TABLES / "clang.rs", text, args.check)
             ok &= write_or_check(FIXTURES / "clang.list", fixture, args.check)
+            ok &= write_or_check(FIXTURES / "clang-without.list",
+                                 without(clang_compiler(args.clang), names, version), args.check)
     if args.only != "clang":
         if not args.cc1:
             print("skipping GCC: pass --cc1")
@@ -349,6 +495,8 @@ def main():
             text, fixture = table(gcc_compiler(args.cc1), version, names)
             ok &= write_or_check(TABLES / "gcc.rs", text, args.check)
             ok &= write_or_check(FIXTURES / "gcc.list", fixture, args.check)
+            ok &= write_or_check(FIXTURES / "gcc-without.list",
+                                 without(gcc_compiler(args.cc1), names, version), args.check)
     sys.exit(0 if ok else 1)
 
 
