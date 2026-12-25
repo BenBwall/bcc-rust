@@ -3324,6 +3324,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 );
             }
         }
+        self.anonymous_counts(tag, inner);
         Some(Member {
             name:               None,
             source_vectors:     member.source_vectors,

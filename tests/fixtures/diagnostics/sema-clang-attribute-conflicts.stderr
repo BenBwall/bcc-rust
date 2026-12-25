@@ -1,0 +1,43 @@
+sema-clang-attribute-conflicts.c:4:65: error: attribute 'target_clones' multiversioning cannot be combined with attribute 'noinline'
+    4 | __attribute__((noinline, target_clones("default", "avx2"))) int f(int a) { return a; }
+      |                                                                 ^
+sema-clang-attribute-conflicts.c:5:81: error: attribute 'target_clones' multiversioning cannot be combined with attribute 'noinline'
+    5 | __attribute__((target_clones("default", "avx2"))) __attribute__((noinline)) int g(int a) { return a; }
+      |                                                                                 ^
+sema-clang-attribute-conflicts.c:6:70: error: attribute 'target_clones' multiversioning cannot be combined with attribute 'always_inline'
+    6 | __attribute__((always_inline, target_clones("default", "avx2"))) int i(int a) { return a; }
+      |                                                                      ^
+sema-clang-attribute-conflicts.c:7:31: error: attribute 'target_clones' multiversioning cannot be combined with attribute 'noinline'
+    7 | int __attribute__((noinline)) j(int) __attribute__((target_clones("default", "avx2")));
+      |                               ^
+sema-clang-attribute-conflicts.c:13:24: error: cdecl and ms_abi attributes are not compatible
+   13 | __attribute__((ms_abi, sysv_abi)) int c1(int);
+      |                        ^
+sema-clang-attribute-conflicts.c:14:56: error: ms_abi and vectorcall attributes are not compatible
+   14 | int __attribute__((vectorcall)) c2(int) __attribute__((ms_abi));
+      |                                                        ^
+sema-clang-attribute-conflicts.c:15:23: warning: 'stdcall' calling convention is not supported for this target [-Wignored-attributes]
+   15 | __attribute__((cdecl, stdcall, vectorcall, regcall)) int c3(int);
+      |                       ^
+sema-clang-attribute-conflicts.c:15:32: error: vectorcall and cdecl attributes are not compatible
+   15 | __attribute__((cdecl, stdcall, vectorcall, regcall)) int c3(int);
+      |                                ^
+sema-clang-attribute-conflicts.c:15:44: error: regcall and cdecl attributes are not compatible
+   15 | __attribute__((cdecl, stdcall, vectorcall, regcall)) int c3(int);
+      |                                            ^
+sema-clang-attribute-conflicts.c:16:22: error: ms_abi and vectorcall attributes are not compatible
+   16 | [[clang::vectorcall, gnu::ms_abi]] int c4(int);
+      |                      ^
+sema-clang-attribute-conflicts.c:17:44: warning: 'device_kernel' calling convention is not supported for this target [-Wignored-attributes]
+   17 | __attribute__((ms_abi, ms_abi, regparm(2), device_kernel)) int c5(int);
+      |                                            ^
+sema-clang-attribute-conflicts.c:19:54: error: use of undeclared identifier 'm'
+   19 | struct S1 { int n; int a[] __attribute__((counted_by(m))); };
+      |                                                      ^
+sema-clang-attribute-conflicts.c:20:56: error: 'counted_by' requires a non-boolean integer type argument
+   20 | struct S2 { _Bool n; int a[] __attribute__((counted_by(n))); };
+      |                                                        ^
+sema-clang-attribute-conflicts.c:21:56: error: 'counted_by' requires a non-boolean integer type argument
+   21 | struct S3 { float n; int a[] __attribute__((counted_by(n))); };
+      |                                                        ^
+2 warnings and 12 errors generated.

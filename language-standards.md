@@ -188,9 +188,10 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
   - GCC 15's `counted_by` (accepted and ignored by object-size queries) and
     `__builtin_counted_by_ref`, and `__builtin_has_attribute`, which is
     refused by name.
-  - `no_callee_saved_registers`, refused by lowering ("calling
-    conventions") under every identity, after Clang's unknown-attribute
-    warning under Clang's; the `mode` attribute's `HF`, `HC`, `BF` and `BC` modes,
+  - `no_callee_saved_registers` written `__attribute__` or `[[gnu::]]`,
+    refused by lowering ("calling conventions") under every identity, after
+    Clang's unknown-attribute warning under Clang's (`[[clang::]]`, which
+    GCC ignores too, is only unknown); the `mode` attribute's `HF`, `HC`, `BF` and `BC` modes,
     and so complex `__bf16`; and C2y's `__builtin_uabs` family, accepted by
     semantic analysis and refused by lowering.
   - Stack protectors only on Linux targets (middle-end.md, "Stack
@@ -4564,11 +4565,30 @@ Clang's 0 for them. The rule: an attribute that only hints, optimizes or
 diagnoses may be dropped as Clang drops it, but one a correct call or
 layout needs is honored or refused by name, never dropped, even where
 Clang's own build drops it: GCC's `no_callee_saved_registers` (a callee
-that preserves no register) gets Clang's warning and is refused when code
-is generated, as before; it is the only one of GCC's own attributes bcc
+that preserves no register), in the spellings GCC applies (`__attribute__`
+and `[[gnu::]]`, not `[[clang::]]`, which GCC ignores), gets Clang's warning
+and is refused when code is generated, as before; it is the only one of GCC's own attributes bcc
 honored or refused before that changes calls, layout or linkage. The GCC identity keeps GCC's meaning and answers, and
 `target_version`, which GCC implements on AArch64 and RISC-V only, gets
 GCC's "not supported on this machine" warning (`-Wattributes`) there.
+
+GCC's `strub` (stack scrubbing), measured from GCC 14's code, changes a
+function's interface only in its "at-calls" mode, which `strub` without
+an argument means on a function or a function type: GCC passes the
+function a hidden watermark pointer and brackets its body with
+`__strub_enter` and `__strub_leave`, and calls through a pointer to such a
+type the same way. Under GCC's identity bcc refuses such a function,
+function type or call by name when it generates code (in the GNU and
+`gnu::` spellings GCC knows), and gives GCC's diagnostics for the
+argument: "'strub' attribute ignored because of argument" for a mode GCC
+does not know, "ignoring attribute 'strub' because of excess arguments"
+for an argument on what is no function, and "wrong number of arguments"
+for two. "callable" and "disabled" change no code; "internal", and `strub`
+on a variable, scrub the stack inside a wrapper whose interface is the
+function's own: bcc accepts them without scrubbing the stack. Clang does
+not know the attribute, and its own build passes no watermark: under its
+identity `strub` is Clang's unknown attribute and nothing more, as with
+Clang.
 
 Open items that predate the rule and contradict it, recorded on
 2026-12-24 for separate work:
@@ -4579,13 +4599,43 @@ Open items that predate the rule and contradict it, recorded on
   aligned in GCC and 4-byte aligned in bcc, and a member with `copy(p0)`
   of a packed, `aligned(2)` structure makes a 6-byte structure in GCC and
   an 8-byte one in bcc.
-- GCC's `strub("at-calls")` is dropped under both identities, although GCC
-  passes a hidden watermark pointer to such a function and brackets its
-  body with `__strub_enter`/`__strub_leave`: a bcc caller of a GCC-built
-  `strub` function passes none.
-- `counted_by` naming an undeclared member, `ms_abi` together with
-  `sysv_abi`, and `noinline` together with `target_clones` are accepted
-  where Clang 23 rejects them.
+- Shared with main, no fix yet: `counted_by` whose count is a member of an
+  anonymous union (Clang's "cannot refer to a union member") or names an
+  enumerator is accepted where Clang 23 rejects it; and `strub` with no
+  argument on a variable gives it a type of its own in GCC 14, so using
+  its address as a plain pointer (`int *p = &v;`) is GCC's
+  incompatible-pointer error, which bcc's GCC identity accepts.
+- Settled on 2026-12-25: `counted_by` (and `counted_by_or_null`,
+  `sized_by`, `sized_by_or_null`) gets Clang's errors under its identity
+  for an argument that names nothing ("use of undeclared identifier"), an
+  object outside the record ("field 'n' in 'counted_by' not inside
+  structure"), no single identifier ("argument must be a simple
+  declaration reference") or a member of no integer type but `bool`,
+  and on a union's member ("cannot be applied to a union member"),
+  without Clang's note at the object and with a point caret where Clang
+  ranges an expression or the member. Clang looks for the count among the
+  record's earlier members through anonymous structures in both
+  directions, into an earlier anonymous member and out to the record an
+  anonymous structure or union is a member of (the Linux `struct_group`
+  pattern), and so does bcc. Still open, as on main: Clang's errors for a
+  fixed-size array, a non-pointer, a parameter, a missing argument, a
+  pointer to a function and `sized_by` on an array; and a count found
+  across a named nested structure is "use of undeclared identifier" where
+  Clang says it "isn't within the same struct". GCC 14 does not know the
+  attribute and GCC's identity accepts it as before. Two calling conventions on one function declaration are
+  Clang's error "X and Y attributes are not compatible" for each later one
+  whose meaning on the target differs from the first's (the target's own
+  convention named `cdecl`, which those Clang ignores there also mean;
+  `regparm`, `device_kernel` and `no_callee_saved_registers` never
+  conflict), measured on every pair of the 24 conventions; GCC's identity
+  gives GCC's error for `ms_abi` with `sysv_abi` only, as GCC 14 does.
+  `noinline` or `always_inline` with `target_clones` is Clang's error on
+  one declaration only, at the function's name, as Clang 23 gives it;
+  bcc refused them on separate declarations too. Still open: on Windows
+  targets bcc ignores `target_clones` with a warning where Clang refuses
+  it beside `noinline`, and a convention that differs between two
+  declarations of a function is Clang's error that bcc lacks (the
+  function-type item below).
 - A calling convention is no part of bcc's function types: Clang 23 keeps
   `int (int) __attribute__((vectorcall))` (or `device_kernel`, on every
   target, wasm32 too) distinct from `int (int)`, so assigning such a
@@ -4593,11 +4643,24 @@ Open items that predate the rule and contradict it, recorded on
   `-Wincompatible-function-pointer-types` error and a `musttail` between
   the two its incompatible-convention error, both of which bcc lacks
   (`-fsyntax-only` accepts what Clang rejects; generating code for such a
-  unit is refused).
-- An attribute argument list with unbalanced parentheses in a standard
-  list, `[[gnu::target_version(("default")]]` or `[[gnu::foo(("x")]]`, is
-  bcc's parse error, where Clang 23 skips the unknown attribute's tokens to
-  the closing `]]` and only warns.
+  unit is refused). `docs/design/calling-conventions.md` plans the change
+  from measurements of both compilers.
+- An attribute argument list with unbalanced delimiters in a standard
+  list is bcc's parse error under both identities. GCC 14 rejects every
+  such list ("expected ')' before ']' token"), as C23 §6.7.13.2 asks a
+  balanced token sequence, and so does Clang 23 for an attribute it knows
+  (`[[gnu::aligned((8)]]`, `[[deprecated(("x")]]`). For one it does not
+  know, Clang decides so while parsing and skips the argument with
+  `Parser::SkipUntil(tok::r_paren)`, which skips nested `()`, `[]` and
+  `{}` and stops before a closer that matches a delimiter open anywhere in
+  the parse (the list's own `[[`, or an enclosing parenthesis or brace):
+  `[[gnu::foo(("x")]]`, `[[gnu::target_version(("default")]]`,
+  `[[gnu::foo({)]]` and `[[clang::foo((1)]]` get only the unknown-attribute
+  warning, while `[[gnu::foo((]]`, `[[gnu::foo(]]` and `[[gnu::foo([)]]`
+  consume a `]` of the list and are Clang's "expected ']'" error (measured
+  on 14 forms). Matching it would need the parser to know Clang's
+  attribute names, a semantic table, and the depth of every delimiter open
+  around the list, and to give Clang's follow-on errors, so it stays open.
 
 Under the GCC identity only, GCC's `scalar_storage_order` (GNU and
 `gnu::` spellings) follows GCC: a missing or invalid argument is GCC's error;
@@ -4719,8 +4782,8 @@ target (`noipa`, `access`, `copy`, `designated_init`, `noclone`,
 `optimize`, `simd`, `strict_flex_array`, `target_version` and the others
 `catalog/spellings.rs` lacks), are unknown, as in Clang: they get Clang's
 unknown-attribute warning and mean nothing, whatever their row below says,
-except `no_callee_saved_registers`, which a correct call needs and which
-stays refused by name when code is generated. The rows give the GCC
+except `no_callee_saved_registers` in the spellings GCC applies, which a
+correct call needs and which stays refused by name when code is generated. The rows give the GCC
 identity's status for those names.
 
 | Status | Attributes |
@@ -4731,7 +4794,7 @@ identity's status for those names.
 | Implemented (use diagnostics) | `deprecated` (`-Wdeprecated-declarations`) and `unavailable` (an error) at each use of a function, object, parameter, typedef, tag, member or enumerator, in every spelling the mode knows; `nodiscard` and `warn_unused_result` (`-Wunused-result`, and Clang's `-Wunused-value` for a type) at a discarded call; see `semantic-analysis.md`, "Deprecated, unavailable and discarded declarations". GCC's `warn_unused_result` warning, which GCC's middle end gives when it compiles, is not modeled |
 | Implemented (object sizes) | `strict_flex_array (N)` on a member (GCC's identity): its `-fstrict-flex-arrays` level for `__builtin_object_size` and `__builtin_dynamic_object_size` under GCC's rules (`middle-end.md`, "Subobjects under GCC's rules"); `alloc_size` on a function, a pointer or member that points to one, or a typedef of either: the size of the object a call returns, in every mode (`middle-end.md`, "Object sizes") |
 | Implemented (representation) | `aligned`, `packed`, scalar `mode` and `mode` on an enumeration definition, `vector_size`, `transparent_union`; `gnu_inline`; `ms_struct` and `gcc_struct`, which give the record Microsoft's or System V's bit-field layout whatever the target's (`-mms-bitfields` and `-mno-ms-bitfields` give it to every record that names neither, as in GCC 14 and Clang 23), with each identity's rules where GCC and Clang differ (union bit-field alignment, zero-width fields in packed records, an attribute on an earlier declaration); under Clang's rules a `gcc_struct` record on an MSVC target is an error, as in Clang 23, but at its definition rather than where its layout is first needed |
-| Calling conventions | bcc implements only the target's own convention. Whether a compiler applies a convention is measured from the code it emits, not from its warnings (`catalog/conventions.rs`, generated by `scripts/calling_convention_effects.py` from Clang 23's code for every bcc target and GCC 14's for x86-64 Linux, on probe functions with aggregate, complex, `__int128`, `long double` and vector parameters and results, and checked in CI; `tests/integration/calling_conventions.rs` checks bcc against it). A convention the identity's compiler applies on the target is refused by name ("not yet supported by lowering: calling conventions"): under Clang's identity on x86-64, `vectorcall`, `regcall`, `preserve_*`, `swift*`, `intel_ocl_bicc`, `device_kernel` (which Clang warns it does not support and still applies), `ms_abi` outside Windows and `sysv_abi` on Windows; on WebAssembly `swiftcall`; under GCC's on x86-64 Linux, `ms_abi` and `no_callee_saved_registers`. `no_callee_saved_registers`, which Clang knows on no target, is refused under Clang's identity as well, after Clang's unknown-attribute warning: Clang's own build of a call to such a function keeps values in registers the callee does not preserve. Every other convention compiles to exactly the program without it. Under Clang's identity a convention Clang knows but warns the target does not support gets that warning, "'name' calling convention is not supported for this target" (`-Wignored-attributes`), as Clang gives it: on x86-64, `pascal`, `pcs`, `m68k_rtd`, `device_kernel`, `aarch64_*` and `riscv_*`, and outside Windows `stdcall`, `fastcall` and `thiscall`; on WebAssembly every convention but the C one, `cdecl` and `swiftcall`, where `swiftasynccall` and `regparm` are Clang's errors. Under GCC's identity one GCC 14 does not know there (`pcs`, `aarch64_*`, `riscv_*`, `device_kernel` on x86-64) is GCC's unknown attribute ("attribute directive ignored", `-Wattributes`), and GCC's identity warns of `stdcall`, `fastcall` and `thiscall` outside Windows and of `pascal`. `device_kernel` on anything but a function is Clang's error. Not modeled: a convention is no part of bcc's function types, so Clang's errors for assigning a function with a convention to a plain function pointer and for a `musttail` between conventions are missing (code generation for such a unit is refused, so no call is made with the wrong convention) |
+| Calling conventions | bcc implements only the target's own convention. Whether a compiler applies a convention is measured from the code it emits, not from its warnings (`catalog/conventions.rs`, generated by `scripts/calling_convention_effects.py` from Clang 23's code for every bcc target and GCC 14's for x86-64 Linux, on probe functions with aggregate, complex, `__int128`, `long double` and vector parameters and results, and checked in CI; `tests/integration/calling_conventions.rs` checks bcc against it). The table is kept per spelling, `__attribute__`, `[[gnu::]]` and `[[clang::]]`, since the compilers differ by spelling: Clang applies `vectorcall`, `swiftcall` and `device_kernel` written `[[clang::]]` but knows no `[[gnu::]]` form of them, and neither compiler applies `[[clang::ms_abi]]` or `[[clang::no_callee_saved_registers]]`. A convention the identity's compiler applies on the target is refused by name ("not yet supported by lowering: calling conventions"): under Clang's identity on x86-64, `vectorcall`, `regcall`, `preserve_*`, `swift*`, `intel_ocl_bicc`, `device_kernel` (which Clang warns it does not support and still applies), `ms_abi` outside Windows and `sysv_abi` on Windows; on WebAssembly `swiftcall`; under GCC's on x86-64 Linux, `ms_abi` and `no_callee_saved_registers`. `no_callee_saved_registers` in the spellings GCC applies, which Clang knows on no target, is refused under Clang's identity as well, after Clang's unknown-attribute warning: Clang's own build of a call to such a function keeps values in registers the callee does not preserve. Every other convention compiles to exactly the program without it. Under Clang's identity a convention Clang knows but warns the target does not support gets that warning, "'name' calling convention is not supported for this target" (`-Wignored-attributes`), as Clang gives it: on x86-64, `pascal`, `pcs`, `m68k_rtd`, `device_kernel`, `aarch64_*` and `riscv_*`, and outside Windows `stdcall`, `fastcall` and `thiscall`; on WebAssembly every convention but the C one, `cdecl` and `swiftcall`, where `swiftasynccall` and `regparm` are Clang's errors. Under GCC's identity one GCC 14 does not know there (`pcs`, `aarch64_*`, `riscv_*`, `device_kernel` on x86-64) is GCC's unknown attribute ("attribute directive ignored", `-Wattributes`), and GCC's identity warns of `stdcall`, `fastcall` and `thiscall` outside Windows and of `pascal`. `device_kernel` on anything but a function is Clang's error, and in a type name (a cast, `sizeof`, `typeof`, a compound literal), which declares nothing, it is Clang's warning "'device_kernel' attribute ignored when parsing type" (`-Wignored-attributes`) and the type stays plain; `[[clang::device_kernel]]` there is Clang's "cannot be applied to types" error. Every other convention means in a type name what it means on a declaration, as in Clang 23 and GCC 14, measured over the 24 conventions in three spellings, in a cast, `sizeof`, a compound literal, `_Generic` and `typeof`, on every target; a unit that writes a convention its compiler applies is refused even where it only names the type (`sizeof`), where Clang compiles it. Not modeled: a convention is no part of bcc's function types, so Clang's errors for assigning a function with a convention to a plain function pointer and for a `musttail` between conventions are missing (code generation for such a unit is refused, so no call is made with the wrong convention) |
 | Implemented (x86 code features) | `target("...")` on functions: features (`avx2`, `no-avx`, ...), `arch=` and `tune=`, below |
 | Machine entries (Linux targets; refused by lowering on the others) | `interrupt` (handlers, below), `no_caller_saved_registers`, and under GCC's identity `naked` |
 | Implemented (GNU indirect functions, glibc targets) | `ifunc("resolver")` on a function declaration: the LLVM back end emits an LLVM `ifunc`; the native back end writes the symbol as its resolver with the type `@gnu_indirect_function` (`STT_GNU_IFUNC`) in the listing and the direct ELF encoder, keeps every reference to it a relocation against that symbol and reaches it through the GOT and PLT in `-fpic`/`-fPIC` code, for executables and shared libraries; the interpreter runs each resolver once before the constructors and binds the function to its result as GNU ld links an executable: a pointer to the function in initialized data takes the chosen function's address, while code that takes its address gets one of the function's own, and a null result traps only when the function is called. An alias of an indirect function, directly or through other aliases, weak or not, is another indirect function on the same resolver, as GCC and Clang emit it. An `ifunc` whose resolver is itself an indirect function is an error under Clang's identity (`ifunc must point to a defined function`); under GCC's that function is the resolver, so its type must return a pointer. Known differences: the interpreter runs a resolver once per indirect function, where an executable GNU ld links runs it once per data relocation too (`int (*p)(void) = f, (*q)(void) = f;` calls it three times there); and an alias `g` of an indirect function `f` is a symbol of its own, so `f == g` is 0 in the interpreter and native code, as with Clang, where GCC (and bcc's LLVM arm) give 1. The native back end refuses it by name on COFF and the WebAssembly back end on wasm, where the attribute is unknown anyway |

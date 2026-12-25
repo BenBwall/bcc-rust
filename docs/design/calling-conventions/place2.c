@@ -1,0 +1,10 @@
+int __attribute__((vectorcall)) (*f(void))(int);
+int (__attribute__((vectorcall)) *g(void))(int);
+int (*h(void))(int) __attribute__((vectorcall));
+int (*(*pf)(void))(int);
+int rf = _Generic(f(), int (*)(int): 1, default: 2);
+int rg = _Generic(g(), int (*)(int): 1, default: 2);
+int rh = _Generic(h(), int (*)(int): 1, default: 2);
+int sf = _Generic(f, int (*(*)(void))(int): 1, default: 2);
+int sg = _Generic(g, int (*(*)(void))(int): 1, default: 2);
+int sh = _Generic(h, int (*(*)(void))(int): 1, default: 2);

@@ -451,6 +451,31 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     /// What one compiler refuses of a `target` attribute, in its words.
+    /// An attribute's argument or combination its compiler refuses, in its
+    /// words.
+    pub(super) fn attribute_refusal(&mut self, text: &str, source: SourceVectors) {
+        let text = self.context.string_cache.intern(text);
+        self.error(SemanticErrorKind::AttributeError, source, Some(text), None);
+    }
+
+    /// What one compiler warns of an attribute's argument or combination,
+    /// in its words, under its `group`.
+    pub(super) fn attribute_warning(
+        &mut self,
+        group: DiagnosticGroup,
+        text: &str,
+        source: SourceVectors,
+    ) {
+        let text = self.context.string_cache.intern(text);
+        self.group_diagnostic(
+            group,
+            SemanticErrorKind::AttributeWarning(group),
+            source,
+            Some(text),
+            None,
+        );
+    }
+
     pub(super) fn target_refusal(&mut self, text: &str, source: SourceVectors) {
         let text = self.context.string_cache.intern(text);
         self.error(

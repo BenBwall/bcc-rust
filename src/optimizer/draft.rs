@@ -55,6 +55,8 @@
 //! [`lower`]: Draft::lower
 
 mod analysis;
+#[cfg(test)]
+pub(super) use analysis::analyzed_blocks;
 mod lower;
 
 pub(super) use analysis::IncomingEdges;

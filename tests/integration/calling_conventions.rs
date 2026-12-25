@@ -36,10 +36,17 @@ mod tests {
     /// The written form of the conventions that take an argument.
     const ARGUMENTS: [(&str, &str); 2] = [("regparm", "regparm(2)"), ("pcs", "pcs(\"aapcs\")")];
 
-    /// Each row of the table: the convention and its Clang and GCC target
-    /// sets. rustfmt wraps a long row over several lines, so the rows are
-    /// read from the block with its whitespace collapsed.
-    fn rows() -> Vec<(String, String, String)> {
+    /// How the table's spellings are written around a convention.
+    const SPELLINGS: [(&str, &str, &str); 3] = [
+        ("GNU", "__attribute__((", "))"),
+        ("GNU_SCOPE", "[[gnu::", "]]"),
+        ("CLANG_SCOPE", "[[clang::", "]]"),
+    ];
+
+    /// Each row of the table: the convention, its spelling and its Clang and
+    /// GCC target sets. rustfmt wraps a long row over several lines, so the
+    /// rows are read from the block with its whitespace collapsed.
+    fn rows() -> Vec<(String, String, String, String)> {
         let block = TABLE
             .split("// convention-effects:start")
             .nth(1)
@@ -52,8 +59,14 @@ mod tests {
                 let row = row.trim().strip_suffix(',')?.trim_end().strip_suffix(')')?;
                 let row = row.trim_end().trim_end_matches(',');
                 let (name, rest) = row.strip_prefix('"')?.split_once("\", ")?;
+                let (spelling, rest) = rest.split_once(", ")?;
                 let (clang, gcc) = rest.split_once(", ")?;
-                Some((name.to_owned(), clang.to_owned(), gcc.trim().to_owned()))
+                Some((
+                    name.to_owned(),
+                    spelling.to_owned(),
+                    clang.to_owned(),
+                    gcc.trim().to_owned(),
+                ))
             })
             .collect()
     }
@@ -61,7 +74,7 @@ mod tests {
     #[test]
     fn conventions_are_refused_where_their_compiler_applies_them_and_plain_elsewhere() {
         let rows = rows();
-        assert!(rows.len() >= 20, "{rows:?}");
+        assert!(rows.len() >= 3 * 20, "{rows:?}");
         let mut failures = Vec::new();
         for (target_bit, target) in TARGETS {
             for (identity, gcc) in [("clang", false), ("gcc", true)] {
@@ -75,14 +88,14 @@ mod tests {
                     "{target}: {}",
                     text(&plain.stderr)
                 );
-                for (name, clang_bits, gcc_bits) in &rows {
+                for (name, spelling, clang_bits, gcc_bits) in &rows {
                     let on_target = |bits: &str| bits.split(" | ").any(|bit| bit == target_bit);
                     // A call needs what GCC applies: a convention Clang
-                    // applies nowhere but GCC applies
-                    // (`no_callee_saved_registers`) Clang's own build
-                    // miscompiles, so bcc refuses it by name under the Clang
-                    // identity on every target (GCC is measured on x86-64
-                    // Linux only).
+                    // applies nowhere but GCC applies in this spelling
+                    // (`no_callee_saved_registers` but for `[[clang::]]`)
+                    // Clang's own build miscompiles, so bcc refuses it by
+                    // name under the Clang identity on every target (GCC is
+                    // measured on x86-64 Linux only).
                     let applied = if gcc {
                         on_target(gcc_bits)
                     } else {
@@ -92,10 +105,14 @@ mod tests {
                         .iter()
                         .find(|(convention, _)| convention == name)
                         .map_or(name.as_str(), |(_, written)| written);
+                    let (_, open, close) = SPELLINGS
+                        .iter()
+                        .find(|(table, ..)| table == spelling)
+                        .expect("a known spelling");
                     let output = bcc(
                         identity,
                         target,
-                        &PROBE.replace("ATTR", &format!("__attribute__(({written}))")),
+                        &PROBE.replace("ATTR", &format!("{open}{written}{close}")),
                     );
                     let stderr = text(&output.stderr);
                     let refused = output.status.code() == Some(1)
@@ -108,13 +125,116 @@ mod tests {
                     };
                     if !ok {
                         failures.push(format!(
-                            "{name} {target} {identity} applied={applied}: {stderr}"
+                            "{name} {spelling} {target} {identity} applied={applied}: {stderr}"
                         ));
                     }
                 }
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// Clang takes `device_kernel` for a declaration's attribute: written
+    /// only in a cast's type name it warns that it ignored it and calls
+    /// through an ordinary pointer, on every target, where bcc refused the
+    /// unit (`review3/D/d5-dk.c`).
+    #[test]
+    fn device_kernel_in_a_cast_is_ignored_as_clang_ignores_it() {
+        let cast = |attribute: &str| {
+            format!(
+                "extern void *get(void);\nint t(void) {{ return ((int ({attribute} \
+                 *)(int))get())(1); }}\n"
+            )
+        };
+        for (_, target) in TARGETS {
+            let plain = bcc("clang", target, &cast(""));
+            let kernel = bcc("clang", target, &cast("__attribute__((device_kernel))"));
+            assert_eq!(
+                kernel.status.code(),
+                Some(0),
+                "{target}: {}",
+                text(&kernel.stderr)
+            );
+            assert_eq!(text(&kernel.stdout), text(&plain.stdout), "{target}");
+        }
+    }
+
+    /// GCC's `strub("at-calls")`, and `strub` without an argument on a
+    /// function or a function type, pass the function a hidden watermark:
+    /// refused by name under GCC's identity. The other modes, and `strub`
+    /// on a variable, leave every call as it is in GCC 14's code, and bcc
+    /// compiles them as though the attribute were absent. Clang does not
+    /// know the attribute, and its code passes no watermark: under its
+    /// identity every form compiles as though absent.
+    #[test]
+    fn strub_is_refused_where_it_changes_calls() {
+        let target = "x86_64-unknown-linux-gnu";
+        let changed = [
+            "__attribute__((strub(\"at-calls\"))) int f(int a) { return a; }",
+            "__attribute__((strub)) int f(int a) { return a; }",
+            "__attribute__((strub(\"at-calls\"))) int f(int); int g(void) { return f(1); }",
+            "typedef int __attribute__((strub)) t(int); extern t *p; int g(void) { return p(1); }",
+            "int (*p)(int) __attribute__((strub(\"at-calls\"))); int g(void) { return p(1); }",
+            "extern void *q; int g(void) { return ((int (__attribute__((strub)) *)(int))q)(1); }",
+            "[[gnu::strub(\"at-calls\")]] int f(int a) { return a; }",
+        ];
+        let kept = [
+            (
+                "__attribute__((strub(\"internal\"))) int f(int a) { return a; }",
+                "int f(int a) { return a; }",
+            ),
+            (
+                "__attribute__((strub(\"callable\"))) int f(int a) { return a; }",
+                "int f(int a) { return a; }",
+            ),
+            (
+                "__attribute__((strub(\"disabled\"))) int f(int a) { return a; }",
+                "int f(int a) { return a; }",
+            ),
+            (
+                "__attribute__((strub)) int v; int g(void) { return v; }",
+                "int v; int g(void) { return v; }",
+            ),
+            (
+                "[[clang::strub]] int f(int a) { return a; }",
+                "int f(int a) { return a; }",
+            ),
+        ];
+        for source in changed {
+            let output = bcc("clang", target, source);
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "clang: {source}: {}",
+                text(&output.stderr)
+            );
+        }
+        for identity in ["gcc", "clang"] {
+            for source in changed.iter().filter(|_| identity == "gcc") {
+                let output = bcc(identity, target, source);
+                let stderr = text(&output.stderr);
+                assert_eq!(
+                    output.status.code(),
+                    Some(1),
+                    "{identity}: {source}: {stderr}"
+                );
+                assert!(stderr.contains("`strub`"), "{identity}: {source}: {stderr}");
+            }
+            for (source, plain) in kept {
+                let output = bcc(identity, target, source);
+                assert_eq!(
+                    output.status.code(),
+                    Some(0),
+                    "{identity}: {source}: {}",
+                    text(&output.stderr)
+                );
+                assert_eq!(
+                    text(&output.stdout),
+                    text(&bcc(identity, target, plain).stdout),
+                    "{identity}: {source}"
+                );
+            }
+        }
     }
 
     /// bcc's IR of `source` for `target` under `identity`.

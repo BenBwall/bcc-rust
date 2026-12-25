@@ -103,7 +103,7 @@ sseregparm | 1 | 0 | unknown to bcc
 stack_protect | 1 | 1 | StackProtect
 stdcall | 1 | 1 | Convention(X86)
 strict_flex_array | 1 | 1 | accepted: the member's -fstrict-flex-arrays level (`object_sizes/subobjects.rs`)
-strub | 1 | 0 | unknown to bcc
+strub | 1 | 0 | not implemented: "at-calls" is refused and no stack is scrubbed
 symver | 1 | 0 | unknown to bcc
 sysv_abi | 1 | 1 | Convention(SystemV)
 tainted_args | 1 | 0 | unknown to bcc
