@@ -75,7 +75,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         attribute.name.trim_matches('_')
                     );
                     let at = self.context.retain_source_start(member);
-                    self.target_refusal(message, at);
+                    self.attribute_refusal(message, at);
                     continue;
                 }
                 self.check_counted_by_argument(tag, members, attribute);
@@ -113,7 +113,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.scratch,
                 "'{name}' argument must be a simple declaration reference"
             );
-            self.target_refusal(message, at);
+            self.attribute_refusal(message, at);
             return;
         };
         if !matches!(token.kind, TokenType::Identifier) {
@@ -121,7 +121,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.scratch,
                 "'{name}' argument must be a simple declaration reference"
             );
-            self.target_refusal(message, at);
+            self.attribute_refusal(message, at);
             return;
         }
         let mut found = None;
@@ -153,7 +153,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         self.scratch,
                         "'{name}' requires a non-boolean integer type argument"
                     );
-                    self.target_refusal(message, at);
+                    self.attribute_refusal(message, at);
                 }
             },
             // A member of an earlier anonymous structure or union.
@@ -186,12 +186,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         at,
                     });
                 } else {
-                    self.error(
-                        SemanticErrorKind::InvalidTargetAttribute,
-                        at,
-                        Some(message),
-                        None,
-                    );
+                    self.error(SemanticErrorKind::AttributeError, at, Some(message), None);
                 }
             },
         }
@@ -221,7 +216,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 });
             } else {
                 self.error(
-                    SemanticErrorKind::InvalidTargetAttribute,
+                    SemanticErrorKind::AttributeError,
                     count.at,
                     Some(count.message),
                     None,
@@ -238,7 +233,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         );
         for &count in &pending {
             self.error(
-                SemanticErrorKind::InvalidTargetAttribute,
+                SemanticErrorKind::AttributeError,
                 count.at,
                 Some(count.message),
                 None,

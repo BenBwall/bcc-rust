@@ -1343,6 +1343,13 @@ pub(crate) enum SemanticErrorKind {
     /// GNU extension: GCC manual, "x86 Function Attributes", `target`.
     /// Clang extension: Clang Attributes Reference, "target".
     TargetAttribute(crate::configuration::DiagnosticGroup),
+    /// A warning about an attribute in its compiler's words (the
+    /// diagnostic's name), under that compiler's group: what an argument or
+    /// a combination of attributes means to GCC or Clang.
+    AttributeWarning(crate::configuration::DiagnosticGroup),
+    /// An attribute's argument or combination its compiler refuses, in its
+    /// words (the diagnostic's name).
+    AttributeError,
     /// A `target` attribute one compiler refuses, in its words (the
     /// diagnostic's name), as GCC refuses a part it does not know.
     /// GNU extension: GCC manual, "x86 Function Attributes", `target`.
@@ -1628,6 +1635,7 @@ impl SemanticErrorKind {
             | Self::UnknownAttribute | Self::UnknownStatementAttribute => "unknown attribute",
             | Self::IgnoredAttribute
             | Self::TargetAttribute(_)
+            | Self::AttributeWarning(_)
             | Self::AllocSizeAttribute(_)
             | Self::NonstringPlacement(_)
             | Self::TypePositionAttribute(..)
@@ -1640,6 +1648,7 @@ impl SemanticErrorKind {
             | Self::ReservedPriority => "reserved priority",
             | Self::AttributeSubject => "not a function or global variable",
             | Self::InvalidTargetAttribute => "invalid target attribute",
+            | Self::AttributeError => "invalid attribute",
             | Self::UnsupportedCopy => "copy not carried here",
             | Self::Multiversion(_) => "invalid version of a multiversioned function",
             | Self::InvalidAllocSizeAttribute => "invalid alloc_size attribute",
@@ -1971,6 +1980,8 @@ impl SemanticErrorKind {
             | Self::ReservedPriority
             | Self::AttributeSubject
             | Self::TargetAttribute(_)
+            | Self::AttributeWarning(_)
+            | Self::AttributeError
             | Self::InvalidTargetAttribute
             | Self::UnsupportedCopy
             | Self::Multiversion(_)
@@ -3757,6 +3768,16 @@ impl SemanticErrorKind {
                 "attribute only applies to functions and global variables",
                 "Clang: alias and section name a symbol, which automatic variables do not have",
             ),
+            | Self::AttributeWarning(_) => (
+                "attribute ignored",
+                "GCC Attribute Syntax and Clang Attributes Reference: the compiler takes the \
+                 attribute's argument, or its place beside the others, as the message says",
+            ),
+            | Self::AttributeError => (
+                "invalid attribute",
+                "GCC Attribute Syntax and Clang Attributes Reference: the compiler refuses the \
+                 attribute's argument, or its place beside the others, as the message says",
+            ),
             | Self::TargetAttribute(_) => (
                 "target attribute ignored",
                 "Clang Attributes Reference, target: Clang ignores an attribute whose text names \
@@ -4058,6 +4079,7 @@ impl SemanticErrorKind {
             | Self::ShadowOrBody(group)
             | Self::Parentheses(group)
             | Self::TargetAttribute(group)
+            | Self::AttributeWarning(group)
             | Self::AllocSizeAttribute(group)
             | Self::Format(group, _)
             | Self::SwitchCases(group)
@@ -4795,6 +4817,8 @@ impl ToDiagnostic for SemanticError {
                 | SemanticErrorKind::MustTail
                 | SemanticErrorKind::GccStatementAttributes
                 | SemanticErrorKind::TargetAttribute(_)
+                | SemanticErrorKind::AttributeWarning(_)
+                | SemanticErrorKind::AttributeError
                 | SemanticErrorKind::InvalidTargetAttribute
                 | SemanticErrorKind::UnsupportedCopy
                 | SemanticErrorKind::NonstringPlacement(_)

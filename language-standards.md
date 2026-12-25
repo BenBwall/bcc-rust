@@ -4580,14 +4580,18 @@ function's interface only in its "at-calls" mode, which `strub` without
 an argument means on a function or a function type: GCC passes the
 function a hidden watermark pointer and brackets its body with
 `__strub_enter` and `__strub_leave`, and calls through a pointer to such a
-type the same way. bcc refuses such a function, function type or call by
-name when it generates code, under both identities (in the GNU and
-`gnu::` spellings GCC knows; Clang does not know the attribute and keeps
-its unknown-attribute warning). "callable" and "disabled" change no code;
-"internal", and `strub` on a variable, scrub the stack inside a wrapper
-whose interface is the function's own: bcc accepts them without scrubbing
-the stack. GCC's warnings for an invalid mode, or an argument on a
-variable's `strub`, are not given.
+type the same way. Under GCC's identity bcc refuses such a function,
+function type or call by name when it generates code (in the GNU and
+`gnu::` spellings GCC knows), and gives GCC's diagnostics for the
+argument: "'strub' attribute ignored because of argument" for a mode GCC
+does not know, "ignoring attribute 'strub' because of excess arguments"
+for an argument on what is no function, and "wrong number of arguments"
+for two. "callable" and "disabled" change no code; "internal", and `strub`
+on a variable, scrub the stack inside a wrapper whose interface is the
+function's own: bcc accepts them without scrubbing the stack. Clang does
+not know the attribute, and its own build passes no watermark: under its
+identity `strub` is Clang's unknown attribute and nothing more, as with
+Clang.
 
 GCC's `copy` under its identity (Clang does not know it) gives exactly
 GCC 14's effect, measured case by case

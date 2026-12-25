@@ -786,7 +786,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             "{meaning} and {previous} attributes are not compatible"
                         );
                         let at = self.context.retain_source_start(attribute.scope_source);
-                        self.target_refusal(message, at);
+                        self.attribute_refusal(message, at);
                     },
                     | Some(_) => {},
                 }
@@ -800,7 +800,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             // GCC ranges its error over the declaration's first token.
             if let Some(at) = at {
                 let at = crate::translation_phases::Context::first_token_vector(at);
-                self.target_refusal("'ms_abi' and 'sysv_abi' attributes are not compatible", at);
+                self.attribute_refusal("'ms_abi' and 'sysv_abi' attributes are not compatible", at);
             }
         }
     }

@@ -51,7 +51,10 @@ use crate::{
             UnsupportedAttribute,
         },
     },
-    util::bump::ArenaVec,
+    util::{
+        bump::ArenaVec,
+        string_cache::StringCacheId,
+    },
 };
 
 impl<'tu> Analyzer<'_, 'tu, '_> {
@@ -292,7 +295,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// `name` on one declaration of the function `binding`, at its name.
     /// Clang: `CheckMultiVersionAdditionalRules` in
     /// `clang/lib/Sema/SemaDecl.cpp`.
-    pub(super) fn clone_inlining_conflict(&mut self, name: &str, binding: usize) {
+    pub(super) fn clone_inlining_conflict(&mut self, name: StringCacheId, binding: usize) {
+        if core::mem::replace(&mut self.attributes.declaration.reported, true) {
+            return;
+        }
+        let name = self.context.string_cache.at(name);
         let message = format_in!(
             self.scratch,
             "attribute 'target_clones' multiversioning cannot be combined with attribute '{name}'"
@@ -300,7 +307,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let at = self
             .context
             .retain_source_start(self.bindings[binding].name.source_vectors);
-        self.target_refusal(message, at);
+        self.attribute_refusal(message, at);
     }
 
     /// What each compiler does with `target_clones` and `target` on one

@@ -760,16 +760,24 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 return;
             }
         } else {
-            let name = if inlining == Inlining::Always {
+            // Clang names the attribute as written, with its namespace.
+            let base = if inlining == Inlining::Always {
                 "always_inline"
             } else {
                 "noinline"
             };
+            let spelled = match attribute.namespace {
+                | Some(namespace) => format_in!(self.scratch, "{namespace}::{base}"),
+                | None => base,
+            };
+            let name = self.context.string_cache.intern(spelled);
             if self.attributes.declaration.clones {
                 self.clone_inlining_conflict(name, binding);
                 return;
             }
-            self.attributes.declaration.inlining = Some(name);
+            if self.attributes.declaration.inlining.is_none() {
+                self.attributes.declaration.inlining = Some(name);
+            }
         }
         let attributes = self.attributes.entity(entity);
         if attributes.inlining != Inlining::Never {
@@ -2466,8 +2474,12 @@ fn follows_definition(rule: Rule, name: &str) -> bool {
 /// attributes.
 #[derive(Clone, Copy, Default)]
 pub(super) struct DeclarationClones {
-    /// The inlining attribute written, `noinline` or `always_inline`.
-    pub(super) inlining: Option<&'static str>,
+    /// The first inlining attribute written, `noinline` or `always_inline`
+    /// as spelled.
+    pub(super) inlining: Option<StringCacheId>,
+    /// Whether Clang's refusal of the two together was reported: once a
+    /// declaration.
+    pub(super) reported: bool,
     /// Whether `target_clones` is written.
     pub(super) clones:   bool,
 }

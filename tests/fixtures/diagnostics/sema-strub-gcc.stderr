@@ -1,0 +1,18 @@
+sema-strub-gcc.c:3:1: warning: 'strub' attribute ignored because of argument '1' [-Wattributes]
+    3 | __attribute__((strub(1))) int f1(int);
+      | ^~~~~~~~~~~~~
+sema-strub-gcc.c:4:1: warning: 'strub' attribute ignored because of argument '-1' [-Wattributes]
+    4 | __attribute__((strub(-1))) int f2(int);
+      | ^~~~~~~~~~~~~
+sema-strub-gcc.c:5:1: warning: 'strub' attribute ignored because of argument '"bogus"' [-Wattributes]
+    5 | __attribute__((strub("bogus"))) int f3(int);
+      | ^~~~~~~~~~~~~
+sema-strub-gcc.c:6:1: warning: ignoring attribute 'strub' because of excess arguments starting at '"at-calls"' [-Wattributes]
+    6 | __attribute__((strub("at-calls"))) int v1;
+      | ^~~~~~~~~~~~~
+sema-strub-gcc.c:7:1: warning: ignoring attribute 'strub' because of excess arguments starting at '"internal"' [-Wattributes]
+    7 | __attribute__((strub("internal"))) int v2;
+      | ^~~~~~~~~~~~~
+sema-strub-gcc.c:8:1: warning: 'strub' attribute ignored because of argument '1' [-Wattributes]
+    8 | [[gnu::strub(1)]] int f4(int);
+      | ^

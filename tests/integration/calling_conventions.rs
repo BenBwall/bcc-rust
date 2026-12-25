@@ -161,9 +161,11 @@ mod tests {
 
     /// GCC's `strub("at-calls")`, and `strub` without an argument on a
     /// function or a function type, pass the function a hidden watermark:
-    /// refused by name under both identities. The other modes, and `strub`
+    /// refused by name under GCC's identity. The other modes, and `strub`
     /// on a variable, leave every call as it is in GCC 14's code, and bcc
-    /// compiles them as though the attribute were absent.
+    /// compiles them as though the attribute were absent. Clang does not
+    /// know the attribute, and its code passes no watermark: under its
+    /// identity every form compiles as though absent.
     #[test]
     fn strub_is_refused_where_it_changes_calls() {
         let target = "x86_64-unknown-linux-gnu";
@@ -198,8 +200,17 @@ mod tests {
                 "int f(int a) { return a; }",
             ),
         ];
+        for source in changed {
+            let output = bcc("clang", target, source);
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "clang: {source}: {}",
+                text(&output.stderr)
+            );
+        }
         for identity in ["gcc", "clang"] {
-            for source in changed {
+            for source in changed.iter().filter(|_| identity == "gcc") {
                 let output = bcc(identity, target, source);
                 let stderr = text(&output.stderr);
                 assert_eq!(
