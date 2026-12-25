@@ -461,6 +461,20 @@ impl Cli {
                     .map(|path| (Role::Dependencies, path.with_extension("d"))),
             );
         }
+        // A link for Windows' MSVC target also writes the import library of
+        // a DLL and, with debug information, the program database beside
+        // the output.
+        let links = output.is_some()
+            && !generation.object
+            && !generation.assembly
+            && !self.driver.preprocess
+            && self.driver.dependencies.is_none()
+            && generation.emit.is_none();
+        if links && self.target == Target::WindowsMsvc {
+            files.extend(output.into_iter().flat_map(|output| {
+                ["lib", "pdb"].map(|extension| (Role::Output, output.with_extension(extension)))
+            }));
+        }
         files.retain(|(_, path)| path != Path::new("-"));
         files
     }

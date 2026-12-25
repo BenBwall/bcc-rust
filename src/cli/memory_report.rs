@@ -86,13 +86,8 @@ static RAN_PROGRAM: AtomicBool = AtomicBool::new(false);
 /// stdout, unless `binary_stdout` says bcc writes binary output there.
 ///
 /// The file may be none of `files`, the files the command line reads or
-/// writes. Each that exists is compared with it first, by identity, so a
-/// link counts; then the file is opened without truncating it, created if
-/// it is new, and compared again with each of `files`, so that any other
-/// spelling of it (`sub/../a.o`, another case on a file system that ignores
-/// case) now names the opened file and is found, whatever the order in
-/// which the jobs will open their outputs. Only then is it truncated; a
-/// file this request created for a refused name is removed again.
+/// writes, which [`open_report`] decides before it creates or truncates
+/// anything.
 ///
 /// # Errors
 /// The file is one of `files` or stdout with binary output, or cannot be
@@ -120,46 +115,117 @@ pub(super) fn request<'a>(
     Ok(())
 }
 
-/// Opens the report file `path` for [`request`]: refused when it is one of
-/// `files`, compared before and after opening, and truncated only then.
+/// Opens the report file `path` for [`request`], having decided first,
+/// without creating or truncating anything, that it is none of `files`.
+///
+/// A file that exists (through any symbolic link) is compared with each of
+/// `files` by identity, so a link or another spelling counts, and opened
+/// without creating or truncating it; only a regular file is then
+/// truncated, so `/dev/null`, a FIFO or a terminal take the line as an
+/// `open` for writing gives it. A file that does not exist yet is compared
+/// by where it would be created: the canonical directory of its path, or of
+/// the target of a symbolic link that dangles, and its final name, in the
+/// file system's case rule, against each of `files` placed the same way.
+/// Once created it is compared again by identity, before any job runs, and
+/// refused without removing it: nothing has been written to it, and the
+/// name is the one the command line gave the report. No path removes it.
 fn open_report<'a>(path: &Path, files: &[(Role, &'a Path)]) -> Result<File, Refusal<'a>> {
     use super::output_file::is_opened_file;
     let conflict = |role, file| Refusal::Conflict(Conflict::File(role, file));
-    if std::fs::metadata(path).is_ok()
-        && let Some(&(role, file)) = files.iter().find(|&&(_, file)| {
-            std::fs::metadata(file).is_ok()
-                && super::output_file::is_input(file, path).unwrap_or(false)
-        })
+    if let Ok(metadata) = std::fs::metadata(path) {
+        let regular = metadata.is_file();
+        if regular
+            && let Some(&(role, file)) = files.iter().find(|&&(_, file)| {
+                std::fs::metadata(file).is_ok()
+                    && super::output_file::is_input(file, path).unwrap_or(false)
+            })
+        {
+            return Err(conflict(role, file));
+        }
+        let opened = std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .map_err(Refusal::Io)?;
+        if regular {
+            if let Some(&(role, file)) = files
+                .iter()
+                .find(|&&(_, file)| is_opened_file(&opened, file))
+            {
+                return Err(conflict(role, file));
+            }
+            opened.set_len(0).map_err(Refusal::Io)?;
+        }
+        return Ok(opened);
+    }
+    if let Some(report) = location(path)
+        && let Some(&(role, file)) = files
+            .iter()
+            .find(|&&(_, file)| report.same(location(file).as_ref()))
     {
         return Err(conflict(role, file));
     }
-    let (opened, created) = match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-    {
-        | Ok(opened) => (opened, true),
-        | Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => (
-            std::fs::OpenOptions::new()
-                .write(true)
-                .open(path)
-                .map_err(Refusal::Io)?,
-            false,
-        ),
-        | Err(error) => return Err(Refusal::Io(error)),
-    };
+    let opened = File::create(path).map_err(Refusal::Io)?;
     if let Some(&(role, file)) = files
         .iter()
         .find(|&&(_, file)| is_opened_file(&opened, file))
     {
-        drop(opened);
-        if created {
-            drop(std::fs::remove_file(path));
-        }
         return Err(conflict(role, file));
     }
-    opened.set_len(0).map_err(Refusal::Io)?;
     Ok(opened)
+}
+
+/// Where a file that does not exist yet would be created: the canonical
+/// directory and the final name.
+#[expect(
+    clippy::disallowed_types,
+    reason = "Startup paths beside clap's, compared once before any job."
+)]
+struct Location {
+    directory: std::path::PathBuf,
+    name:      std::ffi::OsString,
+}
+
+impl Location {
+    /// Whether `other` is the same place, comparing names as the host's
+    /// file systems usually do: without case on Windows and macOS.
+    fn same(&self, other: Option<&Self>) -> bool {
+        let Some(other) = other else {
+            return false;
+        };
+        if self.directory != other.directory {
+            return false;
+        }
+        if cfg!(any(windows, target_os = "macos")) {
+            self.name.eq_ignore_ascii_case(&other.name)
+        } else {
+            self.name == other.name
+        }
+    }
+}
+
+/// Where `path` names a file: the target of each symbolic link it passes
+/// through (one that dangles included, whose target `open` creates), then
+/// its directory made canonical and its final name; `None` where the
+/// directory cannot be read, so that opening it fails anyway.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Startup paths beside clap's, compared once before any job."
+)]
+fn location(path: &Path) -> Option<Location> {
+    let mut path = std::path::absolute(path).ok()?;
+    // Linux's limit on the links one name may pass through.
+    for _ in 0..40 {
+        match std::fs::symlink_metadata(&path) {
+            | Ok(metadata) if metadata.file_type().is_symlink() => {
+                let target = std::fs::read_link(&path).ok()?;
+                path = path.parent()?.join(target);
+            },
+            | _ => break,
+        }
+    }
+    let name = path.file_name()?.to_owned();
+    let directory = std::fs::canonicalize(path.parent()?).ok()?;
+    Some(Location { directory, name })
 }
 
 /// Why a request for the report failed.

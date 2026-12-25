@@ -681,8 +681,8 @@ mod tests {
     /// assembly `-c` and `-S` write after the input without `-o`, the `.d`
     /// file of `-MD`, and under a personality its default executable and
     /// `-save-temps` files. Another spelling of an output that does not
-    /// exist yet (`sub/../n.o`) is found once the report file is opened,
-    /// which is then removed again, so the output is never corrupted.
+    /// exist yet (`sub/../n.o`) is found by its canonical directory and
+    /// name before anything is created, so the output is never corrupted.
     #[test]
     fn memory_report_refuses_the_files_bcc_names_itself() {
         let project = memory_report_project();
@@ -754,6 +754,41 @@ mod tests {
             );
             assert!(!path("n.o").exists(), "{report} left a file behind");
         }
+    }
+
+    /// A report file that is not a regular file takes the line as `open`
+    /// for writing gives it, untruncated: `/dev/null`, and a FIFO whose
+    /// reader gets the line. A symbolic link that dangles creates the file
+    /// it names, as `open` does.
+    #[cfg(unix)]
+    #[test]
+    fn memory_report_to_special_files_and_dangling_links() {
+        let project = memory_report_project();
+        let path = |name: &str| project.path(name);
+        let output = project.bcc(&["--memory-report=/dev/null", "-c", "good.c"]);
+        succeeds(&output);
+        assert!(path("good.o").exists());
+
+        std::os::unix::fs::symlink("target.txt", path("link.txt")).unwrap();
+        let output = project.bcc(&["--memory-report=link.txt", "-fsyntax-only", "good.c"]);
+        succeeds(&output);
+        let text = std::fs::read_to_string(path("target.txt")).unwrap();
+        assert!(text.starts_with(MEMORY_REPORT), "{text}");
+
+        let fifo = path("fifo");
+        let status = Command::new("mkfifo").arg(&fifo).status();
+        if !status.is_ok_and(|status| status.success()) {
+            eprintln!("skipping the FIFO: mkfifo is not available");
+            return;
+        }
+        let reader = std::thread::spawn({
+            let fifo = fifo.clone();
+            move || std::fs::read_to_string(fifo).unwrap()
+        });
+        let output = project.bcc(&["--memory-report=fifo", "-fsyntax-only", "good.c"]);
+        succeeds(&output);
+        let text = reader.join().unwrap();
+        assert!(text.starts_with(MEMORY_REPORT), "{text}");
     }
 
     /// Without a file the line is the last on stderr. After a program bcc
