@@ -737,6 +737,58 @@ mod tests {
         );
     }
 
+    /// GCC's errors for local register variables one statement puts in one
+    /// register twice, from GCC's `gcc.dg/pr87600-2.c`: two outputs, an
+    /// early-clobber output and an input, and one tied to another output.
+    fn gcc_rejects_one_register_used_twice() {
+        for (body, message) in [
+            (
+                "register long a asm(\"rax\"); register long b asm(\"rax\"); __asm__(\"\" : \
+                 \"=r\"(a), \"=r\"(b)); return a;",
+                "invalid hard register usage between output operands",
+            ),
+            (
+                "register long a asm(\"rax\"); register long b asm(\"rax\"); __asm__(\"\" : \
+                 \"=&r\"(a) : \"r\"(b)); return a;",
+                "invalid hard register usage between earlyclobber operand and input operand",
+            ),
+            (
+                "register long a asm(\"rax\"); register long b asm(\"rax\"); long c; __asm__(\"\" \
+                 : \"=&r\"(a), \"=r\"(c) : \"1\"(b)); return a + c;",
+                "invalid hard register usage between earlyclobber operand and input operand",
+            ),
+        ] {
+            let source = format!("long f(void) {{ {body} }}\n");
+            let output = bcc(
+                &source,
+                &[
+                    "--target=x86_64-unknown-linux-gnu",
+                    "--compiler-identity=gcc",
+                    "--diagnostic-format=gcc",
+                    "--emit=llvm",
+                ],
+            );
+            assert_eq!(output.status.code(), Some(1), "{body}");
+            assert!(
+                text(&output.stderr).contains(&format!(": error: {message}")),
+                "{body}: {}",
+                text(&output.stderr)
+            );
+        }
+        // The same register tied to itself is one variable's place.
+        let same = "long f(long v) { register long a asm(\"rax\") = v; register long b \
+                    asm(\"rax\"); __asm__(\"\" : \"=r\"(b) : \"0\"(a)); return b; }\n";
+        let output = bcc(
+            same,
+            &[
+                "--target=x86_64-unknown-linux-gnu",
+                "--compiler-identity=gcc",
+                "--emit=llvm",
+            ],
+        );
+        assert!(output.status.success(), "{}", text(&output.stderr));
+    }
+
     /// Each identity's refusals of a register variable's register: Clang's
     /// LLVM refuses a name of another width than the value's register
     /// (`%ymm3` for a `double` or 16 bytes, `%zmm3` for 32 bytes); GCC
@@ -745,6 +797,7 @@ mod tests {
     /// variable's register.
     #[test]
     fn register_variables_keep_each_identitys_rules() {
+        gcc_rejects_one_register_used_twice();
         let linux = "--target=x86_64-unknown-linux-gnu";
         for (declaration, name) in [
             ("double x asm(\"ymm3\") = *p", "YMM3"),

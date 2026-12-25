@@ -1496,7 +1496,19 @@ reads the hard register after writing `%0` sees the difference
 "0" (x));`). The GCC manual guarantees the register only for an operand
 whose constraint letter allows it ("Local Register Variables"), so a tie is
 at the edge of that guarantee; bcc places the operand there, as for every
-other role. The native back end keeps `v` to the
+other role. When the output is a register variable of the same register as
+the tied input (`register float x asm ("xmm3") = 1.5f; register float o asm
+("xmm3"); asm ("vaddss %0, %0, %0" : "=v" (o) : "0" (x));`), the two are
+still two variables to bcc under either identity: `x` reads 1.5 after the
+statement, as with Clang, where GCC 13.3 at every level reads 3, since the
+two variables share the register's value. Under GCC's identity bcc also
+gives GCC's errors for local register variables a statement puts in one
+register twice: two outputs ("invalid hard register usage between output
+operands"), an early-clobber output and an input ("... between earlyclobber
+operand and input operand") and an output and the input matched to it in
+two registers ("... between output operand and matching constraint
+operand"), as in GCC's `gcc.dg/pr87600-2.c`; under Clang's they reach
+LLVM, as in Clang. The native back end keeps `v` to the
 low sixteen registers, refuses `-masm=intel` with inline assembly by name,
 and writes Intel file-scope assembly between `.intel_syntax noprefix` and
 `.att_syntax`; see
