@@ -161,7 +161,7 @@ enum Held {
     /// the bound of a variable-length array in a type name.
     Required,
     /// It is about what GCC expands without optimizing, which the walk
-    /// decides by GCC's rule (`Flow::gcc_unoptimized`): reported unless
+    /// decides by GCC's rule (`Flow::gcc`): reported unless
     /// the walk finds it unreachable.
     Gcc,
 }
@@ -294,10 +294,12 @@ struct Flow<'s> {
     /// What Clang's check of the `case` labels asks, when the walk is for
     /// it ([`fallthrough`]).
     fallthrough:   Option<fallthrough::Facts<'s>>,
-    /// The walk is GCC's without optimization, which decides a condition
-    /// only when it is an integer constant expression and reads no object
-    /// ([`Analyzer::gcc_unoptimized_truth`]).
-    gcc_unoptimized: bool,
+    /// The walk is by GCC's rule, which decides a condition only when it
+    /// is an integer constant expression ([`Analyzer::gcc_value_of`]).
+    gcc:           bool,
+    /// The function is optimized, so GCC answers `__builtin_constant_p`
+    /// only late, after it has expanded the builtins it checks.
+    gcc_optimizes: bool,
 }
 
 /// A statement `break` or `continue` jumps out of.
@@ -347,7 +349,8 @@ impl<'s> Flow<'s> {
             changed:       false,
             leaves:        false,
             fallthrough:   None,
-            gcc_unoptimized: false,
+            gcc:           false,
+            gcc_optimizes: false,
         }
     }
 
@@ -626,7 +629,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         // GCC's checks, walked again by GCC's rule.
         let mut gcc_flow = Flow::new(scratch);
-        gcc_flow.gcc_unoptimized = true;
+        gcc_flow.gcc = true;
+        gcc_flow.gcc_optimizes = self.gcc_optimizes();
         let mut gcc = false;
         for warning in deferred
             .iter()
@@ -1036,8 +1040,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let facts = if let Some(&facts) = flow.switch_facts.get(&id) {
             facts
         } else {
-            let facts = if flow.gcc_unoptimized {
-                self.gcc_unoptimized_switch_facts(statement, condition)
+            let facts = if flow.gcc {
+                self.gcc_switch_facts(statement, condition, flow.gcc_optimizes)
             } else {
                 self.switch_facts(statement, condition)
             };
@@ -1106,18 +1110,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
     }
 
-    /// [`Self::switch_facts`] by GCC's rule without optimization
-    /// ([`Self::gcc_unoptimized_truth`]): only an integer constant
-    /// expression condition has a value, and an enumeration the labels
-    /// cover still reaches `default` and the end.
-    fn gcc_unoptimized_switch_facts(
+    /// [`Self::switch_facts`] by GCC's rule ([`Self::gcc_value_of`]): only
+    /// an integer constant expression condition has a value, and an
+    /// enumeration the labels cover still reaches `default` and the end.
+    fn gcc_switch_facts(
         &mut self,
         statement: &'tu Statement<'tu>,
         condition: ExpressionSlot<'tu>,
+        optimizes: bool,
     ) -> SwitchFacts {
         let value = super::statements::slot_expression(condition)
-            .map(|e| self.expression_info(e))
-            .and_then(|info| info.integer.filter(|_| info.ice));
+            .and_then(|e| Self::gcc_value_of(self.expression_info(e), optimizes));
         let mut has_default = false;
         let mut covered = false;
         if let Some(labels) = self.switch_labels(statement) {
@@ -1128,9 +1131,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     | S::CaseRange(range) => self.case_value_range(range.lower, range.upper),
                     | _ => None,
                 };
-                covered |= value.zip(bounds).is_some_and(|(value, (low, high))| {
-                    Self::in_case_range(value, low, high)
-                });
+                covered |= value
+                    .zip(bounds)
+                    .is_some_and(|(value, (low, high))| Self::in_case_range(value, low, high));
             }
         }
         SwitchFacts {

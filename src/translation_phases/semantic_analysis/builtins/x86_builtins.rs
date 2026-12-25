@@ -283,8 +283,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 if gcc
                     && (self.gcc_never_expands() || self.gcc_optimizes() && self.folded_away()) => {
             },
-            | EnclosingOperands::Evaluated
-                if gcc && let Some(anchor) = self.innermost_sizeof() =>
+            | EnclosingOperands::Evaluated if gcc && let Some(anchor) = self.innermost_sizeof() =>
                 self.error_where_gcc_expands(anchor, kind, value.source_vectors),
             // Clang's range check is a `DiagRuntimeBehavior` warning, given
             // only where its control-flow graph reaches the code; it takes
