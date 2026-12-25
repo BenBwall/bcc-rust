@@ -144,6 +144,10 @@ const NOT_DEFAULT: &[G] = &[
 ];
 
 /// What the walk keeps between the full expressions it checks.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent state of the one walk in progress"
+)]
 pub(super) struct ConversionState<'tu, 's> {
     /// A group this walk reports may be on, under Clang's rules.
     pub(super) on:       bool,
@@ -656,15 +660,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     }
                 }
             },
-            // A compound literal's elements finish as full expressions of
-            // their own, walked apart.
-            | E::CompoundLiteral { .. } => {},
             | E::Builtin(builtin) =>
                 for operand in builtin.operands {
                     if let SyntaxOperand::Expression(operand) = *operand {
                         push(self, operand, false, None);
                     }
                 },
+            // A compound literal's elements finish as full expressions of
+            // their own, walked apart.
             | _ => {},
         }
         // The operands of `&&`, `||` and `!` convert to a truth value

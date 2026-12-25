@@ -1356,7 +1356,7 @@ void f(int x, unsigned v)                  {{
             let operators = [" + (s * (", " - (u + (", " / (l - (", " & (c | ("];
             let mut open = String::new();
             for index in 0..levels {
-                open.push_str("i");
+                open.push('i');
                 open.push_str(operators[index % operators.len()]);
             }
             format!(
