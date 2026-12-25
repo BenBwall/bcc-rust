@@ -964,19 +964,16 @@ blockers fixed and asked for the following.
     variable-length array declaration's bound, where Clang accepts the
     immediate; and `_mm512_add_round_ps`, which bcc does not provide.
   - Fixed later ([regression sweep of 2026-12-24](regression-sweep-2026-12-24.md),
-    F1): an immediate in code a constant condition leaves out. Clang's
-    range check waits for its control-flow graph (`0 && E`, `1 ? 0 : E`,
-    `if (0)` and code after `return` pass; a `__builtin_constant_p`
-    operand and a selection's operands still report it, as in Clang), and
-    under the GCC identity the checks skip what GCC folds away before it
-    expands a builtin, at the level bcc runs at (GCC reads an object only
-    when it optimizes; without optimization bcc decides only integer
-    constant expression conditions). Still refused under the GCC
-    identity, which GCC accepts: the forms the sweep's O3 lists, among
-    them an unselected `_Generic` association. Under the Clang identity
-    an out-of-range immediate in a type name's variable-length array
-    bound compiles only for the immediates the header generator lists as
-    used as Clang's instruction uses them (`EXACT_OUT_OF_RANGE`).
+    F1), under the Clang identity: an immediate in code a constant
+    condition leaves out. Clang's range check waits for its control-flow
+    graph (`0 && E`, `1 ? 0 : E`, `if (0)` and code after `return` pass; a
+    `__builtin_constant_p` operand and a selection's operands still report
+    it, as in Clang), and in a type name's variable-length array bound
+    only the immediates the header generator lists as used as Clang's
+    instruction uses them (`EXACT_OUT_OF_RANGE`) compile. Still open
+    under the GCC identity, which checks every evaluated immediate as
+    before: the dead code GCC drops before it expands a builtin (the
+    sweep's O3 says what a rule must meet).
   - Open: a floating immediate such as `1.5`, which GCC and Clang convert
     to `int` (`review5/bad/b8`). bcc's headers use the immediate in
     integer arithmetic: `__BCC_IMM` (`(I) & 0`) and the index arithmetic

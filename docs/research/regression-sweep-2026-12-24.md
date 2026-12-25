@@ -175,93 +175,65 @@ so these figures bound a trend rather than measure it.
 
 ## Fixes
 
-### F1: immediates in code a constant condition leaves out
+### F1: Clang's immediate range check in code that does not run
 
 An out-of-range intrinsic immediate was an error wherever it appeared, under
-both identities. Clang 23 and GCC 14 accept it in code that does not run,
-each by its own rule, and refuse it in code that runs:
+both identities. Clang 23 accepts it in code its control-flow graph does
+not reach: its range check (`-Wargument-outside-range`) is a
+`DiagRuntimeBehavior` warning, given only where the graph reaches the
+code. Under the Clang identity bcc now queues it in the same reachability
+walk (`warn_if_reachable`, anchored at the header's own `sizeof`, which the
+walk visits), so `0 && E`, `1 ? 0 : E`, `if (0)`, `while (0)` and code after
+`return` pass. A `__builtin_constant_p` operand and the operands of
+`_Generic` and `__builtin_choose_expr`, which Clang's graph does not hold,
+still report it, as Clang does; so do the scale and rounding-operand
+errors, which are hard errors in Clang.
 
-- Clang's range check (`-Wargument-outside-range`) is a
-  `DiagRuntimeBehavior` warning: it waits for Clang's control-flow graph
-  and is given only where the graph reaches the code. bcc now queues it in
-  the same reachability walk (`warn_if_reachable`, anchored at the header's
-  own `sizeof`, which the walk visits), so `0 && E`, `1 ? 0 : E`, `if (0)`
-  and code after `return` pass. A `__builtin_constant_p` operand and the
-  operands of `_Generic` and `__builtin_choose_expr`, which Clang's graph
-  does not hold, still report it, as Clang does; so do the scale and
-  rounding-operand errors, which are hard errors in Clang.
-- GCC checks an immediate when it expands the builtin, after its fold has
-  dropped code that cannot run, and what that fold knows depends on the
-  level. Measured on a matrix of 23 kinds of condition (an integer
-  literal, an enumeration constant, a macro, a `sizeof` comparison, a cast
-  of a floating constant, a floating constant, address comparisons with
-  null and between objects, `__builtin_constant_p`, C23 `constexpr`, a
-  `const` local, a `static const` object, five string-literal reads, five
-  compound-literal reads and a statement expression) in eleven forms
-  (`if`, `?:`, `&&`, `||`, `while`, `for`, `switch`, and code after
-  `return`, `goto` and `__builtin_abort ()`) at `-O0`, at `-O2` and at
-  `-O2` under `#pragma GCC optimize ("O0")`, with GCC 13.3 (GCC 14.2 for
-  `constexpr`): an integer constant expression drops the code at every
-  level, but GCC reads an object, a string literal's element or a
-  compound literal only when it optimizes, so such a condition keeps the
-  code it guards at `-O0` (an error) and drops it from `-O1`.
-  bcc's emission model folds as Clang's code generation does, reading
-  objects at every level, so under the GCC identity that fold now decides
-  only in a function GCC optimizes (by the command line, or its own
-  `optimize` attribute or pragma). Otherwise the check waits for the end
-  of the function, where the reachability walk runs again by GCC's rule:
-  a condition or `switch` value is decided only when it is an integer
-  constant expression (C99 §6.6p6), and, in an optimized function, does
-  not ask `__builtin_constant_p`, which GCC answers late then. Each arm
-  is judged by its own controlling conditions; code after a jump or a
-  call that does not return is dropped until a label the walk reaches,
-  and a constant loop's body and a constant `switch`'s unselected cases
-  are dropped as GCC drops them. What no level expands is skipped at
-  once: the operand an integer constant `&&` or `||` skips,
-  `__builtin_choose_expr`'s unselected operand and a
-  `__builtin_constant_p` operand. bcc still refuses some code GCC drops
-  (O3), never the reverse. `gcc_checks_immediates_in_the_code_its_fold_keeps`
-  commits the matrix: GCC's verdict and bcc's in every cell, at the three
-  levels. The reviewer's matrices of 58 conditions in 18 forms at nine
-  levels (`-O0`, `-O1`, `-O2`, `-Os`, `-Og`, and `optimize` attributes and
-  pragmas each way) hold no cell GCC rejects and bcc accepts, and none
-  that bcc rejects and `main` accepted.
+The GCC identity checks immediates exactly as `main` does: every
+evaluated immediate is an error, though GCC checks one only as it expands
+the builtin, after it has dropped dead code. Three rounds of review found
+a rule for what GCC drops that accepted something GCC rejects, each time
+for a new reason, so this pull request leaves the GCC identity alone; O3
+records what a future rule must meet.
 
-Over the 36 programs `regression_sweep.py immediates-corpus` writes (three
-intrinsics, a range immediate, a wide range immediate and a gather scale,
-each in twelve contexts), compiled at `-mavx512f -O0 -c` by each identity
-against Clang 23.1.5 and GCC 13.3 (`regression_sweep.py immediates`, 72
-comparisons): on `main` 34 differ, 10 under the Clang identity (`extract`
-and `shuffle` after `return`, `0 && E`, `1 ? 0 : E`, `if (0)` and
-`while (0)`; a gather scale is a hard error in Clang too) and 24 under the
-GCC identity (each intrinsic in those five contexts and in
-`__builtin_choose_expr`, `__builtin_constant_p` and an unselected
-`_Generic` association). With the fix, 3 differ, all under the GCC
-identity and all refusals of what GCC accepts: each intrinsic in an
-unselected `_Generic` association (O3); every Clang-identity cell agrees.
-`immediates_are_checked_as_each_compiler_checks_them` gains 20 cases.
+The reachability walk does not visit a type name, so where an immediate
+stands in the bound of a variable-length array in a cast, `va_arg` or
+compound literal type, Clang 23 gives no error and evaluates the bound,
+and so it does under `sizeof` and `typeof` of such a type. bcc compiles
+such a program only where its header uses the out-of-range value as
+Clang's instruction does: the generator lists those immediates
+(`EXACT_OUT_OF_RANGE` in `scripts/generate_avx512_headers.py`, which gives
+their check the code plus 200), and every other immediate, a new one
+included, keeps its range error wherever bcc's code might run
+(`Held::Required`; for `sizeof` and `typeof`, whenever the operand is
+evaluated). `exact_out_of_range_immediates_match_clang` runs each listed
+immediate at raw values out of its range (`2^w` to `2^w + 2`, 255 to 257,
+300, 511, 1000, -1, `INT_MAX` and `INT_MIN`, 232 cases) on the
+interpreter everywhere and on the LLVM and native back ends where the
+processor has AVX-512, against the pinned Clang's output recorded on this
+host; it also requires the fixture's cases to name exactly the immediates
+the headers mark, and the generator refuses to list one without a range
+check. Listing `_mm512_getmant_ps`'s interval as well makes it fail.
 
-The reachability walk that queues Clang's check does not visit a type
-name, so where an immediate stands in the bound of a variable-length
-array in a cast, `va_arg` or compound literal type, Clang 23 gives no
-error and evaluates the bound, and so it does under `sizeof` and `typeof`
-of such a type. bcc compiles such a program only where its header uses
-the out-of-range value as Clang's instruction does: the generator lists
-those immediates (`EXACT_OUT_OF_RANGE` in
-`scripts/generate_avx512_headers.py`, which gives their check the code
-plus 200), and every other immediate, a new one included, keeps its range
-error wherever bcc's code might run (`Held::Required`; for `sizeof` and
-`typeof`, whenever the operand is evaluated). `_mm512_getmant_ps`'s
-interval is not listed: Clang encodes `(sign << 2) | interval` as the
+That interval is not listed: Clang encodes `(sign << 2) | interval` as the
 instruction's immediate, so interval bits above the two the instruction
 reads spill into the sign control (`vgetmantps $0x14` for interval 20
 turns `-2.75` into `1.375`), while bcc's header passes interval and sign
-apart and gave `-1.375`; it is refused again, as on `main`, and now under
-`sizeof` and `typeof` too, which `main` accepted. Over 382 cases in each
-of six positions (the reviewer's harness), the 1,288 that bcc accepts give
-Clang 23's results on 200 inputs on all eight of bcc's configurations
-(LLVM at `-O0` and `-O2`, `--opt=bcc`, native at `-O0` and `-O2`, direct
-objects, and assembly through `as`). The code differs, not what it
+apart and gave `-1.375`. It is refused in the cast, `va_arg` and compound
+literal positions, as on `main`, and now under `sizeof` and `typeof` too,
+where `main` accepted it: 8 cases newly refused against `main` in the
+reviewer's harness (intervals 16, 20, 255 and 300 in each of the two).
+For 20, 255 and 300 `main` computed a wrong value, so the refusal replaces
+wrong code; for 16, whose bits above the field are 0 in the sign control,
+`main` matched Clang, and those two refusals drop correct code. The rule
+cannot let 16 through without a special case for one value of one
+immediate, so it does not.
+
+Over 382 cases in each of six positions (the reviewer's harness), the
+1,288 that bcc accepts give Clang 23's results on 200 inputs on all eight
+of bcc's configurations (LLVM at `-O0` and `-O2`, `--opt=bcc`, native at
+`-O0` and `-O2`, direct objects, and assembly through `as`), and so do
+1,458 cases at the extended values above. The code differs, not what it
 computes: for `_mm512_shuffle_epi32`, Clang's objects shuffle with
 `vpshufd $236` (only the 64-bit element `[0]` matters), bcc's LLVM `-O2`
 object reads its two lanes with `vmovd` and `vpextrd $3`, and bcc's other
@@ -272,6 +244,19 @@ Clang 23 (a compound literal's elements and VLA type, an evaluated
 association and its type, a statement expression, an array designator,
 a block-scope VLA and its typedef, a parameter's VLA bound,
 `_Static_assert`) reports where Clang reports.
+
+Over the 36 programs `regression_sweep.py immediates-corpus` writes (three
+intrinsics, a range immediate, a wide range immediate and a gather scale,
+each in twelve contexts), compiled at `-mavx512f -O0 -c` by each identity
+against Clang 23.1.5 and GCC 13.3 (`regression_sweep.py immediates`, 72
+comparisons): on `main` 34 differ, 10 under the Clang identity (`extract`
+and `shuffle` after `return`, `0 && E`, `1 ? 0 : E`, `if (0)` and
+`while (0)`; a gather scale is a hard error in Clang too) and 24 under the
+GCC identity (each intrinsic in those five contexts and in
+`__builtin_choose_expr`, `__builtin_constant_p` and an unselected
+`_Generic` association). With the fix the Clang identity agrees in all 36
+and the GCC identity still differs in the same 24, as on `main` (O3).
+`immediates_are_checked_as_each_compiler_checks_them` gains 13 cases.
 
 ## Observations
 
@@ -302,45 +287,46 @@ SLEEF's tests pass. Not a correctness defect.
 
 ### O3: immediates bcc refuses where a reference compiler takes them
 
-After F1, bcc's GCC identity still refuses an out-of-range immediate in
-these places, where GCC 13.3 and 14.2 drop the code before they expand the
-builtin and accept the program at `-O0` and `-O2` (each refused on the
-baseline and `main` too, with `-mavx512f -c`):
+Under the GCC identity bcc checks every evaluated immediate, as `main`
+does, so it refuses an out-of-range immediate in code GCC drops before it
+expands the builtin (`if (0)`, `0 && E`, `1 ? 0 : E`, after `return`, a
+`while (0)` body, `__builtin_choose_expr`'s unselected operand, a
+`__builtin_constant_p` operand, an unselected `_Generic` association, an
+`always_inline` function called only from such code), which GCC 13.3 and
+14.2 accept. Each is a refusal where GCC compiles, never an acceptance
+where GCC refuses. Three attempts in this pull request to skip what GCC
+drops each accepted programs GCC rejects, and were taken out. A future
+rule must meet, as the three reviews of #566 found:
 
-```c
-#include <immintrin.h>
-int g, h;
-/* an unselected _Generic association */
-int f1(__m512i a) { return _Generic(0, int: 0, default: _mm512_cmp_epi32_mask(a, a, 8)); }
-/* an always_inline function called only from code GCC drops */
-static inline __attribute__((always_inline)) int f2(__m512i a) { return _mm512_cmp_epi32_mask(a, a, 8); }
-int f3(__m512i a) { return 0 && f2(a); }
-/* conditions GCC folds that are no integer constant expression */
-int f4(__m512i a) { if (&g == &h) return _mm512_cmp_epi32_mask(a, a, 8); return 0; }
-int f5(__m512i a) { if (0.0) return _mm512_cmp_epi32_mask(a, a, 8); return 0; }
-```
-
-Each is a refusal where GCC compiles, never an acceptance where GCC
-refuses. The `_Generic` association is checked before bcc knows which
-association is selected, so every association counts as expanded (the
-selected one must); an `always_inline` body is checked where it is
-defined, before its callers are known; and without optimization bcc
-decides only integer constant expression conditions, while GCC also folds
-an address comparison, a comparison of an object's address with null and
-a floating constant (and, when it optimizes, what code generation's fold
-does not decide, such as a constant loop's body under `-O2` with a
-`const` condition).
+- It never accepts a program GCC rejects at the level bcc runs at, by the
+  command line or a function's own `optimize` attribute or pragma.
+- Its gate is the measured matrix of the third review (`mx3`: 47 kinds
+  of condition in 29 forms, three immediates, at nine levels: `-O0`,
+  `-O1`, `-O2`, `-Os`, `-Og`, and `optimize` attributes and pragmas each
+  way, under GNU C11 and C2x), with the earlier `mx` and `mx2`: zero cells
+  GCC rejects and bcc accepts, and zero newly refused against `main`.
+- The traps found so far: without optimization GCC reads no object, so a
+  `const` local or a file-scope `const` object, a string literal's
+  element, a compound literal and a statement expression keep the code
+  they guard (bcc's emission model folds them, as Clang's code generation
+  does); `__builtin_constant_p` of an object is 0 to GCC without
+  optimization and 1 to bcc, so `!__builtin_constant_p (n)` reverses the
+  arm; GCC answers `__builtin_constant_p` only late when it optimizes; a
+  function's own `optimize` level decides, including for a nested
+  function inside one; and a skip judged per function rather than per arm
+  makes later arms depend on earlier ones.
 
 Under the Clang identity, of the reviewer's 382 out-of-range cases in
 each type-name position, all of which Clang 23 compiles, bcc refuses
-190, each refused on `main` too (in the cast, `va_arg` and compound
-literal positions; under `sizeof` and `typeof` four of them, getmant's
-interval, are new, F1): 166 range errors, from 128- and 256-bit
-intrinsics whose immediates bcc checks with their builtins and from the
-AVX-512 immediates not shown to compute as Clang's instruction, and 24
-"invalid vector operation" errors that follow from intrinsics missing
-from bcc's headers: `_mm512_shufflehi_epi16`, `_mm512_reduce_ps`,
-`_mm512_range_ps` and `_mm512_dbsad_epu8`.
+190, each refused on `main` too except getmant's interval under `sizeof`
+and `typeof` (F1): 166 range errors, from 128- and 256-bit intrinsics
+whose immediates bcc checks with their builtins and from the AVX-512
+immediates not shown to compute as Clang's instruction, and 24 "invalid
+vector operation" errors that follow from intrinsics missing from bcc's
+headers: `_mm512_shufflehi_epi16`, `_mm512_reduce_ps`, `_mm512_range_ps`
+and `_mm512_dbsad_epu8`. Clang also compiles `_mm512_getmant_ps (v, 0,
+INT_MIN)` in an evaluated position, where `(sign << 2) | interval` wraps
+into range; bcc refuses it, as `main` does.
 
 ### O4: the workspace cleaner and queued builds
 
