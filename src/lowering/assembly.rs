@@ -127,6 +127,15 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
         let source = statement.source_vectors;
         let facts = self.assembly_facts(statement, source)?;
         let facts = &facts;
+        if self.unit.context.configuration.compiler_identity().rules()
+            == crate::configuration::RuleSet::Gcc
+            && let Some(kind) = self.register_variable_conflict(facts)
+        {
+            return Err(LoweringError {
+                kind,
+                source: Some(source),
+            });
+        }
         let count = facts.operands.iter().map(stack_items).sum::<usize>();
         let mut items = ArenaVec::with_capacity_in(count, self.scratch);
         for _ in 0..count {
@@ -472,6 +481,72 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
             *borrowed |= mask;
         }
         Ok(pinned)
+    }
+
+    /// GCC's errors for local register variables that one statement puts in
+    /// one register twice: an early-clobber output and an input (an input
+    /// tied to another output included), checked first as GCC does, then
+    /// two outputs, an output's register being its own variable's or that
+    /// of an input tied to it. The tie of two registers is checked as the
+    /// outputs are lowered. GNU extension: GCC manual, "Local Register
+    /// Variables"; GCC's own tests, `gcc.dg/pr87600-2.c`.
+    fn register_variable_conflict(&self, facts: &AsmFacts<'tu>) -> Option<LoweringErrorKind> {
+        let local = |operand: &AsmOperandFacts<'tu>| match self.register_variable_operand(operand) {
+            | Some((register, false)) => Some(register),
+            | _ => None,
+        };
+        let outputs = facts
+            .operands
+            .iter()
+            .filter(|operand| operand.role.writes());
+        let output_register = |index: usize, operand: &AsmOperandFacts<'tu>| {
+            local(operand).or_else(|| {
+                let index = u32::try_from(index).ok()?;
+                facts
+                    .operands
+                    .iter()
+                    .filter(|input| input.kind == AsmOperandKind::Tied(index))
+                    .find_map(local)
+            })
+        };
+        for (index, output) in outputs.clone().enumerate() {
+            let Some(register) = output_register(index, output).filter(|_| output.early_clobber)
+            else {
+                continue;
+            };
+            let clash = facts
+                .operands
+                .iter()
+                .filter(|input| !input.role.writes())
+                .any(|input| {
+                    let tied_here = u32::try_from(index)
+                        .is_ok_and(|index| input.kind == AsmOperandKind::Tied(index));
+                    !tied_here && local(input).is_some_and(|other| same_register(register, other))
+                });
+            if clash {
+                return Some(LoweringErrorKind::AsmRegisterVariableEarlyClobber);
+            }
+        }
+        let registers: ArenaVec<'_, Option<RegisterVariable>> = {
+            let mut registers = ArenaVec::new_in(self.scratch);
+            registers.extend(
+                outputs
+                    .enumerate()
+                    .map(|(index, output)| output_register(index, output)),
+            );
+            registers
+        };
+        for (index, register) in registers.iter().enumerate() {
+            if let Some(register) = register
+                && registers[..index]
+                    .iter()
+                    .flatten()
+                    .any(|&other| same_register(*register, other))
+            {
+                return Some(LoweringErrorKind::AsmRegisterVariableOutputs);
+            }
+        }
+        None
     }
 
     /// The outputs, as a set of output numbers, that are global register

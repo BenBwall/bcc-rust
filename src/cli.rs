@@ -157,13 +157,12 @@ fn run_arguments(arguments: Vec<std::ffi::OsString>) -> Result<i32, MainError> {
             .collect();
         if let Err(refusal) = memory_report::request(file.as_deref(), &files, args.binary_stdout())
         {
-            let path = file.as_deref().unwrap_or(std::path::Path::new(""));
             driver::report(
                 &args,
                 driver::Severity::Error,
                 format_args!(
-                    "cannot write the memory report to '{}': {refusal}",
-                    path.display()
+                    "cannot write the memory report to {}: {refusal}",
+                    memory_report::Destination::named(file.as_deref())
                 ),
             );
             return Ok(1);

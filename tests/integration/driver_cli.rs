@@ -833,6 +833,96 @@ mod tests {
         }
     }
 
+    /// Processes given the same report file at once all succeed, as with
+    /// any file they all write: one that finds the file already created
+    /// takes it as an existing one, checked against its own command line.
+    /// Each appends its whole line in one `write`, so the file holds only
+    /// complete lines, however their lengths differ (a larger input commits
+    /// more, so its numbers are longer), and at least one.
+    #[cfg(unix)]
+    #[test]
+    fn memory_report_from_several_processes_at_once() {
+        let project = memory_report_project();
+        let big = format!("int big[] = {{ {} }};\n", "1, ".repeat(200_000));
+        std::fs::write(project.path("big.c"), big).unwrap();
+        // `bcc: memory report: peak-committed-bytes=N`, then
+        // ` peak-resident-bytes=N` where `/proc` gives it.
+        let number =
+            |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+        let complete = |line: &str| {
+            line.strip_prefix(MEMORY_REPORT).is_some_and(|rest| {
+                match rest.split_once(" peak-resident-bytes=") {
+                    | Some((committed, resident)) => number(committed) && number(resident),
+                    | None => !cfg!(target_os = "linux") && number(rest),
+                }
+            })
+        };
+        for round in 0..20 {
+            for existing in [false, true] {
+                if existing {
+                    std::fs::write(project.path("par.txt"), "an earlier report\n").unwrap();
+                } else {
+                    drop(std::fs::remove_file(project.path("par.txt")));
+                }
+                let mut children: Vec<_> = ["good.c", "big.c", "good.c", "big.c"]
+                    .iter()
+                    .map(|input| {
+                        project
+                            .command(&["--memory-report=par.txt", "-fsyntax-only", input])
+                            .stderr(Stdio::piped())
+                            .spawn()
+                            .unwrap()
+                    })
+                    .collect();
+                for child in children.drain(..) {
+                    let output = child.wait_with_output().unwrap();
+                    assert!(
+                        output.status.success(),
+                        "round {round}: {}",
+                        stderr(&output)
+                    );
+                }
+                let text = std::fs::read_to_string(project.path("par.txt")).unwrap();
+                assert!(text.ends_with('\n'), "round {round}: {text:?}");
+                assert!(text.lines().count() >= 1, "round {round}: {text:?}");
+                assert!(text.lines().all(complete), "round {round}: {text:?}");
+            }
+        }
+    }
+
+    /// Stderr redirected to an output of the command line is refused as the
+    /// report's destination, for the bare option and for a file that is
+    /// stderr itself, as stdout is; a link that dangles into a missing
+    /// directory is that directory's error.
+    #[cfg(unix)]
+    #[test]
+    fn memory_report_to_stderr_onto_an_output_and_into_missing_directories() {
+        let project = memory_report_project();
+        for option in ["--memory-report", "--memory-report=/dev/stderr"] {
+            let log = std::fs::File::create(project.path("x.o")).unwrap();
+            let status = project
+                .command(&[option, "-c", "good.c", "-o", "x.o"])
+                .stderr(log)
+                .status()
+                .unwrap();
+            assert_eq!(status.code(), Some(1), "{option}");
+            let text = std::fs::read_to_string(project.path("x.o")).unwrap();
+            assert!(
+                text.contains("it is the output file 'x.o'"),
+                "{option}: {text}"
+            );
+            assert!(!text.contains(MEMORY_REPORT), "{option}: {text}");
+        }
+        std::os::unix::fs::symlink("missing/dir/report.txt", project.path("dangling")).unwrap();
+        let output = project.bcc(&["--memory-report=dangling", "-fsyntax-only", "good.c"]);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            stderr(&output).contains("(os error 2)"),
+            "{}",
+            stderr(&output)
+        );
+    }
+
     /// A report file that is not a regular file takes the line as `open`
     /// for writing gives it, untruncated: `/dev/null`, and a FIFO whose
     /// reader gets the line. A symbolic link that dangles creates the file
