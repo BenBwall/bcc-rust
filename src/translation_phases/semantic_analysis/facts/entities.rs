@@ -61,7 +61,10 @@ use crate::{
 pub(crate) enum RegisterVariable {
     /// A general register, by hardware encoding.
     General(u8),
-    /// Another register the compiler accepts (SSE, x87, MMX, mask), which
+    /// An SSE register by number, and the bytes its name spells (16 for
+    /// `xmm`, 32 for `ymm`, 64 for `zmm`).
+    Sse { register: u8, bytes: u8 },
+    /// Another register the compiler accepts (x87, MMX, mask), which
     /// lowering does not place operands in.
     Other,
 }
@@ -320,8 +323,11 @@ impl<'tu> EntityFacts<'tu> {
                 && let Some(name) = request.name
             {
                 let rules = context.configuration.compiler_identity().rules();
-                let register = match register_variable(name, rules) {
+                let avx512 = context.configuration.code_options().x86_features.avx512();
+                let register = match register_variable(name, rules, avx512) {
                     | RegisterName::General(register) => RegisterVariable::General(register),
+                    | RegisterName::Sse { register, bytes } =>
+                        RegisterVariable::Sse { register, bytes },
                     | _ => RegisterVariable::Other,
                 };
                 register_variables.push((binding, register));
@@ -685,10 +691,38 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 continue;
             };
             let rules = self.context.configuration.compiler_identity().rules();
-            let kind = match register_variable(text, rules) {
+            let avx512 = self
+                .context
+                .configuration
+                .code_options()
+                .x86_features
+                .avx512();
+            let kind = match register_variable(text, rules, avx512) {
                 | RegisterName::General(register) => {
                     _ = self
                         .register_variables
+                        .insert(self.bindings.len() - 1, register);
+                    continue;
+                },
+                // GCC holds a 16- or 32-byte value in `%xmm16`-`%xmm31`
+                // only with AVX-512VL's forms of the instructions.
+                | RegisterName::Sse { register, .. }
+                    if rules == RuleSet::Gcc
+                        && register >= 16
+                        && !self
+                            .context
+                            .configuration
+                            .code_options()
+                            .x86_features
+                            .avx512vl()
+                        && self
+                            .types
+                            .layout(self.bindings[self.bindings.len() - 1].ty)
+                            .is_some_and(|layout| matches!(layout.size, 16 | 32)) =>
+                    SemanticErrorKind::RegisterUnsuitableType,
+                | RegisterName::Sse { register, .. } => {
+                    _ = self
+                        .sse_register_variables
                         .insert(self.bindings.len() - 1, register);
                     continue;
                 },

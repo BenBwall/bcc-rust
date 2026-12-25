@@ -14,6 +14,14 @@
 //! (`--interpret`, TCC's `-run`) may have left a line unfinished, so after
 //! one the report starts with a newline of its own. The last request
 //! wins, and a file that is stderr itself goes to stderr as without one. A
+//! file that is stdout itself (`/dev/stdout`, or the file stdout is
+//! redirected to) is not truncated either: the line follows everything else
+//! bcc writes there, unless bcc writes binary output there (an object, an
+//! executable or bitcode to `-o -`, `--emit=llvm-bc`), which a line would
+//! corrupt, and the option is then a driver error before any job. So is a
+//! file the command line reads or writes, named or derived (an input, the
+//! output, the dependency file, the object `-c` names after its input),
+//! which the report would overwrite or be overwritten by ([`request`]). A
 //! process killed by a signal leaves the file empty.
 //!
 //! The committed peak comes from the counts every region keeps
@@ -53,8 +61,16 @@ use std::{
 /// Whether a step of the command line asked for the report.
 static REQUESTED: AtomicBool = AtomicBool::new(false);
 
-/// The file the report goes to, if the option named one.
-static FILE: Mutex<Option<File>> = Mutex::new(None);
+/// Where the report goes when not to stderr.
+static SINK: Mutex<Option<Sink>> = Mutex::new(None);
+
+/// A destination of the report other than stderr.
+enum Sink {
+    /// The file the option named.
+    File(File),
+    /// A file that is stdout itself, which the line follows.
+    Stdout,
+}
 
 /// Whether bcc ran a program whose output reached its stderr.
 static RAN_PROGRAM: AtomicBool = AtomicBool::new(false);
@@ -64,22 +80,195 @@ static RAN_PROGRAM: AtomicBool = AtomicBool::new(false);
 /// and a driver personality whose own parser read `-Xbcc
 /// --memory-report[=FILE]` calls it before its plan's first step. The last
 /// request wins: the file of an earlier one is not written to. A file that
-/// is stderr itself (`/dev/stderr`, or the file stderr is redirected to) is
-/// not opened, which would truncate stderr's output, and the report goes to
-/// stderr as without a file.
+/// is stderr or stdout itself (`/dev/stderr`, or the file stderr is
+/// redirected to) is not opened, which would truncate that stream's output:
+/// the report goes to stderr as without a file, or follows the output on
+/// stdout, unless `binary_stdout` says bcc writes binary output there.
+///
+/// The file may be none of `files`, the files the command line reads or
+/// writes, which [`open_report`] decides before it creates or truncates
+/// anything.
 ///
 /// # Errors
-/// The file cannot be created.
-pub(super) fn request(file: Option<&Path>) -> std::io::Result<()> {
-    let created = match file {
-        | Some(path) if !is_stderr(path) => Some(File::create(path)?),
-        | _ => None,
+/// The file is one of `files` or stdout with binary output, or cannot be
+/// opened.
+pub(super) fn request<'a>(
+    file: Option<&Path>,
+    files: &[(Role, &'a Path)],
+    binary_stdout: bool,
+) -> Result<(), Refusal<'a>> {
+    let sink = match file {
+        | Some(path) if is_stream(path, Stream::Stderr) => None,
+        | Some(path) if is_stream(path, Stream::Stdout) => {
+            if binary_stdout {
+                return Err(Refusal::Conflict(Conflict::BinaryStdout));
+            }
+            // Stdout redirected to a file the command line writes or reads
+            // (`-o x.o > x.o`) would take the line into that file.
+            if let Some(&(role, file)) = files
+                .iter()
+                .find(|&&(_, file)| is_stream(file, Stream::Stdout))
+            {
+                return Err(Refusal::Conflict(Conflict::File(role, file)));
+            }
+            Some(Sink::Stdout)
+        },
+        | Some(path) => Some(Sink::File(open_report(path, files)?)),
+        | None => None,
     };
-    *FILE
+    *SINK
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = created;
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = sink;
     REQUESTED.store(true, Ordering::Relaxed);
     Ok(())
+}
+
+/// Opens the report file `path` for [`request`], having decided first,
+/// without creating or truncating anything, that it is none of `files`.
+///
+/// A file that exists (through any symbolic link) is compared with each of
+/// `files` by identity, so a link or another spelling counts, and opened
+/// without creating or truncating it; only a regular file is then
+/// truncated, so `/dev/null`, a FIFO or a terminal take the line as an
+/// `open` for writing gives it. A file that does not exist yet is compared
+/// by where it would be created: the canonical directory of its path, or of
+/// the target of a symbolic link that dangles, and its final name, in the
+/// file system's case rule, against each of `files` placed the same way,
+/// and then created exclusively (`O_EXCL`), so that a file or link that
+/// appeared at the name since is an error rather than truncated. Once
+/// created it is compared again by identity, before any job runs, and
+/// refused without removing it: nothing has been written to it, and the
+/// name is the one the command line gave the report. No path removes it.
+fn open_report<'a>(path: &Path, files: &[(Role, &'a Path)]) -> Result<File, Refusal<'a>> {
+    use super::output_file::is_opened_file;
+    let conflict = |role, file| Refusal::Conflict(Conflict::File(role, file));
+    if let Ok(metadata) = std::fs::metadata(path) {
+        let regular = metadata.is_file();
+        if regular
+            && let Some(&(role, file)) = files.iter().find(|&&(_, file)| {
+                std::fs::metadata(file).is_ok()
+                    && super::output_file::is_input(file, path).unwrap_or(false)
+            })
+        {
+            return Err(conflict(role, file));
+        }
+        let opened = std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .map_err(Refusal::Io)?;
+        if regular {
+            if let Some(&(role, file)) = files
+                .iter()
+                .find(|&&(_, file)| is_opened_file(&opened, file))
+            {
+                return Err(conflict(role, file));
+            }
+            opened.set_len(0).map_err(Refusal::Io)?;
+        }
+        return Ok(opened);
+    }
+    let report = location(path);
+    if let Some(report) = &report
+        && let Some(&(role, file)) = files
+            .iter()
+            .find(|&&(_, file)| report.same(location(file).as_ref()))
+    {
+        return Err(conflict(role, file));
+    }
+    // Created exclusively, at the end of any dangling link: whatever
+    // appeared there since the checks (a link to an input) is an error,
+    // never truncated.
+    let target = report.as_ref().map_or(path, |report| report.path.as_path());
+    let opened = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)
+        .map_err(Refusal::Io)?;
+    if let Some(&(role, file)) = files
+        .iter()
+        .find(|&&(_, file)| is_opened_file(&opened, file))
+    {
+        return Err(conflict(role, file));
+    }
+    Ok(opened)
+}
+
+/// Where a file that does not exist yet would be created: the canonical
+/// directory and the final name.
+#[expect(
+    clippy::disallowed_types,
+    reason = "Startup paths beside clap's, compared once before any job."
+)]
+struct Location {
+    directory: std::path::PathBuf,
+    name:      std::ffi::OsString,
+    /// The path the links lead to, which `open` would create.
+    path:      std::path::PathBuf,
+}
+
+impl Location {
+    /// Whether `other` is the same place, comparing names as the host's
+    /// file systems usually do: without case on Windows and macOS.
+    fn same(&self, other: Option<&Self>) -> bool {
+        let Some(other) = other else {
+            return false;
+        };
+        if self.directory != other.directory {
+            return false;
+        }
+        if cfg!(any(windows, target_os = "macos")) {
+            self.name.eq_ignore_ascii_case(&other.name)
+        } else {
+            self.name == other.name
+        }
+    }
+}
+
+/// Where `path` names a file: the target of each symbolic link it passes
+/// through (one that dangles included, whose target `open` creates), then
+/// its directory made canonical and its final name; `None` where the
+/// directory cannot be read, so that opening it fails anyway.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Startup paths beside clap's, compared once before any job."
+)]
+fn location(path: &Path) -> Option<Location> {
+    let mut path = std::path::absolute(path).ok()?;
+    // Linux's limit on the links one name may pass through.
+    for _ in 0..40 {
+        match std::fs::symlink_metadata(&path) {
+            | Ok(metadata) if metadata.file_type().is_symlink() => {
+                let target = std::fs::read_link(&path).ok()?;
+                path = path.parent()?.join(target);
+            },
+            | _ => break,
+        }
+    }
+    let name = path.file_name()?.to_owned();
+    let directory = std::fs::canonicalize(path.parent()?).ok()?;
+    Some(Location {
+        directory,
+        name,
+        path,
+    })
+}
+
+/// Why a request for the report failed.
+#[derive(Debug)]
+pub(super) enum Refusal<'a> {
+    /// The file is one bcc reads or writes, or stdout with binary output.
+    Conflict(Conflict<'a>),
+    /// The file cannot be opened.
+    Io(std::io::Error),
+}
+
+impl std::fmt::Display for Refusal<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            | Self::Conflict(conflict) => conflict.fmt(f),
+            | Self::Io(error) => error.fmt(f),
+        }
+    }
 }
 
 /// Where `--memory-report` sends the report.
@@ -114,9 +303,56 @@ impl<'a> Destination<'a> {
     }
 }
 
-/// Whether `path` names the file stderr writes to.
+/// What bcc reads or writes at a path of its command line.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Role {
+    /// An input file.
+    Input,
+    /// The output (`-o`).
+    Output,
+    /// The dependency file (`-MF`).
+    Dependencies,
+}
+
+impl Role {
+    /// How a diagnostic names a file of this role.
+    const fn name(self) -> &'static str {
+        match self {
+            | Self::Input => "input file",
+            | Self::Output => "output file",
+            | Self::Dependencies => "dependency file",
+        }
+    }
+}
+
+/// Why the report cannot go to the file a request names.
+#[derive(Debug)]
+pub(super) enum Conflict<'a> {
+    /// The file is stdout, where bcc writes binary output.
+    BinaryStdout,
+    /// The command line reads or writes the file as `role`.
+    File(Role, &'a Path),
+}
+
+impl std::fmt::Display for Conflict<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            | Self::BinaryStdout => f.write_str("it is stdout, where bcc writes binary output"),
+            | Self::File(role, path) => write!(f, "it is the {} '{}'", role.name(), path.display()),
+        }
+    }
+}
+
+/// A standard stream the report file may name.
+#[derive(Clone, Copy)]
+enum Stream {
+    Stdout,
+    Stderr,
+}
+
+/// Whether `path` names the file `stream` writes to.
 #[cfg(unix)]
-fn is_stderr(path: &Path) -> bool {
+fn is_stream(path: &Path, stream: Stream) -> bool {
     use std::os::{
         fd::AsFd as _,
         unix::fs::MetadataExt as _,
@@ -124,18 +360,22 @@ fn is_stderr(path: &Path) -> bool {
     let Ok(target) = std::fs::metadata(path) else {
         return false;
     };
-    let Ok(stderr) = std::io::stderr().as_fd().try_clone_to_owned() else {
+    let descriptor = match stream {
+        | Stream::Stdout => std::io::stdout().as_fd().try_clone_to_owned(),
+        | Stream::Stderr => std::io::stderr().as_fd().try_clone_to_owned(),
+    };
+    let Ok(descriptor) = descriptor else {
         return false;
     };
-    File::from(stderr)
+    File::from(descriptor)
         .metadata()
-        .is_ok_and(|stderr| stderr.dev() == target.dev() && stderr.ino() == target.ino())
+        .is_ok_and(|stream| stream.dev() == target.dev() && stream.ino() == target.ino())
 }
 
-/// Whether `path` names the file stderr writes to; Windows has no name for
-/// a process's own stderr, so a file is always a file of its own.
+/// Whether `path` names the file `stream` writes to; Windows has no name
+/// for a process's own streams, so a file is always a file of its own.
 #[cfg(not(unix))]
-fn is_stderr(_: &Path) -> bool {
+fn is_stream(_: &Path, _: Stream) -> bool {
     false
 }
 
@@ -146,11 +386,14 @@ pub(super) fn note_program_ran() {
 }
 
 /// Writes the report line, if a step asked for it. `main` calls it last,
-/// after any error message of its own.
+/// after any error message of its own. A report file or stdout that cannot
+/// take the line (`/dev/full`) is an error on stderr, and `false` tells
+/// `main` to fail a run that otherwise succeeded.
 #[doc(hidden)]
-pub fn print() {
+#[must_use]
+pub fn print() -> bool {
     if !REQUESTED.load(Ordering::Relaxed) {
-        return;
+        return true;
     }
     let committed = crate::util::vm::accounting::process_peak();
     #[cfg(target_os = "linux")]
@@ -164,18 +407,34 @@ pub fn print() {
         }
         writeln!(out)
     };
-    let mut file = FILE
+    let mut sink = SINK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(file) = file.as_mut() {
-        drop(write(file));
-        return;
+    let written = match sink.as_mut() {
+        | Some(Sink::File(file)) => write(file),
+        | Some(Sink::Stdout) => {
+            let mut stdout = std::io::stdout().lock();
+            if RAN_PROGRAM.load(Ordering::Relaxed) {
+                drop(writeln!(stdout));
+            }
+            write(&mut stdout).and_then(|()| stdout.flush())
+        },
+        | None => {
+            let mut stderr = std::io::stderr().lock();
+            if RAN_PROGRAM.load(Ordering::Relaxed) {
+                drop(writeln!(stderr));
+            }
+            drop(write(&mut stderr));
+            Ok(())
+        },
+    };
+    if let Err(error) = &written {
+        drop(writeln!(
+            std::io::stderr().lock(),
+            "error: cannot write the memory report: {error}"
+        ));
     }
-    let mut stderr = std::io::stderr().lock();
-    if RAN_PROGRAM.load(Ordering::Relaxed) {
-        drop(writeln!(stderr));
-    }
-    drop(write(&mut stderr));
+    written.is_ok()
 }
 
 /// The process's peak resident set in bytes (`VmHWM`), read into a buffer

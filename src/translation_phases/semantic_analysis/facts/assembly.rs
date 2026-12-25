@@ -85,6 +85,9 @@ pub(crate) struct AsmOperandFacts<'tu> {
     pub(crate) expression:    &'tu Expression<'tu>,
     pub(crate) role:          AsmRole,
     pub(crate) kind:          AsmOperandKind,
+    /// The constraint's string literal as written, which Clang's
+    /// diagnostics quote.
+    pub(crate) constraint:    crate::util::string_cache::StringCacheId,
     /// `&`: the output is written before every input is read, so it shares
     /// no register with an input.
     pub(crate) early_clobber: bool,
@@ -135,6 +138,11 @@ pub(crate) enum AsmRegisterClass {
     General(u16),
     /// `x` and `v`: an SSE register.
     Sse,
+    /// `x` and `v` holding a vector of 32 or 64 bytes: a `%ymm` or `%zmm`
+    /// register, which AVX or AVX-512F gives. `extended` is `v`, whose
+    /// registers include `%zmm16`-`%zmm31`.
+    /// GNU extension: GCC manual, "Machine Constraints", x86 family.
+    Vector { extended: bool },
     /// `A`, `f`, `t`, `u`, `y` and `Y…`: register pairs, the x87 stack and
     /// MMX, which analysis accepts and lowering refuses.
     Other(u8),

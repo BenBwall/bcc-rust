@@ -75,7 +75,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return true;
         };
         let source = label.source_vectors;
-        let register = register_variable(text, rules);
+        let avx512 = self
+            .context
+            .configuration
+            .code_options()
+            .x86_features
+            .avx512();
+        let register = register_variable(text, rules, avx512);
         let errors = self.hard_errors;
         let mut warnings = [None; 2];
         let variable = match (rules, register) {
@@ -232,7 +238,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let wide = self.types.layout(ty).is_none_or(|layout| layout.size > 8);
         let preserved = match variable {
             | RegisterVariable::General(register) => self.preserved_by_calls(register) && !wide,
-            | RegisterVariable::Other => false,
+            | RegisterVariable::Sse { .. } | RegisterVariable::Other => false,
         };
         let clobbered = (!preserved).then_some(SemanticErrorKind::GlobalRegisterCallClobbered);
         let shared = (matches!(variable, RegisterVariable::General(_))

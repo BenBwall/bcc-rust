@@ -25,7 +25,8 @@ pub(super) struct Constraint<'c> {
     pub(super) early_clobber: bool,
     /// General registers by hardware encoding.
     pub(super) general:       u16,
-    pub(super) sse:           bool,
+    /// The SSE registers `x` or `v` allow.
+    pub(super) sse:           Option<SseRegisters>,
     /// The first register class letter analysis accepts but lowering does
     /// not implement.
     pub(super) other:         Option<u8>,
@@ -37,6 +38,17 @@ pub(super) struct Constraint<'c> {
     pub(super) ranges:        u16,
     pub(super) tied:          Option<Tie<'c>>,
     pub(super) flag:          Option<AsmCondition>,
+}
+
+/// The SSE registers a constraint allows. GNU extension: GCC manual,
+/// "Machine Constraints", x86 family.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum SseRegisters {
+    /// `x`: `%xmm0`-`%xmm15`.
+    Low,
+    /// `v`: any SSE register, `%xmm16`-`%xmm31` included where AVX-512
+    /// gives them.
+    Extended,
 }
 
 /// The output operand an input shares its location with.
@@ -209,7 +221,12 @@ fn letter_location(letter: u8, constraint: &mut Constraint<'_>) -> Option<()> {
         | b'S' => general(1 << 6),
         | b'D' => general(1 << 7),
         | b'x' | b'v' => {
-            constraint.sse = true;
+            let registers = if letter == b'v' {
+                SseRegisters::Extended
+            } else {
+                SseRegisters::Low
+            };
+            constraint.sse = constraint.sse.max(Some(registers));
             None
         },
         | b'A' | b'f' | b't' | b'u' | b'y' | b'k' => {

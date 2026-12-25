@@ -154,48 +154,51 @@ struct SplitNotes {
               unit has written so far are independent facts."
 )]
 pub(crate) struct Emitter<'o, 'm, 'ir> {
-    pub(crate) module:    &'m Module<'ir>,
-    pub(crate) out:       &'o mut dyn Write,
-    elf:                  bool,
+    pub(crate) module:       &'m Module<'ir>,
+    pub(crate) out:          &'o mut dyn Write,
+    elf:                     bool,
     /// Whether the code is for a shared library, whose calls reach a
     /// preemptible function through its PLT stub.
-    pic:                  bool,
-    target:               Target,
+    pic:                     bool,
+    target:                  Target,
     /// The symbols code reaches through a `.refptr` stub on COFF, whose
     /// stubs follow the data.
-    stubs:                ArenaSet<'o, Symbol>,
+    stubs:                   ArenaSet<'o, Symbol>,
+    /// Whether the file-scope assembly is Intel syntax (`-masm=intel`),
+    /// which the listing brackets with `.intel_syntax noprefix`.
+    pub(crate) intel_syntax: bool,
     /// The next number an inline assembly `${:uid}` (GCC's `%=`) takes,
     /// unique in the listing.
-    asm_uid:              u32,
+    asm_uid:                 u32,
     /// The next number a [`MInst::SjljSetjmp`]'s resume labels take, unique
     /// in the listing.
-    resume_uid:           u32,
+    resume_uid:              u32,
     /// The next number a stack protector's check label takes, unique in
     /// the listing.
-    guard_uid:            u32,
+    guard_uid:               u32,
     /// The next number a split-stack allocation's labels take, after its
     /// function's number.
-    split_uid:            u32,
+    split_uid:               u32,
     /// What `-fsplit-stack` asks and what the unit's functions did.
-    split_stack:          SplitNotes,
+    split_stack:             SplitNotes,
     /// What each listing line of a function is for, when asked.
-    recorder:             Option<ListingRecorder<'o>>,
+    recorder:                Option<ListingRecorder<'o>>,
     /// The debug information `-g` asks for.
-    debug:                Option<DebugWriter<'o, 'm, 'ir>>,
+    debug:                   Option<DebugWriter<'o, 'm, 'ir>>,
     /// Where the unwind directives go, if anywhere.
-    unwind:               Unwind,
+    unwind:                  Unwind,
     /// Whether `.cfi_sections .debug_frame` is written.
-    cfi_sections_written: bool,
+    cfi_sections_written:    bool,
     /// Whether a function's CIE reaches the personality through
     /// `DW.ref.__gcc_personality_v0` (position-independent code), rather
     /// than by its absolute address (`-fno-pic`).
-    indirect_personality: bool,
+    indirect_personality:    bool,
     /// Whether a function named the personality, so the unit defines
     /// `DW.ref.__gcc_personality_v0` if it is reached through that.
-    personality_named:    bool,
+    personality_named:       bool,
     /// The landing pad of each call of the function being written, if it
     /// has landing pads, in order (`emit/exceptions.rs`).
-    call_sites:           ArenaVec<'o, Option<MBlock>>,
+    call_sites:              ArenaVec<'o, Option<MBlock>>,
 }
 
 /// What becomes of each function's call-frame information: the same
@@ -261,6 +264,7 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             pic,
             target,
             stubs: ArenaSet::with_hasher_in(rustc_hash::FxBuildHasher, arena),
+            intel_syntax: false,
             asm_uid: 0,
             resume_uid: 0,
             guard_uid: 0,
@@ -384,13 +388,17 @@ impl<'o, 'm, 'ir> Emitter<'o, 'm, 'ir> {
             debug.header(self.out)?;
         }
         // File-scope assembly follows verbatim, in source order and before
-        // every function and object as Clang places it, then AT&T syntax
-        // again. GNU extension: GCC manual, "Basic Asm".
+        // every function and object as Clang places it, in the syntax
+        // `-masm` names (Intel's switched on for it), then AT&T syntax again.
+        // GNU extension: GCC manual, "Basic Asm".
         let blocks = self.module.module_asm();
         if blocks.is_empty() {
             return Ok(());
         }
         writeln!(self.out, "{MODULE_ASM_START}")?;
+        if self.intel_syntax {
+            writeln!(self.out, "\t.intel_syntax noprefix")?;
+        }
         for text in blocks {
             self.out.write_str(text)?;
             if !text.ends_with('\n') {
@@ -2301,7 +2309,23 @@ fn write_asm_operand(
             | Some(b'V') => out.write_str(register.name(Width::B64)),
             | Some(b'z') => out.write_char(width.suffix()),
             | Some(b'a') => write!(out, "({})", RegName(register, Width::B64)),
+            // An SSE register's `%ymm` and `%zmm` names.
+            | Some(b't') => write!(out, "%ymm{}", register.index() - 16),
+            | Some(b'g') => write!(out, "%zmm{}", register.index() - 16),
             | _ => write!(out, "{}", RegName(register, width)),
+        },
+        // A vector register by the name of its width, or the width the
+        // modifier asks: `x` the `%xmm`, `t` the `%ymm`, `g` the `%zmm` one.
+        | AsmLocation::Vector(register, bytes) => {
+            let prefix = match modifier {
+                | Some(b'x') => "xmm",
+                | Some(b't') => "ymm",
+                | Some(b'g') => "zmm",
+                | _ if bytes == 64 => "zmm",
+                | _ => "ymm",
+            };
+            // The general registers come first in `PReg`'s numbering.
+            write!(out, "%{prefix}{}", register.index() - 16)
         },
         // The top of the x87 stack is `%st`, as GCC and Clang print it.
         | AsmLocation::X87(0) => out.write_str("%st"),

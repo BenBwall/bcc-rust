@@ -16,8 +16,12 @@ pub(in crate::translation_phases::semantic_analysis) enum RegisterName {
     /// A general register, by hardware encoding, which an `asm` operand
     /// can be placed in.
     General(u8),
-    /// A register the compiler accepts that is no general register (SSE,
-    /// MMX, x87, mask), which lowering does not place operands in.
+    /// An SSE register, `%xmm`, `%ymm` or `%zmm` by number, and the bytes
+    /// its name spells (16, 32 or 64), which a vector `asm` operand can be
+    /// placed in.
+    Sse { register: u8, bytes: u8 },
+    /// A register the compiler accepts that is no general or SSE register
+    /// (MMX, x87, mask), which lowering does not place operands in.
     Other,
     /// No register: GCC's "invalid register name", Clang's "unknown
     /// register name".
@@ -37,9 +41,12 @@ const GCC_REGISTERS: usize = 92;
 /// variable under `rules`, as `gcc -m64` and the bundled Clang 23 accept
 /// them: GCC takes the extended general registers by their 64-bit names
 /// alone and `sil`-`bpl`; Clang takes `r8d`-`r15b` but not `sil`-`bpl`.
+/// GCC takes `%xmm16`-`%xmm31` where the command line enables AVX-512F
+/// (`avx512`), as its register file then has them.
 pub(in crate::translation_phases::semantic_analysis) fn register_variable(
     name: &str,
     rules: RuleSet,
+    avx512: bool,
 ) -> RegisterName {
     let name = name.strip_prefix('%').unwrap_or(name);
     let clang = rules == RuleSet::Clang;
@@ -100,8 +107,11 @@ pub(in crate::translation_phases::semantic_analysis) fn register_variable(
         };
     }
     if let Some(register) = numbered(name, &["xmm", "ymm", "zmm"], 32) {
-        return if clang || register < 16 {
-            RegisterName::Other
+        return if clang || register < 16 || avx512 {
+            RegisterName::Sse {
+                register: u8::try_from(register).expect("32 SSE registers"),
+                bytes:    sse_bytes(name),
+            }
         } else {
             RegisterName::Inaccessible
         };
@@ -326,6 +336,16 @@ pub(super) fn general(name: &str) -> Option<u32> {
 }
 
 /// The number of a register named `prefix` and a decimal below `count`.
+/// The bytes an SSE register's name spells: 16 for `xmm`, 32 for `ymm`,
+/// 64 for `zmm`.
+fn sse_bytes(name: &str) -> u8 {
+    match name.as_bytes().first() {
+        | Some(b'y') => 32,
+        | Some(b'z') => 64,
+        | _ => 16,
+    }
+}
+
 fn numbered(name: &str, prefixes: &[&str], count: u32) -> Option<u32> {
     let number = prefixes
         .iter()

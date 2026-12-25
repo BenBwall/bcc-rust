@@ -104,6 +104,30 @@ pub(crate) enum LoweringErrorKind {
         builtin: &'static str,
         feature: &'static str,
     },
+    /// An `asm` operand of 32 (64) bytes in an `x` or `v` register, in a
+    /// function without AVX (AVX-512F), whose registers hold at most 16
+    /// (32) bytes: GCC's "impossible constraint", Clang's "invalid input
+    /// size" or "invalid output size" for the constraint as written.
+    /// GNU extension: GCC manual, "Machine Constraints", x86 family.
+    AsmVectorSize {
+        output:     bool,
+        constraint: StringCacheId,
+    },
+    /// Clang's identity: a local register variable whose register name is of
+    /// another width than its value's (`%xmm3` for a 32-byte vector, `%ymm3`
+    /// for a `double`), which Clang passes to LLVM as written and LLVM
+    /// refuses; GCC takes the name as the whole register. `register` is its
+    /// number and `bytes` the width its name spells (16 for `xmm`).
+    /// GNU extension: GCC manual, "Local Register Variables".
+    AsmRegisterVariableSize {
+        register: u8,
+        bytes:    u8,
+    },
+    /// GCC's identity: an output and the input that matches it are local
+    /// register variables of two registers, which GCC rejects as "invalid
+    /// hard register usage between output operand and matching constraint
+    /// operand". GNU extension: GCC manual, "Local Register Variables".
+    AsmTiedRegisterVariables,
     /// `caller` calls the external function `routine` by name, or reads the
     /// external object, which the unit gives to something else
     /// (`runtime_calls.rs`).
@@ -532,6 +556,11 @@ impl LoweringErrorKind {
                 "an always_inline function needs a target feature the calling function lacks",
             | Self::BuiltinFeature { .. } =>
                 "a builtin needs a target feature the calling function lacks",
+            | Self::AsmVectorSize { .. } => "impossible constraint in 'asm'",
+            | Self::AsmRegisterVariableSize { .. } =>
+                "a register variable's register does not match its type",
+            | Self::AsmTiedRegisterVariables =>
+                "invalid hard register usage between output operand and matching constraint operand",
             | Self::RuntimeName { .. } => "a runtime symbol's name is taken",
             | Self::MustTailCleanup => "cannot perform a tail call from this return statement",
         }
@@ -604,6 +633,25 @@ impl ToDiagnostic for LoweringError {
                          support for '{feature}'"
                     )
                 }
+            },
+            | LoweringErrorKind::AsmVectorSize { output, constraint }
+                if context.configuration.compiler_identity() != CompilerIdentity::Gcc =>
+            {
+                let constraint = context.string_cache.at(constraint).trim_matches('"');
+                let role = if output { "output" } else { "input" };
+                format_in!(arena, "invalid {role} size for constraint '{constraint}'")
+            },
+            | LoweringErrorKind::AsmRegisterVariableSize { register, bytes } => {
+                let (lower, upper) = match bytes {
+                    | 32 => ('y', 'Y'),
+                    | 64 => ('z', 'Z'),
+                    | _ => ('x', 'X'),
+                };
+                format_in!(
+                    arena,
+                    "register '{upper}MM{register}' allocated for constraint \
+                     '{{{lower}mm{register}}}' does not match required type"
+                )
             },
             | LoweringErrorKind::BuiltinFeature { builtin, feature } =>
                 if context.configuration.compiler_identity() == CompilerIdentity::Gcc {

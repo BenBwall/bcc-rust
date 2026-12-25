@@ -161,6 +161,11 @@ pub(super) fn request_link(
 }
 
 impl DependencyRequest {
+    /// The file the rules go to, or `None` for stdout.
+    pub(super) fn destination(&self) -> Option<&Path> {
+        self.destination.as_deref()
+    }
+
     /// The clang options that write these rules for an input the bundled
     /// clang reads: `-M`/`-MM` for a dependency job (`only`), `-MD`/`-MMD`
     /// beside its output, to the same file and for the same targets as a C
