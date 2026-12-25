@@ -313,7 +313,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | catalog::Rule::Unsupported(capability) => Some(capability),
                 | catalog::Rule::Naked if !self.gcc_identity() => Some(UnsupportedAttribute::Naked),
                 | catalog::Rule::Copy => {
-                    self.check_type_copy(attribute);
+                    self.note_copy(specifier, attribute);
                     None
                 },
                 | catalog::Rule::Ignored => {

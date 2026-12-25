@@ -1868,10 +1868,33 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         attributes::AvailabilityLevel::None,
                     );
                 }
-                let explicit_alignment = if self.semantic_errors == errors_before {
+                let mut explicit_alignment = if self.semantic_errors == errors_before {
                     self.explicit_member_alignment(member.extensions, d.attributes, d.declarator)
                 } else {
                     0
+                };
+                // GCC's `copy` carries an alignment and packing to a member.
+                let mut packed = packed;
+                let mut copied = 0;
+                if self.gcc_identity() {
+                    let mut lists = self.declaration_attribute_lists(member.extensions, None);
+                    lists.extend(self.declaration_attribute_lists(d.attributes, d.declarator));
+                    if let Some((alignment, packs)) = self.member_copy(
+                        &lists,
+                        ty,
+                        d.bitfield_width.is_some(),
+                        packed,
+                        explicit_alignment,
+                    ) {
+                        packed |= packs;
+                        copied = alignment;
+                    }
+                }
+                let ty = if copied == 0 {
+                    ty
+                } else {
+                    explicit_alignment = copied;
+                    ty.with_alignment(copied)
                 };
                 if let Some(name) = d.declarator.and_then(Declarator::identifier)
                     && let Some(level) =

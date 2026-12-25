@@ -1,20 +1,20 @@
-"""Measure which attributes GCC 14's `copy` attribute transfers, for each
-kind of declaration it is written on.
+"""Measure which attributes GCC 14's `copy` attribute transfers from a
+function to a function and from a variable to a variable.
 
 Every attribute GCC 14 knows on x86-64 Linux (`catalog/gcc.rs`) is written,
 with a valid argument list (`attribute_type_positions.ARGUMENTS` and the
 table below), on a source declaration, and `copy` names that source on a
-destination of the same kind: a function, a variable, a structure member
-(copying a variable), and a structure definition (`copy((struct S *)0)`).
-For a variable and a member the attribute is also written on the source
-variable's structure type instead. GCC copied the attribute when it takes
-it on the source (`__builtin_has_attribute`) and the destination then has
-it too.
+destination of the same kind. GCC copied the attribute when it takes it on
+the source (`__builtin_has_attribute`) and the destination then has it too;
+GCC runs with `-fcf-protection=none`, so a driver's default does not decide
+`nocf_check`. This decides which written attributes bcc applies again on
+the destination; what they then do, and the layout `copy` carries, is
+measured by effect (`scripts/gcc_copy_effects.py`).
 
 `src/translation_phases/semantic_analysis/attributes/catalog/copy.rs`
-holds the result between its `// gcc-copy:start` and `:end` markers; bcc's
-GCC identity applies through `copy` exactly what this records. `--write`
-rewrites it, `--check` compares it; both need a GCC 14 driver (`--gcc`).
+holds the result between its `// gcc-copy:start` and `:end` markers.
+`--write` rewrites it, `--check` compares it; both need a GCC 14 driver
+(`--gcc`).
 """
 import argparse
 from pathlib import Path
@@ -50,13 +50,6 @@ KINDS = (
     ("FUNCTION", "ATTR int src(int, const char *, ...);",
      "__attribute__((copy(src))) int dst(int, const char *, ...);", "src", "dst"),
     ("VARIABLE", "ATTR int src;", "__attribute__((copy(src))) int dst;", "src", "dst"),
-    ("MEMBER", "ATTR int src;", "struct D { char c; __attribute__((copy(src))) int dst; } d;", "src", "d.dst"),
-    ("TYPE", "struct ATTR S { char c; int i; } s;",
-     "struct __attribute__((copy((struct S *)0))) D { char c; int i; } d;", "s", "d"),
-    ("VARIABLE_FROM_TYPE", "struct ATTR S { char c; int i; }; struct S src;",
-     "__attribute__((copy(src))) int dst;", "*(struct S *)0", "dst"),
-    ("MEMBER_FROM_TYPE", "struct ATTR S { char c; int i; }; struct S src;",
-     "struct D { char c; __attribute__((copy(src))) int dst; } d;", "*(struct S *)0", "d.dst"),
 )
 
 
@@ -71,7 +64,7 @@ def copied(job):
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "probe.c"
         path.write_text(probe)
-        result = subprocess.run([ARGS.gcc, "-std=gnu17", "-w", "-S", "-o", "-", str(path)],
+        result = subprocess.run([ARGS.gcc, "-std=gnu17", "-fcf-protection=none", "-w", "-S", "-o", "-", str(path)],
                                 capture_output=True, text=True)
     if result.returncode != 0:
         return False

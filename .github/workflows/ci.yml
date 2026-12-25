@@ -68,6 +68,8 @@ jobs:
         run: python3 scripts/calling_convention_effects.py --check --only gcc --gcc gcc-14
       - name: What GCC 14's copy attribute carries
         run: python3 scripts/gcc_copy_attributes.py --check --gcc gcc-14
+      - name: The effect of GCC 14's copy attribute, case by case
+        run: python3 scripts/gcc_copy_effects.py --check --gcc gcc-14
       - name: GCC type-position attribute verdicts match GCC 14
         run: python3 scripts/attribute_type_positions.py --check --only gcc --gcc gcc-14
 

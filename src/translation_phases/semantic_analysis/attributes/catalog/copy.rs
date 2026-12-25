@@ -1,15 +1,17 @@
-//! What GCC 14's `copy` attribute transfers from the declaration it names
-//! to the one it is written on, for each kind of declaration, as
-//! `scripts/gcc_copy_attributes.py` measured it with
-//! `__builtin_has_attribute`: GCC copies a function's attributes but those
-//! that change its linkage, visibility or inlining (`alias`, `weak`,
-//! `visibility`, `always_inline`, `noinline`, `deprecated`,
-//! `target_clones`), a variable's but `deprecated`, `vector_size`,
-//! `visibility` and the weak ones, and a type's but `deprecated`; from the
-//! structure type of a variable it names, `aligned` (and onto a member
-//! `packed` too). CI checks the table against GCC 14.
-//! GNU extension: GCC manual, "Common Function Attributes", "Common
-//! Variable Attributes" and "Common Type Attributes", `copy`.
+//! Which written attributes GCC 14's `copy` carries from a function to a
+//! function and from a variable to a variable, as
+//! `scripts/gcc_copy_attributes.py` measured them with
+//! `__builtin_has_attribute` (under `-fcf-protection=none`): bcc's GCC
+//! identity applies these again on the declaration `copy` is written on
+//! (`attributes/copy.rs`). GCC carries a function's attributes but those of
+//! linkage, visibility and inlining (`alias`, `weak`, `visibility`,
+//! `always_inline`, `noinline`, `deprecated`, `target_clones`), and a
+//! variable's but `deprecated`, `vector_size`, `visibility` and the weak
+//! ones. What `copy` then does, alignment and packing included, is measured
+//! by its effect (`tests/fixtures/semantic/gcc-copy-effects.list`). CI checks
+//! both against GCC 14.
+//! GNU extension: GCC manual, "Common Function Attributes" and "Common
+//! Variable Attributes", `copy`.
 
 // gcc-copy:start
 pub(super) const FUNCTION: &[&str] = &[
@@ -48,7 +50,6 @@ pub(super) const FUNCTION: &[&str] = &[
     "no_split_stack",
     "no_stack_limit",
     "no_stack_protector",
-    "nocf_check",
     "noclone",
     "nodirect_extern_access",
     "noipa",
@@ -101,37 +102,5 @@ pub(super) const VARIABLE: &[&str] = &[
     "tls_model",
     "unused",
     "used",
-];
-pub(super) const MEMBER: &[&str] = &[
-    "aligned",
-    "hardbool",
-    "may_alias",
-    "patchable_function_entry",
-    "tls_model",
-    "unused",
-];
-pub(super) const TYPE: &[&str] = &[
-    "aligned",
-    "designated_init",
-    "gcc_struct",
-    "may_alias",
-    "ms_struct",
-    "packed",
-    "scalar_storage_order",
-    "transaction_callable",
-    "transaction_safe",
-    "unused",
-    "visibility",
-    "warn_if_not_aligned",
-    "warn_unused",
-];
-pub(super) const VARIABLE_FROM_TYPE: &[&str] = &["aligned", "may_alias", "unused", "visibility"];
-pub(super) const MEMBER_FROM_TYPE: &[&str] = &[
-    "aligned",
-    "may_alias",
-    "packed",
-    "unused",
-    "visibility",
-    "warn_if_not_aligned",
 ];
 // gcc-copy:end

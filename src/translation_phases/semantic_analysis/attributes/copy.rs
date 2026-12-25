@@ -1,15 +1,29 @@
-//! GCC's `copy` under its identity: the attributes the named declaration
-//! (or, for a structure definition, the structure type `(struct S *)0`
-//! points to) was declared with apply to the declaration `copy` is written
-//! on, exactly those GCC 14 copies for that kind of declaration
-//! (`catalog/copy.rs`, measured). bcc applies each as though it were written
-//! there: the entity attributes through their own handlers
-//! (`entity_attribute_list`), `aligned` and `packed` through layout
-//! (`Analyzer::copied_layout`). A copied attribute whose effect lives
-//! elsewhere (a calling convention other than the target's own, a
-//! representation, a record's bit-field layout or byte order, `hardbool`),
-//! or an argument bcc does not resolve, is refused by name, so that no
-//! effect a call or a layout needs is dropped. Clang does not know `copy`.
+//! GCC's `copy` under its identity, as GCC 14 applies it, measured by its
+//! effect (`tests/fixtures/semantic/gcc-copy/`, recorded from GCC 14's
+//! code): bcc carries the effect in the cases it can prove and refuses the
+//! rest by name, so that no `copy` silently differs from GCC.
+//!
+//! - In a type position (a standard `[[gnu::copy]]` after a specifier or a
+//!   declarator, or in a type name) GCC ignores it without a word: so does bcc.
+//! - On a function naming a function (`f` or `&f`), the attributes GCC copies
+//!   (`catalog/copy.rs`) that the named function was declared with, on any of
+//!   its declarations and through a `copy` of its own, apply as though written:
+//!   through their own handling (`entity_attribute_list`).
+//! - On a variable naming a variable, the same, and the variable takes the
+//!   named one's user alignment in place of its own: the alignment its
+//!   declarations ask for (`aligned`, then never below its type's), or else
+//!   that of its structure or union type, or of the one it points to
+//!   (`copy_alignment`).
+//! - On a member naming a variable, that alignment, and the packing of the
+//!   variable's structure, union or enumeration type; naming a function, the
+//!   function's code alignment.
+//!
+//! Everything else is refused by name when code is generated: another form
+//! of argument, a structure, union or enumeration definition, a typedef, a
+//! bit-field, a parameter, a source of another kind, an alignment below
+//! the destination type's (which GCC gives and bcc cannot), and a copied
+//! attribute whose effect bcc gives only where it is written (a calling
+//! convention, a representation, `hardbool`). Clang does not know `copy`.
 //! GNU extension: GCC manual, "Common Function Attributes", "Common
 //! Variable Attributes" and "Common Type Attributes", `copy`.
 
@@ -19,7 +33,9 @@ use super::{
         AttributeSpecifier,
         BindingKind,
         Namespace,
-        facts::UnsupportedAttribute,
+        SemanticErrorKind,
+        TypeId,
+        facts::EntityId,
         types::TypeKind,
     },
     catalog::{
@@ -34,9 +50,11 @@ use super::{
 use crate::{
     target::Target,
     translation_phases::{
-        parsing::AttributeSyntax,
+        parsing::{
+            AttributePosition,
+            AttributeSyntax,
+        },
         preprocessing::{
-            KeywordTokenType,
             OperatorTokenType,
             TokenType,
         },
@@ -44,152 +62,370 @@ use crate::{
     util::bump::ArenaVec,
 };
 
-/// What a `copy` argument names.
-#[derive(Clone, Copy)]
-pub(super) enum CopySource {
-    /// A function or object, by its binding.
-    Binding(usize),
-    /// A structure or union type, by its tag.
-    Tag(usize),
-}
-
-/// One attribute list written on a declaration, recorded for `copy` under
-/// GCC's identity: the lists of a binding, newest first.
+/// One attribute list written on a declaration of an entity, recorded under
+/// GCC's identity for a later `copy` naming it: newest first.
 pub(in crate::translation_phases::semantic_analysis) struct WrittenList<'tu, 's> {
     pub(super) list: &'tu AttributeSpecifier<'tu>,
     pub(super) next: Option<&'s WrittenList<'tu, 's>>,
 }
 
-/// How deep a chain of `copy` attributes is followed for an alignment.
+/// How deep a chain of `copy` attributes is followed.
 const COPY_DEPTH: u32 = 8;
 
-impl<'tu> Analyzer<'_, 'tu, '_> {
+impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Records, under GCC's identity, the attribute lists the declaration
-    /// of `binding` writes, which a later `copy` naming it reads.
+    /// of `binding` writes, which a later `copy` naming its entity reads.
     pub(super) fn record_written_lists(
         &mut self,
         binding: usize,
         lists: &[&'tu AttributeSpecifier<'tu>],
     ) {
+        let entity = self.entity_of(binding);
         for &list in lists {
-            let next = self.attributes.written_lists.get(&binding).copied();
+            let next = self.attributes.written_lists.get(&entity).copied();
             let node = self.scratch.alloc(WrittenList { list, next });
-            _ = self.attributes.written_lists.insert(binding, node);
+            _ = self.attributes.written_lists.insert(entity, node);
         }
     }
 
-    /// What `attribute`'s argument names: an identifier naming a function
-    /// or object, or `(struct T *)` or `(union T *)` cast of an expression,
-    /// GCC's way of naming a type.
-    pub(super) fn copy_source(&self, attribute: WrittenAttribute<'_>) -> Option<CopySource> {
-        let arguments = attribute.arguments?;
-        if let &[token] = arguments {
-            if !matches!(token.kind, TokenType::Identifier) {
-                return None;
-            }
-            let entry = self.lookup(Namespace::Ordinary, token.contents)?;
-            return matches!(
-                self.bindings[entry.binding].kind,
-                BindingKind::Function | BindingKind::Object
-            )
-            .then_some(CopySource::Binding(entry.binding));
+    /// Whether `specifier` is written where GCC takes `copy` for a type's
+    /// and ignores it: a standard list after a specifier or a declarator, or
+    /// a list in a type name.
+    pub(super) fn copy_in_type_position(&self, specifier: &AttributeSpecifier<'tu>) -> bool {
+        specifier.syntax == AttributeSyntax::Standard
+            && specifier.position != AttributePosition::Entity
+            || self
+                .attributes
+                .type_name_lists
+                .contains_key(&std::ptr::from_ref(specifier).addr())
+    }
+
+    /// Notes, under GCC's identity, a `copy` in `specifier`: refused when
+    /// the unit ends unless a case bcc carries handled it
+    /// (`finish_copies`), and ignored in a type position, as GCC does.
+    pub(super) fn note_copy(
+        &mut self,
+        specifier: &AttributeSpecifier<'tu>,
+        attribute: WrittenAttribute<'_>,
+    ) {
+        if self.gcc_identity() && !self.copy_in_type_position(specifier) {
+            self.attributes
+                .copy_lists
+                .push((std::ptr::from_ref(specifier).addr(), attribute.source));
         }
-        let operator = |index: usize, wanted: OperatorTokenType| {
-            arguments
-                .get(index)
-                .is_some_and(|token| matches!(token.kind, TokenType::Operator(op) if op == wanted))
+    }
+
+    /// Refuses each `copy` no case bcc carries handled.
+    pub(super) fn finish_copies(&mut self) {
+        let lists = core::mem::replace(
+            &mut self.attributes.copy_lists,
+            ArenaVec::new_in(self.scratch),
+        );
+        for &(list, source) in &lists {
+            if !self.attributes.copy_handled.contains_key(&list) {
+                // An error, not a refusal when code is generated: what the
+                // declaration's layout would be decides constant
+                // expressions already.
+                let text = self.context.string_cache.intern(
+                    "'copy' attribute not yet supported here: bcc does not give this declaration \
+                     what GCC's copy gives it",
+                );
+                self.error(SemanticErrorKind::UnsupportedCopy, source, Some(text), None);
+            }
+        }
+    }
+
+    fn handled(&mut self, specifier: &AttributeSpecifier<'tu>) {
+        _ = self
+            .attributes
+            .copy_handled
+            .insert(std::ptr::from_ref(specifier).addr(), ());
+    }
+
+    /// The function or object `attribute`'s argument names, written `x` or
+    /// `&x`; `None` for any other argument.
+    fn copy_binding(&self, attribute: WrittenAttribute<'_>) -> Option<usize> {
+        let token = match attribute.arguments? {
+            | &[token] => token,
+            | &[ampersand, token]
+                if matches!(
+                    ampersand.kind,
+                    TokenType::Operator(OperatorTokenType::Ampersand)
+                ) =>
+                token,
+            | _ => return None,
         };
-        let tagged = arguments.get(1).is_some_and(|token| {
-            matches!(
-                token.kind,
-                TokenType::Keyword(KeywordTokenType::Struct | KeywordTokenType::Union)
-            )
-        });
-        let name = arguments
-            .get(2)
-            .filter(|token| matches!(token.kind, TokenType::Identifier))?;
-        if !(operator(0, OperatorTokenType::OpeningParenthesis)
-            && tagged
-            && operator(3, OperatorTokenType::Asterisk)
-            && operator(4, OperatorTokenType::ClosingParenthesis)
-            && arguments.len() > 5)
-        {
+        if !matches!(token.kind, TokenType::Identifier) {
             return None;
         }
-        let entry = self.lookup(Namespace::Tag, name.contents)?;
-        Some(CopySource::Tag(entry.binding))
+        let entry = self.lookup(Namespace::Ordinary, token.contents)?;
+        matches!(
+            self.bindings[entry.binding].kind,
+            BindingKind::Function | BindingKind::Object
+        )
+        .then_some(entry.binding)
     }
 
-    /// GCC's `copy` written on `subject`: applies the source's attributes
-    /// GCC copies, or refuses what bcc cannot carry.
-    pub(super) fn copy_attribute(&mut self, subject: Subject, attribute: WrittenAttribute<'_>) {
-        let Some(source) = self.copy_source(attribute) else {
-            self.refuse(UnsupportedAttribute::CopiedAttribute, attribute.source);
+    /// The attribute lists the entity of `binding` was declared with, in
+    /// declaration order, each preceded by those of what a `copy` among
+    /// them names (of the same kind), to `depth`.
+    fn copied_lists(
+        &mut self,
+        binding: usize,
+        depth: u32,
+        lists: &mut ArenaVec<'s, &'tu AttributeSpecifier<'tu>>,
+    ) {
+        let entity: EntityId = self.entity_of(binding);
+        let mut own = ArenaVec::new_in(self.scratch);
+        let mut next = self.attributes.written_lists.get(&entity).copied();
+        while let Some(node) = next {
+            own.push(node.list);
+            next = node.next;
+        }
+        own.reverse();
+        let kind = self.bindings[binding].kind;
+        for &list in &own {
+            if depth > 0 {
+                for attribute in self.written_attributes(list) {
+                    if attribute.name == "copy"
+                        && let Some(source) = self.copy_binding(attribute)
+                        && self.bindings[source].kind == kind
+                        && source != binding
+                    {
+                        self.copied_lists(source, depth - 1, lists);
+                    }
+                }
+            }
+            lists.push(list);
+        }
+    }
+
+    /// GCC's `copy` written in `specifier` on `subject`, a function or an
+    /// object (a member is `member_copy`'s): carries what GCC carries, or
+    /// leaves the list to `finish_copies` to refuse.
+    pub(super) fn copy_attribute(
+        &mut self,
+        subject: Subject,
+        specifier: &'tu AttributeSpecifier<'tu>,
+        attribute: WrittenAttribute<'_>,
+    ) {
+        if self.copy_in_type_position(specifier) {
             return;
+        }
+        let (destination, kind) = match subject {
+            | Subject::Function { binding, .. } => (binding, CopyKind::Function),
+            | Subject::Object { binding, .. } => (binding, CopyKind::Variable),
+            | _ => return,
         };
-        // A type's attributes reach a structure definition through its
-        // layout (`check_type_copy`).
-        let CopySource::Binding(source) = source else {
+        let Some(source) = self.copy_binding(attribute) else {
             return;
         };
         let function = self.bindings[source].kind == BindingKind::Function;
-        let kind = match subject {
-            | Subject::Function { .. } if function => CopyKind::Function,
-            | Subject::Object { .. } if !function => CopyKind::Variable,
-            | Subject::Member(_) if !function => CopyKind::Member,
-            // GCC ignores `copy` naming a declaration of another kind.
-            | _ => {
-                self.ignored(attribute);
-                return;
-            },
-        };
-        let mut next = self.attributes.written_lists.get(&source).copied();
-        let mut lists = ArenaVec::new_in(self.scratch);
-        while let Some(node) = next {
-            lists.push(node.list);
-            next = node.next;
+        if function != (kind == CopyKind::Function) {
+            return;
         }
-        lists.reverse();
-        let mut reapplied = ArenaVec::new_in(self.scratch);
-        for &list in &lists {
+        let mut lists = ArenaVec::new_in(self.scratch);
+        self.copied_lists(source, COPY_DEPTH, &mut lists);
+        if !self.copy_entity_attributes(subject, kind, &lists) {
+            return;
+        }
+        if kind == CopyKind::Variable && !self.copy_variable_alignment(destination, source, &lists)
+        {
+            return;
+        }
+        self.handled(specifier);
+    }
+
+    /// Applies the attributes in `lists` GCC copies for `kind` to
+    /// `subject`, as though written there; false when one of them has an
+    /// effect bcc gives only where it is written.
+    fn copy_entity_attributes(
+        &mut self,
+        subject: Subject,
+        kind: CopyKind,
+        lists: &[&'tu AttributeSpecifier<'tu>],
+    ) -> bool {
+        // What bcc cannot carry is refused whatever the table says, known
+        // to bcc's catalog or not.
+        for &list in lists {
+            if self
+                .copy_written_attributes(list, refused_when_copied, true)
+                .iter()
+                .next()
+                .is_some()
+            {
+                return false;
+            }
+        }
+        let mut applied = ArenaVec::new_in(self.scratch);
+        for &list in lists {
             for written in self.written_attributes(list) {
-                if !catalog::gcc_copies(kind, written.name) {
+                // A variable's alignment is `copy_variable_alignment`'s.
+                if written.name == "copy"
+                    || !catalog::gcc_copies(kind, written.name)
+                    || kind == CopyKind::Variable && written.name == "aligned"
+                {
                     continue;
                 }
                 match self.copied_effect(list.syntax, written.namespace, written.name) {
-                    | CopiedEffect::Applied => reapplied.push(written.name),
+                    | CopiedEffect::Applied => applied.push(written.name),
                     | CopiedEffect::None => {},
-                    | CopiedEffect::Refused =>
-                        self.refuse(UnsupportedAttribute::CopiedAttribute, attribute.source),
+                    | CopiedEffect::Refused => return false,
                 }
             }
         }
-        if reapplied.is_empty() {
-            return;
+        if !applied.is_empty() {
+            let names = self.scratch.alloc_slice_copy(&applied);
+            let previous = self.attributes.copy_filter.replace(names);
+            for &list in lists {
+                self.entity_attribute_list(subject, list);
+            }
+            self.attributes.copy_filter = previous;
         }
-        let previous = self
-            .attributes
-            .copy_filter
-            .replace(self.scratch.alloc_slice_copy(&reapplied));
-        for &list in &lists {
-            self.entity_attribute_list(subject, list);
-        }
-        self.attributes.copy_filter = previous;
+        true
     }
 
-    /// Where the effect of an attribute `copy` carries lives in bcc.
+    /// Gives the variable `destination` the user alignment of the variable
+    /// `source` (`copy_alignment`), as GCC replaces it; false when the
+    /// declaration asks for another itself.
+    fn copy_variable_alignment(
+        &mut self,
+        destination: usize,
+        source: usize,
+        lists: &[&'tu AttributeSpecifier<'tu>],
+    ) -> bool {
+        let alignment = self.copy_alignment(source, lists);
+        if alignment == 0 {
+            return true;
+        }
+        // GCC replaces the variable's alignment, below its type's too, as
+        // a typedef's alignment may lower it; one the declaration asks for
+        // itself bcc does not override.
+        let ty = self.bindings[destination].ty;
+        if ty.alignment != 0 && ty.alignment != alignment {
+            return false;
+        }
+        self.bindings[destination].ty = ty.with_alignment(alignment);
+        self.declares_alignment(destination);
+        true
+    }
+
+    /// The user alignment GCC's `copy` carries from the variable `source`,
+    /// declared with `lists`: when a declaration asks for one with
+    /// `aligned`, the variable's alignment (which its type's can raise),
+    /// else that of its structure or union type, or of the one a pointer
+    /// points to (not an array's element), when the type asks for one; 0
+    /// for none. `_Alignas` and a typedef's alignment are not carried.
+    fn copy_alignment(&self, source: usize, lists: &[&'tu AttributeSpecifier<'tu>]) -> u32 {
+        let declared = lists
+            .iter()
+            .map(|list| self.written_attribute_alignment(list))
+            .max()
+            .unwrap_or(0);
+        let ty = self.bindings[source].ty;
+        if declared != 0 {
+            let effective = self
+                .types
+                .alignment(ty)
+                .and_then(|alignment| u32::try_from(alignment).ok())
+                .unwrap_or(0);
+            return declared.max(effective);
+        }
+        self.copied_tag(ty, true)
+            .map_or(0, |tag| self.types.tags[tag].alignment.get())
+    }
+
+    /// The structure, union or enumeration `ty` is, through qualifiers and
+    /// `_Atomic`, and with `pointer` through one pointer.
+    fn copied_tag(&self, ty: TypeId, pointer: bool) -> Option<usize> {
+        let ty = self.types.non_atomic(ty).unqualified();
+        match self.types.nodes[ty.index] {
+            | TypeKind::Tag(tag) => Some(tag),
+            | TypeKind::Pointer(target) if pointer => self.copied_tag(target, false),
+            | _ => None,
+        }
+    }
+
+    /// GCC's `copy` among a member's attribute lists (`extensions`,
+    /// `attributes` and its declarator's, as `lists`): the alignment and
+    /// packing it carries, as `(alignment, packed)`, given the member's
+    /// type `ty`, its own `packed` and its explicit alignment; `None` when
+    /// it carries nothing. A `copy` bcc does not carry here is left to
+    /// `finish_copies`.
+    pub(in crate::translation_phases::semantic_analysis) fn member_copy(
+        &mut self,
+        lists: &[&'tu AttributeSpecifier<'tu>],
+        ty: TypeId,
+        bit_field: bool,
+        packed: bool,
+        explicit: u32,
+    ) -> Option<(u32, bool)> {
+        if !self.gcc_identity() {
+            return None;
+        }
+        let mut result = None;
+        for &list in lists {
+            if list.recovered || self.copy_in_type_position(list) {
+                continue;
+            }
+            for attribute in self.written_attributes(list) {
+                if attribute.name != "copy" || bit_field {
+                    continue;
+                }
+                let Some(source) = self.copy_binding(attribute) else {
+                    continue;
+                };
+                let mut sources = ArenaVec::new_in(self.scratch);
+                self.copied_lists(source, COPY_DEPTH, &mut sources);
+                let (alignment, packs) = if self.bindings[source].kind == BindingKind::Function {
+                    let alignment = sources
+                        .iter()
+                        .map(|list| self.written_attribute_alignment(list))
+                        .max()
+                        .unwrap_or(0);
+                    (alignment, false)
+                } else {
+                    if sources.iter().any(|list| {
+                        self.written_attributes(list)
+                            .iter()
+                            .any(|a| a.name == "hardbool")
+                    }) {
+                        continue;
+                    }
+                    let packs = self
+                        .copied_tag(self.bindings[source].ty, false)
+                        .is_some_and(|tag| self.types.tags[tag].packed.get());
+                    (self.copy_alignment(source, &sources), packs)
+                };
+                let natural = if packed || packs {
+                    1
+                } else {
+                    self.types.alignment(ty.with_alignment(0)).unwrap_or(1)
+                };
+                if alignment != 0
+                    && (u64::from(alignment) < natural || explicit != 0 && explicit != alignment)
+                {
+                    continue;
+                }
+                self.handled(list);
+                result = Some((alignment, packs));
+            }
+        }
+        result
+    }
+
+    /// Where a copied attribute's effect lives in bcc.
     fn copied_effect(
         &self,
         syntax: AttributeSyntax,
         namespace: Option<&str>,
         name: &str,
     ) -> CopiedEffect {
-        if matches!(name, "aligned") {
-            // Layout reads the source (`copied_layout`); a function's code
-            // alignment is an entity attribute.
+        if name == "aligned" {
+            // A function's code alignment is an entity attribute.
             return CopiedEffect::Applied;
         }
-        if matches!(name, "hardbool" | "scalar_storage_order") {
+        if refused_when_copied(name) {
             return CopiedEffect::Refused;
         }
         let target = self.context.configuration.target();
@@ -212,98 +448,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | Some(_) => CopiedEffect::Applied,
         }
     }
+}
 
-    /// Under GCC's rules, the alignment and packing the `copy` at `index` in
-    /// `list` gives the declaration it is written on: the `aligned` the
-    /// named object was declared with, and the `aligned` and `packed` of its
-    /// structure type (or of the structure type named), which layout applies
-    /// where it applies them (`packed` to a member or a record).
-    pub(in crate::translation_phases::semantic_analysis) fn copied_layout(
-        &self,
-        list: &AttributeSpecifier<'tu>,
-        index: usize,
-    ) -> (u32, bool) {
-        self.copied_layout_at(list, index, COPY_DEPTH)
-    }
-
-    fn copied_layout_at(
-        &self,
-        list: &AttributeSpecifier<'tu>,
-        index: usize,
-        depth: u32,
-    ) -> (u32, bool) {
-        if !self.gcc_identity() || depth == 0 {
-            return (0, false);
-        }
-        let Some(attribute) =
-            super::written::written(list, self.context).find(|attribute| attribute.index == index)
-        else {
-            return (0, false);
-        };
-        let (mut alignment, tag) = match self.copy_source(attribute) {
-            | Some(CopySource::Tag(tag)) => (0, Some(tag)),
-            | Some(CopySource::Binding(binding))
-                if self.bindings[binding].kind == BindingKind::Object =>
-            {
-                let mut alignment = 0;
-                let mut next = self.attributes.written_lists.get(&binding).copied();
-                while let Some(node) = next {
-                    alignment = alignment.max(self.written_attribute_alignment(node.list));
-                    for (copy, name) in super::known_names(node.list, self.context) {
-                        if name == "copy" {
-                            alignment =
-                                alignment.max(self.copied_layout_at(node.list, copy, depth - 1).0);
-                        }
-                    }
-                    next = node.next;
-                }
-                let ty = self
-                    .types
-                    .non_atomic(self.bindings[binding].ty)
-                    .unqualified();
-                let tag = match self.types.nodes[ty.index] {
-                    | TypeKind::Tag(tag) => Some(tag),
-                    | _ => None,
-                };
-                (alignment, tag)
-            },
-            | _ => (0, None),
-        };
-        let mut packed = false;
-        if let Some(tag) = tag {
-            // GCC carries a type's alignment onto a variable, a member or a
-            // record, and its packing onto a member or a record, which are
-            // the declarations layout gives packing to.
-            let record = &self.types.tags[tag];
-            if catalog::gcc_copies(CopyKind::VariableFromType, "aligned") {
-                alignment = alignment.max(record.alignment.get());
-            }
-            packed = record.packed.get()
-                && (catalog::gcc_copies(CopyKind::MemberFromType, "packed")
-                    || catalog::gcc_copies(CopyKind::Type, "packed"));
-        }
-        (alignment, packed)
-    }
-
-    /// Under GCC's rules, the record bit-field layout or byte order a `copy`
-    /// written on a structure definition would carry from the type it names,
-    /// which bcc does not carry: refused by name.
-    pub(super) fn check_type_copy(&mut self, attribute: WrittenAttribute<'_>) {
-        if !self.gcc_identity() {
-            return;
-        }
-        if let Some(CopySource::Tag(tag)) = self.copy_source(attribute) {
-            let record = &self.types.tags[tag];
-            if record.microsoft_layout.get().is_some()
-                && (catalog::gcc_copies(CopyKind::Type, "ms_struct")
-                    || catalog::gcc_copies(CopyKind::Type, "gcc_struct"))
-                || record.reverse_storage.get()
-                    && catalog::gcc_copies(CopyKind::Type, "scalar_storage_order")
-            {
-                self.refuse(UnsupportedAttribute::CopiedAttribute, attribute.source);
-            }
-        }
-    }
+/// Whether bcc refuses a `copy` carrying the attribute `name`: a
+/// representation, or what GCC gives a symbol and bcc gives no declaration
+/// (section flags, placement, symbol versions, stack scrubbing).
+fn refused_when_copied(name: &str) -> bool {
+    matches!(
+        name,
+        "hardbool"
+            | "scalar_storage_order"
+            | "retain"
+            | "noinit"
+            | "persistent"
+            | "symver"
+            | "strub"
+    )
 }
 
 /// Where a copied attribute's effect lives in bcc.
@@ -313,6 +473,6 @@ enum CopiedEffect {
     /// No effect bcc gives: a hint, a diagnostic, the target's own
     /// convention.
     None,
-    /// An effect bcc cannot carry through `copy`: refused by name.
+    /// An effect bcc gives only where it is written: refused by name.
     Refused,
 }

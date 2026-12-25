@@ -16,14 +16,10 @@ class TableTests(unittest.TestCase):
         for kind, names in kinds.items():
             self.assertEqual(names, sorted(names), kind)
 
-    def test_layout_follows_what_gcc_14_copies(self):
+    def test_linkage_visibility_and_inlining_stay_the_function_s_own(self):
         kinds = copy.entries(block(copy.TABLE.read_text()))
-        for kind in kinds:
-            self.assertIn("aligned", kinds[kind], kind)
-        self.assertIn("packed", kinds["TYPE"])
-        self.assertIn("packed", kinds["MEMBER_FROM_TYPE"])
-        self.assertNotIn("packed", kinds["VARIABLE_FROM_TYPE"])
-        # Linkage, visibility and inlining stay the function's own.
+        self.assertIn("section", kinds["FUNCTION"])
+        self.assertIn("section", kinds["VARIABLE"])
         for name in ("alias", "weak", "visibility", "noinline", "always_inline"):
             self.assertNotIn(name, kinds["FUNCTION"], name)
 

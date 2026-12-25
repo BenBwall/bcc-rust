@@ -278,12 +278,6 @@ pub(in crate::translation_phases::semantic_analysis) fn applied_convention(
 pub(in crate::translation_phases::semantic_analysis) enum CopyKind {
     Function,
     Variable,
-    Member,
-    /// A structure or union definition naming a type.
-    Type,
-    /// A variable or member naming an object, from the object's type.
-    VariableFromType,
-    MemberFromType,
 }
 
 /// Whether GCC 14's `copy` on a declaration of `kind` carries the attribute
@@ -295,10 +289,6 @@ pub(in crate::translation_phases::semantic_analysis) fn gcc_copies(
     let names = match kind {
         | CopyKind::Function => copy::FUNCTION,
         | CopyKind::Variable => copy::VARIABLE,
-        | CopyKind::Member => copy::MEMBER,
-        | CopyKind::Type => copy::TYPE,
-        | CopyKind::VariableFromType => copy::VARIABLE_FROM_TYPE,
-        | CopyKind::MemberFromType => copy::MEMBER_FROM_TYPE,
     };
     names.contains(&name)
 }

@@ -324,7 +324,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | Rule::NoSanitize => self.no_sanitize(subject, attribute),
                 | Rule::ReturnsNonnull => self.returns_nonnull(subject, attribute),
                 | Rule::Copy if self.gcc_identity() && self.attributes.copy_filter.is_none() =>
-                    self.copy_attribute(subject, attribute),
+                    self.copy_attribute(subject, specifier, attribute),
                 | _ => {},
             }
         }
@@ -1827,6 +1827,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         &mut self,
     ) -> SymbolFacts<'tu> {
         let tu = self.types.tu;
+        self.finish_copies();
         self.finish_weak_pragmas();
         self.finish_clones();
         self.finish_versions();
@@ -2484,9 +2485,13 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// the inlining attributes, which Clang refuses together on one
     /// declaration only (`target_clones.rs`).
     pub(super) declaration: DeclarationClones,
-    /// Under GCC's identity, each binding's written attribute lists, for a
+    /// Under GCC's identity, each entity's written attribute lists, for a
     /// later `copy` naming it (`copy.rs`).
-    pub(super) written_lists: ArenaMap<'s, usize, &'s super::copy::WrittenList<'tu, 's>>,
+    pub(super) written_lists: ArenaMap<'s, EntityId, &'s super::copy::WrittenList<'tu, 's>>,
+    /// Under GCC's identity, each list with a `copy`, by address, where
+    /// written; and those a case bcc carries handled (`copy.rs`).
+    pub(super) copy_lists: ArenaVec<'s, (usize, SourceVectors)>,
+    pub(super) copy_handled: ArenaMap<'s, usize, ()>,
     /// While `copy` applies a declaration's lists to another, the names it
     /// carries; every other attribute of those lists is passed over.
     pub(super) copy_filter: Option<&'s [&'s str]>,
@@ -2624,6 +2629,8 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             declaration:         DeclarationClones::default(),
             written_lists:       ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             copy_filter:         None,
+            copy_lists:          ArenaVec::new_in(scratch),
+            copy_handled:        ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             refusals:            ArenaVec::new_in(scratch),
             conventions:         ArenaVec::new_in(scratch),
             entities:            ArenaMap::with_hasher_in(FxBuildHasher, scratch),
