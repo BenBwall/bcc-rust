@@ -141,6 +141,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
                 continue;
             }
+            self.check_strub(Some(subject), specifier, attribute);
             let Some(rule) = rule(
                 specifier.syntax,
                 attribute.namespace,

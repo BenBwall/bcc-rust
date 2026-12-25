@@ -73,6 +73,7 @@ mod optimize;
 mod overloads;
 mod predicates;
 mod storage_order;
+mod strub;
 mod target_clones;
 mod target_versions;
 mod transparent;
@@ -159,6 +160,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             self.note_marking_attribute(specifier, attribute.name);
             if self.device_kernel_in_type_name(specifier, attribute) {
                 continue;
+            }
+            // A type name declares no entity for `entities.rs` to check.
+            if self
+                .attributes
+                .type_name_lists
+                .contains_key(&std::ptr::from_ref(specifier).addr())
+            {
+                self.check_strub(None, specifier, attribute);
             }
             if !self.gcc_identity() && self.clang_unsupported_convention(specifier, attribute) {
                 continue;

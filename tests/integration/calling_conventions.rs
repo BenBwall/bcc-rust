@@ -159,6 +159,73 @@ mod tests {
         }
     }
 
+    /// GCC's `strub("at-calls")`, and `strub` without an argument on a
+    /// function or a function type, pass the function a hidden watermark:
+    /// refused by name under both identities. The other modes, and `strub`
+    /// on a variable, leave every call as it is in GCC 14's code, and bcc
+    /// compiles them as though the attribute were absent.
+    #[test]
+    fn strub_is_refused_where_it_changes_calls() {
+        let target = "x86_64-unknown-linux-gnu";
+        let changed = [
+            "__attribute__((strub(\"at-calls\"))) int f(int a) { return a; }",
+            "__attribute__((strub)) int f(int a) { return a; }",
+            "__attribute__((strub(\"at-calls\"))) int f(int); int g(void) { return f(1); }",
+            "typedef int __attribute__((strub)) t(int); extern t *p; int g(void) { return p(1); }",
+            "int (*p)(int) __attribute__((strub(\"at-calls\"))); int g(void) { return p(1); }",
+            "extern void *q; int g(void) { return ((int (__attribute__((strub)) *)(int))q)(1); }",
+            "[[gnu::strub(\"at-calls\")]] int f(int a) { return a; }",
+        ];
+        let kept = [
+            (
+                "__attribute__((strub(\"internal\"))) int f(int a) { return a; }",
+                "int f(int a) { return a; }",
+            ),
+            (
+                "__attribute__((strub(\"callable\"))) int f(int a) { return a; }",
+                "int f(int a) { return a; }",
+            ),
+            (
+                "__attribute__((strub(\"disabled\"))) int f(int a) { return a; }",
+                "int f(int a) { return a; }",
+            ),
+            (
+                "__attribute__((strub)) int v; int g(void) { return v; }",
+                "int v; int g(void) { return v; }",
+            ),
+            (
+                "[[clang::strub]] int f(int a) { return a; }",
+                "int f(int a) { return a; }",
+            ),
+        ];
+        for identity in ["gcc", "clang"] {
+            for source in changed {
+                let output = bcc(identity, target, source);
+                let stderr = text(&output.stderr);
+                assert_eq!(
+                    output.status.code(),
+                    Some(1),
+                    "{identity}: {source}: {stderr}"
+                );
+                assert!(stderr.contains("`strub`"), "{identity}: {source}: {stderr}");
+            }
+            for (source, plain) in kept {
+                let output = bcc(identity, target, source);
+                assert_eq!(
+                    output.status.code(),
+                    Some(0),
+                    "{identity}: {source}: {}",
+                    text(&output.stderr)
+                );
+                assert_eq!(
+                    text(&output.stdout),
+                    text(&bcc(identity, target, plain).stdout),
+                    "{identity}: {source}"
+                );
+            }
+        }
+    }
+
     /// bcc's IR of `source` for `target` under `identity`.
     fn bcc(identity: &str, target: &str, source: &str) -> Output {
         Command::new(env!("CARGO_BIN_EXE_bcc-rust"))

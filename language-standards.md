@@ -4547,6 +4547,20 @@ honored or refused before that changes calls, layout or linkage. The GCC identit
 `target_version`, which GCC implements on AArch64 and RISC-V only, gets
 GCC's "not supported on this machine" warning (`-Wattributes`) there.
 
+GCC's `strub` (stack scrubbing), measured from GCC 14's code, changes a
+function's interface only in its "at-calls" mode, which `strub` without
+an argument means on a function or a function type: GCC passes the
+function a hidden watermark pointer and brackets its body with
+`__strub_enter` and `__strub_leave`, and calls through a pointer to such a
+type the same way. bcc refuses such a function, function type or call by
+name when it generates code, under both identities (in the GNU and
+`gnu::` spellings GCC knows; Clang does not know the attribute and keeps
+its unknown-attribute warning). "callable" and "disabled" change no code;
+"internal", and `strub` on a variable, scrub the stack inside a wrapper
+whose interface is the function's own: bcc accepts them without scrubbing
+the stack. GCC's warnings for an invalid mode, or an argument on a
+variable's `strub`, are not given.
+
 Open items that predate the rule and contradict it, recorded on
 2026-12-24 for separate work:
 
@@ -4556,10 +4570,6 @@ Open items that predate the rule and contradict it, recorded on
   aligned in GCC and 4-byte aligned in bcc, and a member with `copy(p0)`
   of a packed, `aligned(2)` structure makes a 6-byte structure in GCC and
   an 8-byte one in bcc.
-- GCC's `strub("at-calls")` is dropped under both identities, although GCC
-  passes a hidden watermark pointer to such a function and brackets its
-  body with `__strub_enter`/`__strub_leave`: a bcc caller of a GCC-built
-  `strub` function passes none.
 - `counted_by` naming an undeclared member, `ms_abi` together with
   `sysv_abi`, and `noinline` together with `target_clones` are accepted
   where Clang 23 rejects them.
