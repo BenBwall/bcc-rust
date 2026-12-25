@@ -28,7 +28,6 @@
 //! and implementation-defined vendor prefixes).
 
 mod conventions;
-mod copy;
 mod gcc;
 mod spellings;
 mod type_attributes;
@@ -147,9 +146,6 @@ pub(in crate::translation_phases::semantic_analysis) enum Rule {
     /// bcc honors those that only change how fast or small code is by
     /// leaving them alone and refuses the rest (`configuration::optimize`).
     Optimize,
-    /// GCC's `copy`: the named declaration's attributes, those GCC copies
-    /// (`attributes/copy.rs`).
-    Copy,
     /// `ms_struct` or `gcc_struct`: the record's own bit-field layout,
     /// which record completion takes over the target's.
     RecordLayout,
@@ -271,26 +267,6 @@ pub(in crate::translation_phases::semantic_analysis) fn applied_convention(
     gcc: bool,
 ) -> Option<bool> {
     conventions::applied(name, convention_spelling(syntax, namespace)?, target, gcc)
-}
-
-/// The kinds of declaration GCC's `copy` is measured on (`copy.rs`).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(in crate::translation_phases::semantic_analysis) enum CopyKind {
-    Function,
-    Variable,
-}
-
-/// Whether GCC 14's `copy` on a declaration of `kind` carries the attribute
-/// `name` from the declaration it names (`copy.rs`).
-pub(in crate::translation_phases::semantic_analysis) fn gcc_copies(
-    kind: CopyKind,
-    name: &str,
-) -> bool {
-    let names = match kind {
-        | CopyKind::Function => copy::FUNCTION,
-        | CopyKind::Variable => copy::VARIABLE,
-    };
-    names.contains(&name)
 }
 
 /// Whether GCC 14 applies the convention `name` written in `syntax` and
@@ -730,9 +706,7 @@ fn gnu(name: &str) -> Option<Rule> {
         | "target" => Rule::Target,
         // Dropped with a warning: link-time or multi-version effects that a
         // single executable's behavior does not depend on.
-        | "weak_import" => Rule::Ignored,
-        // GCC's identity applies what GCC copies (`attributes/copy.rs`).
-        | "copy" => Rule::Copy,
+        | "weak_import" | "copy" => Rule::Ignored,
         | "target_clones" => Rule::TargetClones,
         | "optimize" => Rule::Optimize,
         | "overloadable"

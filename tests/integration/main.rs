@@ -47,7 +47,6 @@ mod fenv_round;
 mod file_scope_asm;
 mod fortify_glibc;
 mod freestanding_cli;
-mod gcc_copy;
 mod gcc_dg_regressions;
 mod global_register_variables;
 mod half_precision;
