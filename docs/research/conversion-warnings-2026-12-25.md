@@ -1,0 +1,209 @@
+# The `-Wconversion` family against Clang 23 and GCC 14 (2026-12-25)
+
+What bcc's identities warn about implicit conversions that may change a
+value, compared with the compiler each imitates, before and after the
+branch `agent/wconversion` (from `main` at `64e7b2bf3`). The bar for each
+group: bcc's warnings equal the reference's by line, column, group and
+text, no warning the reference does not give, on the probe corpus and on
+real code, and every missed one counted here.
+
+## Method
+
+`scripts/conversion_probes.py generate` writes a corpus that crosses the
+arithmetic types (`_Bool`, the `char` kinds, each integer width and sign,
+`__int128`, two enumerations, `float`, `double`, `long double`, `_Float16`,
+and in C23 a fixed-type enumeration and two `_BitInt`s) in each conversion
+context (assignment, initialization, prototyped and unprototyped calls,
+`return`, compound assignment, the conditional operator, comparison, the
+usual arithmetic conversions, subscripts, shift counts, `case` values,
+initializer lists, bit-field stores) with operands of each shape (a
+variable, constants in and out of range, masks, shifts, truth values,
+narrow arithmetic, casts), one probe a line, in GNU17 and C23: eight files,
+49,860 lines. `check` compiles it with bcc (`--clang-mode
+--target=x86_64-unknown-linux-gnu -fsyntax-only`, `--gcc-mode -S`) and the
+reference (Clang 23.1.5 at `target/llvm`, GCC 14.2 `-S`, `LC_ALL=C`) under
+one option set, and compares the family's warnings (groups matching
+`conversion|sign-compare|shorten|overflow|int-in-bool|enum|literal-range|bitfield|bool`)
+by (file, line, column, group): "agree" both give it, "missed" only the
+reference, "extra" only bcc, "text" both with different words. 21 Clang and
+11 GCC option sets ran: each family flag alone, `-Wall -Wextra`,
+`-Wconversion`, `-Weverything`, `-Wconversion -Wno-sign-conversion`, and
+for GCC `-Wconversion -Warith-conversion`.
+
+## Probe corpus
+
+Extra is 0 for every group, option set and identity after the change
+(before: 20 GCC `-Woverflow` columns). Texts all agree after the change.
+
+### Clang identity, `-Wconversion` (the default set's groups are the same rows)
+
+| group | Clang | before: agree / missed / extra / text | after: agree / missed / extra / text |
+| --- | ---: | --- | --- |
+| `-Wbitfield-constant-conversion` (default) | 294 | 0 / 294 / 0 / 0 | 294 / 0 / 0 / 0 |
+| `-Wconstant-conversion` (default) | 696 | 568 / 128 / 0 / 0 | 696 / 0 / 0 / 0 |
+| `-Wenum-compare` (default) | 22 | 0 / 22 / 0 / 0 | 22 / 0 / 0 / 0 |
+| `-Wimplicit-enum-enum-cast` (default) | 74 | 0 / 74 / 0 / 0 | 74 / 0 / 0 / 0 |
+| `-Wimplicit-const-int-float-conversion` (default) | 192 | 192 / 0 / 0 / 0 | 192 / 0 / 0 / 0 |
+| `-Wliteral-conversion` (default) | 463 | 463 / 0 / 0 / 463 | 463 / 0 / 0 / 0 |
+| `-Wliteral-range` (default) | 2 | 0 / 2 / 0 / 0 | 0 / 2 / 0 / 0 |
+| `-Wshift-count-overflow` (default) | 46 | 46 / 0 / 0 / 0 | 46 / 0 / 0 / 0 |
+| `-Wsign-conversion` | 2972 | 0 / 2972 / 0 / 0 | 2972 / 0 / 0 / 0 |
+| `-Wimplicit-int-conversion` | 2413 | 0 / 2413 / 0 / 0 | 2413 / 0 / 0 / 0 |
+| `-Wimplicit-int-conversion-on-negation` | 254 | 0 / 254 / 0 / 0 | 254 / 0 / 0 / 0 |
+| `-Wshorten-64-to-32` | 440 | 0 / 440 / 0 / 0 | 440 / 0 / 0 / 0 |
+| `-Wfloat-conversion` | 2506 | 0 / 2506 / 0 / 0 | 2506 / 0 / 0 / 0 |
+| `-Wimplicit-float-conversion` | 146 | 0 / 146 / 0 / 0 | 146 / 0 / 0 / 0 |
+| `-Wimplicit-int-float-conversion` | 1425 | 0 / 1425 / 0 / 0 | 1425 / 0 / 0 / 0 |
+| `-Wenum-float-conversion` | 337 | 0 / 337 / 0 / 0 | 337 / 0 / 0 / 0 |
+| `-Wenum-enum-conversion` | 24 | 0 / 24 / 0 / 0 | 24 / 0 / 0 / 0 |
+| `-Wenum-compare-conditional` | 8 | 0 / 8 / 0 / 0 | 8 / 0 / 0 / 0 |
+| `-Wstring-conversion` | 6 | 0 / 6 / 0 / 0 | 6 / 0 / 0 / 0 |
+| `-Wbitfield-enum-conversion` | 6 | 0 / 6 / 0 / 0 | 0 / 6 / 0 / 0 |
+
+`-Wsign-compare` (under `-Wextra`) agreed before and after: 361 of 361.
+Under `-Weverything` the family's groups are the rows above; the other
+misses there are outside the family (`-Wimplicit-int-enum-cast` 1,889,
+`-Wassign-enum` 465, `-Wshift-sign-overflow` 260, `-Wshift-bool` 86,
+`-Wms-bitfield-padding` 16, `-Wint-in-bool-context` 2, `-Wpadded-bitfield` 2).
+
+Missed and recorded: `-Wbitfield-enum-conversion` (6, an enumeration stored
+in a bit-field too narrow for its values, not modeled) and `-Wliteral-range`
+(2, a floating literal out of `_Float16`'s range).
+
+### GCC identity
+
+| option set: group | GCC | before: agree / missed / extra / text | after: agree / missed / extra / text |
+| --- | ---: | --- | --- |
+| default: `-Woverflow` | 1022 | 516 / 506 / 20 / 0 | 536 / 486 / 0 / 0 |
+| default: `-Wshift-count-overflow` | 46 | 46 / 0 / 0 / 0 | 46 / 0 / 0 / 0 |
+| `-Wall -Wextra`: `-Wsign-compare` | 521 | 511 / 10 / 0 / 22 | 511 / 10 / 0 / 0 |
+| `-Wall -Wextra`: `-Wint-in-bool-context` | 221 | 0 / 221 / 0 / 0 | 0 / 221 / 0 / 0 |
+| `-Wall -Wextra`: `-Wenum-conversion` | 84 | 0 / 84 / 0 / 0 | 0 / 84 / 0 / 0 |
+| `-Wall -Wextra`: `-Wbool-compare` | 38 | 0 / 38 / 0 / 0 | 0 / 38 / 0 / 0 |
+| `-Wall -Wextra`: `-Wenum-compare` | 22 | 0 / 22 / 0 / 0 | 0 / 22 / 0 / 0 |
+| `-Wconversion`: `-Wconversion` | 5958 | 0 / 5958 / 0 / 0 | 0 / 5958 / 0 / 0 |
+| `-Wconversion`: `-Wsign-conversion` | 2961 | 0 / 2961 / 0 / 0 | 0 / 2961 / 0 / 0 |
+| `-Wconversion`: `-Wfloat-conversion` | 2541 | 0 / 2541 / 0 / 0 | 0 / 2541 / 0 / 0 |
+| `-Warith-conversion` (with `-Wconversion`) | 1298 | 0 / 1298 / 0 / 0 | 0 / 1298 / 0 / 0 |
+
+The 20 extra `-Woverflow` warnings before were columns: GCC reports a
+constant `(1 << 31)` passed or returned at its operator, not its start.
+The 22 `-Wsign-compare` texts were the conditional operator's: GCC names the
+unsigned operand's own type (`enum E`), not its promoted one.
+
+GCC's own `-Wconversion` family (`-Wconversion`, `-Wsign-conversion`,
+`-Wfloat-conversion`, `-Warith-conversion`) is not implemented: GCC decides
+on its folded, shortened trees (`unsafe_conversion_p`, `conversion_warning`
+per operand), which a partial port would make fire where GCC is silent.
+The flags are accepted and warn nothing. Still missed under GCC's default
+and `-Wall -Wextra` sets: `-Woverflow` for floating constants, bit-fields,
+enumerations and `_BitInt` (486), `-Wint-in-bool-context`, `-Wenum-conversion`,
+`-Wbool-compare` and `-Wenum-compare`.
+
+## Real code
+
+The eight projects of the 24 December sweep (zlib 1.3.1, Lua 5.4.7, cJSON
+1.7.18, LZ4 1.10.0, bzip2 1.0.8, libyaml 0.2.5, BearSSL 0.6, SQLite 3.47.2;
+355 units) with `-Wconversion -Wsign-conversion` (Clang also
+`-Wshorten-64-to-32`), through `scripts/diagnostic_parity.py run`, which
+keys a diagnostic by file, line, severity and group. Then with `-Werror`
+added, the units whose exit status differs.
+
+| project | Clang: common / bcc-only / Clang-only | `-Werror` verdicts differing, main → branch | GCC: common / bcc-only / GCC-only | `-Werror` verdicts differing |
+| --- | --- | --- | --- | --- |
+| zlib | 28 / 0 / 0 | 2 → 0 | 0 / 0 / 34 | 4 |
+| Lua | 234 / 0 / 2 | 26 → 0 | 0 / 0 / 262 | 26 |
+| cJSON | 0 / 0 / 0 | 0 → 0 | 0 / 0 / 0 | 0 |
+| LZ4 | 0 / 0 / 0 | 0 → 0 | 0 / 0 / 2 | 1 |
+| bzip2 | 285 / 0 / 0 | 8 → 0 | 0 / 0 / 278 | 9 |
+| libyaml | 94 / 0 / 0 | 7 → 0 | 0 / 0 / 95 | 7 |
+| BearSSL | 1382 / 0 / 0 | 276 → 0 | 0 / 0 / 1686 | 276 |
+| SQLite | 1400 / 0 / 0 | 1 → 0 | 0 / 0 / 1589 | 1 |
+
+bcc-only is 0 for both identities; under the GCC identity every differing
+verdict is a unit GCC fails and bcc passes. On `main` the Clang identity
+gave none of these warnings. Of the 3,423 common Clang warnings, 3,200 have
+different words, all from typedef sugar: Clang writes `'uint16_t' (aka
+'unsigned short')`, and bcc's types keep no typedef, so it writes `'unsigned
+short'` (as its `-Wsign-compare` already did). The 2 Lua misses convert from
+an enumeration without a tag that only a typedef names (`typedef enum {...}
+TMS`): Clang spells it by the typedef, bcc has no spelling for it and stays
+silent.
+
+Two Clang-identity false positives found on this corpus were fixed before
+the numbers above: `clang_range` treated an operand already of the
+operation's type as converted (Clang's tree has no cast there), losing the
+non-negativity of `1 << n` (bzip2, Lua), and ranged a constant before its
+conversion where Clang evaluates the converted constant (`ftab[i] &
+~(1 << 21)`); and a returned value's or an initializer's conversion took its
+own place as the context, where Clang takes the `return` keyword or the
+declarator, so a system macro inside the value hid the warning.
+
+## Default flags and generated code
+
+- Default-flag diagnostics, both identities, on the first 500 GCC torture
+  execute programs and every repository fixture: the GCC identity is
+  unchanged; the Clang identity changes in 33 files, all toward Clang (767
+  lines checked against Clang 23): its default-on `-Wbitfield-constant-conversion`
+  and `-Wsingle-bit-bitfield-constant-conversion`, and `-Wliteral-conversion`
+  in Clang's words (`changes value from 1.5 to 1`), which bcc's own format
+  now writes too (`sema-float-integer-clang`).
+- Generated code: the first 300 torture execute programs under both
+  identities as LLVM IR at `-O0` and `-O2` and as native assembly at `-O0`
+  and `-O2`: 2,400 outputs byte for byte equal to `main`'s.
+
+## Cost
+
+SQLite's amalgamation (`sqlite3.c`, 260,493 lines) under `--clang-mode
+-fsyntax-only`, seven interleaved runs of each configuration, the `dev`
+build (unoptimized; the guidance forbids `--release` here), on a shared
+host (load 4-5): user plus system time, minimum and mean, and peak resident
+memory.
+
+| configuration | main | branch |
+| --- | --- | --- |
+| every warning off (`-w`): the walk is off | 6.39 s / 7.15 s, 357-370 MB | 5.58 s / 6.99 s, 358-361 MB |
+| default flags | 5.47 s / 6.88 s, 358-361 MB | 6.68 s / 7.71 s, 371-376 MB |
+| `-Wconversion -Wsign-conversion -Wshorten-64-to-32` | (warns nothing) | 7.26 s / 8.05 s, 372-375 MB |
+
+With the family off the branch costs nothing measurable: the walk queues no
+expression. Clang's `-Wconstant-conversion`, `-Wbitfield-constant-conversion`,
+`-Wimplicit-enum-enum-cast` and `-Wenum-compare` are on by default, so the
+Clang identity walks by default: about 1.2 s (18%) more processor time and
+13 MB on this unit, 1.8 s with the family on. The GCC identity never walks.
+An earlier version kept each walk's work list in the scratch arena, which
+the analysis does not reset (17 MB here); the list is now reused.
+
+## Tests
+
+- `tests/fixtures/conversion`: the corpus's small profile (12,600 lines)
+  with `expected.clang` and `expected.gcc` (each compiler's warnings under
+  each recorded option set; `missed` marks the 2 Clang and 669 GCC warnings
+  bcc does not give), checked by `tests/integration/conversion_matrix.rs`;
+  CI's `conversion_probes.py record --check --require-clang` keeps the
+  corpus equal to the generator and the Clang record equal to the pinned
+  Clang.
+- `tests/fixtures/diagnostics/sema-conversion-*`: one golden file per group
+  and identity under its flag alone, picked from the corpus by
+  `conversion_probes.py fixtures`, which keeps only probes whose warnings
+  equal the reference's; and `sema-conversion-controls-*` (`-Wno-`,
+  `-Werror=`, `#pragma ... diagnostic` regions, a system header's macro in
+  a `return`, an initializer and an assignment) and
+  `sema-conversion-string-clang`.
+
+## Found on the way
+
+`case (1 << 31):` in a C23 `switch` reaches lowering without its dispatch
+block: `internal error: lowering is missing a semantic fact: a case label
+has no dispatch block` (on `main` too; `c23-constants.c` of the full
+corpus, `--gcc-mode -S`). Not fixed here.
+
+## Reproduce
+
+```sh
+python3 scripts/conversion_probes.py generate CORPUS
+python3 scripts/conversion_probes.py check --bcc BCC --identity clang \
+    --reference target/llvm/bin/clang --corpus CORPUS --options=-Wconversion
+python3 scripts/conversion_probes.py record --bcc BCC --clang target/llvm/bin/clang --gcc GCC
+python3 scripts/conversion_probes.py fixtures --bcc BCC --clang target/llvm/bin/clang --gcc GCC --corpus CORPUS
+```

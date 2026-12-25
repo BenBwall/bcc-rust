@@ -1,5 +1,20 @@
 # Diagnostic golden corpus
 
+Implicit conversions (2026-12-25): `sema-conversion-<group>-clang` and
+`-gcc` pin one group of the `-Wconversion` family each under its flag
+alone, with probes `scripts/conversion_probes.py fixtures` picked from the
+generated corpus and kept only where bcc's warnings equal Clang 23.1.5's or
+GCC 14.2's by line, column, group and text (typedef names aside: the probes
+use none). `sema-conversion-controls-clang` pins `-Wno-sign-conversion`,
+`-Werror=shorten-64-to-32`, a `#pragma clang diagnostic` region and a
+system header's macro inside a `return`, an initializer and an assignment,
+which Clang still reports because its context is the `return` keyword, the
+declarator or the operator; `sema-conversion-controls-gcc` pins
+`-Werror=overflow` and GCC's pragmas; `sema-conversion-string-clang` the
+groups on by default. `tests/fixtures/conversion` holds the corpus and both
+compilers' records (`tests/integration/conversion_matrix.rs`), and
+`docs/research/conversion-warnings-2026-12-25.md` the measurements.
+
 Diagnostic parity (2026-12-18): `scripts/diagnostic_parity.py` compares this
 corpus with Clang 23.1.5 and GCC 14.2 by diagnostic (file, line, severity
 and group) under each fixture's recorded arguments, and

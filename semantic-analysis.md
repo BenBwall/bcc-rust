@@ -1474,6 +1474,31 @@ after a tag's keyword move, so a system header's macro that spells the tag hides
 the warning for the rest of that line, and the initializer's own spelling does
 not matter.
 
+#### Implicit conversions (`-Wconversion` and its family)
+
+`implicit_conversions.rs` ports Clang's `AnalyzeImplicitConversions` and
+`CheckImplicitConversion` for the Clang identity (C99 §6.3.1.1-§6.3.1.8,
+printed pp. 42-45, PDF pp. 54-57): a finished full expression, a statement's
+condition and a `case` value are queued while the function is analyzed, and
+the function's end walks them when a group of the family is on (or a
+`#pragma` could turn one on), so with every group off nothing is queued. The
+walk follows Clang's: each operand with the type the usual arithmetic
+conversions, an assignment, an argument or a return give it
+(`resolved.conversions`), the conditional operator's arms against its
+result, comparisons and compound assignments by their own rules, and enum
+arithmetic (`-Wenum-enum-conversion`, `-Wenum-float-conversion`,
+`-Wenum-compare`). What a value can hold is `clang_range` (`TryGetExprRange`
+with its approximation), shared with `-Wsign-compare`. A constant's change is
+`-Wconstant-conversion` where the code runs (as `DiagRuntimeBehavior` asks),
+and a floating constant's text is APFloat's (`implicit_conversions/float_text.rs`).
+Reports go to their own place (`ReportOrder::AtOwnPlace`) in source order of
+the walk. Clang spells a typedef with its `aka` sugar; bcc's types carry no
+sugar, so its words name the canonical type, as `-Wsign-compare`'s do. GCC's
+`-Wconversion`, `-Wsign-conversion`, `-Wfloat-conversion` and
+`-Warith-conversion` are not modeled: their flags are accepted and warn
+nothing, and `docs/research/conversion-warnings-2026-12-25.md` counts what
+that misses.
+
 #### Implicit fallthrough
 
 `-Wimplicit-fallthrough` reports a `case` or `default` label that the code
