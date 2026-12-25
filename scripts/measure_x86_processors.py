@@ -301,7 +301,7 @@ def table(compiler, version, names, wasm=None):
             found = r[1]
             kept = sorted(cpu(found) + [k for k in found if k in implemented])
             left = sorted(k for k in found if k in features and k not in implemented)
-            fixture.append("%s %s %s | %s" % (option, name, " ".join(kept), " ".join(left)))
+            fixture.append(" ".join([option, name, *kept, "|", *left]))
     return text, "\n".join(fixture) + "\n"
 
 
