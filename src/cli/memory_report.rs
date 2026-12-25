@@ -97,6 +97,17 @@ pub(super) fn request<'a>(
     files: &[(Role, &'a Path)],
     binary_stdout: bool,
 ) -> Result<(), Refusal<'a>> {
+    // Stderr redirected to a file the command line writes or reads
+    // (`-o x.o 2> x.o`) would take the line into that file, for the bare
+    // option and for a file that is stderr itself alike.
+    let to_stderr = file.is_none_or(|path| is_stream(path, Stream::Stderr));
+    if to_stderr
+        && let Some(&(role, file)) = files
+            .iter()
+            .find(|&&(_, file)| is_stream(file, Stream::Stderr))
+    {
+        return Err(Refusal::Conflict(Conflict::File(role, file)));
+    }
     let sink = match file {
         | Some(path) if is_stream(path, Stream::Stderr) => None,
         | Some(path) if is_stream(path, Stream::Stdout) => {
@@ -142,30 +153,8 @@ pub(super) fn request<'a>(
 fn open_report<'a>(path: &Path, files: &[(Role, &'a Path)]) -> Result<File, Refusal<'a>> {
     use super::output_file::is_opened_file;
     let conflict = |role, file| Refusal::Conflict(Conflict::File(role, file));
-    if let Ok(metadata) = std::fs::metadata(path) {
-        let regular = metadata.is_file();
-        if regular
-            && let Some(&(role, file)) = files.iter().find(|&&(_, file)| {
-                std::fs::metadata(file).is_ok()
-                    && super::output_file::is_input(file, path).unwrap_or(false)
-            })
-        {
-            return Err(conflict(role, file));
-        }
-        let opened = std::fs::OpenOptions::new()
-            .write(true)
-            .open(path)
-            .map_err(Refusal::Io)?;
-        if regular {
-            if let Some(&(role, file)) = files
-                .iter()
-                .find(|&&(_, file)| is_opened_file(&opened, file))
-            {
-                return Err(conflict(role, file));
-            }
-            opened.set_len(0).map_err(Refusal::Io)?;
-        }
-        return Ok(opened);
+    if std::fs::metadata(path).is_ok() {
+        return open_existing(path, files);
     }
     let report = location(path);
     if let Some(report) = &report
@@ -175,20 +164,61 @@ fn open_report<'a>(path: &Path, files: &[(Role, &'a Path)]) -> Result<File, Refu
     {
         return Err(conflict(role, file));
     }
-    // Created exclusively, at the end of any dangling link: whatever
-    // appeared there since the checks (a link to an input) is an error,
-    // never truncated.
-    let target = report.as_ref().map_or(path, |report| report.path.as_path());
-    let opened = std::fs::OpenOptions::new()
+    // Created exclusively, at the end of any dangling link (into a
+    // directory that is missing too, whose `open` then fails as such).
+    let resolved = resolve_links(path);
+    let target = resolved.as_deref().unwrap_or(path);
+    let opened = match std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(target)
-        .map_err(Refusal::Io)?;
+    {
+        | Ok(opened) => opened,
+        // Whatever appeared at the name since the checks is taken as an
+        // existing file: compared with the plan's files before it is
+        // truncated, so a link to an input is refused and another bcc
+        // writing the same report (a parallel build) wins or loses the
+        // race as `open` decides, as before.
+        | Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists =>
+            return open_existing(target, files),
+        | Err(error) => return Err(Refusal::Io(error)),
+    };
     if let Some(&(role, file)) = files
         .iter()
         .find(|&&(_, file)| is_opened_file(&opened, file))
     {
         return Err(conflict(role, file));
+    }
+    Ok(opened)
+}
+
+/// Opens the existing report file `path`: compared with each of `files` by
+/// identity, opened without creating or truncating it, compared again, and
+/// only then truncated, and only if it is a regular file.
+fn open_existing<'a>(path: &Path, files: &[(Role, &'a Path)]) -> Result<File, Refusal<'a>> {
+    use super::output_file::is_opened_file;
+    let conflict = |role, file| Refusal::Conflict(Conflict::File(role, file));
+    let regular = std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file());
+    if regular
+        && let Some(&(role, file)) = files.iter().find(|&&(_, file)| {
+            std::fs::metadata(file).is_ok()
+                && super::output_file::is_input(file, path).unwrap_or(false)
+        })
+    {
+        return Err(conflict(role, file));
+    }
+    let opened = std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .map_err(Refusal::Io)?;
+    if regular {
+        if let Some(&(role, file)) = files
+            .iter()
+            .find(|&&(_, file)| is_opened_file(&opened, file))
+        {
+            return Err(conflict(role, file));
+        }
+        opened.set_len(0).map_err(Refusal::Io)?;
     }
     Ok(opened)
 }
@@ -202,8 +232,6 @@ fn open_report<'a>(path: &Path, files: &[(Role, &'a Path)]) -> Result<File, Refu
 struct Location {
     directory: std::path::PathBuf,
     name:      std::ffi::OsString,
-    /// The path the links lead to, which `open` would create.
-    path:      std::path::PathBuf,
 }
 
 impl Location {
@@ -233,6 +261,20 @@ impl Location {
     reason = "Startup paths beside clap's, compared once before any job."
 )]
 fn location(path: &Path) -> Option<Location> {
+    let path = resolve_links(path)?;
+    let name = path.file_name()?.to_owned();
+    let directory = std::fs::canonicalize(path.parent()?).ok()?;
+    Some(Location { directory, name })
+}
+
+/// `path` made absolute and followed through each symbolic link it names,
+/// one that dangles included, to the file `open` would reach or create.
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_methods,
+    reason = "Startup paths beside clap's, compared once before any job."
+)]
+fn resolve_links(path: &Path) -> Option<std::path::PathBuf> {
     let mut path = std::path::absolute(path).ok()?;
     // Linux's limit on the links one name may pass through.
     for _ in 0..40 {
@@ -244,13 +286,7 @@ fn location(path: &Path) -> Option<Location> {
             | _ => break,
         }
     }
-    let name = path.file_name()?.to_owned();
-    let directory = std::fs::canonicalize(path.parent()?).ok()?;
-    Some(Location {
-        directory,
-        name,
-        path,
-    })
+    Some(path)
 }
 
 /// Why a request for the report failed.
@@ -292,6 +328,15 @@ impl<'a> Destination<'a> {
         // boundary of the platform encoding `as_encoded_bytes` produced.
         let path = unsafe { std::ffi::OsStr::from_encoded_bytes_unchecked(path) };
         Some(Self::File(Path::new(path)))
+    }
+
+    /// How a diagnostic names the destination of a report to `file`, or to
+    /// stderr without one: `'FILE'` or `stderr`.
+    pub(super) fn named(file: Option<&'a Path>) -> impl std::fmt::Display + 'a {
+        std::fmt::from_fn(move |f| match file {
+            | Some(path) => write!(f, "'{}'", path.display()),
+            | None => f.write_str("stderr"),
+        })
     }
 
     /// The file, if any.

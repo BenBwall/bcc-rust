@@ -465,8 +465,8 @@ fn request_report(
     Some(command_line_error(
         invocation,
         format_args!(
-            "cannot write the memory report to '{}': {refusal}",
-            file.unwrap_or(Path::new("")).display()
+            "cannot write the memory report to {}: {refusal}",
+            super::memory_report::Destination::named(file)
         ),
     ))
 }
