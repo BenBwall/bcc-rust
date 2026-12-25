@@ -1613,11 +1613,30 @@ int main(void) { char name[20]; tmpnam(name); FILE *w = fopen(name, \"w\"); fput
     /// With every descriptor taken, `open`, `creat` and `fopen` fail with
     /// `EMFILE` before touching the file system, as Linux does, so neither
     /// `O_TRUNC` nor `"w"` empties the file; and glibc's `__xstat` family
-    /// accepts both x86-64 `_STAT_VER` values, 0 and 1. The host's own
-    /// descriptor limit varies, so the expected output is written out.
+    /// accepts both x86-64 `_STAT_VER` values, 0 and 1. The interpreter's
+    /// table holds glibc's default 1,024 descriptors, each a host one, so the
+    /// compiler runs with a table of its own ([`fresh_descriptor_table`]):
+    /// a descriptor the test's parent leaves open, under a soft limit of
+    /// 1,024, made the host run out first (1022 where 1023 was expected).
     #[test]
+    #[cfg(target_os = "linux")]
     fn full_descriptor_table_and_stat_versions_fail_as_glibc_does() {
+        use std::os::unix::process::CommandExt as _;
         if host() != Some("x86_64-unknown-linux-gnu") {
+            return;
+        }
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: `limit` is a live, writable `rlimit`.
+        assert_eq!(
+            unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) },
+            0
+        );
+        if limit.rlim_max < OWN_DESCRIPTORS {
+            // The host cannot hold the interpreter's table beside the
+            // compiler's own descriptors.
             return;
         }
         let path = temporary("full-table.txt");
@@ -1642,7 +1661,23 @@ int main(void) {{ const char *name = \"{path_text}\"; int last = -1, fd, e[4], r
   printf(\"%d %d %d %d %d %d\\n\", r[0], e[0], r[1], r[2], r[3], e[3]); return 0; }}
 "
         );
-        let output = bcc(&source, &["--interpret", "--interpret-allow-fs", "-w"]);
+        let mut command = Command::new(env!("CARGO_BIN_EXE_bcc-rust"));
+        _ = command
+            .args([
+                "--interpret",
+                "--interpret-allow-fs",
+                "-w",
+                "--input",
+                &source,
+            ])
+            .env("NO_COLOR", "1")
+            .env_remove("CLICOLOR_FORCE");
+        // SAFETY: the hook makes only system calls, on integers and a
+        // local `rlimit`, which allocate nothing in the forked child.
+        unsafe {
+            _ = command.pre_exec(fresh_descriptor_table);
+        }
+        let output = command.output().unwrap();
         assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
         assert_eq!(
             text(&output.stdout),
@@ -1650,6 +1685,39 @@ int main(void) {{ const char *name = \"{path_text}\"; int last = -1, fd, e[4], r
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "KEEP");
         std::fs::remove_file(&path).unwrap();
+    }
+
+    /// The soft descriptor limit [`fresh_descriptor_table`] gives the
+    /// compiler: the interpreter's 1,024 and room for the compiler's own.
+    #[cfg(target_os = "linux")]
+    const OWN_DESCRIPTORS: libc::rlim_t = 4096;
+
+    /// Gives the child the descriptor table of a fresh process, whatever its
+    /// parent's: only the standard descriptors stay open (a test harness or
+    /// service manager can pass others), and the soft `RLIMIT_NOFILE` is
+    /// [`OWN_DESCRIPTORS`], so the interpreter's own table fills first.
+    #[cfg(target_os = "linux")]
+    fn fresh_descriptor_table() -> std::io::Result<()> {
+        // SAFETY: `close_range` takes integers; it closes what the parent
+        // left open above the standard descriptors, which the child's
+        // standard streams, set up before this hook, do not use.
+        if unsafe { libc::syscall(libc::SYS_close_range, 3_u32, u32::MAX, 0_u32) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: `limit` is a live, writable `rlimit` on this stack.
+        if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        limit.rlim_cur = OWN_DESCRIPTORS.min(limit.rlim_max);
+        // SAFETY: `limit` is a live `rlimit` no greater than its hard limit.
+        if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const limit) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
     }
 
     /// `tests/fixtures/programs/posix_console.c`: on pipes, as the tests run
