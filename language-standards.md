@@ -4619,7 +4619,8 @@ Open items that predate the rule and contradict it, recorded on
   `-Wincompatible-function-pointer-types` error and a `musttail` between
   the two its incompatible-convention error, both of which bcc lacks
   (`-fsyntax-only` accepts what Clang rejects; generating code for such a
-  unit is refused).
+  unit is refused). `docs/design/calling-conventions.md` plans the change
+  from measurements of both compilers.
 - An attribute argument list with unbalanced delimiters in a standard
   list is bcc's parse error under both identities. GCC 14 rejects every
   such list ("expected ')' before ']' token"), as C23 §6.7.13.2 asks a
