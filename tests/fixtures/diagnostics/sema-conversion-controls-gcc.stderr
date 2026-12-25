@@ -1,0 +1,13 @@
+sema-conversion-controls-gcc.c: In function 'narrow':
+sema-conversion-controls-gcc.c:3:37: error: unsigned conversion from 'int' to 'unsigned char' changes value from '300' to '44' [-Werror=overflow]
+    3 | unsigned char narrow(void) { return 300; }
+      |                                     ^~~
+sema-conversion-controls-gcc.c: In function 'compare':
+sema-conversion-controls-gcc.c:10:43: warning: comparison of integer expressions of different signedness: 'int' and 'unsigned int' [-Wsign-compare]
+   10 | int compare(int i, unsigned u) { return i < u; }
+      |                                           ^
+sema-conversion-controls-gcc.c: In function 'pick':
+sema-conversion-controls-gcc.c:11:54: warning: operand of '?:' changes signedness from 'int' to 'unsigned int' due to unsignedness of other operand [-Wsign-compare]
+   11 | unsigned pick(int c, int i, unsigned u) { return c ? i : u; }
+      |                                                      ^
+cc1: some warnings being treated as errors

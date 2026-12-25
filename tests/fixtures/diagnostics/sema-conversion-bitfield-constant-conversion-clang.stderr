@@ -1,0 +1,22 @@
+sema-conversion-bitfield-constant-conversion-clang.c:26:30: warning: implicit truncation from 'int' to bit-field changes value from 8 to 0 [-Wbitfield-constant-conversion]
+   26 | void p21162(void) { gbits.u3 = 8; }
+      |                              ^
+sema-conversion-bitfield-constant-conversion-clang.c:28:30: warning: implicit truncation from 'int' to bit-field changes value from 15 to 7 [-Wbitfield-constant-conversion]
+   28 | void p21164(void) { gbits.u3 = 15; }
+      |                              ^
+sema-conversion-bitfield-constant-conversion-clang.c:29:30: warning: implicit truncation from 'int' to bit-field changes value from 16 to 0 [-Wbitfield-constant-conversion]
+   29 | void p21165(void) { gbits.u3 = 16; }
+      |                              ^
+sema-conversion-bitfield-constant-conversion-clang.c:30:30: warning: implicit truncation from 'int' to bit-field changes value from -16 to 0 [-Wbitfield-constant-conversion]
+   30 | void p21166(void) { gbits.u3 = -16; }
+      |                              ^
+sema-conversion-bitfield-constant-conversion-clang.c:31:30: warning: implicit truncation from 'int' to bit-field changes value from -17 to 7 [-Wbitfield-constant-conversion]
+   31 | void p21167(void) { gbits.u3 = -17; }
+      |                              ^
+sema-conversion-bitfield-constant-conversion-clang.c:32:30: warning: implicit truncation from 'int' to bit-field changes value from 255 to 7 [-Wbitfield-constant-conversion]
+   32 | void p21168(void) { gbits.u3 = 255; }
+      |                              ^
+sema-conversion-bitfield-constant-conversion-clang.c:33:32: warning: implicit conversion from 'double' to 'unsigned int' changes value from 1.5 to 1 [-Wliteral-conversion]
+   33 | void p21169(void) { gbits.u3 = 1.5; }
+      |                                ^~~
+7 warnings generated.

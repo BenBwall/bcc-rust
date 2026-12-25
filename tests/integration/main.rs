@@ -31,6 +31,7 @@ mod cli;
 mod code_generation_cli;
 mod compile_resources;
 mod complex_integers;
+mod conversion_matrix;
 mod debug_info;
 mod decimal_float;
 mod diagnostic_order;

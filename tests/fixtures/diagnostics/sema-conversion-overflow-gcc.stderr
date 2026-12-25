@@ -1,0 +1,48 @@
+sema-conversion-overflow-gcc.c: In function 'p17789':
+sema-conversion-overflow-gcc.c:26:27: warning: overflow in conversion from 'int' to 'char' changes value from '256' to '0' [-Woverflow]
+   26 | void p17789(void) { g_c = 256; }
+      |                           ^~~
+sema-conversion-overflow-gcc.c: In function 'p17790':
+sema-conversion-overflow-gcc.c:27:30: warning: overflow in conversion from 'int' to 'char' changes value from '256' to '0' [-Woverflow]
+   27 | void p17790(void) { char t = 256; take_c(t); }
+      |                              ^~~
+sema-conversion-overflow-gcc.c: In function 'p17795':
+sema-conversion-overflow-gcc.c:28:27: warning: overflow in conversion from 'int' to 'char' changes value from '-129' to '127' [-Woverflow]
+   28 | void p17795(void) { g_c = -129; }
+      |                           ^~~~
+sema-conversion-overflow-gcc.c: In function 'p17796':
+sema-conversion-overflow-gcc.c:29:30: warning: overflow in conversion from 'int' to 'char' changes value from '-129' to '127' [-Woverflow]
+   29 | void p17796(void) { char t = -129; take_c(t); }
+      |                              ^~~~
+sema-conversion-overflow-gcc.c: In function 'p17801':
+sema-conversion-overflow-gcc.c:30:27: warning: overflow in conversion from 'int' to 'char' changes value from '65535' to '-1' [-Woverflow]
+   30 | void p17801(void) { g_c = 65535; }
+      |                           ^~~~~
+sema-conversion-overflow-gcc.c: In function 'p17802':
+sema-conversion-overflow-gcc.c:31:30: warning: overflow in conversion from 'int' to 'char' changes value from '65535' to '-1' [-Woverflow]
+   31 | void p17802(void) { char t = 65535; take_c(t); }
+      |                              ^~~~~
+sema-conversion-overflow-gcc.c: In function 'p17807':
+sema-conversion-overflow-gcc.c:32:27: warning: overflow in conversion from 'int' to 'char' changes value from '65536' to '0' [-Woverflow]
+   32 | void p17807(void) { g_c = 65536; }
+      |                           ^~~~~
+sema-conversion-overflow-gcc.c: In function 'p17808':
+sema-conversion-overflow-gcc.c:33:30: warning: overflow in conversion from 'int' to 'char' changes value from '65536' to '0' [-Woverflow]
+   33 | void p17808(void) { char t = 65536; take_c(t); }
+      |                              ^~~~~
+sema-conversion-overflow-gcc.c: In function 'p17813':
+sema-conversion-overflow-gcc.c:34:27: warning: overflow in conversion from 'int' to 'char' changes value from '2147483647' to '-1' [-Woverflow]
+   34 | void p17813(void) { g_c = 0x7fffffff; }
+      |                           ^~~~~~~~~~
+sema-conversion-overflow-gcc.c: In function 'p17814':
+sema-conversion-overflow-gcc.c:35:30: warning: overflow in conversion from 'int' to 'char' changes value from '2147483647' to '-1' [-Woverflow]
+   35 | void p17814(void) { char t = 0x7fffffff; take_c(t); }
+      |                              ^~~~~~~~~~
+sema-conversion-overflow-gcc.c: In function 'p17825':
+sema-conversion-overflow-gcc.c:36:27: warning: overflow in conversion from 'long int' to 'char' changes value from '2147483648' to '0' [-Woverflow]
+   36 | void p17825(void) { g_c = 2147483648; }
+      |                           ^~~~~~~~~~
+sema-conversion-overflow-gcc.c: In function 'p17826':
+sema-conversion-overflow-gcc.c:37:30: warning: overflow in conversion from 'long int' to 'char' changes value from '2147483648' to '0' [-Woverflow]
+   37 | void p17826(void) { char t = 2147483648; take_c(t); }
+      |                              ^~~~~~~~~~

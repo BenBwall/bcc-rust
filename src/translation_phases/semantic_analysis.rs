@@ -82,6 +82,7 @@ mod facts;
 mod format;
 mod functions;
 mod implicit;
+mod implicit_conversions;
 mod inference;
 mod initializers;
 mod main_function;
@@ -2693,6 +2694,7 @@ struct Analyzer<'a, 'tu, 's> {
     statements:               statements::State<'tu, 's>,
     unused:                   unused::UnusedState<'s>,
     reachability:             reachability::ReachabilityState<'s>,
+    implicit_conversions:     implicit_conversions::ConversionState<'tu, 's>,
     uninitialized:            uninitialized::UninitializedState<'s>,
     control:                  builder::Builder<'tu, 's>,
     function_extensions:      FunctionExtensions<'tu>,

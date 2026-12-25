@@ -1,0 +1,1 @@
+--compiler-extensions --compiler-identity=gcc --diagnostic-format=gcc --target=x86_64-unknown-linux-gnu -std=gnu17 -Woverflow

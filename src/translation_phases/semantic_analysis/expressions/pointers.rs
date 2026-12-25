@@ -173,7 +173,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         if self.assignment_compatible(target, source) {
             self.literal_conversion_warning(target, source);
-            self.check_constant_conversion(target, source, braced);
+            self.check_constant_conversion(target, source, braced, site);
             if self.pointer_target(target).is_some() && self.null_pointer_constant(source) {
                 self.null_conversion_warning(source, false, diagnostic_site);
             }
@@ -940,27 +940,43 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         } else {
             integral
         };
-        let (from, to) = (
-            self.conversion_spelling(source.ty),
-            self.conversion_spelling(target),
-        );
+        // Clang names the types as its diagnostics print them, and the
+        // literal's value with as many digits as its type holds
+        // (`DiagnoseFloatingImpCast`).
+        let (Some(from), Some(to)) = (
+            self.type_spelling(source.ty, false),
+            self.type_spelling(target, false),
+        ) else {
+            return;
+        };
+        if exact && !out_of_range {
+            return;
+        }
+        let mut written = crate::util::bump::ArenaString::new_in(self.scratch);
+        if let Some(value) = source.floating() {
+            let precision = self.clang_float_digits(source.ty);
+            super::super::implicit_conversions::append_float_text(
+                &mut written,
+                value.real,
+                precision,
+                self.scratch,
+            );
+        }
         let text = if out_of_range {
             crate::diagnostics::format_in!(
                 self.scratch,
-                "implicit conversion of out of range value from `{from}` to `{to}` is undefined"
+                "implicit conversion of out of range value from '{from}' to '{to}' is undefined"
             )
-        } else if exact {
-            return;
         } else if bool_target {
             crate::diagnostics::format_in!(
                 self.scratch,
-                "implicit conversion from `{from}` to `{to}` changes value to {}",
+                "implicit conversion from '{from}' to '{to}' changes value from {written} to {}",
                 if stored.is_zero() { "false" } else { "true" }
             )
         } else {
             crate::diagnostics::format_in!(
                 self.scratch,
-                "implicit conversion from `{from}` to `{to}` changes value to {}",
+                "implicit conversion from '{from}' to '{to}' changes value from {written} to {}",
                 self.wide.display(stored)
             )
         };

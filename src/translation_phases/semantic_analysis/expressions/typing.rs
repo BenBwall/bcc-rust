@@ -3629,6 +3629,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     e.source_vectors
                 };
                 self.boolean_conversion_warning(info, site);
+                self.note_statement_condition(e, statement);
             }
             if !self.types.unanalyzed(ty)
                 && if integer {

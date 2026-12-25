@@ -2134,6 +2134,24 @@ impl SemanticErrorKind {
                     | crate::configuration::DiagnosticGroup::PedanticNormalized
                     | crate::configuration::DiagnosticGroup::Assume
                     | crate::configuration::DiagnosticGroup::Conversion
+                    | crate::configuration::DiagnosticGroup::SignConversion
+                    | crate::configuration::DiagnosticGroup::Shorten64To32
+                    | crate::configuration::DiagnosticGroup::ImplicitIntConversion
+                    | crate::configuration::DiagnosticGroup::ImplicitIntConversionOnNegation
+                    | crate::configuration::DiagnosticGroup::ImplicitFloatConversion
+                    | crate::configuration::DiagnosticGroup::FloatConversion
+                    | crate::configuration::DiagnosticGroup::FloatOverflowConversion
+                    | crate::configuration::DiagnosticGroup::FloatZeroConversion
+                    | crate::configuration::DiagnosticGroup::StringConversion
+                    | crate::configuration::DiagnosticGroup::EnumConversion
+                    | crate::configuration::DiagnosticGroup::ImplicitEnumEnumCast
+                    | crate::configuration::DiagnosticGroup::EnumFloatConversion
+                    | crate::configuration::DiagnosticGroup::EnumEnumConversion
+                    | crate::configuration::DiagnosticGroup::AnonEnumEnumConversion
+                    | crate::configuration::DiagnosticGroup::EnumCompareConditional
+                    | crate::configuration::DiagnosticGroup::EnumCompare
+                    | crate::configuration::DiagnosticGroup::BitFieldConstantConversion
+                    | crate::configuration::DiagnosticGroup::SingleBitBitFieldConstantConversion
                     | crate::configuration::DiagnosticGroup::SignCompare
                     | crate::configuration::DiagnosticGroup::SignCompareEquality
                     | crate::configuration::DiagnosticGroup::ClConstantCondition

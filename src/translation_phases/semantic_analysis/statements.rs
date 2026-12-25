@@ -1144,6 +1144,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         };
         let lower = parsed(lower);
         let upper = upper.and_then(parsed);
+        if let Some(index) = self.statements.switch {
+            let ty = self.statements.switches[index].ty;
+            for value in [lower, upper].into_iter().flatten() {
+                self.note_case_value(value, ty);
+            }
+        }
         self.work.push(Work::StatementWork(StatementWork::CaseDone(
             statement, lower, upper, source,
         )));

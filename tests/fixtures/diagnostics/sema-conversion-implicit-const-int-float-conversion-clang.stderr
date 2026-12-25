@@ -1,0 +1,37 @@
+sema-conversion-implicit-const-int-float-conversion-clang.c:26:27: warning: implicit conversion from 'int' to 'float' changes value from 2147483647 to 2147483648 [-Wimplicit-const-int-float-conversion]
+   26 | void p20243(void) { g_f = 0x7fffffff; }
+      |                           ^~~~~~~~~~
+sema-conversion-implicit-const-int-float-conversion-clang.c:27:31: warning: implicit conversion from 'int' to 'float' changes value from 2147483647 to 2147483648 [-Wimplicit-const-int-float-conversion]
+   27 | void p20244(void) { float t = 0x7fffffff; take_f(t); }
+      |                               ^~~~~~~~~~
+sema-conversion-implicit-const-int-float-conversion-clang.c:28:27: warning: implicit conversion from 'unsigned int' to 'float' changes value from 4294967295 to 4294967296 [-Wimplicit-const-int-float-conversion]
+   28 | void p20261(void) { g_f = 4294967295u; }
+      |                           ^~~~~~~~~~~
+sema-conversion-implicit-const-int-float-conversion-clang.c:29:31: warning: implicit conversion from 'unsigned int' to 'float' changes value from 4294967295 to 4294967296 [-Wimplicit-const-int-float-conversion]
+   29 | void p20262(void) { float t = 4294967295u; take_f(t); }
+      |                               ^~~~~~~~~~~
+sema-conversion-implicit-const-int-float-conversion-clang.c:30:27: warning: implicit conversion from 'int' to 'float' changes value from 16777217 to 16777216 [-Wimplicit-const-int-float-conversion]
+   30 | void p20303(void) { g_f = 16777217; }
+      |                           ^~~~~~~~
+sema-conversion-implicit-const-int-float-conversion-clang.c:31:31: warning: implicit conversion from 'int' to 'float' changes value from 16777217 to 16777216 [-Wimplicit-const-int-float-conversion]
+   31 | void p20304(void) { float t = 16777217; take_f(t); }
+      |                               ^~~~~~~~
+sema-conversion-implicit-const-int-float-conversion-clang.c:32:27: warning: implicit conversion from 'int' to '_Float16' changes value from 65535 to +Inf [-Wimplicit-const-int-float-conversion]
+   32 | void p20717(void) { g_h = 65535; }
+      |                           ^~~~~
+sema-conversion-implicit-const-int-float-conversion-clang.c:33:34: warning: implicit conversion from 'int' to '_Float16' changes value from 65535 to +Inf [-Wimplicit-const-int-float-conversion]
+   33 | void p20718(void) { _Float16 t = 65535; take_h(t); }
+      |                                  ^~~~~
+sema-conversion-implicit-const-int-float-conversion-clang.c:34:27: warning: implicit conversion from 'int' to '_Float16' changes value from 65536 to +Inf [-Wimplicit-const-int-float-conversion]
+   34 | void p20723(void) { g_h = 65536; }
+      |                           ^~~~~
+sema-conversion-implicit-const-int-float-conversion-clang.c:35:34: warning: implicit conversion from 'int' to '_Float16' changes value from 65536 to +Inf [-Wimplicit-const-int-float-conversion]
+   35 | void p20724(void) { _Float16 t = 65536; take_h(t); }
+      |                                  ^~~~~
+sema-conversion-implicit-const-int-float-conversion-clang.c:36:27: warning: implicit conversion from 'int' to '_Float16' changes value from 2147483647 to +Inf [-Wimplicit-const-int-float-conversion]
+   36 | void p20729(void) { g_h = 0x7fffffff; }
+      |                           ^~~~~~~~~~
+sema-conversion-implicit-const-int-float-conversion-clang.c:37:34: warning: implicit conversion from 'int' to '_Float16' changes value from 2147483647 to +Inf [-Wimplicit-const-int-float-conversion]
+   37 | void p20730(void) { _Float16 t = 0x7fffffff; take_h(t); }
+      |                                  ^~~~~~~~~~
+12 warnings generated.

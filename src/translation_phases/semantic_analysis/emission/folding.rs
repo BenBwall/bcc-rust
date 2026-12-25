@@ -311,7 +311,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
 
     /// The value of `expression` as Clang's evaluator computes it, if it
     /// does; memoized, since conditions nest (see [`Memo`]).
-    fn evaluate_value(&mut self, expression: &'tu Expression<'tu>, depth: u32) -> Option<Value> {
+    pub(in crate::translation_phases::semantic_analysis) fn evaluate_value(
+        &mut self,
+        expression: &'tu Expression<'tu>,
+        depth: u32,
+    ) -> Option<Value> {
         if self.functions.emission.ignore_side_effects {
             return self.compute_value(expression, depth);
         }

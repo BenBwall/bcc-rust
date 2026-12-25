@@ -238,7 +238,8 @@ fn bit_field_members_are_named_constants() {
 }
 
 /// GCC rejects a value a bit-field's width cannot hold; Clang takes it
-/// truncated to the width.
+/// truncated to the width, with its `-Wbitfield-constant-conversion`
+/// warning, on by default.
 #[test]
 fn bit_field_width_bounds_the_value_under_gcc() {
     for source in [
@@ -257,7 +258,9 @@ fn bit_field_width_bounds_the_value_under_gcc() {
              static_assert(s.x == 0); static_assert(s.y == -4);",
             CompilerIdentity::Clang
         ),
-        []
+        [SemanticErrorKind::ValueWarning(
+            crate::configuration::DiagnosticGroup::BitFieldConstantConversion
+        ); 2]
     );
 }
 

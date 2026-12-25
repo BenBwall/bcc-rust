@@ -270,8 +270,38 @@ impl CompilerConfiguration {
             // Clang's `-Wconversion` holds these groups; GCC's holds none of
             // them, so its options leave them alone.
             | DiagnosticGroup::Conversion if clang => DiagnosticGroup::CLANG_CONVERSION,
+            // GCC's `-Wconversion` enables `-Wsign-conversion` and
+            // `-Wfloat-conversion` in C.
+            | DiagnosticGroup::Conversion => &[
+                DiagnosticGroup::SignConversion,
+                DiagnosticGroup::FloatConversion,
+            ],
             | DiagnosticGroup::ImplicitIntFloatConversion =>
                 &[DiagnosticGroup::ImplicitConstIntFloatConversion],
+            | DiagnosticGroup::ImplicitIntConversion => &[
+                DiagnosticGroup::Shorten64To32,
+                DiagnosticGroup::ImplicitIntConversionOnNegation,
+            ],
+            | DiagnosticGroup::ImplicitFloatConversion => &[
+                DiagnosticGroup::ImplicitIntFloatConversion,
+                DiagnosticGroup::ImplicitConstIntFloatConversion,
+            ],
+            | DiagnosticGroup::FloatConversion if clang => &[
+                DiagnosticGroup::FloatOverflowConversion,
+                DiagnosticGroup::FloatZeroConversion,
+            ],
+            | DiagnosticGroup::EnumConversion if clang => &[
+                DiagnosticGroup::ImplicitEnumEnumCast,
+                DiagnosticGroup::EnumFloatConversion,
+                DiagnosticGroup::EnumEnumConversion,
+                DiagnosticGroup::EnumCompareConditional,
+            ],
+            | DiagnosticGroup::ConstantConversion if clang => &[
+                DiagnosticGroup::BitFieldConstantConversion,
+                DiagnosticGroup::SingleBitBitFieldConstantConversion,
+            ],
+            | DiagnosticGroup::BitFieldConstantConversion =>
+                &[DiagnosticGroup::SingleBitBitFieldConstantConversion],
             | DiagnosticGroup::TypeLimits if clang => &[
                 DiagnosticGroup::TautologicalUnsignedZeroCompare,
                 DiagnosticGroup::TautologicalTypeLimitCompare,
@@ -1539,6 +1569,54 @@ diagnostic_groups! {
     /// (`DiagnosticGroup::converts`), which take its `-W`, `-Wno-` and
     /// `-Werror=` options unless they have their own.
     Conversion => Some("conversion"), Ignored, false;
+    /// An implicit conversion that may change the sign of an integer value:
+    /// Clang's `warn_impcast_integer_sign` and GCC's `-Wsign-conversion`,
+    /// which GCC's `-Wconversion` enables in C.
+    SignConversion => Some("sign-conversion"), Ignored, false;
+    /// Clang: an implicit conversion from a 64-bit to a 32-bit integer
+    /// type that may lose precision; `-Wimplicit-int-conversion` holds it.
+    Shorten64To32 => Some("shorten-64-to-32"), Ignored, false;
+    /// Clang: any other implicit integer conversion that may lose
+    /// precision.
+    ImplicitIntConversion => Some("implicit-int-conversion"), Ignored, false;
+    /// Clang: the same of a negation.
+    ImplicitIntConversionOnNegation => Some("implicit-int-conversion-on-negation"), Ignored, false;
+    /// Clang: an implicit conversion to a floating type of less precision,
+    /// whose parent group holds the integer-to-floating ones too.
+    ImplicitFloatConversion => Some("implicit-float-conversion"), Ignored, false;
+    /// A floating value implicitly converted to an integer type: Clang's
+    /// `warn_impcast_float_integer` and GCC's `-Wfloat-conversion`, which
+    /// GCC's `-Wconversion` enables.
+    FloatConversion => Some("float-conversion"), Ignored, false;
+    /// Clang: a floating constant out of the integer type's range, or one
+    /// whose integer part changes, implicitly converted.
+    FloatOverflowConversion => Some("float-overflow-conversion"), Ignored, false;
+    /// Clang: a nonzero floating constant implicitly converted to zero.
+    FloatZeroConversion => Some("float-zero-conversion"), Ignored, false;
+    /// Clang: a string literal implicitly converted to `_Bool`.
+    StringConversion => Some("string-conversion"), Ignored, false;
+    /// Clang's `-Wenum-conversion`, under `-Wconversion`, whose child
+    /// [`Self::ImplicitEnumEnumCast`] is on by default.
+    EnumConversion => Some("enum-conversion"), Ignored, false;
+    /// Clang: a value of one enumeration type implicitly converted to
+    /// another, on by default.
+    ImplicitEnumEnumCast => Some("implicit-enum-enum-cast"), ClangWarning, false;
+    /// Clang: the usual arithmetic conversions of an enumeration and a
+    /// floating operand.
+    EnumFloatConversion => Some("enum-float-conversion"), Ignored, false;
+    /// Clang: the usual arithmetic conversions of two enumeration types.
+    EnumEnumConversion => Some("enum-enum-conversion"), Ignored, false;
+    /// Clang: the same of an unnamed enumeration type.
+    AnonEnumEnumConversion => Some("anon-enum-enum-conversion"), Ignored, false;
+    /// Clang: a conditional between two enumeration types.
+    EnumCompareConditional => Some("enum-compare-conditional"), Ignored, false;
+    /// Clang: a comparison between two enumeration types, on by default.
+    EnumCompare => Some("enum-compare"), ClangWarning, false;
+    /// Clang: an integer constant a bit-field store truncates, on by
+    /// default, under `-Wconstant-conversion`.
+    BitFieldConstantConversion => Some("bitfield-constant-conversion"), ClangWarning, false;
+    /// Clang: the same of a one-bit bit-field.
+    SingleBitBitFieldConstantConversion => Some("single-bit-bitfield-constant-conversion"), ClangWarning, false;
     /// A pointer cast that drops a qualifier of what the operand points to,
     /// or adds one below a level that is not `const`: off unless named, in
     /// both compilers.
@@ -1831,9 +1909,25 @@ impl DiagnosticGroup {
         Self::NonLiteralNullConversion,
         Self::PointerBoolConversion,
         Self::ConstantConversion,
+        Self::BitFieldConstantConversion,
+        Self::SingleBitBitFieldConstantConversion,
         Self::LiteralConversion,
         Self::ImplicitConstIntFloatConversion,
         Self::ImplicitIntFloatConversion,
+        Self::SignConversion,
+        Self::Shorten64To32,
+        Self::ImplicitIntConversion,
+        Self::ImplicitIntConversionOnNegation,
+        Self::ImplicitFloatConversion,
+        Self::FloatConversion,
+        Self::FloatOverflowConversion,
+        Self::FloatZeroConversion,
+        Self::StringConversion,
+        Self::EnumConversion,
+        Self::ImplicitEnumEnumCast,
+        Self::EnumFloatConversion,
+        Self::EnumEnumConversion,
+        Self::EnumCompareConditional,
     ];
     /// The groups bcc models under Clang's `-Wextra`, which does not hold
     /// its `-Wempty-body` (Clang 23, `DiagnosticGroups.td`).

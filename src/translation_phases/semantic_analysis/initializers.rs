@@ -795,6 +795,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let e = info.expression;
         let destination = site.destination(target);
         let bit_field = site.bits.is_some();
+        if let Some(bits) = site.bits {
+            self.check_bit_field_initializer(e, target, bits.width);
+        }
         let reverse = self.reverse_store(site, target);
         // GNU: a static object's compound literal of its type gives it the
         // literal's bytes, so the plan takes the literal from inside the

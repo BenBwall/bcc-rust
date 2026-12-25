@@ -1,0 +1,19 @@
+sema-conversion-float-conversion-clang.c:26:25: warning: implicit conversion turns floating-point number into integer: 'double' to 'char' [-Wfloat-conversion]
+   26 | void p17859(void) { g_c += 1e10; }
+      |                         ^~
+sema-conversion-float-conversion-clang.c:28:25: warning: implicit conversion turns floating-point number into integer: 'float' to 'char' [-Wfloat-conversion]
+   28 | void p17871(void) { g_c += 0.5f; }
+      |                         ^~
+sema-conversion-float-conversion-clang.c:30:26: warning: implicit conversion turns floating-point number into integer: 'double' to 'signed char' [-Wfloat-conversion]
+   30 | void p18021(void) { g_sc += 1e10; }
+      |                          ^~
+sema-conversion-float-conversion-clang.c:32:26: warning: implicit conversion turns floating-point number into integer: 'float' to 'signed char' [-Wfloat-conversion]
+   32 | void p18033(void) { g_sc += 0.5f; }
+      |                          ^~
+sema-conversion-float-conversion-clang.c:34:26: warning: implicit conversion turns floating-point number into integer: 'double' to 'unsigned char' [-Wfloat-conversion]
+   34 | void p18183(void) { g_uc += 1e10; }
+      |                          ^~
+sema-conversion-float-conversion-clang.c:36:26: warning: implicit conversion turns floating-point number into integer: 'float' to 'unsigned char' [-Wfloat-conversion]
+   36 | void p18195(void) { g_uc += 0.5f; }
+      |                          ^~
+6 warnings generated.

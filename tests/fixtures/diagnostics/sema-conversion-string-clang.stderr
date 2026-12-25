@@ -1,0 +1,22 @@
+sema-conversion-string-clang.c:1:22: warning: implicit conversion turns string literal into bool: 'char[2]' to '_Bool' [-Wstring-conversion]
+    1 | _Bool f(void){return "x";}
+      |                      ^~~
+sema-conversion-string-clang.c:2:24: warning: implicit conversion turns string literal into bool: 'char[2]' to '_Bool' [-Wstring-conversion]
+    2 | void g(void){_Bool b = "y"; (void)b;}
+      |                        ^~~
+sema-conversion-string-clang.c:3:18: warning: implicit conversion turns string literal into bool: 'char[2]' to '_Bool' [-Wstring-conversion]
+    3 | int h(void){ if ("z") return 1; return 0; }
+      |                  ^~~
+sema-conversion-string-clang.c:4:52: warning: implicit conversion from enumeration type 'enum E' to different enumeration type 'enum G' [-Wimplicit-enum-enum-cast]
+    4 | enum E{A}; enum G{B}; void k(enum E e){ enum G g = e; (void)g; }
+      |                                                    ^
+sema-conversion-string-clang.c:5:46: warning: implicit truncation from 'int' to a one-bit wide bit-field changes value from 1 to -1 [-Wsingle-bit-bitfield-constant-conversion]
+    5 | struct S{int s1:1;}; void m(struct S*p){p->s1=1;}
+      |                                              ^
+sema-conversion-string-clang.c:6:21: warning: implicit conversion of out of range value from 'double' to 'int' is undefined [-Wliteral-conversion]
+    6 | int n(void){ return 1e100; }
+      |                     ^~~~~
+sema-conversion-string-clang.c:7:26: warning: implicit conversion from 'double' to 'int' changes value from 0.5 to 0 [-Wliteral-conversion]
+    7 | int o(double d){ int i = 0.5; return i;}
+      |                          ^~~
+7 warnings generated.
