@@ -675,6 +675,102 @@ typedef int W __attribute__((vector_size(32)));
                  sizeof(int[k][sizeof(_mm512_extracti32x4_epi32(a, 4))]); }",
                 None,
             ),
+            // Code a constant condition leaves out: Clang's range check, which
+            // it gives only where its control-flow graph reaches the code
+            // (but in `__builtin_constant_p` and a selection's operands).
+            // The GCC identity checks every evaluated immediate, as `main`
+            // did, though GCC drops dead code before it expands a builtin
+            // (regression sweep of 2026-12-24, O3).
+            (
+                "clang",
+                "int f(__m512i a) { int n = 0; n = 0 && (_mm512_extracti32x4_epi32(a, 4))[0]; \
+                 return n; }",
+                None,
+            ),
+            (
+                "clang",
+                "int f(__m512i a) { int n = 0; n = 1 ? 0 : (_mm512_extracti32x4_epi32(a, 4))[0]; \
+                 return n; }",
+                None,
+            ),
+            (
+                "clang",
+                "int f(__m512i a) { int n = 0; if (0) { n = (_mm512_extracti32x4_epi32(a, 4))[0]; \
+                 } return n; }",
+                None,
+            ),
+            (
+                "clang",
+                "int f(__m512i a) { int n = 0; n = 1 && (_mm512_extracti32x4_epi32(a, 4))[0]; \
+                 return n; }",
+                Some("argument value 4 is outside the valid range [0, 3]"),
+            ),
+            (
+                "clang",
+                "int f(__m512i a) { int n = 0; n = __builtin_choose_expr(1, 0, \
+                 (_mm512_extracti32x4_epi32(a, 4))[0]); return n; }",
+                Some("argument value 4 is outside the valid range [0, 3]"),
+            ),
+            (
+                "clang",
+                "int f(__m512i a) { int n = 0; n = \
+                 __builtin_constant_p((_mm512_extracti32x4_epi32(a, 4))[0]); return n; }",
+                Some("argument value 4 is outside the valid range [0, 3]"),
+            ),
+            (
+                "gcc",
+                "int f(__m512i a) { int n = 0; if (0) { n = (_mm512_extracti32x4_epi32(a, 4))[0]; \
+                 } return n; }",
+                Some("the last argument must be a 2-bit immediate"),
+            ),
+            // Clang queues its range check for its control-flow graph,
+            // which holds no type name: in the bound of a variable-length
+            // array in a cast, `va_arg` or compound literal type, Clang 23
+            // gives no error and evaluates the bound with the immediate's
+            // low eight bits, as bcc does (the same results on the LLVM and
+            // native back ends at `-O0` and `-O2`, regression sweep of
+            // 2026-12-24, F1). GCC checks it as it expands the builtin.
+            (
+                "clang",
+                "void *f(__m512i v, void *p) { return (int (*)[_mm512_shuffle_epi32(v, 300)[0] + \
+                 1])p + 1; }",
+                None,
+            ),
+            (
+                "clang",
+                "void *f(__m512i v, __builtin_va_list ap) { return __builtin_va_arg(ap, int \
+                 (*)[_mm512_shuffle_epi32(v, 300)[0] + 1]); }",
+                None,
+            ),
+            (
+                "clang",
+                "void *f(__m512i v, void *p) { return (int (*)[_mm512_shuffle_epi32(v, 300)[0] + \
+                 1]){p}; }",
+                None,
+            ),
+            // Only where bcc's header uses the out-of-range value as Clang's
+            // instruction does (`EXACT_OUT_OF_RANGE` in the header
+            // generator): Clang encodes getmant's `(sign << 2) | interval`,
+            // so a wide interval spills into the sign control, which bcc's
+            // header passes apart. The range error stays.
+            (
+                "clang",
+                "void *f(__m512 v, __m512 *out, void *p) { return (int (*)[(*out = \
+                 _mm512_getmant_ps(v, 20, 0), 1)])p + 1; }",
+                Some("argument value 20 is outside the valid range [0, 15]"),
+            ),
+            (
+                "clang",
+                "unsigned long f(__m512 v, __m512 *out) { return sizeof(int[(*out = \
+                 _mm512_getmant_ps(v, 20, 0), 1)]); }",
+                Some("argument value 20 is outside the valid range [0, 15]"),
+            ),
+            (
+                "gcc",
+                "void *f(__m512i v, void *p) { return (int (*)[_mm512_shuffle_epi32(v, 300)[0] + \
+                 1])p + 1; }",
+                Some("the last argument must be an 8-bit immediate"),
+            ),
         ] {
             let output = bcc(
                 &[
