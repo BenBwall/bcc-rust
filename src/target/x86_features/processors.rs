@@ -47,7 +47,7 @@ pub(super) struct Row {
 }
 
 /// The option table under GCC's rules (`clang` false) or Clang's.
-const fn options(clang: bool) -> &'static [Row] {
+fn options(clang: bool) -> &'static [Row] {
     if clang {
         &clang::OPTIONS
     } else {

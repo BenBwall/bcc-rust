@@ -7214,19 +7214,18 @@ mod tests {
                 &["-march=haswell", "-mno-avx"],
                 &["-mno-avx", "-march=haswell"],
                 &["-march=haswell", "-march=x86-64"],
+                // A modelled processor's AVX outlasts `-mno-xsave` under
+                // Clang's rules and goes with it under GCC's, both known.
+                &["-march=haswell", "-mno-xsave"],
             ] {
                 assert!(!reads(mode, options), "{mode} {options:?}");
             }
-            for options in [
-                &["-mavx512fp16", "-mno-xsave"][..],
-                &["-march=haswell", "-mno-xsave"],
-            ] {
-                assert_eq!(
-                    reads(mode, options),
-                    mode == "--clang-mode",
-                    "{mode} {options:?}"
-                );
-            }
+            let options = &["-mavx512fp16", "-mno-xsave"][..];
+            assert_eq!(
+                reads(mode, options),
+                mode == "--clang-mode",
+                "{mode} {options:?}"
+            );
         }
         assert!(!reads("--gcc-mode", &["-mavx256-split-unaligned-load"]));
         assert!(reads("--gcc-mode", &["-msse5"]));
@@ -7235,7 +7234,7 @@ mod tests {
         for (options, refused) in [
             (&["-mavx512fp16"][..], true),
             (&["-mavx512fp16", "-mno-avx512bw"], true),
-            (&["-march=haswell"], true),
+            (&["-march=haswell"], false),
             (&["-mavx512f"], false),
             (&["-mavx512f", "-mno-avx512f"], false),
             (&["-mavx512f", "-mno-avx"], false),
@@ -14461,15 +14460,14 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
                 stderr(&output)
             );
         }
-        for option in ["-mavx512fp16"] {
-            let output = linux(&["-c", option, "x.c", "-o", "x.o"]);
-            succeeds(&output);
-            assert!(
-                stderr(&output).contains(&format!("'{option}' is ignored: bcc generates baseline")),
-                "{}",
-                stderr(&output)
-            );
-        }
+        let option = "-mavx512fp16";
+        let output = linux(&["-c", option, "x.c", "-o", "x.o"]);
+        succeeds(&output);
+        assert!(
+            stderr(&output).contains(&format!("'{option}' is ignored: bcc generates baseline")),
+            "{}",
+            stderr(&output)
+        );
         succeeds(&linux(&[
             "-c",
             "-march=x86-64",

@@ -1635,7 +1635,9 @@ fn native_name() -> Option<&'static str> {
             processors::row(name, true).map(|row| processors::get(row, true).name)
         });
         // SAFETY: The message came from LLVM and is disposed of once.
-        unsafe { llvm_sys::core::LLVMDisposeMessage(message) };
+        unsafe {
+            llvm_sys::core::LLVMDisposeMessage(message);
+        }
         known
     })
 }

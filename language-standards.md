@@ -7390,4 +7390,3 @@ which its `arch=` refuses, those its `-march=` macros name.
   AVX-512, which stays 16 as for `-mavx`; GCC's "did you mean" suggestion
   after a misspelled processor. Floating-point contraction is unchanged:
   bcc does not fuse `a * b + c` where the references would with FMA.
-
