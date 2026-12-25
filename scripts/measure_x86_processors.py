@@ -229,10 +229,19 @@ def table(compiler, version, names, wasm=None):
         cx16 = "true" if march[0] == "ok" and "__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16" in march[1] else "false"
         lines.append('    Row { name: "%s", arch: %s, tune: %s, arch_warning: %s, tune_warning: %s, features: %s, cx16: %s },'
                      % (name, choice(march, arch_own), choice(mtune, tune_own), warn(march), warn(mtune), features, cx16))
-    uses_table = any("features: Some" in line for line in lines)
-    lines = [line for line in lines if line != "IMPORT_TABLE" or uses_table]
-    lines = ["#[expect(\n    clippy::wildcard_imports,\n    reason = \"The rows name features by their constants.\"\n)]\n"
-             "use super::super::table::*;" if line == "IMPORT_TABLE" else line for line in lines]
+    # The feature constants the rows name, in rustfmt's order (numbers
+    # compared as numbers).
+    used = sorted({c for line in lines if "features: Some(" in line
+                   for c in re.findall(r"\b[A-Z][A-Z0-9_]+\b", line.split("features: Some(")[1])},
+                  key=lambda c: [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", c)])
+    # As rustfmt merges the imports (`imports_granularity = "Crate"`).
+    if used:
+        imports = ("use super::{\n    super::table::{\n" + "".join("        %s,\n" % c for c in used)
+                   + "    },\n    Choice,\n    Row,\n};")
+    else:
+        imports = "use super::{\n    Choice,\n    Row,\n};"
+    start = lines.index("IMPORT_TABLE")
+    lines[start:start + 5] = [imports]
     lines += [
         "];",
         "",

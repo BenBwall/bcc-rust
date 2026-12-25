@@ -6,12 +6,41 @@
 //! compiler refuses it, and the note that lists the valid names.
 //! GCC manual, "x86 Options"; Clang Command Line Reference, "X86".
 
-#[expect(
-    clippy::wildcard_imports,
-    reason = "The rows name features by their constants."
-)]
-use super::super::table::*;
 use super::{
+    super::table::{
+        ADX,
+        AVX,
+        AVX2,
+        AVX512CD,
+        AVX512ER,
+        AVX512F,
+        AVX512PF,
+        AVX512VPOPCNTDQ,
+        AVX5124FMAPS,
+        AVX5124VNNIW,
+        BMI,
+        BMI2,
+        CRC32,
+        EVEX512,
+        F16C,
+        FMA,
+        FSGSBASE,
+        LZCNT,
+        MOVBE,
+        PCLMUL,
+        POPCNT,
+        PREFETCHWT1,
+        PRFCHW,
+        RDRND,
+        RDSEED,
+        SAHF,
+        SSE3,
+        SSE4_1,
+        SSE4_2,
+        SSSE3,
+        XSAVE,
+        XSAVEOPT,
+    },
     Choice,
     Row,
 };
