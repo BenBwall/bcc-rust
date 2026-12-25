@@ -56,6 +56,7 @@ mod alloc_size;
 mod availability;
 mod call_diagnostics;
 mod catalog;
+mod counted_by;
 mod discard;
 mod dll;
 mod entities;
@@ -732,6 +733,73 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
     }
 
+    /// Two calling conventions on one function declaration, each
+    /// compiler's error: Clang names each convention it does not ignore by
+    /// what it means on the target (the target's own one as `cdecl`, which
+    /// `regparm` leaves alone) and refuses every later one that differs
+    /// from the first, at its attribute; GCC refuses `ms_abi` with
+    /// `sysv_abi`, at the declaration. Measured from Clang 23 and GCC 14 on
+    /// every pair of the 24 conventions.
+    /// Clang: `Sema::CheckCallingConvAttr` and `diag::err_attributes_are_
+    /// not_compatible` in `clang/lib/Sema/SemaType.cpp`.
+    /// GNU extension: GCC manual, "x86 Function Attributes", `ms_abi`.
+    fn check_convention_conflicts(&mut self, lists: &[&'tu AttributeSpecifier<'tu>]) {
+        let target = self.context.configuration.target();
+        let gcc = self.gcc_identity();
+        let mut first: Option<&'static str> = None;
+        let (mut microsoft, mut system_v) = (false, false);
+        for &specifier in lists {
+            if specifier.recovered {
+                continue;
+            }
+            for attribute in self.written_attributes(specifier) {
+                if gcc {
+                    if matches!(
+                        (specifier.syntax, attribute.namespace),
+                        (AttributeSyntax::Gnu, None) | (AttributeSyntax::Standard, Some("gnu"))
+                    ) {
+                        microsoft |= attribute.name == "ms_abi";
+                        system_v |= attribute.name == "sysv_abi";
+                    }
+                    continue;
+                }
+                if !catalog::clang_knows_written(
+                    specifier.syntax,
+                    attribute.namespace,
+                    attribute.name,
+                ) {
+                    continue;
+                }
+                let Some(meaning) = clang_convention_meaning(attribute.name, target) else {
+                    continue;
+                };
+                match first {
+                    | None => first = Some(meaning),
+                    | Some(previous) if previous != meaning => {
+                        let message = crate::diagnostics::format_in!(
+                            self.scratch,
+                            "{meaning} and {previous} attributes are not compatible"
+                        );
+                        let at = self.context.retain_source_start(attribute.scope_source);
+                        self.target_refusal(message, at);
+                    },
+                    | Some(_) => {},
+                }
+            }
+        }
+        if microsoft && system_v {
+            let at = self
+                .attributes
+                .declaration_start
+                .or_else(|| lists.first().map(|list| list.source_vectors));
+            // GCC ranges its error over the declaration's first token.
+            if let Some(at) = at {
+                let at = crate::translation_phases::Context::first_token_vector(at);
+                self.target_refusal("'ms_abi' and 'sysv_abi' attributes are not compatible", at);
+            }
+        }
+    }
+
     /// Applies the entity attributes of one declaration: those of its
     /// specifiers, its declarator, pointer levels and grouped declarators.
     /// GNU attributes in any of these positions describe the declaration,
@@ -767,7 +835,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             chain = item.next;
         }
         self.type_position_attributes(specifiers, declarator);
+        self.attributes.declaration_inlining = None;
+        self.attributes.declaration_clones = false;
         let lists = self.declaration_attribute_lists(specifiers, declarator);
+        if matches!(subject, Subject::Function { .. }) {
+            self.check_convention_conflicts(&lists);
+        }
         let typed = self.type_attribute_lists(specifiers, declarator);
         self.pragma_target_attribute(subject, true);
         for &specifier in &lists {
@@ -1080,6 +1153,33 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
         }
     }
+}
+
+/// What Clang 23 takes the calling convention `name` to mean on `target`,
+/// as its incompatibility error names it: the target's own convention is
+/// `cdecl`, which every convention it ignores there also leaves; `None` for
+/// one that never conflicts (`regparm`, `device_kernel`,
+/// `no_callee_saved_registers`) or no convention.
+fn clang_convention_meaning(name: &str, target: Target) -> Option<&'static str> {
+    let x86 = !target.is_wasm();
+    let windows = matches!(target, Target::WindowsGnu | Target::WindowsMsvc);
+    Some(match name {
+        | "swiftcall" => "swiftcall",
+        | "swiftasynccall" => "swiftasynccall",
+        | "vectorcall" if x86 => "vectorcall",
+        | "regcall" if x86 => "regcall",
+        | "preserve_most" if x86 => "preserve_most",
+        | "preserve_all" if x86 => "preserve_all",
+        | "preserve_none" if x86 => "preserve_none",
+        | "intel_ocl_bicc" if x86 => "intel_ocl_bicc",
+        | "ms_abi" if x86 && !windows => "ms_abi",
+        | "sysv_abi" if x86 && windows => "sysv_abi",
+        | "cdecl" | "stdcall" | "fastcall" | "thiscall" | "pascal" | "vectorcall" | "regcall"
+        | "preserve_most" | "preserve_all" | "preserve_none" | "intel_ocl_bicc" | "ms_abi"
+        | "sysv_abi" | "pcs" | "aarch64_vector_pcs" | "aarch64_sve_pcs" | "riscv_vector_cc"
+        | "riscv_vls_cc" | "m68k_rtd" => "cdecl",
+        | _ => return None,
+    })
 }
 
 /// Whether the first of `arguments` is a string literal as Clang reads

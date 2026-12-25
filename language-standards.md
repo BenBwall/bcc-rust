@@ -4570,9 +4570,28 @@ Open items that predate the rule and contradict it, recorded on
   aligned in GCC and 4-byte aligned in bcc, and a member with `copy(p0)`
   of a packed, `aligned(2)` structure makes a 6-byte structure in GCC and
   an 8-byte one in bcc.
-- `counted_by` naming an undeclared member, `ms_abi` together with
-  `sysv_abi`, and `noinline` together with `target_clones` are accepted
-  where Clang 23 rejects them.
+- Settled on 2026-12-25: `counted_by` (and `counted_by_or_null`,
+  `sized_by`, `sized_by_or_null`) gets Clang's errors under its identity
+  for an argument that names nothing ("use of undeclared identifier"), an
+  object outside the record ("field 'n' in 'counted_by' not inside
+  structure"), no single identifier ("argument must be a simple
+  declaration reference") or a member of no integer type but `bool`,
+  without Clang's note at the object and with a point caret where Clang
+  ranges an expression; GCC 14 does not know it and GCC's identity accepts
+  it as before. Two calling conventions on one function declaration are
+  Clang's error "X and Y attributes are not compatible" for each later one
+  whose meaning on the target differs from the first's (the target's own
+  convention named `cdecl`, which those Clang ignores there also mean;
+  `regparm`, `device_kernel` and `no_callee_saved_registers` never
+  conflict), measured on every pair of the 24 conventions; GCC's identity
+  gives GCC's error for `ms_abi` with `sysv_abi` only, as GCC 14 does.
+  `noinline` or `always_inline` with `target_clones` is Clang's error on
+  one declaration only, at the function's name, as Clang 23 gives it;
+  bcc refused them on separate declarations too. Still open: on Windows
+  targets bcc ignores `target_clones` with a warning where Clang refuses
+  it beside `noinline`, and a convention that differs between two
+  declarations of a function is Clang's error that bcc lacks (the
+  function-type item below).
 - A calling convention is no part of bcc's function types: Clang 23 keeps
   `int (int) __attribute__((vectorcall))` (or `device_kernel`, on every
   target, wasm32 too) distinct from `int (int)`, so assigning such a
