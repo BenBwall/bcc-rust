@@ -7350,7 +7350,18 @@ which its `arch=` refuses, those its `-march=` macros name.
   counts), and the native back end's selection where it already reads a
   feature. A `-m<feature>` or `-mno-<feature>` outranks the processor's
   default wherever it stands, and a later `-march=` replaces an earlier
-  one's processor, as in both compilers. The macros of features bcc has no
+  one's processor, as in both compilers. What a `-mno-<feature>` takes away
+  is each compiler's, for every processor and every feature bcc implements,
+  in either order (measured into the fixtures
+  `x86_processors/{clang,gcc}-without.list`, which a unit test of
+  `src/target/x86_features.rs` compares; 2026-12-26): under GCC, CRC32 comes with
+  SSE4.2 only by default, so `-march=haswell -mno-sse4.2` (or
+  `-mno-sse4.1`, `-mno-ssse3`, `-mno-sse3`) drops `__CRC32__` and LLVM's
+  `+crc32`, while POPCNT, the processor's own, stays, and the same holds for
+  `#pragma GCC target("arch=haswell,no-sse4.2")`; GCC's `knl` and `knm` have
+  EVEX512 only by default with AVX512F, so `-mno-avx512f` (or anything AVX512F
+  needs) drops `__EVEX512__` there, while `skylake-avx512` and later keep it
+  as GCC does. Under Clang, CRC32 is the processor's own and stays. The macros of features bcc has no
   intrinsics for (`__INVPCID__`, `__SGX__`, `__AVX512FP16__` and others
   the fixture lists after `|`) stay undefined, as for `-march=native`
   since 2026-12-04. LLVM keeps the generic `x86-64` processor and receives
@@ -7369,13 +7380,44 @@ which its `arch=` refuses, those its `-march=` macros name.
 - **`-march=native`** reads the processor running bcc (CPUID for the
   features, LLVM's host name for the macros, `__znver5__` on Zen 5) as
   Clang does; under GCC's rules the same name, which GCC 14 detects alike.
+- **clang-cl's `/arch:`** (and icx-cl's): the values clang-cl takes for
+  x86-64 (`AVX`, `AVX2`, `AVX512`, `AVX512F`, `AVX10.1`, `AVX10.2`) select
+  the features and processor macros clang-cl gives them, measured from the
+  pinned clang-cl into Clang's table (rows named `/arch:AVX2`) and the
+  `arch` lines of the fixture. As in clang-cl, an `-m` option outranks the
+  value wherever it stands, any `-march=` replaces it, and the last `/arch:`
+  decides. Another value (`SSE2` and `IA32` too, which clang-cl does not take
+  for x86-64) is clang-cl's warning, `ignoring invalid /arch: argument ...
+  [-Wunused-command-line-argument]`. `cl` takes `SSE2` (its default),
+  `AVX`, `AVX2` and `AVX512` with the same features and only the macros
+  Microsoft documents (`__AVX__`, `__AVX2__`, and AVX-512's `F`, `CD`,
+  `BW`, `DQ` and `VL`); bcc refuses its `SSE4.2`, `AVX10.1` and `AVX10.2`,
+  whose macros it does not know, and warns of any other value as `cl` warns
+  of an unknown option (D9002). Before 2026-12-26 every `/arch:` but `SSE2`
+  was refused as baseline-only.
+- **Inlining refusals.** When Clang refuses to inline an `always_inline`
+  function into one without its features, it names the first the caller
+  lacks of those the callee's `target` names, as written, then of its
+  `arch=` processor's in the order Clang's feature map holds them
+  (`avx512cd` for `arch=skylake-avx512` into `arch=haswell`), which the
+  generator measures per processor by giving the caller each named feature
+  in turn. bcc names the same one.
 - **Refusals**, as each compiler words them: Clang's `unknown target CPU
   'NAME'` with its note listing the valid names, and `unsupported option
   '-mcpu=' for target`; GCC's `bad value 'NAME' for '-march=' switch` with
   its note, `'generic' CPU can be used only for '-mtune=' switch`, `CPU you
   selected does not support x86-64 instruction set` for a 32-bit processor,
   its warning for a deprecated processor (`-march=knl`, `-mtune=x86-64`),
-  and its deprecated `-mcpu=`, which it reads as `-mtune=`. Under a
+  and its deprecated `-mcpu=`, which it reads as `-mtune=` and refuses as
+  that with its note (`cc1: error: bad value 'foo' for '-mtune=' switch`).
+  Without a name, GCC's driver says `missing argument to '-march='` (or
+  `-mtune=`, or after its warning `-mcpu=`); Clang takes `-march=` alone as
+  no processor at all, with no processor macros, and `-mtune=` alone as no
+  change, and warns `joined argument expects additional value: '-mcpu='`
+  before it refuses that. A build without LLVM (the site and the WebAssembly
+  explorer, whose options name no processor today) cannot tell the host's
+  processor and refuses `-march=native` by name: `the host processor is not
+  known to this build`. Under a
   personality GCC's come from `cc1` (`cc1: error: ...`) and Clang's from its
   front end (no driver name), as the real compilers print them.
 - **wasm32 `-mcpu=`**: `generic` (the default), `lime1` (no bulk memory or
@@ -7390,3 +7432,14 @@ which its `arch=` refuses, those its `-march=` macros name.
   AVX-512, which stays 16 as for `-mavx`; GCC's "did you mean" suggestion
   after a misspelled processor. Floating-point contraction is unchanged:
   bcc does not fuse `a * b + c` where the references would with FMA.
+  GCC 14 gives `__FLT_EVAL_METHOD__` and `__FLT_EVAL_METHOD_TS_18661_3__`
+  the value 16 for the processors with AVX512-FP16 (`sapphirerapids`,
+  `emeraldrapids`, `graniterapids`, `graniterapids-d`), since it evaluates
+  `_Float16` arithmetic in `_Float16` there; bcc has no AVX512-FP16
+  arithmetic and keeps 0. `target_clones("arch=NAME")` stays ignored with
+  its warning, the default version running, as before: the resolver tests
+  one feature bit per version (`__builtin_cpu_supports`), and a processor's
+  version needs its whole feature set, or GCC's `__builtin_cpu_is`, which
+  bcc's multiversioning does not take. Under Clang's identity
+  `__tune_k8__` stays undefined inside a `#pragma GCC target` region as
+  outside it (bcc leaves out Clang's default tuning macro everywhere).
