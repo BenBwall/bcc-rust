@@ -986,6 +986,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// it (`tryEvaluateBool`): an integer constant, or any other value the
     /// evaluator finds, as `nullptr == nullptr`.
     fn cfg_condition_truth(&mut self, condition: &'tu Expression<'tu>) -> Option<bool> {
+        // Two null pointer constants compare equal (C23 `nullptr == nullptr`).
+        // C99: §6.5.9p6, p. 87; PDF p. 99.
+        if let E::Binary {
+            operator: operator @ (B::Equal | B::NotEqual),
+            left_expression,
+            right_expression,
+        } = self.stripped(condition).kind
+            && self.null_pointer_constant(self.expression_info(left_expression))
+            && self.null_pointer_constant(self.expression_info(right_expression))
+        {
+            return Some(operator == B::Equal);
+        }
         self.folded_condition(condition)
             .or_else(|| self.evaluate_value(condition, 0).and_then(Value::truth))
     }
