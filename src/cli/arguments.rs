@@ -402,9 +402,9 @@ impl Cli {
     /// files, its output (`-o`), the dependency file (`-MF`), and the files
     /// it names itself: each input's object or assembly in the working
     /// directory for `-c` or `-S` without `-o` (`a.o`, `a.s`, `a.ll`,
-    /// `a.bc`), and the `.d` file `-MD` writes beside it or that output
-    /// without `-MF`. `-` is stdin or stdout, which [`Self::binary_stdout`]
-    /// covers.
+    /// `a.bc`), and the dependency files the jobs name
+    /// ([`super::driver::dependency_files`]). `-` is stdin or stdout, which
+    /// [`Self::binary_stdout`] covers.
     #[expect(
         clippy::disallowed_types,
         clippy::disallowed_methods,
@@ -423,11 +423,11 @@ impl Cli {
             .map(|path| (Role::Input, path.clone()))
             .collect();
         files.extend(output.map(|path| (Role::Output, path.to_path_buf())));
+        // The dependency files, as each job names them.
         files.extend(
-            self.driver
-                .dependency_file
-                .as_deref()
-                .map(|path| (Role::Dependencies, path.to_path_buf())),
+            super::driver::dependency_files(self)
+                .into_iter()
+                .map(|path| (Role::Dependencies, path)),
         );
         // The outputs bcc names after each input, as GCC does.
         let extension = match (generation.object, generation.assembly, generation.emit_llvm) {
@@ -438,28 +438,13 @@ impl Cli {
             | (true, _, true) => Some("bc"),
             | _ => None,
         };
-        let mut objects = Vec::new();
-        for input in &self.input.input_files {
-            let name = Path::new(input.file_name().unwrap_or(input.as_os_str()));
-            if let Some(extension) = extension {
-                let derived =
-                    output.map_or_else(|| name.with_extension(extension), Path::to_path_buf);
-                if output.is_none() {
-                    files.push((Role::Output, derived.clone()));
-                }
-                objects.push(derived);
-            }
-            if self.driver.write_dependencies.is_some() && self.driver.dependency_file.is_none() {
-                files.push((Role::Dependencies, name.with_extension("d")));
-            }
-        }
-        if self.driver.write_dependencies.is_some() && self.driver.dependency_file.is_none() {
-            files.extend(
-                objects
-                    .iter()
-                    .chain(output.map(Path::to_path_buf).iter())
-                    .map(|path| (Role::Dependencies, path.with_extension("d"))),
-            );
+        if output.is_none()
+            && let Some(extension) = extension
+        {
+            files.extend(self.input.input_files.iter().map(|input| {
+                let name = Path::new(input.file_name().unwrap_or(input.as_os_str()));
+                (Role::Output, name.with_extension(extension))
+            }));
         }
         // A link for Windows' MSVC target also writes the import library of
         // a DLL and, with debug information, the program database beside

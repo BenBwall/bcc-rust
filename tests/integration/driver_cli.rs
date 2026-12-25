@@ -756,6 +756,83 @@ mod tests {
         }
     }
 
+    /// The dependency files are the ones the jobs name: a GCC-personality
+    /// link without `-o` writes `a-good.d` (GCC's dump base), which is
+    /// refused as the report, while `good.d`, which nothing writes there,
+    /// is the report's own; `-c` writes `good.d`. With two inputs each has
+    /// its own (`a-good.d`, `a-other.d`).
+    #[test]
+    fn memory_report_follows_the_jobs_dependency_names() {
+        let project = memory_report_project();
+        let path = |name: &str| project.path(name);
+        for (args, name) in [
+            (&["--gcc-mode", "prog.c", "-MD"][..], "a-prog.d"),
+            (&["--gcc-mode", "prog.c", "good.c", "-MD"], "a-good.d"),
+            (&["--gcc-mode", "prog.c", "good.c", "-MD"], "a-prog.d"),
+            (&["--gcc-mode", "-c", "good.c", "-MD"], "good.d"),
+            (&["--gcc-mode", "-c", "good.c", "other.c", "-MD"], "other.d"),
+        ] {
+            let option = format!("--memory-report={name}");
+            let output = project.bcc(&[args, &["-Xbcc", option.as_str()]].concat());
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "{args:?} {name}: {}",
+                stderr(&output)
+            );
+            assert!(
+                stderr(&output).contains(&format!("it is the dependency file '{name}'")),
+                "{args:?}: {}",
+                stderr(&output)
+            );
+            assert!(!path(name).exists(), "{args:?} wrote {name}");
+        }
+        if linkable_host() {
+            let output = project.bcc(&[
+                "--gcc-mode",
+                "prog.c",
+                "-MD",
+                "-Xbcc",
+                "--memory-report=prog.d",
+            ]);
+            succeeds(&output);
+            let text = std::fs::read_to_string(path("prog.d")).unwrap();
+            assert!(text.starts_with(MEMORY_REPORT), "{text}");
+            assert!(path("a-prog.d").exists());
+        }
+    }
+
+    /// Stdout redirected to an output of the command line is refused as
+    /// the report's destination, as that output named would be; a report
+    /// that cannot be written (`/dev/full`) fails the run.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn memory_report_to_stdout_onto_an_output_and_to_a_full_device() {
+        let project = memory_report_project();
+        let out = std::fs::File::create(project.path("x.o")).unwrap();
+        let output = project
+            .command(&["--memory-report=/dev/stdout", "-c", "good.c", "-o", "x.o"])
+            .stdout(out)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        assert!(
+            stderr(&output).contains("it is the output file 'x.o'"),
+            "{}",
+            stderr(&output)
+        );
+        assert_eq!(std::fs::metadata(project.path("x.o")).unwrap().len(), 0);
+        if Path::new("/dev/full").exists() {
+            let output = project.bcc(&["--memory-report=/dev/full", "-fsyntax-only", "good.c"]);
+            assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+            assert!(
+                stderr(&output).contains("error: cannot write the memory report:"),
+                "{}",
+                stderr(&output)
+            );
+        }
+    }
+
     /// A report file that is not a regular file takes the line as `open`
     /// for writing gives it, untruncated: `/dev/null`, and a FIFO whose
     /// reader gets the line. A symbolic link that dangles creates the file

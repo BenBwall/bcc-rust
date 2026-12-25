@@ -209,7 +209,11 @@ pub(super) fn link(args: &Cli, inputs: &[Input<'_>]) -> Result<i32, MainError> {
 /// Without `-o`, the sources name them (`f.o:`), in GCC's `.d` file after
 /// its default output's dump base (`base`, as `a-f.d`), in Clang's after
 /// the source (`f.d`).
-fn rule_names<'a>(args: &Cli, output: &'a Path, base: Option<&'a Path>) -> DependencyNames<'a> {
+pub(super) fn rule_names<'a>(
+    args: &Cli,
+    output: &'a Path,
+    base: Option<&'a Path>,
+) -> DependencyNames<'a> {
     if args.driver.default_output {
         DependencyNames {
             file:   base,
@@ -232,7 +236,7 @@ fn rule_names<'a>(args: &Cli, output: &'a Path, base: Option<&'a Path>) -> Depen
     clippy::disallowed_macros,
     reason = "The driver names one file per input as an owned path."
 )]
-fn default_output_base(args: &Cli, source: &Path) -> Option<PathBuf> {
+pub(super) fn default_output_base(args: &Cli, source: &Path) -> Option<PathBuf> {
     let gcc = CompilerIdentity::from(args.compiler_identity) == CompilerIdentity::Gcc;
     let name = source.file_name().filter(|_| source != Path::new("-"))?;
     (gcc && args.driver.default_output)

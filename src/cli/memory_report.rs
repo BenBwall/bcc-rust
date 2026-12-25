@@ -103,6 +103,14 @@ pub(super) fn request<'a>(
             if binary_stdout {
                 return Err(Refusal::Conflict(Conflict::BinaryStdout));
             }
+            // Stdout redirected to a file the command line writes or reads
+            // (`-o x.o > x.o`) would take the line into that file.
+            if let Some(&(role, file)) = files
+                .iter()
+                .find(|&&(_, file)| is_stream(file, Stream::Stdout))
+            {
+                return Err(Refusal::Conflict(Conflict::File(role, file)));
+            }
             Some(Sink::Stdout)
         },
         | Some(path) => Some(Sink::File(open_report(path, files)?)),
@@ -125,8 +133,10 @@ pub(super) fn request<'a>(
 /// `open` for writing gives it. A file that does not exist yet is compared
 /// by where it would be created: the canonical directory of its path, or of
 /// the target of a symbolic link that dangles, and its final name, in the
-/// file system's case rule, against each of `files` placed the same way.
-/// Once created it is compared again by identity, before any job runs, and
+/// file system's case rule, against each of `files` placed the same way,
+/// and then created exclusively (`O_EXCL`), so that a file or link that
+/// appeared at the name since is an error rather than truncated. Once
+/// created it is compared again by identity, before any job runs, and
 /// refused without removing it: nothing has been written to it, and the
 /// name is the one the command line gave the report. No path removes it.
 fn open_report<'a>(path: &Path, files: &[(Role, &'a Path)]) -> Result<File, Refusal<'a>> {
@@ -157,14 +167,23 @@ fn open_report<'a>(path: &Path, files: &[(Role, &'a Path)]) -> Result<File, Refu
         }
         return Ok(opened);
     }
-    if let Some(report) = location(path)
+    let report = location(path);
+    if let Some(report) = &report
         && let Some(&(role, file)) = files
             .iter()
             .find(|&&(_, file)| report.same(location(file).as_ref()))
     {
         return Err(conflict(role, file));
     }
-    let opened = File::create(path).map_err(Refusal::Io)?;
+    // Created exclusively, at the end of any dangling link: whatever
+    // appeared there since the checks (a link to an input) is an error,
+    // never truncated.
+    let target = report.as_ref().map_or(path, |report| report.path.as_path());
+    let opened = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)
+        .map_err(Refusal::Io)?;
     if let Some(&(role, file)) = files
         .iter()
         .find(|&&(_, file)| is_opened_file(&opened, file))
@@ -183,6 +202,8 @@ fn open_report<'a>(path: &Path, files: &[(Role, &'a Path)]) -> Result<File, Refu
 struct Location {
     directory: std::path::PathBuf,
     name:      std::ffi::OsString,
+    /// The path the links lead to, which `open` would create.
+    path:      std::path::PathBuf,
 }
 
 impl Location {
@@ -225,7 +246,11 @@ fn location(path: &Path) -> Option<Location> {
     }
     let name = path.file_name()?.to_owned();
     let directory = std::fs::canonicalize(path.parent()?).ok()?;
-    Some(Location { directory, name })
+    Some(Location {
+        directory,
+        name,
+        path,
+    })
 }
 
 /// Why a request for the report failed.
@@ -361,11 +386,14 @@ pub(super) fn note_program_ran() {
 }
 
 /// Writes the report line, if a step asked for it. `main` calls it last,
-/// after any error message of its own.
+/// after any error message of its own. A report file or stdout that cannot
+/// take the line (`/dev/full`) is an error on stderr, and `false` tells
+/// `main` to fail a run that otherwise succeeded.
 #[doc(hidden)]
-pub fn print() {
+#[must_use]
+pub fn print() -> bool {
     if !REQUESTED.load(Ordering::Relaxed) {
-        return;
+        return true;
     }
     let committed = crate::util::vm::accounting::process_peak();
     #[cfg(target_os = "linux")]
@@ -382,27 +410,31 @@ pub fn print() {
     let mut sink = SINK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    match sink.as_mut() {
-        | Some(Sink::File(file)) => {
-            drop(write(file));
-            return;
-        },
+    let written = match sink.as_mut() {
+        | Some(Sink::File(file)) => write(file),
         | Some(Sink::Stdout) => {
             let mut stdout = std::io::stdout().lock();
             if RAN_PROGRAM.load(Ordering::Relaxed) {
                 drop(writeln!(stdout));
             }
-            drop(write(&mut stdout));
-            drop(stdout.flush());
-            return;
+            write(&mut stdout).and_then(|()| stdout.flush())
         },
-        | None => {},
+        | None => {
+            let mut stderr = std::io::stderr().lock();
+            if RAN_PROGRAM.load(Ordering::Relaxed) {
+                drop(writeln!(stderr));
+            }
+            drop(write(&mut stderr));
+            Ok(())
+        },
+    };
+    if let Err(error) = &written {
+        drop(writeln!(
+            std::io::stderr().lock(),
+            "error: cannot write the memory report: {error}"
+        ));
     }
-    let mut stderr = std::io::stderr().lock();
-    if RAN_PROGRAM.load(Ordering::Relaxed) {
-        drop(writeln!(stderr));
-    }
-    drop(write(&mut stderr));
+    written.is_ok()
 }
 
 /// The process's peak resident set in bytes (`VmHWM`), read into a buffer
