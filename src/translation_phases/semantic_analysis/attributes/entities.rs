@@ -149,6 +149,29 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             ) else {
                 continue;
             };
+            // Clang's `device_kernel`, a calling convention it warns its
+            // targets other than the GPU and OpenCL ones do not support,
+            // applies to functions alone: on a function it gets that
+            // warning (and is refused by name where Clang applies it
+            // regardless, `catalog::applied_convention`), on anything else
+            // Clang's error.
+            // Clang: `handleDeviceKernelAttr` in
+            // `clang/lib/Sema/SemaDeclAttr.cpp`.
+            if attribute.name == "device_kernel" && !self.gcc_identity() {
+                if matches!(subject, Subject::Function { .. }) {
+                    let spelled = match attribute.namespace {
+                        | Some(namespace) => format_in!(self.scratch, "{namespace}::device_kernel"),
+                        | None => "device_kernel",
+                    };
+                    let name = self.context.string_cache.intern(spelled);
+                    let at = self.context.retain_source_start(attribute.scope_source);
+                    self.error(SemanticErrorKind::IgnoredConvention, at, Some(name), None);
+                } else {
+                    let at = self.context.retain_source_start(attribute.source);
+                    self.target_refusal("'device_kernel' attribute only applies to functions", at);
+                }
+                continue;
+            }
             // A statement's attribute, which no declaration takes.
             if attribute.name == "fallthrough" {
                 if let Some(form) = super::written::fallthrough_form(specifier, self.context) {
@@ -1701,11 +1724,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         // The diagnostic fails the unit, an error or a warning `-Werror`
         // promotes, but leaves the declaration valid: Clang drops the
         // attribute and goes on checking it.
+        // Clang points at the attribute with a caret alone.
+        let at = self.context.retain_source_start(attribute.scope_source);
         let errors = self.semantic_errors;
         match group {
-            | Some(group) =>
-                self.group_diagnostic(group, kind, attribute.scope_source, Some(message), None),
-            | None => self.error(kind, attribute.scope_source, Some(message), None),
+            | Some(group) => self.group_diagnostic(group, kind, at, Some(message), None),
+            | None => self.error(kind, at, Some(message), None),
         }
         self.semantic_errors = errors;
     }

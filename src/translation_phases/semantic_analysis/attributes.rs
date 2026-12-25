@@ -127,7 +127,9 @@ use crate::{
         },
         preprocessing::{
             KeywordTokenType,
+            OperatorTokenType,
             Token,
+            TokenType,
         },
     },
     util::bump::ArenaVec,
@@ -154,6 +156,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         );
         for attribute in self.written_attributes(specifier) {
             self.note_marking_attribute(specifier, attribute.name);
+            if !self.gcc_identity() && self.clang_unsupported_convention(specifier, attribute) {
+                continue;
+            }
             let Some(rule) = catalog::rule(
                 specifier.syntax,
                 attribute.namespace,
@@ -169,6 +174,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 // GCC's identity knows `hardbool` too, which type
                 // construction applies and checks (`hardbool.rs`).
                 if self.is_hardbool(specifier.syntax, attribute) {
+                    continue;
+                }
+                if self.unknown_to_clang(specifier, attribute) {
                     continue;
                 }
                 let spelling = match attribute.namespace {
@@ -202,6 +210,38 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.error(kind, at, Some(name), None);
                 continue;
             };
+            // What the identity's compiler does with a convention on this
+            // target, measured from its code (`catalog::applied_convention`):
+            // one it does not apply leaves the target's own, and one it
+            // applies, which bcc implements only as the target's own, is
+            // refused by name. GCC's identity off Linux keeps the catalog's
+            // rule, unmeasured.
+            let rule = match rule {
+                | catalog::Rule::Convention(convention) => match catalog::applied_convention(
+                    attribute.name,
+                    self.context.configuration.target(),
+                    self.gcc_identity(),
+                ) {
+                    | Some(false)
+                        if matches!(
+                            convention,
+                            catalog::Convention::Other
+                                | catalog::Convention::Microsoft
+                                | catalog::Convention::SystemV
+                        ) =>
+                        catalog::Rule::Convention(catalog::Convention::Default),
+                    | Some(true)
+                        if matches!(
+                            convention,
+                            catalog::Convention::Default
+                                | catalog::Convention::X86
+                                | catalog::Convention::Pascal
+                        ) =>
+                        catalog::Rule::Convention(catalog::Convention::Other),
+                    | _ => rule,
+                },
+                | rule => rule,
+            };
             if let catalog::Rule::Convention(convention) = rule {
                 use super::CallingConvention as C;
                 let resolved = match convention {
@@ -221,7 +261,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | catalog::Rule::Convention(convention) => match convention {
                     | catalog::Convention::Default => None,
                     | catalog::Convention::X86 | catalog::Convention::Pascal => {
-                        if !windows || convention == catalog::Convention::Pascal {
+                        // Clang's identities warn from Clang's own table
+                        // (`Self::clang_unsupported_convention`).
+                        if self.gcc_identity()
+                            && (!windows || convention == catalog::Convention::Pascal)
+                        {
                             let name = self.context.string_cache.intern(attribute.name);
                             self.error(
                                 SemanticErrorKind::IgnoredConvention,
@@ -237,6 +281,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     | catalog::Convention::SystemV =>
                         windows.then_some(UnsupportedAttribute::CallingConvention),
                     | catalog::Convention::Other => Some(UnsupportedAttribute::CallingConvention),
+                },
+                // GCC implements `target_version` on AArch64 and RISC-V
+                // only and ignores it on bcc's targets with its warning;
+                // Clang does not know it there (`catalog::rule`).
+                // GNU extension: GCC manual, "Common Function Attributes",
+                // `target_version`.
+                | catalog::Rule::Unsupported(UnsupportedAttribute::Multiversioning)
+                    if attribute.name == "target_version" && self.gcc_identity() =>
+                {
+                    self.gcc_target_version(attribute);
+                    None
                 },
                 | catalog::Rule::Unsupported(capability) => Some(capability),
                 | catalog::Rule::Naked if !self.gcc_identity() => Some(UnsupportedAttribute::Naked),
@@ -259,17 +314,21 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     }
 
     /// Where `attribute` of `specifier` is written, from its namespace
-    /// through its arguments' closing parenthesis, as Clang ranges an
-    /// attribute in its diagnostics (`ParsedAttr::getRange`).
+    /// through its name, and for a GNU or `__declspec` list through its
+    /// arguments' closing parenthesis, as Clang ranges an attribute in its
+    /// diagnostics (`ParsedAttr::getRange`).
     fn attribute_extent(
         &mut self,
         specifier: &AttributeSpecifier<'tu>,
         attribute: written::WrittenAttribute<'_>,
     ) -> SourceVectors {
         let mut extent = Some(attribute.scope_source);
+        // Clang ranges a GNU attribute through its arguments, a standard one
+        // through its name.
         let last = match attribute.arguments {
-            | Some(arguments) => specifier.tokens.get(attribute.index + 2 + arguments.len()),
-            | None => specifier.tokens.get(attribute.index),
+            | Some(arguments) if specifier.syntax != AttributeSyntax::Standard =>
+                specifier.tokens.get(attribute.index + 2 + arguments.len()),
+            | _ => specifier.tokens.get(attribute.index),
         };
         for token in specifier
             .tokens
@@ -373,6 +432,157 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | _ => {},
             }
         }
+    }
+
+    /// Under Clang's rules, Clang's verdict on a calling convention it knows
+    /// in this spelling but the target does not support
+    /// (`catalog::unsupported_convention`): a `-Wignored-attributes`
+    /// warning, after which the attribute goes on to its rule, or an error,
+    /// which is all Clang says of it (whether to skip the attribute).
+    /// Clang: `Sema::CheckCallingConvAttr` in
+    /// `clang/lib/Sema/SemaDeclAttr.cpp`.
+    fn clang_unsupported_convention(
+        &mut self,
+        specifier: &AttributeSpecifier<'tu>,
+        attribute: written::WrittenAttribute<'_>,
+    ) -> bool {
+        // `device_kernel` applies to functions alone, which its entity
+        // check knows (`Analyzer::entity_attribute_list`).
+        if attribute.name == "device_kernel"
+            || !catalog::clang_knows_written(specifier.syntax, attribute.namespace, attribute.name)
+        {
+            return false;
+        }
+        let Some(verdict) =
+            catalog::unsupported_convention(attribute.name, self.context.configuration.target())
+        else {
+            return false;
+        };
+        let spelled = match attribute.namespace {
+            | Some(namespace) =>
+                crate::diagnostics::format_in!(self.scratch, "{namespace}::{}", attribute.name),
+            | None => attribute.name,
+        };
+        // Clang points at the attribute with a caret alone.
+        let at = self.context.retain_source_start(attribute.scope_source);
+        match verdict {
+            | catalog::UnsupportedConvention::Warning => {
+                let name = self.context.string_cache.intern(spelled);
+                self.error(SemanticErrorKind::IgnoredConvention, at, Some(name), None);
+                // In a type position Clang says no more of a convention bcc's
+                // catalog leaves unknown (`riscv_vector_cc` on x86-64);
+                // elsewhere it also gives its unknown-attribute warning.
+                specifier.syntax == AttributeSyntax::Standard
+                    && specifier.position != AttributePosition::Entity
+                    && catalog::rule(
+                        specifier.syntax,
+                        attribute.namespace,
+                        attribute.name,
+                        self.context.configuration,
+                    )
+                    .is_none()
+            },
+            | catalog::UnsupportedConvention::Error => {
+                let text = crate::diagnostics::format_in!(
+                    self.scratch,
+                    "'{spelled}' calling convention is not supported for this target"
+                );
+                self.target_refusal(text, at);
+                true
+            },
+            | catalog::UnsupportedConvention::InvalidPlatform => {
+                let text = crate::diagnostics::format_in!(
+                    self.scratch,
+                    "'{}' is not valid on this platform",
+                    attribute.name
+                );
+                self.target_refusal(text, at);
+                true
+            },
+        }
+    }
+
+    /// Under Clang's rules, what an attribute bcc knows but Clang does not
+    /// still asks before its unknown-attribute warning (whether to skip
+    /// that warning):
+    /// - Clang reads GNU `target_version`'s argument as a string literal and
+    ///   rejects any other, saying nothing more.
+    /// - GCC's `no_callee_saved_registers` changes which registers a call
+    ///   preserves: Clang ignores it, and a caller compiled so keeps values in
+    ///   registers a GCC-compiled callee does not preserve. bcc warns as Clang
+    ///   does and refuses the function by name when it generates code, as an
+    ///   attribute needed for a correct call is honored or refused, never
+    ///   dropped.
+    ///
+    /// Clang: `Parser::ParseAttributeArgsCommon` in
+    /// `clang/lib/Parse/ParseDecl.cpp`.
+    /// GNU extension: GCC manual, "x86 Function Attributes",
+    /// `no_callee_saved_registers`.
+    fn unknown_to_clang(
+        &mut self,
+        specifier: &AttributeSpecifier<'tu>,
+        attribute: written::WrittenAttribute<'_>,
+    ) -> bool {
+        if self.gcc_identity() {
+            return false;
+        }
+        if attribute.name == "target_version"
+            && specifier.syntax == AttributeSyntax::Gnu
+            && let Some(arguments) = attribute.arguments
+            && let Some(first) = arguments.first()
+            && !string_literal_argument(arguments)
+        {
+            // Clang points at the argument with a caret alone.
+            let at = self.context.retain_source_start(first.source_vectors);
+            self.target_refusal(
+                "expected string literal as argument of 'target_version' attribute",
+                at,
+            );
+            return true;
+        }
+        if attribute.name == "no_callee_saved_registers"
+            && specifier.syntax != AttributeSyntax::Msvc
+        {
+            self.refuse(
+                UnsupportedAttribute::CallingConvention,
+                specifier.source_vectors,
+            );
+        }
+        false
+    }
+
+    /// GCC's `target_version` under its identity: GCC implements it on
+    /// 64-bit Arm and RISC-V only and ignores it on bcc's targets with its
+    /// warning, after checking its one argument: another number of them,
+    /// or an identifier nothing declares, is GCC's error.
+    /// GNU extension: GCC manual, "Common Function Attributes",
+    /// `target_version`.
+    fn gcc_target_version(&mut self, attribute: written::WrittenAttribute<'_>) {
+        if attribute.argument_count(self.context) != 1 {
+            self.target_refusal(
+                "wrong number of arguments specified for 'target_version' attribute",
+                attribute.source,
+            );
+            return;
+        }
+        if let Some(&[token]) = attribute.arguments
+            && matches!(token.kind, TokenType::Identifier)
+            && self
+                .lookup(super::scopes::Namespace::Ordinary, token.contents)
+                .is_none()
+        {
+            self.error(
+                SemanticErrorKind::UndeclaredOutsideFunction,
+                token.source_vectors,
+                Some(token.contents),
+                None,
+            );
+        }
+        self.target_warning(
+            crate::configuration::DiagnosticGroup::GccAttributes,
+            "'target_version' attribute is not supported on this machine",
+            attribute.source,
+        );
     }
 
     /// `__vectorcall` is not the x86-64 C convention; Clang leaves the other
@@ -717,19 +927,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             return;
         }
         for attribute in self.copy_written_attributes(specifier, |_| true, true) {
-            if catalog::rule(
-                specifier.syntax,
+            let Some(verdict) = catalog::type_position_verdict(
                 attribute.namespace,
                 attribute.name,
+                after_specifier,
                 self.context.configuration,
-            )
-            .is_none()
-                || catalog::clang_type_attribute(attribute.name, after_specifier)
-            {
+            ) else {
                 continue;
-            }
-            let ignored = !after_specifier && attribute.namespace == Some("gnu");
-            if !ignored && !catalog::clang_knows_spelling(attribute.namespace, attribute.name) {
+            };
+            if verdict == catalog::TypePositionVerdict::Unknown {
                 let spelling = match attribute.namespace {
                     | Some(namespace) => crate::diagnostics::format_in!(
                         self.scratch,
@@ -743,7 +949,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.error(SemanticErrorKind::UnknownAttribute, at, Some(name), None);
                 continue;
             }
-            self.type_position_attribute(attribute, ignored);
+            self.type_position_attribute(
+                attribute,
+                verdict == catalog::TypePositionVerdict::Ignored,
+            );
         }
     }
 
@@ -775,6 +984,57 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
         }
     }
+}
+
+/// Whether the first of `arguments` is a string literal as Clang reads
+/// one: within any number of enclosing parentheses, one or more string
+/// literal tokens, which concatenate (a macro has expanded already).
+/// Clang parses the argument as an expression and takes a string literal
+/// with its parentheses ignored; a name, a number, a cast, a comma
+/// expression or a `_Generic` is no string literal, whatever its value.
+/// Clang: `Parser::ParseAttributeArgsCommon` in
+/// `clang/lib/Parse/ParseDecl.cpp` (`Expr::IgnoreParens`).
+fn string_literal_argument(arguments: &[Token]) -> bool {
+    let is = |token: &Token, operator: OperatorTokenType| matches!(token.kind, TokenType::Operator(actual) if actual == operator);
+    // The first argument: the tokens before a comma outside parentheses.
+    let mut depth = 0usize;
+    let end = arguments
+        .iter()
+        .position(|token| {
+            if is(token, OperatorTokenType::OpeningParenthesis) {
+                depth += 1;
+            } else if is(token, OperatorTokenType::ClosingParenthesis) {
+                depth = depth.saturating_sub(1);
+            }
+            depth == 0 && is(token, OperatorTokenType::Comma)
+        })
+        .unwrap_or(arguments.len());
+    let mut first = &arguments[..end];
+    // Strip parentheses that enclose the whole argument.
+    while let [open, inner @ .., close] = first
+        && is(open, OperatorTokenType::OpeningParenthesis)
+        && is(close, OperatorTokenType::ClosingParenthesis)
+        && {
+            let mut depth = 0usize;
+            inner.iter().all(|token| {
+                if is(token, OperatorTokenType::OpeningParenthesis) {
+                    depth += 1;
+                } else if is(token, OperatorTokenType::ClosingParenthesis) {
+                    if depth == 0 {
+                        return false;
+                    }
+                    depth -= 1;
+                }
+                true
+            })
+        }
+    {
+        first = inner;
+    }
+    !first.is_empty()
+        && first
+            .iter()
+            .all(|token| matches!(token.kind, TokenType::String(_)))
 }
 
 /// Adds `specifier` to `typed` if it is a standard list in a type

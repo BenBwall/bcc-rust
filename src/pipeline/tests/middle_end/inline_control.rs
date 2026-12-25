@@ -6,6 +6,7 @@
 use super::*;
 use crate::configuration::{
     CStandard,
+    CompilerIdentity,
     ExtensionPolicy,
 };
 
@@ -22,24 +23,40 @@ fn calls(module: &Module<'_>, callee: &str) -> bool {
 
 /// `noinline` and `noipa` keep their call under the bcc optimizer, which
 /// otherwise expands the small leaf (GCC's torture `frame-address.c`
-/// depends on it).
+/// depends on it). Clang knows no `noipa`, so under its identity the
+/// attribute means nothing and the call is expanded.
 #[test]
 fn noinline_and_noipa_keep_their_calls() {
-    for (attribute, inlined) in [("", true), ("noinline", false), ("noipa", false)] {
+    for (attribute, identity, inlined) in [
+        ("", CompilerIdentity::Clang, true),
+        ("noinline", CompilerIdentity::Clang, false),
+        ("noipa", CompilerIdentity::Gcc, false),
+        ("noipa", CompilerIdentity::Clang, true),
+    ] {
         let source = format!(
             "__attribute__(({attribute})) static int f(int x) {{ return x + 1; }} int main(void) \
              {{ return f(41) - 42; }}"
         );
         for target in [Target::LinuxGnu, Target::WindowsGnu] {
-            with_module(&source, target, true, Profile::PostAbi, |module, target| {
-                assert_eq!(calls(module, "f"), !inlined, "{attribute}\n{module}");
-                assert_eq!(interpret(module, target).0, 0);
-                if !inlined {
-                    let mut llvm = String::new();
-                    crate::backend::llvm::emit_module(module, target, &mut llvm).unwrap();
-                    assert!(llvm.contains("noinline"), "{llvm}");
-                }
-            });
+            let configuration = CompilerConfiguration::default()
+                .with_target(target)
+                .with_compiler_identity(identity);
+            with_configured_module(
+                &source,
+                target,
+                true,
+                Profile::PostAbi,
+                configuration,
+                |module, target| {
+                    assert_eq!(calls(module, "f"), !inlined, "{attribute}\n{module}");
+                    assert_eq!(interpret(module, target).0, 0);
+                    if !inlined {
+                        let mut llvm = String::new();
+                        crate::backend::llvm::emit_module(module, target, &mut llvm).unwrap();
+                        assert!(llvm.contains("noinline"), "{llvm}");
+                    }
+                },
+            );
         }
     }
 }

@@ -5,9 +5,13 @@
 //! Non-Windows `__declspec(dllimport)` and `__declspec(dllexport)` are
 //! recognized but ignored with a warning, as Clang does. Other
 //! names are unknown and warned about, as Clang's `-Wunknown-attributes`
-//! does, except the GCC attributes bcc also accepts, which keep their GNU
-//! and `gnu::` spellings. A rule says whether the attribute's meaning is
-//! implemented, has no code-generation meaning to honor, is dropped with a
+//! does. GCC's own attributes, which Clang knows for no target (`noipa`,
+//! `access`, `optimize`, ...), keep their GNU and `gnu::` spellings under
+//! GCC's identity only; under Clang's they are unknown and mean nothing, as
+//! in Clang, but `no_callee_saved_registers`, which a correct call needs,
+//! is still refused by name when code is generated
+//! (`Analyzer::unknown_to_clang`). A rule says whether the attribute's meaning
+//! is implemented, has no code-generation meaning to honor, is dropped with a
 //! warning because dropping it cannot change a program's behavior, or is
 //! refused because dropping it would. `__has_attribute` answers from the
 //! same table, so it matches Clang even for attributes bcc refuses. Under
@@ -23,8 +27,10 @@
 //! C23: §6.7.13.2p1-3, pp. 142-143; PDF pp. 155-156 (standard attributes
 //! and implementation-defined vendor prefixes).
 
+mod conventions;
 mod gcc;
 mod spellings;
+mod type_attributes;
 
 use spellings::Spellings;
 
@@ -164,9 +170,10 @@ pub(in crate::translation_phases::semantic_analysis) enum Convention {
 /// `namespace::name` as one it knows: a C23 standard attribute Clang
 /// implements (not `unsequenced` or `reproducible`), or a `gnu::` or
 /// `clang::` spelling Clang lists for some target, since Clang reports a
-/// target's attribute out of place on any target. bcc's catalog knows
-/// GCC's own attributes under every identity (`rule`), which Clang ignores
-/// as unknown ([`clang_knows`] asks about a name in any spelling).
+/// target's attribute out of place on any target. Under GCC's identity
+/// bcc's catalog also knows GCC's own attributes (`rule`), which Clang,
+/// and so Clang's identity, ignores as unknown ([`clang_knows`] asks about
+/// a name in any spelling).
 pub(in crate::translation_phases::semantic_analysis) fn clang_knows_spelling(
     namespace: Option<&str>,
     name: &str,
@@ -180,79 +187,139 @@ pub(in crate::translation_phases::semantic_analysis) fn clang_knows_spelling(
     }
 }
 
-/// Whether Clang takes the known attribute `name` for a type where a
-/// standard list appertains to one (`after_specifier` after a declaration
-/// specifier, else after a `*`, an array or a function declarator): a
-/// calling convention or other function type attribute, an address space,
-/// a vector or bounds type attribute. Clang rejects any other there
-/// (`Analyzer::type_position_attributes`). `nocf_check` is a type attribute
-/// on a declarator only, as Clang refuses it in the specifiers
-/// (`ParseDeclarationSpecifiers`). Measured with the pinned Clang on every
-/// name the catalog knows.
+/// Whether Clang takes the attribute `name` for a type where a standard
+/// list appertains to one (`after_specifier` after a declaration specifier,
+/// else after a `*`, an array or a function declarator), from the list
+/// generated from the pinned Clang (`type_attributes.rs`). Clang rejects or
+/// ignores any other there (`type_position_verdict`).
 pub(in crate::translation_phases::semantic_analysis) fn clang_type_attribute(
     name: &str,
     after_specifier: bool,
 ) -> bool {
-    matches!(
+    type_attributes::clang_type_attribute(name, after_specifier)
+}
+
+/// What Clang 23 does with a calling convention it knows but the target
+/// does not support (`unsupported_convention`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::translation_phases::semantic_analysis) enum UnsupportedConvention {
+    /// "'name' calling convention is not supported for this target", a
+    /// `-Wignored-attributes` warning. Whether Clang then applies the
+    /// convention anyway is the measured table's to say
+    /// (`applied_convention`): it does `device_kernel` on x86-64.
+    Warning,
+    /// The same words as an error (`swiftasynccall` on WebAssembly).
+    Error,
+    /// "'regparm' is not valid on this platform", an error.
+    InvalidPlatform,
+}
+
+/// Whether Clang 23 warns that it does not support the calling convention
+/// `name` on `target` (which says nothing of whether it applies it:
+/// `applied_convention` does),
+/// measured with the pinned Clang on every bcc target: x86-64 supports
+/// neither another architecture's conventions (`aarch64_*`, `pcs`,
+/// `riscv_*`, `m68k_rtd`) nor `pascal`, and outside Windows not the 32-bit
+/// ones (`stdcall`, `fastcall`, `thiscall`); WebAssembly supports only the
+/// C convention, `cdecl` and `swiftcall`. `None` when Clang supports it, or
+/// `name` is no calling convention.
+/// Clang: `Sema::CheckCallingConvAttr` in `clang/lib/Sema/SemaDeclAttr.cpp`
+/// and `TargetInfo::checkCallingConvention`.
+pub(in crate::translation_phases::semantic_analysis) fn unsupported_convention(
+    name: &str,
+    target: Target,
+) -> Option<UnsupportedConvention> {
+    let elsewhere = matches!(
         name,
-        "aarch64_sve_pcs"
-            | "aarch64_vector_pcs"
-            | "acquire_handle"
-            | "address_space"
-            | "allocating"
-            | "annotate_type"
-            | "blocking"
-            | "btf_type_tag"
-            | "cdecl"
-            | "cfi_salt"
-            | "cfi_unchecked_callee"
-            | "counted_by"
-            | "counted_by_or_null"
-            | "ext_vector_type"
-            | "fastcall"
-            | "lifetime_capture_by"
-            | "lifetime_capture_by_global"
-            | "lifetime_capture_by_this"
-            | "lifetime_capture_by_unknown"
-            | "lifetimebound"
-            | "m68k_rtd"
-            | "matrix_type"
-            | "ms_abi"
-            | "neon_polyvector_type"
-            | "neon_vector_type"
-            | "no_field_protection"
-            | "noderef"
-            | "nonallocating"
-            | "nonblocking"
-            | "ns_returns_retained"
-            | "objc_gc"
-            | "objc_ownership"
-            | "opencl_constant"
-            | "opencl_generic"
-            | "opencl_global"
-            | "opencl_global_device"
-            | "opencl_global_host"
-            | "opencl_local"
-            | "opencl_private"
-            | "overflow_behavior"
-            | "pascal"
+        "pascal"
+            | "device_kernel"
             | "pcs"
-            | "pointer_field_protection"
-            | "preserve_all"
-            | "preserve_most"
-            | "preserve_none"
-            | "regcall"
-            | "regparm"
-            | "sized_by"
-            | "sized_by_or_null"
-            | "stdcall"
-            | "swiftasynccall"
-            | "swiftcall"
-            | "sysv_abi"
-            | "thiscall"
-            | "vector_size"
-            | "vectorcall"
-    ) || name == "nocf_check" && !after_specifier
+            | "m68k_rtd"
+            | "aarch64_vector_pcs"
+            | "aarch64_sve_pcs"
+            | "riscv_vector_cc"
+            | "riscv_vls_cc"
+    );
+    let x86_32 = matches!(name, "stdcall" | "fastcall" | "thiscall");
+    if target.is_wasm() {
+        return match name {
+            | "regparm" => Some(UnsupportedConvention::InvalidPlatform),
+            | "swiftasynccall" => Some(UnsupportedConvention::Error),
+            | "vectorcall" | "ms_abi" | "preserve_most" | "preserve_all" | "preserve_none"
+            | "regcall" | "intel_ocl_bicc" => Some(UnsupportedConvention::Warning),
+            | _ => (elsewhere || x86_32).then_some(UnsupportedConvention::Warning),
+        };
+    }
+    let windows = matches!(target, Target::WindowsGnu | Target::WindowsMsvc);
+    (elsewhere || x86_32 && !windows).then_some(UnsupportedConvention::Warning)
+}
+
+/// Whether the compiler bcc's identity follows (`gcc` for GCC 14, else
+/// Clang 23) applies the calling convention `name` on `target`, from the
+/// code each emits (`conventions.rs`); `None` when unmeasured.
+pub(in crate::translation_phases::semantic_analysis) fn applied_convention(
+    name: &str,
+    target: Target,
+    gcc: bool,
+) -> Option<bool> {
+    conventions::applied(name, target, gcc)
+}
+
+/// Whether Clang knows `name` in `syntax` and `namespace` for some target.
+pub(in crate::translation_phases::semantic_analysis) fn clang_knows_written(
+    syntax: AttributeSyntax,
+    namespace: Option<&str>,
+    name: &str,
+) -> bool {
+    match syntax {
+        | AttributeSyntax::Gnu => spellings::clang_anywhere(name)
+            .is_some_and(|spellings| spellings.contains(Spellings::GNU)),
+        | AttributeSyntax::Standard => clang_knows_spelling(namespace, name),
+        | AttributeSyntax::Msvc => false,
+    }
+}
+
+/// What Clang makes of an attribute of a standard list in a type position
+/// that it takes for no type (`type_position_verdict`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::translation_phases::semantic_analysis) enum TypePositionVerdict {
+    /// An attribute bcc knows and Clang does not: Clang's unknown-attribute
+    /// warning.
+    Unknown,
+    /// A `gnu::` attribute after a declarator: ignored with
+    /// `-Wignored-attributes`, as GCC takes it there.
+    Ignored,
+    /// Any other attribute Clang knows: "cannot be applied to types".
+    Misplaced,
+}
+
+/// Clang's verdict on `namespace::name` in a standard list in a type
+/// position (`after_specifier` after a declaration specifier, else after a
+/// `*`, an array or a function declarator), or `None` when the attribute
+/// means something there: a type attribute Clang takes, or a name bcc does
+/// not know, which the name pass reports as unknown. Clang reports an
+/// attribute it knows for any target out of place on every target.
+/// Clang: `processTypeAttrs` in `clang/lib/Sema/SemaType.cpp`.
+pub(in crate::translation_phases::semantic_analysis) fn type_position_verdict(
+    namespace: Option<&str>,
+    name: &str,
+    after_specifier: bool,
+    configuration: CompilerConfiguration,
+) -> Option<TypePositionVerdict> {
+    let known = rule(AttributeSyntax::Standard, namespace, name, configuration).is_some();
+    let clang_knows = clang_knows_spelling(namespace, name);
+    if clang_type_attribute(name, after_specifier) && (known || clang_knows) {
+        return None;
+    }
+    if !after_specifier && namespace == Some("gnu") {
+        Some(TypePositionVerdict::Ignored)
+    } else if clang_knows {
+        Some(TypePositionVerdict::Misplaced)
+    } else if known {
+        Some(TypePositionVerdict::Unknown)
+    } else {
+        None
+    }
 }
 
 /// The rule for `name` in `namespace` on `target`, or `None` when the
@@ -274,6 +341,37 @@ pub(in crate::translation_phases::semantic_analysis) fn rule(
     if configuration.compiler_identity() == CompilerIdentity::Gcc
         && syntax == AttributeSyntax::Standard
         && (namespace == Some("clang") || name.trim_matches('_') == "musttail")
+    {
+        return None;
+    }
+    // Clang knows none of GCC's own attributes (`noipa`, `access`,
+    // `optimize`, …): under its identity a GNU or `gnu::` name Clang knows
+    // for no target bcc supports is unknown, which Clang warns of, and means
+    // nothing (`Sema::DiagnoseUnknownAttribute`).
+    if configuration.compiler_identity() == CompilerIdentity::Clang
+        && matches!(
+            (syntax, namespace),
+            (AttributeSyntax::Gnu, None) | (AttributeSyntax::Standard, Some("gnu"))
+        )
+        && !spellings::listed(name)
+    {
+        return None;
+    }
+    // A calling convention no compiler applies on the target, which GCC 14
+    // does not know there either (`pcs`, `aarch64_*`, `riscv_*` on x86-64):
+    // under GCC's identity it is unknown, as GCC warns of it ("attribute
+    // directive ignored"), and the function keeps the target's convention.
+    if configuration.compiler_identity() == CompilerIdentity::Gcc
+        && matches!(
+            (syntax, namespace),
+            (AttributeSyntax::Gnu, None) | (AttributeSyntax::Standard, Some("gnu"))
+        )
+        && unsupported_convention(name, target).is_some()
+        && gcc::gcc(
+            name,
+            matches!(target, Target::WindowsGnu | Target::WindowsMsvc),
+        )
+        .is_none()
     {
         return None;
     }
@@ -327,7 +425,8 @@ fn clang_rule(
         | rule => rule,
     });
     // A name Clang lists in this spelling takes bcc's rule for it, or has
-    // nothing to honor. A GCC attribute Clang lacks keeps GCC's spellings,
+    // nothing to honor. A GCC attribute Clang lacks keeps GCC's spellings
+    // (under GCC's identity only: `rule` leaves it unknown under Clang's),
     // unless Clang knows the name for another target only.
     let known = |spelling: Spellings| match clang {
         | Some(spellings) if spellings.contains(spelling) =>
@@ -537,6 +636,7 @@ fn gnu(name: &str) -> Option<Rule> {
         | "aarch64_vector_pcs"
         | "aarch64_sve_pcs"
         | "riscv_vector_cc"
+        | "device_kernel"
         | "no_callee_saved_registers" => Rule::Convention(Convention::Other),
         | "interrupt" => Rule::Interrupt,
         | "no_caller_saved_registers" => Rule::NoCallerSaved,
