@@ -108,10 +108,28 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         specifier: &AttributeSpecifier<'tu>,
         attribute: WrittenAttribute<'_>,
     ) {
-        if self.gcc_identity() && !self.copy_in_type_position(specifier) {
-            self.attributes
-                .copy_lists
-                .push((std::ptr::from_ref(specifier).addr(), attribute.source));
+        if !self.gcc_identity() || self.copy_in_type_position(specifier) {
+            return;
+        }
+        self.attributes
+            .copy_lists
+            .push((std::ptr::from_ref(specifier).addr(), attribute.source));
+        // A source with nothing GCC copies changes nothing wherever the
+        // attribute is written; on a statement GCC warns that it ignores it.
+        if let Some(source) = self.copy_binding(attribute)
+            && self.copies_nothing(source)
+        {
+            self.handled(specifier);
+        }
+        if self.attributes.on_statement {
+            self.handled(specifier);
+            let name = self.context.string_cache.intern(attribute.name);
+            self.error(
+                SemanticErrorKind::IgnoredAttribute,
+                attribute.source,
+                Some(name),
+                None,
+            );
         }
     }
 
@@ -164,6 +182,21 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             BindingKind::Function | BindingKind::Object
         )
         .then_some(entry.binding)
+    }
+
+    /// Whether the function or object `binding` carries nothing GCC's `copy`
+    /// copies: no attribute on any of its declarations, and for an object no
+    /// alignment or packing of its type.
+    fn copies_nothing(&mut self, binding: usize) -> bool {
+        let entity = self.entity_of(binding);
+        if self.attributes.written_lists.contains_key(&entity) {
+            return false;
+        }
+        self.bindings[binding].kind == BindingKind::Function
+            || self.copy_alignment(binding, &[]) == 0
+                && self
+                    .copied_tag(self.bindings[binding].ty, false)
+                    .is_none_or(|tag| !self.types.tags[tag].packed.get())
     }
 
     /// The attribute lists the entity of `binding` was declared with, in
@@ -222,6 +255,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         };
         let function = self.bindings[source].kind == BindingKind::Function;
         if function != (kind == CopyKind::Function) {
+            // GCC ignores `copy` naming a declaration of the other kind.
+            self.handled(specifier);
+            let at = self.attributes.declaration_start.map_or(
+                attribute.source,
+                crate::translation_phases::Context::first_token_vector,
+            );
+            self.attribute_warning(
+                crate::configuration::DiagnosticGroup::GccAttributes,
+                "'copy' attribute ignored on a declaration of a different kind than referenced \
+                 symbol",
+                at,
+            );
             return;
         }
         let mut lists = ArenaVec::new_in(self.scratch);
