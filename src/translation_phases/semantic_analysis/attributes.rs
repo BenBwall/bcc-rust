@@ -112,6 +112,7 @@ use super::{
     SemanticErrorKind,
     SpecifierExtension,
     SpecifierExtensionKind,
+    TypeName,
     facts::{
         AttributeRefusal,
         UnsupportedAttribute,
@@ -156,6 +157,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         );
         for attribute in self.written_attributes(specifier) {
             self.note_marking_attribute(specifier, attribute.name);
+            if self.device_kernel_in_type_name(specifier, attribute) {
+                continue;
+            }
             if !self.gcc_identity() && self.clang_unsupported_convention(specifier, attribute) {
                 continue;
             }
@@ -401,6 +405,81 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             });
         }
         list
+    }
+
+    /// Records the attribute lists `name` writes in its specifiers and its
+    /// abstract declarator, but not in a parameter's declaration, which
+    /// declares something (`AttributeState::type_name_lists`).
+    pub(super) fn note_type_name_attributes(&mut self, name: &'tu TypeName<'tu>) {
+        let mut chain = name.declaration_specifiers.extensions;
+        while let Some(item) = chain {
+            if let SpecifierExtensionKind::Attributes(specifier) = item.kind {
+                _ = self
+                    .attributes
+                    .type_name_lists
+                    .insert(std::ptr::from_ref(specifier).addr(), ());
+            }
+            chain = item.next;
+        }
+        let mut pending = name.declarator;
+        while let Some(declarator) = pending.take() {
+            for level in declarator.pointer.levels {
+                let mut chain = level.attributes;
+                while let Some(item) = chain {
+                    if let SpecifierExtensionKind::Attributes(specifier) = item.kind {
+                        _ = self
+                            .attributes
+                            .type_name_lists
+                            .insert(std::ptr::from_ref(specifier).addr(), ());
+                    }
+                    chain = item.next;
+                }
+            }
+            for direct in declarator.kind {
+                match *direct {
+                    | DirectDeclarator::Attributes(specifier) => {
+                        _ = self
+                            .attributes
+                            .type_name_lists
+                            .insert(std::ptr::from_ref(specifier).addr(), ());
+                    },
+                    | DirectDeclarator::Parenthesized(inner) => pending = Some(inner.declarator),
+                    | _ => {},
+                }
+            }
+        }
+    }
+
+    /// Under Clang's rules, Clang's `device_kernel` in a type name: Clang
+    /// takes it as a declaration's attribute, so where no declaration is,
+    /// it warns that it ignored the attribute when parsing the type and
+    /// compiles the type plain (whether bcc would apply it or not).
+    /// Clang: `Parser::ParseTypeName` and `diag::warn_type_attribute_
+    /// ignored_when_parsing_type` (`ProcessDeclAttributeList` with
+    /// `DeclAttrsMode::IgnoreTypeAttrs`) in `clang/lib/Parse/ParseDecl.cpp`.
+    fn device_kernel_in_type_name(
+        &mut self,
+        specifier: &AttributeSpecifier<'tu>,
+        attribute: written::WrittenAttribute<'_>,
+    ) -> bool {
+        if self.gcc_identity()
+            || attribute.name != "device_kernel"
+            || specifier.syntax == AttributeSyntax::Standard
+            || !self
+                .attributes
+                .type_name_lists
+                .contains_key(&std::ptr::from_ref(specifier).addr())
+        {
+            return false;
+        }
+        let name = self.context.string_cache.intern(attribute.name);
+        self.error(
+            SemanticErrorKind::IgnoredParsingType,
+            attribute.source,
+            Some(name),
+            None,
+        );
+        true
     }
 
     /// Checks the attribute lists and MSVC modifiers of a specifier chain.

@@ -2443,6 +2443,10 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     pub(in crate::translation_phases::semantic_analysis) checked: ArenaMap<'s, usize, ()>,
     /// The list being checked is a statement's.
     pub(in crate::translation_phases::semantic_analysis) on_statement: bool,
+    /// The attribute lists written in a type name (a cast's, `sizeof`'s, a
+    /// compound literal's), by address, outside its parameters: Clang
+    /// ignores a declaration attribute there (`device_kernel`).
+    pub(in crate::translation_phases::semantic_analysis) type_name_lists: ArenaMap<'s, usize, ()>,
     pub(in crate::translation_phases::semantic_analysis) refusals: ArenaVec<'s, AttributeRefusal>,
     pub(in crate::translation_phases::semantic_analysis) conventions:
         ArenaVec<'s, super::super::ConventionFacts>,
@@ -2573,6 +2577,7 @@ impl<'tu, 's> AttributeState<'tu, 's> {
         Self {
             checked:             ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             on_statement:        false,
+            type_name_lists:     ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             refusals:            ArenaVec::new_in(scratch),
             conventions:         ArenaVec::new_in(scratch),
             entities:            ArenaMap::with_hasher_in(FxBuildHasher, scratch),

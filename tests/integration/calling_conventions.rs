@@ -134,6 +134,31 @@ mod tests {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
+    /// Clang takes `device_kernel` for a declaration's attribute: written
+    /// only in a cast's type name it warns that it ignored it and calls
+    /// through an ordinary pointer, on every target, where bcc refused the
+    /// unit (`review3/D/d5-dk.c`).
+    #[test]
+    fn device_kernel_in_a_cast_is_ignored_as_clang_ignores_it() {
+        let cast = |attribute: &str| {
+            format!(
+                "extern void *get(void);\nint t(void) {{ return ((int ({attribute} \
+                 *)(int))get())(1); }}\n"
+            )
+        };
+        for (_, target) in TARGETS {
+            let plain = bcc("clang", target, &cast(""));
+            let kernel = bcc("clang", target, &cast("__attribute__((device_kernel))"));
+            assert_eq!(
+                kernel.status.code(),
+                Some(0),
+                "{target}: {}",
+                text(&kernel.stderr)
+            );
+            assert_eq!(text(&kernel.stdout), text(&plain.stdout), "{target}");
+        }
+    }
+
     /// bcc's IR of `source` for `target` under `identity`.
     fn bcc(identity: &str, target: &str, source: &str) -> Output {
         Command::new(env!("CARGO_BIN_EXE_bcc-rust"))

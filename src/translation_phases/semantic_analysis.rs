@@ -1172,6 +1172,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     self.values.push(site.ty);
                     return;
                 }
+                self.note_type_name_attributes(name);
                 // A record the specifiers define writes its members' bounds
                 // before the declarator's.
                 self.work.push(Work::TypeNameBase(
