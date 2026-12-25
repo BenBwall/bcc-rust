@@ -762,8 +762,14 @@ that does not exist yet by its canonical directory and name (through a
 symbolic link that dangles, to the file it would create; without case on
 Windows and macOS), so `sub/../a.o` is found too. Only a regular file is
 truncated, so `/dev/null` or a FIFO takes the line as `open` gives it. bcc
-never removes a report file, and creates a new one exclusively, so a file or
-link that appears at the name meanwhile is an error, never truncated. A
+never removes a report file. It creates a new one exclusively; a file or link
+that appears at the name meanwhile (another bcc writing the same report, as
+in a parallel build) is opened as an existing file: compared with those files
+by identity, so a link to one of them is refused, and a regular file is
+truncated. Processes that write one report file at once each append their
+whole line in a single `write` (`O_APPEND`, on Unix), so the file holds one
+complete line from each process that writes after the last one to open it,
+and never a partial or interleaved line. A
 report file that is stdout itself is refused the same way when stdout is
 redirected to one of those files (`-o x.o > x.o`). A report that cannot be
 written (`/dev/full`) is an error that fails a run which otherwise

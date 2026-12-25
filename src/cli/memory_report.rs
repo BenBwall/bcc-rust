@@ -9,10 +9,14 @@
 //!
 //! With a file the line is that file's whole content, which bcc creates or
 //! truncates as it reads the option (a file it cannot create is a driver
-//! error before any job) and writes as it exits. Without one the line goes
-//! to stderr, the last thing bcc itself writes there; a program bcc ran
-//! (`--interpret`, TCC's `-run`) may have left a line unfinished, so after
-//! one the report starts with a newline of its own. The last request
+//! error before any job) and writes as it exits. Processes that write one
+//! report file at once each append their line in one `write` (on Unix), so
+//! the file holds one complete line from each process that writes after the
+//! last one to open it, and never a partial or interleaved line. Without a
+//! file the line goes to stderr, the last thing bcc itself writes there; a
+//! program bcc ran (`--interpret`, TCC's `-run`) may have left a line
+//! unfinished, so after one the report starts with a newline of its own,
+//! written with the line in the same `write`. The last request
 //! wins, and a file that is stderr itself goes to stderr as without one. A
 //! file that is stdout itself (`/dev/stdout`, or the file stdout is
 //! redirected to) is not truncated either: the line follows everything else
@@ -145,11 +149,13 @@ pub(super) fn request<'a>(
 /// by where it would be created: the canonical directory of its path, or of
 /// the target of a symbolic link that dangles, and its final name, in the
 /// file system's case rule, against each of `files` placed the same way,
-/// and then created exclusively (`O_EXCL`), so that a file or link that
-/// appeared at the name since is an error rather than truncated. Once
-/// created it is compared again by identity, before any job runs, and
-/// refused without removing it: nothing has been written to it, and the
-/// name is the one the command line gave the report. No path removes it.
+/// and then created exclusively (`O_EXCL`). Whatever appeared at the name
+/// since (another bcc writing the same report, or a link) is opened as an
+/// existing file, so a link to one of `files` is refused and a regular file
+/// is truncated. Once created it is compared again by identity, before any
+/// job runs, and refused without removing it: nothing has been written to
+/// it, and the name is the one the command line gave the report. No path
+/// removes it.
 fn open_report<'a>(path: &Path, files: &[(Role, &'a Path)]) -> Result<File, Refusal<'a>> {
     use super::output_file::is_opened_file;
     let conflict = |role, file| Refusal::Conflict(Conflict::File(role, file));
@@ -168,11 +174,7 @@ fn open_report<'a>(path: &Path, files: &[(Role, &'a Path)]) -> Result<File, Refu
     // directory that is missing too, whose `open` then fails as such).
     let resolved = resolve_links(path);
     let target = resolved.as_deref().unwrap_or(path);
-    let opened = match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(target)
-    {
+    let opened = match report_options().create_new(true).open(target) {
         | Ok(opened) => opened,
         // Whatever appeared at the name since the checks is taken as an
         // existing file: compared with the plan's files before it is
@@ -207,10 +209,7 @@ fn open_existing<'a>(path: &Path, files: &[(Role, &'a Path)]) -> Result<File, Re
     {
         return Err(conflict(role, file));
     }
-    let opened = std::fs::OpenOptions::new()
-        .write(true)
-        .open(path)
-        .map_err(Refusal::Io)?;
+    let opened = report_options().open(path).map_err(Refusal::Io)?;
     if regular {
         if let Some(&(role, file)) = files
             .iter()
@@ -221,6 +220,17 @@ fn open_existing<'a>(path: &Path, files: &[(Role, &'a Path)]) -> Result<File, Re
         opened.set_len(0).map_err(Refusal::Io)?;
     }
     Ok(opened)
+}
+
+/// How the report file is opened: for writing, and on Unix appending
+/// (`O_APPEND`), so that each process's line lands after whatever another
+/// process writing the same report wrote since this one opened the file,
+/// rather than over it at an offset of its own. Windows keeps a plain write:
+/// its append access cannot truncate the file.
+fn report_options() -> std::fs::OpenOptions {
+    let mut options = std::fs::OpenOptions::new();
+    _ = options.write(true).append(cfg!(unix));
+    options
 }
 
 /// Where a file that does not exist yet would be created: the canonical
@@ -445,31 +455,28 @@ pub fn print() -> bool {
     let resident = resident_peak();
     #[cfg(not(target_os = "linux"))]
     let resident: Option<u64> = None;
-    let write = |out: &mut dyn std::io::Write| {
-        write!(out, "bcc: memory report: peak-committed-bytes={committed}")?;
-        if let Some(resident) = resident {
-            write!(out, " peak-resident-bytes={resident}")?;
-        }
-        writeln!(out)
-    };
     let mut sink = SINK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // On a stream a program bcc ran may have left a line unfinished.
+    let newline = !matches!(*sink, Some(Sink::File(_))) && RAN_PROGRAM.load(Ordering::Relaxed);
+    // The whole line, with that newline, is formatted on the stack and
+    // written with one `write`, so that processes appending to one report
+    // file never leave a partial or interleaved line.
+    let mut buffer = [0_u8; 128];
+    let line = line(&mut buffer, newline, committed, resident);
     let written = match sink.as_mut() {
-        | Some(Sink::File(file)) => write(file),
+        | Some(Sink::File(file)) => file.write_all(line),
         | Some(Sink::Stdout) => {
             let mut stdout = std::io::stdout().lock();
-            if RAN_PROGRAM.load(Ordering::Relaxed) {
-                drop(writeln!(stdout));
-            }
-            write(&mut stdout).and_then(|()| stdout.flush())
+            // Whatever bcc printed before goes first, in writes of its own.
+            stdout
+                .flush()
+                .and_then(|()| stdout.write_all(line))
+                .and_then(|()| stdout.flush())
         },
         | None => {
-            let mut stderr = std::io::stderr().lock();
-            if RAN_PROGRAM.load(Ordering::Relaxed) {
-                drop(writeln!(stderr));
-            }
-            drop(write(&mut stderr));
+            drop(std::io::stderr().lock().write_all(line));
             Ok(())
         },
     };
@@ -480,6 +487,28 @@ pub fn print() -> bool {
         ));
     }
     written.is_ok()
+}
+
+/// The report line in `buffer`, after a newline if `newline` says so: at
+/// most 1 + 41 + 20 + 21 + 20 + 1 bytes, which the buffer holds.
+fn line(buffer: &mut [u8; 128], newline: bool, committed: usize, resident: Option<u64>) -> &[u8] {
+    let mut cursor = std::io::Cursor::new(&mut buffer[..]);
+    let formatted = (|| {
+        if newline {
+            writeln!(cursor)?;
+        }
+        write!(
+            cursor,
+            "bcc: memory report: peak-committed-bytes={committed}"
+        )?;
+        if let Some(resident) = resident {
+            write!(cursor, " peak-resident-bytes={resident}")?;
+        }
+        writeln!(cursor)
+    })();
+    debug_assert!(formatted.is_ok(), "the report line fits its buffer");
+    let length = usize::try_from(cursor.position()).unwrap_or(0);
+    &buffer[..length]
 }
 
 /// The process's peak resident set in bytes (`VmHWM`), read into a buffer
