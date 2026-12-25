@@ -326,6 +326,7 @@ specifier|gnu::minsize|warning|warning
 specifier|clang::minsize|error|warning
 specifier|gnu::mode|error|error
 specifier|gnu::mode(SI)|error|none
+specifier|gnu::model|error|warning
 specifier|gnu::modular_format|warning|warning
 specifier|clang::modular_format|error|warning
 specifier|gnu::ms_abi|warning|warning
@@ -550,6 +551,8 @@ specifier|gnu::preserve_all|warning|warning
 specifier|clang::preserve_all|warning|warning
 specifier|gnu::preserve_most|warning|warning
 specifier|clang::preserve_most|warning|warning
+specifier|gnu::preserve_none|warning|warning
+specifier|clang::preserve_none|warning|warning
 specifier|gnu::preserve_static_offset|warning|warning
 specifier|clang::preserve_static_offset|error|warning
 specifier|gnu::property|warning|warning
@@ -1052,6 +1055,7 @@ pointer|gnu::minsize|warning|warning
 pointer|clang::minsize|error|warning
 pointer|gnu::mode|warning|error
 pointer|gnu::mode(SI)|warning|error
+pointer|gnu::model|warning|warning
 pointer|gnu::modular_format|warning|warning
 pointer|clang::modular_format|error|warning
 pointer|gnu::ms_abi|warning|warning
@@ -1276,6 +1280,8 @@ pointer|gnu::preserve_all|warning|warning
 pointer|clang::preserve_all|warning|warning
 pointer|gnu::preserve_most|warning|warning
 pointer|clang::preserve_most|warning|warning
+pointer|gnu::preserve_none|warning|warning
+pointer|clang::preserve_none|warning|warning
 pointer|gnu::preserve_static_offset|warning|warning
 pointer|clang::preserve_static_offset|error|warning
 pointer|gnu::property|warning|warning
@@ -1778,6 +1784,7 @@ array|gnu::minsize|warning|warning
 array|clang::minsize|error|warning
 array|gnu::mode|warning|error
 array|gnu::mode(SI)|warning|error
+array|gnu::model|warning|warning
 array|gnu::modular_format|warning|warning
 array|clang::modular_format|error|warning
 array|gnu::ms_abi|warning|warning
@@ -2002,6 +2009,8 @@ array|gnu::preserve_all|warning|warning
 array|clang::preserve_all|warning|warning
 array|gnu::preserve_most|warning|warning
 array|clang::preserve_most|warning|warning
+array|gnu::preserve_none|warning|warning
+array|clang::preserve_none|warning|warning
 array|gnu::preserve_static_offset|warning|warning
 array|clang::preserve_static_offset|error|warning
 array|gnu::property|warning|warning
@@ -2504,6 +2513,7 @@ function|gnu::minsize|warning|warning
 function|clang::minsize|error|warning
 function|gnu::mode|warning|error
 function|gnu::mode(SI)|warning|error
+function|gnu::model|warning|warning
 function|gnu::modular_format|warning|warning
 function|clang::modular_format|error|warning
 function|gnu::ms_abi|warning|none
@@ -2554,7 +2564,7 @@ function|clang::no_stack_protector|error|warning
 function|gnu::no_thread_safety_analysis|warning|warning
 function|clang::no_thread_safety_analysis|error|warning
 function|gnu::noalias|warning|warning
-function|gnu::nocf_check|warning|none
+function|gnu::nocf_check|warning|warning
 function|gnu::noclone|warning|warning
 function|gnu::nocommon|warning|warning
 function|gnu::noconvergent|warning|warning
@@ -2728,6 +2738,8 @@ function|gnu::preserve_all|warning|warning
 function|clang::preserve_all|none|warning
 function|gnu::preserve_most|warning|warning
 function|clang::preserve_most|none|warning
+function|gnu::preserve_none|warning|warning
+function|clang::preserve_none|none|warning
 function|gnu::preserve_static_offset|warning|warning
 function|clang::preserve_static_offset|error|warning
 function|gnu::property|warning|warning
@@ -3230,6 +3242,7 @@ cconv-specifier|gnu::minsize|warning|error
 cconv-specifier|clang::minsize|error|error
 cconv-specifier|gnu::mode|error|error
 cconv-specifier|gnu::mode(SI)|error|error
+cconv-specifier|gnu::model|error|error
 cconv-specifier|gnu::modular_format|warning|error
 cconv-specifier|clang::modular_format|error|error
 cconv-specifier|gnu::ms_abi|warning|error
@@ -3454,6 +3467,8 @@ cconv-specifier|gnu::preserve_all|warning|error
 cconv-specifier|clang::preserve_all|warning|error
 cconv-specifier|gnu::preserve_most|warning|error
 cconv-specifier|clang::preserve_most|warning|error
+cconv-specifier|gnu::preserve_none|warning|error
+cconv-specifier|clang::preserve_none|warning|error
 cconv-specifier|gnu::preserve_static_offset|warning|error
 cconv-specifier|clang::preserve_static_offset|error|error
 cconv-specifier|gnu::property|warning|error
@@ -3956,6 +3971,7 @@ cconv-function|gnu::minsize|warning|error
 cconv-function|clang::minsize|error|error
 cconv-function|gnu::mode|warning|error
 cconv-function|gnu::mode(SI)|warning|error
+cconv-function|gnu::model|warning|error
 cconv-function|gnu::modular_format|warning|error
 cconv-function|clang::modular_format|error|error
 cconv-function|gnu::ms_abi|error|error
@@ -4180,6 +4196,8 @@ cconv-function|gnu::preserve_all|warning|error
 cconv-function|clang::preserve_all|error|error
 cconv-function|gnu::preserve_most|warning|error
 cconv-function|clang::preserve_most|error|error
+cconv-function|gnu::preserve_none|warning|error
+cconv-function|clang::preserve_none|error|error
 cconv-function|gnu::preserve_static_offset|warning|error
 cconv-function|clang::preserve_static_offset|error|error
 cconv-function|gnu::property|warning|error
@@ -4682,6 +4700,7 @@ cconv-pointer|gnu::minsize|warning|error
 cconv-pointer|clang::minsize|error|error
 cconv-pointer|gnu::mode|warning|error
 cconv-pointer|gnu::mode(SI)|warning|error
+cconv-pointer|gnu::model|warning|error
 cconv-pointer|gnu::modular_format|warning|error
 cconv-pointer|clang::modular_format|error|error
 cconv-pointer|gnu::ms_abi|warning|error
@@ -4906,6 +4925,8 @@ cconv-pointer|gnu::preserve_all|warning|error
 cconv-pointer|clang::preserve_all|none|error
 cconv-pointer|gnu::preserve_most|warning|error
 cconv-pointer|clang::preserve_most|none|error
+cconv-pointer|gnu::preserve_none|warning|error
+cconv-pointer|clang::preserve_none|none|error
 cconv-pointer|gnu::preserve_static_offset|warning|error
 cconv-pointer|clang::preserve_static_offset|error|error
 cconv-pointer|gnu::property|warning|error

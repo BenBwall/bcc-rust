@@ -11,11 +11,15 @@ function declarator, and beside a calling convention, one declaration a
 line. A unit holds every spelling of one position after the `PRELUDE` line,
 which declares what arguments name; each line's verdict is the most severe
 diagnostic the compiler gives on it (`error`, `warning` or `none`).
-`--write` stores the positions and the verdicts in
-`tests/fixtures/semantic/attribute-type-positions.list`, which
+Both compilers run with `-fcf-protection=none`, so that the verdicts do not
+depend on a driver's defaults (Ubuntu's GCC enables `-fcf-protection`, under
+which `nocf_check` draws no warning). `--write` stores the positions and the
+verdicts in `tests/fixtures/semantic/attribute-type-positions.list`, which
 `tests/integration/unterminated_strings.rs` replays through bcc's Clang and
-GCC identities; `--check` compares them. A name added to the catalog is
-swept the next time the fixture is written.
+GCC identities; `--check` compares them, and `--check --only clang` or
+`--only gcc` compares one compiler's column, which CI checks where that
+compiler is installed. A name added to the catalog is swept the next time
+the fixture is written.
 """
 import argparse
 from pathlib import Path
@@ -116,7 +120,7 @@ HEADER = """\
 
 def attributes():
     """The spellings to sweep, in order."""
-    clang = re.findall(r'\(\s*"([A-Za-z_0-9]+)",\s*([A-Z_| ]+?),?\s*\)', (CATALOG / "spellings.rs").read_text())
+    clang = re.findall(r'\(\s*"([A-Za-z_0-9]+)",\s*([A-Z0-9_| ]+?),?\s*\)', (CATALOG / "spellings.rs").read_text())
     gcc = re.findall(r'\("([A-Za-z_0-9]+)", \d', (CATALOG / "gcc.rs").read_text())
     names = sorted({name for name, _ in clang} | set(gcc))
     scoped = {name for name, flags in clang if "CLANG_SCOPE" in flags}
@@ -156,12 +160,18 @@ def verdicts(command, path, lines):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--clang", required=True, help="the pinned Clang 23")
-    parser.add_argument("--gcc", required=True, help="a GCC 14 driver")
+    parser.add_argument("--clang", help="the pinned Clang 23")
+    parser.add_argument("--gcc", help="a GCC 14 driver")
+    parser.add_argument("--only", choices=("clang", "gcc"), help="with --check, compare one compiler's verdicts")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--write", action="store_true")
     mode.add_argument("--check", action="store_true")
     args = parser.parse_args()
+    if args.only and args.write:
+        parser.error("--only goes with --check")
+    for compiler in ("clang", "gcc"):
+        if args.only in (None, compiler) and getattr(args, compiler) is None:
+            parser.error(f"--{compiler} is required")
     spellings = attributes()
     rows = [f"@prelude|{PRELUDE}\n"]
     rows.extend(f"@position|{position}|{template}|{options}\n"
@@ -170,15 +180,27 @@ def main():
         for position, (_, options) in POSITIONS.items():
             path = Path(directory) / f"{position}.c"
             path.write_text(unit(position, spellings))
-            extra = options.split()
-            clang = verdicts([args.clang, "--target=x86_64-unknown-linux-gnu", "-std=c23", *extra,
-                              "-ferror-limit=0", "-fsyntax-only"], path, len(spellings))
-            gcc = verdicts([args.gcc, "-std=c23", *extra, "-fsyntax-only"], path, len(spellings))
+            extra = [*options.split(), "-fcf-protection=none"]
+            unchecked = ["-"] * len(spellings)
+            clang = unchecked if args.only == "gcc" else verdicts(
+                [args.clang, "--target=x86_64-unknown-linux-gnu", "-std=c23", *extra, "-ferror-limit=0",
+                 "-fsyntax-only"], path, len(spellings))
+            gcc = unchecked if args.only == "clang" else verdicts(
+                [args.gcc, "-std=c23", *extra, "-fsyntax-only"], path, len(spellings))
             rows.extend(f"{position}|{attribute}|{c}|{g}\n"
                         for attribute, c, g in zip(spellings, clang, gcc))
     text = HEADER + "".join(rows)
     if args.check:
-        if FIXTURE.read_text() != text:
+        if args.only:
+            # The other compiler's column is not compared.
+            column = 3 if args.only == "clang" else 2
+            mask = lambda content: "".join(
+                "|".join("-" if index == column else field for index, field in enumerate(line.split("|"))) + "\n"
+                if not line.startswith(("#", "@")) else line + "\n" for line in content.splitlines())
+            matches = mask(FIXTURE.read_text()) == mask(text)
+        else:
+            matches = FIXTURE.read_text() == text
+        if not matches:
             print(f"{FIXTURE.relative_to(ROOT)} differs from what the compilers say", file=sys.stderr)
             return 1
         return 0

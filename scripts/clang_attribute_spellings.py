@@ -10,10 +10,16 @@ Each name Clang's own `AttributeSpellingList.inc` lists is queried with
 carries the flag of the family it is known for, and one known only for
 targets bcc does not support (`target_version`), which Clang still parses
 on bcc's, carries `OTHER_TARGETS_ONLY`. `--write` rewrites the table,
-`--check` compares it; both need the pinned Clang (`target/llvm`), and
-`--check` without it says it is skipped and passes.
+`--check` compares it. Both need the pinned Clang (`target/llvm`):
+without it `--check` says it is skipped and passes, or fails under
+`--require-clang`, as CI runs it. Without Clang's own headers (CI's
+installation leaves them out) `--check` takes its names from the committed
+and GCC tables, checks every row against the live Clang, and checks the
+row count and name digest `--write` records, so a deleted or added row
+fails too.
 """
 import argparse
+import hashlib
 from pathlib import Path
 import re
 import subprocess
@@ -70,10 +76,20 @@ FAMILIES = {
 }
 
 
+GCC_TABLE = TABLE.parent / "gcc.rs"
+
+
 def names():
     """Clang's attribute names that are identifiers without leading
-    underscores."""
-    listed = re.findall(r'ATTR_NAME\("([^"]+)"\)', NAMES.read_text())
+    underscores, from its `AttributeSpellingList.inc` when the installation
+    has Clang's own headers; else the names the committed table and GCC's
+    table list, so that `--check` still verifies every row (CI's
+    installation leaves the headers out)."""
+    if NAMES.is_file():
+        listed = re.findall(r'ATTR_NAME\("([^"]+)"\)', NAMES.read_text())
+    else:
+        listed = [name for name, _ in entries(committed()[1])]
+        listed += re.findall(r'\("([A-Za-z_0-9]+)", \d', GCC_TABLE.read_text())
     # bcc reads a name without its surrounding underscores, as Clang does.
     return sorted({name for name in listed if re.fullmatch(r"[A-Za-z][A-Za-z_0-9]*", name)})
 
@@ -127,10 +143,20 @@ def table():
     return "".join(rows)
 
 
+def summary(block):
+    """The line recording how many rows the table has and a digest of their
+    sorted names, which `--check` compares without Clang's own list, so a
+    row deleted or added by hand fails it."""
+    names = sorted(name for name, _ in entries(block))
+    digest = hashlib.sha256("\n".join(names).encode()).hexdigest()
+    # Two lines, which rustfmt's comment width leaves as they are.
+    return f"    // {len(names)} names, sha256 of the sorted names:\n    // {digest}\n"
+
+
 def entries(block):
     """The `(name, flags)` entries of a table block, however rustfmt wraps
     them."""
-    return re.findall(r'\(\s*"(\w+)",\s*([A-Z_| ]+?),?\s*\)', block)
+    return re.findall(r'\(\s*"(\w+)",\s*([A-Z0-9_| ]+?),?\s*\)', block)
 
 
 def committed():
@@ -146,19 +172,39 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--write", action="store_true")
     mode.add_argument("--check", action="store_true")
+    parser.add_argument("--require-clang", action="store_true",
+                        help="fail instead of skipping when the pinned Clang is not built (CI)")
     args = parser.parse_args()
-    if not CLANG.is_file() or not NAMES.is_file():
+    if not CLANG.is_file():
         print(f"skipped: the pinned Clang is not built ({CLANG})")
-        return 0 if args.check else 1
+        return 1 if args.write or args.require_clang else 0
+    if args.write and not NAMES.is_file():
+        print(f"--write needs Clang's attribute list ({NAMES})", file=sys.stderr)
+        return 1
     head, current, tail = committed()
     rows = table()
     if args.check:
         # rustfmt may wrap a long entry; the entries are what count.
-        if entries(current) != entries(rows):
+        if NAMES.is_file():
+            ok = entries(current) == entries(rows)
+        else:
+            # Without Clang's list, the committed rows are checked, and no
+            # other name may be known to Clang.
+            ok = sorted(entries(current)) == sorted(entries(rows))
+        # The recorded count and digest catch a row deleted or added by
+        # hand, which the live queries cannot see without Clang's list.
+        ok = ok and summary(current) in current
+        # `catalog::spellings` finds a row by binary search: the rows must
+        # stay in byte order, which the sorted comparisons above ignore.
+        names = [name for name, _ in entries(current)]
+        ok = ok and names == sorted(set(names))
+        if not ok:
             print(f"{TABLE.relative_to(ROOT)} differs from what the pinned Clang knows", file=sys.stderr)
             return 1
+        source = NAMES.name if NAMES.is_file() else "the committed and GCC tables"
+        print(f"checked {len(entries(current))} rows against {CLANG}, names from {source}")
         return 0
-    TABLE.write_text(head + START + rows + END + tail)
+    TABLE.write_text(head + START + summary(rows) + rows + END + tail)
     return 0
 
 

@@ -841,6 +841,25 @@ fn unimplementable_attributes_and_conventions_are_retained_refusals() {
             Target::WindowsGnu,
             None,
         ),
+        // A convention no compiler applies on x86-64 leaves the target's
+        // own, as Clang ignores it there.
+        (
+            "void __attribute__((aarch64_vector_pcs)) f(void);",
+            Target::LinuxGnu,
+            None,
+        ),
+        (
+            "void __attribute__((pcs(\"aapcs\"))) f(void);",
+            Target::WindowsGnu,
+            None,
+        ),
+        // Clang knows no `no_callee_saved_registers` and ignores it, but a
+        // call needs it: refused as well as warned of as unknown.
+        (
+            "void __attribute__((no_callee_saved_registers)) f(void);",
+            Target::LinuxGnu,
+            Some(UnsupportedAttribute::CallingConvention),
+        ),
         (
             "void __attribute__((sysv_abi)) f(void);",
             Target::WindowsGnu,
