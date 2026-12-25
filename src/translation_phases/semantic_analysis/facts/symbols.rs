@@ -465,6 +465,10 @@ pub(crate) enum UnsupportedAttribute {
     /// watermark pointer and brackets its body with `__strub_enter` and
     /// `__strub_leave`, which a call bcc makes would not.
     StrubAtCalls,
+    /// GCC's `copy` carrying an attribute whose effect bcc applies only
+    /// where it is written (a calling convention, a representation, a
+    /// record's layout or byte order), or naming what bcc does not resolve.
+    CopiedAttribute,
 }
 
 impl UnsupportedAttribute {
@@ -499,6 +503,10 @@ impl UnsupportedAttribute {
             | Self::TargetX87Math =>
                 "a `target` attribute whose `fpmath=` asks for x87 floating-point arithmetic, with \
                  its excess precision",
+            | Self::CopiedAttribute =>
+                "the `copy` attribute carrying an attribute whose effect bcc applies only where it \
+                 is written (a calling convention, a representation, a record's layout or byte \
+                 order), or naming what bcc does not resolve",
             | Self::StrubAtCalls =>
                 "the `strub` attribute's \"at-calls\" mode, which passes the function a hidden \
                  stack-scrubbing watermark",

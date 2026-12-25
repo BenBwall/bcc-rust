@@ -81,8 +81,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             for direct in declarator.kind {
                 match direct {
                     | DirectDeclarator::Attributes(a)
-                        if super::known_names(a, self.context)
-                            .any(|(_, name)| name == "packed") =>
+                        if super::known_names(a, self.context).any(|(index, name)| {
+                            name == "packed" || name == "copy" && self.copied_layout(a, index).1
+                        }) =>
                         return true,
                     | DirectDeclarator::Parenthesized(p) => work.push(p.declarator),
                     | _ => {},
@@ -220,14 +221,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         alignment
     }
 
-    fn written_attribute_alignment(&self, a: &AttributeSpecifier<'tu>) -> u32 {
-        super::known_names(a, self.context)
+    pub(super) fn written_attribute_alignment(&self, a: &AttributeSpecifier<'tu>) -> u32 {
+        let written = super::known_names(a, self.context)
             .filter(|(_, name)| *name == "aligned")
             .filter_map(|(index, _)| self.requested_attribute_alignment(a, index))
             .filter(|&value| value <= MAXIMUM_ALIGNMENT)
             .filter_map(|value| u32::try_from(value).ok())
             .max()
-            .unwrap_or(0)
+            .unwrap_or(0);
+        // GCC's `copy` carries the alignment of what it names.
+        super::known_names(a, self.context)
+            .filter(|(_, name)| *name == "copy")
+            .map(|(index, _)| self.copied_layout(a, index).0)
+            .fold(written, u32::max)
     }
 
     fn requested_attribute_alignment(
@@ -335,6 +341,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         for (index, name) in super::known_names(a, self.context) {
             if name == "packed" {
                 result.packed = true;
+            } else if name == "copy" {
+                let (alignment, packed) = self.copied_layout(a, index);
+                result.alignment = result.alignment.max(alignment);
+                result.packed |= packed;
             } else if name == "aligned" {
                 let value = self.requested_attribute_alignment(a, index);
                 if let Some(value) =

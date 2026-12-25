@@ -130,6 +130,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         let linked = self.attribute_entity(subject);
         for attribute in self.written_attributes(specifier) {
+            if self
+                .attributes
+                .copy_filter
+                .is_some_and(|names| !names.contains(&attribute.name))
+            {
+                continue;
+            }
             self.note_attribute_references(subject, specifier, attribute);
             // GCC ignores `scalar_storage_order` with a warning on anything
             // declared but a typedef, which `storage_order.rs` checks.
@@ -316,6 +323,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | Rule::NoInstrument => self.no_instrument(subject, attribute),
                 | Rule::NoSanitize => self.no_sanitize(subject, attribute),
                 | Rule::ReturnsNonnull => self.returns_nonnull(subject, attribute),
+                | Rule::Copy if self.gcc_identity() && self.attributes.copy_filter.is_none() =>
+                    self.copy_attribute(subject, attribute),
                 | _ => {},
             }
         }
@@ -2466,6 +2475,12 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// `target_clones`: Clang refuses the two together on one declaration
     /// only (`target_clones.rs`).
     pub(super) declaration_inlining: Option<&'static str>,
+    /// Under GCC's identity, each binding's written attribute lists, for a
+    /// later `copy` naming it (`copy.rs`).
+    pub(super) written_lists: ArenaMap<'s, usize, &'s super::copy::WrittenList<'tu, 's>>,
+    /// While `copy` applies a declaration's lists to another, the names it
+    /// carries; every other attribute of those lists is passed over.
+    pub(super) copy_filter: Option<&'s [&'s str]>,
     pub(super) declaration_clones: bool,
     pub(in crate::translation_phases::semantic_analysis) refusals: ArenaVec<'s, AttributeRefusal>,
     pub(in crate::translation_phases::semantic_analysis) conventions:
@@ -2599,6 +2614,8 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             on_statement:         false,
             type_name_lists:      ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             declaration_inlining: None,
+            written_lists:        ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            copy_filter:          None,
             declaration_clones:   false,
             refusals:             ArenaVec::new_in(scratch),
             conventions:          ArenaVec::new_in(scratch),
