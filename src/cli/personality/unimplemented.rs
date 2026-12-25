@@ -10,10 +10,12 @@
 //! on and says what it lacks. Every other known option is refused, so that
 //! no layout, ABI or language rule silently differs from what the command
 //! line asked for. A `-m` option is judged for the target: `-mabi=ms` is
-//! what a Windows target does and an ABI change on Linux. Asking for a
-//! newer processor than `target/x86_features.rs` models (`-march=haswell`,
-//! `-mavx512f`) warns, since baseline x86-64 code is correct on it, unless
-//! lowering finds a vector whose convention it would change.
+//! what a Windows target does and an ABI change on Linux. `-march=`,
+//! `-mtune=` and `-mcpu=` are bcc's own options, which every processor
+//! either compiler takes passes through (`target/x86_features.rs`); asking
+//! for a feature bcc does not model (`-mavx512fp16`) warns, since baseline
+//! x86-64 code is correct on it, unless lowering finds a vector whose
+//! convention it would change.
 //!
 //! The lists name patterns: `*` ends a prefix, a trailing `=` takes any
 //! value, and `-f[no-]name` stands for both `-fname` and `-fno-name`. The

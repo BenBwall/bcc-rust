@@ -96,6 +96,10 @@ pub(crate) struct CodeOptions {
     /// 23's default CPU leaves the feature out. Clang command line
     /// argument reference, "WebAssembly"; WebAssembly tail-call proposal.
     pub(crate) wasm_tail_call:             bool,
+    /// The row of the last `-mcpu=` of a WebAssembly target in
+    /// [`crate::target::WASM_CPUS`], whose macros replace the default
+    /// processor's where bcc's code implements the feature.
+    pub(crate) wasm_cpu:                   Option<u8>,
 }
 
 /// Which functions check a canary before they return: `-fstack-protector`
