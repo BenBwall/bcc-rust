@@ -123,6 +123,11 @@ pub(crate) enum LoweringErrorKind {
         register: u8,
         bytes:    u8,
     },
+    /// GCC's identity: an output and the input that matches it are local
+    /// register variables of two registers, which GCC rejects as "invalid
+    /// hard register usage between output operand and matching constraint
+    /// operand". GNU extension: GCC manual, "Local Register Variables".
+    AsmTiedRegisterVariables,
     /// `caller` calls the external function `routine` by name, or reads the
     /// external object, which the unit gives to something else
     /// (`runtime_calls.rs`).
@@ -554,6 +559,8 @@ impl LoweringErrorKind {
             | Self::AsmVectorSize { .. } => "impossible constraint in 'asm'",
             | Self::AsmRegisterVariableSize { .. } =>
                 "a register variable's register does not match its type",
+            | Self::AsmTiedRegisterVariables =>
+                "invalid hard register usage between output operand and matching constraint operand",
             | Self::RuntimeName { .. } => "a runtime symbol's name is taken",
             | Self::MustTailCleanup => "cannot perform a tail call from this return statement",
         }

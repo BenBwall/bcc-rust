@@ -601,10 +601,6 @@ mod tests {
                 "{TYPES}__attribute__((target(\"avx2\"))) void f(v4q *p) {{ register v4q x \
                  asm(\"eax\") = *p; __asm__(\"\" : \"+x\"(x)); *p = x; }}\n"
             ),
-            format!(
-                "{TYPES}__attribute__((target(\"avx512f\"))) void f(v8q *p) {{ register v8q x \
-                 asm(\"zmm19\") = *p; __asm__(\"\" : \"+x\"(x)); *p = x; }}\n"
-            ),
             "void f(int *p) { register int x asm(\"xmm3\") = *p; __asm__(\"\" : \"+r\"(x)); *p = \
              x; }\n"
                 .to_owned(),
@@ -620,6 +616,15 @@ mod tests {
         let high = format!(
             "{TYPES}__attribute__((target(\"avx512f\"))) void f(v8q *p) {{ register v8q x \
              asm(\"zmm19\") = *p; __asm__(\"\" : \"+v\"(x)); *p = x; }}\n"
+        );
+        // The variable's register replaces the letter: `x` takes `%zmm19`
+        // too, as in GCC and Clang, on LLVM's back end.
+        let output = bcc(&high.replace("+v", "+x"), &[linux, "--emit=llvm"]);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert!(
+            text(&output.stdout).contains("{zmm19}"),
+            "{}",
+            text(&output.stdout)
         );
         let output = bcc(&high, &[linux, "--backend=native", "-S", "-o", "-"]);
         assert_eq!(output.status.code(), Some(1));
@@ -825,6 +830,89 @@ mod tests {
         assert!(
             text(&output.stderr).contains(
                 "error: asm-specifier for input or output variable conflicts with asm clobber list"
+            ),
+            "{}",
+            text(&output.stderr)
+        );
+    }
+
+    /// A register variable in `%xmm16`-`%xmm31` as the input tied to an
+    /// ordinary output puts the output there, on LLVM's back end, as GCC
+    /// and Clang accept it; it runs where the host has AVX-512F. Two
+    /// variables of different registers tied together are GCC's error, and
+    /// refused by name under Clang's identity, whose compiler leaves the
+    /// output's register unloaded.
+    #[test]
+    fn tied_register_variables_in_high_and_different_registers() {
+        let high = "__attribute__((noinline)) float f(float s) { float o; register float x \
+                    asm(\"xmm16\") = s; __asm__ volatile(\"vaddss %0, %0, %0\" : \"=v\"(o) : \
+                    \"0\"(x)); return o; }\nint main(void) { return f(1.5f) == 3.0f ? 0 : 1; }\n";
+        let linux = "--target=x86_64-unknown-linux-gnu";
+        for identity in ["--compiler-identity=clang", "--compiler-identity=gcc"] {
+            let output = bcc(high, &[linux, identity, "-mavx512f", "--emit=llvm"]);
+            assert!(
+                output.status.success(),
+                "{identity}: {}",
+                text(&output.stderr)
+            );
+            assert!(
+                text(&output.stdout).contains("\"={xmm16},0,"),
+                "{}",
+                text(&output.stdout)
+            );
+        }
+        #[cfg(target_arch = "x86_64")]
+        if let Some(target) = host()
+            && std::arch::is_x86_feature_detected!("avx512f")
+        {
+            let executable = temporary("high.exe");
+            let built = bcc(
+                high,
+                &[
+                    target,
+                    "-mavx512f",
+                    "-O2",
+                    "-o",
+                    executable.to_str().unwrap(),
+                ],
+            );
+            assert!(built.status.success(), "{}", text(&built.stderr));
+            let run = run_native(&mut Command::new(&executable)).unwrap();
+            assert_eq!(run.status.code(), Some(0));
+            std::fs::remove_file(executable).unwrap();
+        } else {
+            eprintln!("skipping the run: the host's processor lacks avx512f");
+        }
+
+        let different = format!(
+            "{TYPES}__attribute__((target(\"avx2\"))) void f(v4q *p) {{ register v4q x \
+             asm(\"ymm3\") = *p; register v4q y asm(\"ymm4\"); __asm__(\"\" : \"=x\"(y) : \
+             \"0\"(x)); *p = y; }}\n"
+        );
+        let output = bcc(
+            &different,
+            &[
+                linux,
+                "--compiler-identity=gcc",
+                "--diagnostic-format=gcc",
+                "--emit=llvm",
+            ],
+        );
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            text(&output.stderr).contains(
+                "error: invalid hard register usage between output operand and matching \
+                 constraint operand"
+            ),
+            "{}",
+            text(&output.stderr)
+        );
+        let output = bcc(&different, &[linux, "--emit=llvm"]);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            text(&output.stderr).contains(
+                "not yet supported by lowering: an asm operand in this local register variable's \
+                 register"
             ),
             "{}",
             text(&output.stderr)

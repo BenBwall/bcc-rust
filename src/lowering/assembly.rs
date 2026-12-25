@@ -169,6 +169,23 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
                     input.kind == AsmOperandKind::Tied(index)
                         && matches!(self.register_variable_operand(input), Some((_, false)))
                 });
+                // GCC rejects an output and its matching input that are
+                // local register variables of two registers; Clang ignores
+                // the input's, which bcc refuses by name ([`Self::pinned`]).
+                if let Some(input) = tied_variable
+                    && let (Some((own, false)), Some((theirs, false))) = (
+                        self.register_variable_operand(operand),
+                        self.register_variable_operand(input),
+                    )
+                    && !same_register(own, theirs)
+                    && self.unit.context.configuration.compiler_identity().rules()
+                        == crate::configuration::RuleSet::Gcc
+                {
+                    return Err(LoweringError {
+                        kind:   LoweringErrorKind::AsmTiedRegisterVariables,
+                        source: Some(statement.source_vectors),
+                    });
+                }
                 let (descriptor, value, print) = self.output_operand(
                     operand,
                     place,
@@ -339,8 +356,8 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
     /// narrows `r` and its kin, an SSE register (`%xmm3`, `%ymm3` or `%zmm3`,
     /// one hard register) `x` and `v`. A local variable's register that
     /// lowering cannot place the operand in (an x87, MMX or mask register,
-    /// or one outside the operand's class, as `%rsp` is outside `r` and
-    /// `%xmm16` outside `x`) is refused, never ignored.
+    /// or one outside the operand's class, as `%rsp` is outside `r`) is
+    /// refused, never ignored.
     ///
     /// A global register variable is its register as an input, an output
     /// and both, so the template reads and assigns the variable through the
@@ -419,21 +436,21 @@ impl<'tu, 's> FunctionLowerer<'_, '_, 'tu, '_, 's> {
                     | (AsmConstraint::General(mask), RegisterVariable::General(register))
                         if mask & (1 << register) != 0 =>
                         AsmConstraint::General(1 << register),
-                    // `x` names `%xmm0`-`%xmm15`; a scalar or 16-byte value
-                    // in `%xmm16`-`%xmm31` is not placed.
-                    | (AsmConstraint::Sse, RegisterVariable::Sse { register, .. })
-                        if register < 16 =>
+                    // The variable's register replaces the letter, `x` or
+                    // `v`, as in GCC and Clang: `%xmm16`-`%xmm31` too, which
+                    // the identity's rules for the name allowed.
+                    | (AsmConstraint::Sse, RegisterVariable::Sse { register, .. }) =>
                         AsmConstraint::SseRegister(register),
                     // A vector in the register of any width's name, which
                     // GCC and Clang take as the one hard register.
                     | (
                         AsmConstraint::Vector {
                             bytes,
-                            extended,
                             register: None,
+                            ..
                         },
                         RegisterVariable::Sse { register, .. },
-                    ) if register < 16 || extended => AsmConstraint::Vector {
+                    ) => AsmConstraint::Vector {
                         bytes,
                         extended: register >= 16,
                         register: Some(register),

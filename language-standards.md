@@ -1485,7 +1485,18 @@ statement at `-O2` before checking it; bcc reports it at every level). A
 local register variable in `%xmm`, `%ymm` or `%zmm` places its `x` or `v`
 operand in that register on both back ends, as an input, an output, a `+`
 operand or an input tied to an output, with each identity's refusals of a
-register that does not fit the value. The native back end keeps `v` to the
+register that does not fit the value. For an input tied to an output, the
+output's operand (`%0`) is the variable's register too, so after the
+statement the register holds the output; Clang at every level and GCC 13.3
+at `-O0` leave the input there and put `%0` elsewhere, GCC at `-O1` and
+`-O2` does as bcc does in some statements and not in others, and Clang at
+`-O1` and `-O2` computes a wrong output in this shape. Only a template that
+reads the hard register after writing `%0` sees the difference
+(`register float x asm ("xmm3") = in; asm ("…%%xmm3…" : "=x" (out) :
+"0" (x));`). The GCC manual guarantees the register only for an operand
+whose constraint letter allows it ("Local Register Variables"), so a tie is
+at the edge of that guarantee; bcc places the operand there, as for every
+other role. The native back end keeps `v` to the
 low sixteen registers, refuses `-masm=intel` with inline assembly by name,
 and writes Intel file-scope assembly between `.intel_syntax noprefix` and
 `.att_syntax`; see

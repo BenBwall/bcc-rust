@@ -463,9 +463,8 @@ fn sse_register_variables_place_their_operands() {
 
 /// A local register variable whose register an operand cannot take, or
 /// that is no general or SSE register, is refused rather than left in
-/// another register: `%xmm16` and above for a scalar, x87 and MMX
-/// registers, `%rsp` outside `r`, and under Clang's rules the high bytes
-/// `ah`-`dh`.
+/// another register: x87 and MMX registers, an SSE register for `r`,
+/// `%rsp` outside `r`, and under Clang's rules the high bytes `ah`-`dh`.
 #[test]
 fn unplaceable_register_variable_operands_are_refused() {
     use crate::configuration::{
@@ -473,11 +472,6 @@ fn unplaceable_register_variable_operands_are_refused() {
         CompilerIdentity,
     };
     for (identity, source) in [
-        (
-            CompilerIdentity::Clang,
-            "double f(double v){register double d __asm__(\"xmm17\")=v; __asm__(\"\":\"+v\"(d)); \
-             return d;}",
-        ),
         (
             CompilerIdentity::Gcc,
             "double f(double v){register double d __asm__(\"xmm1\")=v; __asm__(\"\":\"+r\"(d)); \
