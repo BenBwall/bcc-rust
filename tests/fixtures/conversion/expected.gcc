@@ -1,4 +1,4 @@
-# gcc warnings of the conversion family on this corpus, from `scripts/conversion_probes.py record`; `missed` marks one bcc does not give.
+# gcc warnings of the conversion family on this corpus, from `scripts/conversion_probes.py record`; `missed` marks one bcc does not give, `extra` one only bcc gives.
 []
 c23-constants.c:178:26: [-Woverflow] overflow in conversion from 'int' to 'char' changes value from '256' to '0'
 c23-constants.c:179:29: [-Woverflow] overflow in conversion from 'int' to 'char' changes value from '256' to '0'
@@ -326,18 +326,6 @@ missed c23-misc.c:395:31: [-Woverflow] unsigned conversion from 'int' to 'unsign
 missed c23-misc.c:396:44: [-Woverflow] unsigned conversion from 'int' to 'unsigned char:3' changes value from '255' to '7'
 missed c23-misc.c:397:31: [-Woverflow] overflow in conversion from 'int' to 'signed char:5' changes value from '255' to '-1'
 missed c23-misc.c:398:44: [-Woverflow] overflow in conversion from 'int' to 'signed char:5' changes value from '255' to '-1'
-c23-shapes.c:185:37: [-Wshift-count-overflow] right shift count >= width of type
-c23-shapes.c:364:37: [-Wshift-count-overflow] right shift count >= width of type
-c23-shapes.c:543:38: [-Wshift-count-overflow] right shift count >= width of type
-c23-shapes.c:722:37: [-Wshift-count-overflow] right shift count >= width of type
-c23-shapes.c:901:37: [-Wshift-count-overflow] right shift count >= width of type
-c23-shapes.c:1080:37: [-Wshift-count-overflow] right shift count >= width of type
-c23-shapes.c:1259:37: [-Wshift-count-overflow] right shift count >= width of type
-c23-shapes.c:1438:38: [-Wshift-count-overflow] right shift count >= width of type
-c23-shapes.c:1617:37: [-Wshift-count-overflow] right shift count >= width of type
-c23-shapes.c:1776:37: [-Wshift-count-overflow] right shift count >= width of type
-c23-shapes.c:1935:37: [-Wshift-count-overflow] right shift count >= width of type
-c23-shapes.c:2114:40: [-Wshift-count-overflow] right shift count >= width of type
 gnu17-constants.c:176:26: [-Woverflow] overflow in conversion from 'int' to 'char' changes value from '256' to '0'
 gnu17-constants.c:177:29: [-Woverflow] overflow in conversion from 'int' to 'char' changes value from '256' to '0'
 gnu17-constants.c:178:27: [-Woverflow] overflow in conversion from 'int' to 'char' changes value from '256' to '0'
@@ -619,25 +607,6 @@ missed gnu17-misc.c:380:44: [-Woverflow] unsigned conversion from 'int' to 'unsi
 missed gnu17-misc.c:381:31: [-Woverflow] overflow in conversion from 'int' to 'signed char:5' changes value from '255' to '-1'
 missed gnu17-misc.c:382:44: [-Woverflow] overflow in conversion from 'int' to 'signed char:5' changes value from '255' to '-1'
 [-Wall -Wextra]
-missed c23-constants.c:33:31: [-Wbool-compare] comparison of constant '-1' with boolean expression is always false
-missed c23-constants.c:38:31: [-Wbool-compare] comparison of constant '255' with boolean expression is always false
-missed c23-constants.c:43:31: [-Wbool-compare] comparison of constant '256' with boolean expression is always false
-missed c23-constants.c:48:31: [-Wbool-compare] comparison of constant '-129' with boolean expression is always false
-missed c23-constants.c:53:31: [-Wbool-compare] comparison of constant '65535' with boolean expression is always false
-missed c23-constants.c:58:31: [-Wbool-compare] comparison of constant '65536' with boolean expression is always false
-missed c23-constants.c:63:31: [-Wbool-compare] comparison of constant '2147483647' with boolean expression is always false
-missed c23-constants.c:68:31: [-Wbool-compare] comparison of constant '2147483647' with boolean expression is always false
-missed c23-constants.c:73:31: [-Wbool-compare] comparison of constant '2147483648' with boolean expression is always false
-missed c23-constants.c:78:31: [-Wbool-compare] comparison of constant '4294967295' with boolean expression is always false
-missed c23-constants.c:83:31: [-Wbool-compare] comparison of constant '4294967295' with boolean expression is always false
-missed c23-constants.c:88:31: [-Wbool-compare] comparison of constant '-2147483648' with boolean expression is always false
-missed c23-constants.c:93:31: [-Wbool-compare] comparison of constant '4294967296' with boolean expression is always false
-missed c23-constants.c:113:31: [-Wbool-compare] comparison of constant '16777217' with boolean expression is always false
-missed c23-constants.c:128:31: [-Wbool-compare] comparison of constant '97' with boolean expression is always false
-missed c23-constants.c:133:31: [-Wbool-compare] comparison of constant '5' with boolean expression is always false
-missed c23-constants.c:143:31: [-Wbool-compare] comparison of constant '256' with boolean expression is always false
-missed c23-constants.c:148:31: [-Wbool-compare] comparison of constant '2' with boolean expression is always false
-missed c23-constants.c:153:31: [-Wbool-compare] comparison of constant '300' with boolean expression is always false
 c23-constants.c:178:26: [-Woverflow] overflow in conversion from 'int' to 'char' changes value from '256' to '0'
 c23-constants.c:179:29: [-Woverflow] overflow in conversion from 'int' to 'char' changes value from '256' to '0'
 c23-constants.c:180:27: [-Woverflow] overflow in conversion from 'int' to 'char' changes value from '256' to '0'
@@ -1072,7 +1041,6 @@ c23-pairs.c:2155:48: [-Wsign-compare] comparison of integer expressions of diffe
 c23-pairs.c:2156:48: [-Wsign-compare] comparison of integer expressions of different signedness: 'enum E' and '_BitInt(17)'
 missed c23-shapes.c:27:31: [-Wint-in-bool-context] '*' in boolean context, suggest '&&' instead
 missed c23-shapes.c:28:31: [-Wint-in-bool-context] '*' in boolean context, suggest '&&' instead
-c23-shapes.c:30:29: [-Wbool-operation] '~' on a boolean expression
 missed c23-shapes.c:32:35: [-Wint-in-bool-context] '?:' using integer constants in boolean context, the expression will always evaluate to 'true'
 missed c23-shapes.c:42:30: [-Wint-in-bool-context] '*' in boolean context, suggest '&&' instead
 missed c23-shapes.c:43:30: [-Wint-in-bool-context] '*' in boolean context, suggest '&&' instead
@@ -1105,51 +1073,9 @@ missed c23-shapes.c:169:35: [-Wint-in-bool-context] '?:' using integer constants
 missed c23-shapes.c:176:32: [-Wint-in-bool-context] '*' in boolean context, suggest '&&' instead
 missed c23-shapes.c:177:32: [-Wint-in-bool-context] '*' in boolean context, suggest '&&' instead
 missed c23-shapes.c:179:36: [-Wint-in-bool-context] '?:' using integer constants in boolean context, the expression will always evaluate to 'true'
-c23-shapes.c:185:37: [-Wshift-count-overflow] right shift count >= width of type
 missed c23-shapes.c:190:37: [-Wint-in-bool-context] '*' in boolean context, suggest '&&' instead
 missed c23-shapes.c:191:37: [-Wint-in-bool-context] '*' in boolean context, suggest '&&' instead
 missed c23-shapes.c:195:41: [-Wint-in-bool-context] '?:' using integer constants in boolean context, the expression will always evaluate to 'true'
-c23-shapes.c:209:29: [-Wbool-operation] '~' on a boolean expression
-c23-shapes.c:364:37: [-Wshift-count-overflow] right shift count >= width of type
-c23-shapes.c:388:30: [-Wbool-operation] '~' on a boolean expression
-c23-shapes.c:543:38: [-Wshift-count-overflow] right shift count >= width of type
-c23-shapes.c:567:29: [-Wbool-operation] '~' on a boolean expression
-c23-shapes.c:722:37: [-Wshift-count-overflow] right shift count >= width of type
-c23-shapes.c:746:29: [-Wbool-operation] '~' on a boolean expression
-c23-shapes.c:901:37: [-Wshift-count-overflow] right shift count >= width of type
-c23-shapes.c:925:29: [-Wbool-operation] '~' on a boolean expression
-c23-shapes.c:1080:37: [-Wshift-count-overflow] right shift count >= width of type
-c23-shapes.c:1104:29: [-Wbool-operation] '~' on a boolean expression
-c23-shapes.c:1259:37: [-Wshift-count-overflow] right shift count >= width of type
-c23-shapes.c:1283:30: [-Wbool-operation] '~' on a boolean expression
-c23-shapes.c:1438:38: [-Wshift-count-overflow] right shift count >= width of type
-c23-shapes.c:1462:29: [-Wbool-operation] '~' on a boolean expression
-c23-shapes.c:1617:37: [-Wshift-count-overflow] right shift count >= width of type
-c23-shapes.c:1641:29: [-Wbool-operation] '~' on a boolean expression
-c23-shapes.c:1776:37: [-Wshift-count-overflow] right shift count >= width of type
-c23-shapes.c:1800:29: [-Wbool-operation] '~' on a boolean expression
-c23-shapes.c:1935:37: [-Wshift-count-overflow] right shift count >= width of type
-c23-shapes.c:1959:32: [-Wbool-operation] '~' on a boolean expression
-c23-shapes.c:2114:40: [-Wshift-count-overflow] right shift count >= width of type
-missed gnu17-constants.c:31:31: [-Wbool-compare] comparison of constant '-1' with boolean expression is always false
-missed gnu17-constants.c:36:31: [-Wbool-compare] comparison of constant '255' with boolean expression is always false
-missed gnu17-constants.c:41:31: [-Wbool-compare] comparison of constant '256' with boolean expression is always false
-missed gnu17-constants.c:46:31: [-Wbool-compare] comparison of constant '-129' with boolean expression is always false
-missed gnu17-constants.c:51:31: [-Wbool-compare] comparison of constant '65535' with boolean expression is always false
-missed gnu17-constants.c:56:31: [-Wbool-compare] comparison of constant '65536' with boolean expression is always false
-missed gnu17-constants.c:61:31: [-Wbool-compare] comparison of constant '2147483647' with boolean expression is always false
-missed gnu17-constants.c:66:31: [-Wbool-compare] comparison of constant '2147483647' with boolean expression is always false
-missed gnu17-constants.c:71:31: [-Wbool-compare] comparison of constant '2147483648' with boolean expression is always false
-missed gnu17-constants.c:76:31: [-Wbool-compare] comparison of constant '4294967295' with boolean expression is always false
-missed gnu17-constants.c:81:31: [-Wbool-compare] comparison of constant '4294967295' with boolean expression is always false
-missed gnu17-constants.c:86:31: [-Wbool-compare] comparison of constant '-2147483648' with boolean expression is always false
-missed gnu17-constants.c:91:31: [-Wbool-compare] comparison of constant '4294967296' with boolean expression is always false
-missed gnu17-constants.c:111:31: [-Wbool-compare] comparison of constant '16777217' with boolean expression is always false
-missed gnu17-constants.c:126:31: [-Wbool-compare] comparison of constant '97' with boolean expression is always false
-missed gnu17-constants.c:131:31: [-Wbool-compare] comparison of constant '5' with boolean expression is always false
-missed gnu17-constants.c:141:31: [-Wbool-compare] comparison of constant '256' with boolean expression is always false
-missed gnu17-constants.c:146:31: [-Wbool-compare] comparison of constant '2' with boolean expression is always false
-missed gnu17-constants.c:151:31: [-Wbool-compare] comparison of constant '300' with boolean expression is always false
 gnu17-constants.c:176:26: [-Woverflow] overflow in conversion from 'int' to 'char' changes value from '256' to '0'
 gnu17-constants.c:177:29: [-Woverflow] overflow in conversion from 'int' to 'char' changes value from '256' to '0'
 gnu17-constants.c:178:27: [-Woverflow] overflow in conversion from 'int' to 'char' changes value from '256' to '0'
@@ -1518,7 +1444,6 @@ gnu17-pairs.c:1435:40: [-Wsign-compare] comparison of integer expressions of dif
 gnu17-pairs.c:1436:40: [-Wsign-compare] comparison of integer expressions of different signedness: 'int' and 'enum E'
 missed gnu17-shapes.c:25:31: [-Wint-in-bool-context] '*' in boolean context, suggest '&&' instead
 missed gnu17-shapes.c:26:31: [-Wint-in-bool-context] '*' in boolean context, suggest '&&' instead
-gnu17-shapes.c:28:29: [-Wbool-operation] '~' on a boolean expression
 missed gnu17-shapes.c:30:35: [-Wint-in-bool-context] '?:' using integer constants in boolean context, the expression will always evaluate to 'true'
 missed gnu17-shapes.c:40:30: [-Wint-in-bool-context] '*' in boolean context, suggest '&&' instead
 missed gnu17-shapes.c:41:30: [-Wint-in-bool-context] '*' in boolean context, suggest '&&' instead
@@ -1551,13 +1476,3 @@ missed gnu17-shapes.c:167:35: [-Wint-in-bool-context] '?:' using integer constan
 missed gnu17-shapes.c:174:32: [-Wint-in-bool-context] '*' in boolean context, suggest '&&' instead
 missed gnu17-shapes.c:175:32: [-Wint-in-bool-context] '*' in boolean context, suggest '&&' instead
 missed gnu17-shapes.c:177:36: [-Wint-in-bool-context] '?:' using integer constants in boolean context, the expression will always evaluate to 'true'
-gnu17-shapes.c:191:29: [-Wbool-operation] '~' on a boolean expression
-gnu17-shapes.c:354:30: [-Wbool-operation] '~' on a boolean expression
-gnu17-shapes.c:517:29: [-Wbool-operation] '~' on a boolean expression
-gnu17-shapes.c:680:29: [-Wbool-operation] '~' on a boolean expression
-gnu17-shapes.c:843:29: [-Wbool-operation] '~' on a boolean expression
-gnu17-shapes.c:1006:29: [-Wbool-operation] '~' on a boolean expression
-gnu17-shapes.c:1169:30: [-Wbool-operation] '~' on a boolean expression
-gnu17-shapes.c:1332:29: [-Wbool-operation] '~' on a boolean expression
-gnu17-shapes.c:1495:29: [-Wbool-operation] '~' on a boolean expression
-gnu17-shapes.c:1638:29: [-Wbool-operation] '~' on a boolean expression

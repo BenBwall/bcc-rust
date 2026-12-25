@@ -31,6 +31,19 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(small, probes.SMALL & full)
 
 
+class RandomCorpusTests(unittest.TestCase):
+    def test_a_seed_gives_the_same_files_for_each_target(self):
+        import conversion_random
+        for kind in probes.TARGETS:
+            first = conversion_random.random_corpus("c23", kind, 1, 200, 7)
+            self.assertEqual(first, conversion_random.random_corpus("c23", kind, 1, 200, 7))
+            self.assertIn("sysmac.h", first)
+            self.assertEqual(probes.file_target(f"c23-{kind}-p00.c"), probes.TARGETS[kind])
+            self.assertEqual(probes.file_extra(f"c23-{kind}-p00.c"), ["-ffreestanding"])
+        self.assertEqual(probes.file_target("gnu17-pairs.c"), probes.TARGET)
+        self.assertEqual(probes.file_extra("gnu17-pairs.c"), [])
+
+
 class ParseTests(unittest.TestCase):
     def test_reads_both_compilers_formats(self):
         text = ("a.c:3:14: warning: implicit conversion loses integer precision: 'int' to 'short' "

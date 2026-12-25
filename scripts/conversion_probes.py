@@ -39,6 +39,25 @@ import sys
 from pathlib import Path
 
 TARGET = "x86_64-unknown-linux-gnu"
+# The targets of the random corpus, by the kind its file names carry.
+TARGETS = {"x86": TARGET, "win": "x86_64-pc-windows-msvc", "wasm": "wasm32-unknown-unknown"}
+# The random corpus's lines per file and seed (`generate --random`).
+RANDOM_LINES, RANDOM_SEED = 2300, 572
+
+
+def file_extra(name):
+    """The options a corpus file needs beyond its option set: the random
+    corpus includes `<limits.h>` and the like, which a hosted Clang chains
+    to the host's C library; freestanding, both compilers read only their
+    own headers."""
+    return ["-ffreestanding"] if len(name.split("-")) > 2 else []
+
+
+def file_target(name):
+    """The target a corpus file is compiled for: the random corpus names its
+    kind second (`c23-win-p00.c`), the crossed corpus is x86-64 Linux's."""
+    parts = name.split("-")
+    return TARGETS.get(parts[1], TARGET) if len(parts) > 2 else TARGET
 
 # (spelling, short name, kind): kind is "int", "bool", "enum", "float".
 INTEGERS = [
@@ -218,19 +237,28 @@ def probe_files(standard, profile="full"):
             for name, lines in files.items()}
 
 
-def corpus(profile="full"):
-    """Every corpus file of `profile`: name to source."""
+def corpus(profile="full", random_files=0):
+    """Every corpus file of `profile`: name to source; with `random_files`,
+    as many random files of each language mode and target too
+    (`conversion_random.py`)."""
     files = {}
     for standard in ("gnu17", "c23"):
         files.update(probe_files(standard, profile))
+    if random_files:
+        import conversion_random
+        for standard in ("gnu17", "c23"):
+            for kind in TARGETS:
+                seed = RANDOM_SEED + 7 * list(TARGETS).index(kind) + (standard == "c23")
+                files.update(conversion_random.random_corpus(
+                    standard, kind, random_files, RANDOM_LINES, seed))
     return files
 
 
-def generate(directory, profile="full"):
+def generate(directory, profile="full", random_files=0):
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     count = 0
-    for name, text in corpus(profile).items():
+    for name, text in corpus(profile, random_files).items():
         (directory / name).write_bytes(text.encode("utf-8"))
         count += text.count("\n")
     return count
@@ -258,9 +286,21 @@ def parse(output):
     return found
 
 
-CONVERSION_GROUPS = re.compile(
-    r"conversion|sign-compare|shorten|overflow|int-in-bool|enum|literal-range|"
-    r"bitfield|bool")
+# The groups of the family: Clang's `-Wconversion` and the groups the
+# request names, and GCC's `-Wconversion`, `-Woverflow` and their kin.
+FAMILY = (
+    "conversion", "sign-conversion", "shorten-64-to-32", "implicit-int-conversion",
+    "implicit-int-conversion-on-negation", "implicit-float-conversion",
+    "implicit-int-float-conversion", "implicit-const-int-float-conversion", "float-conversion",
+    "float-overflow-conversion", "float-zero-conversion", "sign-compare", "bool-conversion",
+    "constant-conversion", "bitfield-constant-conversion",
+    "single-bit-bitfield-constant-conversion", "bitfield-enum-conversion", "enum-conversion",
+    "enum-enum-conversion", "enum-float-conversion", "enum-compare", "enum-compare-conditional",
+    "implicit-enum-enum-cast", "anon-enum-enum-conversion", "string-conversion",
+    "null-conversion", "literal-conversion", "literal-range", "int-conversion",
+    "arith-conversion", "overflow", "int-in-bool-context",
+)
+CONVERSION_GROUPS = re.compile(r"^-W(?:" + "|".join(map(re.escape, FAMILY)) + r")$")
 
 
 def compile_with(command, source, options, standard, identity, syntax_only=False):
@@ -276,17 +316,19 @@ def compile_with(command, source, options, standard, identity, syntax_only=False
 def check(args):
     corpus = Path(args.corpus)
     options = args.options.split()
-    target = [f"--target={TARGET}"]
-    if args.identity == "clang":
-        bcc = [args.bcc, "--clang-mode", *target]
-        reference = [args.reference, *target]
-    else:
-        bcc = [args.bcc, "--gcc-mode"]
-        reference = [args.reference]
     totals = collections.defaultdict(collections.Counter)
     examples = collections.defaultdict(list)
     statuses = []
     for source in sorted(corpus.glob("*.c")):
+        target = [f"--target={file_target(source.name)}"]
+        if args.identity == "clang":
+            bcc = [args.bcc, "--clang-mode", *target]
+            reference = [args.reference, *target]
+        elif target[0] != f"--target={TARGET}":
+            continue
+        else:
+            bcc = [args.bcc, "--gcc-mode"]
+            reference = [args.reference]
         standard = "c23" if source.name.startswith("c23") else "gnu17"
         rb, theirs = compile_with(reference, source, options, standard, args.identity)
         rm, ours = compile_with(bcc, source, options, standard, args.identity)
@@ -338,8 +380,10 @@ RECORDED = {
 }
 
 
-def reference_command(identity, compiler):
-    return [compiler, f"--target={TARGET}"] if identity == "clang" else [compiler]
+def reference_command(identity, compiler, name=""):
+    if identity == "clang":
+        return [compiler, f"--target={file_target(name)}", *file_extra(name)]
+    return [compiler]
 
 
 def conversion_warnings(command, source, options, identity, syntax_only=False):
@@ -360,20 +404,28 @@ def record_text(identity, compiler, bcc, directory):
     """The record of `identity`: per option set, the reference's warnings,
     each one bcc does not give marked `missed`."""
     out = [f"# {identity} warnings of the conversion family on this corpus, from "
-           f"`scripts/conversion_probes.py record`; `missed` marks one bcc does not give.\n"]
+           f"`scripts/conversion_probes.py record`; `missed` marks one bcc does not give, "
+           f"`extra` one only bcc gives.\n"]
     for options in RECORDED[identity]:
         out.append(f"[{options}]\n")
         for source in sorted(directory.glob("*.c")):
-            theirs = conversion_warnings(reference_command(identity, compiler), source, options, identity)
+            # GCC's record covers the crossed corpus alone.
+            if identity == "gcc" and file_extra(source.name):
+                continue
+            theirs = conversion_warnings(reference_command(identity, compiler, source.name), source,
+                                         options, identity)
             ours = set()
             if bcc:
-                mode = [bcc, "--clang-mode" if identity == "clang" else "--gcc-mode", f"--target={TARGET}"]
+                mode = [bcc, "--clang-mode" if identity == "clang" else "--gcc-mode",
+                        f"--target={file_target(source.name)}", *file_extra(source.name)]
                 ours = set(conversion_warnings(mode, source, options, identity, syntax_only=True))
-                extra = sorted(set(ours) - set(theirs))
-                if extra:
-                    raise SystemExit(f"bcc warns where {identity} does not: {extra[:5]}")
-            for line in theirs:
-                out.append(("" if not bcc or line in ours else "missed ") + line + "\n")
+            # `extra` marks a warning only bcc gives, which the record keeps
+            # in view rather than hides.
+            lines = sorted(set(theirs) | ours, key=record_order)
+            for line in lines:
+                mark = "" if not bcc or (line in ours) == (line in theirs) else (
+                    "missed " if line in theirs else "extra ")
+                out.append(mark + line + "\n")
     return "".join(out)
 
 
@@ -393,7 +445,8 @@ def record(args):
             print(f"skipped: no Clang at {clang}")
             return 1 if args.require_clang else 0
         committed = (directory / "expected.clang").read_text(encoding="utf-8")
-        wanted = [line.removeprefix("missed ") for line in committed.splitlines()]
+        wanted = [line.removeprefix("missed ") for line in committed.splitlines()
+                  if not line.startswith("extra ")]
         live = record_text("clang", str(clang), None, directory).splitlines()
         if wanted != live:
             missing = sorted(set(live) - set(wanted))[:10]
@@ -407,7 +460,8 @@ def record(args):
         if compiler:
             text = record_text(identity, compiler, args.bcc, directory)
             (directory / f"expected.{identity}").write_bytes(text.encode("utf-8"))
-            print(identity, text.count("\n"), "lines,", text.count("\nmissed "), "missed")
+            print(identity, text.count("\n"), "lines,", text.count("\nmissed "), "missed,",
+                  text.count("\nextra "), "extra")
     return 0
 
 
@@ -504,6 +558,8 @@ def main(argv=None):
     gen = commands.add_parser("generate", help="write the probe corpus")
     gen.add_argument("directory")
     gen.add_argument("--profile", choices=("full", "small"), default="full")
+    gen.add_argument("--random", type=int, default=0, metavar="FILES",
+                     help="also FILES random files for each language mode and target")
     rec = commands.add_parser("record", help="write or check tests/fixtures/conversion")
     rec.add_argument("--directory", default=str(RECORD))
     rec.add_argument("--bcc", help="mark the warnings this bcc misses")
@@ -528,7 +584,7 @@ def main(argv=None):
     fix.add_argument("--output", default=str(ROOT / "tests" / "fixtures" / "diagnostics"))
     args = parser.parse_args(argv)
     if args.command == "generate":
-        print(generate(args.directory, args.profile), "lines")
+        print(generate(args.directory, args.profile, args.random), "lines")
         return 0
     if args.command == "record":
         return record(args)

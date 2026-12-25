@@ -6,8 +6,9 @@
 //! and C23 (`scripts/conversion_probes.py`, profile `small`). Beside it,
 //! `expected.clang` (Clang 23.1.5) and `expected.gcc` (GCC 14.2) record each
 //! compiler's warnings of the family under each option set, by line,
-//! column, group and text; `missed` marks one bcc does not give. bcc's
-//! identities give exactly the others: none the reference does not.
+//! column, group and text; `missed` marks one bcc does not give and `extra`
+//! one only bcc gives. bcc's identities give exactly the unmarked lines and
+//! the extra ones.
 //! `conversion_probes.py record --check` keeps the corpus equal to the
 //! generator's and the Clang record equal to the pinned Clang's.
 
@@ -28,18 +29,40 @@ mod tests {
         process::Command,
     };
 
-    /// The words that name a group of the family, as the generator's
-    /// `CONVERSION_GROUPS` filters them.
-    const FAMILY: [&str; 9] = [
+    /// The groups of the family, as the generator's `FAMILY` names them.
+    const FAMILY: [&str; 32] = [
         "conversion",
+        "sign-conversion",
+        "shorten-64-to-32",
+        "implicit-int-conversion",
+        "implicit-int-conversion-on-negation",
+        "implicit-float-conversion",
+        "implicit-int-float-conversion",
+        "implicit-const-int-float-conversion",
+        "float-conversion",
+        "float-overflow-conversion",
+        "float-zero-conversion",
         "sign-compare",
-        "shorten",
-        "overflow",
-        "int-in-bool",
-        "enum",
+        "bool-conversion",
+        "constant-conversion",
+        "bitfield-constant-conversion",
+        "single-bit-bitfield-constant-conversion",
+        "bitfield-enum-conversion",
+        "enum-conversion",
+        "enum-enum-conversion",
+        "enum-float-conversion",
+        "enum-compare",
+        "enum-compare-conditional",
+        "implicit-enum-enum-cast",
+        "anon-enum-enum-conversion",
+        "string-conversion",
+        "null-conversion",
+        "literal-conversion",
         "literal-range",
-        "bitfield",
-        "bool",
+        "int-conversion",
+        "arith-conversion",
+        "overflow",
+        "int-in-bool-context",
     ];
 
     fn fixture(name: &str) -> PathBuf {
@@ -70,7 +93,9 @@ mod tests {
             if line.starts_with("missed ") {
                 entry.1 += 1;
             } else {
-                _ = entry.0.insert(line.to_owned());
+                // A recorded `extra` is a warning only bcc gives, kept in
+                // view.
+                _ = entry.0.insert(line.trim_start_matches("extra ").to_owned());
             }
         }
         sets
@@ -84,13 +109,25 @@ mod tests {
         } else {
             "-std=gnu17"
         };
-        let mode: &[&str] = if identity == "clang" {
-            &["--clang-mode", "--target=x86_64-unknown-linux-gnu"]
+        let mode = if identity == "clang" {
+            "--clang-mode"
         } else {
-            &["--gcc-mode", "--target=x86_64-unknown-linux-gnu"]
+            "--gcc-mode"
+        };
+        // The random corpus names its target second (`c23-win-p00.c`) and
+        // is compiled freestanding, so only the compilers' own headers are
+        // read.
+        let parts: Vec<_> = source.split('-').collect();
+        let (target, extra): (&str, &[&str]) = match parts.get(1).filter(|_| parts.len() > 2) {
+            | Some(&"win") => ("x86_64-pc-windows-msvc", &["-ffreestanding"]),
+            | Some(&"wasm") => ("wasm32-unknown-unknown", &["-ffreestanding"]),
+            | Some(_) => ("x86_64-unknown-linux-gnu", &["-ffreestanding"]),
+            | None => ("x86_64-unknown-linux-gnu", &[]),
         };
         let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
-            .args(mode)
+            .arg(mode)
+            .arg(format!("--target={target}"))
+            .args(extra)
             .arg(standard)
             .arg("-fsyntax-only")
             .args(options.split_whitespace())
@@ -106,8 +143,7 @@ mod tests {
                 let (text, group) = rest.rsplit_once(" [-W")?;
                 let group = group.strip_suffix(']')?;
                 FAMILY
-                    .iter()
-                    .any(|word| group.contains(word))
+                    .contains(&group)
                     .then(|| format!("{place}: [-W{group}] {text}"))
             })
             .collect()
@@ -119,6 +155,8 @@ mod tests {
             .map(|entry| entry.unwrap().path())
             .filter(|path| path.extension().is_some_and(|extension| extension == "c"))
             .map(|path| path.file_name().unwrap().to_str().unwrap().to_owned())
+            // GCC's record covers the crossed corpus alone.
+            .filter(|name| identity == "clang" || name.split('-').count() == 2)
             .collect();
         assert_eq!(sources.len(), 8, "the corpus's files");
         for (options, (wanted, missed)) in recorded(identity) {

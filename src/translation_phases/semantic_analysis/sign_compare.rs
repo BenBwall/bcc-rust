@@ -412,8 +412,39 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// negative. An implicit conversion narrows nothing but passes on a
     /// narrower operand; an explicit one is as wide as its type.
     pub(super) fn clang_range(&mut self, e: &'tu Expression<'tu>, limit: u32) -> IntRange {
-        let e = Self::without_parentheses(e);
-        if let Some(value) = self.folded_integer(e).and_then(Integer::to_i128) {
+        // `IgnoreParens` also steps into the operand a `_Generic` or
+        // `__builtin_choose_expr` selects.
+        let e = self.selected_operand(e);
+        // The implicit conversion walk asks of every operand: each range is
+        // computed once there.
+        if self.implicit_conversions.walking {
+            let key = (std::ptr::from_ref(e).addr(), limit);
+            if let Some(&range) = self.implicit_conversions.ranges.get(&key) {
+                return range;
+            }
+            let range = self.computed_clang_range(e, limit);
+            _ = self.implicit_conversions.ranges.insert(key, range);
+            return range;
+        }
+        self.computed_clang_range(e, limit)
+    }
+
+    /// [`Self::clang_range`] of `e`, parentheses and selections stepped
+    /// through, computed.
+    fn computed_clang_range(&mut self, e: &'tu Expression<'tu>, limit: u32) -> IntRange {
+        // `TryGetExprRange` first tries `EvaluateAsRValue`, which ignores
+        // side effects; the walk asks so, and `-Wsign-compare` as before.
+        let value = if self.implicit_conversions.walking {
+            match self.evaluate_ignoring_side_effects(e) {
+                | Some(super::emission::Value::Integer(value))
+                    if self.integer_type(self.expression_info(e).ty).is_some() =>
+                    Some(value),
+                | _ => None,
+            }
+        } else {
+            self.folded_integer(e)
+        };
+        if let Some(value) = value.and_then(Integer::to_i128) {
             return IntRange::of_value(value, limit);
         }
         let info = self.expression_info(e);
@@ -526,11 +557,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 let mut range = self.clang_converted_range(left, ty, width);
                 let divisor = self.expression_info(right);
                 if let Some(divisor) = divisor.integer.filter(|_| divisor.ice) {
-                    // `APSInt::logBase2` of the divisor's bits: one past
-                    // every width for zero, the sign bit for a negative one.
+                    // `APSInt::logBase2` of the divisor converted to the
+                    // operation's type: one past every width for zero, the
+                    // sign bit for a negative one.
                     let log2 = match divisor.to_i128() {
                         | Some(value) if value > 0 => i128::from(value.ilog2()),
-                        | Some(value) if value < 0 => i128::from(divisor.bits) - 1,
+                        | Some(value) if value < 0 => i128::from(width) - 1,
                         | _ => i128::MAX,
                     };
                     range.narrow_by(log2);
@@ -576,10 +608,29 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return self.clang_range(e, limit);
         }
         // Clang evaluates the conversion itself first: a constant has the
-        // range of its converted value.
-        // C99: §6.3.1.3p2-p3, p. 43; PDF p. 55.
+        // range of its converted value, a floating one's toward zero.
+        // C99: §6.3.1.3p2-p3, p. 43; PDF p. 55; §6.3.1.4p1, p. 43; PDF p. 55.
+        let converted_floating = if self.implicit_conversions.walking
+            && let Some((bits, signed)) = self.integer_type(ty)
+            && let Some(super::emission::Value::Floating(value)) =
+                self.evaluate_ignoring_side_effects(e)
+        {
+            match super::implicit_conversions::floating_to_integer(value.real, bits, signed) {
+                | Some(value) => Some(Integer {
+                    value,
+                    bits: 128,
+                    signed: true,
+                    wide: None,
+                }),
+                | None => return self.clang_type_range(ty),
+            }
+        } else {
+            None
+        };
         if let Some((bits, signed)) = self.integer_type(ty)
-            && let Some(value) = self.folded_integer(e).and_then(Integer::to_i128)
+            && let Some(value) = converted_floating
+                .or_else(|| self.folded_integer(e))
+                .and_then(Integer::to_i128)
         {
             let wrapped = truncated(value, bits);
             if !signed {
@@ -609,6 +660,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 
     /// Clang's `IntRange::forValueOfType`; any other type has no useful range.
     pub(super) fn clang_type_range(&self, ty: TypeId) -> IntRange {
+        // A complex integer ranges as its element type.
+        if let TypeKind::Scalar(scalar) = self.types.nodes[ty.unqualified().index]
+            && scalar.real_type() != scalar
+        {
+            return self.types.target.integer(scalar.real_type()).map_or(
+                IntRange::UNKNOWN,
+                |(width, signed)| IntRange {
+                    width,
+                    non_negative: !signed,
+                },
+            );
+        }
         self.integer_type(ty)
             .map_or(IntRange::UNKNOWN, |(width, signed)| IntRange {
                 width,

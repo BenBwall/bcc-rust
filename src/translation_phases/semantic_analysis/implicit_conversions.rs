@@ -26,6 +26,8 @@
 
 mod float_text;
 
+use rustc_hash::FxBuildHasher;
+
 use super::{
     Analyzer,
     BindingKind,
@@ -50,7 +52,6 @@ use crate::{
         SourceVectors,
         parsing::{
             SyntaxOperand,
-            declaration_syntax::InitializerType,
             syntax::{
                 BinaryOperator as B,
                 Constant,
@@ -61,6 +62,7 @@ use crate::{
         },
     },
     util::bump::{
+        ArenaMap,
         ArenaString,
         ArenaVec,
     },
@@ -74,7 +76,41 @@ pub(super) fn append_float_text(
     precision: u32,
     scratch: &crate::util::bump::Bump,
 ) {
-    float_text::append_text(out, value, precision, scratch);
+    float_text::append_text(
+        out,
+        float_text::FloatConstant::Standard(value),
+        precision,
+        scratch,
+    );
+}
+
+/// Appends the binary128 value with bits `bits` as Clang prints a constant
+/// with `precision` decimal digits.
+pub(super) fn append_binary128_text(
+    out: &mut ArenaString<'_>,
+    bits: u128,
+    precision: u32,
+    scratch: &crate::util::bump::Bump,
+) {
+    float_text::append_text(
+        out,
+        float_text::FloatConstant::Binary128(bits),
+        precision,
+        scratch,
+    );
+}
+
+/// The value toward zero of the floating `value` converted to an integer
+/// type of `bits` bits and `signed`, when it fits an `i128` and the type.
+pub(super) fn floating_to_integer(
+    value: crate::float_parsing::LongDouble,
+    bits: u32,
+    signed: bool,
+) -> Option<i128> {
+    match float_text::to_integer(float_text::FloatConstant::Standard(value), bits, signed) {
+        | (float_text::Converted::Invalid, _) => None,
+        | (_, value) => value,
+    }
 }
 
 impl Analyzer<'_, '_, '_> {
@@ -85,6 +121,27 @@ impl Analyzer<'_, '_, '_> {
         (bits * 59).div_ceil(196)
     }
 }
+
+/// The walked groups Clang leaves off by default; with all of them off
+/// the walk takes its fast path ([`ConversionState::defaults_only`]).
+const NOT_DEFAULT: &[G] = &[
+    G::Conversion,
+    G::SignConversion,
+    G::Shorten64To32,
+    G::ImplicitIntConversion,
+    G::ImplicitIntConversionOnNegation,
+    G::ImplicitFloatConversion,
+    G::ImplicitIntFloatConversion,
+    G::FloatConversion,
+    G::FloatOverflowConversion,
+    G::FloatZeroConversion,
+    G::StringConversion,
+    G::EnumEnumConversion,
+    G::EnumFloatConversion,
+    G::EnumCompareConditional,
+    G::AnonEnumEnumConversion,
+    G::SignCompare,
+];
 
 /// What the walk keeps between the full expressions it checks.
 pub(super) struct ConversionState<'tu, 's> {
@@ -102,6 +159,33 @@ pub(super) struct ConversionState<'tu, 's> {
     work:                ArenaVec<'s, Item<'tu>>,
     /// The roots of the function being walked, kept likewise.
     walked:              ArenaVec<'s, (&'tu Expression<'tu>, Finished)>,
+    /// The root being walked, for the reachability of a report outside any
+    /// function.
+    root:                Option<&'tu Expression<'tu>>,
+    /// Whether the walk is in a `case` value, which Clang's control-flow
+    /// graph holds in no block it reaches: its runtime-behavior reports
+    /// (constant conversions) never appear.
+    in_case:             bool,
+    /// Whether the step being walked is in an operand that never runs
+    /// ([`Item::dead`]).
+    dead:                bool,
+    /// The `case` values, by address: Clang walks each once, as a case
+    /// value, not also as a plain full expression.
+    case_values:         ArenaMap<'s, usize, ()>,
+    /// The values of brace-enclosed initializer elements, by address: Clang
+    /// takes the list's `{` as their context.
+    braced:              ArenaMap<'s, usize, ()>,
+    /// Whether the root being walked is such an element.
+    in_braces:           bool,
+    /// Whether only groups Clang turns on by default may warn: every check
+    /// left then needs a constant operand or two enumerations, so no range
+    /// is computed for any other.
+    defaults_only:       bool,
+    /// Whether a walk is in progress, which keeps each range it computes.
+    pub(super) walking:  bool,
+    /// The ranges ([`Analyzer::clang_range`]) of the root being walked, by
+    /// expression address and width limit.
+    pub(super) ranges:   ArenaMap<'s, (usize, u32), super::sign_compare::IntRange>,
 }
 
 /// How a full expression the walk checks is finished.
@@ -110,6 +194,8 @@ enum Finished {
     /// As it is, in the type its own conversions leave it, in the context
     /// that starts at the place given (`ActOnFinishFullExpr`'s `CC`).
     Plain(SourceVectors),
+    /// As it is, in its own type: the initializer of an atomic object.
+    Unconverted(SourceVectors),
     /// As a statement's condition, also taken as a truth value at the
     /// statement's keyword (`Sema::CheckBooleanCondition`).
     Condition(SourceVectors),
@@ -126,6 +212,15 @@ impl<'s> ConversionState<'_, 's> {
             returned: None,
             work: ArenaVec::new_in(scratch),
             walked: ArenaVec::new_in(scratch),
+            root: None,
+            in_case: false,
+            dead: false,
+            case_values: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            braced: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            in_braces: false,
+            defaults_only: false,
+            walking: false,
+            ranges: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
         }
     }
 }
@@ -163,6 +258,9 @@ struct Item<'tu> {
     e:      &'tu Expression<'tu>,
     target: TypeId,
     cc:     SourceVectors,
+    /// Whether the expression sits in an operand a folded condition never
+    /// evaluates (a `?:` arm, the right of `&&` or `||`).
+    dead:   bool,
 }
 
 impl<'tu> Analyzer<'_, 'tu, '_> {
@@ -174,21 +272,30 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             && !self.in_unevaluated_operand()
             && self.context.configuration.compiler_identity().rules() == RuleSet::Clang
         {
+            let address = std::ptr::from_ref(e).addr();
             let function = self.functions.current.map(|function| function.id);
             // Clang's context is a returned value's `return`, an
             // initializer's declarator name, or else the expression's own
             // place.
-            let address = std::ptr::from_ref(e).addr();
+            let mut atomic = false;
             let cc = match self.implicit_conversions.returned {
                 | Some((value, keyword)) if value == address => keyword,
                 | _ => match self.functions.initializer {
-                    | Some(binding) => self.bindings[binding].name.source_vectors,
+                    | Some(binding) => {
+                        atomic = self.is_atomic(self.bindings[binding].ty);
+                        self.bindings[binding].name.source_vectors
+                    },
                     | None => Self::clang_location(e),
                 },
             };
+            let finished = if atomic {
+                Finished::Unconverted(cc)
+            } else {
+                Finished::Plain(cc)
+            };
             self.implicit_conversions
                 .roots
-                .push((function, e, Finished::Plain(cc)));
+                .push((function, e, finished));
         }
     }
 
@@ -218,9 +325,27 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             && self.context.configuration.compiler_identity().rules() == RuleSet::Clang
         {
             let function = self.functions.current.map(|function| function.id);
+            // The value finishes as a full expression too: Clang walks it
+            // once, as a case value.
+            _ = self
+                .implicit_conversions
+                .case_values
+                .insert(std::ptr::from_ref(e).addr(), ());
             self.implicit_conversions
                 .roots
                 .push((function, e, Finished::Case(ty)));
+        }
+    }
+
+    /// Notes that `e` is the value of an element of a brace-enclosed
+    /// initializer list.
+    /// C99: §6.7.8p17, p. 126; PDF p. 138.
+    pub(super) fn note_braced_element(&mut self, e: &'tu Expression<'tu>) {
+        if self.implicit_conversions.on {
+            _ = self
+                .implicit_conversions
+                .braced
+                .insert(std::ptr::from_ref(e).addr(), ());
         }
     }
 
@@ -263,12 +388,38 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
             });
         let bool_type = self.types.scalar(Scalar::Bool);
-        self.with_report_order(ReportOrder::AtOwnPlace, |analyzer| {
-            for &(e, finished) in &mine {
+        self.implicit_conversions.defaults_only =
+            !NOT_DEFAULT.iter().any(|&group| self.group_may_warn(group));
+        for &(e, finished) in &mine {
+            // Clang checks a full expression once it has read it, in the
+            // order of its walk, not of the places it names.
+            let order = if e.source_vectors.length() == 0 {
+                ReportOrder::AtOwnPlace
+            } else {
+                ReportOrder::AfterRead(Context::last_source_vector(e.source_vectors))
+            };
+            self.with_report_order(order, |analyzer| {
+                analyzer.implicit_conversions.root = Some(e);
+                analyzer.implicit_conversions.in_braces = analyzer
+                    .implicit_conversions
+                    .braced
+                    .contains_key(&std::ptr::from_ref(e).addr());
+                analyzer.implicit_conversions.walking = true;
+                analyzer.implicit_conversions.ranges.clear();
+                analyzer.remember_ignoring_side_effects();
                 match finished {
+                    | Finished::Plain(_)
+                        if analyzer
+                            .implicit_conversions
+                            .case_values
+                            .contains_key(&std::ptr::from_ref(e).addr()) => {},
                     | Finished::Plain(cc) => {
                         let target = analyzer.converted_or_own(e);
                         analyzer.analyze_conversions(e, target, cc);
+                    },
+                    | Finished::Unconverted(cc) => {
+                        let own = analyzer.expression_info(e).ty;
+                        analyzer.analyze_conversions(e, own, cc);
                     },
                     | Finished::Condition(keyword) => {
                         let operand = analyzer.stripped(e);
@@ -277,16 +428,20 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     | Finished::Case(ty) => {
                         let value = analyzer.stripped(e);
                         let cc = Self::clang_location(value);
-                        if !Self::same_type(analyzer.expression_info(value).ty, ty) {
-                            analyzer.check_conversion(value, ty, cc, None, true);
-                        }
-                        let own = analyzer.expression_info(value).ty;
-                        analyzer.analyze_conversions(value, own, cc);
+                        // Converted to the switch's type as an assignment
+                        // would, a conditional arm by arm.
+                        analyzer.implicit_conversions.in_case = true;
+                        analyzer.analyze_conversions(value, ty, cc);
+                        analyzer.implicit_conversions.in_case = false;
                     },
                 }
-            }
-        });
+            });
+        }
         self.implicit_conversions.walked = mine;
+        self.implicit_conversions.root = None;
+        self.implicit_conversions.walking = false;
+        self.implicit_conversions.ranges.clear();
+        self.forget_ignoring_side_effects();
     }
 
     /// The type `e`'s implicit conversions leave it, or its own.
@@ -306,10 +461,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             ArenaVec::new_in(self.scratch),
         );
         work.clear();
-        work.push(Item { e, target, cc });
+        work.push(Item {
+            e,
+            target,
+            cc,
+            dead: self.implicit_conversions.dead,
+        });
+        let dead = self.implicit_conversions.dead;
         while let Some(item) = work.pop() {
             self.analyze_conversion_step(item, &mut work);
         }
+        self.implicit_conversions.dead = dead;
         self.implicit_conversions.work = work;
     }
 
@@ -321,9 +483,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             e: original,
             target,
             cc,
+            dead,
         }: Item<'tu>,
         work: &mut ArenaVec<'_, Item<'tu>>,
     ) {
+        self.implicit_conversions.dead = dead;
         let e = self.stripped(original);
         // A comma: its left operand as itself, its right one as the
         // comma's value (`CheckCommaOperand`).
@@ -339,6 +503,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 e:      left,
                 target: self.expression_info(left).ty,
                 cc:     operator,
+                dead:   self.implicit_conversions.dead,
             });
             let right = self.stripped(right_expression);
             let right_type = self.expression_info(right).ty;
@@ -346,6 +511,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 e:      right,
                 target: right_type,
                 cc:     operator,
+                dead:   self.implicit_conversions.dead,
             });
             if !Self::same_type(right_type, target) {
                 self.check_conversion(right, target, operator, None, false);
@@ -379,6 +545,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     e: operand,
                     target: self.expression_info(operand).ty,
                     cc,
+                    dead: self.implicit_conversions.dead,
                 });
                 return;
             },
@@ -424,61 +591,78 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 ..
             }
         );
-        let mut push = |analyzer: &mut Self, child: &'tu Expression<'tu>| {
+        let mut push = |analyzer: &mut Self,
+                        child: &'tu Expression<'tu>,
+                        skipped: bool,
+                        converted: Option<TypeId>| {
             // `assert(0 && "message")` leaves its string alone.
             if logical_and && matches!(analyzer.stripped(child).kind, E::StringLiteral(_)) {
                 return;
             }
             work.push(Item {
                 e: child,
-                target: analyzer.converted_or_own(child),
+                target: converted.unwrap_or_else(|| analyzer.converted_or_own(child)),
                 cc,
+                dead: analyzer.implicit_conversions.dead || skipped,
             });
         };
         match e.kind {
             | E::Binary {
+                operator,
                 left_expression,
                 right_expression,
-                ..
             } => {
-                push(self, left_expression);
-                push(self, right_expression);
+                push(self, left_expression, false, None);
+                // A folded left operand of `&&` or `||` that decides the
+                // result leaves the right one unevaluated.
+                let skipped = match operator {
+                    | B::LogicalAnd => self.cfg_condition_truth(left_expression) == Some(false),
+                    | B::LogicalOr => self.cfg_condition_truth(left_expression) == Some(true),
+                    | _ => false,
+                };
+                push(self, right_expression, skipped, None);
             },
             | E::Unary {
                 operand_expression, ..
-            } => push(self, operand_expression),
+            } => push(self, operand_expression, false, None),
             | E::DirectMember {
                 base_expression, ..
             }
             | E::IndirectMember {
                 base_expression, ..
-            } => push(self, base_expression),
+            } => push(self, base_expression, false, None),
             | E::Call {
                 function_expression,
                 arguments,
             } => {
-                push(self, function_expression);
-                for &argument in arguments {
-                    push(self, argument);
-                }
-            },
-            | E::CompoundLiteral { initializer, .. } => {
-                let mut pending = ArenaVec::new_in(self.scratch);
-                pending.push(initializer);
-                while let Some(initializer) = pending.pop() {
-                    match initializer.kind {
-                        | InitializerType::AssignmentExpression(value) => push(self, value),
-                        | InitializerType::InitializerList(list) =>
-                            for element in list.elements {
-                                pending.push(element.initializer);
-                            },
+                push(self, function_expression, false, None);
+                let parameters = self.old_style_parameters(function_expression);
+                for (index, &argument) in arguments.iter().enumerate() {
+                    // Clang converts an argument of a call to a function an
+                    // old-style definition declares to the promoted type of
+                    // its parameter.
+                    if let Some(&parameter) = parameters.and_then(|list| list.get(index)) {
+                        let parameter = if matches!(
+                            self.types.nodes[parameter.unqualified().index],
+                            TypeKind::Scalar(Scalar::Float)
+                        ) {
+                            self.types.scalar(Scalar::Double)
+                        } else {
+                            self.promote_width(None, parameter.unqualified())
+                        };
+                        push(self, argument, false, Some(parameter));
+                    } else {
+                        push(self, argument, false, None);
                     }
                 }
             },
+            // A compound literal's elements finish as full expressions of
+            // their own, walked apart.
+            | E::CompoundLiteral { .. } => {},
             | E::Builtin(builtin) =>
                 for operand in builtin.operands {
                     if let SyntaxOperand::Expression(operand) = *operand {
-                        push(self, operand);
+                        push(self, operand, false, None);
                     }
                 },
             | _ => {},
@@ -534,17 +718,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         target: TypeId,
     ) {
         let question = e.operator_source_vectors.unwrap_or(e.source_vectors);
-        self.analyze_conversions(
-            c.condition_expression,
-            self.converted_or_own(c.condition_expression),
-            question,
-        );
+        let omitted = matches!(e.kind, E::OmittedConditional(_));
+        // Without a middle operand the condition is also the first arm,
+        // walked once below.
+        if !omitted {
+            self.analyze_conversions(
+                c.condition_expression,
+                self.converted_or_own(c.condition_expression),
+                question,
+            );
+        }
         // Clang takes the condition as a truth value as it builds the
         // conditional (`ActOnConditionalOp`).
         let bool_type = self.types.scalar(Scalar::Bool);
         let condition = self.stripped(c.condition_expression);
         self.check_bool_like(condition, bool_type, question);
-        let then = if matches!(e.kind, E::OmittedConditional(_)) {
+        let then = if omitted {
             c.condition_expression
         } else {
             c.then_expression
@@ -558,7 +747,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             );
         }
         let mut suspicious = false;
-        for operand in [then, c.else_expression] {
+        let taken = self.cfg_condition_truth(c.condition_expression);
+        let dead = self.implicit_conversions.dead;
+        for (operand, skipped) in [
+            (then, taken == Some(false)),
+            (c.else_expression, taken == Some(true)),
+        ] {
+            self.implicit_conversions.dead = dead || skipped;
             let operand = self.stripped(operand);
             if let E::Conditional(inner) | E::OmittedConditional(inner) = operand.kind {
                 self.check_conditional_conversions(operand, inner, cc, target);
@@ -569,6 +764,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.check_conversion(operand, target, cc, Some(&mut suspicious), false);
             }
         }
+        self.implicit_conversions.dead = dead;
         // Were either operand's sign conversion to `target` suspicious with
         // `-Wsign-conversion` off, Clang checks their conversions to the
         // conditional's own type.
@@ -608,6 +804,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     e:      operand,
                     target: ty,
                     cc:     operator_site,
+                    dead:   analyzer.implicit_conversions.dead,
                 });
             }
             let _ = analyzer;
@@ -660,6 +857,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 e:      operand,
                 target: self.expression_info(operand).ty,
                 cc:     operator_site,
+                dead:   self.implicit_conversions.dead,
             });
         }
     }
@@ -678,6 +876,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             e:      left,
             target: self.expression_info(left).ty,
             cc:     operator,
+            dead:   self.implicit_conversions.dead,
         });
         if let Some(width) = self.expression_info(left).bit_field
             && self.check_bit_field_store(self.expression_info(left).ty, width, right, operator)
@@ -687,14 +886,130 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 e:      right,
                 target: self.expression_info(right).ty,
                 cc:     operator,
+                dead:   self.implicit_conversions.dead,
             });
             return;
         }
+        // Clang converts a value stored in an atomic object to the atomic
+        // type, which no check of the family takes.
+        let stored = if self.is_atomic(self.expression_info(left).ty) {
+            self.expression_info(right).ty
+        } else {
+            self.converted_or_own(right)
+        };
         work.push(Item {
             e:      right,
-            target: self.converted_or_own(right),
+            target: stored,
             cc:     operator,
+            dead:   self.implicit_conversions.dead,
         });
+    }
+
+    /// The value of the floating constant `e`, as the evaluator folds it,
+    /// or as semantic analysis folded a binary128 one, which the evaluator
+    /// does not.
+    fn float_constant(&mut self, e: &'tu Expression<'tu>) -> Option<float_text::FloatConstant> {
+        if let Some(Value::Floating(value)) = self.evaluate_ignoring_side_effects(e) {
+            return Some(float_text::FloatConstant::Standard(value.real));
+        }
+        let value = self.expression_info(self.stripped(e)).binary128()?;
+        value
+            .imag
+            .is_zero()
+            .then(|| float_text::FloatConstant::Binary128(value.real.to_bits()))
+    }
+
+    /// Whether `e` is a floating constant that rounding to the floating
+    /// type `ty` keeps (`IsSameFloatAfterCast`), its value folded as bcc's
+    /// `long double` or as a binary128 one.
+    fn constant_fits(&mut self, e: &'tu Expression<'tu>, ty: TypeId) -> bool {
+        if let Some(Value::Floating(value)) = self.evaluate_value(e, 0) {
+            return self.same_after_round(value.real, ty);
+        }
+        if let Some(value) = self.expression_info(self.stripped(e)).binary128() {
+            return value.imag.is_zero()
+                && self.binary128_same_after_round(value.real.to_bits(), ty);
+        }
+        false
+    }
+
+    /// [`Self::same_after_round`] of the binary128 value with bits `bits`.
+    fn binary128_same_after_round(&self, bits: u128, ty: TypeId) -> bool {
+        let Some((precision, _)) = self.float_semantics(ty) else {
+            return false;
+        };
+        let biased = ((bits >> 112) & 0x7FFF) as u32;
+        let fraction = bits & ((1_u128 << 112) - 1);
+        if biased == 0x7FFF || biased == 0 && fraction == 0 {
+            return true;
+        }
+        if biased == 0 {
+            // A binary128 denormal is below every narrower type's range.
+            return precision >= 113;
+        }
+        let significand = (1_u128 << 112) | fraction;
+        let exponent = biased.cast_signed() - 16383;
+        let Some((maximum, minimum)) = exponent_range(precision) else {
+            return true;
+        };
+        if exponent > maximum {
+            return false;
+        }
+        let kept = if exponent < minimum {
+            precision.saturating_sub((minimum - exponent).unsigned_abs())
+        } else {
+            precision
+        };
+        kept != 0 && significand.trailing_zeros() >= 113 - kept
+    }
+
+    /// Whether the assignment's own check (`check_constant_conversion`)
+    /// sees `e`'s value: it folds the operand, or a comma's right operand,
+    /// as an integer constant. A value only Clang's evaluator finds (an
+    /// operator over a comma, `__builtin_expect`) is the walk's to report.
+    fn assignment_check_folds(&self, e: &'tu Expression<'tu>) -> bool {
+        let mut e = self.selected_operand(e);
+        if let E::Binary {
+            operator: B::Comma,
+            right_expression,
+            ..
+        } = e.kind
+        {
+            e = self.selected_operand(right_expression);
+        }
+        self.expression_info(e)
+            .integer
+            .is_some_and(|value| value.wide.is_none())
+    }
+
+    /// The truth value of a condition as Clang's control-flow graph folds
+    /// it (`tryEvaluateBool`): an integer constant, or any other value the
+    /// evaluator finds, as `nullptr == nullptr`.
+    fn cfg_condition_truth(&mut self, condition: &'tu Expression<'tu>) -> Option<bool> {
+        self.folded_condition(condition)
+            .or_else(|| self.evaluate_value(condition, 0).and_then(Value::truth))
+    }
+
+    /// The parameter types of the function `callee` names when its type
+    /// has no prototype but an old-style definition gave it parameters.
+    /// C99: §6.5.2.2p6, p. 72; PDF p. 84.
+    fn old_style_parameters(&self, callee: &'tu Expression<'tu>) -> Option<&'tu [TypeId]> {
+        let mut ty = self.expression_info(callee).ty.unqualified();
+        if let TypeKind::Pointer(target) = self.types.nodes[ty.index] {
+            ty = target.unqualified();
+        }
+        match self.types.nodes[ty.index] {
+            | TypeKind::Function {
+                parameters,
+                prototype: false,
+                ..
+            } if !parameters.is_empty() => Some(parameters),
+            | _ => None,
+        }
+    }
+
+    fn is_atomic(&self, ty: TypeId) -> bool {
+        matches!(self.types.nodes[ty.index], TypeKind::Atomic(_))
     }
 
     /// `AnalyzeCompoundAssignment`: both operands, then the floating result
@@ -714,11 +1029,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             e:      left,
             target: left_type,
             cc:     operator,
+            dead:   self.implicit_conversions.dead,
         });
         work.push(Item {
             e:      right,
             target: self.converted_or_own(right),
             cc:     operator,
+            dead:   self.implicit_conversions.dead,
         });
         // The computation's type: the right operand's after its conversion,
         // or the left one's where that is floating.
@@ -755,7 +1072,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             && !self.in_system_macro_context(operator)
         {
             let source = self.converted_or_own(right);
-            let site = Self::clang_location(self.stripped(right));
+            // `DiagnoseImpCast` of the operand as written: a parenthesized
+            // one at its `(`.
+            let site = Self::clang_location(right);
             self.conversion_warning(
                 G::ImplicitFloatConversion,
                 site,
@@ -801,9 +1120,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let spelled = |analyzer: &mut Self, tag: Option<usize>, ty: TypeId| match tag {
             | Some(tag) => {
                 let ty = analyzer.types.intern(TypeKind::Tag(tag));
-                analyzer.type_spelling(ty, false)
+                analyzer.type_spelling(ty.unqualified(), false)
             },
-            | None => analyzer.type_spelling(ty, false),
+            | None => analyzer.type_spelling(ty.unqualified(), false),
         };
         let (Some(left_name), Some(right_name)) = (
             spelled(self, left_enum, left_type),
@@ -878,8 +1197,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         words: &str,
     ) {
         let (Some(from), Some(to)) = (
-            self.type_spelling(from, false),
-            self.type_spelling(to, false),
+            self.type_spelling(from.unqualified(), false),
+            self.type_spelling(to.unqualified(), false),
         ) else {
             return;
         };
@@ -907,6 +1226,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         site: SourceVectors,
         text: &str,
     ) {
+        // Inside a function the reachability analysis drops a report in
+        // code that never runs; outside one Clang builds the
+        // initializer's graph for the same question.
+        if self.implicit_conversions.in_case
+            || self.functions.current.is_none() && self.implicit_conversions.dead
+        {
+            return;
+        }
         let name = self.context.string_cache.intern(text);
         self.warn_if_reachable(
             e,
@@ -929,6 +1256,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         conditional: Option<&mut bool>,
         owned_constants: bool,
     ) {
+        // No assignment check sees a case value's conversion.
+        let owned_constants = owned_constants || self.implicit_conversions.in_case;
         let source = self.expression_info(e).ty;
         if Self::same_type(source, target)
             || matches!(self.types.nodes[source.index], TypeKind::Atomic(_))
@@ -946,6 +1275,27 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 target,
                 "implicit conversion turns string literal into bool",
             );
+            return;
+        }
+        // With only the default groups on, what is left to report needs a
+        // constant integer operand or an enumeration made another.
+        if self.implicit_conversions.defaults_only
+            && !(self.enum_tag(source).is_some() && self.enum_tag(target).is_some())
+            && !matches!(
+                self.evaluate_ignoring_side_effects(e),
+                Some(Value::Integer(_))
+            )
+        {
+            return;
+        }
+        // A constant expression whose value Clang's evaluator finds and
+        // bcc's does not (a signed overflow, which Clang folds with a note)
+        // would be judged by its type alone: none of the checks below is
+        // made of it, which may miss a warning but never adds one.
+        if self.expression_info(e).constant == super::ConstantClass::Arithmetic
+            && self.evaluate_ignoring_side_effects(e).is_none()
+            && self.float_constant(e).is_none()
+        {
             return;
         }
         // Complex values: a complex value made a real one loses its
@@ -972,9 +1322,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 if source_rank > target_rank && source_precision != target_precision {
                     // A constant the narrower type holds exactly is no
                     // loss.
-                    if let Some(Value::Floating(value)) = self.evaluate_value(e, 0)
-                        && self.same_after_round(value.real, target_part)
-                    {
+                    if self.constant_fits(e, target_part) {
                         return;
                     }
                     if !self.in_system_macro_context(cc) {
@@ -1004,12 +1352,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 let width = self.integer_type(source_part).map_or(0, |(bits, _)| bits);
                 let range = self.clang_range(e, width);
                 // A constant is checked as a constant
-                // (`-Wimplicit-const-int-float-conversion`).
+                // (`-Wimplicit-const-int-float-conversion`), an overflowing
+                // one too: Clang's `getIntegerConstantExpr` takes it.
                 if range.width > precision
-                    && !self.expression_info(e).ice
+                    && self.expression_info(e).constant != super::ConstantClass::Arithmetic
                     && let (Some(from), Some(to)) = (
-                        self.type_spelling(source, false),
-                        self.type_spelling(target, false),
+                        self.type_spelling(source.unqualified(), false),
+                        self.type_spelling(target.unqualified(), false),
                     )
                 {
                     let text = format_in!(
@@ -1036,7 +1385,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             // code runs; an assignment's own check reports one to a type it
             // models ([`Self::owns_constant`]).
             if let Some(Value::Integer(value)) = self.evaluate_ignoring_side_effects(e) {
-                if (owned_constants || self.owns_constant(target))
+                if (owned_constants
+                    || self.owns_constant(target)
+                    || !self.assignment_check_folds(e))
                     && !self.in_system_macro_context(cc)
                     && let Some(text) = self.constant_change_text(source, target, value)
                 {
@@ -1055,8 +1406,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
             ) {
                 let (Some(from), Some(to)) = (
-                    self.type_spelling(source, false),
-                    self.type_spelling(target, false),
+                    self.type_spelling(source.unqualified(), false),
+                    self.type_spelling(target.unqualified(), false),
                 ) else {
                     return;
                 };
@@ -1069,8 +1420,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
             if target_bits == 32 && source_bits == 64 {
                 let (Some(from), Some(to)) = (
-                    self.type_spelling(source, false),
-                    self.type_spelling(target, false),
+                    self.type_spelling(source.unqualified(), false),
+                    self.type_spelling(target.unqualified(), false),
                 ) else {
                     return;
                 };
@@ -1126,7 +1477,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             && !self.in_system_macro_context(cc)
             && self.same_width_constant(e, target, cc)
         {
-            if (owned_constants || self.owns_constant(target))
+            if (owned_constants || self.owns_constant(target) || !self.assignment_check_folds(e))
                 && let Some(text) = self.constant_change_text(source, target, value)
             {
                 self.report_conversion(G::ConstantConversion, site, text);
@@ -1170,8 +1521,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         {
             let from_type = self.types.intern(TypeKind::Tag(from));
             let (Some(from_name), Some(to_name)) = (
-                self.type_spelling(from_type, false),
-                self.type_spelling(target, false),
+                self.type_spelling(from_type.unqualified(), false),
+                self.type_spelling(target.unqualified(), false),
             ) else {
                 return;
             };
@@ -1207,8 +1558,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         value: super::Integer,
     ) -> Option<&'tu str> {
         let (bits, signed) = self.integer_type(target)?;
-        let from = self.type_spelling(source, false)?;
-        let to = self.type_spelling(target, false)?;
+        let from = self.type_spelling(source.unqualified(), false)?;
+        let to = self.type_spelling(target.unqualified(), false)?;
         let original = value.to_i128()?;
         // `PrettyPrintInRange`: the value's low bits in the target's range.
         let kept = if bits == 0 {
@@ -1249,15 +1600,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         {
             return false;
         }
+        // `isCharType`: plain `char` alone.
         let character = matches!(
             self.types.nodes[target.unqualified().index],
-            TypeKind::Scalar(Scalar::Char | Scalar::SignedChar | Scalar::UnsignedChar)
+            TypeKind::Scalar(Scalar::Char)
         );
         !(character
-            && self
-                .context
-                .source_spelling(Context::first_token_vector(cc))
-                .is_some_and(|text| text.starts_with('{')))
+            && (self.implicit_conversions.in_braces
+                || self
+                    .context
+                    .source_spelling(Context::first_token_vector(cc))
+                    .is_some_and(|text| text.starts_with('{'))))
     }
 
     /// Whether `ty` is one of the standard integer types or `_Bool` (a
@@ -1290,26 +1643,26 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let literal = matches!(e.kind, E::Constant(Constant::Float(_)))
             || matches!(inner.kind, E::Constant(Constant::Float(_)));
         let float_integer = "implicit conversion turns floating-point number into integer";
-        let Some(Value::Floating(value)) = self.evaluate_ignoring_side_effects(e) else {
-            self.conversion_warning(G::FloatConversion, site, source, target, float_integer);
-            return;
-        };
         // A literal is reported where an assignment converts it
         // (`-Wliteral-conversion`).
         if literal {
             return;
         }
+        let Some(value) = self.float_constant(e) else {
+            self.conversion_warning(G::FloatConversion, site, source, target, float_integer);
+            return;
+        };
         let Some((bits, signed)) = self.integer_type(target) else {
             return;
         };
-        let (outcome, integer) = float_text::to_integer(value.real, bits.min(128), signed);
+        let (outcome, integer) = float_text::to_integer(value, bits, signed);
         if outcome == float_text::Converted::Exact {
             self.conversion_warning(G::FloatConversion, site, source, target, float_integer);
             return;
         }
         let (Some(from), Some(to)) = (
-            self.type_spelling(source, false),
-            self.type_spelling(target, false),
+            self.type_spelling(source.unqualified(), false),
+            self.type_spelling(target.unqualified(), false),
         ) else {
             return;
         };
@@ -1323,20 +1676,30 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         let digits = self.clang_float_digits(source);
         let mut written = ArenaString::new_in(self.scratch);
-        float_text::append_text(&mut written, value.real, digits, self.scratch);
-        let (group, words) = if integer == 0 {
-            if value.real.is_zero() {
+        float_text::append_text(&mut written, value, digits, self.scratch);
+        let (group, words) = if integer == Some(0) {
+            if value.is_zero() {
                 self.conversion_warning(G::FloatConversion, site, source, target, float_integer);
                 return;
             }
             (G::FloatZeroConversion, "changes non-zero value from")
         } else {
-            let extreme = if signed {
-                integer == (1_i128 << (bits.min(128) - 1)).wrapping_sub(1)
-                    || integer == (1_i128 << (bits.min(128) - 1)).wrapping_neg()
-            } else {
-                bits >= 128 && integer == -1 || bits < 128 && integer == (1_i128 << bits) - 1
-            };
+            // The type's largest or smallest value, which only a type of
+            // at most 128 bits gives as an `i128`.
+            let extreme = integer.is_some_and(|integer| {
+                if signed {
+                    let bound = 1_i128.checked_shl(bits.saturating_sub(1).min(127));
+                    bits <= 128
+                        && bound.is_some_and(|bound| {
+                            integer == bound.wrapping_sub(1) || integer == bound.wrapping_neg()
+                        })
+                } else {
+                    integer >= 0
+                        && 1_u128
+                            .checked_shl(bits)
+                            .is_some_and(|bound| integer.cast_unsigned() == bound - 1)
+                }
+            });
             if !extreme {
                 self.conversion_warning(G::FloatConversion, site, source, target, float_integer);
                 return;
@@ -1344,12 +1707,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             (G::FloatOverflowConversion, "changes value from")
         };
         let kept = if is_bool {
-            if value.real.is_zero() {
-                "false"
-            } else {
-                "true"
-            }
+            if value.is_zero() { "false" } else { "true" }
         } else {
+            let Some(integer) = integer else {
+                return;
+            };
             &*format_in!(self.scratch, "{integer}")
         };
         let text = format_in!(
@@ -1379,8 +1741,20 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let Some(number) = constant.to_i128() else {
             return false;
         };
+        // `true` from a system header stored in a one-bit field means the
+        // field is a truth value.
+        if width == 1
+            && number == 1
+            && self.in_system_macro_context(original.source_vectors)
+            && self.context.outermost_macro_name(original.source_vectors) == Some("true")
+        {
+            return false;
+        }
         let negative = constant.signed && number < 0;
         let mut original_width = constant.bits;
+        // A negation or complement is measured by its significant bits,
+        // its bit pattern read as signed (`APInt::getSignificantBits`), so
+        // `-1u` and `~0u` take one bit.
         if (!constant.signed || negative)
             && matches!(
                 original.kind,
@@ -1390,47 +1764,36 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
             )
         {
-            original_width = if negative {
-                129 - number.leading_ones()
+            let pattern = sign_extended(number, constant.bits);
+            original_width = if pattern < 0 {
+                129 - pattern.leading_ones()
             } else {
-                129 - number.leading_zeros()
+                129 - pattern.leading_zeros()
             };
         }
         if original_width <= width {
             return false;
         }
         let signed_field = self.integer_type(ty).is_some_and(|(_, signed)| signed);
-        // The value the bit-field keeps, extended back.
-        let mask = if width >= 128 {
-            -1_i128
-        } else {
-            (1_i128 << width) - 1
-        };
-        let mut kept = number & mask;
-        if signed_field && width < 128 && kept & (1_i128 << (width - 1)) != 0 {
-            kept -= 1_i128 << width;
-        }
-        // `APSInt::isSameValue` compares as the original's sign says.
-        let original_value = if constant.signed {
+        // The value the bit-field keeps, read as the field's sign.
+        let kept = if signed_field {
+            sign_extended(number, width)
+        } else if width >= 128 {
             number
-        } else if constant.bits < 128 {
+        } else {
+            number & ((1_i128 << width) - 1)
+        };
+        // `APSInt::isSameValue` compares the two values themselves.
+        let original_value = if constant.signed || constant.bits >= 128 {
+            number
+        } else {
             number & ((1_i128 << constant.bits) - 1)
-        } else {
-            number
         };
-        let kept_compared = if constant.signed || signed_field {
-            kept
-        } else {
-            kept & if original_width >= 128 {
-                -1
-            } else {
-                (1_i128 << original_width) - 1
-            }
-        };
-        if original_value == kept_compared {
+        if original_value == kept {
             return false;
         }
-        let Some(from) = self.type_spelling(self.expression_info(original).ty, false) else {
+        let Some(from) = self.type_spelling(self.expression_info(original).ty.unqualified(), false)
+        else {
             return false;
         };
         let one_bit = width == 1 && number == 1;
@@ -1463,28 +1826,40 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         )
     }
 
-    /// The part type of a complex floating type.
+    /// The part type of a complex floating or integer type.
+    /// C99: §6.2.5 paragraph 11, p. 34; PDF p. 46.
     fn complex_part(&mut self, ty: TypeId) -> Option<TypeId> {
-        let part = match self.types.nodes[ty.unqualified().index] {
-            | TypeKind::Scalar(Scalar::ComplexFloat) => Scalar::Float,
-            | TypeKind::Scalar(Scalar::ComplexDouble) => Scalar::Double,
-            | TypeKind::Scalar(Scalar::ComplexLongDouble) => Scalar::LongDouble,
-            | TypeKind::Scalar(Scalar::ComplexFloat16) => Scalar::Float16,
-            | TypeKind::Scalar(Scalar::ComplexFloat128) => Scalar::Float128,
-            | _ => return None,
+        let TypeKind::Scalar(scalar) = self.types.nodes[ty.unqualified().index] else {
+            return None;
         };
-        Some(self.types.scalar(part))
+        let part = scalar.real_type();
+        (part != scalar).then(|| self.types.scalar(part))
     }
 
     /// A real floating type's significand bits and its rank among the
     /// floating types (`getFloatingTypeSemanticOrder`).
     fn float_semantics(&self, ty: TypeId) -> Option<(u32, u32)> {
-        match self.types.nodes[ty.unqualified().index] {
+        let TypeKind::Scalar(scalar) = self.types.nodes[ty.unqualified().index] else {
+            return None;
+        };
+        // `_Float32` and the like have a standard type's format.
+        match TypeKind::Scalar(scalar.representation()) {
             | TypeKind::Scalar(Scalar::BFloat16) => Some((8, 0)),
             | TypeKind::Scalar(Scalar::Float16 | Scalar::Fp16) => Some((11, 1)),
             | TypeKind::Scalar(Scalar::Float) => Some((24, 2)),
             | TypeKind::Scalar(Scalar::Double) => Some((53, 3)),
-            | TypeKind::Scalar(Scalar::LongDouble) => Some((64, 4)),
+            // `long double` has the target's format: `double`'s (MSVC),
+            // binary128 (WebAssembly, AArch64 Linux) or x87's.
+            | TypeKind::Scalar(Scalar::LongDouble) => {
+                let target = self.types.target;
+                Some(if target.long_double_is_double() {
+                    (53, 3)
+                } else if target.long_double_is_binary128() {
+                    (113, 5)
+                } else {
+                    (64, 4)
+                })
+            },
             | TypeKind::Scalar(Scalar::Float128) => Some((113, 5)),
             | _ => None,
         }
@@ -1507,11 +1882,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return false;
         };
         let exponent = i32::from(biased) - 16383;
-        let (maximum, minimum) = match precision {
-            | 8 | 24 => (127, -126),
-            | 11 => (15, -14),
-            | 53 => (1023, -1022),
-            | _ => return true,
+        let Some((maximum, minimum)) = exponent_range(precision) else {
+            return true;
         };
         if exponent > maximum {
             return false;
@@ -1627,4 +1999,25 @@ const fn is_compound_assignment(operator: B) -> bool {
             | B::BitwiseXorAssignment
             | B::BitwiseOrAssignment
     )
+}
+
+/// `value`'s low `bits` bits read as a signed number.
+fn sign_extended(value: i128, bits: u32) -> i128 {
+    if bits == 0 || bits >= 128 {
+        return value;
+    }
+    let shift = 128 - bits;
+    (value << shift) >> shift
+}
+
+/// The largest and smallest normal binary exponents of the floating format
+/// with `precision` significand bits, or `None` for one as wide as bcc's
+/// `long double` value or wider.
+const fn exponent_range(precision: u32) -> Option<(i32, i32)> {
+    match precision {
+        | 8 | 24 => Some((127, -126)),
+        | 11 => Some((15, -14)),
+        | 53 => Some((1023, -1022)),
+        | _ => None,
+    }
 }

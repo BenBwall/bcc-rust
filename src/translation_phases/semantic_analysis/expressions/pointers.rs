@@ -944,8 +944,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         // literal's value with as many digits as its type holds
         // (`DiagnoseFloatingImpCast`).
         let (Some(from), Some(to)) = (
-            self.type_spelling(source.ty, false),
-            self.type_spelling(target, false),
+            self.type_spelling(source.ty.unqualified(), false),
+            self.type_spelling(target.unqualified(), false),
         ) else {
             return;
         };
@@ -953,11 +953,19 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             return;
         }
         let mut written = crate::util::bump::ArenaString::new_in(self.scratch);
+        let precision = self.clang_float_digits(source.ty);
         if let Some(value) = source.floating() {
-            let precision = self.clang_float_digits(source.ty);
             super::super::implicit_conversions::append_float_text(
                 &mut written,
                 value.real,
+                precision,
+                self.scratch,
+            );
+        } else if let Some(value) = source.binary128() {
+            // A binary128 literal, as Clang prints its own value.
+            super::super::implicit_conversions::append_binary128_text(
+                &mut written,
+                value.real.to_bits(),
                 precision,
                 self.scratch,
             );

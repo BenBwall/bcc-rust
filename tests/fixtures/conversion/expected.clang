@@ -1,4 +1,4 @@
-# clang warnings of the conversion family on this corpus, from `scripts/conversion_probes.py record`; `missed` marks one bcc does not give.
+# clang warnings of the conversion family on this corpus, from `scripts/conversion_probes.py record`; `missed` marks one bcc does not give, `extra` one only bcc gives.
 []
 c23-constants.c:94:26: [-Wliteral-conversion] implicit conversion from 'double' to 'bool' changes value from 1.0E+10 to true
 c23-constants.c:95:30: [-Wliteral-conversion] implicit conversion from 'double' to 'bool' changes value from 1.0E+10 to true
@@ -495,18 +495,6 @@ c23-misc.c:413:32: [-Wliteral-conversion] implicit conversion from 'double' to '
 c23-misc.c:414:45: [-Wliteral-conversion] implicit conversion from 'double' to 'long' changes value from 1.5 to 1
 c23-misc.c:439:30: [-Wimplicit-enum-enum-cast] implicit conversion from enumeration type 'enum G' to different enumeration type 'enum E'
 c23-misc.c:440:26: [-Wimplicit-enum-enum-cast] implicit conversion from enumeration type 'enum G' to different enumeration type 'enum E'
-c23-shapes.c:185:37: [-Wshift-count-overflow] shift count >= width of type
-c23-shapes.c:364:37: [-Wshift-count-overflow] shift count >= width of type
-c23-shapes.c:543:38: [-Wshift-count-overflow] shift count >= width of type
-c23-shapes.c:722:37: [-Wshift-count-overflow] shift count >= width of type
-c23-shapes.c:901:37: [-Wshift-count-overflow] shift count >= width of type
-c23-shapes.c:1080:37: [-Wshift-count-overflow] shift count >= width of type
-c23-shapes.c:1259:37: [-Wshift-count-overflow] shift count >= width of type
-c23-shapes.c:1438:38: [-Wshift-count-overflow] shift count >= width of type
-c23-shapes.c:1617:37: [-Wshift-count-overflow] shift count >= width of type
-c23-shapes.c:1776:37: [-Wshift-count-overflow] shift count >= width of type
-c23-shapes.c:1935:37: [-Wshift-count-overflow] shift count >= width of type
-c23-shapes.c:2114:40: [-Wshift-count-overflow] shift count >= width of type
 gnu17-constants.c:92:26: [-Wliteral-conversion] implicit conversion from 'double' to '_Bool' changes value from 1.0E+10 to true
 gnu17-constants.c:93:30: [-Wliteral-conversion] implicit conversion from 'double' to '_Bool' changes value from 1.0E+10 to true
 gnu17-constants.c:94:27: [-Wliteral-conversion] implicit conversion from 'double' to '_Bool' changes value from 1.0E+10 to true
@@ -1522,30 +1510,6 @@ c23-pairs.c:2138:55: [-Wsign-compare] comparison of integers of different signs:
 c23-pairs.c:2139:55: [-Wsign-compare] comparison of integers of different signs: 'unsigned long' and '_BitInt(17)'
 c23-pairs.c:2155:48: [-Wsign-compare] comparison of integers of different signs: 'enum E' and '_BitInt(17)'
 c23-pairs.c:2156:48: [-Wsign-compare] comparison of integers of different signs: 'enum E' and '_BitInt(17)'
-c23-shapes.c:30:29: [-Wbool-operation] bitwise negation of a boolean expression always evaluates to 'true'; did you mean logical negation?
-c23-shapes.c:185:37: [-Wshift-count-overflow] shift count >= width of type
-c23-shapes.c:209:29: [-Wbool-operation] bitwise negation of a boolean expression; did you mean logical negation?
-c23-shapes.c:364:37: [-Wshift-count-overflow] shift count >= width of type
-c23-shapes.c:388:30: [-Wbool-operation] bitwise negation of a boolean expression; did you mean logical negation?
-c23-shapes.c:543:38: [-Wshift-count-overflow] shift count >= width of type
-c23-shapes.c:567:29: [-Wbool-operation] bitwise negation of a boolean expression; did you mean logical negation?
-c23-shapes.c:722:37: [-Wshift-count-overflow] shift count >= width of type
-c23-shapes.c:746:29: [-Wbool-operation] bitwise negation of a boolean expression; did you mean logical negation?
-c23-shapes.c:901:37: [-Wshift-count-overflow] shift count >= width of type
-c23-shapes.c:925:29: [-Wbool-operation] bitwise negation of a boolean expression; did you mean logical negation?
-c23-shapes.c:1080:37: [-Wshift-count-overflow] shift count >= width of type
-c23-shapes.c:1104:29: [-Wbool-operation] bitwise negation of a boolean expression; did you mean logical negation?
-c23-shapes.c:1259:37: [-Wshift-count-overflow] shift count >= width of type
-c23-shapes.c:1283:30: [-Wbool-operation] bitwise negation of a boolean expression; did you mean logical negation?
-c23-shapes.c:1438:38: [-Wshift-count-overflow] shift count >= width of type
-c23-shapes.c:1462:29: [-Wbool-operation] bitwise negation of a boolean expression; did you mean logical negation?
-c23-shapes.c:1617:37: [-Wshift-count-overflow] shift count >= width of type
-c23-shapes.c:1641:29: [-Wbool-operation] bitwise negation of a boolean expression; did you mean logical negation?
-c23-shapes.c:1776:37: [-Wshift-count-overflow] shift count >= width of type
-c23-shapes.c:1800:29: [-Wbool-operation] bitwise negation of a boolean expression; did you mean logical negation?
-c23-shapes.c:1935:37: [-Wshift-count-overflow] shift count >= width of type
-c23-shapes.c:1959:32: [-Wbool-operation] bitwise negation of a boolean expression; did you mean logical negation?
-c23-shapes.c:2114:40: [-Wshift-count-overflow] shift count >= width of type
 gnu17-constants.c:92:26: [-Wliteral-conversion] implicit conversion from 'double' to '_Bool' changes value from 1.0E+10 to true
 gnu17-constants.c:93:30: [-Wliteral-conversion] implicit conversion from 'double' to '_Bool' changes value from 1.0E+10 to true
 gnu17-constants.c:94:27: [-Wliteral-conversion] implicit conversion from 'double' to '_Bool' changes value from 1.0E+10 to true
@@ -2051,17 +2015,6 @@ gnu17-pairs.c:1418:42: [-Wsign-compare] comparison of integers of different sign
 gnu17-pairs.c:1419:42: [-Wsign-compare] comparison of integers of different signs: 'short' and 'enum E'
 gnu17-pairs.c:1435:40: [-Wsign-compare] comparison of integers of different signs: 'int' and 'enum E'
 gnu17-pairs.c:1436:40: [-Wsign-compare] comparison of integers of different signs: 'int' and 'enum E'
-gnu17-shapes.c:28:29: [-Wbool-operation] bitwise negation of a boolean expression always evaluates to 'true'; did you mean logical negation?
-gnu17-shapes.c:191:29: [-Wbool-operation] bitwise negation of a boolean expression; did you mean logical negation?
-gnu17-shapes.c:354:30: [-Wbool-operation] bitwise negation of a boolean expression; did you mean logical negation?
-gnu17-shapes.c:517:29: [-Wbool-operation] bitwise negation of a boolean expression; did you mean logical negation?
-gnu17-shapes.c:680:29: [-Wbool-operation] bitwise negation of a boolean expression; did you mean logical negation?
-gnu17-shapes.c:843:29: [-Wbool-operation] bitwise negation of a boolean expression; did you mean logical negation?
-gnu17-shapes.c:1006:29: [-Wbool-operation] bitwise negation of a boolean expression; did you mean logical negation?
-gnu17-shapes.c:1169:30: [-Wbool-operation] bitwise negation of a boolean expression; did you mean logical negation?
-gnu17-shapes.c:1332:29: [-Wbool-operation] bitwise negation of a boolean expression; did you mean logical negation?
-gnu17-shapes.c:1495:29: [-Wbool-operation] bitwise negation of a boolean expression; did you mean logical negation?
-gnu17-shapes.c:1638:29: [-Wbool-operation] bitwise negation of a boolean expression; did you mean logical negation?
 [-Wconversion]
 c23-constants.c:94:26: [-Wliteral-conversion] implicit conversion from 'double' to 'bool' changes value from 1.0E+10 to true
 c23-constants.c:95:30: [-Wliteral-conversion] implicit conversion from 'double' to 'bool' changes value from 1.0E+10 to true
@@ -3507,7 +3460,6 @@ c23-shapes.c:177:32: [-Wfloat-conversion] implicit conversion turns floating-poi
 c23-shapes.c:178:30: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
 c23-shapes.c:179:30: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
 c23-shapes.c:181:31: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
-c23-shapes.c:185:37: [-Wshift-count-overflow] shift count >= width of type
 c23-shapes.c:223:28: [-Wimplicit-int-conversion-on-negation] implicit conversion loses integer precision: 'int' to 'char' on negation
 c23-shapes.c:229:37: [-Wsign-conversion] implicit conversion changes signedness: 'unsigned char' to 'char'
 c23-shapes.c:239:37: [-Wimplicit-int-conversion-on-negation] implicit conversion loses integer precision: 'int' to 'char' on negation
@@ -3578,7 +3530,6 @@ c23-shapes.c:357:30: [-Wfloat-conversion] implicit conversion turns floating-poi
 c23-shapes.c:358:30: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
 c23-shapes.c:360:31: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'char'
 c23-shapes.c:361:35: [-Wimplicit-int-conversion] implicit conversion loses integer precision: '_BitInt(17)' to 'char'
-c23-shapes.c:364:37: [-Wshift-count-overflow] shift count >= width of type
 c23-shapes.c:366:37: [-Wimplicit-int-conversion] implicit conversion loses integer precision: 'int' to 'char'
 c23-shapes.c:369:37: [-Wimplicit-int-conversion] implicit conversion loses integer precision: '_BitInt(17)' to 'char'
 c23-shapes.c:370:37: [-Wimplicit-int-conversion] implicit conversion loses integer precision: 'int' to 'char'
@@ -3664,7 +3615,6 @@ c23-shapes.c:536:31: [-Wfloat-conversion] implicit conversion turns floating-poi
 c23-shapes.c:537:31: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
 c23-shapes.c:539:32: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'unsigned char'
 c23-shapes.c:540:36: [-Wimplicit-int-conversion] implicit conversion loses integer precision: '_BitInt(17)' to 'unsigned char'
-c23-shapes.c:543:38: [-Wshift-count-overflow] shift count >= width of type
 c23-shapes.c:543:38: [-Wsign-conversion] implicit conversion changes signedness: '_BitInt(17)' to 'unsigned char'
 c23-shapes.c:544:38: [-Wsign-conversion] implicit conversion changes signedness: 'int' to 'unsigned char'
 c23-shapes.c:545:38: [-Wimplicit-int-conversion] implicit conversion loses integer precision: 'int' to 'unsigned char'
@@ -3728,7 +3678,6 @@ c23-shapes.c:715:30: [-Wfloat-conversion] implicit conversion turns floating-poi
 c23-shapes.c:716:30: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
 c23-shapes.c:718:31: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'short'
 c23-shapes.c:719:35: [-Wimplicit-int-conversion] implicit conversion loses integer precision: '_BitInt(17)' to 'short'
-c23-shapes.c:722:37: [-Wshift-count-overflow] shift count >= width of type
 c23-shapes.c:727:37: [-Wimplicit-int-conversion] implicit conversion loses integer precision: '_BitInt(17)' to 'short'
 c23-shapes.c:728:37: [-Wimplicit-int-conversion] implicit conversion loses integer precision: 'int' to 'short'
 c23-shapes.c:729:35: [-Wimplicit-int-conversion-on-negation] implicit conversion loses integer precision: '_BitInt(17)' to 'short' on negation
@@ -3778,7 +3727,6 @@ c23-shapes.c:893:32: [-Wfloat-conversion] implicit conversion turns floating-poi
 c23-shapes.c:894:30: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'int'
 c23-shapes.c:895:30: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
 c23-shapes.c:897:31: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'int'
-c23-shapes.c:901:37: [-Wshift-count-overflow] shift count >= width of type
 c23-shapes.c:924:29: [-Wsign-conversion] implicit conversion changes signedness: 'int' to 'unsigned int'
 c23-shapes.c:925:29: [-Wsign-conversion] implicit conversion changes signedness: 'int' to 'unsigned int'
 c23-shapes.c:929:28: [-Wsign-conversion] implicit conversion changes signedness: 'char' to 'unsigned int'
@@ -3844,7 +3792,6 @@ c23-shapes.c:1073:30: [-Wfloat-conversion] implicit conversion turns floating-po
 c23-shapes.c:1074:30: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
 c23-shapes.c:1076:31: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'unsigned int'
 c23-shapes.c:1077:35: [-Wsign-conversion] implicit conversion changes signedness: '_BitInt(17)' to 'unsigned int'
-c23-shapes.c:1080:37: [-Wshift-count-overflow] shift count >= width of type
 c23-shapes.c:1080:37: [-Wsign-conversion] implicit conversion changes signedness: '_BitInt(17)' to 'unsigned int'
 c23-shapes.c:1081:37: [-Wsign-conversion] implicit conversion changes signedness: 'int' to 'unsigned int'
 c23-shapes.c:1082:37: [-Wsign-conversion] implicit conversion changes signedness: 'int' to 'unsigned int'
@@ -3877,7 +3824,6 @@ c23-shapes.c:1251:32: [-Wfloat-conversion] implicit conversion turns floating-po
 c23-shapes.c:1252:30: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'long'
 c23-shapes.c:1253:30: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
 c23-shapes.c:1255:31: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'long'
-c23-shapes.c:1259:37: [-Wshift-count-overflow] shift count >= width of type
 c23-shapes.c:1282:30: [-Wsign-conversion] implicit conversion changes signedness: 'int' to 'unsigned long'
 c23-shapes.c:1283:30: [-Wsign-conversion] implicit conversion changes signedness: 'int' to 'unsigned long'
 c23-shapes.c:1287:29: [-Wsign-conversion] implicit conversion changes signedness: 'char' to 'unsigned long'
@@ -3937,7 +3883,6 @@ c23-shapes.c:1431:31: [-Wfloat-conversion] implicit conversion turns floating-po
 c23-shapes.c:1432:31: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
 c23-shapes.c:1434:32: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'unsigned long'
 c23-shapes.c:1435:36: [-Wsign-conversion] implicit conversion changes signedness: '_BitInt(17)' to 'unsigned long'
-c23-shapes.c:1438:38: [-Wshift-count-overflow] shift count >= width of type
 c23-shapes.c:1438:38: [-Wsign-conversion] implicit conversion changes signedness: '_BitInt(17)' to 'unsigned long'
 c23-shapes.c:1439:38: [-Wsign-conversion] implicit conversion changes signedness: 'int' to 'unsigned long'
 c23-shapes.c:1440:38: [-Wsign-conversion] implicit conversion changes signedness: 'int' to 'unsigned long'
@@ -3999,7 +3944,6 @@ c23-shapes.c:1601:29: [-Wfloat-conversion] implicit conversion turns floating-po
 c23-shapes.c:1607:31: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
 c23-shapes.c:1611:30: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
 c23-shapes.c:1614:35: [-Wsign-conversion] implicit conversion changes signedness: '_BitInt(17)' to 'enum E'
-c23-shapes.c:1617:37: [-Wshift-count-overflow] shift count >= width of type
 c23-shapes.c:1617:37: [-Wsign-conversion] implicit conversion changes signedness: '_BitInt(17)' to 'enum E'
 c23-shapes.c:1618:37: [-Wsign-conversion] implicit conversion changes signedness: 'int' to 'enum E'
 c23-shapes.c:1619:37: [-Wsign-conversion] implicit conversion changes signedness: 'int' to 'enum E'
@@ -4040,7 +3984,6 @@ c23-shapes.c:1765:32: [-Wimplicit-int-float-conversion] implicit conversion from
 c23-shapes.c:1766:32: [-Wimplicit-int-float-conversion] implicit conversion from 'unsigned int' to 'float' may lose precision
 c23-shapes.c:1767:30: [-Wimplicit-int-float-conversion] implicit conversion from 'unsigned int' to 'float' may lose precision
 c23-shapes.c:1768:30: [-Wimplicit-int-float-conversion] implicit conversion from 'unsigned int' to 'float' may lose precision
-c23-shapes.c:1776:37: [-Wshift-count-overflow] shift count >= width of type
 c23-shapes.c:1884:28: [-Wimplicit-int-float-conversion] implicit conversion from 'long' to 'double' may lose precision
 c23-shapes.c:1889:30: [-Wimplicit-int-float-conversion] implicit conversion from 'long' to 'double' may lose precision
 c23-shapes.c:1892:30: [-Wimplicit-int-float-conversion] implicit conversion from 'long' to 'double' may lose precision
@@ -4055,7 +3998,6 @@ c23-shapes.c:1909:39: [-Wimplicit-int-float-conversion] implicit conversion from
 c23-shapes.c:1910:37: [-Wimplicit-int-float-conversion] implicit conversion from 'unsigned long' to 'double' may lose precision
 c23-shapes.c:1911:37: [-Wimplicit-int-float-conversion] implicit conversion from 'unsigned long' to 'double' may lose precision
 c23-shapes.c:1915:38: [-Wimplicit-int-float-conversion] implicit conversion from 'unsigned long' to 'double' may lose precision
-c23-shapes.c:1935:37: [-Wshift-count-overflow] shift count >= width of type
 c23-shapes.c:2011:30: [-Wimplicit-int-conversion] implicit conversion loses integer precision: 'int' to '_BitInt(17)'
 c23-shapes.c:2016:32: [-Wimplicit-int-conversion] implicit conversion loses integer precision: 'int' to '_BitInt(17)'
 c23-shapes.c:2019:32: [-Wimplicit-int-conversion] implicit conversion loses integer precision: 'int' to '_BitInt(17)'
@@ -4097,7 +4039,6 @@ c23-shapes.c:2094:33: [-Wfloat-conversion] implicit conversion turns floating-po
 c23-shapes.c:2098:32: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'float' to 'bool'
 c23-shapes.c:2104:34: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
 c23-shapes.c:2108:33: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
-c23-shapes.c:2114:40: [-Wshift-count-overflow] shift count >= width of type
 gnu17-constants.c:92:26: [-Wliteral-conversion] implicit conversion from 'double' to '_Bool' changes value from 1.0E+10 to true
 gnu17-constants.c:93:30: [-Wliteral-conversion] implicit conversion from 'double' to '_Bool' changes value from 1.0E+10 to true
 gnu17-constants.c:94:27: [-Wliteral-conversion] implicit conversion from 'double' to '_Bool' changes value from 1.0E+10 to true
@@ -6965,7 +6906,6 @@ c23-shapes.c:177:32: [-Wfloat-conversion] implicit conversion turns floating-poi
 c23-shapes.c:178:30: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
 c23-shapes.c:179:30: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
 c23-shapes.c:181:31: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
-c23-shapes.c:185:37: [-Wshift-count-overflow] shift count >= width of type
 c23-shapes.c:223:28: [-Wimplicit-int-conversion-on-negation] implicit conversion loses integer precision: 'int' to 'char' on negation
 c23-shapes.c:239:37: [-Wimplicit-int-conversion-on-negation] implicit conversion loses integer precision: 'int' to 'char' on negation
 c23-shapes.c:240:37: [-Wimplicit-int-conversion] implicit conversion loses integer precision: 'int' to 'char'
@@ -7029,7 +6969,6 @@ c23-shapes.c:357:30: [-Wfloat-conversion] implicit conversion turns floating-poi
 c23-shapes.c:358:30: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
 c23-shapes.c:360:31: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'char'
 c23-shapes.c:361:35: [-Wimplicit-int-conversion] implicit conversion loses integer precision: '_BitInt(17)' to 'char'
-c23-shapes.c:364:37: [-Wshift-count-overflow] shift count >= width of type
 c23-shapes.c:366:37: [-Wimplicit-int-conversion] implicit conversion loses integer precision: 'int' to 'char'
 c23-shapes.c:369:37: [-Wimplicit-int-conversion] implicit conversion loses integer precision: '_BitInt(17)' to 'char'
 c23-shapes.c:370:37: [-Wimplicit-int-conversion] implicit conversion loses integer precision: 'int' to 'char'
@@ -7099,7 +7038,6 @@ c23-shapes.c:536:31: [-Wfloat-conversion] implicit conversion turns floating-poi
 c23-shapes.c:537:31: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
 c23-shapes.c:539:32: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'unsigned char'
 c23-shapes.c:540:36: [-Wimplicit-int-conversion] implicit conversion loses integer precision: '_BitInt(17)' to 'unsigned char'
-c23-shapes.c:543:38: [-Wshift-count-overflow] shift count >= width of type
 c23-shapes.c:545:38: [-Wimplicit-int-conversion] implicit conversion loses integer precision: 'int' to 'unsigned char'
 c23-shapes.c:548:38: [-Wimplicit-int-conversion] implicit conversion loses integer precision: '_BitInt(17)' to 'unsigned char'
 c23-shapes.c:549:38: [-Wimplicit-int-conversion] implicit conversion loses integer precision: 'int' to 'unsigned char'
@@ -7161,7 +7099,6 @@ c23-shapes.c:715:30: [-Wfloat-conversion] implicit conversion turns floating-poi
 c23-shapes.c:716:30: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
 c23-shapes.c:718:31: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'short'
 c23-shapes.c:719:35: [-Wimplicit-int-conversion] implicit conversion loses integer precision: '_BitInt(17)' to 'short'
-c23-shapes.c:722:37: [-Wshift-count-overflow] shift count >= width of type
 c23-shapes.c:727:37: [-Wimplicit-int-conversion] implicit conversion loses integer precision: '_BitInt(17)' to 'short'
 c23-shapes.c:728:37: [-Wimplicit-int-conversion] implicit conversion loses integer precision: 'int' to 'short'
 c23-shapes.c:729:35: [-Wimplicit-int-conversion-on-negation] implicit conversion loses integer precision: '_BitInt(17)' to 'short' on negation
@@ -7199,7 +7136,6 @@ c23-shapes.c:893:32: [-Wfloat-conversion] implicit conversion turns floating-poi
 c23-shapes.c:894:30: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'int'
 c23-shapes.c:895:30: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
 c23-shapes.c:897:31: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'int'
-c23-shapes.c:901:37: [-Wshift-count-overflow] shift count >= width of type
 c23-shapes.c:1009:28: [-Wshorten-64-to-32] implicit conversion loses integer precision: 'long' to 'unsigned int'
 c23-shapes.c:1012:30: [-Wshorten-64-to-32] implicit conversion loses integer precision: 'long' to 'unsigned int'
 c23-shapes.c:1014:30: [-Wshorten-64-to-32] implicit conversion loses integer precision: 'long' to 'unsigned int'
@@ -7232,7 +7168,6 @@ c23-shapes.c:1072:32: [-Wfloat-conversion] implicit conversion turns floating-po
 c23-shapes.c:1073:30: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'unsigned int'
 c23-shapes.c:1074:30: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
 c23-shapes.c:1076:31: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'unsigned int'
-c23-shapes.c:1080:37: [-Wshift-count-overflow] shift count >= width of type
 c23-shapes.c:1236:29: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'float' to 'long'
 c23-shapes.c:1237:31: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'float' to 'long'
 c23-shapes.c:1239:30: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'float' to 'bool'
@@ -7249,7 +7184,6 @@ c23-shapes.c:1251:32: [-Wfloat-conversion] implicit conversion turns floating-po
 c23-shapes.c:1252:30: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'long'
 c23-shapes.c:1253:30: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
 c23-shapes.c:1255:31: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'long'
-c23-shapes.c:1259:37: [-Wshift-count-overflow] shift count >= width of type
 c23-shapes.c:1361:33: [-Wimplicit-int-conversion] higher order bits are zeroes after implicit conversion
 c23-shapes.c:1409:31: [-Wimplicit-int-conversion] higher order bits are zeroes after implicit conversion
 c23-shapes.c:1415:30: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'float' to 'unsigned long'
@@ -7268,7 +7202,6 @@ c23-shapes.c:1430:33: [-Wfloat-conversion] implicit conversion turns floating-po
 c23-shapes.c:1431:31: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'unsigned long'
 c23-shapes.c:1432:31: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
 c23-shapes.c:1434:32: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'unsigned long'
-c23-shapes.c:1438:38: [-Wshift-count-overflow] shift count >= width of type
 c23-shapes.c:1546:28: [-Wshorten-64-to-32] implicit conversion loses integer precision: 'long' to 'enum E'
 c23-shapes.c:1549:30: [-Wshorten-64-to-32] implicit conversion loses integer precision: 'long' to 'enum E'
 c23-shapes.c:1551:30: [-Wshorten-64-to-32] implicit conversion loses integer precision: 'long' to 'enum E'
@@ -7289,7 +7222,6 @@ c23-shapes.c:1597:30: [-Wfloat-conversion] implicit conversion turns floating-po
 c23-shapes.c:1601:29: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'float' to 'bool'
 c23-shapes.c:1607:31: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
 c23-shapes.c:1611:30: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
-c23-shapes.c:1617:37: [-Wshift-count-overflow] shift count >= width of type
 c23-shapes.c:1693:27: [-Wimplicit-int-float-conversion] implicit conversion from 'int' to 'float' may lose precision
 c23-shapes.c:1701:29: [-Wimplicit-int-float-conversion] implicit conversion from 'int' to 'float' may lose precision
 c23-shapes.c:1702:29: [-Wimplicit-int-float-conversion] implicit conversion from 'int' to 'float' may lose precision
@@ -7322,7 +7254,6 @@ c23-shapes.c:1765:32: [-Wimplicit-int-float-conversion] implicit conversion from
 c23-shapes.c:1766:32: [-Wimplicit-int-float-conversion] implicit conversion from 'unsigned int' to 'float' may lose precision
 c23-shapes.c:1767:30: [-Wimplicit-int-float-conversion] implicit conversion from 'unsigned int' to 'float' may lose precision
 c23-shapes.c:1768:30: [-Wimplicit-int-float-conversion] implicit conversion from 'unsigned int' to 'float' may lose precision
-c23-shapes.c:1776:37: [-Wshift-count-overflow] shift count >= width of type
 c23-shapes.c:1884:28: [-Wimplicit-int-float-conversion] implicit conversion from 'long' to 'double' may lose precision
 c23-shapes.c:1889:30: [-Wimplicit-int-float-conversion] implicit conversion from 'long' to 'double' may lose precision
 c23-shapes.c:1892:30: [-Wimplicit-int-float-conversion] implicit conversion from 'long' to 'double' may lose precision
@@ -7337,7 +7268,6 @@ c23-shapes.c:1909:39: [-Wimplicit-int-float-conversion] implicit conversion from
 c23-shapes.c:1910:37: [-Wimplicit-int-float-conversion] implicit conversion from 'unsigned long' to 'double' may lose precision
 c23-shapes.c:1911:37: [-Wimplicit-int-float-conversion] implicit conversion from 'unsigned long' to 'double' may lose precision
 c23-shapes.c:1915:38: [-Wimplicit-int-float-conversion] implicit conversion from 'unsigned long' to 'double' may lose precision
-c23-shapes.c:1935:37: [-Wshift-count-overflow] shift count >= width of type
 c23-shapes.c:2011:30: [-Wimplicit-int-conversion] implicit conversion loses integer precision: 'int' to '_BitInt(17)'
 c23-shapes.c:2016:32: [-Wimplicit-int-conversion] implicit conversion loses integer precision: 'int' to '_BitInt(17)'
 c23-shapes.c:2019:32: [-Wimplicit-int-conversion] implicit conversion loses integer precision: 'int' to '_BitInt(17)'
@@ -7379,7 +7309,6 @@ c23-shapes.c:2094:33: [-Wfloat-conversion] implicit conversion turns floating-po
 c23-shapes.c:2098:32: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'float' to 'bool'
 c23-shapes.c:2104:34: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
 c23-shapes.c:2108:33: [-Wfloat-conversion] implicit conversion turns floating-point number into integer: 'double' to 'bool'
-c23-shapes.c:2114:40: [-Wshift-count-overflow] shift count >= width of type
 gnu17-constants.c:92:26: [-Wliteral-conversion] implicit conversion from 'double' to '_Bool' changes value from 1.0E+10 to true
 gnu17-constants.c:93:30: [-Wliteral-conversion] implicit conversion from 'double' to '_Bool' changes value from 1.0E+10 to true
 gnu17-constants.c:94:27: [-Wliteral-conversion] implicit conversion from 'double' to '_Bool' changes value from 1.0E+10 to true
