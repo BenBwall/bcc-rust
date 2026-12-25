@@ -36,10 +36,17 @@ mod tests {
     /// The written form of the conventions that take an argument.
     const ARGUMENTS: [(&str, &str); 2] = [("regparm", "regparm(2)"), ("pcs", "pcs(\"aapcs\")")];
 
-    /// Each row of the table: the convention and its Clang and GCC target
-    /// sets. rustfmt wraps a long row over several lines, so the rows are
-    /// read from the block with its whitespace collapsed.
-    fn rows() -> Vec<(String, String, String)> {
+    /// How the table's spellings are written around a convention.
+    const SPELLINGS: [(&str, &str, &str); 3] = [
+        ("GNU", "__attribute__((", "))"),
+        ("GNU_SCOPE", "[[gnu::", "]]"),
+        ("CLANG_SCOPE", "[[clang::", "]]"),
+    ];
+
+    /// Each row of the table: the convention, its spelling and its Clang and
+    /// GCC target sets. rustfmt wraps a long row over several lines, so the
+    /// rows are read from the block with its whitespace collapsed.
+    fn rows() -> Vec<(String, String, String, String)> {
         let block = TABLE
             .split("// convention-effects:start")
             .nth(1)
@@ -52,8 +59,14 @@ mod tests {
                 let row = row.trim().strip_suffix(',')?.trim_end().strip_suffix(')')?;
                 let row = row.trim_end().trim_end_matches(',');
                 let (name, rest) = row.strip_prefix('"')?.split_once("\", ")?;
+                let (spelling, rest) = rest.split_once(", ")?;
                 let (clang, gcc) = rest.split_once(", ")?;
-                Some((name.to_owned(), clang.to_owned(), gcc.trim().to_owned()))
+                Some((
+                    name.to_owned(),
+                    spelling.to_owned(),
+                    clang.to_owned(),
+                    gcc.trim().to_owned(),
+                ))
             })
             .collect()
     }
@@ -61,7 +74,7 @@ mod tests {
     #[test]
     fn conventions_are_refused_where_their_compiler_applies_them_and_plain_elsewhere() {
         let rows = rows();
-        assert!(rows.len() >= 20, "{rows:?}");
+        assert!(rows.len() >= 3 * 20, "{rows:?}");
         let mut failures = Vec::new();
         for (target_bit, target) in TARGETS {
             for (identity, gcc) in [("clang", false), ("gcc", true)] {
@@ -75,14 +88,14 @@ mod tests {
                     "{target}: {}",
                     text(&plain.stderr)
                 );
-                for (name, clang_bits, gcc_bits) in &rows {
+                for (name, spelling, clang_bits, gcc_bits) in &rows {
                     let on_target = |bits: &str| bits.split(" | ").any(|bit| bit == target_bit);
                     // A call needs what GCC applies: a convention Clang
-                    // applies nowhere but GCC applies
-                    // (`no_callee_saved_registers`) Clang's own build
-                    // miscompiles, so bcc refuses it by name under the Clang
-                    // identity on every target (GCC is measured on x86-64
-                    // Linux only).
+                    // applies nowhere but GCC applies in this spelling
+                    // (`no_callee_saved_registers` but for `[[clang::]]`)
+                    // Clang's own build miscompiles, so bcc refuses it by
+                    // name under the Clang identity on every target (GCC is
+                    // measured on x86-64 Linux only).
                     let applied = if gcc {
                         on_target(gcc_bits)
                     } else {
@@ -92,10 +105,14 @@ mod tests {
                         .iter()
                         .find(|(convention, _)| convention == name)
                         .map_or(name.as_str(), |(_, written)| written);
+                    let (_, open, close) = SPELLINGS
+                        .iter()
+                        .find(|(table, ..)| table == spelling)
+                        .expect("a known spelling");
                     let output = bcc(
                         identity,
                         target,
-                        &PROBE.replace("ATTR", &format!("__attribute__(({written}))")),
+                        &PROBE.replace("ATTR", &format!("{open}{written}{close}")),
                     );
                     let stderr = text(&output.stderr);
                     let refused = output.status.code() == Some(1)
@@ -108,7 +125,7 @@ mod tests {
                     };
                     if !ok {
                         failures.push(format!(
-                            "{name} {target} {identity} applied={applied}: {stderr}"
+                            "{name} {spelling} {target} {identity} applied={applied}: {stderr}"
                         ));
                     }
                 }

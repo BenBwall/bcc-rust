@@ -218,6 +218,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             // rule, unmeasured.
             let rule = match rule {
                 | catalog::Rule::Convention(convention) => match catalog::applied_convention(
+                    specifier.syntax,
+                    attribute.namespace,
                     attribute.name,
                     self.context.configuration.target(),
                     self.gcc_identity(),
@@ -509,10 +511,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     ///   rejects any other, saying nothing more.
     /// - GCC's `no_callee_saved_registers` changes which registers a call
     ///   preserves: Clang ignores it, and a caller compiled so keeps values in
-    ///   registers a GCC-compiled callee does not preserve. bcc warns as Clang
-    ///   does and refuses the function by name when it generates code, as an
-    ///   attribute needed for a correct call is honored or refused, never
-    ///   dropped.
+    ///   registers a GCC-compiled callee does not preserve. In a spelling GCC
+    ///   applies (`__attribute__`, `[[gnu::]]`; it ignores `[[clang::]]`,
+    ///   `catalog::gcc_applies_convention`) bcc warns as Clang does and refuses
+    ///   the function by name when it generates code, as an attribute needed
+    ///   for a correct call is honored or refused, never dropped.
     ///
     /// Clang: `Parser::ParseAttributeArgsCommon` in
     /// `clang/lib/Parse/ParseDecl.cpp`.
@@ -542,6 +545,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         if attribute.name == "no_callee_saved_registers"
             && specifier.syntax != AttributeSyntax::Msvc
+            && catalog::gcc_applies_convention(
+                specifier.syntax,
+                attribute.namespace,
+                attribute.name,
+            )
         {
             self.refuse(
                 UnsupportedAttribute::CallingConvention,
