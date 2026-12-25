@@ -76,7 +76,9 @@ def add_survey(commands) -> None:
                         help="run only this test file (repeatable)")
     survey.add_argument("--target", default="x86_64-unknown-linux-gnu")
     survey.add_argument("--scripts", default=str(SCRIPTS),
-                        help="directory holding the survey runners (a baseline's own)")
+                        help="the directory holding run_gcc_torture_execute.py and "
+                             "run_gcc_dg_execute.py (a checkout's scripts/, not its root; "
+                             "default: this one's)")
     survey.add_argument("--jobs", type=int, default=3)
     survey.add_argument("--timeout", type=int, default=60)
     survey.add_argument("--memory-max",
