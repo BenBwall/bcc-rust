@@ -273,18 +273,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             EnclosingOperands::Evaluated
         };
         match operands {
-            // GCC expands no builtin in code it folds away: what no level
-            // expands, at once; when it optimizes, what code generation's
-            // fold leaves out, which reads `const` objects as GCC's does
-            // then; else the code around the check is judged at the end of
-            // the function by GCC's rule without optimization, which reads
-            // no object (`Held::Gcc`).
-            | EnclosingOperands::Evaluated
-                if gcc
-                    && (self.gcc_never_expands() || self.gcc_optimizes() && self.folded_away()) => {
-            },
-            | EnclosingOperands::Evaluated if gcc && let Some(anchor) = self.innermost_sizeof() =>
-                self.error_where_gcc_expands(anchor, kind, value.source_vectors),
             // Clang's range check is a `DiagRuntimeBehavior` warning, given
             // only where its control-flow graph reaches the code; it takes
             // an operand that a selection drops, and a

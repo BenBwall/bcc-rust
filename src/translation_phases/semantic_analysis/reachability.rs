@@ -132,8 +132,6 @@ struct DeferredWarning {
     highlights: [SourceVectors; 2],
     /// Whether Clang's graph holds its expression.
     held:       Held,
-    /// An error, not a warning of `group`.
-    hard:       bool,
     /// A check of a full expression's conversions that Clang's walk of its
     /// full expression does not reach ([`completion`]), as in an operand a
     /// selection drops.
@@ -160,10 +158,6 @@ enum Held {
     /// finds it unreachable, even where the walk never comes to it, as in
     /// the bound of a variable-length array in a type name.
     Required,
-    /// It is about what GCC expands without optimizing, which the walk
-    /// decides by GCC's rule (`ConditionRule::Gcc`): reported unless
-    /// the walk finds it unreachable.
-    Gcc,
 }
 
 /// Whether Clang gives the warning `kind` as it finishes a full expression
@@ -294,20 +288,6 @@ struct Flow<'s> {
     /// What Clang's check of the `case` labels asks, when the walk is for
     /// it ([`fallthrough`]).
     fallthrough:   Option<fallthrough::Facts<'s>>,
-    /// The rule the walk decides conditions by.
-    rule:          ConditionRule,
-}
-
-/// Whose rule decides the conditions of a walk.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ConditionRule {
-    /// Clang's graph (`known_conditions`).
-    Clang,
-    /// GCC's, which decides a condition only when it is an integer
-    /// constant expression ([`Analyzer::gcc_value_of`]); when the function
-    /// is optimized (`optimizes`), GCC answers `__builtin_constant_p` only
-    /// late, after it has expanded the builtins it checks.
-    Gcc { optimizes: bool },
 }
 
 /// A statement `break` or `continue` jumps out of.
@@ -357,7 +337,6 @@ impl<'s> Flow<'s> {
             changed:       false,
             leaves:        false,
             fallthrough:   None,
-            rule:          ConditionRule::Clang,
         }
     }
 
@@ -437,7 +416,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             } else {
                 Held::Walked
             },
-            hard: false,
             unchecked: false,
             rejected: false,
         });
@@ -467,35 +445,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             name: None,
             highlights: self.highlights,
             held: Held::Required,
-            hard: false,
-            unchecked: false,
-            rejected: false,
-        });
-    }
-
-    /// Reports error `kind` at the end of the function unless GCC, without
-    /// optimizing, drops the code around `anchor` before it expands a
-    /// builtin there ([`Held::Gcc`]).
-    pub(super) fn error_where_gcc_expands(
-        &mut self,
-        anchor: &'tu Expression<'tu>,
-        kind: SemanticErrorKind,
-        site: SourceVectors,
-    ) {
-        let Some(function) = self.functions.current else {
-            self.error(kind, site, None, None);
-            return;
-        };
-        self.reachability.deferred.push(DeferredWarning {
-            function: function.id,
-            anchor: std::ptr::from_ref(anchor).addr(),
-            group: DiagnosticGroup::ArgumentOutsideRange,
-            kind,
-            site,
-            name: None,
-            highlights: self.highlights,
-            held: Held::Gcc,
-            hard: true,
             unchecked: false,
             rejected: false,
         });
@@ -634,24 +583,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
             }
         }
-        // GCC's checks, walked again by GCC's rule.
-        let mut gcc_flow = Flow::new(scratch);
-        gcc_flow.rule = ConditionRule::Gcc {
-            optimizes: self.gcc_optimizes(),
-        };
-        let mut gcc = false;
-        for warning in deferred
-            .iter()
-            .filter(|w| w.function == function.id && w.held == Held::Gcc)
-        {
-            gcc = true;
-            _ = gcc_flow.anchors.insert(warning.anchor, None);
-        }
-        while gcc {
-            gcc_flow.changed = false;
-            _ = self.flow_statement(&mut gcc_flow, function.syntax.body, true);
-            gcc = gcc_flow.changed;
-        }
         // Each warning was taken only where nothing recovered around it.
         let tainted = std::mem::replace(&mut self.tainted, false);
         // Clang reports them as it finishes the function, after what it
@@ -665,9 +596,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             for warning in &deferred {
                 if warning.function != function.id {
                     analyzer.reachability.deferred.push(*warning);
-                } else if if warning.held == Held::Gcc {
-                    gcc_flow.anchors.get(&warning.anchor).copied().flatten() != Some(false)
-                } else if warning.held == Held::Filter {
+                } else if if warning.held == Held::Filter {
                     // Clang's graph holds no filter, and it takes what it
                     // cannot find as reachable.
                     !completed_expression_check(warning.kind)
@@ -689,17 +618,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     }
                 } {
                     analyzer.with_highlights(warning.highlights, |analyzer| {
-                        if warning.hard {
-                            analyzer.error(warning.kind, warning.site, warning.name, None);
-                        } else {
-                            analyzer.group_diagnostic(
-                                warning.group,
-                                warning.kind,
-                                warning.site,
-                                warning.name,
-                                None,
-                            );
-                        }
+                        analyzer.group_diagnostic(
+                            warning.group,
+                            warning.kind,
+                            warning.site,
+                            warning.name,
+                            None,
+                        );
                     });
                 }
             }
@@ -1048,11 +973,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let facts = if let Some(&facts) = flow.switch_facts.get(&id) {
             facts
         } else {
-            let facts = if let ConditionRule::Gcc { optimizes } = flow.rule {
-                self.gcc_switch_facts(statement, condition, optimizes)
-            } else {
-                self.switch_facts(statement, condition)
-            };
+            let facts = self.switch_facts(statement, condition);
             _ = flow.switch_facts.insert(id, facts);
             facts
         };
@@ -1110,39 +1031,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         || self.covers_enumeration(parsed, &ranges)
                 },
             );
-        }
-        SwitchFacts {
-            value,
-            covered,
-            has_default,
-        }
-    }
-
-    /// [`Self::switch_facts`] by GCC's rule ([`Self::gcc_value_of`]): only
-    /// an integer constant expression condition has a value, and an
-    /// enumeration the labels cover still reaches `default` and the end.
-    fn gcc_switch_facts(
-        &mut self,
-        statement: &'tu Statement<'tu>,
-        condition: ExpressionSlot<'tu>,
-        optimizes: bool,
-    ) -> SwitchFacts {
-        let value = super::statements::slot_expression(condition)
-            .and_then(|e| Self::gcc_value_of(self.expression_info(e), optimizes));
-        let mut has_default = false;
-        let mut covered = false;
-        if let Some(labels) = self.switch_labels(statement) {
-            for &label in labels.labels {
-                has_default |= matches!(label.kind, S::Default(_));
-                let bounds = match label.kind {
-                    | S::Case(bound, _) => self.case_value_range(bound, bound),
-                    | S::CaseRange(range) => self.case_value_range(range.lower, range.upper),
-                    | _ => None,
-                };
-                covered |= value
-                    .zip(bounds)
-                    .is_some_and(|(value, (low, high))| Self::in_case_range(value, low, high));
-            }
         }
         SwitchFacts {
             value,

@@ -47,34 +47,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         flow: &mut Flow<'s>,
         e: &'tu Expression<'tu>,
     ) -> Option<bool> {
-        if let super::ConditionRule::Gcc { optimizes } = flow.rule {
-            return Self::gcc_value_of(self.expression_info(e), optimizes)
-                .map(|value| !value.is_zero());
-        }
         self.known_condition_in(&mut flow.known, e)
-    }
-
-    /// The value GCC's front end and its passes give condition `info`
-    /// before they expand builtins, as measured (the matrix in
-    /// `tests/integration/avx512.rs`,
-    /// `gcc_checks_immediates_in_the_code_its_fold_keeps`): that of an integer
-    /// constant expression, and nothing else, so no condition that reads an
-    /// object, as GCC reads one only when it optimizes (code generation's fold
-    /// then decides). When the function is optimized (`optimizes`), GCC answers
-    /// `__builtin_constant_p` only after it has expanded the builtins, so a
-    /// condition that asks it is not decided either. GCC also folds some
-    /// address comparisons and floating constants, which this leaves undecided:
-    /// their arms are taken for reached.
-    /// C99: §6.6 paragraph 6, p. 95; PDF p. 107. GNU extension: GCC manual,
-    /// "Other Built-in Functions Provided by GCC", `__builtin_constant_p`.
-    pub(super) fn gcc_value_of(
-        info: super::super::ExpressionInfo<'tu>,
-        optimizes: bool,
-    ) -> Option<Integer> {
-        if !info.ice || optimizes && (info.runtime_query || info.late_query) {
-            return None;
-        }
-        info.integer
     }
 
     /// [`Self::known_condition`] with its own cache of what is decided.

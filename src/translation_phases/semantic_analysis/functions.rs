@@ -2816,49 +2816,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
-    /// Whether GCC never expands the code around the innermost `sizeof` (a
-    /// header's immediate check, `__bcc_builtin_ia32_immediate`), at any
-    /// level: the operand `__builtin_choose_expr` does not select, a
-    /// `__builtin_constant_p` operand, and the operand an integer constant
-    /// `&&` or `||` skips. Every `_Generic` association counts as expanded:
-    /// the selected one is, and which one that is is not known yet.
-    /// C99: §6.5.13p4, p. 89; PDF p. 101; §6.5.14p4, p. 89; PDF p. 101.
-    /// GNU extension: GCC manual, "Other Builtins".
-    pub(super) fn gcc_never_expands(&self) -> bool {
-        (self.functions.generic_selections == 0 && self.functions.skipped_operand)
-            || self.functions.selections.unselected
-            || self.in_reference_context(|kind| {
-                matches!(kind, ReferenceContextKind::ConstantQuery { .. })
-            })
-    }
-
-    /// Whether code generation's fold leaves out the code being analyzed:
-    /// after a jump or in an arm a constant condition does not take
-    /// (`dead`, a skipped `?:` arm). It reads `const` objects, as GCC's fold
-    /// does when it optimizes ([`Self::gcc_optimizes`]).
-    pub(super) fn folded_away(&self) -> bool {
-        self.functions.dead
-            || self.in_reference_context(|kind| {
-                matches!(kind, ReferenceContextKind::ConditionalArm { .. })
-            })
-    }
-
-    /// Whether GCC optimizes the function being analyzed: by the level its
-    /// own `optimize` attribute or pragma gives, else the command line's.
-    /// GNU extension: GCC manual, "Common Function Attributes", `optimize`.
-    pub(super) fn gcc_optimizes(&self) -> bool {
-        self.functions
-            .current
-            .and_then(|function| function.binding)
-            .and_then(|binding| {
-                self.functions
-                    .gcc_levels
-                    .get(&self.function_identity(binding))
-                    .copied()
-            })
-            .unwrap_or(self.context.configuration.optimization().0)
-    }
-
     /// Whether Clang reports a warning about what runs (`DiagRuntimeBehavior`)
     /// in the expression being analyzed whether or not its control-flow
     /// graph reaches it: in a `__builtin_constant_p` operand, an association
@@ -4105,10 +4062,6 @@ pub(super) struct State<'tu, 's> {
     /// operand and of each association's expression, with the emission
     /// model's block state at each boundary.
     generic_marks: ArenaMap<'s, usize, ArenaVec<'s, EmissionMark>>,
-    /// Under GCC's identity, whether GCC optimizes each function an
-    /// `optimize` attribute or pragma gives a level of its own, by function
-    /// identity; any other function takes the command line's level.
-    pub(super) gcc_levels: ArenaMap<'s, StringCacheId, bool>,
     /// The warnings held while a generic selection is analyzed.
     held_warnings: ArenaVec<'s, HeldWarning>,
     definition_contexts: ArenaVec<'s, DefinitionContext>,
@@ -4157,7 +4110,6 @@ impl<'s> State<'_, 's> {
             inline_objects: ArenaVec::new_in(scratch),
             outside: [None; 2],
             generic_marks: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            gcc_levels: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             held_warnings: ArenaVec::new_in(scratch),
             definition_contexts: ArenaVec::new_in(scratch),
             optional_local_bindings: ArenaMap::with_hasher_in(FxBuildHasher, scratch),

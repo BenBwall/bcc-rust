@@ -677,8 +677,10 @@ typedef int W __attribute__((vector_size(32)));
             ),
             // Code a constant condition leaves out: Clang's range check, which
             // it gives only where its control-flow graph reaches the code
-            // (but in `__builtin_constant_p` and a selection's operands),
-            // and GCC's checks, made as GCC expands a builtin.
+            // (but in `__builtin_constant_p` and a selection's operands).
+            // The GCC identity checks every evaluated immediate, as `main`
+            // did, though GCC drops dead code before it expands a builtin
+            // (regression sweep of 2026-12-24, O3).
             (
                 "clang",
                 "int f(__m512i a) { int n = 0; n = 0 && (_mm512_extracti32x4_epi32(a, 4))[0]; \
@@ -717,68 +719,8 @@ typedef int W __attribute__((vector_size(32)));
             ),
             (
                 "gcc",
-                "int f(__m512i a) { int n = 0; n = 0 && (_mm512_extracti32x4_epi32(a, 4))[0]; \
-                 return n; }",
-                None,
-            ),
-            (
-                "gcc",
                 "int f(__m512i a) { int n = 0; if (0) { n = (_mm512_extracti32x4_epi32(a, 4))[0]; \
                  } return n; }",
-                None,
-            ),
-            (
-                "gcc",
-                "int f(__m512i a) { int n = 0; return n; n = (_mm512_extracti32x4_epi32(a, \
-                 4))[0]; return n; }",
-                None,
-            ),
-            (
-                "gcc",
-                "int f(__m512i a) { int n = 0; n = __builtin_choose_expr(1, 0, \
-                 (_mm512_extracti32x4_epi32(a, 4))[0]); return n; }",
-                None,
-            ),
-            (
-                "gcc",
-                "int f(__m512i a) { int n = 0; n = \
-                 __builtin_constant_p((_mm512_extracti32x4_epi32(a, 4))[0]); return n; }",
-                None,
-            ),
-            (
-                "gcc",
-                "int f(__m512i a) { int n = 0; n = 1 && (_mm512_extracti32x4_epi32(a, 4))[0]; \
-                 return n; }",
-                Some("the last argument must be a 2-bit immediate"),
-            ),
-            // GCC reads a `const` object's value only when it optimizes:
-            // at `-O0` the arm it guards is expanded, and so is code that
-            // only an arm ending in a jump would leave out, but not in a
-            // function GCC optimizes
-            // (`gcc_checks_immediates_in_the_code_its_fold_keeps`).
-            (
-                "gcc",
-                "int f(__m512i a) { const int n = 0; int r = 0; if (n) { r = 1; } else { return \
-                 0; } r = (_mm512_extracti32x4_epi32(a, 4))[0]; return r; }",
-                Some("the last argument must be a 2-bit immediate"),
-            ),
-            (
-                "gcc",
-                "int f(__m512i a) { const int n = 0; int r = 0; if (n) { r = 1; } int g(void) { \
-                 return 0; } if (n) { r = (_mm512_extracti32x4_epi32(a, 4))[0]; } return r + g(); \
-                 }",
-                Some("the last argument must be a 2-bit immediate"),
-            ),
-            (
-                "gcc",
-                "__attribute__((optimize(\"O2\"))) int f(__m512i a) { const int n = 0; int r = 0; \
-                 if (n) { r = (_mm512_extracti32x4_epi32(a, 4))[0]; } return r; }",
-                None,
-            ),
-            (
-                "gcc",
-                "__attribute__((optimize(\"O0\"))) int f(__m512i a) { static const int n = 0; int \
-                 r = 0; if (n) { r = (_mm512_extracti32x4_epi32(a, 4))[0]; } return r; }",
                 Some("the last argument must be a 2-bit immediate"),
             ),
             // Clang queues its range check for its control-flow graph,
@@ -805,6 +747,23 @@ typedef int W __attribute__((vector_size(32)));
                 "void *f(__m512i v, void *p) { return (int (*)[_mm512_shuffle_epi32(v, 300)[0] + \
                  1]){p}; }",
                 None,
+            ),
+            // Only where bcc's header uses the out-of-range value as Clang's
+            // instruction does (`EXACT_OUT_OF_RANGE` in the header
+            // generator): Clang encodes getmant's `(sign << 2) | interval`,
+            // so a wide interval spills into the sign control, which bcc's
+            // header passes apart. The range error stays.
+            (
+                "clang",
+                "void *f(__m512 v, __m512 *out, void *p) { return (int (*)[(*out = \
+                 _mm512_getmant_ps(v, 20, 0), 1)])p + 1; }",
+                Some("argument value 20 is outside the valid range [0, 15]"),
+            ),
+            (
+                "clang",
+                "unsigned long f(__m512 v, __m512 *out) { return sizeof(int[(*out = \
+                 _mm512_getmant_ps(v, 20, 0), 1)]); }",
+                Some("argument value 20 is outside the valid range [0, 15]"),
             ),
             (
                 "gcc",
@@ -845,280 +804,6 @@ typedef int W __attribute__((vector_size(32)));
             "{}",
             stderr(&masked)
         );
-    }
-
-    /// Which immediate checks GCC makes, as measured: GCC checks an
-    /// immediate when it expands the builtin, after its fold has dropped
-    /// code that cannot run, and what that fold knows depends on the level.
-    /// Without optimization it reads no object, so a `const` local, a
-    /// `static const` object, a string literal's element, a compound
-    /// literal or a statement expression keeps the code it guards, which
-    /// GCC then checks; from `-O1` it reads them too. Each row is a
-    /// condition, then the verdicts, one character per form of `FORMS`
-    /// (1 rejected, 0 accepted, - not a valid program): of GCC at `-O0`, at
-    /// `-O2`, and at `-O2` under `#pragma GCC optimize ("O0")` (GCC 13.3;
-    /// GCC 14.2 for C23's `constexpr`), then of bcc's GCC identity at each.
-    /// Without optimization bcc takes a condition as decided only when it
-    /// is an integer constant expression, so it refuses some code GCC
-    /// drops (an address comparison or a floating constant:
-    /// `docs/research/regression-sweep-2026-12-24.md`, O3), never the
-    /// reverse.
-    #[test]
-    fn gcc_checks_immediates_in_the_code_its_fold_keeps() {
-        use std::fmt::Write as _;
-
-        const FORMS: [&str; 11] = [
-            "if (@) { r = E; }",
-            "r = (@) ? E : r;",
-            "r = (@) && E;",
-            "r = !(@) || E;",
-            "do { } while (0); if (@) { r = E; }",
-            "while (@) { r = E; break; }",
-            "for (; @;) { r = E; break; }",
-            "switch (@) { case 1: r = E; }",
-            "if (k) { return r; r = E; }",
-            "goto L; r = E; L:",
-            "if (k) { __builtin_abort(); r = E; }",
-        ];
-        const E: &str = "(_mm512_shuffle_epi32(a, 300))[0]";
-        // (name, condition, GCC: -O0, -O2, -O2 with O0; bcc: the same)
-        let table: [(&str, &str, [&str; 3], [&str; 3]); 23] = [
-            (
-                "lit",
-                "0",
-                ["00000000000", "00000000000", "00000000000"],
-                ["00000000000", "00000000000", "00000000000"],
-            ),
-            (
-                "enum",
-                "ZE0",
-                ["00000000000", "00000000000", "00000000000"],
-                ["00000000000", "00000000000", "00000000000"],
-            ),
-            (
-                "macro",
-                "ZERO",
-                ["00000000000", "00000000000", "00000000000"],
-                ["00000000000", "00000000000", "00000000000"],
-            ),
-            (
-                "sizeof",
-                "(sizeof(int) == 3)",
-                ["00000000000", "00000000000", "00000000000"],
-                ["00000000000", "00000000000", "00000000000"],
-            ),
-            (
-                "cast",
-                "(int)0.5",
-                ["00000000000", "00000000000", "00000000000"],
-                ["00000000000", "00000000000", "00000000000"],
-            ),
-            (
-                "float",
-                "0.0",
-                ["0000000-000", "0000000-000", "0000000-000"],
-                ["1111111-000", "1110111-000", "1111111-000"],
-            ),
-            (
-                "null_addr",
-                "(&g == 0)",
-                ["00000000000", "00000000000", "00000000000"],
-                ["11111111000", "00000111000", "11111111000"],
-            ),
-            (
-                "addr",
-                "(&g == &h)",
-                ["00000001000", "00000000000", "00000001000"],
-                ["11111111000", "11111111000", "11111111000"],
-            ),
-            (
-                "bcp",
-                "__builtin_constant_p(k)",
-                ["00000000000", "00000000000", "00000000000"],
-                ["00000000000", "11111111000", "00000000000"],
-            ),
-            (
-                "constexpr",
-                "c",
-                ["00000000000", "00000000000", "00000000000"],
-                ["00000000000", "00000000000", "00000000000"],
-            ),
-            (
-                "const_local",
-                "n",
-                ["11111111000", "00000000000", "11111111000"],
-                ["11111111000", "00000111000", "11111111000"],
-            ),
-            (
-                "static_const",
-                "s",
-                ["11111111000", "00000000000", "11111111000"],
-                ["11111111000", "00000111000", "11111111000"],
-            ),
-            (
-                "strindex",
-                "\"\\0\"[0]",
-                ["11111111000", "00000000000", "11111111000"],
-                ["11111111000", "00000111000", "11111111000"],
-            ),
-            (
-                "strderef",
-                "*\"\\0\"",
-                ["11111111000", "00000000000", "11111111000"],
-                ["11111111000", "00000111000", "11111111000"],
-            ),
-            (
-                "strindex2",
-                "\"ab\"[1] - 98",
-                ["11111111000", "00000000000", "11111111000"],
-                ["11111111000", "00000111000", "11111111000"],
-            ),
-            (
-                "widestr",
-                "L\"\\0\"[0]",
-                ["11111111000", "00000000000", "11111111000"],
-                ["11111111000", "00000111000", "11111111000"],
-            ),
-            (
-                "strcast",
-                "*(const char *)\"\\0\"",
-                ["11111111000", "00000000000", "11111111000"],
-                ["11111111000", "00000111000", "11111111000"],
-            ),
-            (
-                "complit_chars",
-                "(char[]){\"\\0\"}[0]",
-                ["11111111000", "00000000000", "11111111000"],
-                ["11111111000", "00000111000", "11111111000"],
-            ),
-            (
-                "complit_ints",
-                "((int[]){0})[0]",
-                ["11111111000", "00000000000", "11111111000"],
-                ["11111111000", "00000111000", "11111111000"],
-            ),
-            (
-                "complit_const_ints",
-                "((const int[]){0})[0]",
-                ["11111111000", "00000000000", "11111111000"],
-                ["11111111000", "00000111000", "11111111000"],
-            ),
-            (
-                "complit_struct",
-                "((struct S){0}).x",
-                ["11111111000", "00000000000", "11111111000"],
-                ["11111111000", "00000111000", "11111111000"],
-            ),
-            (
-                "complit_const_struct",
-                "((const struct S){0}).x",
-                ["11111111000", "00000000000", "11111111000"],
-                ["11111111000", "00000111000", "11111111000"],
-            ),
-            (
-                "stmtexpr",
-                "({ n; })",
-                ["11111111000", "00000000000", "11111111000"],
-                ["11111111000", "00000111000", "11111111000"],
-            ),
-        ];
-        for (name, _, gcc, bcc) in table {
-            for (gcc, bcc) in gcc.iter().zip(bcc) {
-                assert!(
-                    gcc.chars()
-                        .zip(bcc.chars())
-                        .all(|(gcc, bcc)| gcc != '1' || bcc == '1'),
-                    "{name}: bcc must refuse whatever GCC refuses"
-                );
-            }
-        }
-        for (column, level, pragma) in [(0, "-O0", false), (1, "-O2", false), (2, "-O2", true)] {
-            for std in ["-std=gnu17", "-std=gnu23"] {
-                let mut text = String::new();
-                if pragma {
-                    text += "#pragma GCC optimize (\"O0\")\n";
-                }
-                text += "#include <immintrin.h>\n#define ZERO 0\nenum { ZE0 };\nint g, h;\nstatic \
-                         const int s = 0;\nstruct S { int x; };\n";
-                let mut expected = Vec::new();
-                for (name, condition, _, bcc) in table {
-                    if (name == "constexpr") != (std == "-std=gnu23") {
-                        continue;
-                    }
-                    for (index, (form, verdict)) in
-                        FORMS.iter().zip(bcc[column].chars()).enumerate()
-                    {
-                        if verdict == '-' {
-                            continue;
-                        }
-                        let line = text.lines().count() + 1;
-                        let constexpr = if name == "constexpr" {
-                            "constexpr int c = 0; "
-                        } else {
-                            ""
-                        };
-                        _ = writeln!(
-                            text,
-                            "int f_{name}_{index}(__m512i a, int k) {{ const int n = 0; \
-                             {constexpr}int r = 0; {} return r; }}",
-                            form.replace('E', E).replace('@', condition),
-                        );
-                        if verdict == '1' {
-                            expected.push(line);
-                        }
-                    }
-                }
-                // A function's own `optimize` attribute decides for its code.
-                if std == "-std=gnu17" && !pragma {
-                    let (own, verdict) = if level == "-O0" {
-                        ("O2", '0')
-                    } else {
-                        ("O0", '1')
-                    };
-                    let line = text.lines().count() + 1;
-                    _ = writeln!(
-                        text,
-                        "__attribute__((optimize(\"{own}\"))) int f_own(__m512i a) {{ const int n \
-                         = 0; int r = 0; if (n) {{ r = {E}; }} return r; }}"
-                    );
-                    if verdict == '1' {
-                        expected.push(line);
-                    }
-                }
-                let output = bcc(
-                    &[
-                        "--compiler-identity=gcc",
-                        std,
-                        level,
-                        "-mavx512f",
-                        "-fmax-errors=0",
-                        "-fsyntax-only",
-                    ],
-                    &text,
-                );
-                let errors = stderr(&output);
-                let mut rejected: Vec<usize> = errors
-                    .lines()
-                    .filter_map(|line| {
-                        let place = line.trim_start().strip_prefix("--> ")?;
-                        let mut parts = place.rsplitn(3, ':');
-                        _ = parts.next();
-                        parts.next()?.parse().ok()
-                    })
-                    .collect();
-                rejected.sort_unstable();
-                rejected.dedup();
-                assert_eq!(
-                    rejected, expected,
-                    "{level} {pragma} {std}:\n{text}\n{errors}"
-                );
-                assert_eq!(
-                    output.status.success(),
-                    expected.is_empty(),
-                    "{level} {std}"
-                );
-            }
-        }
     }
 
     /// GCC's VAES does not bring AES, and its VAES intrinsics need only
