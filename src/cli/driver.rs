@@ -100,17 +100,7 @@ pub(super) fn run(args: &Cli, matches: &ArgMatches) -> Result<i32, MainError> {
         .iter()
         .filter(|input| !matches!(input, Input::Link(_) | Input::LinkerOperand(_)))
         .count();
-    let stage = if args.driver.preprocess || args.driver.dependencies.is_some() {
-        Stage::Preprocess
-    } else if generation.assembly {
-        Stage::Assemble
-    } else if generation.object {
-        Stage::Compile
-    } else if generation.output_path.is_some() && generation.emit.is_none() {
-        Stage::Link
-    } else {
-        Stage::Inspect
-    };
+    let stage = Stage::of(args);
     // Another linker than the bundled LLD is the system's, which only a
     // Linux target's link through the bundled clang can run soundly.
     if stage == Stage::Link
@@ -337,6 +327,74 @@ const fn combine(status: i32, job: i32) -> i32 {
     if status == 0 { job } else { status }
 }
 
+/// The dependency files the run writes, named as each job names them
+/// ([`dependencies::request_at`] with the job's own names): `-MF`'s file,
+/// the output's or the input's `.d` beside `-E`, `-S` and `-c`, a link's
+/// rule after GCC's dump base (`a-f.d`) or the output, and TCC's one rule
+/// for a whole link. The memory report may be none of them.
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_methods,
+    reason = "The names are startup paths beside clap's, checked once before any job."
+)]
+pub(super) fn dependency_files(args: &Cli) -> Vec<std::path::PathBuf> {
+    let driver = &args.driver;
+    let only = driver.dependencies.is_some();
+    if !only && driver.write_dependencies.is_none() {
+        return Vec::new();
+    }
+    let stage = Stage::of(args);
+    let output = args.code_generation.output_path.as_deref();
+    let mut files = Vec::new();
+    let tcc = crate::configuration::CompilerIdentity::from(args.compiler_identity)
+        == crate::configuration::CompilerIdentity::Tcc;
+    if stage == Stage::Link
+        && tcc
+        && let Some(output) = output
+    {
+        if let Ok(Some(request)) = dependencies::request_link(args, output) {
+            files.extend(request.destination().map(std::path::Path::to_path_buf));
+        }
+        return files;
+    }
+    for input in &args.input.input_files {
+        if input.as_path() == std::path::Path::new("-") || kind(input) == InputKind::Link {
+            continue;
+        }
+        let object;
+        let base;
+        let names = match stage {
+            | Stage::Inspect => continue,
+            | Stage::Preprocess if only => DependencyNames::default(),
+            | Stage::Preprocess => DependencyNames {
+                file:   output,
+                target: None,
+            },
+            | Stage::Assemble | Stage::Compile => {
+                let Ok(path) = output_or_stem(output, input, "o") else {
+                    continue;
+                };
+                object = path;
+                DependencyNames {
+                    file:   Some(&object),
+                    target: Some(&object),
+                }
+            },
+            | Stage::Link => {
+                let Some(output) = output else {
+                    continue;
+                };
+                base = link::default_output_base(args, input);
+                link::rule_names(args, output, base.as_deref())
+            },
+        };
+        if let Ok(Some(request)) = dependencies::request_at(args, Some(input), only, names) {
+            files.extend(request.destination().map(std::path::Path::to_path_buf));
+        }
+    }
+    files
+}
+
 /// The last stage a run reaches.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Stage {
@@ -350,4 +408,22 @@ enum Stage {
     Compile,
     /// `-o` alone.
     Link,
+}
+
+impl Stage {
+    /// The stage `args` asks for.
+    fn of(args: &Cli) -> Self {
+        let generation = &args.code_generation;
+        if args.driver.preprocess || args.driver.dependencies.is_some() {
+            Self::Preprocess
+        } else if generation.assembly {
+            Self::Assemble
+        } else if generation.object {
+            Self::Compile
+        } else if generation.output_path.is_some() && generation.emit.is_none() {
+            Self::Link
+        } else {
+            Self::Inspect
+        }
+    }
 }

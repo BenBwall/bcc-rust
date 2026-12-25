@@ -2674,6 +2674,8 @@ struct Analyzer<'a, 'tu, 's> {
     optimize_ignored:         u8,
     /// The general register each GNU local register variable names.
     register_variables:       ArenaMap<'s, usize, u8>,
+    /// The SSE register each GNU local register variable in one names.
+    sse_register_variables:   ArenaMap<'s, usize, u8>,
     /// The register of each GNU global register variable, by the
     /// variable's name, in declaration order.
     global_registers:         ArenaVec<'s, global_registers::GlobalRegister>,

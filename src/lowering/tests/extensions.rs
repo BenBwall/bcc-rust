@@ -440,10 +440,31 @@ fn automatic_asm_labels_are_local_register_variables() {
     }
 }
 
+/// A local register variable in an SSE register places an `x` operand
+/// there, under both identities: `{xmm1}` for a `double`.
+/// GNU extension: GCC manual, "Local Register Variables".
+#[test]
+fn sse_register_variables_place_their_operands() {
+    use crate::configuration::{
+        CompilerConfiguration,
+        CompilerIdentity,
+    };
+    for identity in [CompilerIdentity::Gcc, CompilerIdentity::Clang] {
+        let source = "double f(double v){register double d __asm__(\"xmm1\")=v; __asm__(\"addsd \
+                      %%xmm1,%%xmm1\":\"+x\"(d)); return d;}";
+        let text = lower_with(
+            source,
+            CompilerConfiguration::default().with_compiler_identity(identity),
+        )
+        .unwrap_or_else(|errors| panic!("{identity:?}: {errors:?}"));
+        assert!(text.contains("out \"{xmm1}\" f64"), "{identity:?}: {text}");
+    }
+}
+
 /// A local register variable whose register an operand cannot take, or
-/// that is no general register, is refused rather than left in another
-/// register: SSE, x87 and MMX registers, `%rsp` outside `r`, and under
-/// Clang's rules the high bytes `ah`-`dh`.
+/// that is no general or SSE register, is refused rather than left in
+/// another register: x87 and MMX registers, an SSE register for `r`,
+/// `%rsp` outside `r`, and under Clang's rules the high bytes `ah`-`dh`.
 #[test]
 fn unplaceable_register_variable_operands_are_refused() {
     use crate::configuration::{
@@ -453,13 +474,8 @@ fn unplaceable_register_variable_operands_are_refused() {
     for (identity, source) in [
         (
             CompilerIdentity::Gcc,
-            "double f(double v){register double d __asm__(\"xmm1\")=v; __asm__(\"addsd \
-             %%xmm1,%%xmm1\":\"+x\"(d)); return d;}",
-        ),
-        (
-            CompilerIdentity::Clang,
-            "double f(double v){register double d __asm__(\"xmm1\")=v; __asm__(\"addsd \
-             %%xmm1,%%xmm1\":\"+x\"(d)); return d;}",
+            "double f(double v){register double d __asm__(\"xmm1\")=v; __asm__(\"\":\"+r\"(d)); \
+             return d;}",
         ),
         (
             CompilerIdentity::Gcc,

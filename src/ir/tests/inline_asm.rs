@@ -41,12 +41,49 @@ block0(v0: f80, v1: f80, v2: ptr, v3: f64):
 }
 ";
 
+/// 32- and 64-byte vectors in `%ymm` and `%zmm` registers: each operand is
+/// the address of its object, an output and its tied input included.
+/// GNU extension: GCC manual, "Machine Constraints", x86 family.
+const VECTORS: &str = "\
+function @h(ptr, ptr, ptr) external {
+block0(v0: ptr, v1: ptr, v2: ptr):
+    asm \"vpaddq $2, $1, $0\" (out \"x32\" ptr bytes 32 v2, in \"x32\" ptr bytes 32 v0, in \"v32\" \
+                       ptr bytes 32 v1) clobber(xmm1)
+    asm \"vpaddq ${0:t}, ${0:g}, ${0:x}\" (out \"v64\" ptr bytes 64 v2, in \"0\" ptr bytes 64 v2) \
+                       clobber(xmm16, k1)
+    asm \"\" (out \"{ymm3}\" ptr bytes 32 v2, in \"{zmm19}\" ptr bytes 64 v0)
+    return
+}
+";
+
+/// Operands a local register variable places in its SSE register.
+/// GNU extension: GCC manual, "Local Register Variables".
+const SSE_REGISTERS: &str = "\
+function @k(f64, i128) external {
+block0(v0: f64, v1: i128):
+    asm \"\" (in \"{xmm3}\" f64 v0, in \"{xmm15}\" i128 v1)
+    return
+}
+";
+
 #[test]
 fn inline_asm_round_trips_and_verifies() {
     assert_round_trip(ASM);
     assert!(verify_text(ASM).is_empty(), "{:?}", verify_text(ASM));
     assert_round_trip(X87);
     assert!(verify_text(X87).is_empty(), "{:?}", verify_text(X87));
+    assert_round_trip(VECTORS);
+    assert!(
+        verify_text(VECTORS).is_empty(),
+        "{:?}",
+        verify_text(VECTORS)
+    );
+    assert_round_trip(SSE_REGISTERS);
+    assert!(
+        verify_text(SSE_REGISTERS).is_empty(),
+        "{:?}",
+        verify_text(SSE_REGISTERS)
+    );
 }
 
 #[test]
@@ -105,6 +142,22 @@ fn verifier_keeps_the_operand_rules() {
         (
             "asm \"\" (in \"x\" i32 v0)",
             "an SSE register holds a f32, f64, f128 or i128",
+        ),
+        (
+            "asm \"\" (in \"x32\" i32 v0)",
+            "a vector register holds the 32 or 64 bytes at a ptr",
+        ),
+        (
+            "asm \"\" (in \"v64\" ptr bytes 32 v1)",
+            "a vector register holds the 32 or 64 bytes at a ptr",
+        ),
+        (
+            "asm \"\" (in \"{xmm3}\" i32 v0)",
+            "an SSE register holds a f32, f64, f128 or i128",
+        ),
+        (
+            "asm \"\" (in \"{ymm3}\" ptr bytes 64 v1)",
+            "a vector register holds the 32 or 64 bytes at a ptr",
         ),
         (
             "asm \"\" (in \"t\" i32 v0)",

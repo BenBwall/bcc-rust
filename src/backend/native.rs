@@ -344,6 +344,12 @@ fn emit<'m>(
             requested: target.triple(),
         });
     }
+    // The listing writes each operand in AT&T syntax, which an Intel
+    // template (`-masm=intel`, whose `{att|intel}` alternative lowering
+    // chose) would read in the wrong order and form.
+    if code.intel_syntax && module.has_inline_asm() {
+        return Err(NativeError::IntelInlineAsm);
+    }
     if target.is_wasm() {
         return Err(NativeError::WasmTarget);
     }
@@ -437,6 +443,7 @@ fn emit<'m>(
             listing,
         });
     }
+    emitter.intel_syntax = code.intel_syntax;
     emitter.header()?;
     let mut scratch = Bump::new();
     let indirect_returns_twice = module.returns_twice_escapes();
@@ -571,6 +578,14 @@ pub(crate) enum NativeError<'m> {
          with clang"
     )]
     ObjectInlineAsm,
+    /// `-masm=intel` with inline assembly: the native back end writes each
+    /// operand of a template in AT&T syntax, which an Intel-syntax template
+    /// would read in the wrong order and form, so it refuses the module.
+    #[error(
+        "not yet supported by the native back end: inline assembly with -masm=intel, whose \
+         operands it writes in AT&T syntax; compile it with --backend=llvm"
+    )]
+    IntelInlineAsm,
 }
 
 impl<'m> From<Unsupported<'m>> for NativeError<'m> {

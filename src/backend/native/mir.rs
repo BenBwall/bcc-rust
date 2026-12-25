@@ -613,6 +613,9 @@ pub(crate) enum AsmLocation {
     /// The x87 stack register `%st(n)`.
     /// GNU extension: GCC manual, "x86 Floating-Point asm Operands".
     X87(u8),
+    /// A vector register holding 32 or 64 bytes: `%ymmN` or `%zmmN`.
+    /// GNU extension: GCC manual, "Machine Constraints", x86 family.
+    Vector(PReg, u8),
     /// A flag output, which the template cannot name.
     None,
 }
@@ -622,7 +625,8 @@ impl AsmLocation {
     /// (`%ah`-`%bh`), `w`, `k`, `q`, `V` (the 64-bit name without `%`), `z`
     /// (the size suffix), `a` (as an address) and `x` for registers; `a` and
     /// `H` (eight bytes on) and the ignored size letters for memory; `c`, `P`,
-    /// `p`, `a` (without `$`) and `n` (negated) for immediates.
+    /// `p`, `a` (without `$`) and `n` (negated) for immediates; `x`, `t` and
+    /// `g` (the `%xmm`, `%ymm` and `%zmm` names) for vector registers.
     /// GNU extension: GCC manual, "x86 Operand Modifiers".
     pub(crate) fn writes(self, modifier: Option<u8>) -> bool {
         let Some(modifier) = modifier else {
@@ -633,12 +637,14 @@ impl AsmLocation {
                 | b'b' | b'w' | b'k' | b'q' | b'V' | b'z' | b'a' =>
                     register.class() == RegClass::Gpr,
                 | b'h' => register.index() < 4,
-                | b'x' => register.class() == RegClass::Xmm,
+                | b'x' | b't' | b'g' => register.class() == RegClass::Xmm,
                 | _ => false,
             },
             | Self::Mem(_) => matches!(modifier, b'a' | b'H' | b'b' | b'w' | b'k' | b'q'),
             | Self::Imm(_) => matches!(modifier, b'c' | b'P' | b'p' | b'a' | b'n'),
             | Self::Symbol(..) => matches!(modifier, b'c' | b'P' | b'p' | b'a'),
+            // The register's `%xmm`, `%ymm` or `%zmm` name.
+            | Self::Vector(..) => matches!(modifier, b'x' | b't' | b'g'),
             | Self::X87(_) | Self::None => false,
         }
     }

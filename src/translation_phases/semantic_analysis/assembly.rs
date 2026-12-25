@@ -528,6 +528,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 expression: operand.expression,
                 role,
                 kind,
+                constraint: operand.constraint.contents,
                 early_clobber: constraint.early_clobber,
             });
         }
@@ -587,6 +588,22 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         .iter()
                         .position(|&known| known == Some(name)),
                 };
+                // A `+` output is already an input of its own; GCC and Clang
+                // refuse a second input tied to it.
+                if output.is_some_and(|output| {
+                    constraints[output]
+                        .get(column)
+                        .is_some_and(|tied| tied.role == Some(AsmRole::Update))
+                }) {
+                    // GCC reports the statement, Clang the constraint.
+                    return Err(
+                        if self.context.configuration.compiler_identity().rules() == RuleSet::Gcc {
+                            (AsmFault::TiedUpdate, asm.source_vectors, None)
+                        } else {
+                            at_constraint(AsmFault::TiedUpdate)
+                        },
+                    );
+                }
                 let output = output
                     .filter(|&output| {
                         matches!(
@@ -594,6 +611,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             Some(AsmOperandKind::Register(
                                 AsmRegisterClass::General(_)
                                     | AsmRegisterClass::Sse
+                                    | AsmRegisterClass::Vector { .. }
                                     | AsmRegisterClass::Other(_)
                             ))
                         )
@@ -659,7 +677,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
             // GCC's front end makes the object of an operand that must be
             // in memory addressable.
-            if constraint.general == 0 && !constraint.sse && constraint.other.is_none() {
+            if constraint.general == 0 && constraint.sse.is_none() && constraint.other.is_none() {
                 self.note_gcc_addressable(info.expression);
             }
             return Ok(AsmOperandKind::Memory);
@@ -717,7 +735,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
             // GCC's front end makes the object of an operand that must be
             // in memory addressable.
-            if constraint.general == 0 && !constraint.sse && constraint.other.is_none() {
+            if constraint.general == 0 && constraint.sse.is_none() && constraint.other.is_none() {
                 self.note_gcc_addressable(info.expression);
             }
             return Ok(AsmOperandKind::Memory);
@@ -754,7 +772,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 float == target_float && (!float || bits == target),
             | _ =>
                 value == self.value_type_of(output_info.ty)
-                    && (self.arithmetic(value) || self.sse_quadword(value)),
+                    && (self.arithmetic(value)
+                        || self.sse_quadword(value)
+                        || self.wide_vector(value)),
         };
         if !fits {
             return Err(AsmFault::TiedType);
@@ -791,6 +811,35 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             {
                 expression = inner;
             }
+            // Under GCC's rules an SSE register variable conflicts with a
+            // clobber of any width of its register (`"xmm3"` for a variable
+            // in `%ymm3`, one hard register); Clang checks only the general
+            // registers' names and passes the rest to LLVM.
+            let sse_placed = gcc
+                && matches!(
+                    facts.kind,
+                    AsmOperandKind::Register(
+                        AsmRegisterClass::Sse | AsmRegisterClass::Vector { .. }
+                    ) | AsmOperandKind::Tied(_)
+                );
+            if sse_placed
+                && let Some(binding) = self.expression_info(expression).binding
+                && let Some(&register) = self.sse_register_variables.get(&binding)
+                && clobbers.sse & (1 << register) != 0
+            {
+                // GCC reports the statement, Clang the operand.
+                let source = if gcc {
+                    asm.source_vectors
+                } else {
+                    operand.expression.source_vectors
+                };
+                self.assembly_error(
+                    AsmFault::RegisterVariableClobbered,
+                    source,
+                    variable_name(expression),
+                );
+                return false;
+            }
             if placed && let Some(binding) = self.expression_info(expression).binding {
                 let register = self.register_variables.get(&binding).copied().or(
                     match self.global_register_of(binding) {
@@ -801,7 +850,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 let source = operand.expression.source_vectors;
                 match register {
                     | Some(register) if clobbers.general & (1 << register) != 0 => {
-                        self.assembly_error(AsmFault::RegisterVariableClobbered, source, None);
+                        // GCC reports the statement, Clang the clobber.
+                        let at = if gcc {
+                            asm.source_vectors
+                        } else {
+                            self.general_clobber(asm, register).unwrap_or(source)
+                        };
+                        self.assembly_error(
+                            AsmFault::RegisterVariableClobbered,
+                            at,
+                            variable_name(expression),
+                        );
                         return false;
                     },
                     | Some(_) => {},
@@ -846,7 +905,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.global_register_of(binding)
                 && clobbers & (1 << register) != 0
             {
-                self.assembly_error(AsmFault::RegisterVariableClobbered, source, None);
+                let name = self.bindings[binding].name.name;
+                self.assembly_error(AsmFault::RegisterVariableClobbered, source, Some(name));
             }
         }
     }
@@ -855,6 +915,29 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// alternatives are chosen; [`Self::check_assembly`] reports a clobber
     /// that names no register afterwards.
     fn x87_clobbers(&self, asm: &'tu Asm<'tu>) -> u8 {
+        self.clobbers_of(asm).x87
+    }
+
+    /// Where the first clobber of general register `register` is written.
+    fn general_clobber(&self, asm: &'tu Asm<'tu>, register: u8) -> Option<SourceVectors> {
+        asm.clobbers.iter().find_map(|token| {
+            let TokenType::String(StringTokenType::String(id)) = token.kind else {
+                return None;
+            };
+            let name = self.context.literal_text_in(self.scratch, id, false)?;
+            let mut clobbers = AsmClobbers::default();
+            _ = registers::clobber(
+                name,
+                self.context.configuration.compiler_identity().rules(),
+                &mut clobbers,
+            );
+            (clobbers.general & (1 << register) != 0).then_some(token.source_vectors)
+        })
+    }
+
+    /// The registers the statement's clobbers name, read before the
+    /// operands' alternatives are chosen.
+    fn clobbers_of(&self, asm: &'tu Asm<'tu>) -> AsmClobbers {
         let mut clobbers = AsmClobbers::default();
         for token in asm.clobbers {
             if let TokenType::String(StringTokenType::String(id)) = token.kind
@@ -867,7 +950,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 );
             }
         }
-        clobbers.x87
+        clobbers
     }
 
     /// Checks the x87 operands (`t`, `u`, `f`) against GCC's register-stack
@@ -930,8 +1013,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if constraint.general != 0 && self.assembly_register_bits(ty).is_some() {
             return Some(AsmRegisterClass::General(constraint.general));
         }
-        if constraint.sse && (self.assembly_register_bits(ty).is_some() || self.sse_quadword(ty)) {
+        if constraint.sse.is_some()
+            && (self.assembly_register_bits(ty).is_some() || self.sse_quadword(ty))
+        {
             return Some(AsmRegisterClass::Sse);
+        }
+        if constraint.sse.is_some() && self.wide_vector(ty) {
+            return Some(AsmRegisterClass::Vector {
+                extended: constraint.sse == Some(constraints::SseRegisters::Extended),
+            });
         }
         let arithmetic = self.arithmetic(ty) || self.pointer_target(ty).is_some();
         constraint
@@ -994,6 +1084,20 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             )
     }
 
+    /// Whether `ty` is a vector of 32 or 64 bytes, which a `%ymm` or `%zmm`
+    /// register holds whole; lowering checks that the function has AVX or
+    /// AVX-512F for it.
+    /// GNU extension: GCC manual, "Machine Constraints", x86 family (`x`,
+    /// `v`).
+    fn wide_vector(&self, ty: TypeId) -> bool {
+        let ty = self.value_type_of(ty);
+        self.vector(ty).is_some()
+            && self
+                .types
+                .layout(ty)
+                .is_some_and(|layout| matches!(layout.size, 32 | 64))
+    }
+
     /// Whether `ty` is an array, structure or union, whose object a register
     /// operand moves as its bytes.
     fn byte_aggregate(&self, ty: TypeId) -> bool {
@@ -1009,7 +1113,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// general registers or an SSE register in GCC and Clang, which bcc
     /// does not model, as it does not for `__int128`.
     fn impossible_register(&self, ty: TypeId, constraint: &Constraint<'_>) -> bool {
-        let register = constraint.general != 0 || constraint.sse || constraint.other.is_some();
+        let register =
+            constraint.general != 0 || constraint.sse.is_some() || constraint.other.is_some();
         register
             && self.byte_aggregate(ty)
             && !matches!(
@@ -1141,6 +1246,8 @@ pub(crate) enum AsmFault {
     /// A variable that is const, or has a const member, as an output.
     ReadOnlyVariable,
     TiedOperand,
+    /// An input tied to a `+` output, which is an input already.
+    TiedUpdate,
     TiedType,
     UnknownRegister,
     ClobberConflict,
@@ -1179,6 +1286,7 @@ impl AsmFault {
             | Self::OutputConstraint
             | Self::InputConstraint
             | Self::TiedOperand => "invalid constraint",
+            | Self::TiedUpdate => "matching constraint names a '+' output",
             | Self::OutputLvalue | Self::InputLvalue => "not an addressable lvalue",
             | Self::ReadOnlyVariable => "read-only variable",
             | Self::ImpossibleOutput | Self::ImpossibleInput => "no register has its size",
@@ -1276,6 +1384,11 @@ impl AsmFault {
                 "invalid lvalue in asm output",
                 "C99 §6.5.16p2: an output is a modifiable lvalue, as an assignment's left \
                  operand; the variable is const or has a const member",
+            ),
+            | Self::TiedUpdate => (
+                "invalid input constraint in asm: the output it matches is read and written",
+                "GNU Extended Asm: a '+' output is also an input; no other input may name it in a \
+                 matching constraint",
             ),
             | Self::TiedOperand => (
                 "invalid matching constraint",

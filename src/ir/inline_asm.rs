@@ -97,8 +97,22 @@ impl InlineAsm<'_> {
                 | C::General(_)
                     if !(ty == Type::Ptr || (ty.is_int() && ty != Type::I1 && ty.bits() <= 64)) =>
                     Some("a general register holds an integer or pointer of at most 64 bits"),
-                | C::Sse if !matches!(ty, Type::F32 | Type::F64 | Type::F128 | Type::I128) =>
+                | C::Sse | C::SseRegister(_)
+                    if !matches!(ty, Type::F32 | Type::F64 | Type::F128 | Type::I128) =>
                     Some("an SSE register holds a f32, f64, f128 or i128"),
+                | C::SseRegister(register) if register >= 32 =>
+                    Some("an SSE register is numbered below 32"),
+                | C::Vector { bytes, .. }
+                    if ty != Type::Ptr
+                        || !matches!(bytes, 32 | 64)
+                        || operand.bytes != u32::from(bytes) =>
+                    Some("a vector register holds the 32 or 64 bytes at a ptr"),
+                | C::Vector {
+                    extended,
+                    register: Some(register),
+                    ..
+                } if register >= 32 || extended != (register >= 16) =>
+                    Some("a vector register is numbered below 32, extended from 16"),
                 | C::X87(class) if class > C::X87_ANY => Some("an x87 class is unknown"),
                 | C::X87(_) if !matches!(ty, Type::F32 | Type::F64 | Type::F80) =>
                     Some("an x87 register holds a f32, f64 or f80"),
@@ -110,7 +124,14 @@ impl InlineAsm<'_> {
                     | _ if operand.output => Some("a tied operand is an output"),
                     | Some(tied)
                         if (output as usize) < outputs
-                            && matches!(tied.constraint, C::General(_) | C::Sse | C::X87(_))
+                            && matches!(
+                                tied.constraint,
+                                C::General(_)
+                                    | C::Sse
+                                    | C::SseRegister(_)
+                                    | C::Vector { .. }
+                                    | C::X87(_)
+                            )
                             && tied.ty == ty =>
                         None,
                     | _ => Some("a tied input names no register output of its type"),
@@ -241,6 +262,23 @@ pub(crate) enum AsmConstraint {
     General(u16),
     /// An SSE register.
     Sse,
+    /// The SSE register of this number, `%xmm0`-`%xmm31`, as a GNU local
+    /// register variable places its operand; otherwise as [`Self::Sse`].
+    /// GNU extension: GCC manual, "Local Register Variables".
+    SseRegister(u8),
+    /// A `%ymm` (32 bytes) or `%zmm` (64 bytes) register holding the vector
+    /// at the operand's `ptr`: loaded from it before the assembly for an
+    /// input, stored to it after for an output. `extended` is GCC's `v`,
+    /// which also allows `%zmm16`-`%zmm31`; `register` the one register a
+    /// local register variable names, `extended` then saying whether it is
+    /// one of those. The operand's `ty` is `ptr` and its `bytes` the
+    /// vector's. GNU extension: GCC manual, "Machine Constraints", x86
+    /// family (`x`, `v`), and "Local Register Variables".
+    Vector {
+        bytes:    u8,
+        extended: bool,
+        register: Option<u8>,
+    },
     /// An x87 stack register: [`Self::X87_TOP`] for `%st(0)` (GCC's `t`),
     /// [`Self::X87_SECOND`] for `%st(1)` (`u`), [`Self::X87_ANY`] for any
     /// (`f`). GNU extension: GCC manual, "Machine Constraints", x86 family.
@@ -389,6 +427,15 @@ impl fmt::Display for AsmConstraint {
                 f.write_str("}")
             },
             | Self::Sse => f.write_str("x"),
+            | Self::SseRegister(register) => write!(f, "{{xmm{register}}}"),
+            | Self::Vector {
+                bytes,
+                register: Some(register),
+                ..
+            } => write!(f, "{{{}mm{register}}}", if bytes == 64 { 'z' } else { 'y' }),
+            | Self::Vector {
+                bytes, extended, ..
+            } => write!(f, "{}{bytes}", if extended { 'v' } else { 'x' }),
             | Self::X87(Self::X87_TOP) => f.write_str("t"),
             | Self::X87(Self::X87_SECOND) => f.write_str("u"),
             | Self::X87(_) => f.write_str("f"),
@@ -406,6 +453,11 @@ impl AsmConstraint {
         Some(match text {
             | "r" => Self::General(Self::ANY_GENERAL),
             | "x" => Self::Sse,
+            | "x32" | "x64" | "v32" | "v64" => Self::Vector {
+                bytes:    text[1..].parse().ok()?,
+                extended: text.starts_with('v'),
+                register: None,
+            },
             | "t" => Self::X87(Self::X87_TOP),
             | "u" => Self::X87(Self::X87_SECOND),
             | "f" => Self::X87(Self::X87_ANY),
@@ -415,6 +467,19 @@ impl AsmConstraint {
                 if let Some(condition) = text.strip_prefix("@cc") {
                     let index = CONDITIONS.iter().position(|&known| known == condition)?;
                     Self::Flag(u8::try_from(index).ok()?)
+                } else if let Some((bytes, register)) = text
+                    .strip_prefix('{')
+                    .and_then(|t| t.strip_suffix('}'))
+                    .and_then(sse_register)
+                {
+                    match bytes {
+                        | 16 => Self::SseRegister(register),
+                        | _ => Self::Vector {
+                            bytes,
+                            extended: register >= 16,
+                            register: Some(register),
+                        },
+                    }
                 } else if let Some(names) = text.strip_prefix('{').and_then(|t| t.strip_suffix('}'))
                 {
                     let mut mask = 0_u16;
@@ -428,6 +493,23 @@ impl AsmConstraint {
                 },
         })
     }
+}
+
+/// The bytes and number of an SSE register's name, `xmm3` (16), `ymm3`
+/// (32) or `zmm3` (64), below 32.
+fn sse_register(name: &str) -> Option<(u8, u8)> {
+    let (bytes, number) = if let Some(number) = name.strip_prefix("xmm") {
+        (16, number)
+    } else if let Some(number) = name.strip_prefix("ymm") {
+        (32, number)
+    } else {
+        (64, name.strip_prefix("zmm")?)
+    };
+    if number.is_empty() || (number.len() > 1 && number.starts_with('0')) {
+        return None;
+    }
+    let register: u8 = number.parse().ok()?;
+    (register < 32).then_some((bytes, register))
 }
 
 /// A piece of a template in LLVM's syntax.

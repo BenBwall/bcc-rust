@@ -41,6 +41,33 @@ pub(super) fn is_input(input: &Path, output: &Path) -> io::Result<bool> {
     }
 }
 
+/// Whether `path` names the file `opened` is open on, by identity, so a
+/// link or another spelling of it counts; `false` where `path` names no
+/// file or its identity cannot be read.
+pub(super) fn is_opened_file(opened: &fs::File, path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+
+        let (Ok(named), Ok(open)) = (fs::metadata(path), opened.metadata()) else {
+            return false;
+        };
+        (named.dev(), named.ino()) == (open.dev(), open.ino())
+    }
+    #[cfg(windows)]
+    {
+        match (File::open(path), identity(opened)) {
+            | (Ok(named), Ok(open)) => identity(&named).is_ok_and(|named| named == open),
+            | _ => false,
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (opened, path);
+        false
+    }
+}
+
 /// A failed object compile removes stale output too, after `is_input` has
 /// protected the source and its aliases. Devices, directories and FIFOs are
 /// not object files; inspecting them never opens a potentially blocking file.
