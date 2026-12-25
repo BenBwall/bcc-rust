@@ -7196,10 +7196,12 @@ mod tests {
                 &["-mavx512fp16", "-mno-avx2"],
                 &["-mavx512fp16", "-mno-avx", "-mavx"],
                 &["-mno-avx", "-mavx512fp16"],
-                &["-march=haswell"],
-                &["-march=haswell", "-mno-bmi"],
             ] {
                 assert!(reads(mode, options), "{mode} {options:?}");
+            }
+            // A named processor is modelled, AVX2 and all.
+            for options in [&["-march=haswell"][..], &["-march=haswell", "-mno-bmi"]] {
+                assert!(!reads(mode, options), "{mode} {options:?}");
             }
             for options in [
                 &["-mavx512f", "-mno-avx512f"][..],
@@ -14448,9 +14450,18 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
             "-o",
             "x.o",
         ]));
-        // A processor or feature bcc doesn't model warns: baseline code runs on
-        // it.
-        for option in ["-march=haswell", "-march=skylake-avx512", "-mavx512fp16"] {
+        // A named processor is modelled, with no warning; a feature bcc
+        // doesn't model warns: baseline code runs on it.
+        for option in ["-march=haswell", "-march=skylake-avx512"] {
+            let output = linux(&["-c", option, "x.c", "-o", "x.o"]);
+            succeeds(&output);
+            assert!(
+                !stderr(&output).contains("is ignored"),
+                "{}",
+                stderr(&output)
+            );
+        }
+        for option in ["-mavx512fp16"] {
             let output = linux(&["-c", option, "x.c", "-o", "x.o"]);
             succeeds(&output);
             assert!(

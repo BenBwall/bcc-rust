@@ -451,8 +451,11 @@ Clang: `-std=c99` selects a language, and each is still an extension under
 `-mavx512vnni`, `-mavx512bitalg`, `-mavx512vpopcntdq`, `-mavx512ifma`,
 `-mvpclmulqdq`, `-mvaes`, `-mgfni`, `-mavxvnni` and GCC's `-mevex512`
 ([avx512.md](avx512.md)), their `-mno-` forms (but `-mno-evex512`, refused by name),
-and `-march=x86-64`, `x86-64-v2`, `x86-64-v3`, `x86-64-v4` and `native` define each
-compiler's macros and let LLVM use the instructions. Each turns on what it needs and
+and `-march=` of `x86-64`, `x86-64-v2` to `v4`, `native` and every processor the
+identity's compiler takes (`haswell`, `znver4`; `language-standards.md`, "Processors for
+`-march`, `-mtune` and `-mcpu`") define each compiler's macros and let LLVM use the
+instructions; `-mtune=` defines GCC's tuning macros, and each compiler's refusal of a
+name it does not take is its own. Each turns on what it needs and
 `-mno-` turns off what needs it,
 and LLVM hears `-avx` as well as `+avx2`, since the processor `-march=` names may have
 what the command line took away. POPCNT and CRC32 come with SSE4.2 by default and
@@ -469,10 +472,10 @@ Intrinsics from SSE3 on need their feature in the calling function, as in both
 compilers: bcc's headers give their functions the feature's `target` attribute (SSE3
 through SSE4.2, CRC32, POPCNT, AVX, AVX2, AES), and their immediate macros evaluate
 builtins that check it. A function's `target` attribute gives its own code its features
-(`language-standards.md`, "Attribute status"). A `-march=` bcc ignores lends its
-processor's features up to SSE4.2 to the functions that call their intrinsics, and to
-the functions their `always_inline` wrappers are expanded into, as `cl` and TCC lend
-all of them (`language-standards.md`, "x86 intrinsic headers").
+(`language-standards.md`, "Attribute status"). `cl` and TCC lend the features up to
+SSE4.2 to the functions that call their intrinsics, and to the functions their
+`always_inline` wrappers are expanded into (`language-standards.md`, "x86 intrinsic
+headers").
 
 These options apply only to x86-64. On a WebAssembly target `--clang-mode` refuses
 them as Clang does, with `unsupported option '-mavx2' for target
@@ -488,8 +491,7 @@ memory under `--gcc-mode`. What bcc can't follow is refused, in functions other 
 can reach and calls of them:
 
 - A vector of 32 bytes or more by value when an option bcc only warns about would
-  change how it travels (`-mavx512f`, `-march=haswell`, `-march=x86-64-v4`), or, for
-  64 bytes, under `-march=native` on an AVX-512 processor.
+  change how it travels (`-mavx512fp16`).
 - The same in a function with a `target` attribute that turns AVX off (32 bytes or
   more) or AVX512F off (64 bytes), or a call from one: GCC passes YMM or ZMM there and
   Clang refuses mismatched calls. An attribute that only turns AVX or AVX512F on is
@@ -642,12 +644,9 @@ to the options TCC itself implements; see [TCC](#tcc).
   `-fexceptions` (bcc emits no landing pads, so cleanups do not run while an
   exception unwinds), Spectre mitigations, `-mfentry`, `-specs=`, `-B`, and
   `cl`'s `/GS`, `/sdl`, `/RTC*`, `/guard:cf` and `/Qspectre`; and requests
-  bcc's output satisfies less fully but correctly: a processor bcc doesn't name
-  (`-march=haswell`, `-march=x86-64-v4`) or a feature outside the list below
-  (`-mavx512f`); baseline x86-64 code runs on it, but its macros stay undefined.
-  An ignored `-march=` still lends its processor's features up to SSE4.2 to the
-  functions that call their intrinsics or `always_inline` wrappers of them, whose
-  code alone gets them.
+  bcc's output satisfies less fully but correctly: a feature outside the list
+  below (`-mavx512fp16`); baseline x86-64 code runs on it, but its macros stay
+  undefined.
   The build goes on and says what it lacks, unless a vector by value would travel
   differently from how those options pass it (see above).
 - **Refused**, with the compiler's kind of error, for everything else:

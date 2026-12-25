@@ -1560,6 +1560,7 @@ impl CompilerConfiguration {
                 shared_library:             false,
                 omit_unwind_tables:         false,
                 wasm_tail_call:             false,
+                wasm_cpu:                   None,
             },
             standard,
             gnu: false,
