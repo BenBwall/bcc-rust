@@ -17,6 +17,7 @@ use super::{
         AttributeSpecifier,
         BindingKind,
         Namespace,
+        SemanticErrorKind,
         collection::Collection,
         types::{
             Member,
@@ -28,7 +29,14 @@ use super::{
 };
 use crate::{
     diagnostics::format_in,
-    translation_phases::preprocessing::TokenType,
+    translation_phases::{
+        SourceVectors,
+        preprocessing::TokenType,
+    },
+    util::{
+        bump::ArenaVec,
+        string_cache::StringCacheId,
+    },
 };
 
 impl<'tu, 's> Analyzer<'_, 'tu, 's> {
@@ -37,12 +45,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// `members`.
     pub(in crate::translation_phases::semantic_analysis) fn check_counted_by(
         &mut self,
+        tag: usize,
         members: &'s Collection<'s, Member>,
         lists: &[&'tu AttributeSpecifier<'tu>],
+        member: SourceVectors,
     ) {
         if self.gcc_identity() {
             return;
         }
+        let union = self.types.tags[tag].kind == super::super::types::TagKind::Union;
         for &specifier in lists {
             if specifier.recovered {
                 continue;
@@ -56,13 +67,25 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     "sized_by_or_null",
                 ],
             ) {
-                self.check_counted_by_argument(members, attribute);
+                // Clang counts only a structure's members.
+                if union {
+                    let message = format_in!(
+                        self.scratch,
+                        "'{}' cannot be applied to a union member",
+                        attribute.name.trim_matches('_')
+                    );
+                    let at = self.context.retain_source_start(member);
+                    self.target_refusal(message, at);
+                    continue;
+                }
+                self.check_counted_by_argument(tag, members, attribute);
             }
         }
     }
 
     fn check_counted_by_argument(
         &mut self,
+        tag: usize,
         members: &'s Collection<'s, Member>,
         attribute: WrittenAttribute<'_>,
     ) {
@@ -101,12 +124,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             self.target_refusal(message, at);
             return;
         }
-        let mut anonymous = false;
         let mut found = None;
         let mut next = members.head.get();
         while let Some(link) = next {
             let member = link.value;
-            anonymous |= member.anonymous;
             if member
                 .name
                 .is_some_and(|member| member.name == token.contents)
@@ -135,23 +156,103 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     self.target_refusal(message, at);
                 }
             },
-            // A member of an anonymous structure or union may be the one.
-            | None if anonymous => {},
-            | None => match self.lookup(Namespace::Ordinary, token.contents) {
-                | Some(entry) if self.bindings[entry.binding].kind == BindingKind::Object => {
-                    let message = format_in!(
+            // A member of an earlier anonymous structure or union.
+            | None if self.member_names.contains_key(&(tag, token.contents)) => {},
+            | None => {
+                let message = match self.lookup(Namespace::Ordinary, token.contents) {
+                    | Some(entry) if self.bindings[entry.binding].kind == BindingKind::Object =>
+                        Some(format_in!(
+                            self.scratch,
+                            "field '{spelled}' in '{name}' not inside structure"
+                        )),
+                    | Some(_) => None,
+                    | None => Some(format_in!(
                         self.scratch,
-                        "field '{spelled}' in '{name}' not inside structure"
+                        "use of undeclared identifier '{spelled}'"
+                    )),
+                };
+                let Some(message) = message else {
+                    return;
+                };
+                let message = self.context.string_cache.intern(message);
+                // An untagged structure or union may be an anonymous member
+                // of the record being defined, whose earlier members Clang
+                // searches too: the record that takes it decides.
+                if self.types.tags[tag].name.is_none() {
+                    self.attributes.pending_counts.push(PendingCount {
+                        tag,
+                        name: token.contents,
+                        message,
+                        at,
+                    });
+                } else {
+                    self.error(
+                        SemanticErrorKind::InvalidTargetAttribute,
+                        at,
+                        Some(message),
+                        None,
                     );
-                    self.target_refusal(message, at);
-                },
-                | Some(_) => {},
-                | None => {
-                    let message =
-                        format_in!(self.scratch, "use of undeclared identifier '{spelled}'");
-                    self.target_refusal(message, at);
-                },
+                }
             },
         }
     }
+
+    /// The record `parent` takes the untagged record `inner` as an anonymous
+    /// member: a count that `inner` names and does not declare is found
+    /// among `parent`'s earlier members, or waits on `parent` when it is
+    /// untagged too, or is Clang's error.
+    pub(in crate::translation_phases::semantic_analysis) fn anonymous_counts(
+        &mut self,
+        parent: usize,
+        inner: usize,
+    ) {
+        let pending = core::mem::replace(
+            &mut self.attributes.pending_counts,
+            ArenaVec::new_in(self.scratch),
+        );
+        for &count in &pending {
+            if count.tag != inner {
+                self.attributes.pending_counts.push(count);
+            } else if self.member_names.contains_key(&(parent, count.name)) {
+            } else if self.types.tags[parent].name.is_none() {
+                self.attributes.pending_counts.push(PendingCount {
+                    tag: parent,
+                    ..count
+                });
+            } else {
+                self.error(
+                    SemanticErrorKind::InvalidTargetAttribute,
+                    count.at,
+                    Some(count.message),
+                    None,
+                );
+            }
+        }
+    }
+
+    /// Reports each count no enclosing record declared, once the unit ends.
+    pub(in crate::translation_phases::semantic_analysis) fn finish_counts(&mut self) {
+        let pending = core::mem::replace(
+            &mut self.attributes.pending_counts,
+            ArenaVec::new_in(self.scratch),
+        );
+        for &count in &pending {
+            self.error(
+                SemanticErrorKind::InvalidTargetAttribute,
+                count.at,
+                Some(count.message),
+                None,
+            );
+        }
+    }
+}
+
+/// A count an untagged record names without declaring it, which the record
+/// taking it as an anonymous member may declare.
+#[derive(Clone, Copy)]
+pub(in crate::translation_phases::semantic_analysis) struct PendingCount {
+    tag:     usize,
+    name:    StringCacheId,
+    message: StringCacheId,
+    at:      SourceVectors,
 }

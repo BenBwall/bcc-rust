@@ -1843,7 +1843,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 if !self.gcc_identity() {
                     let mut lists = self.declaration_attribute_lists(member.extensions, None);
                     lists.extend(self.declaration_attribute_lists(d.attributes, d.declarator));
-                    self.check_counted_by(members, &lists);
+                    self.check_counted_by(tag, members, &lists, member.source_vectors);
                 }
                 // GCC reports a member's attribute faults at the member.
                 self.attributes.declaration_start = Some(member.source_vectors);

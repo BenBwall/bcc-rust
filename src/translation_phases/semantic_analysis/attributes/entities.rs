@@ -1828,6 +1828,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     ) -> SymbolFacts<'tu> {
         let tu = self.types.tu;
         self.finish_copies();
+        self.finish_counts();
         self.finish_weak_pragmas();
         self.finish_clones();
         self.finish_versions();
@@ -2492,6 +2493,9 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// written; and those a case bcc carries handled (`copy.rs`).
     pub(super) copy_lists: ArenaVec<'s, (usize, SourceVectors)>,
     pub(super) copy_handled: ArenaMap<'s, usize, ()>,
+    /// Counts untagged records name without declaring them, which a record
+    /// taking one as an anonymous member may declare (`counted_by.rs`).
+    pub(super) pending_counts: ArenaVec<'s, super::counted_by::PendingCount>,
     /// While `copy` applies a declaration's lists to another, the names it
     /// carries; every other attribute of those lists is passed over.
     pub(super) copy_filter: Option<&'s [&'s str]>,
@@ -2631,6 +2635,7 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             copy_filter:         None,
             copy_lists:          ArenaVec::new_in(scratch),
             copy_handled:        ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            pending_counts:      ArenaVec::new_in(scratch),
             refusals:            ArenaVec::new_in(scratch),
             conventions:         ArenaVec::new_in(scratch),
             entities:            ArenaMap::with_hasher_in(FxBuildHasher, scratch),

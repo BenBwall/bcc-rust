@@ -4634,9 +4634,18 @@ Open items that predate the rule and contradict it, recorded on
   object outside the record ("field 'n' in 'counted_by' not inside
   structure"), no single identifier ("argument must be a simple
   declaration reference") or a member of no integer type but `bool`,
+  and on a union's member ("cannot be applied to a union member"),
   without Clang's note at the object and with a point caret where Clang
-  ranges an expression; GCC 14 does not know it and GCC's identity accepts
-  it as before. Two calling conventions on one function declaration are
+  ranges an expression or the member. Clang looks for the count among the
+  record's earlier members through anonymous structures in both
+  directions, into an earlier anonymous member and out to the record an
+  anonymous structure or union is a member of (the Linux `struct_group`
+  pattern), and so does bcc. Still open, as on main: Clang's errors for a
+  fixed-size array, a non-pointer, a parameter, a missing argument, a
+  pointer to a function and `sized_by` on an array; and a count found
+  across a named nested structure is "use of undeclared identifier" where
+  Clang says it "isn't within the same struct". GCC 14 does not know the
+  attribute and GCC's identity accepts it as before. Two calling conventions on one function declaration are
   Clang's error "X and Y attributes are not compatible" for each later one
   whose meaning on the target differs from the first's (the target's own
   convention named `cdecl`, which those Clang ignores there also mean;
