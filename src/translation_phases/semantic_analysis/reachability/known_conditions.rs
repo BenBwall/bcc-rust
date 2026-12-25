@@ -47,8 +47,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         flow: &mut Flow<'s>,
         e: &'tu Expression<'tu>,
     ) -> Option<bool> {
-        if flow.gcc {
-            return Self::gcc_value_of(self.expression_info(e), flow.gcc_optimizes)
+        if let super::ConditionRule::Gcc { optimizes } = flow.rule {
+            return Self::gcc_value_of(self.expression_info(e), optimizes)
                 .map(|value| !value.is_zero());
         }
         self.known_condition_in(&mut flow.known, e)

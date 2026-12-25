@@ -161,7 +161,7 @@ enum Held {
     /// the bound of a variable-length array in a type name.
     Required,
     /// It is about what GCC expands without optimizing, which the walk
-    /// decides by GCC's rule (`Flow::gcc`): reported unless
+    /// decides by GCC's rule (`ConditionRule::Gcc`): reported unless
     /// the walk finds it unreachable.
     Gcc,
 }
@@ -294,12 +294,20 @@ struct Flow<'s> {
     /// What Clang's check of the `case` labels asks, when the walk is for
     /// it ([`fallthrough`]).
     fallthrough:   Option<fallthrough::Facts<'s>>,
-    /// The walk is by GCC's rule, which decides a condition only when it
-    /// is an integer constant expression ([`Analyzer::gcc_value_of`]).
-    gcc:           bool,
-    /// The function is optimized, so GCC answers `__builtin_constant_p`
-    /// only late, after it has expanded the builtins it checks.
-    gcc_optimizes: bool,
+    /// The rule the walk decides conditions by.
+    rule:          ConditionRule,
+}
+
+/// Whose rule decides the conditions of a walk.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConditionRule {
+    /// Clang's graph (`known_conditions`).
+    Clang,
+    /// GCC's, which decides a condition only when it is an integer
+    /// constant expression ([`Analyzer::gcc_value_of`]); when the function
+    /// is optimized (`optimizes`), GCC answers `__builtin_constant_p` only
+    /// late, after it has expanded the builtins it checks.
+    Gcc { optimizes: bool },
 }
 
 /// A statement `break` or `continue` jumps out of.
@@ -349,8 +357,7 @@ impl<'s> Flow<'s> {
             changed:       false,
             leaves:        false,
             fallthrough:   None,
-            gcc:           false,
-            gcc_optimizes: false,
+            rule:          ConditionRule::Clang,
         }
     }
 
@@ -629,8 +636,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         // GCC's checks, walked again by GCC's rule.
         let mut gcc_flow = Flow::new(scratch);
-        gcc_flow.gcc = true;
-        gcc_flow.gcc_optimizes = self.gcc_optimizes();
+        gcc_flow.rule = ConditionRule::Gcc {
+            optimizes: self.gcc_optimizes(),
+        };
         let mut gcc = false;
         for warning in deferred
             .iter()
@@ -1040,8 +1048,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let facts = if let Some(&facts) = flow.switch_facts.get(&id) {
             facts
         } else {
-            let facts = if flow.gcc {
-                self.gcc_switch_facts(statement, condition, flow.gcc_optimizes)
+            let facts = if let ConditionRule::Gcc { optimizes } = flow.rule {
+                self.gcc_switch_facts(statement, condition, optimizes)
             } else {
                 self.switch_facts(statement, condition)
             };
