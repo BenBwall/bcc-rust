@@ -1,0 +1,49 @@
+"""Tests for calling_convention_effects.py's table."""
+
+import contextlib
+import io
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+import calling_convention_effects as effects
+
+
+def block(text):
+    return text.split(effects.START, 1)[1].split(effects.END, 1)[0]
+
+
+class TableTests(unittest.TestCase):
+    def test_every_convention_has_one_sorted_row_with_known_bits(self):
+        rows = effects.entries(block(effects.TABLE.read_text()))
+        names = [name for name, _, _ in rows]
+        self.assertEqual(names, sorted(name for name, _ in effects.CONVENTIONS))
+        bits = {flag for flag, _ in effects.TARGETS} | {"0"}
+        for name, clang, gcc in rows:
+            self.assertLessEqual({part.strip() for part in clang.split("|")}, bits, name)
+            self.assertLessEqual({part.strip() for part in gcc.split("|")}, set(effects.GCC_TARGETS) | {"0"}, name)
+
+    def test_device_kernel_is_applied_on_x86_64_though_clang_warns(self):
+        rows = {name: (clang, gcc) for name, clang, gcc in effects.entries(block(effects.TABLE.read_text()))}
+        self.assertEqual(rows["device_kernel"], ("LINUX_GNU | LINUX_MUSL | WINDOWS_GNU | WINDOWS_MSVC", "0"))
+        self.assertEqual(rows["riscv_vector_cc"], ("0", "0"))
+
+    @unittest.skipUnless(effects.CLANG.is_file(), "the pinned Clang is not built")
+    def test_the_check_rejects_an_edited_row(self):
+        text = effects.TABLE.read_text()
+        edited = text.replace('("riscv_vector_cc", 0, 0)', '("riscv_vector_cc", LINUX_GNU, 0)', 1)
+        self.assertNotEqual(edited, text)
+        for label, mutated, expected in (("unmodified", text, 0), ("edited", edited, 1)):
+            with tempfile.TemporaryDirectory() as directory:
+                table = Path(directory) / "conventions.rs"
+                table.write_text(mutated)
+                with mock.patch.object(effects, "TABLE", table), mock.patch.object(effects, "ROOT", Path(directory)), \
+                        mock.patch.object(sys, "argv", ["calling_convention_effects.py", "--check", "--only", "clang"]), \
+                        contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(effects.main(), expected, label)
+
+
+if __name__ == "__main__":
+    unittest.main()

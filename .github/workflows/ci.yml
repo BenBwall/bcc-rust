@@ -64,6 +64,10 @@ jobs:
         run: python3 scripts/update_optimize_options.py --check --gcc gcc-14
       - name: GCC optimize pragma macro matrix matches GCC 14
         run: python3 scripts/optimize_pragma_macros.py --check --gcc gcc-14
+      - name: The conventions GCC 14 applies, from its code
+        run: python3 scripts/calling_convention_effects.py --check --only gcc --gcc gcc-14
+      - name: GCC type-position attribute verdicts match GCC 14
+        run: python3 scripts/attribute_type_positions.py --check --only gcc --gcc gcc-14
 
   # The explorer's pure-Rust compiler for the website: no LLVM, C toolchain
   # or build script work, so this job needs only rustup's wasm32 target.
@@ -210,10 +214,19 @@ jobs:
           host=$(rustc -vV | sed -n 's/^host: //p')
           BCC="target/$host/debug/bcc-rust" sh web/pipeline/generate.sh --check
       - run: cargo test --features benchmarking-internals --test allocation_count
-      # The table of attribute spellings Clang knows, for every target, from
-      # the pinned Clang the setup restored.
+      # The table of attribute spellings Clang knows, for every target, and
+      # Clang's verdicts on attributes in type positions, from the pinned
+      # Clang the setup restored. The installation leaves out Clang's own
+      # headers, so the spelling check reads its names from the committed
+      # tables; it fails rather than skips without the Clang.
       - name: Check Clang's attribute spellings
-        run: python3 scripts/clang_attribute_spellings.py --check
+        run: python3 scripts/clang_attribute_spellings.py --check --require-clang
+      - name: Check Clang's type attributes
+        run: python3 scripts/clang_type_attributes.py --check --require-clang
+      - name: Check the conventions Clang applies, from its code
+        run: python3 scripts/calling_convention_effects.py --check --only clang --require-clang
+      - name: Check Clang's type-position attribute verdicts
+        run: python3 scripts/attribute_type_positions.py --check --only clang --clang target/llvm/bin/clang
       - name: Compare the TCC personality with a real TCC
         run: |
           sudo apt-get update && sudo apt-get install -y tcc

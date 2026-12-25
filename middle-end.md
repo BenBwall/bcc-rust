@@ -1215,7 +1215,8 @@ the type, generic selections, and `*`, `&` or a same-type cast on the
 callee, but not arithmetic (`0 + pack`) or a comma before the pack; and the
 liveness walk runs at every optimization level, so dead code GCC keeps at
 -O0 (and then fails to link or diagnoses) is dropped. Functions carry
-their inline control in IR (`noinline` for GNU `noinline`/`noipa`,
+their inline control in IR (`noinline` for GNU `noinline` and, under
+GCC's identity, `noipa`, which Clang's identity does not know;
 `alwaysinline`), which the inliner and the LLVM back end honor. Plain GNU89 `inline` and `static inline` bodies are lowered normally.
 The interpreter and LLVM therefore share the same decision, at -O0 too: the
 walk in `optimizer/always_inline.rs` runs in every module with an
@@ -4221,7 +4222,7 @@ of many such functions builds its records in linear time.
 
 A direct call passes the record as the chain, last among the fixed
 arguments; a call through another type goes indirect with the chained
-signature. GNU `noinline`, `noipa` and `always_inline` bind a nested
+signature. GNU `noinline`, `noipa` (GCC's identity) and `always_inline` bind a nested
 function as they bind any other: lowering copies them to its IR function,
 whose calls bcc's inliner then keeps or expands, and LLVM's always-inliner
 expands at every level, as GCC does with the calls it can inline (before

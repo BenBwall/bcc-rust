@@ -251,14 +251,13 @@ pub(super) fn written<'a>(
         .map(|position| position == AttributePosition::AfterSpecifier);
     every_written(specifier, context).filter(move |attribute| {
         typed.is_none_or(|after_specifier| {
-            super::catalog::rule(
-                specifier.syntax,
+            super::catalog::type_position_verdict(
                 attribute.namespace,
                 attribute.name,
+                after_specifier,
                 configuration,
             )
             .is_none()
-                || super::catalog::clang_type_attribute(attribute.name, after_specifier)
         })
     })
 }

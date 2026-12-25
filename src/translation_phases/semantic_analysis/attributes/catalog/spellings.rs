@@ -63,9 +63,10 @@ pub(in crate::translation_phases::semantic_analysis) fn clang_anywhere(
     Some(Spellings(CLANG[index].1))
 }
 
-/// Whether Clang knows `name` for any target bcc supports; a GCC
-/// attribute Clang knows only elsewhere (`target_version`) keeps GCC's
-/// spellings.
+/// Whether Clang knows `name` for any target bcc supports. A GCC
+/// attribute Clang knows only elsewhere (`target_version`) is not listed:
+/// it keeps GCC's spellings under GCC's identity and is unknown under
+/// Clang's (`catalog::rule`).
 pub(in crate::translation_phases::semantic_analysis) fn listed(name: &str) -> bool {
     clang_anywhere(name).is_some_and(|spellings| !spellings.contains(Spellings::OTHER_TARGETS_ONLY))
 }
@@ -117,6 +118,8 @@ const OTHER_TARGETS_ONLY: u16 = 1 << 8;
 /// Clang's attribute names in byte order, with their spellings.
 const CLANG: &[(&str, u16)] = &[
     // clang-spellings:start
+    // 404 names, sha256 of the sorted names:
+    // a05cb0aa0f01d596198c4674763f46a3adcf3554eb9a02f554a0dc3d6f9d58ba
     ("NSObject", GNU | CLANG_SCOPE),
     ("aarch64_sve_pcs", GNU | CLANG_SCOPE),
     ("aarch64_vector_pcs", GNU | CLANG_SCOPE),
@@ -532,3 +535,25 @@ const CLANG: &[(&str, u16)] = &[
     ("zero_call_used_regs", GNU | GNU_SCOPE),
     // clang-spellings:end
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        CLANG,
+        clang_anywhere,
+    };
+
+    /// `clang`, `clang_anywhere` and `listed` find a name by binary search,
+    /// so a row out of order would hide it and its neighbours.
+    #[test]
+    fn the_table_is_sorted_and_every_row_is_found() {
+        assert!(CLANG.windows(2).all(|pair| pair[0].0 < pair[1].0), "sorted");
+        for &(name, flags) in CLANG {
+            assert_eq!(
+                clang_anywhere(name).map(|found| found.0),
+                Some(flags),
+                "{name}"
+            );
+        }
+    }
+}

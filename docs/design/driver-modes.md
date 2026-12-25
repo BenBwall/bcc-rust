@@ -398,8 +398,10 @@ types and values, through the LLVM back end and `--backend=native`.
   `-fsanitize-undefined-strip-path-components=`. Clang's `-fsanitize=undefined`
   leaves out `function`, which checks calls through a function pointer of the
   wrong type.
-- `no_sanitize("undefined")`, `no_sanitize("check")` and GCC's
-  `no_sanitize_undefined` keep a function out. `__has_feature
+- `no_sanitize("undefined")` and `no_sanitize("check")` keep a function
+  out, and so does GCC's `no_sanitize_undefined` under GCC's identity;
+  Clang does not know it, so under Clang's the function is instrumented, as
+  with Clang. `__has_feature
   (undefined_behavior_sanitizer)` answers 1, in both modes as in GCC 14 and Clang.
 - Where a report points follows each compiler. Clang's is the expression's
   location (an operator, a member's name, where a subscript or a converted
