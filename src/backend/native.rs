@@ -443,6 +443,7 @@ fn emit<'m>(
             listing,
         });
     }
+    emitter.intel_syntax = code.intel_syntax;
     emitter.header()?;
     let mut scratch = Bump::new();
     let indirect_returns_twice = module.returns_twice_escapes();
