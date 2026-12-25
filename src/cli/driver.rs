@@ -65,6 +65,7 @@ use link::{
 pub(super) use messages::{
     Severity,
     report,
+    report_compiler,
     report_error,
 };
 pub(super) use options::DriverOptions;

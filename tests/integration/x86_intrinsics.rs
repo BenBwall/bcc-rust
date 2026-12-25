@@ -2949,11 +2949,12 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(SEED64(0)), STATUS), "");
                 "error: inlining failed in call to 'always_inline' 'trunc_lanes': target specific \
                  option mismatch",
             ),
+            // `-march=haswell` gives the wrapper AVX, the first of the
+            // features Clang names that `no-sse4.1` takes from `f`.
             (
                 "--clang-mode",
-                "error: always_inline function 'trunc_lanes' requires target feature 'sse4.1', \
-                 but would be inlined into function 'f' that is compiled without support for \
-                 'sse4.1'",
+                "error: always_inline function 'trunc_lanes' requires target feature 'avx', but \
+                 would be inlined into function 'f' that is compiled without support for 'avx'",
             ),
         ] {
             let object = temporary("refused.o");

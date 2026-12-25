@@ -231,6 +231,11 @@ jobs:
       # its Clang record the pinned Clang's warnings.
       - name: Check Clang's conversion warnings on the probe corpus
         run: python3 scripts/conversion_probes.py record --check --require-clang
+      # What Clang's `-march=`, `-mtune=` and wasm32 `-mcpu=` take and
+      # define, and the fixture tests/integration/x86_processors.rs reads;
+      # GCC's half is checked where GCC 14.2's cc1 is (`--cc1`).
+      - name: Check Clang's processor options
+        run: python3 scripts/measure_x86_processors.py --check --only clang --require-clang --clang target/llvm/bin/clang
       - name: Compare the TCC personality with a real TCC
         run: |
           sudo apt-get update && sudo apt-get install -y tcc

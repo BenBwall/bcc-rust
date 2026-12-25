@@ -834,7 +834,24 @@ impl Cli {
                 .map(|option| option == "-foptimize-sibling-calls"),
             shared_library: self.code_generation.shared,
             omit_unwind_tables: self.omits_unwind_tables(),
-            wasm_tail_call: self.target.is_wasm() && self.last_of("-mtail-call", "-mno-tail-call"),
+            // `-mcpu=bleeding-edge` brings the tail-call proposal, which an
+            // explicit `-m[no-]tail-call` decides wherever it stands.
+            wasm_tail_call: self.target.is_wasm()
+                && self
+                    .language_option
+                    .iter()
+                    .rfind(|option| *option == "-mtail-call" || *option == "-mno-tail-call")
+                    .map_or_else(
+                        || {
+                            self.wasm_cpu().is_some_and(|row| {
+                                crate::target::WASM_CPUS[usize::from(row)]
+                                    .1
+                                    .contains(&"__wasm_tail_call__")
+                            })
+                        },
+                        |option| option == "-mtail-call",
+                    ),
+            wasm_cpu: self.wasm_cpu(),
         }
     }
 
@@ -1023,6 +1040,23 @@ impl Cli {
     }
 
     /// Whether `on` came after the last `off`, and at all.
+    /// The row in [`crate::target::WASM_CPUS`] of the last `-mcpu=` for a
+    /// WebAssembly target that bcc takes ([`Self::report_processor_options`]).
+    fn wasm_cpu(&self) -> Option<u8> {
+        if !self.target.is_wasm() {
+            return None;
+        }
+        let name = self
+            .language_option
+            .iter()
+            .rev()
+            .find_map(|option| option.strip_prefix("-mcpu="))?;
+        crate::target::WASM_CPUS
+            .iter()
+            .position(|&(known, _)| known == name && name != "mvp")
+            .and_then(|row| u8::try_from(row).ok())
+    }
+
     fn last_of(&self, on: &str, off: &str) -> bool {
         self.language_option
             .iter()
@@ -1104,6 +1138,90 @@ impl Cli {
         failed
     }
 
+    /// Reports the processor options the identity's compiler reports, before
+    /// any job: for an x86-64 target, a `-march=` or `-mtune=` name it does
+    /// not take, in its words and with the note that lists the valid names,
+    /// and `-mcpu=`, which Clang refuses for x86 and GCC takes as a
+    /// deprecated `-mtune=` ([`crate::target::processor_option_fault`]); for
+    /// a WebAssembly target, a `-mcpu=` name Clang does not take, and
+    /// `-mcpu=mvp`, whose code bcc does not generate. Returns whether any
+    /// was an error.
+    pub(super) fn report_processor_options(&self) -> bool {
+        use super::driver::{
+            Severity,
+            report,
+            report_compiler,
+        };
+        let clang = CompilerIdentity::from(self.compiler_identity) != CompilerIdentity::Gcc;
+        let triple = self.target.triple();
+        let mut failed = false;
+        for option in &self.language_option {
+            let option = option.as_str();
+            if self.target.is_wasm() {
+                let Some(name) = option.strip_prefix("-mcpu=") else {
+                    continue;
+                };
+                failed = true;
+                if name == "mvp" {
+                    report(
+                        self,
+                        Severity::Error,
+                        format_args!(
+                            "'-mcpu=mvp' is not supported: bcc's WebAssembly code uses sign \
+                             extension, non-trapping float-to-int conversion and bulk memory, \
+                             which mvp lacks"
+                        ),
+                    );
+                } else if crate::target::WASM_CPUS
+                    .iter()
+                    .any(|&(known, _)| known == name)
+                {
+                    failed = false;
+                } else {
+                    report_compiler(
+                        self,
+                        Severity::Error,
+                        format_args!("unknown target CPU '{name}'"),
+                    );
+                    report_compiler(
+                        self,
+                        Severity::Note,
+                        format_args!("valid target CPU values are: {}", crate::target::WASM_VALID),
+                    );
+                }
+                continue;
+            }
+            let Some((message, note, error)) = crate::target::processor_option_fault(option, clang)
+            else {
+                continue;
+            };
+            if clang && option.starts_with("-mcpu=") {
+                report(
+                    self,
+                    Severity::Error,
+                    format_args!("unsupported option '-mcpu=' for target '{triple}'"),
+                );
+            } else if option.starts_with("-mcpu=") {
+                // GCC's driver warns of its deprecated `-mcpu=`.
+                report(self, Severity::Warning, format_args!("{message}"));
+            } else {
+                // The compiler proper refuses a processor, or warns of a
+                // deprecated one: GCC's `cc1`, Clang's front end.
+                let severity = if error {
+                    Severity::Error
+                } else {
+                    Severity::Warning
+                };
+                report_compiler(self, severity, format_args!("{message}"));
+            }
+            if let Some(note) = note {
+                report_compiler(self, Severity::Note, format_args!("{note}"));
+            }
+            failed |= error;
+        }
+        failed
+    }
+
     /// Reports the x86 feature options a WebAssembly target has no use for,
     /// which leave no macros behind ([`Self::code_options`]). Clang refuses
     /// each in its own words, but for `-msse4.2` and `-msse4`, which it leaves
@@ -1132,7 +1250,12 @@ impl Cli {
             {
                 continue;
             }
-            if !gcc && matches!(option, "-msse4.2" | "-msse4") {
+            // `-mcpu=` names a WebAssembly processor
+            // ([`Self::report_processor_options`]).
+            if option.starts_with("-mcpu=") {
+                continue;
+            }
+            if !gcc && (matches!(option, "-msse4.2" | "-msse4") || option.starts_with("-mtune=")) {
                 report(
                     self,
                     Severity::Warning,

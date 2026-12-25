@@ -44,6 +44,21 @@ pub(in crate::cli) fn report(args: &Cli, severity: Severity, message: fmt::Argum
     }
 }
 
+/// Writes a message of the compiler proper rather than its driver, as
+/// [`report`] does but named as that compiler names it under a personality:
+/// GCC's `cc1: error: ...`, and Clang's front end's unnamed `error: ...`.
+pub(in crate::cli) fn report_compiler(args: &Cli, severity: Severity, message: fmt::Arguments<'_>) {
+    let label = match severity {
+        | Severity::Note => "note",
+        | Severity::Warning => "warning",
+        | Severity::Error => "error",
+    };
+    match (args.driver.driver_name.as_deref(), args.compiler_identity) {
+        | (Some(_), Identity::Gcc) => report_stderr(format_args!("cc1: {label}: {message}")),
+        | _ => report_stderr(format_args!("{label}: {message}")),
+    }
+}
+
 /// Reports `error`, which ends the driver, as [`report`] words an error, and
 /// returns the error that stops the process with the failing status.
 /// Errors that print themselves elsewhere pass through.

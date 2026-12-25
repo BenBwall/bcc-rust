@@ -404,16 +404,17 @@ fn ir_text_names_round_trip() {
     assert!(!read.add_part("arch=", "foo"));
 }
 
-/// A `-march=` bcc ignores lends its processor's features up to SSE4.2, as
-/// GCC and Clang would turn them on: a function borrows what it calls for,
-/// and the macros and the command line's code stay baseline.
+/// The features up to SSE4.2 the personalities lend (`--lent-x86-features=`,
+/// for a processor bcc would ignore; every one either compiler takes is now
+/// modelled) are borrowed by a function that calls for them, and the macros
+/// and the command line's code stay baseline.
 #[test]
 fn an_ignored_architecture_lends_its_features_up_to_sse4_2() {
     let round = "__builtin_ia32_roundps";
     let shuffle = "__builtin_ia32_pshufb128";
     let mut buffer = [0; crate::target::LLVM_FEATURES_BYTES];
     for clang in [false, true] {
-        let haswell = command_line(&["-march=haswell"], clang);
+        let haswell = command_line(&[HASWELL_LENT], clang);
         assert_eq!(haswell.macros().count(), 0);
         assert_eq!(haswell.llvm_features(&mut buffer).to_bytes(), b"");
         let caller = haswell.target_attribute("");
@@ -432,15 +433,15 @@ fn an_ignored_architecture_lends_its_features_up_to_sse4_2() {
             Err("avx")
         );
         // Core 2 has SSSE3 and no SSE4.1, as both compilers read it.
-        let core2 = command_line(&["-march=core2"], clang).target_attribute("");
+        let core2 = command_line(&["--lent-x86-features=sse3,ssse3"], clang).target_attribute("");
         _ = core2.builtin_feature(shuffle).unwrap();
         assert_eq!(core2.builtin_feature(round), Err("sse4.1"));
         // An explicit option takes a lent feature back, and a later
         // `-march=` the lending.
         for options in [
-            &["-march=haswell", "-mno-sse4.1"][..],
-            &["-mno-sse4.1", "-march=haswell"],
-            &["-march=haswell", "-march=x86-64"],
+            &[HASWELL_LENT, "-mno-sse4.1"][..],
+            &["-mno-sse4.1", HASWELL_LENT],
+            &[HASWELL_LENT, "-march=x86-64"],
             &[],
         ] {
             let caller = command_line(options, clang).target_attribute("");
@@ -462,6 +463,50 @@ fn an_ignored_architecture_lends_its_features_up_to_sse4_2() {
     }
 }
 
+/// What a personality lends for a processor up to SSE4.2.
+const HASWELL_LENT: &str = "--lent-x86-features=sse3,ssse3,sse4.1,sse4.2,popcnt,crc32";
+
+/// A named processor is modelled: its features, macros and LLVM features,
+/// and the processor macros that replace the target's, under each
+/// compiler's rules.
+#[test]
+fn named_processors_have_their_features_and_macros() {
+    let mut buffer = [0; crate::target::LLVM_FEATURES_BYTES];
+    for clang in [false, true] {
+        let haswell = command_line(&["-march=haswell"], clang);
+        assert!(haswell.avx() && haswell.fma());
+        assert!(haswell.macros().any(|name| name == "__AVX2__"));
+        assert!(
+            haswell
+                .llvm_features(&mut buffer)
+                .to_str()
+                .unwrap()
+                .contains("+avx2")
+        );
+        assert!(!haswell.lends());
+        let (removed, added) = haswell.processor_macros();
+        assert!(removed.contains(&"__k8"));
+        let added: Vec<_> = added.collect();
+        let expected: &[&str] = if clang {
+            &["__corei7", "__corei7__", "__tune_corei7__"]
+        } else {
+            &[
+                "__core_avx2",
+                "__core_avx2__",
+                "__haswell",
+                "__haswell__",
+                "__tune_core_avx2__",
+                "__tune_haswell__",
+            ]
+        };
+        assert_eq!(added, expected, "{clang}");
+        // `-mtune=` changes only GCC's tuning macros.
+        let tuned = command_line(&["-march=haswell", "-mtune=znver4"], clang);
+        let (_, mut added) = tuned.processor_macros();
+        assert_eq!(added.any(|name| name == "__tune_znver4__"), !clang);
+    }
+}
+
 /// A function that an `always_inline` function is expanded into borrows what
 /// that function's code borrowed, unless its own `target` attribute turned
 /// the feature off: then the first such feature is named.
@@ -470,7 +515,7 @@ fn an_inlined_function_lends_its_borrowed_features_to_the_caller() {
     let round = "__builtin_ia32_roundps";
     for clang in [false, true] {
         assert!(!command_line(&[], clang).lends());
-        let haswell = command_line(&["-march=haswell"], clang);
+        let haswell = command_line(&[HASWELL_LENT], clang);
         assert!(haswell.lends());
         let plain = haswell.target_attribute("");
         let wrapper = plain.code().with(plain.builtin_feature(round).unwrap());
