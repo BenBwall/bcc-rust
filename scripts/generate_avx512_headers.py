@@ -270,7 +270,8 @@ RULES = {(name, param): (int(clang), int(gcc))
 # bound of a variable-length array in a cast, `va_arg` or compound literal
 # type, or under `sizeof` or `typeof` (where Clang compiles it), bcc's code
 # on the LLVM and native back ends at -O0 and -O2 gives Clang 23's results
-# on 200 inputs (the regression sweep of 2026-12-24, F1). Only these get the
+# on 200 inputs (the regression sweep of 2026-12-24, F1; the test
+# `exact_out_of_range_immediates_match_clang` checks it). Only these get the
 # code plus 200 (`x86_immediate_rules`); any other immediate, a new one
 # included, keeps its range error wherever bcc's code might run. Not
 # listed: `_mm512_getmant_ps`'s interval `B`, which the header passes apart
@@ -299,6 +300,11 @@ EXACT_OUT_OF_RANGE = {
     ("_mm512_shuffle_ps", "I"),
     ("_mm_cmp_epi32_mask", "P"),
 }
+# Each listed immediate is one the probe measured with a range check; the
+# fixture `tests/fixtures/programs/avx512_out_of_range_immediates.c` holds
+# its cases (`exact_out_of_range_immediates_match_clang`).
+assert all(0 < RULES.get(key, (0, 0))[0] < 100 for key in EXACT_OUT_OF_RANGE), sorted(
+    key for key in EXACT_OUT_OF_RANGE if not 0 < RULES.get(key, (0, 0))[0] < 100)
 # The macro intrinsics that check an immediate: their unchecked bodies, for
 # the masked forms that pass an immediate on, which check it themselves
 # (one call, one diagnostic, as with Clang's and GCC's builtins).

@@ -407,6 +407,99 @@ mod tests {
         }
     }
 
+    /// Each immediate bcc's AVX-512 headers mark as computing what Clang's
+    /// instruction computes for an out-of-range value (the check's code
+    /// plus 200, `EXACT_OUT_OF_RANGE` in `scripts/generate_avx512_headers.py`)
+    /// gives, at raw values out of its range in a variable-length array
+    /// bound of a cast type, where Clang 23 and bcc compile it, the pinned
+    /// Clang's results on an AVX-512 host, recorded in
+    /// `avx512_out_of_range_immediates.expected`. On every host the
+    /// fixture's cases must name exactly the marked immediates, so a newly
+    /// marked one needs its recorded cases; the interpreter checks the
+    /// record everywhere, and the LLVM and native arms and Clang itself
+    /// where the processor has AVX512F, VL and DQ.
+    #[test]
+    fn exact_out_of_range_immediates_match_clang() {
+        let source = fixture("avx512_out_of_range_immediates.c");
+        let text = std::fs::read_to_string(&source).unwrap();
+        let mut cases: Vec<(String, String)> = text
+            .lines()
+            .filter_map(|line| {
+                let mut arguments = line.trim_start().strip_prefix("CASE(")?.split(", ");
+                Some((arguments.next()?.to_owned(), arguments.next()?.to_owned()))
+            })
+            .collect();
+        cases.sort();
+        cases.dedup();
+        assert_eq!(
+            cases,
+            exact_header_immediates(),
+            "the fixture's cases and the immediates the headers mark exact"
+        );
+        if !cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            return;
+        }
+        let expected =
+            std::fs::read_to_string(fixture("avx512_out_of_range_immediates.expected")).unwrap();
+        let features = ["-mavx512f", "-mavx512vl", "-mavx512dq"];
+        let identity = "--compiler-identity=clang";
+        let flags = ["--interpret", "--opt=none"];
+        let stdout = run_arm(identity, &source, &features, &flags, "the interpreter");
+        assert_lines(&stdout, &expected, "the interpreter");
+        let missing = missing_features(&["avx512f", "avx512vl", "avx512dq"]);
+        if skips_without_avx512(&missing, "the out-of-range immediates' compiled arms") {
+            return;
+        }
+        let clang = build_and_run("target/llvm/bin/clang", &source, &features);
+        assert_lines(&clang, &expected, "the pinned Clang");
+        let compiled: [&[&str]; 5] = [
+            &["-O0"],
+            &["-O2"],
+            &["-O2", "--opt=bcc"],
+            &["--backend=native"],
+            &["--backend=native", "-O2"],
+        ];
+        for flags in compiled {
+            let context = format!("{flags:?}");
+            let stdout = run_arm(identity, &source, &features, flags, &context);
+            assert_lines(&stdout, &expected, &context);
+        }
+    }
+
+    /// The (macro, parameter) pairs whose immediate check bcc's headers
+    /// mark exact: `__bcc_builtin_ia32_immediate((P), C, G)` with `C` of
+    /// 200 or more, in the macro `#define` names.
+    fn exact_header_immediates() -> Vec<(String, String)> {
+        let headers = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/headers");
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(headers).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|extension| extension != "h") {
+                continue;
+            }
+            let mut name = String::new();
+            for line in std::fs::read_to_string(&path).unwrap().lines() {
+                if let Some(define) = line.strip_prefix("#define ") {
+                    name = define.split(['(', ' ']).next().unwrap_or_default().to_owned();
+                }
+                for check in line.split("__bcc_builtin_ia32_immediate((").skip(1) {
+                    let (parameter, rest) = check.split_once("), ").unwrap();
+                    let code: u32 = rest.split(',').next().unwrap().trim().parse().unwrap();
+                    if code >= 200 {
+                        found.push((name.clone(), parameter.to_owned()));
+                    }
+                }
+            }
+        }
+        found.sort();
+        found.dedup();
+        found
+    }
+
     /// Under MXCSR's denormals-are-zero bit a denormal is zero to `getexp`,
     /// `getmant` (whose `_MM_MANT_SIGN_nan` then gives -1, not the NaN),
     /// `roundscale`, `fpclass`, the embedded-rounding conversions and the
