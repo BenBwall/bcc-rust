@@ -2,7 +2,7 @@
 
 Writes, per compiler, the table src/target/x86_features/processors/{clang,gcc}.rs
 that src/target/x86_features.rs reads for the processor options, and the
-fixture tests/fixtures/x86_processors/{clang,gcc}.txt that
+fixture tests/fixtures/x86_processors/{clang,gcc}.list that
 tests/integration/x86_processors.rs compares bcc's predefined macros with.
 Nothing is copied from either compiler's sources; each fact is what the
 compiler does with a probe:
@@ -339,7 +339,7 @@ def main():
             text, fixture = table(clang_compiler(args.clang), version, names,
                                   wasm=clang_compiler(args.clang, WASM))
             ok &= write_or_check(TABLES / "clang.rs", text, args.check)
-            ok &= write_or_check(FIXTURES / "clang.txt", fixture, args.check)
+            ok &= write_or_check(FIXTURES / "clang.list", fixture, args.check)
     if args.only != "clang":
         if not args.cc1:
             print("skipping GCC: pass --cc1")
@@ -348,7 +348,7 @@ def main():
             version = "GCC " + re.search(r'__VERSION__ "(\d+\.\d+)', out.stdout)[1]
             text, fixture = table(gcc_compiler(args.cc1), version, names)
             ok &= write_or_check(TABLES / "gcc.rs", text, args.check)
-            ok &= write_or_check(FIXTURES / "gcc.txt", fixture, args.check)
+            ok &= write_or_check(FIXTURES / "gcc.list", fixture, args.check)
     sys.exit(0 if ok else 1)
 
 

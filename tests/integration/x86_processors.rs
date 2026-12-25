@@ -1,7 +1,7 @@
 //! `-march=` and `-mtune=` with every processor the pinned Clang and GCC
 //! 14.2 take: bcc's predefined processor macros and the macros of the
 //! features it implements equal the reference compiler's, as recorded in
-//! `tests/fixtures/x86_processors/{clang,gcc}.txt` by
+//! `tests/fixtures/x86_processors/{clang,gcc}.list` by
 //! `scripts/measure_x86_processors.py`, and the feature macros of what bcc
 //! has no intrinsics for stay undefined. Also each compiler's refusals,
 //! warnings and notes, and `-mcpu=` for WebAssembly.
@@ -118,14 +118,14 @@ mod tests {
     #[test]
     fn processor_macros_equal_clangs() {
         compare(
-            include_str!("../fixtures/x86_processors/clang.txt"),
+            include_str!("../fixtures/x86_processors/clang.list"),
             "clang",
         );
     }
 
     #[test]
     fn processor_macros_equal_gccs() {
-        compare(include_str!("../fixtures/x86_processors/gcc.txt"), "gcc");
+        compare(include_str!("../fixtures/x86_processors/gcc.list"), "gcc");
     }
 
     /// Each compiler's words for a processor it does not take, with the
