@@ -1,0 +1,19 @@
+sema-conversion-implicit-int-conversion-on-negation-clang.c:26:28: warning: implicit conversion loses integer precision: 'int' to 'char' on negation [-Wimplicit-int-conversion-on-negation]
+   26 | void p6790(char s) { g_c = -s; }
+      |                            ^
+sema-conversion-implicit-int-conversion-on-negation-clang.c:28:32: warning: implicit conversion loses integer precision: 'unsigned int' to 'char' on negation [-Wimplicit-int-conversion-on-negation]
+   28 | void p6982(unsigned s) { g_c = -s; }
+      |                                ^
+sema-conversion-implicit-int-conversion-on-negation-clang.c:30:28: warning: implicit conversion loses integer precision: 'long' to 'char' on negation [-Wimplicit-int-conversion-on-negation]
+   30 | void p7014(long s) { g_c = -s; }
+      |                            ^
+sema-conversion-implicit-int-conversion-on-negation-clang.c:32:37: warning: implicit conversion loses integer precision: 'unsigned long' to 'char' on negation [-Wimplicit-int-conversion-on-negation]
+   32 | void p7046(unsigned long s) { g_c = -s; }
+      |                                     ^
+sema-conversion-implicit-int-conversion-on-negation-clang.c:34:33: warning: implicit conversion loses integer precision: 'long long' to 'char' on negation [-Wimplicit-int-conversion-on-negation]
+   34 | void p7078(long long s) { g_c = -s; }
+      |                                 ^
+sema-conversion-implicit-int-conversion-on-negation-clang.c:36:42: warning: implicit conversion loses integer precision: 'unsigned long long' to 'char' on negation [-Wimplicit-int-conversion-on-negation]
+   36 | void p7110(unsigned long long s) { g_c = -s; }
+      |                                          ^
+6 warnings generated.

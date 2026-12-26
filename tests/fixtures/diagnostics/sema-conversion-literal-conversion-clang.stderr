@@ -1,0 +1,37 @@
+sema-conversion-literal-conversion-clang.c:26:27: warning: implicit conversion from 'double' to '_Bool' changes value from 1.0E+10 to true [-Wliteral-conversion]
+   26 | void p17705(void) { g_b = 1e10; }
+      |                           ^~~~
+sema-conversion-literal-conversion-clang.c:27:31: warning: implicit conversion from 'double' to '_Bool' changes value from 1.0E+10 to true [-Wliteral-conversion]
+   27 | void p17706(void) { _Bool t = 1e10; take_b(t); }
+      |                               ^~~~
+sema-conversion-literal-conversion-clang.c:28:27: warning: implicit conversion from 'double' to '_Bool' changes value from 1.5 to true [-Wliteral-conversion]
+   28 | void p17710(void) { g_b = 1.5; }
+      |                           ^~~
+sema-conversion-literal-conversion-clang.c:29:31: warning: implicit conversion from 'double' to '_Bool' changes value from 1.5 to true [-Wliteral-conversion]
+   29 | void p17711(void) { _Bool t = 1.5; take_b(t); }
+      |                               ^~~
+sema-conversion-literal-conversion-clang.c:30:27: warning: implicit conversion from 'float' to '_Bool' changes value from 0.5 to true [-Wliteral-conversion]
+   30 | void p17715(void) { g_b = 0.5f; }
+      |                           ^~~~
+sema-conversion-literal-conversion-clang.c:31:31: warning: implicit conversion from 'float' to '_Bool' changes value from 0.5 to true [-Wliteral-conversion]
+   31 | void p17716(void) { _Bool t = 0.5f; take_b(t); }
+      |                               ^~~~
+sema-conversion-literal-conversion-clang.c:32:27: warning: implicit conversion from 'double' to '_Bool' changes value from -0 to false [-Wliteral-conversion]
+   32 | void p17730(void) { g_b = -0.0; }
+      |                           ^~~~
+sema-conversion-literal-conversion-clang.c:33:31: warning: implicit conversion from 'double' to '_Bool' changes value from -0 to false [-Wliteral-conversion]
+   33 | void p17731(void) { _Bool t = -0.0; take_b(t); }
+      |                               ^~~~
+sema-conversion-literal-conversion-clang.c:34:27: warning: implicit conversion of out of range value from 'double' to 'char' is undefined [-Wliteral-conversion]
+   34 | void p17855(void) { g_c = 1e10; }
+      |                           ^~~~
+sema-conversion-literal-conversion-clang.c:35:30: warning: implicit conversion of out of range value from 'double' to 'char' is undefined [-Wliteral-conversion]
+   35 | void p17856(void) { char t = 1e10; take_c(t); }
+      |                              ^~~~
+sema-conversion-literal-conversion-clang.c:36:27: warning: implicit conversion from 'double' to 'char' changes value from 1.5 to 1 [-Wliteral-conversion]
+   36 | void p17861(void) { g_c = 1.5; }
+      |                           ^~~
+sema-conversion-literal-conversion-clang.c:37:30: warning: implicit conversion from 'double' to 'char' changes value from 1.5 to 1 [-Wliteral-conversion]
+   37 | void p17862(void) { char t = 1.5; take_c(t); }
+      |                              ^~~
+12 warnings generated.

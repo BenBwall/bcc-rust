@@ -1,0 +1,19 @@
+sema-conversion-implicit-int-conversion-clang.c:26:38: warning: implicit conversion loses integer precision: '__int128' to 'unsigned int' [-Wimplicit-int-conversion]
+   26 | void p21067(__int128 s) { gbits.u3 = s; }
+      |                                      ^
+sema-conversion-implicit-int-conversion-clang.c:28:38: warning: implicit conversion loses integer precision: '__int128' to 'int' [-Wimplicit-int-conversion]
+   28 | void p21069(__int128 s) { gbits.s5 = s; }
+      |                                      ^
+sema-conversion-implicit-int-conversion-clang.c:30:39: warning: implicit conversion loses integer precision: '__int128' to 'long' [-Wimplicit-int-conversion]
+   30 | void p21075(__int128 s) { gbits.l40 = s; }
+      |                                       ^
+sema-conversion-implicit-int-conversion-clang.c:32:47: warning: implicit conversion loses integer precision: 'unsigned __int128' to 'unsigned int' [-Wimplicit-int-conversion]
+   32 | void p21082(unsigned __int128 s) { gbits.u3 = s; }
+      |                                               ^
+sema-conversion-implicit-int-conversion-clang.c:34:47: warning: implicit conversion loses integer precision: 'unsigned __int128' to 'int' [-Wimplicit-int-conversion]
+   34 | void p21084(unsigned __int128 s) { gbits.s5 = s; }
+      |                                               ^
+sema-conversion-implicit-int-conversion-clang.c:36:48: warning: implicit conversion loses integer precision: 'unsigned __int128' to 'long' [-Wimplicit-int-conversion]
+   36 | void p21090(unsigned __int128 s) { gbits.l40 = s; }
+      |                                                ^
+6 warnings generated.

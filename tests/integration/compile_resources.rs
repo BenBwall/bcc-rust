@@ -1323,6 +1323,72 @@ void f(int x, unsigned v)                  {{
         }
     }
 
+    /// Clang's implicit conversion walk ranged each converted operand over
+    /// its whole subtree, so nested assignments cost the square of their
+    /// depth or worse: `i = (i = l + (i = l + ...))` took 0.75 s at 500
+    /// levels and 115 s at 4,000 under the Clang identity's default flags,
+    /// and a chain of assignments of mixed types 10.2 s at 4,000. Each
+    /// operand's range and value are now computed once per full expression,
+    /// and the cost is linear in time and memory ([`assert_growth_linear`]),
+    /// with the family on and off.
+    #[test]
+    fn implicit_conversion_walks_stay_linear() {
+        let nested = |levels: usize| {
+            format!(
+                "long l; int i;\nvoid f(void) {{ i = {}0{}; }}\n",
+                "(i = l + ".repeat(levels),
+                ")".repeat(levels)
+            )
+        };
+        let chain = |count: usize| {
+            let names = ["c", "s", "i", "l", "u", "f", "d"];
+            let mut body = String::new();
+            for index in 0..count {
+                body.push_str(names[index % names.len()]);
+                body.push_str(" = ");
+            }
+            format!(
+                "char c; short s; int i; long l; unsigned u; float f; double d;\nvoid g(void) {{ \
+                 {body}0; }}\n"
+            )
+        };
+        let mixed = |levels: usize| {
+            let operators = [" + (s * (", " - (u + (", " / (l - (", " & (c | ("];
+            let mut open = String::new();
+            for index in 0..levels {
+                open.push('i');
+                open.push_str(operators[index % operators.len()]);
+            }
+            format!(
+                "char c; short s; int i; long l; unsigned u;\nvoid h(void) {{ s = {open}1{}; }}\n",
+                "))".repeat(levels)
+            )
+        };
+        let budget = Budget {
+            megabytes: 1500,
+            seconds:   HANG_GUARD,
+        };
+        let shapes: [(usize, Shape<'_>); 3] =
+            [(16_000, &nested), (64_000, &chain), (16_000, &mixed)];
+        for (size, source) in shapes {
+            for flags in [
+                &[
+                    "--compiler-identity=clang",
+                    "--target=x86_64-unknown-linux-gnu",
+                    "-fsyntax-only",
+                ][..],
+                &[
+                    "--compiler-identity=clang",
+                    "--target=x86_64-unknown-linux-gnu",
+                    "-fsyntax-only",
+                    "-Wconversion",
+                ],
+            ] {
+                drop(assert_growth_linear(size, source, flags, budget));
+            }
+        }
+    }
+
     /// A source of a given size.
     type Shape<'s> = &'s dyn Fn(usize) -> String;
 

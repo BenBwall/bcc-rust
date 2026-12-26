@@ -57,7 +57,7 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
         let mut analyzer = Self {
             references: ArenaVec::new_in(tu),
             #[cfg(test)]
-            review_steps: Cell::new([0; 5]),
+            review_steps: Cell::new([0; 8]),
             error_stop: super::diagnostics::AnalysisErrorStop::NONE,
             context,
             scratch,
@@ -181,6 +181,14 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             statements: statements::State::new(scratch),
             unused: super::unused::UnusedState::new(scratch, configuration, pragmas, prior_error),
             reachability: super::reachability::ReachabilityState::new(scratch),
+            implicit_conversions: super::implicit_conversions::ConversionState::new(
+                scratch,
+                configuration.compiler_identity().rules() == crate::configuration::RuleSet::Clang
+                    && (pragmas
+                        || super::implicit_conversions::WALKED_GROUPS
+                            .iter()
+                            .any(|&group| configuration.diagnostic_severity(group).is_some())),
+            ),
             uninitialized: super::uninitialized::UninitializedState::new(scratch),
             control: super::facts::builder::Builder::new(scratch),
             function_extensions: super::FunctionExtensions::new(tu),

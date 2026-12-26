@@ -1,4 +1,4 @@
-sema-return-type-werror-clang.c:4:13: error: implicit conversion from `double` to `int` changes value to 1 [-Werror,-Wliteral-conversion]
+sema-return-type-werror-clang.c:4:13: error: implicit conversion from 'double' to 'int' changes value from 1.5 to 1 [-Werror,-Wliteral-conversion]
     4 |     int x = 1.5;
       |             ^~~
 sema-return-type-werror-clang.c:10:1: error: non-void function does not return a value in all control paths [-Werror,-Wreturn-type]

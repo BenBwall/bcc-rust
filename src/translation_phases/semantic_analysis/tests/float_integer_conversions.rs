@@ -140,13 +140,18 @@ fn each_identity_reports_its_own_conversions() {
 #[test]
 fn clang_rejects_an_overflowing_bit_field_value() {
     use SemanticErrorKind::NonConstantInitializer;
+    // Clang also truncates the cast's saturated value into the bit-field
+    // (`-Wbitfield-constant-conversion`, on by default).
+    let truncated = Kind::Other(SemanticErrorKind::ValueWarning(
+        DiagnosticGroup::BitFieldConstantConversion,
+    ));
     for source in [
         "struct { unsigned a : 4; } x = { (unsigned)1e10 };",
         "struct { int b : 3; } x = { (int)-1e10 };",
     ] {
         assert_eq!(
             diagnostics(source, CompilerIdentity::Clang, ExtensionPolicy::Allow).0,
-            [Kind::Other(NonConstantInitializer)],
+            [truncated, Kind::Other(NonConstantInitializer)],
             "{source}"
         );
         assert_eq!(

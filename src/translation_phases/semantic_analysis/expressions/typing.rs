@@ -539,7 +539,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             .invalid_expression(e, SemanticErrorKind::InvalidAdditiveOperands);
                     }
                 }
-            } else if !self.assigned_value_conversion(left.ty, right, e) {
+            } else if !self.assigned_value_conversion_to(left, right, e) {
                 if self.void_value(right.ty) {
                     return self.void_value_used(e, VoidUse::Assignment, left.ty);
                 }
@@ -1984,9 +1984,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.types.layout(ty).map(|layout| layout.size)
         };
         if let Some(value) = value.or_else(|| gnu.then_some(1)) {
+            // A value of `size_t`, 32 bits wide on wasm32.
+            // C99: §6.5.3.4 paragraph 4, p. 80; PDF p. 92.
             info.integer = Some(Integer {
                 value:  i128::from(value),
-                bits:   64,
+                bits:   self.integer_type(result).map_or(64, |(bits, _)| bits),
                 signed: false,
                 wide:   None,
             });
@@ -3629,6 +3631,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     e.source_vectors
                 };
                 self.boolean_conversion_warning(info, site);
+                self.note_statement_condition(e, statement);
             }
             if !self.types.unanalyzed(ty)
                 && if integer {

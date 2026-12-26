@@ -93,6 +93,26 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         })
     }
 
+    /// [`Self::assigned_value_conversion`] into the object `left` names:
+    /// Clang checks no conversion of a constant a bit-field store changes
+    /// (`AnalyzeAssignment`).
+    pub(in crate::translation_phases::semantic_analysis) fn assigned_value_conversion_to(
+        &mut self,
+        left: ExpressionInfo<'tu>,
+        source: ExpressionInfo<'tu>,
+        e: &'tu Expression<'tu>,
+    ) -> bool {
+        let truncated = self.implicit_conversions.on
+            && left.bit_field.is_some_and(|width| {
+                self.bit_field_truncation(left.ty, width, source.expression)
+                    .is_some()
+            });
+        let outer = std::mem::replace(&mut self.implicit_conversions.narrowed, truncated);
+        let converted = self.assigned_value_conversion(left.ty, source, e);
+        self.implicit_conversions.narrowed = outer;
+        converted
+    }
+
     /// [`Self::assignment_conversion`] of an initializer, reported at
     /// `diagnostic_site`; `braced` when it is an element of a brace-enclosed
     /// list written for the subobject that holds it, not one brace elision
@@ -173,7 +193,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         if self.assignment_compatible(target, source) {
             self.literal_conversion_warning(target, source);
-            self.check_constant_conversion(target, source, braced);
+            self.check_constant_conversion(target, source, braced, site);
             if self.pointer_target(target).is_some() && self.null_pointer_constant(source) {
                 self.null_conversion_warning(source, false, diagnostic_site);
             }
@@ -876,11 +896,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             preprocessing::FloatTokenType,
         };
         // Clang checks builtin integer targets only, not an enumeration or
-        // an atomic type, and not where a system macro wrote the context.
+        // an atomic type, not where a system macro wrote the context, and
+        // not in an operand it never evaluates, which no full expression's
+        // walk reaches (`Sema::CheckImplicitConversions`); the walk steps
+        // into the association a `_Generic` selects alone, which bcc does
+        // not know here, so none in an association is reported.
+        let clang = self.context.configuration.compiler_identity().rules()
+            == crate::configuration::RuleSet::Clang;
         if self.context.configuration.float_conversion_rules() == crate::configuration::RuleSet::Gcc
             || !matches!(self.types.nodes[target.index], TypeKind::Scalar(_))
             || self.integer_type(target).is_none()
             || self.conversion_in_system_macro()
+            || (clang && (self.in_unevaluated_operand() || self.functions.generic_selections != 0))
         {
             return;
         }
@@ -940,27 +967,51 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         } else {
             integral
         };
-        let (from, to) = (
-            self.conversion_spelling(source.ty),
-            self.conversion_spelling(target),
-        );
+        // Clang names the types as its diagnostics print them, and the
+        // literal's value with as many digits as its type holds
+        // (`DiagnoseFloatingImpCast`).
+        let (Some(from), Some(to)) = (
+            self.type_spelling(source.ty.unqualified(), false),
+            self.type_spelling(target.unqualified(), false),
+        ) else {
+            return;
+        };
+        if exact && !out_of_range {
+            return;
+        }
+        let mut written = crate::util::bump::ArenaString::new_in(self.scratch);
+        let precision = self.clang_float_digits(source.ty);
+        if let Some(value) = source.floating() {
+            super::super::implicit_conversions::append_float_text(
+                &mut written,
+                value.real,
+                precision,
+                self.scratch,
+            );
+        } else if let Some(value) = source.binary128() {
+            // A binary128 literal, as Clang prints its own value.
+            super::super::implicit_conversions::append_binary128_text(
+                &mut written,
+                value.real.to_bits(),
+                precision,
+                self.scratch,
+            );
+        }
         let text = if out_of_range {
             crate::diagnostics::format_in!(
                 self.scratch,
-                "implicit conversion of out of range value from `{from}` to `{to}` is undefined"
+                "implicit conversion of out of range value from '{from}' to '{to}' is undefined"
             )
-        } else if exact {
-            return;
         } else if bool_target {
             crate::diagnostics::format_in!(
                 self.scratch,
-                "implicit conversion from `{from}` to `{to}` changes value to {}",
+                "implicit conversion from '{from}' to '{to}' changes value from {written} to {}",
                 if stored.is_zero() { "false" } else { "true" }
             )
         } else {
             crate::diagnostics::format_in!(
                 self.scratch,
-                "implicit conversion from `{from}` to `{to}` changes value to {}",
+                "implicit conversion from '{from}' to '{to}' changes value from {written} to {}",
                 self.wide.display(stored)
             )
         };

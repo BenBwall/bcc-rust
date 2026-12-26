@@ -208,12 +208,15 @@ included, keeps its range error wherever bcc's code might run
 (`Held::Required`; for `sizeof` and `typeof`, whenever the operand is
 evaluated). `exact_out_of_range_immediates_match_clang` runs each listed
 immediate at raw values out of its range (`2^w` to `2^w + 2`, 255 to 257,
-300, 511, 1000, -1, `INT_MAX` and `INT_MIN`, 232 cases) on the
-interpreter everywhere and on the LLVM and native back ends where the
-processor has AVX-512, against the pinned Clang's output recorded on this
-host; it also requires the fixture's cases to name exactly the immediates
-the headers mark, and the generator refuses to list one without a range
-check. Listing `_mm512_getmant_ps`'s interval as well makes it fail.
+300, 511, 1000, -1, `INT_MAX` and `INT_MIN`, 232 cases) against the
+pinned Clang's output recorded on this host. Those arms sit behind an
+x86-64 Linux GNU compile-time check: there the interpreter runs every
+case, and the LLVM and native back ends do where the processor has
+AVX-512; a skipped arm's note shows only with `--nocapture`. On every
+host the test requires the fixture's cases to name exactly the
+immediates the headers mark, each at exactly those values (a correction
+of 2026-12-25: it first checked the names but not each one's values),
+and the generator refuses to list one without a range check. Listing `_mm512_getmant_ps`'s interval as well makes it fail.
 
 That interval is not listed: Clang encodes `(sign << 2) | interval` as the
 instruction's immediate, so interval bits above the two the instruction

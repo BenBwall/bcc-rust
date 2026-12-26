@@ -716,6 +716,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 if let Some(ExpressionSlot::Parsed(e)) = slot {
                     // Assignment compatibility performs the value conversion.
                     self.return_value = Some(std::ptr::from_ref(e).addr());
+                    self.implicit_conversions.returned = Some((
+                        std::ptr::from_ref(e).addr(),
+                        crate::translation_phases::Context::first_token_vector(s.source_vectors),
+                    ));
                     self.work.push(Work::Expression(e));
                 } else if let Some(slot) = slot {
                     self.expression_slot(slot);
@@ -897,6 +901,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.flush_negations(converted.then_some(e), 0);
             }
             self.finish_full_expression(e, self.full_expression_start);
+            self.note_finished_full_expression(e);
             if self.full_expression_completes() {
                 self.finish_completed_checks(super::reachability::Completed::Expression(e));
             }

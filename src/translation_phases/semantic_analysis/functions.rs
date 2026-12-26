@@ -600,6 +600,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     self.identifier_list_definition(current.syntax);
                 }
                 self.finish_seh_function();
+                let function = self.functions.current.map(|function| function.id);
+                self.check_implicit_conversions(function);
                 self.report_reachable_warnings();
                 self.check_fallthrough(true);
                 let order = self.function_end_order();
@@ -969,6 +971,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     fn finish_unit_checks(&mut self) {
+        self.check_implicit_conversions(None);
         self.control.finalize(self.scratch, self.types.tu);
         for i in 0..self.control.deferred_vm_labels.len() {
             let (diagnostic, from, to) = self.control.deferred_vm_labels[i];

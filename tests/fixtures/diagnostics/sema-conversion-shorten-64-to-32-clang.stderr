@@ -1,0 +1,19 @@
+sema-conversion-shorten-64-to-32-clang.c:26:34: warning: implicit conversion loses integer precision: 'long' to 'unsigned int' [-Wshorten-64-to-32]
+   26 | void p21007(long s) { gbits.u3 = s; }
+      |                                  ^
+sema-conversion-shorten-64-to-32-clang.c:28:34: warning: implicit conversion loses integer precision: 'long' to 'int' [-Wshorten-64-to-32]
+   28 | void p21009(long s) { gbits.s5 = s; }
+      |                                  ^
+sema-conversion-shorten-64-to-32-clang.c:30:43: warning: implicit conversion loses integer precision: 'unsigned long' to 'unsigned int' [-Wshorten-64-to-32]
+   30 | void p21022(unsigned long s) { gbits.u3 = s; }
+      |                                           ^
+sema-conversion-shorten-64-to-32-clang.c:32:43: warning: implicit conversion loses integer precision: 'unsigned long' to 'int' [-Wshorten-64-to-32]
+   32 | void p21024(unsigned long s) { gbits.s5 = s; }
+      |                                           ^
+sema-conversion-shorten-64-to-32-clang.c:34:39: warning: implicit conversion loses integer precision: 'long long' to 'unsigned int' [-Wshorten-64-to-32]
+   34 | void p21037(long long s) { gbits.u3 = s; }
+      |                                       ^
+sema-conversion-shorten-64-to-32-clang.c:36:39: warning: implicit conversion loses integer precision: 'long long' to 'int' [-Wshorten-64-to-32]
+   36 | void p21039(long long s) { gbits.s5 = s; }
+      |                                       ^
+6 warnings generated.

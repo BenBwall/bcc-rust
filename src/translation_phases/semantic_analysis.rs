@@ -82,6 +82,7 @@ mod facts;
 mod format;
 mod functions;
 mod implicit;
+mod implicit_conversions;
 mod inference;
 mod initializers;
 mod main_function;
@@ -2439,9 +2440,11 @@ struct Analyzer<'a, 'tu, 's> {
     references:               ArenaVec<'tu, EntityReference>,
     // Deterministic scaling-test counts: VM ancestors, offset members,
     // initializer type nodes, initializer plan steps, expressions read for
-    // a side effect. They are absent from production compilation.
+    // a side effect, implicit conversion roots walked, conversions examined
+    // there, and operand ranges computed. They are absent from production
+    // compilation.
     #[cfg(test)]
-    review_steps:             Cell<[usize; 5]>,
+    review_steps:             Cell<[usize; 8]>,
     /// Where the error limit ends analysis ([`Analyzer::past_error_limit`]).
     error_stop:               diagnostics::AnalysisErrorStop,
     context:                  &'a mut Context<'tu>,
@@ -2701,6 +2704,7 @@ struct Analyzer<'a, 'tu, 's> {
     statements:               statements::State<'tu, 's>,
     unused:                   unused::UnusedState<'s>,
     reachability:             reachability::ReachabilityState<'s>,
+    implicit_conversions:     implicit_conversions::ConversionState<'tu, 's>,
     uninitialized:            uninitialized::UninitializedState<'s>,
     control:                  builder::Builder<'tu, 's>,
     function_extensions:      FunctionExtensions<'tu>,

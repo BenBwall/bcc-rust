@@ -1144,6 +1144,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         };
         let lower = parsed(lower);
         let upper = upper.and_then(parsed);
+        if let Some(index) = self.statements.switch {
+            let ty = self.statements.switches[index].ty;
+            for value in [lower, upper].into_iter().flatten() {
+                self.note_case_value(value, ty);
+            }
+        }
         self.work.push(Work::StatementWork(StatementWork::CaseDone(
             statement, lower, upper, source,
         )));
@@ -1297,8 +1303,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// The value of case label expression `e`, converted to the promoted
     /// controlling type of `bits` width and `signed`ness. `RequireConstant`
     /// checks the expression. This retains the same additional arithmetic
-    /// forms accepted by evaluate; keeping only strict ICEs would silently
-    /// drop the switch dispatch edge.
+    /// forms accepted by evaluate, in every language mode: GCC and Clang
+    /// take a folded value (`case 1 << 31:`, `case INT_MAX + 1:`) under ISO
+    /// modes too, with at most a pedantic or overflow warning, and keeping
+    /// only strict ICEs would silently drop the switch dispatch edge.
     /// C99: §6.8.4.2 paragraphs 3 and 5, p. 134; PDF p. 146; §6.6
     /// paragraph 10, p. 96; PDF p. 108.
     pub(super) fn case_value(
@@ -1308,13 +1316,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         signed: bool,
     ) -> Option<super::Integer> {
         let info = self.expression_info(e);
-        (info.ice
-            || (!info.atomic_cast()
-                && info.constant == super::ConstantClass::Arithmetic
-                && (self.context.configuration.gnu_extensions() || info.folded_address())))
-        .then_some(info.integer)
-        .flatten()
-        .map(|v| self.wide.convert(v, bits, signed))
+        (info.ice || (!info.atomic_cast() && info.constant == super::ConstantClass::Arithmetic))
+            .then_some(info.integer)
+            .flatten()
+            .map(|v| self.wide.convert(v, bits, signed))
     }
 
     /// Sort once at switch exit rather than scanning preceding cases for each

@@ -26,6 +26,13 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
   diagnostic covers literal zero bounds (parenthesized too), and semantic
   analysis reports any other bound that folds to zero under the same
   extension policy.
+- Under the GCC identity, GCC's `-Wconversion`, `-Wsign-conversion`,
+  `-Wfloat-conversion` and `-Warith-conversion` are accepted (with their
+  `-Wno-` and `-Werror=` forms and in `#pragma GCC diagnostic`) and warn
+  nothing; GCC's `-Woverflow` and `-Wsign-compare` are modeled. The Clang
+  identity models Clang's `-Wconversion` family
+  ([semantic-analysis.md](semantic-analysis.md), "Implicit conversions";
+  [the record](docs/research/conversion-warnings-2026-12-25.md)).
 - The decimal floating types `_Decimal32`, `_Decimal64` and `_Decimal128`
   exist only under the GCC identity on the x86-64 Linux targets, as GCC's BID
   types; the Clang identity refuses them as Clang does, and the Windows and

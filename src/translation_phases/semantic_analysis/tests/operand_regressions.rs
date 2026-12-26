@@ -14,7 +14,7 @@ use crate::{
     },
 };
 
-fn steps(source: &str) -> [usize; 5] {
+fn steps(source: &str) -> [usize; 8] {
     let tu = Bump::new();
     let scratch = Bump::new();
     let source = tu.alloc_str(&format!("{source}\n"));
