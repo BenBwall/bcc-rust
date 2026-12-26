@@ -38,6 +38,7 @@ mod float128;
 mod float_integer_conversions;
 mod folded_nans;
 mod fortify;
+mod gcc_declaration_merging;
 mod half_precision;
 mod imaginary_constants;
 mod inference;

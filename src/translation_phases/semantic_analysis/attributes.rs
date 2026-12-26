@@ -56,6 +56,7 @@ mod alloc_size;
 mod availability;
 mod call_diagnostics;
 mod catalog;
+mod copy;
 mod counted_by;
 mod discard;
 mod dll;
@@ -311,6 +312,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 },
                 | catalog::Rule::Unsupported(capability) => Some(capability),
                 | catalog::Rule::Naked if !self.gcc_identity() => Some(UnsupportedAttribute::Naked),
+                | catalog::Rule::Copy => {
+                    self.note_copy(specifier, attribute);
+                    None
+                },
                 | catalog::Rule::Ignored => {
                     let name = self.context.string_cache.intern(attribute.name);
                     self.error(
@@ -512,6 +517,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Checks a declarator's own attribute lists, pointer-level lists and
     /// MSVC modifiers, excluding grouped children (visited on their own).
     pub(super) fn check_declarator_attributes(&mut self, declarator: Declarator<'tu>) {
+        if self.gcc_identity() {
+            self.note_copy_type_lists(declarator);
+        }
         for level in declarator.pointer.levels {
             self.check_extension_chain(level.attributes);
         }
@@ -835,6 +843,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             chain = item.next;
         }
         self.type_position_attributes(specifiers, declarator);
+        self.reset_gcc_common(subject);
         self.attributes.declaration = entities::DeclarationClones::default();
         let lists = self.declaration_attribute_lists(specifiers, declarator);
         if matches!(subject, Subject::Function { .. }) {
@@ -852,6 +861,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
         }
         self.attributes.type_position = None;
+        if self.gcc_identity()
+            && let Subject::Function { binding, .. } | Subject::Object { binding, .. } = subject
+        {
+            self.record_written_lists(binding, &lists);
+        }
         self.finish_optimize(subject);
         self.pragma_target_attribute(subject, false);
         if let (Subject::Function { binding, .. }, Some(declarator)) = (subject, declarator) {

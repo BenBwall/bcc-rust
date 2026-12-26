@@ -112,6 +112,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             );
         }
         self.note_tag_attributes(tag, s.attributes, define);
+        self.note_copy_tag_lists(s.attributes, false);
         self.tag_availability(tag, s.name, s.attributes, define);
         self.tag_discard(tag, s.attributes);
         let ty = self.types.intern(TypeKind::Tag(tag));

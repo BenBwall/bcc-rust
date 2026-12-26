@@ -220,7 +220,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         alignment
     }
 
-    fn written_attribute_alignment(&self, a: &AttributeSpecifier<'tu>) -> u32 {
+    pub(super) fn written_attribute_alignment(&self, a: &AttributeSpecifier<'tu>) -> u32 {
         super::known_names(a, self.context)
             .filter(|(_, name)| *name == "aligned")
             .filter_map(|(index, _)| self.requested_attribute_alignment(a, index))
