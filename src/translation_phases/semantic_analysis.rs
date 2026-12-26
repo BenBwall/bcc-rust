@@ -1722,6 +1722,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 let base = self.take_type();
                 let attributes = self.layout_attribute_chain(member.extensions);
                 if member.struct_declarator_list.is_empty() {
+                    // GCC gives a `copy` on an anonymous member to its type.
+                    if self.gcc_identity() {
+                        let lists = self.declaration_attribute_lists(member.extensions, None);
+                        _ = self.member_copy(&lists, base, false, true, false, 0);
+                    }
                     let anonymous_base = self.declared_alignment(
                         base,
                         DeclaredAlignment {
@@ -1883,6 +1888,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         &lists,
                         ty,
                         d.bitfield_width.is_some(),
+                        d.declarator.is_none(),
                         packed,
                         explicit_alignment,
                     ) {

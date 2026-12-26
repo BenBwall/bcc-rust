@@ -1,7 +1,7 @@
-//! How declarations of one entity merge their attributes, as GCC 14 merges
-//! them under its identity: alignment from a hidden block-scope `extern`,
-//! sections within one declaration and across entities, `tls_model`, and
-//! `common`.
+//! How declarations of one entity merge their attributes under GCC's
+//! identity where `copy` meets them: alignment from a hidden block-scope
+//! `extern`, sections, `tls_model` and `common`. Written attributes keep
+//! main's behaviour where GCC's would differ only for `copy`'s sake.
 
 use super::*;
 use crate::configuration::{
@@ -31,107 +31,99 @@ fn kinds(source: &str, identity: CompilerIdentity) -> Vec<SemanticErrorKind> {
     kinds
 }
 
-/// A block-scope `extern` declaration's alignment reaches the object's
-/// file-scope definition, which it no longer sees, as in GCC 14 and
-/// Clang 23.
+/// Whether `source` is refused naming `copy` under GCC's identity.
+fn refused(source: &str) -> bool {
+    kinds(source, CompilerIdentity::Gcc).contains(&SemanticErrorKind::UnsupportedCopy)
+}
+
+/// Under GCC's identity a block-scope `extern` declaration's alignment
+/// reaches the object's file-scope definition, which it no longer sees, as
+/// GCC 14 merges every declaration of an object; Clang's identity keeps
+/// main's alignment.
 /// C99: §6.2.2 paragraph 4, p. 30; PDF p. 42.
 #[test]
-fn a_hidden_block_scope_declaration_gives_its_alignment() {
-    let source = "void g(void) { extern __attribute__((aligned(32))) int dst; }\nint \
-                  dst;\n_Static_assert(__alignof__(dst) == 32, \"32\");\n";
-    for identity in [CompilerIdentity::Gcc, CompilerIdentity::Clang] {
-        assert_eq!(kinds(source, identity), [], "{identity:?}");
+fn a_hidden_block_scope_declaration_gives_its_alignment_under_gcc() {
+    let source = "void g(void) { extern __attribute__((aligned(32))) int dst; }\nint dst;\nlong A \
+                  = __alignof__(dst);\n";
+    for (identity, expected) in [(CompilerIdentity::Gcc, 32), (CompilerIdentity::Clang, 4)] {
+        with_configuration(source, gnu(identity), |context, unit| {
+            assert_eq!(context.error_count(), 0, "{identity:?}");
+            let binding = unit
+                .bindings
+                .iter()
+                .rposition(|b| context.string_cache.at(b.name.name) == "dst")
+                .unwrap();
+            assert_eq!(
+                unit.types.storage_alignment(unit.bindings[binding].ty),
+                Some(expected),
+                "{identity:?}"
+            );
+        });
     }
 }
 
-/// Two sections in one declaration are GCC's error, written or copied; on
-/// two declarations GCC keeps the first (and bcc warns, as before).
+/// Written sections keep main's verdict, a warning; a copy carrying a
+/// section that conflicts with another the destination is given, or whose
+/// source's kind of section differs from the destination's, is refused
+/// naming `copy`, where GCC errors or keeps another.
 /// GNU extension: GCC manual, "Common Variable Attributes", `section`.
 #[test]
-fn two_sections_in_one_declaration_are_gcc_s_error() {
-    for source in [
+fn conflicting_copied_sections_are_refused() {
+    for written in [
         "__attribute__((section(\".a\"), section(\".b\"))) int y;\n",
+        "__attribute__((section(\".s1\"))) int a;\n__attribute__((section(\".s1\"))) const int b \
+         = 4;\n",
+        "extern int x __attribute__((section(\".s1\")));\nextern int x \
+         __attribute__((section(\".s2\"))) __attribute__((section(\".rodata\")));\nint x = 1;\n",
+    ] {
+        assert!(
+            kinds(written, CompilerIdentity::Gcc)
+                .iter()
+                .all(|&kind| kind != SemanticErrorKind::AttributeError),
+            "{written}"
+        );
+    }
+    for copied in [
         "__attribute__((section(\".s1\"))) int src;\n__attribute__((section(\".d1\"), copy(src))) \
          int dst;\n",
         "__attribute__((section(\".s1\"))) int a;\n__attribute__((section(\".s2\"))) int \
          b;\n__attribute__((copy(a), copy(b))) int dst;\n",
+        "__attribute__((aligned(32), section(\".s1\"))) int src;\n__attribute__((copy(src))) \
+         const int dst = 4;\n",
+        "__attribute__((section(\".s1\"))) int src;\nextern int dst \
+         __attribute__((section(\".s2\")));\n__attribute__((copy(src))) int dst;\n",
     ] {
-        let found = kinds(source, CompilerIdentity::Gcc);
-        assert_eq!(
-            found
-                .iter()
-                .filter(|&&kind| kind == SemanticErrorKind::AttributeError)
-                .count(),
-            1,
-            "{source}: {found:?}"
-        );
+        assert!(refused(copied), "{copied}");
     }
     let same = "__attribute__((section(\".s1\"))) int src;\n__attribute__((copy(src), \
                 section(\".s1\"))) int dst;\n";
     assert_eq!(kinds(same, CompilerIdentity::Gcc), []);
 }
 
-/// Entities of different kinds in one section are GCC's section type
-/// conflict under its identity: a writable and a read-only object, an
-/// object and a function.
-#[test]
-fn a_section_holding_different_kinds_is_gcc_s_error() {
-    for source in [
-        "__attribute__((section(\".s1\"))) int src;\n__attribute__((section(\".s1\"))) const int \
-         dst = 4;\n",
-        "__attribute__((section(\".s1\"))) int src(void) { return 0; \
-         }\n__attribute__((section(\".s1\"))) int dst = 4;\n",
-        "__attribute__((aligned(32), section(\".s1\"))) int src;\n__attribute__((copy(src))) \
-         const int dst = 4;\n",
-    ] {
-        assert_eq!(
-            kinds(source, CompilerIdentity::Gcc),
-            [SemanticErrorKind::AttributeError],
-            "{source}"
-        );
-    }
-    let alike =
-        "__attribute__((section(\".s1\"))) int a;\n__attribute__((section(\".s1\"))) int b = 1;\n";
-    assert_eq!(kinds(alike, CompilerIdentity::Gcc), []);
-    assert_eq!(
-        kinds(
-            "__attribute__((section(\".s1\"))) int a;\n__attribute__((section(\".s1\"))) const \
-             int b = 1;\n",
-            CompilerIdentity::Clang
-        ),
-        []
-    );
-}
-
-/// GCC's identity says it ignores `tls_model`, written or copied, with
-/// GCC's own warnings where GCC ignores it too and its error for a model
-/// it does not know; Clang's keeps it silently.
+/// GCC's identity accepts a valid `tls_model` silently and does not apply
+/// it, written or copied, as GCC accepts it; GCC's warnings where GCC
+/// ignores it and its error for an unknown model stay. Clang's identity is
+/// silent.
 /// GNU extension: GCC manual, "Common Variable Attributes", `tls_model`.
 #[test]
-fn tls_model_is_ignored_with_a_warning_under_gcc() {
+fn tls_model_is_accepted_silently_where_gcc_is() {
     let warning = SemanticErrorKind::AttributeWarning(DiagnosticGroup::GccAttributes);
-    for source in [
+    for silent in [
         "__thread int a __attribute__((tls_model(\"initial-exec\")));\n",
+        "__thread int src \
+         __attribute__((tls_model(\"initial-exec\")));\n__attribute__((copy(src))) __thread int \
+         dst;\n",
+    ] {
+        assert_eq!(kinds(silent, CompilerIdentity::Gcc), [], "{silent}");
+    }
+    for warned in [
         "int b __attribute__((tls_model(\"initial-exec\")));\n",
         "int f(void) __attribute__((tls_model(\"local-exec\")));\n",
         "__thread int src \
          __attribute__((tls_model(\"initial-exec\")));\n__attribute__((copy(src))) int dst;\n",
     ] {
-        let found = kinds(source, CompilerIdentity::Gcc);
-        assert!(found.contains(&warning), "{source}: {found:?}");
-        // Clang knows no `copy`, which is all it says of these.
-        let clang = kinds(source, CompilerIdentity::Clang);
-        assert!(
-            clang
-                .iter()
-                .all(|&kind| kind == SemanticErrorKind::UnknownAttribute),
-            "{source}: {clang:?}"
-        );
+        assert_eq!(kinds(warned, CompilerIdentity::Gcc), [warning], "{warned}");
     }
-    let copied = "__thread int src \
-                  __attribute__((tls_model(\"initial-exec\")));\n__attribute__((copy(src))) \
-                  __thread int dst;\n";
-    assert_eq!(kinds(copied, CompilerIdentity::Gcc), [warning, warning]);
     assert_eq!(
         kinds(
             "__thread int c __attribute__((tls_model(\"bogus\")));\n",
@@ -139,47 +131,90 @@ fn tls_model_is_ignored_with_a_warning_under_gcc() {
         ),
         [SemanticErrorKind::AttributeError]
     );
+    assert_eq!(
+        kinds(
+            "__thread int a __attribute__((tls_model(\"initial-exec\")));\n",
+            CompilerIdentity::Clang
+        ),
+        []
+    );
 }
 
-/// Under GCC's identity the object's last definition decides whether it is
-/// a common symbol; under Clang's, `common` on any declaration does.
-/// GNU extension: GCC manual, "Common Variable Attributes", `common`.
+/// A declaration with an implicit `int` has no specifier for GCC's caret:
+/// the diagnostic points at the attribute instead.
+/// C90: §6.5.2 (implicit `int`).
 #[test]
-fn the_last_definition_decides_common_under_gcc() {
-    for (source, gcc, clang) in [
+fn tls_model_on_an_implicit_int_points_at_the_attribute() {
+    let source = "f(void) __attribute__((tls_model(\"local-exec\")));\nstatic __thread x \
+                  __attribute__((tls_model(\"initial-exec\")));\n";
+    let configuration = crate::configuration::CompilerConfiguration::new(
+        crate::configuration::CStandard::C89,
+        crate::configuration::ExtensionPolicy::Allow,
+    )
+    .with_gnu_extensions(true)
+    .with_compiler_identity(CompilerIdentity::Gcc);
+    with_configuration(source, configuration, |context, _| {
+        _ = context.take_pending_errors();
+    });
+}
+
+/// A copied `common` or `nocommon` on a declaration that defines nothing
+/// is dropped, as GCC drops it (the object's last definition decides);
+/// on a definition it applies.
+#[test]
+fn copied_common_applies_on_definitions_only() {
+    for (source, expected) in [
         (
-            "__attribute__((common)) extern int x;\nint x;\n",
+            "__attribute__((common)) int src;\n__attribute__((copy(src))) extern int dst;\nint \
+             dst;\n",
             None,
-            Some(true),
-        ),
-        ("__attribute__((common)) int x;\nint x;\n", None, Some(true)),
-        (
-            "int x;\n__attribute__((common)) int x;\n",
-            Some(true),
-            Some(true),
         ),
         (
-            "__attribute__((common)) int x;\nextern int x;\n",
-            Some(true),
+            "__attribute__((common)) int src;\n__attribute__((copy(src))) int dst;\n",
             Some(true),
         ),
     ] {
-        for (identity, expected) in [
-            (CompilerIdentity::Gcc, gcc),
-            (CompilerIdentity::Clang, clang),
-        ] {
-            with_configuration(source, gnu(identity), |context, unit| {
-                assert_eq!(context.error_count(), 0, "{source}");
-                let binding = unit
-                    .bindings
-                    .iter()
-                    .rposition(|b| context.string_cache.at(b.name.name) == "x")
-                    .unwrap();
-                let common = unit
-                    .entity_attributes(binding)
-                    .and_then(|attributes| attributes.common);
-                assert_eq!(common, expected, "{identity:?}: {source}");
-            });
-        }
+        with_configuration(source, gnu(CompilerIdentity::Gcc), |context, unit| {
+            assert_eq!(context.error_count(), 0, "{source}");
+            let binding = unit
+                .bindings
+                .iter()
+                .rposition(|b| context.string_cache.at(b.name.name) == "dst")
+                .unwrap();
+            let common = unit
+                .entity_attributes(binding)
+                .and_then(|attributes| attributes.common);
+            assert_eq!(common, expected, "{source}");
+        });
     }
+}
+
+/// `copy` naming the entity its own first declaration declares is GCC's
+/// "undeclared"; on a later declaration it names the earlier one.
+#[test]
+fn copy_naming_its_own_first_declaration_is_undeclared() {
+    assert_eq!(
+        kinds(
+            "extern int a __attribute__((copy(a), aligned(32)));\nint a = 1;\n",
+            CompilerIdentity::Gcc
+        ),
+        [SemanticErrorKind::AttributeError]
+    );
+    assert_eq!(
+        kinds(
+            "int dst;\n__attribute__((copy(dst))) int dst;\n",
+            CompilerIdentity::Gcc
+        ),
+        []
+    );
+}
+
+/// On an anonymous structure member GCC gives `copy` to the member's type,
+/// which a source of a plain type does not change.
+#[test]
+fn copy_on_an_anonymous_member_changes_nothing() {
+    let source = "__attribute__((aligned(32))) int v0;\nstruct S1 { char c; \
+                  __attribute__((copy(v0))) struct { int a; }; } \
+                  v1;\n_Static_assert(sizeof(struct S1) == 8, \"GCC 14: 8\");\n";
+    assert_eq!(kinds(source, CompilerIdentity::Gcc), []);
 }

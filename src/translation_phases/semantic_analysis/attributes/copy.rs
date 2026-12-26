@@ -65,6 +65,7 @@ use crate::{
         },
         preprocessing::{
             OperatorTokenType,
+            StringTokenType,
             TokenType,
         },
     },
@@ -537,14 +538,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let Some(source) = self.copy_binding(attribute) else {
             return;
         };
+        if source == destination && self.declares_first(destination) {
+            self.handled(specifier);
+            self.undeclared_copy_source(destination, attribute);
+            return;
+        }
         let function = self.bindings[source].kind == BindingKind::Function;
         if function != (kind == CopyKind::Function) {
             // GCC ignores `copy` naming a declaration of the other kind.
             self.handled(specifier);
-            let at = self.attributes.declaration_start.map_or(
-                attribute.source,
-                crate::translation_phases::Context::first_token_vector,
-            );
+            let at = self.declaration_caret(attribute.source);
             self.attribute_warning(
                 crate::configuration::DiagnosticGroup::GccAttributes,
                 "'copy' attribute ignored on a declaration of a different kind than referenced \
@@ -616,6 +619,142 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         })
     }
 
+    /// Whether the declaration of `destination` is its entity's first: a
+    /// `copy` naming it is then GCC's "undeclared", as GCC looks the name
+    /// up before it declares it.
+    fn declares_first(&mut self, destination: usize) -> bool {
+        let entity = self.entity_of(destination);
+        let name = self.bindings[destination].name.name;
+        !(0..destination).any(|earlier| {
+            self.bindings[earlier].name.name == name
+                && matches!(
+                    self.bindings[earlier].kind,
+                    BindingKind::Function | BindingKind::Object
+                )
+                && self.entity_of(earlier) == entity
+        })
+    }
+
+    /// GCC's error for a `copy` naming the entity its own first
+    /// declaration declares, at the name.
+    fn undeclared_copy_source(&mut self, destination: usize, attribute: WrittenAttribute<'_>) {
+        let name = self
+            .context
+            .string_cache
+            .at(self.bindings[destination].name.name);
+        let file =
+            self.scopes[self.bindings[destination].scope].kind == super::super::ScopeKind::File;
+        let message = if file {
+            crate::diagnostics::format_in!(
+                self.scratch,
+                "'{name}' undeclared here (not in a function)"
+            )
+        } else {
+            crate::diagnostics::format_in!(
+                self.scratch,
+                "'{name}' undeclared (first use in this function)"
+            )
+        };
+        let at = attribute
+            .arguments
+            .and_then(|tokens| {
+                tokens
+                    .iter()
+                    .rev()
+                    .find(|token| matches!(token.kind, TokenType::Identifier))
+            })
+            .map_or(attribute.source, |token| token.source_vectors);
+        self.attribute_refusal(message, at);
+    }
+
+    /// The sections `section` attributes in `lists` name, those `copy`
+    /// carries for `kind` when `copied`.
+    fn written_sections(
+        &mut self,
+        lists: &[&'tu AttributeSpecifier<'tu>],
+        kind: Option<CopyKind>,
+        sections: &mut ArenaVec<'s, &'s str>,
+    ) {
+        for &list in lists {
+            for written in self.written_attributes(list) {
+                if written.name != "section"
+                    || kind.is_some_and(|kind| !catalog::gcc_copies(kind, written.name))
+                {
+                    continue;
+                }
+                for token in written.arguments.unwrap_or_default() {
+                    if let TokenType::String(StringTokenType::String(id)) = token.kind
+                        && let Some(text) = self.context.literal_text_in(self.scratch, id, false)
+                    {
+                        sections.push(text);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether a copy of `lists` carries a section bcc cannot give as GCC
+    /// does: one that differs from another the destination is given, on
+    /// an earlier declaration, written on this one or carried by another
+    /// `copy` here (GCC's error within a declaration, its warning keeping
+    /// the first across them), or one of a source whose kind of section
+    /// (code, read-only, writable or thread-local data) differs from the
+    /// destination's (GCC's section type conflict).
+    fn copy_section_conflicts(
+        &mut self,
+        subject: Subject,
+        kind: CopyKind,
+        lists: &[&'tu AttributeSpecifier<'tu>],
+    ) -> bool {
+        let mut carried = ArenaVec::new_in(self.scratch);
+        self.written_sections(lists, Some(kind), &mut carried);
+        let Some(&section) = carried.first() else {
+            return false;
+        };
+        let (Subject::Function { binding, .. } | Subject::Object { binding, .. }) = subject else {
+            return false;
+        };
+        let mut others = ArenaVec::new_in(self.scratch);
+        let entity = self.entity_of(binding);
+        others.extend(self.attributes.entity(entity).section);
+        let declaration = self.attributes.declaration_lists;
+        self.written_sections(declaration, None, &mut others);
+        for &list in declaration {
+            for written in self.written_attributes(list) {
+                if written.name == "copy"
+                    && let Some(source) = self.copy_binding(written)
+                    && self.bindings[source].kind == self.bindings[binding].kind
+                {
+                    let mut lists = ArenaVec::new_in(self.scratch);
+                    self.copied_lists(source, COPY_DEPTH, &mut lists);
+                    self.written_sections(&lists, Some(kind), &mut others);
+                }
+            }
+        }
+        if carried
+            .iter()
+            .chain(others.iter())
+            .any(|&other| other != section)
+        {
+            return true;
+        }
+        // The sources' kinds of section against the destination's.
+        let destination = self.section_kind(binding);
+        let mut sources = ArenaVec::new_in(self.scratch);
+        for &list in declaration {
+            for written in self.written_attributes(list) {
+                if written.name == "copy"
+                    && let Some(source) = self.copy_binding(written)
+                {
+                    sources.push(source);
+                }
+            }
+        }
+        sources
+            .iter()
+            .any(|&source| self.section_kind(source) != destination)
+    }
+
     /// Applies the attributes in `lists` GCC copies for `kind` to
     /// `subject`, as though written there; false when one of them has an
     /// effect bcc gives only where it is written.
@@ -625,6 +764,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         kind: CopyKind,
         lists: &[&'tu AttributeSpecifier<'tu>],
     ) -> bool {
+        if self.copy_section_conflicts(subject, kind, lists) {
+            return false;
+        }
         // What bcc cannot carry is refused whatever the table says, known
         // to bcc's catalog or not.
         for &list in lists {
@@ -660,6 +802,19 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     && (!parameters.is_empty() || variadic)
                 {
                     return false;
+                }
+                // GCC drops `common` and `nocommon` on a declaration that
+                // defines nothing: the object's last definition decides.
+                if matches!(written.name, "common" | "nocommon")
+                    && matches!(
+                        subject,
+                        Subject::Object {
+                            definition: false,
+                            ..
+                        }
+                    )
+                {
+                    continue;
                 }
                 match self.copied_effect(list.syntax, written.namespace, written.name) {
                     | CopiedEffect::Applied => applied.push(written.name),
@@ -754,10 +909,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             return false;
         }
         if tag.is_some_and(|(_, packed)| packed) {
-            let at = self.attributes.declaration_start.map_or(
-                self.bindings[typedef].name.source_vectors,
-                crate::translation_phases::Context::first_token_vector,
-            );
+            let at = self.declaration_caret(self.bindings[typedef].name.source_vectors);
             self.attribute_warning(
                 crate::configuration::DiagnosticGroup::GccAttributes,
                 "'packed' attribute ignored",
@@ -817,6 +969,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         lists: &[&'tu AttributeSpecifier<'tu>],
         ty: TypeId,
         bit_field: bool,
+        anonymous: bool,
         packed: bool,
         explicit: u32,
     ) -> Option<(u32, bool)> {
@@ -830,6 +983,21 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
             for attribute in self.written_attributes(list) {
                 if attribute.name != "copy" || bit_field {
+                    continue;
+                }
+                // An anonymous structure or union member declares no
+                // member of its own: GCC gives `copy` to its type, which
+                // changes only when the source's type carries attributes.
+                if anonymous {
+                    let packs = self.copy_binding(attribute).is_some_and(|source| {
+                        self.bindings[source].kind != BindingKind::Function
+                            && self
+                                .copied_tag(self.bindings[source].ty, true)
+                                .is_some_and(|tag| self.types.tags[tag].packed.get())
+                    });
+                    if !packs && !self.copy_retypes(list, attribute) {
+                        self.handled(list);
+                    }
                     continue;
                 }
                 let Some(source) = self.copy_binding(attribute) else {
