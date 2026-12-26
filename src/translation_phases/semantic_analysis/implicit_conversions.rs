@@ -217,7 +217,21 @@ pub(super) struct ConversionState<'tu, 's> {
     /// Whether Clang's rules apply, kept to spare asking the configuration
     /// at every conversion.
     pub(super) clang:    bool,
+    /// Whether, under Clang's rules, a group of the constant checks made as
+    /// an expression is analyzed may warn ([`CONSTANT_GROUPS`]): with none,
+    /// as under `-w`, their gates are not asked.
+    pub(super) constant: bool,
 }
+
+/// The groups of the constant conversion checks made as an expression is
+/// analyzed (`value_warnings.rs`, `expressions/pointers.rs`).
+pub(super) const CONSTANT_GROUPS: &[G] = &[
+    G::ConstantConversion,
+    G::ImplicitConstIntFloatConversion,
+    G::LiteralConversion,
+    G::BitFieldConstantConversion,
+    G::SingleBitBitFieldConstantConversion,
+];
 
 /// A constant a bit-field store changes ([`Analyzer::bit_field_truncation`]).
 pub(super) struct BitFieldTruncation {
@@ -249,9 +263,11 @@ impl<'s> ConversionState<'_, 's> {
         clang: bool,
         on: bool,
         full: bool,
+        constants: bool,
     ) -> Self {
         Self {
             clang,
+            constant: clang && constants,
             on,
             full: on && full,
             start: (0, false),
@@ -403,68 +419,92 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// ([`Self::convert`]).
     fn has_candidate_conversion(&mut self) -> bool {
         let (start, bit_field) = self.implicit_conversions.start;
-        self.implicit_conversions.start = (self.conversions.len(), false);
-        bit_field
-            || (start..self.conversions.len()).any(|index| {
-                let conversion = self.conversions[index];
-                // A load or decay changes no value.
-                !matches!(
-                    conversion.kind,
-                    super::ConversionKind::Lvalue
-                        | super::ConversionKind::ArrayDecay
-                        | super::ConversionKind::FunctionDecay
-                ) && self.candidate_conversion(conversion.expression, conversion.ty)
-            })
+        let end = self.conversions.len();
+        self.implicit_conversions.start = (end, false);
+        if bit_field {
+            return true;
+        }
+        let mut index = start;
+        while index < end {
+            let conversion = self.conversions[index];
+            index += 1;
+            // A load or decay changes no value.
+            if matches!(
+                conversion.kind,
+                super::ConversionKind::Lvalue
+                    | super::ConversionKind::ArrayDecay
+                    | super::ConversionKind::FunctionDecay
+            ) {
+                continue;
+            }
+            if self.candidate_conversion(conversion.expression, conversion.ty) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Whether converting `e` to `target` may draw a warning of a group on
     /// by default (`-Wconstant-conversion`, `-Wimplicit-enum-enum-cast`,
     /// `-Wenum-compare`): either type is an enumeration, or a constant
     /// operand, or a conditional arm or comma operand, does not fit an
-    /// integer target.
+    /// integer target. It allocates nothing: it runs for every conversion
+    /// of every full expression under the default groups.
     fn candidate_conversion(&self, e: &'tu Expression<'tu>, target: TypeId) -> bool {
-        let source = self.expression_info(e).ty;
-        if Self::same_type(source, target) {
+        let info = self.expression_info(e);
+        if Self::same_type(info.ty, target) {
             return false;
         }
-        if self.enum_tag(source).is_some() || self.enum_tag(target).is_some() {
+        if self.enum_tag(info.ty).is_some() || self.enum_tag(target).is_some() {
             return true;
         }
+        self.constant_may_change(e, info, target)
+    }
+
+    /// Whether the constant `e` (with `info`), or a conditional arm or comma
+    /// operand of it, does not fit the integer type `target`.
+    fn constant_may_change(
+        &self,
+        mut e: &'tu Expression<'tu>,
+        mut info: super::ExpressionInfo<'tu>,
+        target: TypeId,
+    ) -> bool {
+        loop {
+            match e.kind {
+                | E::Parenthesized { expression }
+                | E::Binary {
+                    operator: B::Comma,
+                    right_expression: expression,
+                    ..
+                } => {
+                    e = expression;
+                    info = self.expression_info(e);
+                },
+                | E::Conditional(c) | E::OmittedConditional(c) => {
+                    let then = c.then_expression;
+                    if self.constant_may_change(then, self.expression_info(then), target) {
+                        return true;
+                    }
+                    e = c.else_expression;
+                    info = self.expression_info(e);
+                },
+                | _ => break,
+            }
+        }
+        let Some(value) = info.integer else {
+            return false;
+        };
         let Some((bits, signed)) = self.integer_type(target) else {
             return false;
         };
-        let mut work = ArenaVec::new_in(self.scratch);
-        work.push(e);
-        while let Some(e) = work.pop() {
-            match e.kind {
-                | E::Parenthesized { expression } => work.push(expression),
-                | E::Binary {
-                    operator: B::Comma,
-                    right_expression,
-                    ..
-                } => work.push(right_expression),
-                | E::Conditional(c) | E::OmittedConditional(c) => {
-                    work.push(c.then_expression);
-                    work.push(c.else_expression);
-                },
-                | _ => {
-                    let info = self.expression_info(e);
-                    if info.integer.is_some_and(|value| {
-                        value.to_i128().is_none_or(|value| {
-                            let fits = if signed {
-                                sign_extended(value, bits) == value
-                            } else {
-                                low_bits(value, bits) == value
-                            };
-                            !fits
-                        })
-                    }) {
-                        return true;
-                    }
-                },
-            }
-        }
-        false
+        value.to_i128().is_none_or(|value| {
+            let fits = if signed {
+                sign_extended(value, bits) == value
+            } else {
+                low_bits(value, bits) == value
+            };
+            !fits
+        })
     }
 
     /// Notes that `e` is the value of an element of a brace-enclosed
@@ -1235,6 +1275,48 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         true
     }
 
+    /// Whether `e`'s value rests on a `__builtin_constant_p` of an operand
+    /// that does not fold, which Clang's evaluator answers only in a
+    /// constant context: outside one (`TryGetExprRange`) the value is not
+    /// folded, though bcc's semantic value is the constant context's zero.
+    /// GNU extension: GCC manual, "Other Builtins".
+    pub(super) fn unfolded_query(&mut self, e: &'tu Expression<'tu>) -> bool {
+        if self.may_fold(e) {
+            return false;
+        }
+        let mut work = ArenaVec::new_in(self.scratch);
+        work.push(e);
+        while let Some(e) = work.pop() {
+            if self.constant_query_call(e) {
+                return true;
+            }
+            match e.kind {
+                | E::Parenthesized { expression } => work.push(expression),
+                | E::Binary {
+                    left_expression,
+                    right_expression,
+                    ..
+                } => {
+                    work.push(left_expression);
+                    work.push(right_expression);
+                },
+                | E::Unary {
+                    operand_expression, ..
+                }
+                | E::Cast {
+                    operand_expression, ..
+                } => work.push(operand_expression),
+                | E::Conditional(c) | E::OmittedConditional(c) => {
+                    work.push(c.condition_expression);
+                    work.push(c.then_expression);
+                    work.push(c.else_expression);
+                },
+                | _ => {},
+            }
+        }
+        false
+    }
+
     /// Whether `e` is a floating constant bcc folds ([`Self::float_constant`]).
     pub(super) fn folds_floating(&mut self, e: &'tu Expression<'tu>) -> bool {
         self.float_constant(e).is_some()
@@ -1404,17 +1486,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 arguments,
             } => {
                 // A builtin Clang folds, as `__builtin_expect` or
-                // `__builtin_ffs`, named as a function; `__builtin_constant_p`
-                // folds whatever its operand.
-                match self.stripped(function_expression).kind {
-                    | E::Identifier(name) => {
-                        let name = self.context.string_cache.at(name.name);
-                        name == "__builtin_constant_p"
-                            || (name.starts_with("__builtin")
-                                && arguments.iter().all(|&argument| self.may_fold(argument)))
-                    },
-                    | _ => false,
-                }
+                // `__builtin_ffs`, named as a function.
+                matches!(self.stripped(function_expression).kind, E::Identifier(name)
+                    if self.context.string_cache.at(name.name).starts_with("__builtin"))
+                    && arguments.iter().all(|&argument| self.may_fold(argument))
             },
             | _ => false,
         };
@@ -2480,7 +2555,7 @@ const fn is_comparison(operator: B) -> bool {
     )
 }
 
-const fn is_compound_assignment(operator: B) -> bool {
+pub(super) const fn is_compound_assignment(operator: B) -> bool {
     matches!(
         operator,
         B::MultiplicationAssignment

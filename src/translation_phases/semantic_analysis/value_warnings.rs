@@ -405,8 +405,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // Clang's checks come from the walk of a full expression
         // (`Sema::CheckImplicitConversions`), which never reaches an operand
         // it does not evaluate and takes nothing converted to an atomic type.
-        if self.implicit_conversions.clang
-            && (source.integer.is_some() || source.constant != super::ConstantClass::None)
+        if self.implicit_conversions.constant
             && (matches!(self.types.nodes[target.index], TypeKind::Atomic(_))
                 || self.implicit_conversions.narrowed
                 || self.in_unevaluated_operand())

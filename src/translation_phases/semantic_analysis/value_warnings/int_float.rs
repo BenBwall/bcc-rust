@@ -57,6 +57,20 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if self.target_format(target).is_none() {
             return;
         }
+        // A converted comma's value is its right operand's, checked as
+        // itself (`CheckCommaOperand`); a `?:` arm's comma is not.
+        let mut source = source;
+        loop {
+            match source.expression.kind {
+                | E::Parenthesized { expression }
+                | E::Binary {
+                    operator: crate::translation_phases::parsing::syntax::BinaryOperator::Comma,
+                    right_expression: expression,
+                    ..
+                } => source = self.expression_info(expression),
+                | _ => break,
+            }
+        }
         let mut pending = crate::util::bump::ArenaVec::new_in(self.scratch);
         pending.push(source);
         while let Some(source) = pending.pop() {
@@ -105,20 +119,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             || self.dead_outside_function()
         {
             return;
-        }
-        // A comma's value is its right operand's, checked as itself
-        // (`CheckCommaOperand`).
-        let mut source = source;
-        loop {
-            match source.expression.kind {
-                | E::Parenthesized { expression }
-                | E::Binary {
-                    operator: crate::translation_phases::parsing::syntax::BinaryOperator::Comma,
-                    right_expression: expression,
-                    ..
-                } => source = self.expression_info(expression),
-                | _ => break,
-            }
         }
         // A builtin integer type: Clang checks no enumeration nor `_BitInt`
         // here (`BuiltinType::isInteger`).

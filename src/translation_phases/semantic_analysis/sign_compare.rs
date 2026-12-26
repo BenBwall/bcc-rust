@@ -356,7 +356,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // evaluator finds ignoring side effects (a comma's left operand):
         // bcc's folded value, else its evaluation; a value bcc cannot
         // establish leaves the comparison quiet.
-        if let Some(value) = signed.integer.and_then(Integer::to_i128) {
+        // A `__builtin_constant_p` answer bcc folds is no value to Clang's
+        // evaluator here.
+        let query = self.unfolded_query(signed.expression);
+        if let Some(value) = signed
+            .integer
+            .filter(|_| !signed.runtime_query && !signed.late_query && !query)
+            .and_then(Integer::to_i128)
+        {
             if value >= 0 {
                 return true;
             }
@@ -509,7 +516,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         } else {
             self.folded_integer(e)
         };
-        if let Some(value) = value.and_then(Integer::to_i128) {
+        if let Some(value) = value.and_then(Integer::to_i128)
+            && !self.unfolded_query(e)
+        {
             return IntRange::of_value(value, limit);
         }
         if self.implicit_conversions.walking && self.value_unknown(e) {
@@ -620,6 +629,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         limit: u32,
     ) -> IntRange {
         let width = whole.width;
+        // A compound assignment to a bit-field gives a value Clang promotes
+        // as the bit-field's (`isPromotableBitField`), which bcc's types do
+        // not say: its range is unknown.
+        if super::implicit_conversions::is_compound_assignment(operator)
+            && self.expression_info(left).bit_field.is_some()
+        {
+            self.implicit_conversions.unknown = true;
+        }
         let combine: fn(IntRange, IntRange) -> IntRange = match operator {
             | B::LogicalAnd
             | B::LogicalOr
@@ -707,9 +724,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             )
         };
         let combined = combine(left, right);
-        // Limited to the type the operation is performed in.
         IntRange {
-            width:        combined.width.min(width).min(limit),
+            width:        combined.width.min(limit),
             non_negative: combined.non_negative || whole.non_negative,
         }
     }
