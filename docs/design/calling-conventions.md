@@ -1,13 +1,14 @@
 # Calling conventions in function types
 
-Make the calling convention part of bcc's function types, as Clang 23 and
-GCC 14 do, so that the constraints of C99 §6.2.7 and §6.5.16.1 apply to
-it. Today bcc records a convention only as an attribute occurrence
-(`ConventionFacts`, a lowering refusal) and `-fsyntax-only` accepts units
-both reference compilers reject
-(`language-standards.md`, "A calling convention is no part of bcc's
-function types"). Code generation is already refused for every such unit,
-so this note is about diagnostics and type identity, not about code.
+The calling convention is part of bcc's function types, as in Clang 23 and
+GCC 14, so that the constraints of C99 §6.2.7 and §6.5.16.1 apply to it.
+Before, bcc recorded a convention only as an attribute occurrence
+(`ConventionFacts`, a lowering refusal), and `-fsyntax-only` accepted units
+both reference compilers reject. Code generation was and is refused for
+every unit with a convention bcc does not implement, so this note is about
+diagnostics and type identity, not about code. "Implementation" below
+records what landed; the measurements before it are those the design was
+made from, corrected where the generated matrix showed more.
 
 ## Evidence
 
@@ -53,13 +54,10 @@ GCC 14 (Linux): `ms_abi` and `no_callee_saved_registers` are distinct;
 `no_callee_saved_registers`, so under Clang's identity it is the plain type
 (bcc still refuses it for lowering).
 
-Two measurements of the type-name sweep that settled `device_kernel` in a
-cast (Clang ignores it there, "'device_kernel' attribute ignored when
-parsing type", and bcc follows) need settling with these probes before
-the implementation: in a compound literal and a `_Generic` association
-Clang 23 keeps `regparm(2)` in the type on x86-64 although it changes no
-code, and GCC 14 compiles a compound literal of a `sysv_abi` or `regparm`
-function pointer type to different code than the plain one.
+The matrix of `scripts/convention_types.py` ("Implementation") settles the
+rest per spelling and target: Clang 23 keeps `regparm(N)` in the type on
+x86-64 although it changes no code there, and `device_kernel` makes a
+distinct type only among a declaration's specifiers (below).
 
 ### Conversion and initialization (C99 §6.5.16.1p1)
 
@@ -162,9 +160,20 @@ prints the function types without the attribute.
 `calling-conventions/place2.c`: a convention among the declaration specifiers or after
 the declarator applies to the declared function (`int __attribute__((vectorcall))
 (*f(void))(int)` is a vectorcall `f` returning a plain pointer); one inside
-the parentheses before `*` applies to the pointee function type.
+the parentheses before `*` applies to the function nearest it.
 `int __attribute__((CONV)) (*cp)(int)` (`calling-conventions/mt.c`) makes `cp` a pointer
 to a CONV function, since the nearest function declarator is the pointee.
+
+Clang's `device_kernel` differs. Among a declaration's specifiers it is
+the declared function's, and the function a returned pointer points to
+gets it too (`int __attribute__((device_kernel)) (*f(void))(int)` prints
+as `int (*(void) __attribute__((device_kernel)))(int)
+__attribute__((device_kernel))`). Inside a declarator or a type name it is
+a declaration attribute alone, and the type stays plain. A function
+declared with `()` (no prototype) and `vectorcall`, `regcall`,
+`swiftcall`, `swiftasynccall` or `device_kernel` is Clang's "function with
+no prototype cannot use the X calling convention" at its name; a
+definition with `()` or a pointer to such a function is not.
 
 ### `musttail`
 
@@ -177,8 +186,9 @@ mt.c:2:1: note: target function has calling convention cdecl (expected vectorcal
 mt.c:3:41: note: tail call required by 'clang::musttail' attribute here
 ```
 
-The first note is at the start of the callee's declaration (`2:1`, also
-for a pointer variable `cp`, at `6:1`); the default convention is named
+The first note is where the callee's declaration specifiers begin (`2:1`,
+also for a pointer variable `cp`, at `6:1`; past a leading `[[...]]` list,
+which Clang leaves out of the declaration's range); the default convention is named
 `cdecl` on every x86-64 target. Conventions are compared by identity, so a
 vectorcall function tail-calling a vectorcall function is fine. On wasm32
 `[[clang::musttail]]` is an unknown attribute. GCC 14 has no `musttail`.
@@ -200,225 +210,97 @@ Clang prints a convention after the function's whole declarator,
   on Linux, `__attribute__((cdecl))` for `__cdecl` on Windows; the `aka`
   form drops it (`'cfn *' (aka 'int (*)(int)')`).
 
-GCC prints the attribute inside the innermost pointer declarator,
+GCC prints the GNU spelling inside the innermost pointer declarator,
 `int (__attribute__((ms_abi)) *)(int)`, `int (__attribute__((ms_abi)) **)(int)`,
-and a bare function type without it (`int(int)`).
+and a bare function type without it (`int(int)`). The `[[gnu::ms_abi]]`
+spelling it prints after the parameters, on a bare function type too:
+`int(int) [[gnu::ms_abi]]`.
 
-## Current bcc
+## Implementation
 
-- `TypeKind::Function { result, parameters, prototype, variadic }`
-  (`src/translation_phases/semantic_analysis/types.rs:1001`). 214 mentions
-  in 87 files; 202 in 78 non-test files.
-- Nine production construction sites: declarator typing
-  (`semantic_analysis.rs:1477`, prototype; `declarations.rs:736`,
-  identifier list), composite (`types.rs:645`, `Work::Function`), the
-  definition's type rebuilt from its prototype (`functions.rs:1927`), implicit
-  declarations (`expressions/typing.rs:3316`, `:3369`), builtin descriptors
-  (`builtins/registry.rs:46`, `:101`) and library prototypes
-  (`builtins/library.rs:175`).
-- About 50 patterns in about 30 files name every field without `..`
-  (`types.rs` 5, `typing.rs` 4, `lowering/module_items.rs` 4,
-  `lowering/debug_types.rs` 3, `main_function.rs` 3, …). Adding a field
-  breaks them at compile time, which is the inventory.
-- Compatibility and composite are one routine, `TypeInterner::composite`
-  (`types.rs:91` → `composite_with_alignment`), `None` meaning incompatible.
-  53 non-test callers: redeclaration (`declarations.rs`, `bind` around
-  `:1685`, plus result and builtin checks at `:1323`, `:1338`, `:1781`,
-  `:1806`), the conditional (`expressions/typing.rs::type_conditional`,
-  `expressions/pointers.rs::conditional_pointers`), equality, assignment and
-  argument conversion (`typing.rs:1441`, `:1656`, `:1693`,
-  `pointers.rs:1635`-`:1760`), `_Generic` (`generic.rs::select_association`),
-  and `__builtin_types_compatible_p`.
-- `pointer_conversion_violation` (`expressions/pointers.rs:1354`) already
-  returns `IncompatibleFunctionPointerTypes` for two function pointers once
-  compatibility fails; the group is a permerror
-  (`configuration/diagnostics.rs:1320`).
-- `check_musttail_attribute` / `finish_musttail`
-  (`statements/musttail.rs:108`, `:151`) check prototype, variadic and
-  `signature_mismatch`; nothing about conventions.
-- `type_spelling` (`compiler_wording.rs:780`) prints Clang's and GCC's type
-  text; no convention.
-- Conventions: `retain_convention` (`attributes.rs:618`) pushes
-  `ConventionFacts` with the three-valued `CallingConvention`
-  (`facts/symbols.rs:507`, dead outside tests); the convention rule in
-  `attributes.rs:214`-`:283`, `check_ms_modifier` (`:592`), and
-  `attributes/machine_entry.rs:61` push `UnsupportedAttribute::CallingConvention`
-  refusals, which `lowering/extensions.rs:25` turns into "not yet supported
-  by lowering: calling conventions". `catalog::applied_convention`
-  (`attributes/catalog.rs:260`, table in `catalog/conventions.rs`) is the
-  measured applied set; `catalog::unsupported_convention` the warning set.
-- No `cast-calling-convention` group, no "variadic function cannot use
-  vectorcall calling convention" or "function with no prototype cannot use
-  the vectorcall calling convention" (both Clang errors, `calling-conventions/mt2.c`).
+- `FunctionAbi` (`semantic_analysis/types.rs`), one byte in
+  `TypeKind::Function { abi }`, packs the convention (`Convention`), GNU
+  `regparm` and its count, and whether GCC's `[[gnu::]]` spelling wrote the
+  convention, which only printing reads (`FunctionAbi::identity` leaves it
+  out). It fits the padding after the variant's two flags: `TypeKind` keeps
+  its 40 bytes (`semantic_analysis/tests/conventions.rs` pins it;
+  `parsing/tests/node_sizes.rs` pins the syntax nodes, which are unchanged).
+  Hash-consing gives each convention its own `TypeId`.
+- Which written convention changes the type is measured, per name,
+  spelling (GNU, `[[gnu::]]`, `[[clang::]]`, Microsoft keyword), target and
+  compiler, from `_Generic` verdicts: `scripts/convention_types.py --write`
+  writes the table between the `convention-types` markers of
+  `attributes/catalog/conventions.rs` (`catalog::convention_in_type`) and
+  the fixture `tests/fixtures/semantic/convention-types.list`, and
+  `--check` compares both. A convention the compiler ignores, or the
+  target's own, leaves the plain type. The Microsoft keywords are measured,
+  and bcc's cases run, with `-fms-extensions`: bcc reads them with
+  Microsoft's extensions only (or on the MSVC target), as before, where
+  Clang reads them in every mode.
+- `semantic_analysis/conventions.rs` applies the conventions while
+  declarators are typed: among the specifiers or after the declarator at the
+  declaration's end (`declared_convention`, for definitions too), inside a
+  declarator at the function nearest it (`pointee_conventions`,
+  `Analyzer::direct`). It holds Clang's redeclaration merge (inheritance,
+  `err_cconv_change`, the `regparm` mismatch), GCC's "conflicting types"
+  wording with both types, the variadic and no-prototype errors, and
+  `-Wcast-calling-convention` (a new Clang-only group). A convention keyword
+  takes part in #569's "X and Y attributes are not compatible" check as an
+  attribute does, in source order with the attributes.
+- Compatibility and composite compare `abi.identity()`; every other rule
+  (assignment, arguments, `?:`, equality, `_Generic`,
+  `__builtin_types_compatible_p`, `typeof`) follows with no code of its own.
+  `musttail` compares the caller's and callee's conventions.
+- `type_spelling` prints Clang's suffix (and `preserve_*` prefix) forms and
+  GCC's pointer-group and `[[gnu::]]` forms.
+- Code generation is unchanged: the refusals by name stay, and a
+  convention bcc does not implement still stops lowering.
+- The default-convention options change no type, as before: the MSVC
+  driver accepts `/Gd`, `/Gr` and `/Gz`, which select x86-32 conventions
+  that are the default on x86-64, and refuses `/Gv` ("bcc's default calling
+  convention is the x64 one, not __vectorcall"); `-mrtd` and `-mabi=` are
+  unknown options to bcc's own command line and to the GCC identity
+  ("unrecognized command-line option"). An unwritten convention is
+  `Default`, which Clang names `cdecl`.
 
-## Proposed representation
+`tests/integration/convention_types.rs` compiles all 21,144 cases of the
+fixture (24 conventions, four spellings, 40 contexts, Clang on six targets
+and GCC 14 on x86-64 Linux and musl), one bcc run per identity and target.
+Every verdict at `-fsyntax-only` is the reference compiler's, and every
+case's diagnostics are, except the cases listed in
+`tests/fixtures/semantic/convention-types.gaps`.
 
-Add one field to the canonical node:
+## Remaining differences
 
-```rust
-Function {
-    result:     TypeId,
-    parameters: &'tu [TypeId],
-    prototype:  bool,
-    variadic:   bool,
-    /// The calling convention when it makes the type distinct for the
-    /// identity's compiler on this target; `Convention::Default` otherwise.
-    convention: Convention,
-},
-```
+The `.gaps` list names, per case, the general wording bcc does not model,
+whatever the convention:
 
-`Convention` is a `u8` enum in `types.rs`: `Default`, `Vectorcall`,
-`Regcall`, `MsAbi`, `SysvAbi`, `IntelOclBicc`, `Swiftcall`,
-`Swiftasynccall`, `PreserveMost`, `PreserveAll`, `PreserveNone`,
-`DeviceKernel`, `NoCalleeSavedRegisters`. It fits in the padding beside the
-two `bool`s, so `TypeKind` keeps its size, and hash-consing keeps working:
-types with different conventions get different `TypeId`s, so every
-`a == b` fast path stays correct.
+- `negative-array`: the fixture's probes are `typedef char same[(...) ? 1 :
+  -1]`, and Clang's "'same' declared as an array with a negative size" and
+  GCC's "size of array 'same' is negative" are bcc's own array-bound error;
+- `generic-duplicate`: Clang's and GCC's words for two compatible `_Generic`
+  associations;
+- `typedef-name`: bcc prints the type a typedef name stands for, where
+  Clang prints the name and its `aka`;
+- `typo`: Clang's "did you mean 'no_caller_saved_registers'?" for the
+  unknown `no_callee_saved_registers`;
+- `called-object`: the call through `?:` of two incompatible function
+  pointers (`void *`);
+- `gcc-syntax`: GCC 14 knows no Microsoft keyword on Linux, and its syntax
+  errors and recovery are its own;
+- `gcc-note`: GCC's "expected 'T' but argument is of type 'U'" and "(near
+  initialization for 'p')" notes;
+- `gcc-conditional`: GCC places "pointer type mismatch in conditional
+  expression" at the `:` and notes each arm's type, which bcc does for no
+  pointers;
+- `order`: Clang reports `device_kernel`'s unsupported-target warning
+  before the no-prototype error, bcc after;
+- under GCC, an ignored `[[gnu::regparm(2)]]` still printed in a type.
 
-Only the canonical (effective) convention lives in the type. A written
-convention that changes nothing (`cdecl`, `stdcall` on x86-64, the target's
-own ABI attribute, an ignored one) maps to `Default`, as in Clang's
-canonical type. The mapping is one function beside `applied_convention`:
-distinct iff `applied_convention` answers `Some(true)` for the written
-spelling, or,
-under Clang's identity, the name is `device_kernel`. This keeps one
-measured table (`conventions.rs`) as the source of truth; it must not grow
-a second list.
-
-Where the convention gets attached: in declarator typing, beside the GNU
-type attributes `vector_attribute` already applies
-(`declarations.rs:766`). A convention among the declaration specifiers or
-after the declarator goes on the function declarator nearest the
-identifier; one in a pointer declarator's attribute list or an MS keyword
-in a grouped declarator goes on the pointee function. Rebuild the derived
-chain the way `vector_attribute` does. `ConventionFacts` and the refusals
-stay as they are: the refusal is still what stops lowering, and an
-attribute occurrence is still the right place to report it. Lowering then
-needs no change; it may assert that a function type it lowers has
-`Default` unless a refusal was recorded.
-
-Written-but-default conventions are not in the type, so two things need a
-small per-declaration record rather than the type:
-
-1. Redeclaration needs to know whether the new declaration *wrote* a
-   convention, and which (for Clang's "declared 'cdecl'"). Record on the
-   function binding the written convention name (or none) from the same
-   attribute pass; `retain_convention`'s caller has it.
-2. Printing of sugar (`int (int) __attribute__((stdcall))` on Linux,
-   `__cdecl` on Windows headers) is not reproduced. bcc prints types from
-   canonical nodes today and already omits these; this note keeps that as
-   a known difference rather than adding sugar to `TypeId`.
-
-## Rules
-
-**Compatibility and composite (C99 §6.2.7p1,3; §6.7.5.3p15).** In
-`composite_with_alignment`'s `(Function, Function)` arm, different
-`convention`s return `None` before comparing parameters; `Work::Function`
-carries the convention into the rebuilt node. That alone gives Clang's
-assignment and initialization errors (through the existing
-`pointer_conversion_violation` → `IncompatibleFunctionPointerTypes`), the
-deeper-pointer `-Wincompatible-pointer-types`, `-Wpointer-type-mismatch`
-with a `void *` result in `?:`, `-Wcompare-distinct-pointer-types`,
-`_Generic` selection and duplicate-association errors,
-`__builtin_types_compatible_p`, and "redeclaration of 'fp' with a different
-type" for objects, with no change at those 53 call sites. The GCC identity
-gets GCC's texts from the same sites.
-
-**Function redeclaration.** In `bind`, before the `composite` test, under
-Clang's identity:
-
-- new declaration writes no convention → take the previous one (rebuild
-  the new type with the old `convention`, then the usual composite);
-- writes one, previous declared none and the effective conventions differ
-  → "function declared '{new}' here was previously declared without
-  calling convention", note "previous declaration is here" at the previous
-  name;
-- writes one and the previous has a different effective convention →
-  "function declared '{new}' here was previously declared '{old}'", where a
-  convention that maps to `Default` is named `cdecl`.
-
-The error is at the new declaration's name (column of the identifier).
-Under GCC's identity there is no inheritance: different conventions fail
-composite and give the existing "conflicting types" error; GCC prints both
-types without the attribute (`int(int)`), so `type_spelling(.., gcc=true)`
-must not print a convention on a bare function type.
-
-**Casts.** Allowed. Under Clang's identity, add `-Wcast-calling-convention`
-(on by default) for a cast whose operand, through parentheses and `&`,
-names a function with `Default` convention and whose target is a pointer to
-a function with a non-default one: "cast between incompatible calling
-conventions 'cdecl' and '{to}'; calls through this pointer may abort at
-runtime", note "consider defining '{name}' with the '{to}' calling
-convention" at the function's name. Optional; it is the smallest piece and
-can be a follow-up.
-
-**musttail.** In `finish_musttail`, after the variadic check and before
-`signature_mismatch`: if caller and callee conventions differ, "cannot
-perform a tail call to function '{callee}' because it uses an incompatible
-calling convention", note "target function has calling convention {callee}
-(expected {caller})" at the start of the callee's declaration, note "tail
-call required by 'clang::musttail' attribute here". `Default` prints as
-`cdecl`. Through a pointer the callee's name is the pointer variable's.
-
-**Printing (`type_spelling`).** Clang: append
-` __attribute__((name))` after the function's complete declarator text;
-for `preserve_*` prefix `__attribute__((name)) ` to the whole type, with
-one extra space when the function is behind a pointer; `IntelOclBicc`
-prints `inteloclbicc`. GCC: put `__attribute__((name)) ` before the
-innermost `*` of a pointer to the function; nothing on a bare function
-type. Musttail and redeclaration texts use the bare names (`vectorcall`,
-`cdecl`), not the attribute form.
-
-## Per-identity and per-target differences
-
-| | Clang identity | GCC identity (x86-64 Linux) |
-| --- | --- | --- |
-| Distinct set | `applied_convention` under Clang's identity, and `device_kernel` everywhere | `applied_convention` under GCC's: `ms_abi`, `no_callee_saved_registers` |
-| `no_callee_saved_registers` | plain type (unknown attribute) | distinct |
-| Redeclaration without convention | inherits | conflicting types |
-| Pointer conversion | `-Wincompatible-function-pointer-types` permerror | `-Wincompatible-pointer-types`, error (GCC 14) |
-| Cast warning | `-Wcast-calling-convention` from a default-convention function | none |
-| Type text | suffix (prefix for `preserve_*`) | inside the pointer declarator |
-
-GCC on Windows is unmeasured (`applied_convention` returns `None`); treat
-`None` as `Default`, which is today's behaviour, and record the gap.
-
-## Test plan
-
-- Goldens under `tests/fixtures/diagnostics/`, byte-identical to Clang 23
-  (and GCC 14 for the GCC identity), one per behaviour above, each on
-  `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-msvc`, from the probe
-  shapes above (assignment for `vectorcall`, `ms_abi`/`sysv_abi` swapped per
-  target, `preserve_most` for the prefix printing, `intel_ocl_bicc` for its
-  spelling; the conditional and equality; redeclaration; `musttail`; casts;
-  placement). Include a "same type" golden:
-  `stdcall`, `cdecl`, `sysv_abi` on Linux and `ms_abi` on Windows must stay
-  silent, and `_Generic` with both associations must give the duplicate
-  association error.
-- The review's `dk-fnptr.c` (a `device_kernel` function assigned to a
-  plain pointer and tail-called with `[[clang::musttail]]`) on Linux, Windows and `wasm32-unknown-unknown`: Clang exits 1 on all
-  three (the initialization error everywhere; the musttail error on
-  x86-64; on wasm32 the unknown-attribute warning instead).
-- Semantic unit tests: `composite` of two functions differing only in
-  convention is `None`; composite keeps the convention; the default-mapped
-  conventions intern to the plain `TypeId`; `_Generic` and
-  `__builtin_types_compatible_p` values of the measured probe (2,1,1,0,1,0, and
-  `sizeof(int[_Generic(conv, int (*)(int): 1, cfn *: 2)])` = 8).
-- `tests/integration/calling_conventions.rs` stays green: units with an
-  applied convention are still refused by name, and the rest compile as
-  before. Add a link test where the same function is declared plain in one
-  unit and `cdecl`/`sysv_abi` in another on Linux (and `ms_abi`/`__cdecl`
-  on Windows) to show the default-mapped conventions still link and run.
-- Survey: recompile the Windows SDK and glibc header smoke tests; `__cdecl`
-  and `__stdcall` are everywhere in Windows headers and must still map to
-  `Default`.
+Attributed-type sugar (a written but non-distinct convention, `int (int)
+__attribute__((stdcall))` on Linux) is still not printed.
 
 ## Out of scope
 
 Lowering any convention; attributed-type sugar for printing written but
-non-distinct conventions; Clang's "variadic function cannot use vectorcall
-calling convention" and "function with no prototype cannot use the
-vectorcall calling convention" (separate, small, and independent of type
-identity); GCC on Windows. Update the open item in `language-standards.md`
-and the "Not modeled" sentence of its calling-convention row when this
-lands.
+non-distinct conventions; GCC on Windows.
