@@ -466,8 +466,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         namespace: Option<&str>,
         name: &str,
     ) -> CopiedEffect {
-        if name == "aligned" {
-            // A function's code alignment is an entity attribute.
+        if name == "aligned" || name == "tls_model" {
+            // A function's code alignment is an entity attribute, and
+            // `tls_model` gets its warnings (`gcc_tls_model`) as written.
             return CopiedEffect::Applied;
         }
         if refused_when_copied(name) {

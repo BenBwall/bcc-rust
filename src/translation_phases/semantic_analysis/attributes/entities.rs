@@ -180,6 +180,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
                 continue;
             }
+            if attribute.name == "tls_model" && self.gcc_identity() {
+                self.gcc_tls_model(subject, attribute);
+                continue;
+            }
             // A statement's attribute, which no declaration takes.
             if attribute.name == "fallthrough" {
                 if let Some(form) = super::written::fallthrough_form(specifier, self.context) {
@@ -710,9 +714,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
 
     /// GCC `common` and `nocommon` on an object with external linkage decide
     /// whether its tentative definition is a common symbol, which lowering
-    /// reads: `common` on any of its declarations wins, silently, as in
-    /// Clang (GCC instead warns and keeps the attribute it met first).
-    /// Elsewhere they are ignored with a warning.
+    /// reads: under Clang's rules `common` on any of its declarations wins,
+    /// silently; under GCC's the object's last definition decides
+    /// (`reset_gcc_common`), and on a declaration that defines nothing they
+    /// do nothing, as GCC 14 merges declarations. Elsewhere they are ignored
+    /// with a warning.
     /// GNU extension: GCC manual, "Common Variable Attributes".
     fn common_attribute(
         &mut self,
@@ -724,14 +730,38 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             return;
         }
         match subject {
-            | Subject::Object { binding, .. }
-                if self.bindings[binding].linkage == Linkage::External =>
-            {
+            | Subject::Object {
+                binding,
+                definition,
+                ..
+            } if self.bindings[binding].linkage == Linkage::External => {
+                let gcc = self.gcc_identity();
                 let entity = self.entity_of(binding);
                 let attributes = self.attributes.entity(entity);
-                attributes.common = Some(common || attributes.common == Some(true));
+                if !gcc {
+                    attributes.common = Some(common || attributes.common == Some(true));
+                } else if definition {
+                    attributes.common = Some(common);
+                }
             },
             | _ => self.ignored(attribute),
+        }
+    }
+
+    /// Under GCC's identity, a definition of an object with external
+    /// linkage, tentative or not, forgets what an earlier one said of
+    /// `common`: its own attributes decide (`common_attribute`).
+    pub(super) fn reset_gcc_common(&mut self, subject: Subject) {
+        if let Subject::Object {
+            binding,
+            definition: true,
+            ..
+        } = subject
+            && self.gcc_identity()
+            && self.bindings[binding].linkage == Linkage::External
+        {
+            let entity = self.entity_of(binding);
+            self.attributes.entity(entity).common = None;
         }
     }
 
@@ -1129,6 +1159,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             self.refuse(UnsupportedAttribute::SectionName, attribute.source);
             return;
         }
+        if self.gcc_identity() && !self.gcc_declaration_section(binding, section) {
+            return;
+        }
         let entity = self.entity_of(binding);
         let previous = self.attributes.sections.get(&entity).copied();
         let written = self.attributes.entity(entity).section;
@@ -1144,6 +1177,170 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         self.attributes.entity(entity).section = Some(section);
         _ = self.attributes.sections.insert(entity, attribute.source);
+    }
+
+    /// Under GCC's identity, takes `section` for the declaration of
+    /// `binding` unless the declaration already gave its entity another,
+    /// written or copied: GCC's error, at the declared name, and the
+    /// section is not taken. A section taken is noted for
+    /// `finish_section_types`.
+    /// GNU extension: GCC manual, "Common Variable Attributes", `section`.
+    fn gcc_declaration_section(&mut self, binding: usize, section: &str) -> bool {
+        let id = self.context.string_cache.intern(section);
+        match self.attributes.declaration.section {
+            | Some((first, _)) if first == id => true,
+            | Some((first, reported)) => {
+                if !reported {
+                    self.attributes.declaration.section = Some((first, true));
+                    let name = self
+                        .context
+                        .string_cache
+                        .at(self.bindings[binding].name.name);
+                    let message = format_in!(
+                        self.scratch,
+                        "section of '{name}' conflicts with previous declaration"
+                    );
+                    let at = self.bindings[binding].name.source_vectors;
+                    self.attribute_refusal(message, at);
+                }
+                false
+            },
+            | None => {
+                self.attributes.declaration.section = Some((id, false));
+                self.attributes.section_uses.push((id, binding));
+                true
+            },
+        }
+    }
+
+    /// Under GCC's identity, GCC's error for a section holding entities
+    /// whose sections differ in kind: code, read-only data, writable data
+    /// and thread-local data, as bcc emits them. The later entity is
+    /// reported, naming the earlier one.
+    pub(super) fn finish_section_types(&mut self) {
+        let uses = core::mem::replace(
+            &mut self.attributes.section_uses,
+            ArenaVec::new_in(self.scratch),
+        );
+        for (index, &(section, binding)) in uses.iter().enumerate() {
+            let kind = self.section_kind(binding);
+            let entity = self.entity_of(binding);
+            let conflict = uses[..index].iter().find(|&&(other, earlier)| {
+                other == section
+                    && self.entity_of(earlier) != entity
+                    && self.section_kind(earlier) != kind
+            });
+            if let Some(&(_, earlier)) = conflict {
+                let at = self
+                    .context
+                    .string_cache
+                    .at(self.bindings[binding].name.name);
+                let with = self
+                    .context
+                    .string_cache
+                    .at(self.bindings[earlier].name.name);
+                let message = format_in!(
+                    self.scratch,
+                    "'{at}' causes a section type conflict with '{with}'"
+                );
+                let source = self.bindings[binding].name.source_vectors;
+                self.attribute_refusal(message, source);
+            }
+        }
+    }
+
+    /// How bcc emits the section of `binding`: 0 code, 1 read-only data,
+    /// 2 writable data, 3 thread-local data.
+    fn section_kind(&self, binding: usize) -> u8 {
+        let data = self.bindings[binding];
+        if data.kind == BindingKind::Function {
+            0
+        } else if data.duration == Duration::Thread {
+            3
+        } else {
+            // As lowering's `readonly_object`: a `const`, not `volatile`,
+            // object or array of them.
+            let mut ty = data.ty;
+            loop {
+                if ty.qualifiers.contains(super::super::TypeQualifiers::CONST) {
+                    break if ty.is_volatile() { 2 } else { 1 };
+                }
+                match self.types.nodes[ty.index] {
+                    | TypeKind::Array(element, _) => ty = element,
+                    | _ => break 2,
+                }
+            }
+        }
+    }
+
+    /// GCC's `tls_model`, written or carried by `copy`, under its identity:
+    /// GCC's warnings where it ignores the attribute (on anything but a
+    /// variable, and on a variable without thread storage duration) and its
+    /// error for an argument that names no model; otherwise bcc's warning
+    /// that it ignores it. bcc chooses each access model itself, the
+    /// general-dynamic one where the variable may be another module's, which
+    /// is correct for every model the attribute can name; GCC would use the
+    /// named one. Clang's identity keeps it silently.
+    /// GNU extension: GCC manual, "Common Variable Attributes", `tls_model`.
+    fn gcc_tls_model(&mut self, subject: Subject, attribute: WrittenAttribute<'_>) {
+        let copied = self.attributes.copy_filter.is_some();
+        let at = self.attributes.declaration_start.map_or(
+            attribute.source,
+            crate::translation_phases::Context::first_token_vector,
+        );
+        let named = match subject {
+            | Subject::Function { binding, .. }
+            | Subject::Object { binding, .. }
+            | Subject::Parameter(Some(binding))
+            | Subject::Typedef(Some(binding)) => Some(self.bindings[binding].name.name),
+            | Subject::Member(Some((_, name, _))) => Some(name.name),
+            | _ => None,
+        };
+        let name = named.map_or("", |name| self.context.string_cache.at(name));
+        let group = DiagnosticGroup::GccAttributes;
+        let thread = match subject {
+            | Subject::Object { binding, .. } =>
+                self.bindings[binding].duration == Duration::Thread,
+            | _ => {
+                let message = format_in!(
+                    self.scratch,
+                    "'tls_model' attribute ignored because '{name}' is not a variable"
+                );
+                self.attribute_warning(group, message, at);
+                return;
+            },
+        };
+        if !thread {
+            let message = format_in!(
+                self.scratch,
+                "'tls_model' attribute ignored because '{name}' does not have thread storage \
+                 duration"
+            );
+            self.attribute_warning(group, message, at);
+            return;
+        }
+        if !copied {
+            let Some(model) = self.string_argument(attribute) else {
+                return;
+            };
+            if !matches!(
+                model,
+                "local-exec" | "initial-exec" | "local-dynamic" | "global-dynamic"
+            ) {
+                self.attribute_refusal(
+                    "'tls_model' argument must be one of 'local-exec', 'initial-exec', \
+                     'local-dynamic', or 'global-dynamic'",
+                    at,
+                );
+                return;
+            }
+        }
+        self.attribute_warning(
+            group,
+            "'tls_model' attribute ignored: bcc chooses each thread-local variable's access model \
+             itself",
+            at,
+        );
     }
 
     /// GCC `used` on functions and static-storage objects.
@@ -1836,6 +2033,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     ) -> SymbolFacts<'tu> {
         let tu = self.types.tu;
         self.finish_copies();
+        if self.gcc_identity() {
+            self.finish_section_types();
+        }
         self.finish_counts();
         self.finish_weak_pragmas();
         self.finish_clones();
@@ -2482,6 +2682,10 @@ pub(super) struct DeclarationClones {
     pub(super) reported: bool,
     /// Whether `target_clones` is written.
     pub(super) clones:   bool,
+    /// Under GCC's identity, the first section the declaration gives its
+    /// entity, written or copied, and whether a conflicting one was
+    /// reported: GCC's error, once a declaration.
+    pub(super) section:  Option<(StringCacheId, bool)>,
 }
 
 /// Attribute work in semantic scratch.
@@ -2505,6 +2709,10 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// written; and those a case bcc carries handled (`copy.rs`).
     pub(super) copy_lists: ArenaVec<'s, (usize, SourceVectors)>,
     pub(super) copy_handled: ArenaMap<'s, usize, ()>,
+    /// Under GCC's identity, each section an entity is placed in and the
+    /// binding that placed it, in order, for GCC's section type conflict
+    /// (`finish_section_types`).
+    pub(super) section_uses: ArenaVec<'s, (StringCacheId, usize)>,
     /// Counts untagged records name without declaring them, which a record
     /// taking one as an anonymous member may declare (`counted_by.rs`).
     pub(super) pending_counts: ArenaVec<'s, super::counted_by::PendingCount>,
@@ -2647,6 +2855,7 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             copy_filter:         None,
             copy_lists:          ArenaVec::new_in(scratch),
             copy_handled:        ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            section_uses:        ArenaVec::new_in(scratch),
             pending_counts:      ArenaVec::new_in(scratch),
             refusals:            ArenaVec::new_in(scratch),
             conventions:         ArenaVec::new_in(scratch),

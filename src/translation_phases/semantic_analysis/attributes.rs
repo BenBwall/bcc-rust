@@ -840,6 +840,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             chain = item.next;
         }
         self.type_position_attributes(specifiers, declarator);
+        self.reset_gcc_common(subject);
         self.attributes.declaration = entities::DeclarationClones::default();
         let lists = self.declaration_attribute_lists(specifiers, declarator);
         if matches!(subject, Subject::Function { .. }) {
