@@ -269,6 +269,24 @@ pub(in crate::translation_phases::semantic_analysis) fn applied_convention(
     conventions::applied(name, convention_spelling(syntax, namespace)?, target, gcc)
 }
 
+/// Whether the convention `name`, written in `syntax` and `namespace` (a
+/// Microsoft keyword for `None`), makes a function type distinct from the
+/// plain one for the compiler of bcc's identity (`gcc` for GCC 14) on
+/// `target` (`conventions::distinct`).
+pub(in crate::translation_phases::semantic_analysis) fn convention_in_type(
+    syntax: Option<AttributeSyntax>,
+    namespace: Option<&str>,
+    name: &str,
+    target: Target,
+    gcc: bool,
+) -> bool {
+    let spelling = match syntax {
+        | None => Some(Spelling::Keyword),
+        | Some(syntax) => convention_spelling(syntax, namespace),
+    };
+    spelling.is_some_and(|spelling| conventions::distinct(name, spelling, target, gcc))
+}
+
 /// Whether GCC 14 applies the convention `name` written in `syntax` and
 /// `namespace` on a target it was measured on (`conventions::gcc_applies`).
 pub(in crate::translation_phases::semantic_analysis) fn gcc_applies_convention(
@@ -383,16 +401,20 @@ pub(in crate::translation_phases::semantic_analysis) fn rule(
     {
         return None;
     }
-    // A calling convention no compiler applies on the target, which GCC 14
-    // does not know there either (`pcs`, `aarch64_*`, `riscv_*` on x86-64):
-    // under GCC's identity it is unknown, as GCC warns of it ("attribute
-    // directive ignored"), and the function keeps the target's convention.
+    // A calling convention GCC 14 does not know on the target (`pcs`,
+    // `vectorcall`, `preserve_most`, `swiftcall`, `m68k_rtd` on x86-64,
+    // whether or not Clang supports it there): under GCC's
+    // identity it is unknown, as GCC warns of it ("attribute directive
+    // ignored"), and the function keeps the target's convention.
     if configuration.compiler_identity() == CompilerIdentity::Gcc
         && matches!(
             (syntax, namespace),
             (AttributeSyntax::Gnu, None) | (AttributeSyntax::Standard, Some("gnu"))
         )
-        && unsupported_convention(name, target).is_some()
+        && (matches!(
+            clang_rule(AttributeSyntax::Gnu, None, name, target),
+            Some(Rule::Convention(_))
+        ) || unsupported_convention(name, target).is_some())
         && gcc::gcc(
             name,
             matches!(target, Target::WindowsGnu | Target::WindowsMsvc),

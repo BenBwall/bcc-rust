@@ -674,12 +674,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     parameters,
                     prototype,
                     variadic,
+                    abi,
                     ..
                 } => TypeKind::Function {
                     result: ty,
                     parameters,
                     prototype,
                     variadic,
+                    abi,
                 },
                 | _ => return self.types.unknown(),
             };

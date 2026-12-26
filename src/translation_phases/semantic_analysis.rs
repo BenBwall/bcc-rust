@@ -121,6 +121,7 @@ mod assembly;
 mod attributes;
 mod bound_sites;
 mod builtins;
+mod conventions;
 mod generic;
 mod object_sizes;
 mod packing;
@@ -490,6 +491,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.values.push(ty);
             },
             | Work::Declaration(d) => {
+                self.attributes.gcc_site = Some(d.declaration_specifiers.source_vectors);
                 _ = self.declaration_sites.insert(
                     std::ptr::from_ref(d).addr(),
                     BoundSiteFacts {
@@ -714,6 +716,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | Work::DeclarationEnd(declarator) => self.open_cleanup(declarator),
             | Work::Availability(work) => self.availability_work(work),
             | Work::Function(f) => {
+                self.attributes.gcc_site = Some(f.declaration_specifiers.source_vectors);
                 if self.refuse_definition_in_signature(f) {
                     return;
                 }
@@ -761,6 +764,19 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             | Work::FunctionBody(f, bound_start) => {
                 let ty = self.take_type();
+                // A definition's conventions are part of its type, as a
+                // declaration's are (`Self::declared_convention`).
+                let ty = self.declared_convention(
+                    ty,
+                    DeclaredAlignment {
+                        extensions:       f.declaration_specifiers.extensions,
+                        attributes:       None,
+                        declarator:       Some(f.declarator),
+                        base:             ty,
+                        can_weaken:       false,
+                        microsoft_object: false,
+                    },
+                );
                 self.end_definition_layouts();
                 // GNU: a nested function's own type may be variably
                 // modified; its definer evaluates the bounds written in its
@@ -1061,6 +1077,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | Work::DeclaredAlignment(alignment) => {
                 let ty = self.take_type();
                 let ty = self.hardbool_declaration(ty, alignment);
+                let ty = self.declared_convention(ty, alignment);
+                self.unprototyped_convention(ty, alignment.declarator);
                 let ty = self.declared_alignment(ty, alignment);
                 self.values.push(ty);
             },
@@ -1281,6 +1299,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             | Work::DeclaratorDone(d, mut base, parameter, fold_bounds) => {
                 self.record_symbol_requests(d);
+                // A convention written before this declarator's `*` applies
+                // to the function the pointer points to (`int (__vectorcall
+                // *g(void))(int)`), not to what the declarator declares.
+                if !d.pointer.levels.is_empty() {
+                    base = self.pointee_conventions(d, base);
+                }
                 for level in d.pointer.levels {
                     if !(level.qualifiers
                         - (TypeQualifiers::CONST
@@ -1480,6 +1504,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         parameters,
                         prototype,
                         variadic,
+                        abi: types::FunctionAbi::DEFAULT,
                     }));
                 },
             | Work::ParameterBase(p, params, identity, member_start) => {
@@ -2475,6 +2500,18 @@ struct Analyzer<'a, 'tu, 's> {
     /// The direct declarators (by address) of structure and union members,
     /// whose alignment-only attributes align the member's storage.
     member_declarators:       ArenaSet<'s, usize>,
+    /// Whether the declaration typed last wrote a calling convention for
+    /// the function it declares ([`Self::declared_convention`]), which its
+    /// binding reads.
+    convention_written:       bool,
+    /// The function bindings whose declaration wrote a calling convention,
+    /// which Clang compares with a redeclaration's
+    /// ([`Self::merge_redeclared_convention`]).
+    written_conventions:      ArenaSet<'s, usize>,
+    /// The direct declarators (by address) whose convention applied to a
+    /// pointee before the pointer was built
+    /// ([`Self::pointee_conventions`]).
+    pointee_conventions:      ArenaSet<'s, usize>,
     work:                     ArenaVec<'s, Work<'tu, 's>>,
     values:                   ArenaVec<'s, TypeId>,
     integers:                 ArenaVec<'s, Option<Integer>>,

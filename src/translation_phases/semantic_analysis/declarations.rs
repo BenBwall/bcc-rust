@@ -48,6 +48,7 @@ use crate::{
     translation_phases::{
         SourceVectors,
         parsing::{
+            AttributePosition,
             SpecifierExtensionKind,
             declaration_syntax::{
                 DeclarationSpecifiers,
@@ -435,7 +436,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             spec.source_vectors,
             force_tag,
         ));
+        self.attributes.in_specifiers = true;
         self.check_extension_chain(spec.extensions);
+        self.attributes.in_specifiers = false;
         let mut extension = spec.extensions;
         while let Some(item) = extension {
             if let SpecifierExtensionKind::Alignment(operand) = item.kind {
@@ -738,6 +741,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     parameters: &[],
                     prototype:  false,
                     variadic:   false,
+                    abi:
+                        crate::translation_phases::semantic_analysis::types::FunctionAbi::DEFAULT,
                 });
                 self.values.push(ty);
                 let int = self.types.scalar(Scalar::Int);
@@ -759,20 +764,41 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     .insert(std::ptr::from_ref(direct).addr(), (list.leak(), 0));
             },
             | DirectDeclarator::Attributes(attribute) => {
-                let ty = if self.layout_attribute(attribute) {
+                let mut ty = if self.layout_attribute(attribute) {
                     self.types.unmodeled(UnmodeledType::ExtendedVector)
                 } else {
                     let base = self.mode_attribute(base, attribute, false);
                     self.vector_attribute(base, attribute, true, false)
                 };
+                // A convention inside the declarator applies to the function
+                // nearest it; one after the whole declarator applies to the
+                // declared entity, with the specifiers'
+                // (`Self::declared_convention`).
+                if attribute.position != AttributePosition::AfterDeclarator
+                    && !self
+                        .pointee_conventions
+                        .contains(&std::ptr::from_ref(direct).addr())
+                {
+                    let written = self.declarator_convention(attribute);
+                    ty = self.with_written_convention(ty, written);
+                }
                 self.values.push(ty);
             },
-            | DirectDeclarator::MsModifier(keyword, _) =>
-                self.values.push(if calling_convention(keyword) {
-                    base
+            | DirectDeclarator::MsModifier(keyword, keyword_source) =>
+                if calling_convention(keyword)
+                    && self
+                        .pointee_conventions
+                        .contains(&std::ptr::from_ref(direct).addr())
+                {
+                    self.values.push(base);
+                } else if calling_convention(keyword) {
+                    let written = self.keyword_convention(keyword, keyword_source);
+                    let ty = self.with_written_convention(base, written);
+                    self.values.push(ty);
                 } else {
-                    self.types.unmodeled(UnmodeledType::PointerModifier)
-                }),
+                    self.values
+                        .push(self.types.unmodeled(UnmodeledType::PointerModifier));
+                },
             | _ => self.values.push(base),
         }
     }
@@ -1306,6 +1332,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 parameters: prior_parameters,
                 prototype: true,
                 variadic: false,
+                ..
             },
             TypeKind::Function {
                 result,
@@ -1508,6 +1535,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         duration: Duration,
         value: Option<Integer>,
     ) {
+        let convention_written = std::mem::take(&mut self.convention_written);
         let visible = self.lookup(Namespace::Ordinary, name.name);
         self.check_shadow(name, ty, kind, linkage, visible);
         if kind == BindingKind::Typedef && self.declares_stdio_file(name.name) {
@@ -1591,6 +1619,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         .flatten()
         {
             let old = self.bindings[index];
+            // Clang's redeclaration takes the earlier calling convention, or
+            // refuses another one (`Self::merge_redeclared_convention`).
+            if kind == BindingKind::Function && old.kind == kind {
+                if let Some(merged) =
+                    self.merge_redeclared_convention(old.ty, ty, convention_written, index, name)
+                {
+                    ty = merged;
+                } else {
+                    compatible = false;
+                    break;
+                }
+            }
             let gnu_redeclaration = kind == BindingKind::Function
                 && old.kind == kind
                 && old.linkage == Linkage::External
@@ -1699,17 +1739,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 // The declaration's own type stands: it replaces the
                 // builtin an earlier call declared implicitly.
             } else {
-                self.error(
-                    SemanticErrorKind::IncompatibleDeclaration,
-                    name.source_vectors,
-                    Some(name.name),
-                    Some(old.name.source_vectors),
-                );
+                if !self.worded_redeclaration(name, kind, ty, index) {
+                    self.error(
+                        SemanticErrorKind::IncompatibleDeclaration,
+                        name.source_vectors,
+                        Some(name.name),
+                        Some(old.name.source_vectors),
+                    );
+                }
                 compatible = false;
                 break;
             }
         }
         let index = self.bindings.len();
+        if convention_written && kind == BindingKind::Function {
+            _ = self.written_conventions.insert(index);
+        }
         let origin = if kind == BindingKind::Function && linkage == Linkage::External {
             self.redeclared_intrinsic(name, ty)
         } else {

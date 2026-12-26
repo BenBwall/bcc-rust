@@ -48,12 +48,14 @@ impl Analyzer<'_, '_, '_> {
                         parameters: ap,
                         prototype: aproto,
                         variadic: av,
+                        ..
                     },
                     TypeKind::Function {
                         result: b,
                         parameters: bp,
                         prototype: bproto,
                         variadic: bv,
+                        ..
                     },
                 ) if aproto == bproto && av == bv && ap.len() == bp.len() => {
                     work.push((a, b));

@@ -86,6 +86,13 @@ pub(super) use availability::{
     AvailabilityWork,
     Level as AvailabilityLevel,
 };
+pub(super) use catalog::{
+    Rule as CatalogRule,
+    clang_knows_written,
+    convention_in_type,
+    rule as catalog_rule,
+    unsupported_convention,
+};
 pub(crate) use catalog::{
     clang_attribute_version,
     gcc_attribute_version,
@@ -104,6 +111,7 @@ pub(super) use written::{
     fallthrough_form,
     known_names,
     musttail_form,
+    written as written_attributes,
 };
 
 use super::{
@@ -208,16 +216,30 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 // `c-parser.cc`), in the group of the unknown ones.
                 let kind = if specifier.syntax == AttributeSyntax::Msvc {
                     SemanticErrorKind::UnsupportedDeclspec
-                } else if self.attributes.on_statement && self.gcc_identity() {
+                } else if self.attributes.on_statement.is_some() && self.gcc_identity() {
                     SemanticErrorKind::UnknownStatementAttribute
                 } else {
                     SemanticErrorKind::UnknownAttribute
                 };
                 let name = self.context.string_cache.intern(spelling);
                 // Clang points at where the attribute begins, its namespace
-                // if it has one (`Sema::DiagnoseUnknownAttribute`).
+                // if it has one (`Sema::DiagnoseUnknownAttribute`). GCC
+                // reports one on a statement at the first token on the
+                // line where the statement begins (`input_location` there).
                 let at = if kind == SemanticErrorKind::UnknownAttribute && !self.gcc_identity() {
                     self.attribute_extent(specifier, attribute)
+                } else if kind == SemanticErrorKind::UnknownAttribute {
+                    self.gcc_declaration_report(kind, attribute.source, name);
+                    continue;
+                } else if kind == SemanticErrorKind::UnknownStatementAttribute
+                    && let Some(statement) = self.attributes.on_statement
+                {
+                    // That place may come before the function's name; GCC
+                    // still names the function, and reports it in the order
+                    // it reads the statement.
+                    let at = self.context.first_token_on_line(statement);
+                    self.gcc_anchored_report(kind, at, name, statement, true);
+                    continue;
                 } else {
                     attribute.source
                 };
@@ -275,6 +297,19 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     None
                 },
                 | catalog::Rule::Convention(convention) => match convention {
+                    // GCC knows `cdecl` and ignores it on x86-64 outside
+                    // Windows, with its warning.
+                    | catalog::Convention::Default
+                        if self.gcc_identity() && !windows && attribute.name == "cdecl" =>
+                    {
+                        let name = self.context.string_cache.intern(attribute.name);
+                        self.gcc_declaration_report(
+                            SemanticErrorKind::IgnoredConvention,
+                            attribute.source,
+                            name,
+                        );
+                        None
+                    },
                     | catalog::Convention::Default => None,
                     | catalog::Convention::X86 | catalog::Convention::Pascal => {
                         // Clang's identities warn from Clang's own table
@@ -283,11 +318,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             && (!windows || convention == catalog::Convention::Pascal)
                         {
                             let name = self.context.string_cache.intern(attribute.name);
-                            self.error(
+                            self.gcc_declaration_report(
                                 SemanticErrorKind::IgnoredConvention,
                                 attribute.source,
-                                Some(name),
-                                None,
+                                name,
                             );
                         }
                         None
@@ -540,12 +574,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         // `device_kernel` applies to functions alone, which its entity
         // check knows (`Analyzer::entity_attribute_list`).
         if attribute.name == "device_kernel"
-            || !catalog::clang_knows_written(specifier.syntax, attribute.namespace, attribute.name)
+            || !clang_knows_written(specifier.syntax, attribute.namespace, attribute.name)
         {
             return false;
         }
         let Some(verdict) =
-            catalog::unsupported_convention(attribute.name, self.context.configuration.target())
+            unsupported_convention(attribute.name, self.context.configuration.target())
         else {
             return false;
         };
@@ -562,16 +596,36 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.error(SemanticErrorKind::IgnoredConvention, at, Some(name), None);
                 // In a type position Clang says no more of a convention bcc's
                 // catalog leaves unknown (`riscv_vector_cc` on x86-64);
-                // elsewhere it also gives its unknown-attribute warning.
-                specifier.syntax == AttributeSyntax::Standard
-                    && specifier.position != AttributePosition::Entity
-                    && catalog::rule(
-                        specifier.syntax,
-                        attribute.namespace,
-                        attribute.name,
-                        self.context.configuration,
-                    )
-                    .is_none()
+                // elsewhere it also gives its unknown-attribute warning. A
+                // GNU spelling in a type name is such a type position; among
+                // a declaration's specifiers Clang warns of it as unknown
+                // twice, for the declaration and for its type.
+                let unknown = catalog::rule(
+                    specifier.syntax,
+                    attribute.namespace,
+                    attribute.name,
+                    self.context.configuration,
+                )
+                .is_none();
+                if specifier.syntax == AttributeSyntax::Standard {
+                    return unknown && specifier.position != AttributePosition::Entity;
+                }
+                if !unknown {
+                    return false;
+                }
+                if self
+                    .attributes
+                    .type_name_lists
+                    .contains_key(&std::ptr::from_ref(specifier).addr())
+                {
+                    return true;
+                }
+                if self.attributes.in_specifiers {
+                    let name = self.context.string_cache.intern(spelled);
+                    let at = self.attribute_extent(specifier, attribute);
+                    self.error(SemanticErrorKind::UnknownAttribute, at, Some(name), None);
+                }
+                false
             },
             | catalog::UnsupportedConvention::Error => {
                 let text = crate::diagnostics::format_in!(
@@ -688,6 +742,30 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Conventions". <https://learn.microsoft.com/en-us/cpp/cpp/argument-passing-and-naming-conventions>
     fn check_ms_modifier(&mut self, keyword: KeywordTokenType, source: SourceVectors) {
         use super::CallingConvention as C;
+        // Clang warns of a convention keyword the target does not support,
+        // in the keyword's spelling (`'__stdcall' calling convention is not
+        // supported for this target` outside Windows), as of the attribute.
+        if !self.gcc_identity()
+            && let Some(name) = match keyword {
+                | KeywordTokenType::Stdcall => Some("stdcall"),
+                | KeywordTokenType::Fastcall => Some("fastcall"),
+                | KeywordTokenType::Thiscall => Some("thiscall"),
+                | KeywordTokenType::Vectorcall => Some("vectorcall"),
+                | _ => None,
+            }
+            && unsupported_convention(name, self.context.configuration.target())
+                == Some(catalog::UnsupportedConvention::Warning)
+        {
+            let spelled = crate::diagnostics::format_in!(self.scratch, "__{name}");
+            let spelled = self.context.string_cache.intern(spelled);
+            let at = self.context.retain_source_start(source);
+            self.error(
+                SemanticErrorKind::IgnoredConvention,
+                at,
+                Some(spelled),
+                None,
+            );
+        }
         let convention = if keyword == KeywordTokenType::Vectorcall {
             self.refuse(UnsupportedAttribute::CallingConvention, source);
             C::Unsupported
@@ -710,6 +788,63 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             return;
         };
         self.retain_convention(convention, source);
+    }
+
+    /// GCC's report `kind` of an attribute written at `attribute` that it
+    /// places at the declaration's first token
+    /// ([`Self::gcc_declaration_site`]), in the function the attribute is
+    /// in (a compound literal's type, a block-scope declaration), though
+    /// that place may come before the function's name.
+    fn gcc_declaration_report(
+        &mut self,
+        kind: SemanticErrorKind,
+        attribute: SourceVectors,
+        name: crate::util::string_cache::StringCacheId,
+    ) {
+        let at = self.gcc_declaration_site(attribute);
+        self.gcc_anchored_report(kind, at, name, attribute, false);
+    }
+
+    /// GCC's report `kind`, placed at `at`, about an attribute in the
+    /// function being compiled where `read` was read: named in that
+    /// function, though `at` may come before the function's name, and with
+    /// `reading_order`, ordered where `read` was read.
+    fn gcc_anchored_report(
+        &mut self,
+        kind: SemanticErrorKind,
+        at: SourceVectors,
+        name: crate::util::string_cache::StringCacheId,
+        read: SourceVectors,
+        reading_order: bool,
+    ) {
+        let anchor = self.context.file_location(read);
+        let outer = std::mem::replace(&mut self.function_anchor, anchor);
+        let order = if reading_order && self.report_order == super::errors::ReportOrder::AtSite {
+            super::errors::ReportOrder::ReadAt(read)
+        } else {
+            self.report_order
+        };
+        let outer_order = std::mem::replace(&mut self.report_order, order);
+        self.error(kind, at, Some(name), None);
+        self.report_order = outer_order;
+        self.function_anchor = outer;
+    }
+
+    /// Where `source` begins in its file, to put what one declaration
+    /// writes in source order.
+    fn source_order(&self, source: SourceVectors) -> (u32, u32) {
+        let vector = self.context.file_vector(source);
+        (vector.source_file_index, vector.index)
+    }
+
+    /// Where GCC reports an attribute it ignores or does not know on a
+    /// declaration: the declaration's first token (`decl_attributes` in
+    /// `attribs.cc` warns at the declaration), else the attribute itself.
+    fn gcc_declaration_site(&self, attribute: SourceVectors) -> SourceVectors {
+        self.attributes.gcc_site.map_or(
+            attribute,
+            crate::translation_phases::Context::first_token_vector,
+        )
     }
 
     fn retain_convention(&mut self, convention: super::CallingConvention, source: SourceVectors) {
@@ -743,11 +878,54 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Clang: `Sema::CheckCallingConvAttr` and `diag::err_attributes_are_
     /// not_compatible` in `clang/lib/Sema/SemaType.cpp`.
     /// GNU extension: GCC manual, "x86 Function Attributes", `ms_abi`.
-    fn check_convention_conflicts(&mut self, lists: &[&'tu AttributeSpecifier<'tu>]) {
+    /// Clang counts a Microsoft convention keyword (`__cdecl`) among the
+    /// declaration's specifiers or in its declarator as it counts the
+    /// attribute, in source order with them.
+    fn check_convention_conflicts(
+        &mut self,
+        lists: &[&'tu AttributeSpecifier<'tu>],
+        specifiers: Option<&'tu SpecifierExtension<'tu>>,
+        declarator: Option<Declarator<'tu>>,
+    ) {
         let target = self.context.configuration.target();
         let gcc = self.gcc_identity();
         let mut first: Option<&'static str> = None;
         let (mut microsoft, mut system_v) = (false, false);
+        // Clang's conventions in source order: where each begins, what it
+        // means on the target and where Clang reports it.
+        let mut written = ArenaVec::new_in(self.scratch);
+        if !gcc {
+            let mut keywords = ArenaVec::new_in(self.scratch);
+            let mut chain = specifiers;
+            while let Some(item) = chain {
+                if let SpecifierExtensionKind::MsModifier(keyword) = item.kind {
+                    keywords.push((keyword, item.source_vectors));
+                }
+                chain = item.next;
+            }
+            for direct in declarator.map_or(&[][..], |declarator| declarator.kind.as_slice()) {
+                if let DirectDeclarator::MsModifier(keyword, source) = *direct
+                    && !self
+                        .pointee_conventions
+                        .contains(&std::ptr::from_ref(direct).addr())
+                {
+                    keywords.push((keyword, source));
+                }
+            }
+            for (keyword, source) in keywords {
+                let name = match keyword {
+                    | KeywordTokenType::Cdecl => "cdecl",
+                    | KeywordTokenType::Stdcall => "stdcall",
+                    | KeywordTokenType::Fastcall => "fastcall",
+                    | KeywordTokenType::Thiscall => "thiscall",
+                    | KeywordTokenType::Vectorcall => "vectorcall",
+                    | _ => continue,
+                };
+                if let Some(meaning) = clang_convention_meaning(name, target) {
+                    written.push((self.source_order(source), meaning, source));
+                }
+            }
+        }
         for &specifier in lists {
             if specifier.recovered {
                 continue;
@@ -763,28 +941,32 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     }
                     continue;
                 }
-                if !catalog::clang_knows_written(
-                    specifier.syntax,
-                    attribute.namespace,
-                    attribute.name,
-                ) {
+                if !clang_knows_written(specifier.syntax, attribute.namespace, attribute.name) {
                     continue;
                 }
                 let Some(meaning) = clang_convention_meaning(attribute.name, target) else {
                     continue;
                 };
-                match first {
-                    | None => first = Some(meaning),
-                    | Some(previous) if previous != meaning => {
-                        let message = crate::diagnostics::format_in!(
-                            self.scratch,
-                            "{meaning} and {previous} attributes are not compatible"
-                        );
-                        let at = self.context.retain_source_start(attribute.scope_source);
-                        self.attribute_refusal(message, at);
-                    },
-                    | Some(_) => {},
-                }
+                written.push((
+                    self.source_order(attribute.scope_source),
+                    meaning,
+                    attribute.scope_source,
+                ));
+            }
+        }
+        written.sort_by_key(|&(order, _, _)| order);
+        for &(_, meaning, source) in &written {
+            match first {
+                | None => first = Some(meaning),
+                | Some(previous) if previous != meaning => {
+                    let message = crate::diagnostics::format_in!(
+                        self.scratch,
+                        "{meaning} and {previous} attributes are not compatible"
+                    );
+                    let at = self.context.retain_source_start(source);
+                    self.attribute_refusal(message, at);
+                },
+                | Some(_) => {},
             }
         }
         if microsoft && system_v {
@@ -838,7 +1020,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         self.attributes.declaration = entities::DeclarationClones::default();
         let lists = self.declaration_attribute_lists(specifiers, declarator);
         if matches!(subject, Subject::Function { .. }) {
-            self.check_convention_conflicts(&lists);
+            self.check_convention_conflicts(&lists, specifiers, declarator);
         }
         let typed = self.type_attribute_lists(specifiers, declarator);
         self.pragma_target_attribute(subject, true);

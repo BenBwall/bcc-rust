@@ -159,17 +159,25 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             // Clang: `handleDeviceKernelAttr` in
             // `clang/lib/Sema/SemaDeclAttr.cpp`.
             if attribute.name == "device_kernel" && !self.gcc_identity() {
+                let spelled = match attribute.namespace {
+                    | Some(namespace) => format_in!(self.scratch, "{namespace}::device_kernel"),
+                    | None => "device_kernel",
+                };
                 if matches!(subject, Subject::Function { .. }) {
-                    let spelled = match attribute.namespace {
-                        | Some(namespace) => format_in!(self.scratch, "{namespace}::device_kernel"),
-                        | None => "device_kernel",
-                    };
                     let name = self.context.string_cache.intern(spelled);
                     let at = self.context.retain_source_start(attribute.scope_source);
                     self.error(SemanticErrorKind::IgnoredConvention, at, Some(name), None);
+                    // It is still the declaration's attribute, which a
+                    // redeclaration cannot add after the definition.
+                    _ = self.ignored_after_definition(linked, attribute.name, at);
                 } else {
-                    let at = self.context.retain_source_start(attribute.source);
-                    self.target_refusal("'device_kernel' attribute only applies to functions", at);
+                    // Where the attribute begins, its namespace included.
+                    let at = self.context.retain_source_start(attribute.scope_source);
+                    let text = format_in!(
+                        self.scratch,
+                        "'{spelled}' attribute only applies to functions"
+                    );
+                    self.target_refusal(text, at);
                 }
                 continue;
             }
@@ -192,9 +200,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 && specifier.syntax
                     == crate::translation_phases::parsing::AttributeSyntax::Standard
                 && !self.gcc_identity();
+            // A convention Clang does not support on the target, which it
+            // has warned of, it drops.
+            let dropped = !self.gcc_identity()
+                && super::catalog::unsupported_convention(
+                    attribute.name,
+                    self.context.configuration.target(),
+                )
+                .is_some();
+            // Those taken after the definition, or dropped before it.
+            let exempt = dropped || late_standard || (rule == Rule::Target && self.gcc_identity());
             let ignored = follows_definition(rule, attribute.name)
-                && !(rule == Rule::Target && self.gcc_identity())
-                && !late_standard
+                && !exempt
                 && self.ignored_after_definition(linked, attribute.name, attribute.source);
             // GCC marks the entity anyway; Clang's mark is gone.
             if ignored && marks_use && !self.gcc_identity() {
@@ -2478,8 +2495,10 @@ pub(super) struct DeclarationClones {
 pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 's> {
     /// Specifier lists already checked by name, by address.
     pub(in crate::translation_phases::semantic_analysis) checked: ArenaMap<'s, usize, ()>,
-    /// The list being checked is a statement's.
-    pub(in crate::translation_phases::semantic_analysis) on_statement: bool,
+    /// The list being checked is a statement's: the statement it marks.
+    pub(in crate::translation_phases::semantic_analysis) on_statement: Option<SourceVectors>,
+    /// The list being checked is among declaration specifiers.
+    pub(in crate::translation_phases::semantic_analysis) in_specifiers: bool,
     /// The attribute lists written in a type name (a cast's, `sizeof`'s, a
     /// compound literal's), by address, outside its parameters: Clang
     /// ignores a declaration attribute there (`device_kernel`).
@@ -2550,6 +2569,9 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// Where the declaration whose attributes apply begins, which GCC
     /// reports a `format` attribute's faults at.
     pub(in crate::translation_phases::semantic_analysis) declaration_start: Option<SourceVectors>,
+    /// Where the declaration or definition being analyzed begins, at whose
+    /// first token GCC reports an attribute it ignores or does not know.
+    pub(in crate::translation_phases::semantic_analysis) gcc_site: Option<SourceVectors>,
     /// Whether the attribute list being applied is a standard `[[...]]`
     /// sequence that appertains to a type rather than to the declared
     /// entity (`Analyzer::type_attribute_lists`), where Clang does not
@@ -2620,7 +2642,8 @@ impl<'tu, 's> AttributeState<'tu, 's> {
     pub(in crate::translation_phases::semantic_analysis) fn new(scratch: &'s Bump) -> Self {
         Self {
             checked:             ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            on_statement:        false,
+            on_statement:        None,
+            in_specifiers:       false,
             type_name_lists:     ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             declaration:         DeclarationClones::default(),
             pending_counts:      ArenaVec::new_in(scratch),
@@ -2646,6 +2669,7 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             versions:            super::target_versions::VersionState::new(scratch),
             dll:                 ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             declaration_start:   None,
+            gcc_site:            None,
             type_position:       None,
             type_lists_reported: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             optimize_texts:      ArenaVec::new_in(scratch),

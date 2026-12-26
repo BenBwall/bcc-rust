@@ -139,8 +139,35 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         left: TypeId,
         right: TypeId,
     ) -> Option<StringCacheId> {
-        if self.context.configuration.diagnostic_format() != DiagnosticFormat::Tcc {
-            return None;
+        match self.context.configuration.diagnostic_format() {
+            | DiagnosticFormat::Tcc => {},
+            // Clang names both types; GCC names none in a comparison, and
+            // its notes name them after a conditional.
+            | DiagnosticFormat::Clang => {
+                let left = self.type_spelling(left, false)?;
+                let right = self.type_spelling(right, false)?;
+                let text = if conditional {
+                    crate::diagnostics::format_in!(
+                        self.scratch,
+                        "pointer type mismatch ('{left}' and '{right}')"
+                    )
+                } else {
+                    crate::diagnostics::format_in!(
+                        self.scratch,
+                        "comparison of distinct pointer types ('{left}' and '{right}')"
+                    )
+                };
+                return Some(self.context.string_cache.intern(text));
+            },
+            | DiagnosticFormat::Gcc => {
+                let text = if conditional {
+                    "pointer type mismatch in conditional expression"
+                } else {
+                    "comparison of distinct pointer types lacks a cast"
+                };
+                return Some(self.context.string_cache.intern(text));
+            },
+            | _ => return None,
         }
         let left = self.type_spelling(left, false)?;
         let right = self.type_spelling(right, false)?;
@@ -562,6 +589,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             parameters,
             prototype: true,
             variadic: false,
+            ..
         } = self.types.nodes[ty.index]
         else {
             return None;
@@ -790,6 +818,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let mut declarator = ArenaString::new_in(self.scratch);
         let mut last = Last::None;
         let mut ty = ty;
+        // Clang writes the `preserve_*` conventions it keeps as written
+        // before the whole type, a pointer's after two spaces.
+        let mut prefix = "";
         let base = loop {
             match self.types.nodes[ty.index] {
                 | TypeKind::Pointer(next) => {
@@ -814,6 +845,20 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     if last == Last::Pointer {
                         let mut text = ArenaString::new_in(self.scratch);
                         text.push('(');
+                        // GCC writes a function's convention inside the
+                        // pointer declarator: `int (__attribute__((ms_abi))
+                        // *)(int)`.
+                        if gcc
+                            && let TypeKind::Function { abi, .. } = kind
+                            && !abi.is_default()
+                            && !abi.standard_spelling()
+                        {
+                            text.push_str(crate::diagnostics::format_in!(
+                                self.scratch,
+                                "__attribute__(({})) ",
+                                abi.convention().name()
+                            ));
+                        }
                         text.push_str(declarator.as_str());
                         text.push(')');
                         declarator = text;
@@ -837,6 +882,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             parameters,
                             prototype,
                             variadic,
+                            abi,
                         } => {
                             declarator.push('(');
                             for (index, &parameter) in parameters.iter().enumerate() {
@@ -855,6 +901,27 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                                 declarator.push_str("void");
                             }
                             declarator.push(')');
+                            // Clang writes a function's convention after its
+                            // parameters, and GCC its `[[gnu::]]` spelling.
+                            if !abi.is_default() {
+                                if !gcc && let Some(name) = clang_prefix_convention(abi) {
+                                    if prefix.is_empty() {
+                                        prefix = crate::diagnostics::format_in!(
+                                            self.scratch,
+                                            "__attribute__(({name})){}",
+                                            if grouped { "  " } else { " " }
+                                        );
+                                    }
+                                } else if !gcc {
+                                    declarator.push_str(clang_convention_attribute(abi));
+                                } else if abi.standard_spelling() {
+                                    declarator.push_str(crate::diagnostics::format_in!(
+                                        self.scratch,
+                                        " [[gnu::{}]]",
+                                        abi.convention().name()
+                                    ));
+                                }
+                            }
                             last = if grouped {
                                 Last::Grouped
                             } else {
@@ -897,6 +964,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
         };
         let mut text = ArenaString::new_in(arena);
+        text.push_str(prefix);
         let words = qualifier_words(ty.qualifiers);
         if !words.is_empty() {
             text.push_str(words);
@@ -941,6 +1009,51 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | (Scalar::ComplexLongDouble, false) => "_Complex long double",
             | _ => scalar.spelling(),
         }
+    }
+}
+
+/// The `preserve_*` convention of `abi`, which Clang writes before the
+/// type it prints (`TypePrinter::printAttributedBefore`), if it has one.
+const fn clang_prefix_convention(abi: super::types::FunctionAbi) -> Option<&'static str> {
+    use super::types::Convention as C;
+    match abi.convention() {
+        | C::PreserveMost => Some("preserve_most"),
+        | C::PreserveAll => Some("preserve_all"),
+        | C::PreserveNone => Some("preserve_none"),
+        | _ => None,
+    }
+}
+
+/// Clang's ` __attribute__((name))` for a function type's convention and
+/// `regparm`, as it prints a convention written on a declaration
+/// (`AttributedType`): `inteloclbicc` for `intel_ocl_bicc`, and `regparm
+/// (2)`.
+fn clang_convention_attribute(abi: super::types::FunctionAbi) -> &'static str {
+    use super::types::Convention as C;
+    if let Some(count) = abi.regparm()
+        && abi.convention() == C::Default
+    {
+        return [
+            " __attribute__((regparm (0)))",
+            " __attribute__((regparm (1)))",
+            " __attribute__((regparm (2)))",
+            " __attribute__((regparm (3)))",
+        ][usize::from(count)];
+    }
+    match abi.convention() {
+        | C::IntelOclBicc => " __attribute__((inteloclbicc))",
+        | C::Default => "",
+        | C::Vectorcall => " __attribute__((vectorcall))",
+        | C::Regcall => " __attribute__((regcall))",
+        | C::MsAbi => " __attribute__((ms_abi))",
+        | C::SysvAbi => " __attribute__((sysv_abi))",
+        | C::Swiftcall => " __attribute__((swiftcall))",
+        | C::Swiftasynccall => " __attribute__((swiftasynccall))",
+        | C::PreserveMost => " __attribute__((preserve_most))",
+        | C::PreserveAll => " __attribute__((preserve_all))",
+        | C::PreserveNone => " __attribute__((preserve_none))",
+        | C::DeviceKernel => " __attribute__((device_kernel))",
+        | C::NoCalleeSavedRegisters => " __attribute__((no_callee_saved_registers))",
     }
 }
 

@@ -395,6 +395,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                                 parameters,
                                 prototype,
                                 variadic,
+                                ..
                             } => {
                                 if pointer {
                                     left.push(Part::Text("("));

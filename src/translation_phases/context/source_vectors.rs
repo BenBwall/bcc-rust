@@ -1017,6 +1017,18 @@ impl Context<'_> {
     /// unchanged when its file text is not recorded.
     /// GNU extension: GCC manual, "Warning Options" (`-Wreturn-type`).
     pub(crate) fn first_token_on_line(&mut self, source: SourceVectors) -> SourceVectors {
+        self.line_start_token(source, false)
+    }
+
+    /// Where a declaration on the line of `source` begins its specifiers,
+    /// as Clang places a note about the declaration: the first token on the
+    /// line, past standard attribute lists (`[[...]]`) that lead it, which
+    /// Clang does not count in the declaration's range.
+    pub(crate) fn specifiers_on_line(&mut self, source: SourceVectors) -> SourceVectors {
+        self.line_start_token(source, true)
+    }
+
+    fn line_start_token(&mut self, source: SourceVectors, past_attributes: bool) -> SourceVectors {
         if source.length() == 0 {
             return source;
         }
@@ -1032,7 +1044,14 @@ impl Context<'_> {
         let Some(before) = text.get(line_start..offset) else {
             return source;
         };
-        let index = line_start + before.len() - skip_blanks_and_comments(before).len();
+        let mut index = line_start + before.len() - skip_blanks_and_comments(before).len();
+        while past_attributes && text[index..offset].starts_with("[[") {
+            let Some(end) = text[index..offset].find("]]") else {
+                break;
+            };
+            let rest = &text[index + end + 2..offset];
+            index = offset - skip_blanks_and_comments(rest).len();
+        }
         let word = text[index..]
             .bytes()
             .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
