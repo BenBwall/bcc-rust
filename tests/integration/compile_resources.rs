@@ -1369,7 +1369,7 @@ void f(int x, unsigned v)                  {{
             seconds:   HANG_GUARD,
         };
         let shapes: [(usize, Shape<'_>); 3] =
-            [(16_000, &nested), (64_000, &chain), (8_000, &mixed)];
+            [(16_000, &nested), (64_000, &chain), (16_000, &mixed)];
         for (size, source) in shapes {
             for flags in [
                 &[
