@@ -2005,6 +2005,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         self.constrain_constant(&mut info);
         _ = self.expression_indices.insert(key, self.expressions.len());
+        self.implicit_conversions
+            .remember(key, self.expressions.len());
         // Call and builtin-instance facts precede their effect summaries.
         self.retain_designation(info);
         let effects = self.summarize_effects(info);

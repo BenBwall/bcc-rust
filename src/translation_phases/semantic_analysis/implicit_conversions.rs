@@ -154,6 +154,10 @@ pub(super) struct ConversionState<'tu, 's> {
     /// The finished full expressions not walked yet, with the function
     /// they belong to, if any, and how they are finished.
     roots:               ArenaVec<'s, (Option<usize>, &'tu Expression<'tu>, Finished)>,
+    /// The same for file-scope full expressions, walked when the
+    /// translation unit ends: kept apart so that each function's end looks
+    /// through its own roots only.
+    file_roots:          ArenaVec<'s, (Option<usize>, &'tu Expression<'tu>, Finished)>,
     /// The value of the `return` statement being analyzed, by address, and
     /// the statement's place: Clang's context location for it.
     pub(super) returned: Option<(usize, SourceVectors)>,
@@ -221,7 +225,15 @@ pub(super) struct ConversionState<'tu, 's> {
     /// an expression is analyzed may warn ([`CONSTANT_GROUPS`]): with none,
     /// as under `-w`, their gates are not asked.
     pub(super) constant: bool,
+    /// The expressions recorded last, by address, with their places in the
+    /// analyzer's records: the candidate scan under the default groups
+    /// finds most converted operands here and spares the lookup by address
+    /// ([`Analyzer::recent_expression_info`]).
+    recent:              [(usize, usize); RECENT],
 }
+
+/// The slots of [`ConversionState::recent`].
+const RECENT: usize = 128;
 
 /// The groups of the constant conversion checks made as an expression is
 /// analyzed (`value_warnings.rs`, `expressions/pointers.rs`).
@@ -257,7 +269,7 @@ enum Finished {
     Case(TypeId),
 }
 
-impl<'s> ConversionState<'_, 's> {
+impl<'tu, 's> ConversionState<'tu, 's> {
     pub(super) fn new(
         scratch: &'s crate::util::bump::Bump,
         clang: bool,
@@ -273,6 +285,7 @@ impl<'s> ConversionState<'_, 's> {
             start: (0, false),
             nested: ArenaVec::new_in(scratch),
             roots: ArenaVec::new_in(scratch),
+            file_roots: ArenaVec::new_in(scratch),
             returned: None,
             work: ArenaVec::new_in(scratch),
             walked: ArenaVec::new_in(scratch),
@@ -289,6 +302,44 @@ impl<'s> ConversionState<'_, 's> {
             exact: false,
             foldable: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             narrowed: false,
+            recent: [(0, 0); RECENT],
+        }
+    }
+
+    /// Queues the full expression `e` of `function` (none at file scope)
+    /// for the walk at that function's end.
+    fn queue(&mut self, function: Option<usize>, e: &'tu Expression<'tu>, finished: Finished) {
+        self.queued_mut(function).push((function, e, finished));
+    }
+
+    /// The full expressions queued with those of `function`.
+    fn queued(
+        &self,
+        function: Option<usize>,
+    ) -> &[(Option<usize>, &'tu Expression<'tu>, Finished)] {
+        if function.is_some() {
+            &self.roots
+        } else {
+            &self.file_roots
+        }
+    }
+
+    fn queued_mut(
+        &mut self,
+        function: Option<usize>,
+    ) -> &mut ArenaVec<'s, (Option<usize>, &'tu Expression<'tu>, Finished)> {
+        if function.is_some() {
+            &mut self.roots
+        } else {
+            &mut self.file_roots
+        }
+    }
+
+    /// Notes that the expression at `address` has its facts at `index` of
+    /// the analyzer's records, when the candidate scan may ask.
+    pub(super) fn remember(&mut self, address: usize, index: usize) {
+        if self.on && !self.full {
+            self.recent[(address >> 4) % RECENT] = (address, index);
         }
     }
 }
@@ -362,9 +413,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | Some(ty) => Finished::Atomic(cc, ty),
                 | None => Finished::Plain(cc),
             };
-            self.implicit_conversions
-                .roots
-                .push((function, e, finished));
+            self.implicit_conversions.queue(function, e, finished);
         }
     }
 
@@ -383,8 +432,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         {
             let function = self.functions.current.map(|function| function.id);
             self.implicit_conversions
-                .roots
-                .push((function, e, Finished::Condition(keyword)));
+                .queue(function, e, Finished::Condition(keyword));
         }
     }
 
@@ -405,8 +453,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             // Nor are a `case` value's, which report no constant conversion.
             if self.implicit_conversions.full {
                 self.implicit_conversions
-                    .roots
-                    .push((function, e, Finished::Case(ty)));
+                    .queue(function, e, Finished::Case(ty));
             }
         }
     }
@@ -451,7 +498,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// integer target. It allocates nothing: it runs for every conversion
     /// of every full expression under the default groups.
     fn candidate_conversion(&self, e: &'tu Expression<'tu>, target: TypeId) -> bool {
-        let info = self.expression_info(e);
+        let info = self.recent_expression_info(e);
         if Self::same_type(info.ty, target) {
             return false;
         }
@@ -459,6 +506,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return true;
         }
         self.constant_may_change(e, info, target)
+    }
+
+    /// [`Self::expression_info`], first from the expressions recorded last.
+    fn recent_expression_info(&self, e: &'tu Expression<'tu>) -> super::ExpressionInfo<'tu> {
+        let address = std::ptr::from_ref(e).addr();
+        match self.implicit_conversions.recent[(address >> 4) % RECENT] {
+            | (recorded, index) if recorded == address => self.expressions[index],
+            | _ => self.expression_info(e),
+        }
     }
 
     /// Whether the constant `e` (with `info`), or a conditional arm or comma
@@ -478,15 +534,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     ..
                 } => {
                     e = expression;
-                    info = self.expression_info(e);
+                    info = self.recent_expression_info(e);
                 },
                 | E::Conditional(c) | E::OmittedConditional(c) => {
                     let then = c.then_expression;
-                    if self.constant_may_change(then, self.expression_info(then), target) {
+                    if self.constant_may_change(then, self.recent_expression_info(then), target) {
                         return true;
                     }
                     e = c.else_expression;
-                    info = self.expression_info(e);
+                    info = self.recent_expression_info(e);
                 },
                 | _ => break,
             }
@@ -519,22 +575,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             // Its conversion to the element's type is known only now, after
             // the element finished as a full expression: under the default
             // groups alone it is walked when that conversion is a candidate.
+            let function = self.functions.current.map(|function| function.id);
             if !self.implicit_conversions.full
                 && self.candidate_conversion(e, target)
                 && self.constant_contexts == 0
                 && self.context.configuration.compiler_identity().rules() == RuleSet::Clang
                 && !self
                     .implicit_conversions
-                    .roots
+                    .queued(function)
                     .last()
                     .is_some_and(|&(_, root, _)| std::ptr::eq(root, e))
             {
-                let function = self.functions.current.map(|function| function.id);
-                self.implicit_conversions.roots.push((
+                self.implicit_conversions.queue(
                     function,
                     e,
                     Finished::Plain(Self::clang_location(e)),
-                ));
+                );
             }
         }
     }
@@ -559,7 +615,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// Walks the full expressions waiting in the current function, or
     /// outside one at the end of the unit (`function` `None`).
     pub(super) fn check_implicit_conversions(&mut self, function: Option<usize>) {
-        if self.implicit_conversions.roots.is_empty() {
+        if self.implicit_conversions.queued(function).is_empty() {
             return;
         }
         let mut mine = std::mem::replace(
@@ -568,7 +624,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         );
         mine.clear();
         self.implicit_conversions
-            .roots
+            .queued_mut(function)
             .retain(|&(owner, e, finished)| {
                 if owner == function {
                     mine.push((e, finished));
