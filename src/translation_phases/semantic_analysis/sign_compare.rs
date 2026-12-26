@@ -427,13 +427,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             && (matches!(
                 Self::without_parentheses(constant.expression).kind,
                 E::Identifier(_)
-            ) || self.from_macro(constant.expression.source_vectors)))
+            ) || self.written_by_macro(constant.expression.source_vectors)))
     }
 
     /// Clang's `IsEnumConstOrFromMacro` of a constant's place: a macro's
     /// expansion produced its first token, from the replacement list or an
     /// argument, and the macro is not `true` or `false`.
-    fn from_macro(&self, source: crate::translation_phases::SourceVectors) -> bool {
+    fn written_by_macro(&self, source: crate::translation_phases::SourceVectors) -> bool {
         if source.length() == 0 || !self.context.produced_by_macro_expansion(source) {
             return false;
         }

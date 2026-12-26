@@ -115,8 +115,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return;
         };
         let integer = match source.integer {
-            | Some(value) if source.ice => Some(value),
-            | Some(_) => None,
+            | Some(value) => source.ice.then_some(value),
             | None if self.constant_with_builtin_calls(source.expression) =>
                 self.folded_integer(source.expression),
             | None => None,

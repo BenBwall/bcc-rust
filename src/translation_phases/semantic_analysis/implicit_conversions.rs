@@ -1234,18 +1234,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let Some((_, value)) = self.statement_expression_tail(block) else {
             return false;
         };
-        for item in items.iter() {
+        for item in items {
             match *item {
-                | BlockItem::Declaration(declaration) => {
-                    for init in declaration.init_declarators.iter() {
+                | BlockItem::Declaration(declaration) =>
+                    for init in declaration.init_declarators {
                         if let Some(initializer) = init.initializer
                             && let InitializerType::AssignmentExpression(e) = initializer.kind
                             && !self.may_fold(e)
                         {
                             return false;
                         }
-                    }
-                },
+                    },
                 | BlockItem::Statement(_) | BlockItem::FunctionDefinition(_) => {},
             }
         }
