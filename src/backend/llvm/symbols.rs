@@ -548,7 +548,7 @@ fn code_features<'id>(
         if let Some(tune) = target.llvm_tune() {
             api.string_attribute(function, "tune-cpu", tune);
         }
-        for (on, name) in target.llvm_features() {
+        for (on, name) in target.llvm_features(api.machine_cpu_brings()) {
             push_feature(&mut features, if on { "+" } else { "-" });
             features.push_str(name);
         }
