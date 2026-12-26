@@ -1155,29 +1155,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // type's alignment. C99 §6.2.7p4, p. 40; PDF p. 52, extended by GNU/MS.
         let storage_alignment = (kind == BindingKind::Object).then(|| {
             let requested = self.explicit_member_alignment(spec.extensions, None, Some(declarator));
-            // Under GCC's identity a hidden declaration of the same object,
-            // a block-scope `extern`, gives its alignment too, as GCC 14
-            // merges every declaration of an object, before or after the
-            // block; Clang 23 does not after an earlier file-scope one.
-            let visible = self
+            let inherited = self
                 .lookup(Namespace::Ordinary, name.name)
-                .map(|entry| entry.binding);
-            let hidden = (linkage != Linkage::None && self.gcc_identity())
-                .then(|| self.external.get(&name.name).copied())
-                .flatten()
-                .filter(|&hidden| {
-                    Some(hidden) != visible && self.bindings[hidden].kind == BindingKind::Object
-                });
-            let inherited = [visible, hidden]
-                .into_iter()
-                .flatten()
-                .filter_map(|binding| self.object_alignments.get(&binding).copied())
-                .fold(
-                    (0, false),
-                    |(alignment, microsoft), (other, other_microsoft)| {
-                        (alignment.max(other), microsoft || other_microsoft)
-                    },
-                );
+                .and_then(|entry| self.object_alignments.get(&entry.binding).copied())
+                .unwrap_or((0, false));
             (
                 requested.max(inherited.0),
                 inherited.1 || self.microsoft_alignment(spec.extensions),

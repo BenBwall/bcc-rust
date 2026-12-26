@@ -1,7 +1,8 @@
 //! How declarations of one entity merge their attributes under GCC's
-//! identity where `copy` meets them: alignment from a hidden block-scope
-//! `extern`, sections, `tls_model` and `common`. Written attributes keep
-//! main's behaviour where GCC's would differ only for `copy`'s sake.
+//! identity where `copy` meets them: block-scope `extern` declarations,
+//! sections, `tls_model` and `common`. Written attributes keep main's
+//! behaviour; a copied one behaves as written, gives GCC's effect, or is
+//! refused naming `copy`.
 
 use super::*;
 use crate::configuration::{
@@ -36,16 +37,17 @@ fn refused(source: &str) -> bool {
     kinds(source, CompilerIdentity::Gcc).contains(&SemanticErrorKind::UnsupportedCopy)
 }
 
-/// Under GCC's identity a block-scope `extern` declaration's alignment
-/// reaches the object's file-scope definition, which it no longer sees, as
-/// GCC 14 merges every declaration of an object; Clang's identity keeps
-/// main's alignment.
+/// A block-scope `extern` declaration's alignment stays main's under both
+/// identities; GCC 14's merging of it into the object's other declarations
+/// is an open item. A `copy` on a block-scope declaration with linkage that
+/// would carry anything is refused naming `copy`; one carrying nothing
+/// changes nothing, as in GCC.
 /// C99: §6.2.2 paragraph 4, p. 30; PDF p. 42.
 #[test]
-fn a_hidden_block_scope_declaration_gives_its_alignment_under_gcc() {
+fn block_scope_extern_declarations_keep_main_s_alignment() {
     let source = "void g(void) { extern __attribute__((aligned(32))) int dst; }\nint dst;\nlong A \
                   = __alignof__(dst);\n";
-    for (identity, expected) in [(CompilerIdentity::Gcc, 32), (CompilerIdentity::Clang, 4)] {
+    for identity in [CompilerIdentity::Gcc, CompilerIdentity::Clang] {
         with_configuration(source, gnu(identity), |context, unit| {
             assert_eq!(context.error_count(), 0, "{identity:?}");
             let binding = unit
@@ -55,49 +57,49 @@ fn a_hidden_block_scope_declaration_gives_its_alignment_under_gcc() {
                 .unwrap();
             assert_eq!(
                 unit.types.storage_alignment(unit.bindings[binding].ty),
-                Some(expected),
+                Some(4),
                 "{identity:?}"
             );
         });
     }
+    assert!(refused(
+        "__attribute__((aligned(32))) int src;\nvoid g(void) { extern __attribute__((copy(src))) \
+         int dst; }\nint dst;\n"
+    ));
+    assert_eq!(
+        kinds(
+            "int src;\nvoid g(void) { extern __attribute__((copy(src))) int dst; }\nint dst;\n",
+            CompilerIdentity::Gcc
+        ),
+        []
+    );
 }
 
-/// Written sections keep main's verdict, a warning; a copy carrying a
-/// section that conflicts with another the destination is given, or whose
-/// source's kind of section differs from the destination's, is refused
-/// naming `copy`, where GCC errors or keeps another.
+/// A copied section behaves exactly as the same section written on the
+/// destination: written sections keep main's verdict, a warning for two,
+/// and bcc does not diagnose a section type conflict (an open item).
 /// GNU extension: GCC manual, "Common Variable Attributes", `section`.
 #[test]
-fn conflicting_copied_sections_are_refused() {
-    for written in [
-        "__attribute__((section(\".a\"), section(\".b\"))) int y;\n",
-        "__attribute__((section(\".s1\"))) int a;\n__attribute__((section(\".s1\"))) const int b \
-         = 4;\n",
-        "extern int x __attribute__((section(\".s1\")));\nextern int x \
-         __attribute__((section(\".s2\"))) __attribute__((section(\".rodata\")));\nint x = 1;\n",
+fn copied_sections_behave_as_written_ones() {
+    for (written, copied) in [
+        (
+            "__attribute__((section(\".d1\"), section(\".s1\"))) int dst;\n",
+            "__attribute__((section(\".s1\"))) int src;\n__attribute__((section(\".d1\"), \
+             copy(src))) int dst;\n",
+        ),
+        (
+            "__attribute__((section(\".s1\"))) const int dst = 4;\n",
+            "__attribute__((section(\".s1\"))) int src;\n__attribute__((copy(src))) const int \
+             dst = 4;\n",
+        ),
     ] {
-        assert!(
-            kinds(written, CompilerIdentity::Gcc)
-                .iter()
-                .all(|&kind| kind != SemanticErrorKind::AttributeError),
-            "{written}"
-        );
+        let mut copied_kinds = kinds(copied, CompilerIdentity::Gcc);
+        assert!(!copied_kinds.contains(&SemanticErrorKind::UnsupportedCopy), "{copied}");
+        copied_kinds.retain(|&kind| kind != SemanticErrorKind::SectionMismatch);
+        let mut written_kinds = kinds(written, CompilerIdentity::Gcc);
+        written_kinds.retain(|&kind| kind != SemanticErrorKind::SectionMismatch);
+        assert_eq!(copied_kinds, written_kinds, "{copied}");
     }
-    for copied in [
-        "__attribute__((section(\".s1\"))) int src;\n__attribute__((section(\".d1\"), copy(src))) \
-         int dst;\n",
-        "__attribute__((section(\".s1\"))) int a;\n__attribute__((section(\".s2\"))) int \
-         b;\n__attribute__((copy(a), copy(b))) int dst;\n",
-        "__attribute__((aligned(32), section(\".s1\"))) int src;\n__attribute__((copy(src))) \
-         const int dst = 4;\n",
-        "__attribute__((section(\".s1\"))) int src;\nextern int dst \
-         __attribute__((section(\".s2\")));\n__attribute__((copy(src))) int dst;\n",
-    ] {
-        assert!(refused(copied), "{copied}");
-    }
-    let same = "__attribute__((section(\".s1\"))) int src;\n__attribute__((copy(src), \
-                section(\".s1\"))) int dst;\n";
-    assert_eq!(kinds(same, CompilerIdentity::Gcc), []);
 }
 
 /// GCC's identity accepts a valid `tls_model` silently and does not apply
@@ -218,4 +220,14 @@ fn copy_on_an_anonymous_member_changes_nothing() {
                   __attribute__((copy(v0))) struct { int a; }; } \
                   v1;\n_Static_assert(sizeof(struct S1) == 8, \"GCC 14: 8\");\n";
     assert_eq!(kinds(source, CompilerIdentity::Gcc), []);
+}
+
+/// A weak reference GCC's `copy` makes of the destination bcc gives no
+/// copy: it is refused naming `copy`.
+#[test]
+fn copy_of_a_weak_reference_is_refused() {
+    assert!(refused(
+        "extern int tgt(int);\nstatic int src(int) __attribute__((weakref(\"tgt\")));\nstatic int \
+         dst(int) __attribute__((copy(src)));\nint u(void) { return dst(1); }\n"
+    ));
 }

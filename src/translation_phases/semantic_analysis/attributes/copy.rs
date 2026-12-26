@@ -65,7 +65,6 @@ use crate::{
         },
         preprocessing::{
             OperatorTokenType,
-            StringTokenType,
             TokenType,
         },
     },
@@ -559,10 +558,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let mut lists = ArenaVec::new_in(self.scratch);
         self.copied_lists(source, COPY_DEPTH, &mut lists);
         // After the definition GCC still gives the entity a copied
-        // alignment and section, which bcc gives no declaration after it:
-        // a copy carrying only what changes nothing there is carried.
-        if matches!(self.attribute_entity(subject), Some((_, Some(_)))) {
-            if self.copies_after_definition(source, kind, &lists) {
+        // alignment and section, which bcc gives no declaration after it;
+        // and bcc merges no attribute of a block-scope declaration of an
+        // entity with linkage into its other declarations, which GCC does.
+        // There a copy carrying only what changes nothing is carried, and
+        // any other refused.
+        let block = self.scopes[self.bindings[destination].scope].kind
+            != super::super::ScopeKind::File
+            && self.bindings[destination].linkage != super::super::Linkage::None;
+        if block || matches!(self.attribute_entity(subject), Some((_, Some(_)))) {
+            let noreturn = kind == CopyKind::Function
+                && self.functions.emission.noreturn.contains_key(&source);
+            if !noreturn && self.copies_after_definition(source, kind, &lists) {
                 self.handled(specifier);
             }
             return;
@@ -667,94 +674,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         self.attribute_refusal(message, at);
     }
 
-    /// The sections `section` attributes in `lists` name, those `copy`
-    /// carries for `kind` when `copied`.
-    fn written_sections(
-        &mut self,
-        lists: &[&'tu AttributeSpecifier<'tu>],
-        kind: Option<CopyKind>,
-        sections: &mut ArenaVec<'s, &'s str>,
-    ) {
-        for &list in lists {
-            for written in self.written_attributes(list) {
-                if written.name != "section"
-                    || kind.is_some_and(|kind| !catalog::gcc_copies(kind, written.name))
-                {
-                    continue;
-                }
-                for token in written.arguments.unwrap_or_default() {
-                    if let TokenType::String(StringTokenType::String(id)) = token.kind
-                        && let Some(text) = self.context.literal_text_in(self.scratch, id, false)
-                    {
-                        sections.push(text);
-                    }
-                }
-            }
-        }
-    }
-
-    /// Whether a copy of `lists` carries a section bcc cannot give as GCC
-    /// does: one that differs from another the destination is given, on
-    /// an earlier declaration, written on this one or carried by another
-    /// `copy` here (GCC's error within a declaration, its warning keeping
-    /// the first across them), or one of a source whose kind of section
-    /// (code, read-only, writable or thread-local data) differs from the
-    /// destination's (GCC's section type conflict).
-    fn copy_section_conflicts(
-        &mut self,
-        subject: Subject,
-        kind: CopyKind,
-        lists: &[&'tu AttributeSpecifier<'tu>],
-    ) -> bool {
-        let mut carried = ArenaVec::new_in(self.scratch);
-        self.written_sections(lists, Some(kind), &mut carried);
-        let Some(&section) = carried.first() else {
-            return false;
-        };
-        let (Subject::Function { binding, .. } | Subject::Object { binding, .. }) = subject else {
-            return false;
-        };
-        let mut others = ArenaVec::new_in(self.scratch);
-        let entity = self.entity_of(binding);
-        others.extend(self.attributes.entity(entity).section);
-        let declaration = self.attributes.declaration_lists;
-        self.written_sections(declaration, None, &mut others);
-        for &list in declaration {
-            for written in self.written_attributes(list) {
-                if written.name == "copy"
-                    && let Some(source) = self.copy_binding(written)
-                    && self.bindings[source].kind == self.bindings[binding].kind
-                {
-                    let mut lists = ArenaVec::new_in(self.scratch);
-                    self.copied_lists(source, COPY_DEPTH, &mut lists);
-                    self.written_sections(&lists, Some(kind), &mut others);
-                }
-            }
-        }
-        if carried
-            .iter()
-            .chain(others.iter())
-            .any(|&other| other != section)
-        {
-            return true;
-        }
-        // The sources' kinds of section against the destination's.
-        let destination = self.section_kind(binding);
-        let mut sources = ArenaVec::new_in(self.scratch);
-        for &list in declaration {
-            for written in self.written_attributes(list) {
-                if written.name == "copy"
-                    && let Some(source) = self.copy_binding(written)
-                {
-                    sources.push(source);
-                }
-            }
-        }
-        sources
-            .iter()
-            .any(|&source| self.section_kind(source) != destination)
-    }
-
     /// Applies the attributes in `lists` GCC copies for `kind` to
     /// `subject`, as though written there; false when one of them has an
     /// effect bcc gives only where it is written.
@@ -764,7 +683,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         kind: CopyKind,
         lists: &[&'tu AttributeSpecifier<'tu>],
     ) -> bool {
-        if self.copy_section_conflicts(subject, kind, lists) {
+        // A weak reference GCC carries makes the destination one; bcc
+        // gives no copy that.
+        if lists.iter().any(|list| {
+            self.written_attributes(list)
+                .iter()
+                .any(|written| written.name == "weakref")
+        }) {
             return false;
         }
         // What bcc cannot carry is refused whatever the table says, known

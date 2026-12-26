@@ -190,6 +190,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         != crate::translation_phases::parsing::AttributePosition::Entity)
             {
                 self.gcc_tls_model(subject, attribute);
+                // Recorded as written before the definition, as main's path
+                // records it, for a later declaration's check.
+                if let Some((entity, None)) = linked {
+                    let name = self.context.string_cache.intern(attribute.name);
+                    _ = self.attributes.before_definition.insert((entity, name), ());
+                }
                 continue;
             }
             // A statement's attribute, which no declaration takes.
@@ -1156,30 +1162,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         self.attributes.entity(entity).section = Some(section);
         _ = self.attributes.sections.insert(entity, attribute.source);
-    }
-
-    /// The kind of section GCC gives `binding`, which a section it shares
-    /// with another kind conflicts with: 0 code, 1 read-only data (a
-    /// `const` object or array of them, `volatile` too), 2 writable data,
-    /// 3 thread-local data.
-    pub(super) fn section_kind(&self, binding: usize) -> u8 {
-        let data = self.bindings[binding];
-        if data.kind == BindingKind::Function {
-            0
-        } else if data.duration == Duration::Thread {
-            3
-        } else {
-            let mut ty = data.ty;
-            loop {
-                if ty.qualifiers.contains(super::super::TypeQualifiers::CONST) {
-                    break 1;
-                }
-                match self.types.nodes[ty.index] {
-                    | TypeKind::Array(element, _) => ty = element,
-                    | _ => break 2,
-                }
-            }
-        }
     }
 
     /// GCC's `tls_model`, written or carried by `copy`, under its identity:
@@ -2632,9 +2614,6 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// after its name or pointer, which GCC's grammar does not take: a
     /// `copy` there is refused (`copy.rs`).
     pub(super) copy_unplaced_lists: ArenaMap<'s, usize, ()>,
-    /// Under GCC's identity, the attribute lists of the declaration being
-    /// analyzed, which a `copy` among them compares its section with.
-    pub(super) declaration_lists: &'s [&'tu AttributeSpecifier<'tu>],
     /// Counts untagged records name without declaring them, which a record
     /// taking one as an anonymous member may declare (`counted_by.rs`).
     pub(super) pending_counts: ArenaVec<'s, super::counted_by::PendingCount>,
@@ -2783,7 +2762,6 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             copy_function_type_lists: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             copy_tag_lists: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             copy_unplaced_lists: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            declaration_lists: &[],
             pending_counts: ArenaVec::new_in(scratch),
             refusals: ArenaVec::new_in(scratch),
             conventions: ArenaVec::new_in(scratch),

@@ -845,7 +845,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         self.type_position_attributes(specifiers, declarator);
         self.attributes.declaration = entities::DeclarationClones::default();
         let lists = self.declaration_attribute_lists(specifiers, declarator);
-        self.attributes.declaration_lists = self.scratch.alloc_slice_copy(&lists);
         if matches!(subject, Subject::Function { .. }) {
             self.check_convention_conflicts(&lists);
         }
