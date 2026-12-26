@@ -1,0 +1,9 @@
+sema-gcc-convention-conflict.c:2:1: error: 'ms_abi' and 'sysv_abi' attributes are not compatible
+    2 | __attribute__((ms_abi, sysv_abi)) int f(int);
+      | ^~~~~~~~~~~~~
+sema-gcc-convention-conflict.c:3:1: error: 'ms_abi' and 'sysv_abi' attributes are not compatible
+    3 | __attribute__((sysv_abi)) __attribute__((ms_abi)) int g(int);
+      | ^~~~~~~~~~~~~
+sema-gcc-convention-conflict.c:4:1: error: 'ms_abi' and 'sysv_abi' attributes are not compatible
+    4 | int __attribute__((ms_abi)) h(int) __attribute__((sysv_abi));
+      | ^~~

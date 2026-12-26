@@ -1,0 +1,16 @@
+sema-device-kernel-type-name-clang.c:6:47: warning: 'device_kernel' attribute ignored when parsing type [-Wignored-attributes]
+    6 | int cast(void) { return ((int (__attribute__((device_kernel)) *)(int))get())(1); }
+      |                                               ^~~~~~~~~~~~~
+sema-device-kernel-type-name-clang.c:7:47: warning: 'device_kernel' attribute ignored when parsing type [-Wignored-attributes]
+    7 | int size(void) { return sizeof(__attribute__((device_kernel)) int (*)(int)); }
+      |                                               ^~~~~~~~~~~~~
+sema-device-kernel-type-name-clang.c:8:52: warning: 'device_kernel' attribute ignored when parsing type [-Wignored-attributes]
+    8 | int typeof_name(void) { typeof(int (__attribute__((device_kernel)) *)(int)) p = get(); return p(1); }
+      |                                                    ^~~~~~~~~~~~~
+sema-device-kernel-type-name-clang.c:10:16: warning: 'device_kernel' calling convention is not supported for this target [-Wignored-attributes]
+   10 | __attribute__((device_kernel)) int kernel(int);
+      |                ^
+sema-device-kernel-type-name-clang.c:12:43: error: 'clang::device_kernel' attribute cannot be applied to types
+   12 | int scoped(void) { return sizeof(int (* [[clang::device_kernel]])(int)); }
+      |                                           ^
+4 warnings and 1 error generated.

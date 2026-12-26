@@ -460,6 +460,11 @@ pub(crate) enum UnsupportedAttribute {
     /// compiler names the alias by the pragma and the declaration by its
     /// label.
     WeakPragmaAliasLabel,
+    /// GCC's `strub("at-calls")` (and `strub` without an argument) on a
+    /// function or a function type: GCC passes such a function a hidden
+    /// watermark pointer and brackets its body with `__strub_enter` and
+    /// `__strub_leave`, which a call bcc makes would not.
+    StrubAtCalls,
 }
 
 impl UnsupportedAttribute {
@@ -494,6 +499,9 @@ impl UnsupportedAttribute {
             | Self::TargetX87Math =>
                 "a `target` attribute whose `fpmath=` asks for x87 floating-point arithmetic, with \
                  its excess precision",
+            | Self::StrubAtCalls =>
+                "the `strub` attribute's \"at-calls\" mode, which passes the function a hidden \
+                 stack-scrubbing watermark",
             | Self::TargetNoEvex512 =>
                 "a `target` attribute that keeps AVX-512 but turns off its 512-bit vectors \
                  (`no-evex512`)",

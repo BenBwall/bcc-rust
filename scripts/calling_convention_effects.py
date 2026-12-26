@@ -4,7 +4,9 @@ bcc target, from the code it emits.
 `tests/fixtures/semantic/convention-probe.c` holds functions with aggregate,
 complex, `__int128`, `long double` and vector parameters and results, `ATTR`
 standing for the attribute, and a call of each. Each convention is written
-there in its GNU spelling and compiled with the pinned Clang 23 (`-S
+there in each spelling (`__attribute__`, `[[gnu::]]`, `[[clang::]]`, which the
+compilers treat differently: Clang knows `no_callee_saved_registers` in none
+and GCC applies it in the first two only) and compiled with the pinned Clang 23 (`-S
 -emit-llvm -O0`, every bcc target) and with GCC 14 (`-S -O0`, x86-64 Linux,
 the one target a GCC 14 here builds for); it is *applied* where the output
 differs from the same file without the attribute, whatever the compiler's
@@ -71,15 +73,20 @@ def emitted(command, source, directory):
                      if not re.match(r"\s*(\.ident|\.file|source_filename|!llvm\.ident|!\d+ = !\{!\")", line))
 
 
+# Each spelling, as the table names it, and how it is written.
+SPELLINGS = (("GNU", "__attribute__(({}))"), ("GNU_SCOPE", "[[gnu::{}]]"), ("CLANG_SCOPE", "[[clang::{}]]"))
+
+
 def measure(command):
-    """For each convention, whether `command` applies it on the probe."""
+    """For each convention and spelling, whether `command` applies it on the
+    probe."""
     probe = PROBE.read_text()
     with tempfile.TemporaryDirectory() as directory:
         plain = emitted(command, probe.replace("ATTR", ""), directory)
         if plain is None:
             raise SystemExit(f"{' '.join(command)} cannot compile the probe")
-        return {name: emitted(command, probe.replace("ATTR", f"__attribute__(({written}))"), directory) != plain
-                for name, written in CONVENTIONS}
+        return {(name, spelling): emitted(command, probe.replace("ATTR", form.format(written)), directory) != plain
+                for name, written in CONVENTIONS for spelling, form in SPELLINGS}
 
 
 def table(only):
@@ -88,22 +95,25 @@ def table(only):
     gcc = measure([ARGS.gcc, "-std=gnu23", "-w", "-S", "-O0", "-o", "-"]) if only in (None, "gcc") else None
     rows = []
     for name, _ in sorted(CONVENTIONS):
-        columns = []
-        for compiler in (clang, gcc):
-            if compiler is None:
-                columns.append("?")
-                continue
-            if compiler is gcc:
-                flags = [flag for flag in GCC_TARGETS if gcc[name]]
-            else:
-                flags = [flag for flag, _ in TARGETS if clang[flag][name]]
-            columns.append(" | ".join(flags) or "0")
-        rows.append(f'    ("{name}", {columns[0]}, {columns[1]}),\n')
+        for spelling, _ in SPELLINGS:
+            columns = []
+            for compiler in (clang, gcc):
+                if compiler is None:
+                    columns.append("?")
+                    continue
+                if compiler is gcc:
+                    flags = [flag for flag in GCC_TARGETS if gcc[name, spelling]]
+                else:
+                    flags = [flag for flag, _ in TARGETS if clang[flag][name, spelling]]
+                columns.append(" | ".join(flags) or "0")
+            rows.append(f'    ("{name}", {spelling}, {columns[0]}, {columns[1]}),\n')
     return "".join(rows)
 
 
 def entries(block):
-    return re.findall(r'\(\s*"(\w+)",\s*([A-Z0-9_| ?]+?),\s*([A-Z0-9_| ?]+?),?\s*\)', block)
+    """The table's rows: name, spelling, Clang's targets and GCC's."""
+    return re.findall(r'\(\s*"(\w+)",\s*(GNU|GNU_SCOPE|CLANG_SCOPE),\s*([A-Z0-9_| ?]+?),\s*([A-Z0-9_| ?]+?),?\s*\)',
+                      block)
 
 
 def main():
@@ -129,12 +139,12 @@ def main():
     current, tail = rest.split(END, 1)
     rows = table(ARGS.only)
     if ARGS.check:
-        column = {"clang": 1, "gcc": 2}.get(ARGS.only)
-        keep = lambda entry: tuple(part for index, part in enumerate(entry) if column in (None, index) or index == 0)
+        column = {"clang": 2, "gcc": 3}.get(ARGS.only)
+        keep = lambda entry: tuple(part for index, part in enumerate(entry) if column in (None, index) or index < 2)
         if [keep(entry) for entry in entries(current)] != [keep(entry) for entry in entries(rows)]:
             print(f"{TABLE.relative_to(ROOT)} differs from what the compilers emit", file=sys.stderr)
             return 1
-        print(f"checked {len(entries(rows))} conventions against the {ARGS.only or 'Clang and GCC'} code")
+        print(f"checked {len(entries(rows))} convention spellings against the {ARGS.only or 'Clang and GCC'} code")
         return 0
     TABLE.write_text(head + START + rows + END + tail)
     return 0

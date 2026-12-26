@@ -128,6 +128,15 @@ pub(crate) enum LoweringErrorKind {
     /// hard register usage between output operand and matching constraint
     /// operand". GNU extension: GCC manual, "Local Register Variables".
     AsmTiedRegisterVariables,
+    /// GCC's identity: two outputs are local register variables of one
+    /// register, "invalid hard register usage between output operands".
+    /// GNU extension: GCC manual, "Local Register Variables".
+    AsmRegisterVariableOutputs,
+    /// GCC's identity: an early-clobber output and an input are local
+    /// register variables of one register, "invalid hard register usage
+    /// between earlyclobber operand and input operand".
+    /// GNU extension: GCC manual, "Local Register Variables".
+    AsmRegisterVariableEarlyClobber,
     /// `caller` calls the external function `routine` by name, or reads the
     /// external object, which the unit gives to something else
     /// (`runtime_calls.rs`).
@@ -561,6 +570,10 @@ impl LoweringErrorKind {
                 "a register variable's register does not match its type",
             | Self::AsmTiedRegisterVariables =>
                 "invalid hard register usage between output operand and matching constraint operand",
+            | Self::AsmRegisterVariableOutputs =>
+                "invalid hard register usage between output operands",
+            | Self::AsmRegisterVariableEarlyClobber =>
+                "invalid hard register usage between earlyclobber operand and input operand",
             | Self::RuntimeName { .. } => "a runtime symbol's name is taken",
             | Self::MustTailCleanup => "cannot perform a tail call from this return statement",
         }
