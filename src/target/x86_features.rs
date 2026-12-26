@@ -251,7 +251,16 @@ const BASELINE: [&str; 5] = ["x87", "mmx", "fxsr", "sse", "sse2"];
 /// (VAES, VPCLMULQDQ) are written over the 128-bit instructions and need
 /// none of what it implies.
 fn llvm_list(enabled: u128, disabled: u128, cpu_brings: u128) -> (u128, u128) {
-    let on = llvm_usable(enabled);
+    let mut on = llvm_usable(enabled);
+    // A function may borrow one feature up to SSE4.2 alone ([`LENDABLE`]),
+    // SSE4.2 without SSE4.1 under `cl` or TCC: it gets what LLVM implies
+    // with it, the lesser ones of the same family, rather than losing it.
+    let mut lent = enabled & LENDABLE;
+    while lent != 0 {
+        let bit = lent.trailing_zeros() as usize;
+        lent &= lent - 1;
+        on |= processors::llvm::IMPLIES[bit];
+    }
     // What a feature kept covers stays on in LLVM, whatever the options say:
     // turning it off would take the feature with it.
     let covered = covered_by(on);
@@ -274,8 +283,9 @@ const fn covered_by(features: u128) -> u128 {
 }
 
 /// The features of `enabled` whose closure under LLVM's implications
-/// (`processors::llvm::IMPLIES`) stays within the others kept, to a fixed
-/// point, since one left out may leave out another.
+/// (`processors::llvm::IMPLIES`) stays within the others kept and what
+/// their own encodings cover ([`covered_by`]), to a fixed point, since one
+/// left out may leave out another.
 fn llvm_usable(enabled: u128) -> u128 {
     let mut usable = enabled;
     loop {
@@ -284,8 +294,9 @@ fn llvm_usable(enabled: u128) -> u128 {
         while rest != 0 {
             let bit = rest.trailing_zeros() as usize;
             rest &= rest - 1;
-            let own = covered_by(processors::llvm::IMPLIES[bit] & usable);
-            if processors::llvm::IMPLIES[bit] & !(usable | own) != 0 {
+            let closure = processors::llvm::IMPLIES[bit];
+            let own = covered_by(closure & usable);
+            if closure & !(usable | own) != 0 {
                 next &= !(1 << bit);
             }
         }
@@ -1201,12 +1212,13 @@ impl FunctionTarget {
     }
 
     /// What the back ends read.
-    pub(crate) const fn code(&self) -> CodeFeatures {
+    pub(crate) fn code(&self) -> CodeFeatures {
         let mut enabled = self.features.enabled();
         let mut disabled = self.features.decided & !enabled;
         // The command line's `-mcx16` or `-mno-cx16` holds in every
         // function whose attribute does not decide `cx16` itself, as in
-        // both compilers.
+        // both compilers; else the processor's `cmpxchg16b`, as the target
+        // machine has it, so that a function and the ones it inlines agree.
         if self.features.decided & CX16 == 0 {
             match self.features.cx16 {
                 | Some(true) => enabled |= CX16,
@@ -1214,7 +1226,10 @@ impl FunctionTarget {
                     enabled &= !CX16;
                     disabled |= CX16;
                 },
-                | None => {},
+                | None =>
+                    if self.features.has_compare_and_swap_16() {
+                        enabled |= CX16;
+                    },
             }
         }
         CodeFeatures {
@@ -1459,8 +1474,10 @@ impl CodeFeatures {
                 let Some(bit) = FEATURES.iter().position(|feature| feature.name == name) else {
                     return false;
                 };
+                // IR text names LLVM's features, each with what LLVM
+                // implies with it.
                 if sign == "+" {
-                    self.enabled |= 1 << bit;
+                    self.enabled |= 1 << bit | processors::llvm::IMPLIES[bit];
                 } else {
                     self.disabled |= 1 << bit;
                 }
