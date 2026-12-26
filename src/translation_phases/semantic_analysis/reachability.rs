@@ -704,6 +704,23 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
     }
 
+    /// The association `generic` selects, once its selection is analyzed.
+    /// C11: §6.5.1.1 paragraphs 2-3, p. 79; PDF p. 97.
+    pub(super) fn selected_association(
+        &self,
+        generic: &'tu GenericSelection<'tu>,
+    ) -> Option<&'tu Expression<'tu>> {
+        let selected = *self
+            .reachability
+            .selected_generic
+            .get(&std::ptr::from_ref(generic).addr())?;
+        generic
+            .associations
+            .iter()
+            .map(|association| association.expression)
+            .find(|&expression| std::ptr::from_ref(expression).addr() == selected)
+    }
+
     /// Whether the end of `statement` is reachable, when its start is if
     /// `live`, reading it again; [`Self::flow_statement`] decides when, and
     /// reads a compound statement.

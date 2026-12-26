@@ -100,6 +100,20 @@ fn each_identity_reports_its_own_conversions() {
             0,
         ),
         ("void g(int); void f(void) { g(1e10); }", &[], &[Literal], 0),
+        // Clang looks through a generic selection to the association it
+        // selects, as through parentheses.
+        (
+            "void f(int *p) { *p = _Generic(0, int: 2.5, default: 0); }",
+            &[],
+            &[Literal],
+            0,
+        ),
+        (
+            "void f(int *p) { *p = _Generic(0.0, int: 2.5, default: 0); }",
+            &[],
+            &[],
+            0,
+        ),
         ("int f(void) { return 2.5; }", &[], &[Literal], 0),
         // Clang checks builtin integer types only.
         ("enum E { A } x = 1.5;", &[], &[], 0),

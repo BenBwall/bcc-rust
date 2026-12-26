@@ -914,10 +914,22 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             return;
         }
         let mut literal = source.expression;
+        // Where the warning points: the converted operand, or the
+        // association a generic selection selects.
+        let mut place = source.expression.source_vectors;
         let mut signed = false;
         loop {
             match literal.kind {
                 | E::Parenthesized { expression } => literal = expression,
+                // Clang's `IgnoreParens` steps into the association a
+                // generic selection selects.
+                | E::Generic(generic) => match self.selected_association(generic) {
+                    | Some(selected) => {
+                        literal = selected;
+                        place = selected.source_vectors;
+                    },
+                    | None => break,
+                },
                 | E::Unary {
                     operator: UnaryOperator::Plus | UnaryOperator::Minus,
                     operand_expression,
@@ -1030,17 +1042,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 source.expression,
                 DiagnosticGroup::LiteralConversion,
                 kind,
-                source.expression.source_vectors,
+                place,
                 None,
             );
         } else {
-            self.group_diagnostic(
-                DiagnosticGroup::LiteralConversion,
-                kind,
-                source.expression.source_vectors,
-                None,
-                None,
-            );
+            self.group_diagnostic(DiagnosticGroup::LiteralConversion, kind, place, None, None);
         }
     }
 
