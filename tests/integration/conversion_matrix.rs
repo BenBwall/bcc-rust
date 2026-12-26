@@ -3,9 +3,11 @@
 //! cross-section of the arithmetic types in each conversion context, each
 //! operand shape into each type, constants in each context, bit-fields,
 //! subscripts, shift counts, `case` values and string conditions, in GNU17
-//! and C23 (`scripts/conversion_probes.py`, profile `small`), and a random
-//! file of each language mode and target from the review's generator
-//! (`scripts/conversion_random.py`), compared by line and group. Beside it,
+//! and C23 (`scripts/conversion_probes.py`, profile `small`), two random
+//! files of each language mode and target from the first review's generator
+//! (`scripts/conversion_random.py`) and one of the second review's
+//! real-code shapes for Windows and wasm32 (`scripts/conversion_shapes.py`),
+//! compared by line and group. Beside it,
 //! `expected.clang` (Clang 23.1.5) and `expected.gcc` (GCC 14.2) record each
 //! compiler's warnings of the family under each option set, by line,
 //! column, group and text; `missed` marks one bcc does not give and `extra`
@@ -174,11 +176,12 @@ mod tests {
             // GCC's record covers the crossed corpus alone.
             .filter(|name| identity == "clang" || name.split('-').count() == 2)
             .collect();
-        // The crossed corpus's eight, and a random file of each language
-        // mode and target for Clang's.
+        // The crossed corpus's eight, and for Clang's two random files of
+        // each language mode and target and a file of the real-code shapes
+        // of each language mode for Windows and wasm32.
         assert_eq!(
             sources.len(),
-            if identity == "clang" { 14 } else { 8 },
+            if identity == "clang" { 24 } else { 8 },
             "the corpus's files"
         );
         for (options, (mut wanted, missed)) in recorded(identity) {

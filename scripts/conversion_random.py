@@ -29,8 +29,15 @@ def random_corpus(std, tk, nfiles, nlines, seed):
         ("g_cs", "const short"),
     ]
     ASSIGNABLE_INT = [v for v, t in INT_VARS if v not in ("*g_pi", "ret_uc()", "ret_s()", "g_cs")]
+    # Bit-fields of `__int128` and `_BitInt` types, wider than any standard
+    # integer type.
+    WIDE_FIELDS = []
     if tk != "wasm":
         INT_VARS += [("g_i128", "__int128"), ("g_u128", "unsigned __int128")]
+        WIDE_FIELDS += ["w100", "s70"]
+    if c23:
+        WIDE_FIELDS += ["b40", "ub100"]
+    INT_VARS += [(f"bf.{field}", None) for field in WIDE_FIELDS]
     if c23:
         INT_VARS += [("g_bi7", "_BitInt(7)"), ("g_ubi37", "unsigned _BitInt(37)"), ("g_ef", "enum EF"),
                      ("k_small", None), ("k_big", None), ("k_neg", None)]
@@ -243,7 +250,7 @@ def random_corpus(std, tk, nfiles, nlines, seed):
             st = pick(["g_c", "g_uc", "g_s", "g_us", "g_i", "g_u", "g_l", "g_ul", "g_ll", "g_e1", "g_e2", "g_b", "bf.u3", "g_sc"])
             return f"switch ({st}) {{ case {const_gen(2)}: g_i++; break; }}"
         if k == 29:
-            return f"bf.{pick(['u3', 's5', 'u1', 's1', 'bb', 'w40', 'eb', 'u31', 's16'])} = {E()};"
+            return f"bf.{pick(['u3', 's5', 'u1', 's1', 'bb', 'w40', 'eb', 'u31', 's16'] + WIDE_FIELDS)} = {E()};"
         if k == 30:
             if c23:
                 return pick([f"auto {em.uid()} = {E()};", f"typeof({E()}) {em.uid()} = {E()};",
@@ -298,8 +305,10 @@ constexpr long k_big = 70000;
 constexpr int k_neg = -3;
 extern _BitInt(7) g_bi7; extern unsigned _BitInt(37) g_ubi37; extern enum EF g_ef;
 '''
+    WIDE_DECLS = ("unsigned __int128 w100 : 100; __int128 s70 : 70; " if tk != "wasm" else "") + (
+        "_BitInt(65) b40 : 40; unsigned _BitInt(127) ub100 : 100; " if c23 else "")
     DECLS = r'''struct BF { unsigned u3 : 3; int s5 : 5; unsigned u1 : 1; int s1 : 1; _Bool bb : 1;
-  unsigned long long w40 : 40; enum E1 eb : 2; unsigned u31 : 31; int s16 : 16; };
+  unsigned long long w40 : 40; enum E1 eb : 2; unsigned u31 : 31; int s16 : 16; WIDE };
 struct S { char a; short b; unsigned char c; };
 union U { char c; float f; long l; };
 typedef int v4si __attribute__((vector_size(16)));
@@ -342,7 +351,7 @@ static inline long sys_id_fn(long x) { return x; }
         L = [HEADER]
         if c23:
             L.append(HEADER_C23)
-        L.append(DECLS)
+        L.append(DECLS.replace("WIDE ", WIDE_DECLS))
         if tk != "wasm":
             L.append("extern __int128 g_i128; extern unsigned __int128 g_u128;\n")
         if tk == "x86":

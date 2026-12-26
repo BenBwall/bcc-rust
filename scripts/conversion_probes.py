@@ -45,7 +45,10 @@ TARGETS = {"x86": TARGET, "win": "x86_64-pc-windows-msvc", "wasm": "wasm32-unkno
 RANDOM_LINES, RANDOM_SEED = 2300, 572
 # The random files of each language mode and target the committed record
 # covers: a slice of the corpus the review's generator writes.
-RECORDED_RANDOM = 1
+RECORDED_RANDOM = 2
+# The second review's real-code shapes (`conversion_shapes.py`): one file of
+# each language mode for the targets whose header reads no host library.
+SHAPES_LINES, SHAPES_SEED, SHAPES_TARGETS = 2300, 6806, ("win", "wasm")
 
 
 def file_extra(name):
@@ -243,17 +246,23 @@ def probe_files(standard, profile="full"):
 def corpus(profile="full", random_files=0):
     """Every corpus file of `profile`: name to source; with `random_files`,
     as many random files of each language mode and target too
-    (`conversion_random.py`)."""
+    (`conversion_random.py`), and a file of the real-code shapes
+    (`conversion_shapes.py`)."""
     files = {}
     for standard in ("gnu17", "c23"):
         files.update(probe_files(standard, profile))
     if random_files:
         import conversion_random
+        import conversion_shapes
         for standard in ("gnu17", "c23"):
             for kind in TARGETS:
                 seed = RANDOM_SEED + 7 * list(TARGETS).index(kind) + (standard == "c23")
                 files.update(conversion_random.random_corpus(
                     standard, kind, random_files, RANDOM_LINES, seed))
+            for kind in SHAPES_TARGETS:
+                seed = SHAPES_SEED + 7 * list(TARGETS).index(kind) + (standard == "c23")
+                files.update(conversion_shapes.shapes_corpus(
+                    standard, kind, 1, SHAPES_LINES, seed))
     return files
 
 

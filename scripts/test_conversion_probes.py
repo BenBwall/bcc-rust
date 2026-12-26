@@ -44,6 +44,17 @@ class RandomCorpusTests(unittest.TestCase):
         self.assertEqual(probes.file_extra("gnu17-pairs.c"), [])
 
 
+class ShapesCorpusTests(unittest.TestCase):
+    def test_a_seed_gives_the_same_shapes_for_each_target(self):
+        import conversion_shapes
+        for kind in probes.SHAPES_TARGETS:
+            first = conversion_shapes.shapes_corpus("gnu17", kind, 1, 200, 7)
+            self.assertEqual(first, conversion_shapes.shapes_corpus("gnu17", kind, 1, 200, 7))
+            self.assertIn("sys2.h", first)
+            self.assertEqual(probes.file_target(f"gnu17-{kind}-s00.c"), probes.TARGETS[kind])
+            self.assertEqual(probes.file_extra(f"gnu17-{kind}-s00.c"), ["-ffreestanding"])
+
+
 class ParseTests(unittest.TestCase):
     def test_reads_both_compilers_formats(self):
         text = ("a.c:3:14: warning: implicit conversion loses integer precision: 'int' to 'short' "
