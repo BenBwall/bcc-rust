@@ -134,7 +134,7 @@ mod tests {
     #[test]
     fn refused_processors_are_each_compilers_errors() {
         let linux = "--target=x86_64-unknown-linux-gnu";
-        let cases: [(&[&str], i32, &[&str]); 9] = [
+        let cases: [(&[&str], i32, &[&str]); 14] = [
             (
                 &["-march=bogus"],
                 1,
@@ -179,6 +179,46 @@ mod tests {
                 0,
                 &["warning: '-mcpu=' is deprecated; use '-mtune=' or '-march=' instead"],
             ),
+            // GCC's driver warns of `-mcpu=`, and `cc1` refuses it as the
+            // `-mtune=` it reads it as.
+            (
+                &["--compiler-identity=gcc", "-mcpu=foo"],
+                1,
+                &[
+                    "warning: '-mcpu=' is deprecated; use '-mtune=' or '-march=' instead",
+                    "error: bad value 'foo' for '-mtune=' switch",
+                    "note: valid arguments to '-mtune=' switch are: nocona core2",
+                ],
+            ),
+            // No name: GCC's driver refuses it; Clang takes `-march=` alone
+            // (below) and refuses `-mcpu=` for x86 after a warning.
+            (
+                &["--compiler-identity=gcc", "-march="],
+                1,
+                &["error: missing argument to '-march='"],
+            ),
+            (
+                &["--compiler-identity=gcc", "-mtune="],
+                1,
+                &["error: missing argument to '-mtune='"],
+            ),
+            (
+                &["--compiler-identity=gcc", "-mcpu="],
+                1,
+                &[
+                    "warning: '-mcpu=' is deprecated; use '-mtune=' or '-march=' instead",
+                    "error: missing argument to '-mcpu='",
+                ],
+            ),
+            (
+                &["-mcpu="],
+                1,
+                &[
+                    "warning: joined argument expects additional value: '-mcpu=' \
+                     [-Wunused-command-line-argument]",
+                    "error: unsupported option '-mcpu=' for target",
+                ],
+            ),
             (
                 &["--compiler-identity=gcc", "-march=knl"],
                 0,
@@ -217,6 +257,52 @@ mod tests {
         // GCC takes `-mcpu=` as `-mtune=`.
         let output = bcc(&[linux, "--compiler-identity=gcc", "-mcpu=haswell"]);
         assert!(defined(&output).contains("__tune_haswell__"));
+        // A `-mcpu=` GCC takes is no error: the warning comes from its
+        // driver, without `cc1`'s prefix.
+        assert!(output.status.success());
+        assert!(
+            !text(&output.stderr).contains("cc1:"),
+            "{}",
+            text(&output.stderr)
+        );
+        // GCC's driver warns of `-mcpu=` before `cc1` reports anything, and
+        // `cc1` checks the last `-march=` before the last `-mtune=`.
+        let output = bcc(&[
+            linux,
+            "--compiler-identity=gcc",
+            "-mtune=foo",
+            "-march=bar",
+            "-mcpu=baz",
+        ]);
+        let lines: Vec<String> = text(&output.stderr)
+            .lines()
+            .filter(|line| !line.contains("note:"))
+            .map(str::to_owned)
+            .collect();
+        assert!(lines.len() == 3, "{lines:?}");
+        assert!(
+            lines[0].contains("warning: '-mcpu=' is deprecated"),
+            "{lines:?}"
+        );
+        assert!(
+            lines[1].contains("error: bad value 'bar' for '-march='"),
+            "{lines:?}"
+        );
+        assert!(
+            lines[2].contains("error: bad value 'baz' for '-mtune='"),
+            "{lines:?}"
+        );
+        // Clang's `-march=` without a name leaves the target without
+        // processor macros, as with no processor at all.
+        let output = bcc(&[linux, "-march="]);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        let found = defined(&output);
+        assert!(
+            !found.contains("__k8")
+                && !found.contains("__k8__")
+                && !found.contains("__FXSR__")
+                && found.contains("__SSE2__")
+        );
     }
 
     /// A later option outranks an earlier one, in both orders: `-mno-avx2`
@@ -245,6 +331,76 @@ mod tests {
                 "{identity}"
             );
             assert!(!found.contains("__skylake_avx512__"), "{identity}");
+        }
+        // What `-mno-` takes from a processor: under GCC CRC32 with SSE4.2
+        // and below, which its processors have only by default, while
+        // POPCNT, their own, stays; under Clang CRC32 is the processor's own.
+        // `-mno-avx512f` takes EVEX512 from GCC's `knl` and `knm` alone.
+        for flags in [
+            &["-march=haswell", "-mno-sse4.2"][..],
+            &["-mno-sse4.1", "-march=znver4"],
+            &["-march=x86-64-v3", "-mno-sse4.2"],
+        ] {
+            let gcc = defined(&bcc(
+                &[&[linux, "--compiler-identity=gcc"][..], flags].concat()
+            ));
+            assert!(
+                !gcc.contains("__CRC32__") && gcc.contains("__POPCNT__"),
+                "{flags:?}"
+            );
+        }
+        let clang = defined(&bcc(&[linux, "-march=haswell", "-mno-sse4.2"]));
+        assert!(clang.contains("__CRC32__"));
+        for (flags, evex512) in [
+            (&["-march=knl", "-mno-avx512f"][..], false),
+            (&["-march=knm", "-mno-avx"], false),
+            (&["-march=knl"], true),
+            (&["-march=skylake-avx512", "-mno-avx512f"], true),
+        ] {
+            let found = defined(&bcc(
+                &[&[linux, "--compiler-identity=gcc"][..], flags].concat()
+            ));
+            assert_eq!(found.contains("__EVEX512__"), evex512, "{flags:?}");
+        }
+    }
+
+    /// The feature Clang names when it refuses to inline an `always_inline`
+    /// function into one without its features: the first the caller lacks
+    /// of those the callee's attribute names, as it names them, then of its
+    /// `arch=` processor's in Clang's order, measured by
+    /// `scripts/measure_x86_processors.py`.
+    #[test]
+    fn refused_inlining_names_clangs_first_feature() {
+        for (callee, caller, feature) in [
+            ("arch=skylake-avx512", "arch=haswell", "avx512cd"),
+            ("arch=haswell", "", "movbe"),
+            ("arch=icelake-server", "", "gfni"),
+            ("bmi,avx2", "", "bmi"),
+            ("avx2,bmi", "", "avx2"),
+        ] {
+            let caller = if caller.is_empty() {
+                String::new()
+            } else {
+                format!("__attribute__((target(\"{caller}\"))) ")
+            };
+            let source = format!(
+                "static inline __attribute__((always_inline, target(\"{callee}\"))) int h(int x) \
+                 {{ return x; }}\n{caller}int f(int x) {{ return h(x); }}\n"
+            );
+            let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .args(["--target=x86_64-unknown-linux-gnu", "-S", "-o", "-"])
+                .args(["--input", &source])
+                .env("NO_COLOR", "1")
+                .output()
+                .unwrap();
+            assert!(
+                text(&output.stderr).contains(&format!(
+                    "requires target feature '{feature}', but would be inlined into function 'f' \
+                     that is compiled without support for '{feature}'"
+                )),
+                "{callee}: {}",
+                text(&output.stderr)
+            );
         }
     }
 
