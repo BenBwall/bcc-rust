@@ -1,29 +1,33 @@
 //! GCC's `copy` under its identity, as GCC 14 applies it, measured by its
-//! effect (`tests/fixtures/semantic/gcc-copy/`, recorded from GCC 14's
-//! code): bcc carries the effect in the cases it can prove and refuses the
-//! rest by name, so that no `copy` silently differs from GCC.
+//! effect (`tests/fixtures/semantic/gcc-copy-effects.list`, recorded from
+//! GCC 14's code): bcc carries the effect in the cases it can prove and
+//! refuses the rest by name, so that no `copy` silently differs from GCC.
 //!
-//! - In a type position (a standard `[[gnu::copy]]` after a specifier or a
-//!   declarator, or in a type name) GCC ignores it without a word: so does bcc.
 //! - On a function naming a function (`f` or `&f`), the attributes GCC copies
 //!   (`catalog/copy.rs`) that the named function was declared with, on any of
 //!   its declarations and through a `copy` of its own, apply as though written:
-//!   through their own handling (`entity_attribute_list`).
+//!   through their own handling (`entity_attribute_list`), and its `noreturn`
+//!   through the record a written one leaves (`copy_noreturn`).
 //! - On a variable naming a variable, the same, and the variable takes the
-//!   named one's user alignment in place of its own: the alignment its
-//!   declarations ask for (`aligned`, then never below its type's), or else
-//!   that of its structure or union type, or of the one it points to
-//!   (`copy_alignment`).
+//!   named one's user alignment in place of its own and its typedef's, the
+//!   larger of it and what its declarations ask for staying
+//!   (`copy_variable_alignment`), recorded where a written `aligned` is, so
+//!   that later declarations keep it.
 //! - On a member naming a variable, that alignment, and the packing of the
 //!   variable's structure, union or enumeration type; naming a function, the
-//!   function's code alignment.
+//!   function's code alignment (`member_copy`). On a typedef, GCC's alignment
+//!   for it (`copy_typedef`).
+//! - In a type position (`copy_in_type_position`) GCC gives `copy` to the type
+//!   there: bcc carries nothing silently where that changes nothing, gives the
+//!   declared function's own type a copied `noreturn`, and refuses the rest
+//!   (`copy_retypes`).
 //!
-//! Everything else is refused by name when code is generated: another form
-//! of argument, a structure, union or enumeration definition, a typedef, a
-//! bit-field, a parameter, a source of another kind, an alignment below
-//! the destination type's (which GCC gives and bcc cannot), and a copied
-//! attribute whose effect bcc gives only where it is written (a calling
-//! convention, a representation, `hardbool`). Clang does not know `copy`.
+//! Everything else is refused by name: another form of argument, a
+//! bit-field, a parameter's type, a copy after the definition carrying an
+//! alignment or a section, and a copied attribute whose effect bcc gives
+//! only where it is written or not at all (a calling convention, a
+//! representation, `hardbool`, `retain`, `strub`, ...). Clang does not know
+//! `copy`.
 //! GNU extension: GCC manual, "Common Function Attributes", "Common
 //! Variable Attributes" and "Common Type Attributes", `copy`.
 
@@ -32,8 +36,12 @@ use super::{
         Analyzer,
         AttributeSpecifier,
         BindingKind,
+        Declarator,
+        DirectDeclarator,
         Namespace,
         SemanticErrorKind,
+        SpecifierExtension,
+        SpecifierExtensionKind,
         TypeId,
         facts::EntityId,
         types::TypeKind,
@@ -50,6 +58,7 @@ use super::{
 use crate::{
     target::Target,
     translation_phases::{
+        SourceVectors,
         parsing::{
             AttributePosition,
             AttributeSyntax,
@@ -67,6 +76,21 @@ use crate::{
 pub(in crate::translation_phases::semantic_analysis) struct WrittenList<'tu, 's> {
     pub(super) list: &'tu AttributeSpecifier<'tu>,
     pub(super) next: Option<&'s WrittenList<'tu, 's>>,
+}
+
+/// A `copy` noted under GCC's identity (`note_copy`): its list, by
+/// address, where it is written, and what in a type position it changes
+/// of the type there (`copy_retypes`).
+#[derive(Clone, Copy)]
+pub(in crate::translation_phases::semantic_analysis) struct CopyList {
+    list:    usize,
+    source:  SourceVectors,
+    retypes: bool,
+    /// Whether the source's type is packed, which changes a structure,
+    /// union or enumeration definition and no other type.
+    packs:   bool,
+    /// Whether the list was known to be in a type position when noted.
+    typed:   bool,
 }
 
 /// How deep a chain of `copy` attributes is followed.
@@ -88,16 +112,222 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
     }
 
-    /// Whether `specifier` is written where GCC takes `copy` for a type's
-    /// and ignores it: a standard list after a specifier or a declarator, or
-    /// a list in a type name.
+    /// Records where the lists of `declarator` put a `copy` for GCC:
+    ///
+    /// - GNU lists after a `*` (GCC's `c_parser_declarator` gives them to the
+    ///   pointer type) and at the start of a parenthesized declarator (a
+    ///   `cdk_attrs` declarator, which `grokdeclarator` applies to the type
+    ///   built so far) type something rather than the declared entity;
+    /// - lists of either syntax after a `*` type a pointer;
+    /// - lists that type the declared function's own type: after the function
+    ///   declarator that directly follows its name, and GNU lists at the start
+    ///   of a parenthesized declarator holding nothing but the name, before a
+    ///   function declarator.
+    ///
+    /// The parenthesized declarator's own walk reads its lists, so they are
+    /// marked before it.
+    /// GNU extension: GCC manual, "Attribute Syntax".
+    pub(super) fn note_copy_type_lists(&mut self, declarator: Declarator<'tu>) {
+        let address = |specifier: &AttributeSpecifier<'tu>| std::ptr::from_ref(specifier).addr();
+        for level in declarator.pointer.levels {
+            for item in std::iter::successors(level.attributes, |item| item.next) {
+                if let SpecifierExtensionKind::Attributes(specifier) = item.kind {
+                    _ = self
+                        .attributes
+                        .copy_pointer_lists
+                        .insert(address(specifier), ());
+                    if specifier.syntax == AttributeSyntax::Gnu {
+                        _ = self
+                            .attributes
+                            .copy_type_lists
+                            .insert(address(specifier), ());
+                    }
+                }
+            }
+        }
+        let kind = declarator.kind.as_slice();
+        let (mut named_function, mut after_function) = (false, false);
+        for (index, direct) in kind.iter().enumerate() {
+            match *direct {
+                | DirectDeclarator::Parenthesized(group) => {
+                    let inner = group.declarator;
+                    // `(attributes name)(parameters)`: the attributes type
+                    // the function `name` declares.
+                    let function_follows = matches!(
+                        kind.get(index + 1),
+                        Some(
+                            DirectDeclarator::Function { .. }
+                                | DirectDeclarator::KAndRStyleFunction { .. }
+                        )
+                    );
+                    let names_function = inner.pointer.levels.is_empty()
+                        && inner
+                            .kind
+                            .iter()
+                            .filter(|direct| !matches!(direct, DirectDeclarator::Attributes(_)))
+                            .count()
+                            == 1
+                        && matches!(
+                            kind.get(index + 1),
+                            Some(
+                                DirectDeclarator::Function { .. }
+                                    | DirectDeclarator::KAndRStyleFunction { .. }
+                            )
+                        );
+                    let mut named = false;
+                    for inner in inner.kind {
+                        if !matches!(inner, DirectDeclarator::Attributes(_)) {
+                            named = true;
+                        }
+                        if let DirectDeclarator::Attributes(specifier) = *inner
+                            && specifier.syntax == AttributeSyntax::Gnu
+                        {
+                            _ = self
+                                .attributes
+                                .copy_type_lists
+                                .insert(address(specifier), ());
+                            // GCC's grammar has no GNU list after anything
+                            // inside the parentheses: bcc takes it for no
+                            // place GCC gives `copy`.
+                            if named {
+                                _ = self
+                                    .attributes
+                                    .copy_unplaced_lists
+                                    .insert(address(specifier), ());
+                            }
+                            if !named && function_follows {
+                                _ = self
+                                    .attributes
+                                    .copy_function_type_lists
+                                    .insert(address(specifier), ());
+                            }
+                            if !named && names_function {
+                                _ = self
+                                    .attributes
+                                    .copy_function_lists
+                                    .insert(address(specifier), ());
+                            }
+                        }
+                    }
+                },
+                | DirectDeclarator::Function { .. }
+                | DirectDeclarator::KAndRStyleFunction { .. } => {
+                    // Only the first suffix after the name is its own.
+                    named_function =
+                        index > 0 && matches!(kind[index - 1], DirectDeclarator::Identifier(_));
+                    after_function = true;
+                },
+                | DirectDeclarator::Attributes(specifier) if after_function => {
+                    if specifier.syntax == AttributeSyntax::Standard {
+                        _ = self
+                            .attributes
+                            .copy_function_type_lists
+                            .insert(address(specifier), ());
+                        if named_function {
+                            _ = self
+                                .attributes
+                                .copy_function_lists
+                                .insert(address(specifier), ());
+                        }
+                    }
+                },
+                | DirectDeclarator::Attributes(_) => {},
+                | _ => (named_function, after_function) = (false, false),
+            }
+        }
+    }
+
+    /// Records, under GCC's identity, the lists of a structure, union or
+    /// enumeration specifier: GCC gives a `copy` there to the type.
+    pub(in crate::translation_phases::semantic_analysis) fn note_copy_tag_lists(
+        &mut self,
+        chain: Option<&'tu SpecifierExtension<'tu>>,
+        record: bool,
+    ) {
+        if !self.gcc_identity() {
+            return;
+        }
+        for item in std::iter::successors(chain, |item| item.next) {
+            if let SpecifierExtensionKind::Attributes(specifier) = item.kind {
+                let address = std::ptr::from_ref(specifier).addr();
+                _ = self.attributes.copy_type_lists.insert(address, ());
+                _ = self.attributes.copy_tag_lists.insert(address, record);
+            }
+        }
+    }
+
+    /// Whether `specifier` is written where GCC takes `copy` for a type's:
+    /// a standard list after a specifier or a declarator, a GNU list after
+    /// a `*` or at the start of a parenthesized declarator
+    /// (`note_copy_type_lists`), or a list in a type name.
     pub(super) fn copy_in_type_position(&self, specifier: &AttributeSpecifier<'tu>) -> bool {
         specifier.syntax == AttributeSyntax::Standard
             && specifier.position != AttributePosition::Entity
-            || self
+            || self.copy_in_type_position_at(std::ptr::from_ref(specifier).addr())
+    }
+
+    /// Whether the list at `address` was marked a type position.
+    fn copy_in_type_position_at(&self, address: usize) -> bool {
+        self.attributes.copy_type_lists.contains_key(&address)
+            || self.attributes.type_name_lists.contains_key(&address)
+    }
+
+    /// Whether GCC's `copy` in the type position `specifier` changes the
+    /// type there in a way bcc does not give it: GCC gives that type the
+    /// attributes of the type of what the argument names, or of the type it
+    /// points to (`handle_copy_attribute`), so a source of a structure,
+    /// union or enumeration type declared with attributes bcc keeps
+    /// (alignment, packing and the like) changes it. Naming a function, it
+    /// changes a function type there: a function that does not return makes
+    /// it not return (bcc gives that to the declared function's own type,
+    /// `copy_attribute`, and refuses it elsewhere), and a calling
+    /// convention bcc gives only where it is written changes it; a pointer
+    /// type after a `*` it leaves alone. Any other argument than a name is
+    /// taken to change the type.
+    fn copy_retypes(
+        &mut self,
+        specifier: &AttributeSpecifier<'tu>,
+        attribute: WrittenAttribute<'_>,
+    ) -> bool {
+        let Some(source) = self.copy_binding(attribute) else {
+            return true;
+        };
+        let address = std::ptr::from_ref(specifier).addr();
+        if self.attributes.copy_unplaced_lists.contains_key(&address) {
+            return true;
+        }
+        if self.bindings[source].kind == BindingKind::Function {
+            if self.attributes.copy_pointer_lists.contains_key(&address) {
+                return false;
+            }
+            let own = self.attributes.copy_function_lists.contains_key(&address);
+            let function_type = self
                 .attributes
-                .type_name_lists
-                .contains_key(&std::ptr::from_ref(specifier).addr())
+                .copy_function_type_lists
+                .contains_key(&address);
+            if function_type && !own && self.functions.emission.noreturn.contains_key(&source) {
+                return true;
+            }
+            let mut lists = ArenaVec::new_in(self.scratch);
+            self.copied_lists(source, COPY_DEPTH, &mut lists);
+            return lists.iter().any(|list| {
+                self.written_attributes(list).iter().any(|written| {
+                    matches!(
+                        self.copied_effect(list.syntax, written.namespace, written.name),
+                        CopiedEffect::Refused
+                    )
+                })
+            });
+        }
+        self.copied_tag(self.bindings[source].ty, true)
+            .is_some_and(|tag| {
+                let tag = self.types.tags[tag];
+                tag.alignment.get() != 0
+                    || tag.transparent.get()
+                    || tag.reverse_storage.get()
+                    || tag.hardbool.get().is_some()
+                    || tag.microsoft_layout.get().is_some()
+            })
     }
 
     /// Notes, under GCC's identity, a `copy` in `specifier`: refused when
@@ -108,15 +338,33 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         specifier: &AttributeSpecifier<'tu>,
         attribute: WrittenAttribute<'_>,
     ) {
-        if !self.gcc_identity() || self.copy_in_type_position(specifier) {
+        if !self.gcc_identity() {
             return;
         }
-        self.attributes
-            .copy_lists
-            .push((std::ptr::from_ref(specifier).addr(), attribute.source));
+        // In a type position GCC changes nothing unless the source's type
+        // carries attributes, which bcc cannot give the type there.
+        let typed = self.copy_in_type_position(specifier);
+        let retypes = self.copy_retypes(specifier, attribute);
+        let packs = self.copy_binding(attribute).is_some_and(|source| {
+            self.bindings[source].kind != BindingKind::Function
+                && self
+                    .copied_tag(self.bindings[source].ty, true)
+                    .is_some_and(|tag| self.types.tags[tag].packed.get())
+        });
+        if typed && !retypes && !packs {
+            return;
+        }
+        self.attributes.copy_lists.push(CopyList {
+            list: std::ptr::from_ref(specifier).addr(),
+            source: attribute.source,
+            retypes,
+            packs,
+            typed,
+        });
         // A source with nothing GCC copies changes nothing wherever the
         // attribute is written; on a statement GCC warns that it ignores it.
-        if let Some(source) = self.copy_binding(attribute)
+        if !typed
+            && let Some(source) = self.copy_binding(attribute)
             && self.copies_nothing(source)
         {
             self.handled(specifier);
@@ -139,8 +387,23 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             &mut self.attributes.copy_lists,
             ArenaVec::new_in(self.scratch),
         );
-        for &(list, source) in &lists {
-            if !self.attributes.copy_handled.contains_key(&list) {
+        for &CopyList {
+            list,
+            source,
+            retypes,
+            packs,
+            typed,
+        } in &lists
+        {
+            // A structure's, union's or enumeration's list is known to be
+            // one only once its specifier is analyzed: GCC packs such a
+            // type, and aligns a structure or union but not an
+            // enumeration; `packed` it ignores on any other type.
+            let changes = match self.attributes.copy_tag_lists.get(&list) {
+                | Some(&record) => packs || retypes && record,
+                | None => retypes || !(typed || self.copy_in_type_position_at(list)),
+            };
+            if !self.attributes.copy_handled.contains_key(&list) && changes {
                 // An error, not a refusal when code is generated: what the
                 // declaration's layout would be decides constant
                 // expressions already.
@@ -243,6 +506,27 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         attribute: WrittenAttribute<'_>,
     ) {
         if self.copy_in_type_position(specifier) {
+            // A function that does not return makes the declared
+            // function's own type, written there, not return.
+            if let Subject::Function { binding, .. } = subject
+                && self
+                    .attributes
+                    .copy_function_lists
+                    .contains_key(&std::ptr::from_ref(specifier).addr())
+                && let Some(source) = self.copy_binding(attribute)
+                && self.bindings[source].kind == BindingKind::Function
+            {
+                self.copy_noreturn(binding, source);
+            }
+            return;
+        }
+        if let Subject::Typedef(Some(typedef)) = subject {
+            if self.bindings[typedef].kind == BindingKind::Typedef
+                && let Some(source) = self.copy_binding(attribute)
+                && self.copy_typedef(typedef, source)
+            {
+                self.handled(specifier);
+            }
             return;
         }
         let (destination, kind) = match subject {
@@ -271,6 +555,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         let mut lists = ArenaVec::new_in(self.scratch);
         self.copied_lists(source, COPY_DEPTH, &mut lists);
+        // After the definition GCC still gives the entity a copied
+        // alignment and section, which bcc gives no declaration after it:
+        // a copy carrying only what changes nothing there is carried.
+        if matches!(self.attribute_entity(subject), Some((_, Some(_)))) {
+            if self.copies_after_definition(source, kind, &lists) {
+                self.handled(specifier);
+            }
+            return;
+        }
         if !self.copy_entity_attributes(subject, kind, &lists) {
             return;
         }
@@ -278,7 +571,49 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         {
             return;
         }
+        if kind == CopyKind::Function {
+            self.copy_noreturn(destination, source);
+        }
         self.handled(specifier);
+    }
+
+    /// Makes the function `destination` not return when the function
+    /// `source` does not, however that was written (`noreturn`,
+    /// `[[noreturn]]`, `_Noreturn`), through the record a written one
+    /// leaves, so that calls and later declarations treat it alike: GCC's
+    /// `copy` carries the fact (`TREE_THIS_VOLATILE`).
+    fn copy_noreturn(&mut self, destination: usize, source: usize) {
+        let noreturn = &mut self.functions.emission.noreturn;
+        if let Some(&typed) = noreturn.get(&source) {
+            let own = noreturn.get(&destination).copied().unwrap_or(false);
+            _ = noreturn.insert(destination, typed || own);
+        }
+    }
+
+    /// Whether a copy of `source`, declared with `lists`, on a declaration
+    /// after the destination's definition changes nothing: no alignment,
+    /// and of what GCC copies for `kind` nothing but `unused`, `common` and
+    /// `nocommon`, which no declaration after the definition changes.
+    fn copies_after_definition(
+        &mut self,
+        source: usize,
+        kind: CopyKind,
+        lists: &[&'tu AttributeSpecifier<'tu>],
+    ) -> bool {
+        if kind == CopyKind::Variable && self.copy_alignment(source, lists) != 0 {
+            return false;
+        }
+        lists.iter().all(|list| {
+            self.written_attributes(list).iter().all(|written| {
+                written.name == "copy"
+                    || !catalog::gcc_copies(kind, written.name)
+                    || matches!(written.name, "unused" | "common" | "nocommon")
+                    || matches!(
+                        self.copied_effect(list.syntax, written.namespace, written.name),
+                        CopiedEffect::None
+                    )
+            })
+        })
     }
 
     /// Applies the attributes in `lists` GCC copies for `kind` to
@@ -312,6 +647,20 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 {
                     continue;
                 }
+                // bcc runs no constructor or destructor taking arguments
+                // (`UnsupportedAttribute::InitFunctionParameters`): one copied
+                // onto such a function is refused naming `copy`.
+                if matches!(written.name, "constructor" | "destructor")
+                    && let Subject::Function { binding, .. } = subject
+                    && let TypeKind::Function {
+                        parameters,
+                        variadic,
+                        ..
+                    } = self.types.nodes[self.bindings[binding].ty.index]
+                    && (!parameters.is_empty() || variadic)
+                {
+                    return false;
+                }
                 match self.copied_effect(list.syntax, written.namespace, written.name) {
                     | CopiedEffect::Applied => applied.push(written.name),
                     | CopiedEffect::None => {},
@@ -343,15 +692,81 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if alignment == 0 {
             return true;
         }
-        // GCC replaces the variable's alignment, below its type's too, as
-        // a typedef's alignment may lower it; one the declaration asks for
-        // itself bcc does not override.
+        // GCC replaces the variable's alignment, its typedef's and below
+        // its type's too, as a typedef's alignment may lower it; with one
+        // the declarations ask for themselves (`aligned`, `_Alignas`, an
+        // earlier copy, all in the record a written `aligned` leaves) the
+        // larger stays.
+        let recorded = self
+            .object_alignments
+            .get(&destination)
+            .copied()
+            .unwrap_or((0, false));
+        let alignment = alignment.max(recorded.0);
         let ty = self.bindings[destination].ty;
-        if ty.alignment != 0 && ty.alignment != alignment {
-            return false;
-        }
         self.bindings[destination].ty = ty.with_alignment(alignment);
         self.declares_alignment(destination);
+        // Through that record, so that the object's later declarations keep
+        // it, as GCC's do.
+        _ = self
+            .object_alignments
+            .insert(destination, (recorded.0.max(alignment), recorded.1));
+        true
+    }
+
+    /// GCC's `copy` on the typedef `typedef`, naming the function or
+    /// variable `source`: GCC applies what the source was declared with to
+    /// the typedef, newest declaration first, then the attributes of the
+    /// source's type (or of the type it points to). A typedef's alignment
+    /// may fall, so the oldest `aligned` the source's declarations write
+    /// wins, and the alignment a structure, union or enumeration type asks
+    /// for wins over it; `packed` GCC ignores on a typedef, with its
+    /// warning. False, to be refused, when the source carries anything else
+    /// (GCC rejects `section` there, for one) or the typedef asks for
+    /// another alignment itself.
+    fn copy_typedef(&mut self, typedef: usize, source: usize) -> bool {
+        let mut lists = ArenaVec::new_in(self.scratch);
+        self.copied_lists(source, COPY_DEPTH, &mut lists);
+        if lists.iter().any(|list| {
+            self.written_attributes(list)
+                .iter()
+                .any(|written| !matches!(written.name, "aligned" | "copy"))
+        }) {
+            return false;
+        }
+        let declared = lists
+            .iter()
+            .map(|list| self.written_attribute_alignment(list))
+            .find(|&alignment| alignment != 0)
+            .unwrap_or(0);
+        let tag = self.copied_tag(self.bindings[source].ty, true).map(|tag| {
+            (
+                self.types.tags[tag].alignment.get(),
+                self.types.tags[tag].packed.get(),
+            )
+        });
+        let alignment = match tag {
+            | Some((alignment, _)) if alignment != 0 => alignment,
+            | _ => declared,
+        };
+        let ty = self.bindings[typedef].ty;
+        if ty.alignment != 0 && alignment != 0 && ty.alignment != alignment {
+            return false;
+        }
+        if tag.is_some_and(|(_, packed)| packed) {
+            let at = self.attributes.declaration_start.map_or(
+                self.bindings[typedef].name.source_vectors,
+                crate::translation_phases::Context::first_token_vector,
+            );
+            self.attribute_warning(
+                crate::configuration::DiagnosticGroup::GccAttributes,
+                "'packed' attribute ignored",
+                at,
+            );
+        }
+        if alignment != 0 {
+            self.bindings[typedef].ty = ty.with_alignment(alignment);
+        }
         true
     }
 

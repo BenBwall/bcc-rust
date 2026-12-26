@@ -517,6 +517,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Checks a declarator's own attribute lists, pointer-level lists and
     /// MSVC modifiers, excluding grouped children (visited on their own).
     pub(super) fn check_declarator_attributes(&mut self, declarator: Declarator<'tu>) {
+        if self.gcc_identity() {
+            self.note_copy_type_lists(declarator);
+        }
         for level in declarator.pointer.levels {
             self.check_extension_chain(level.attributes);
         }
