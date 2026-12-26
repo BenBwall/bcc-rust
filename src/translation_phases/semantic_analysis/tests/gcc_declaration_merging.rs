@@ -148,13 +148,14 @@ fn tls_model_on_an_implicit_int_points_at_the_attribute() {
     let source = "f(void) __attribute__((tls_model(\"local-exec\")));\nstatic __thread x \
                   __attribute__((tls_model(\"initial-exec\")));\n";
     let configuration = crate::configuration::CompilerConfiguration::new(
-        crate::configuration::CStandard::C89,
+        CStandard::C89,
         crate::configuration::ExtensionPolicy::Allow,
     )
     .with_gnu_extensions(true)
     .with_compiler_identity(CompilerIdentity::Gcc);
     with_configuration(source, configuration, |context, _| {
-        _ = context.take_pending_errors();
+        // GCC's warning that `f` is no variable, at the attribute.
+        assert_eq!(context.take_pending_errors().len(), 1);
     });
 }
 
