@@ -35,23 +35,29 @@ fn walk_steps(source: &str, configuration: CompilerConfiguration) -> [usize; 3] 
     [roots, conversions, ranges]
 }
 
-/// The depth of [`conversions`]' nested conditionals: each arm's range is
-/// asked at its own level and inside every enclosing one, so only the range
-/// memo keeps their count linear.
+/// The depth of [`conversions`]' nested conditionals and assignments. An
+/// assignment's range is its stored value's (`TryGetExprRange`), so each
+/// narrowing store in `c = (s = (c = ...))` asks the range of every store
+/// below it, and only the range memo keeps their count linear.
 const NESTED: usize = 16;
 
 /// `n` statements, each with integer and floating conversions, a
-/// comparison, a compound assignment and conditionals `NESTED` deep; every
-/// fourth also stores a constant `short` does not hold, the one conversion
-/// a group on by default may report.
+/// comparison, a compound assignment, conditionals `NESTED` deep and stores
+/// as deep; every fourth also stores a constant `short` does not hold, the
+/// one conversion a group on by default may report.
 fn conversions(n: usize) -> String {
     let mut source =
-        String::from("void f(int i, long l, short s, unsigned u, double d, float g) {\n");
+        String::from("void f(int i, long l, short s, unsigned u, double d, float g, char c) {\n");
     let nested = format!("{}l{}", "i ? (".repeat(NESTED), ") : l".repeat(NESTED));
+    let stores = format!(
+        "{}i{}",
+        "c = (s = (".repeat(NESTED / 2),
+        "))".repeat(NESTED / 2)
+    );
     for k in 0..n {
         writeln!(
             source,
-            "s = i + {k}; u += l; g = d * i; if (i < u) l = s ? i : u; s = {nested};"
+            "s = i + {k}; u += l; g = d * i; if (i < u) l = s ? i : u; s = {nested}; {stores};"
         )
         .unwrap();
         if k % 4 == 0 {
@@ -108,11 +114,13 @@ fn conversion_walk_work_is_nothing_when_off_and_linear_when_on() {
             "{roots} roots for {n} statements"
         );
         assert!(
-            examined <= (16 + 2 * NESTED) * n,
+            examined <= (16 + 3 * NESTED) * n,
             "{examined} conversions for {n} statements"
         );
+        // With the memo each range is computed once (55 per statement);
+        // without it the stores alone ask about 100 more.
         assert!(
-            ranges <= (32 + 4 * NESTED) * n,
+            ranges <= (32 + 2 * NESTED) * n,
             "{ranges} ranges for {n} statements"
         );
     }
