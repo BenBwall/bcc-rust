@@ -272,6 +272,154 @@ expression's range and value are computed once per full expression
 `-w` row moves by 10%) does not let these runs show whether the default
 cost is within 3%; no instruction counter is available here.
 
+## Second review round (2026-12-26)
+
+The second review asked for no warning bcc gives where Clang gives none,
+by construction: a warning only where bcc has established what Clang
+establishes. The walk now treats an operand whose value Clang's evaluator
+may find and bcc's does not as unknown (`value_unknown`: `may_fold`, the
+evaluator's reach, without a value), and a range computed from one as
+unknown (`ConversionState::unknown`, memoized with the range); every check
+takes unknown for silence. On the way, the rule reached the checks made as
+an expression is analyzed, which `main` had too, and four Clang rules were
+modeled where they were small:
+
+- Clang ranges a conditional by the arm a folded condition takes, folding
+  a binary128 condition too, and a compound `&=` by its operands in the
+  operation's type (`TryGetExprRange`); an `_Atomic` target takes no check
+  of a conditional's arms; a constant comparison operand that a macro's
+  argument wrote is in range quietly (`IsEnumConstOrFromMacro`, which bcc
+  had for a replacement list alone).
+- Nothing is reported converted to an atomic type, in an operand Clang
+  never evaluates (`sizeof`, `typeof`, a `_Generic` controlling operand), in
+  a `_Generic` association (Clang walks the selected one, which bcc does not
+  know as it analyzes), or for a constant a bit-field store truncates
+  (`AnalyzeAssignment` skips the stored value's conversion).
+- `-Wimplicit-const-int-float-conversion` takes an enumeration source no
+  more, nor a value folded through an undefined operation (a floating value
+  out of an integer's range, a shift past the width), which Clang's
+  `getIntegerConstantExpr` refuses; a floating constant's fit is evaluated
+  ignoring side effects.
+- On wasm32 `sizeof` folded as a 64-bit value (`-(sizeof(int))` was
+  18446744073709551612); it is `size_t`'s 32 bits now.
+
+Found on the way, not fixed here: on wasm32 a `_Static_assert` still folds
+`sizeof` at 64 bits (`_Static_assert(-(sizeof(int)) == 4294967292ul, "")`
+fails, on `main` too), through a path other than the expression's value.
+
+Binary128 arithmetic stays unknown where semantic analysis did not fold it:
+the evaluator has no binary128 operations, and the walk stays silent there.
+
+The review's generator (81,314 lines, three targets, GNU17 and C23, nine
+option sets), keyed by line, column and group, the family's groups only,
+lines either compiler refuses left out. bcc-only is a warning on a line, or
+of a group, Clang does not give; column-only is Clang's line and group at
+another column; missed is one Clang gives on a line and group bcc does not:
+
+| option set | target | agree | bcc-only | column-only | missed |
+| --- | --- | ---: | ---: | ---: | ---: |
+| default | x86 | 2715 | 0 | 187 | 853 |
+| default | win | 1046 | 0 | 68 | 350 |
+| default | wasm | 1048 | 0 | 81 | 313 |
+| wallextra | x86 | 2907 | 0 | 187 | 1065 |
+| wallextra | win | 1110 | 0 | 68 | 427 |
+| wallextra | wasm | 1124 | 0 | 81 | 394 |
+| signcmp | x86 | 2907 | 0 | 187 | 875 |
+| signcmp | win | 1110 | 0 | 68 | 354 |
+| signcmp | wasm | 1124 | 0 | 81 | 323 |
+| shorten | x86 | 3831 | 0 | 187 | 870 |
+| shorten | win | 1364 | 0 | 68 | 360 |
+| shorten | wasm | 1311 | 0 | 81 | 319 |
+| implint | x86 | 7133 | 0 | 187 | 961 |
+| implint | win | 2813 | 0 | 69 | 393 |
+| implint | wasm | 2623 | 0 | 81 | 359 |
+| floatconv | x86 | 9271 | 0 | 189 | 937 |
+| floatconv | win | 3574 | 0 | 68 | 383 |
+| floatconv | wasm | 3668 | 0 | 82 | 339 |
+| signconv | x86 | 8247 | 0 | 213 | 990 |
+| signconv | win | 3234 | 0 | 74 | 397 |
+| signconv | wasm | 3476 | 0 | 88 | 374 |
+| conv | x86 | 22324 | 0 | 217 | 1271 |
+| conv | win | 8468 | 0 | 76 | 487 |
+| conv | wasm | 8474 | 0 | 90 | 471 |
+| every | x86 | 22515 | 0 | 217 | 1484 |
+| every | win | 8532 | 0 | 76 | 564 |
+| every | wasm | 8550 | 0 | 90 | 552 |
+
+bcc-only is 0 in every cell, for warnings new against `main` and for those
+`main` already gave (197 under each option set before: constant and literal
+conversions in `sizeof` and `_Generic` operands and into `_Atomic`
+objects, bit-field stores). Of the column-only, 331 per option set are
+`main`'s (literal conversions placed at the operator, a macro's argument);
+the branch adds 5 under default flags, `-Wall -Wextra`, `-Wsign-compare`
+and `-Wshorten-64-to-32`, 6 under `-Wimplicit-int-conversion`, 8 under
+`-Wfloat-conversion`, 44 under `-Wsign-conversion` and 52 under
+`-Wconversion` and `-Weverything`. The five under default flags are all
+the macro-argument limitation: a `<limits.h>` constant in a system macro's
+argument (`SYS_ID(INT_MIN)`, `SYS_ID(LLONG_MAX)`, `({ ... = LONG_MIN; })`
+in `SYS_ID`), which Clang places at the inner macro's name. The crossed
+corpus gives no `extra` warning in any of its 32 option sets (Clang
+`-Wconversion`: 12,272 agree, 8 missed). 10,704 generated statements under
+three option sets never panic.
+
+Real code (the same 2,706 units, 64 with errors left out): default flags: no warning of the family
+bcc gives that Clang does not (9 column-only, none of the family);
+`-Wall -Wextra`: none of the family (9 pre-existing on `main`, 8
+`-Wimplicit-int` and one `-Wmissing-braces`, whose unit is the one
+`-Werror` verdict that differs); `-Wconversion -Wsign-conversion`: none
+(17 column-only, 8 of the family), and no unit fails under `-Werror` where
+Clang passes. Generated code stays byte for byte that of the merge base
+`eed2b0eba`: 300 torture programs, both identities, LLVM IR at `-O0` and
+`-O2` and native assembly at `-O0` and `-O2`, 2,400 outputs.
+
+The committed record now holds a slice of the generator's corpus: one file
+of 2,300 lines per language mode and target (13,800 lines), compared by
+line and group (the compilers spell `typeof` and typedef types differently,
+and some warnings sit at another column of the line), with the lines the
+reference refuses recorded as errors. `record --check` keeps it equal to
+the pinned Clang, and `conversion_matrix.rs` holds bcc to it: no `extra`
+line. The `__builtin_ffs` operand of the review's `s8` probe
+(`take_ull(__builtin_ffs((g_i, -9223372036854775807L - 1)))`) is now a
+missed warning: the operand's value is unknown to bcc's evaluator.
+
+Cost. `-w` and `-Wno-everything` leave the walk off before any range or
+value is computed:
+`src/translation_phases/semantic_analysis/tests/conversion_walk.rs` counts, in test builds only,
+the roots walked, the conversions examined and the ranges computed
+(`review_steps`, as #569 counts its select test), and asserts all three
+zero under `-w`, `-Wno-everything`, `-w -Wconversion` and the GCC identity,
+and linear in the statements under default flags and `-Wconversion`. No
+instruction counter is available on this host (no `valgrind`;
+`perf_event_paranoid` is 4), so the times are the least user CPU time of 15
+interleaved runs of the merge base `eed2b0eba` (with #569, #570 and #571)
+and the head, both the same `dev` build, `--clang-mode -fsyntax-only`. The
+host is shared and was not idle: the load average was 1.85 at the start
+and rose to 18 during the runs (5.4 at the end).
+
+| unit | flags | base min / median user s | head min / median user s | head vs base (min) | peak RSS base / head |
+| --- | --- | --- | --- | ---: | --- |
+| sqlite3.c | -w | 4.28 / 7.43 | 4.12 / 7.73 | -3.7% | 355 / 357 MB |
+| sqlite3.c | default | 4.39 / 7.01 | 4.82 / 7.76 | +9.8% | 357 / 366 MB |
+| sqlite3.c | -Wconversion | 4.41 / 7.07 | 4.63 / 8.16 | +5.0% | 358 / 369 MB |
+| zstd_compress.c | -w | 0.98 / 1.29 | 1.00 / 1.32 | +2.0% | 94 / 95 MB |
+| zstd_compress.c | default | 0.96 / 1.31 | 1.10 / 1.34 | +14.6% | 94 / 97 MB |
+| zstd_compress.c | -Wconversion | 0.89 / 1.31 | 0.85 / 1.41 | -4.5% | 94 / 97 MB |
+| redis-module.c | -w | 0.77 / 1.31 | 0.78 / 1.30 | +1.3% | 95 / 97 MB |
+| redis-module.c | default | 0.98 / 1.34 | 0.91 / 1.35 | -7.1% | 95 / 97 MB |
+| redis-module.c | -Wconversion | 1.04 / 1.23 | 1.09 / 1.44 | +4.8% | 95 / 97 MB |
+
+The `-w` rows, where the head does no extra work, move by up to 4%, and the
+default rows move from -7% to +15% across units, so these runs cannot show
+whether default flags cost less than 3%; earlier, default flags cost more
+than `-Wconversion` because each operand went to the evaluator, which they
+no longer do. What the walk still does under default flags, per full
+expression: one step per node (parentheses stripped, the operand's type
+compared with its converted type) and, per implicit conversion between
+types that differ, the string-to-bool and two-enumeration tests and a
+memoized `may_fold` (one lookup per subexpression per full expression);
+only an operand that may fold is evaluated (memoized), since every
+default-on check needs a constant integer operand or two enumerations.
+
 ## Reproduce
 
 ```sh

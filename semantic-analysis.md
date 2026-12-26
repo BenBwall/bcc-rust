@@ -1491,6 +1491,18 @@ arithmetic (`-Wenum-enum-conversion`, `-Wenum-float-conversion`,
 with its approximation), shared with `-Wsign-compare`. A constant's change is
 `-Wconstant-conversion` where the code runs (as `DiagRuntimeBehavior` asks),
 and a floating constant's text is APFloat's (`implicit_conversions/float_text.rs`).
+A warning is given only where bcc has established what Clang establishes:
+an operand that Clang's evaluator may fold (`may_fold`: nothing read or
+called on the way to its value but what the evaluator ignores) and bcc's
+does not is unknown (`value_unknown`), and so is a range computed from one
+(`ConversionState::unknown`, kept with each memoized range); every check
+treats unknown as silence, a missed warning rather than a false one. The
+older checks made as an expression is analyzed (constant, literal and
+int-to-float conversions, `-Wsign-compare`) follow the same rule: none in an
+operand Clang never evaluates or a `_Generic` association, nothing converted
+to an atomic type, no constant conversion of a value a bit-field store
+already truncates, and nothing folded through an undefined operation
+(`folds_undefined`).
 Reports go to their own place (`ReportOrder::AtOwnPlace`) in source order of
 the walk. Clang spells a typedef with its `aka` sugar; bcc's types carry no
 sugar, so its words name the canonical type, as `-Wsign-compare`'s do. GCC's
