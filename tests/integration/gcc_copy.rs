@@ -6,8 +6,10 @@
 //! ignores `copy` without a word, compiles without one too. A code case
 //! compiles three ways (with the copy, plain, with the attribute written)
 //! and bcc's copy gives the code GCC's verdict names wherever bcc's written
-//! attribute changes the code. Nothing differs silently: an access model
-//! differs only with bcc's warning that it ignores `tls_model`.
+//! attribute changes the code; where it does not (`const`, `pure`, `cold`,
+//! `hot`), the copy gives exactly the written attribute's code. A copied
+//! `tls_model` is accepted and not applied, as a written one is: only the
+//! access model may then differ.
 
 #[cfg(test)]
 #[expect(
@@ -28,11 +30,14 @@ mod tests {
     enum Outcome {
         Matched,
         Refused,
-        /// A thread-local access model GCC takes from `tls_model`, which bcc
-        /// ignores with a warning saying so.
-        Diagnosed,
-        /// A code case where bcc gives the attribute written no effect.
-        Unobservable,
+        /// A thread-local access model GCC takes from a copied `tls_model`,
+        /// which bcc accepts and does not apply, written or copied.
+        ModelNotApplied,
+        /// A code case whose attribute bcc gives no effect even when written
+        /// (`const` and `pure` calls bcc does not merge, `cold` and `hot`
+        /// functions it does not place): the copy gives the written code,
+        /// which differs from GCC's as the written attribute's does.
+        EqualsWritten,
         Failed(String),
     }
 
@@ -52,26 +57,26 @@ mod tests {
                 .collect()
         });
         let mut failures = Vec::new();
-        let (mut matched, mut refused, mut diagnosed, mut unobservable) = (0, 0, 0, 0);
+        let (mut matched, mut refused, mut model, mut written) = (0, 0, 0, 0);
         for outcome in outcomes {
             match outcome {
                 | Outcome::Matched => matched += 1,
                 | Outcome::Refused => refused += 1,
-                | Outcome::Diagnosed => diagnosed += 1,
-                | Outcome::Unobservable => unobservable += 1,
+                | Outcome::ModelNotApplied => model += 1,
+                | Outcome::EqualsWritten => written += 1,
                 | Outcome::Failed(failure) => failures.push(failure),
             }
         }
-        println!(
-            "{matched} matched, {refused} refused, {diagnosed} diagnosed, {unobservable} \
-             unobservable"
+        let summary = format!(
+            "{matched} matched, {refused} refused, {model} with the access model not applied, \
+             {written} equal to the written attribute"
         );
+        println!("{summary}");
         assert!(failures.is_empty(), "{}", failures.join("\n"));
         // The cases cover every outcome, and most give GCC's effect.
         assert!(
-            matched > 900 && refused > 100 && diagnosed > 0 && unobservable < 40,
-            "{matched} matched, {refused} refused, {diagnosed} diagnosed, {unobservable} \
-             unobservable"
+            matched > 900 && refused > 100 && model > 0 && written < 40,
+            "{summary}"
         );
     }
 
@@ -143,7 +148,8 @@ mod tests {
         if found == expected {
             return Outcome::Matched;
         }
-        // Only the access model differs, and bcc says it ignores the model.
+        // Only the access model differs, from a `tls_model` bcc does not
+        // apply.
         let other = |rows: &[&str]| -> Vec<String> {
             rows.iter()
                 .filter(|row| !row.starts_with("tls "))
@@ -151,10 +157,8 @@ mod tests {
                 .collect()
         };
         let found_rows: Vec<&str> = found.iter().map(String::as_str).collect();
-        if other(&found_rows) == other(&expected)
-            && stderr.contains("'tls_model' attribute ignored")
-        {
-            return Outcome::Diagnosed;
+        if other(&found_rows) == other(&expected) && source.contains("tls_model(") {
+            return Outcome::ModelNotApplied;
         }
         Outcome::Failed(format!("{name}: GCC {expected:?}, bcc {found:?}"))
     }
@@ -189,7 +193,15 @@ mod tests {
         }
         let (copied, plain, written) = (&facts[0], &facts[1], &facts[2]);
         if written == plain {
-            return Outcome::Unobservable;
+            let attribute = name.split('.').nth(1).unwrap_or("");
+            return if copied == written && matches!(attribute, "const" | "pure" | "cold" | "hot") {
+                Outcome::EqualsWritten
+            } else {
+                Outcome::Failed(format!(
+                    "{name}: bcc's written attribute changes nothing; copy {copied}, written \
+                     {written}"
+                ))
+            };
         }
         let expected = if verdict == "written" { written } else { plain };
         if copied == expected {
