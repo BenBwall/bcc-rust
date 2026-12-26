@@ -452,7 +452,7 @@ pub(super) fn plan(invocation: &Invocation) -> Result<Plan, MainError> {
         intel.apply(&invocation.name, &mut common, target);
     }
     common.append(&mut state.bcc);
-    let x86 = X86Features::from_options(&x86_options.iter().copied(), true);
+    let x86 = state.x86_features(&x86_options, &mut common);
     if x86.unknown_vector_abi() == Some(32) {
         common.push(UNKNOWN_VECTOR_ABI.into());
     }
@@ -1132,6 +1132,17 @@ struct State {
     /// The arguments clang-cl's driver hands to no job, as it shows them,
     /// which it reports after everything else (`own_options`).
     unused:                  Vec<String>,
+    /// The last `/arch:` value that selects features, which bcc reads as
+    /// `--msvc-arch=` unless a `-march=` replaces it.
+    msvc_arch:               Option<String>,
+    /// The last `/arch:` value as written, valid or not, which clang-cl's
+    /// `/vlen=` is checked against.
+    arch_written:            Option<String>,
+    /// clang-cl's last `/arch:` is a value it does not take for x86-64.
+    arch_invalid:            bool,
+    /// clang-cl's warnings about `/arch:` values it does not take for
+    /// x86-64, reported with [`State::unused`].
+    arch_warnings:           Vec<String>,
     /// How clang-cl reports [`State::unused`]
     /// ([`unused_argument_severity`]).
     unused_severity:         DriverSeverity,
@@ -1254,6 +1265,10 @@ impl Default for State {
             exceptions:              ClangClExceptions::default(),
             openmp:                  None,
             unused:                  Vec::new(),
+            msvc_arch:               None,
+            arch_written:            None,
+            arch_invalid:            false,
+            arch_warnings:           Vec::new(),
             unused_severity:         DriverSeverity::Warning,
             option_ignored:          Vec::new(),
             quiet_driver:            false,
@@ -1609,7 +1624,6 @@ impl State {
             | "permissive-"
             | "Qpar"
             | "Qpar-"
-            | "arch:SSE2"
             | "fp:contract"
             | "volatile:iso"
             | "Zc:preprocessor"
@@ -1716,13 +1730,8 @@ impl State {
                     self.ignored(invocation, option, "bcc does not emit run-time checks");
                 } else if option.starts_with("Qspectre") {
                     self.ignored(invocation, option, "bcc does not emit Spectre mitigations");
-                } else if option.starts_with("arch:") {
-                    self.unsupported(
-                        invocation,
-                        option,
-                        "bcc generates baseline x86-64 (SSE2) code and does not define the \
-                         extension's macros",
-                    );
+                } else if let Some(value) = option.strip_prefix("arch:") {
+                    self.arch(invocation, option, value);
                 } else if [
                     "wd",
                     "we",
@@ -1965,6 +1974,79 @@ impl State {
         if !self.quiet_driver {
             invocation.warning(message);
         }
+    }
+
+    /// `/arch:VALUE`, of which the last decides. clang-cl takes for x86-64
+    /// the values its warning about any other lists (`AVX2`; not `SSE2`),
+    /// each selecting a processor's features and macros as `-march=` does,
+    /// which a `-march=` replaces whatever the order; bcc reads them from
+    /// Clang's table (`target/x86_features/processors/clang.rs`). `cl` takes
+    /// `SSE2`, its default, and `AVX`, `AVX2` and `AVX512` with the same
+    /// features and only the `__AVX*__` macros it documents; bcc refuses its
+    /// `SSE4.2`, `AVX10.1` and `AVX10.2`, and warns of any other value as of
+    /// an unknown option (D9002).
+    /// Microsoft C++ documentation, "/arch (x64)"; Clang's `getX86TargetCPU`
+    /// (`clang/lib/Driver/ToolChains/Arch/X86.cpp`).
+    fn arch(&mut self, invocation: &Invocation, option: &str, value: &str) {
+        self.arch_written = Some(value.to_owned());
+        if invocation.personality.is_clang_cl() {
+            self.arch_invalid = !crate::target::is_msvc_arch(value);
+            if crate::target::is_msvc_arch(value) {
+                self.msvc_arch = Some(value.to_owned());
+            } else {
+                self.msvc_arch = None;
+                self.arch_warnings.push(format!(
+                    "ignoring invalid /arch: argument '{value}'; for 64-bit expected one of {}",
+                    crate::target::MSVC_ARCH_VALID
+                ));
+            }
+            return;
+        }
+        match value {
+            | "SSE2" => self.msvc_arch = None,
+            | "AVX" | "AVX2" | "AVX512" => self.msvc_arch = Some(value.to_owned()),
+            | "SSE4.2" | "AVX10.1" | "AVX10.2" => self.unsupported(
+                invocation,
+                option,
+                "bcc does not know the macros cl defines for it",
+            ),
+            | _ => super::print(
+                &format!(
+                    "{} : Command line warning D9002 : ignoring unknown option '/{option}'\n",
+                    invocation.name
+                ),
+                true,
+            ),
+        }
+    }
+
+    /// The features of clang-cl's `-m` and `-march=` options, `x86_options`,
+    /// over the last `/arch:`, which a `-march=` replaces and which bcc reads
+    /// as a processor ahead of the `-m` options, which outrank it wherever
+    /// they stand: `common` gets its `--msvc-arch=`.
+    fn x86_features(&self, x86_options: &[&str], common: &mut Vec<OsString>) -> X86Features {
+        // A last `/arch:` clang-cl does not take leaves no processor at all,
+        // as `-march=` alone does: no `__k8` and no `__FXSR__`.
+        let arch = if x86_options
+            .iter()
+            .any(|option| option.starts_with("-march="))
+        {
+            None
+        } else if let Some(value) = &self.msvc_arch {
+            Some(format!("{}{value}", crate::target::MSVC_ARCH))
+        } else if self.arch_invalid {
+            Some("-march=".to_owned())
+        } else {
+            None
+        };
+        if let Some(option) = &arch {
+            common.push(option.into());
+        }
+        let options = arch
+            .iter()
+            .map(String::as_str)
+            .chain(x86_options.iter().copied());
+        X86Features::from_options(&options, true)
     }
 
     /// Refuses an option `cl` knows that bcc does not implement and that
