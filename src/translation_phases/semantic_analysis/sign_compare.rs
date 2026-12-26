@@ -346,20 +346,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // Clang may take both for integer constant expressions where bcc
         // does not (an overflowing shift is one to it), and then compares
         // quietly; bcc stays quiet too rather than warn where Clang may not.
-        if self.may_fold(left.expression) && self.may_fold(right.expression) {
+        if [left.expression, right.expression]
+            .into_iter()
+            .all(|operand| self.may_fold(operand) && !self.refused_constant(operand))
+        {
             return true;
         }
-        // Nor does bcc know what Clang makes of a constant operand folded
-        // through an undefined operation.
-        for operand in [left.expression, right.expression] {
-            if self.may_fold(operand) && self.folds_undefined(operand) {
+        // The signed operand's range starts from its value, which Clang's
+        // evaluator finds ignoring side effects (a comma's left operand):
+        // bcc's folded value, else its evaluation; a value bcc cannot
+        // establish leaves the comparison quiet.
+        if let Some(value) = signed.integer.and_then(Integer::to_i128) {
+            if value >= 0 {
                 return true;
             }
-        }
-        // The signed operand's range starts from its value, which Clang's
-        // evaluator finds ignoring side effects (a comma's left operand); a
-        // value bcc cannot establish leaves the comparison quiet.
-        if self.may_fold(signed.expression) {
+        } else if self.may_fold(signed.expression) {
             match self.evaluate_ignoring_side_effects(signed.expression) {
                 | Some(super::emission::Value::Integer(value))
                     if value.to_i128().is_some_and(|value| value >= 0) =>
@@ -522,9 +523,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 // walk's evaluation does.
                 let condition = c.condition_expression;
                 let taken = self.folded_condition(condition).or_else(|| {
-                    if !self.implicit_conversions.walking {
-                        return None;
-                    }
                     let taken = self.walk_condition_truth(condition);
                     if taken.is_none() && self.value_unknown(condition) {
                         self.implicit_conversions.unknown = true;
@@ -592,8 +590,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// may be such a constant and that bcc cannot fold makes the range
     /// computed from it unknown ([`Self::value_unknown`]).
     fn clang_constant_operand(&mut self, e: &'tu Expression<'tu>) -> Option<i128> {
-        let info = self.expression_info(e);
-        if let Some(value) = info.integer.filter(|_| info.ice) {
+        if self.refused_constant(e) {
+            return None;
+        }
+        // bcc's folded value, a signed overflow's included, as Clang's.
+        if let Some(value) = self.expression_info(e).integer {
             return value.to_i128();
         }
         if !self.may_fold(e) {

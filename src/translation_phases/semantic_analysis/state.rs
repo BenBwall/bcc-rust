@@ -183,6 +183,7 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             reachability: super::reachability::ReachabilityState::new(scratch),
             implicit_conversions: super::implicit_conversions::ConversionState::new(
                 scratch,
+                configuration.compiler_identity().rules() == crate::configuration::RuleSet::Clang,
                 configuration.compiler_identity().rules() == crate::configuration::RuleSet::Clang
                     && (pragmas
                         || super::implicit_conversions::WALKED_GROUPS

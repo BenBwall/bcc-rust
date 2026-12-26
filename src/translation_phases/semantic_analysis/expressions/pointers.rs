@@ -905,13 +905,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         // walk reaches (`Sema::CheckImplicitConversions`); the walk steps
         // into the association a `_Generic` selects alone, which waits for
         // the selection ([`Self::warn_if_selected`]).
-        let clang = self.context.configuration.compiler_identity().rules()
-            == crate::configuration::RuleSet::Clang;
+        let clang = self.implicit_conversions.clang;
         if self.context.configuration.float_conversion_rules() == crate::configuration::RuleSet::Gcc
             || !matches!(self.types.nodes[target.index], TypeKind::Scalar(_))
             || self.integer_type(target).is_none()
             || self.conversion_in_system_macro()
-            || (clang && self.in_unevaluated_operand())
         {
             return;
         }
@@ -1019,6 +1017,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.wide.display(stored)
             )
         };
+        if clang && self.in_unevaluated_operand() {
+            return;
+        }
         let text = self.context.string_cache.intern(text);
         let kind =
             crate::translation_phases::semantic_analysis::SemanticErrorKind::LiteralConversion(

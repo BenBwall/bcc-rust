@@ -214,6 +214,9 @@ pub(super) struct ConversionState<'tu, 's> {
     pub(super) start:    (usize, bool),
     /// The same for the full expressions that hold nested ones.
     pub(super) nested:   ArenaVec<'s, (usize, bool)>,
+    /// Whether Clang's rules apply, kept to spare asking the configuration
+    /// at every conversion.
+    pub(super) clang:    bool,
 }
 
 /// A constant a bit-field store changes ([`Analyzer::bit_field_truncation`]).
@@ -241,8 +244,14 @@ enum Finished {
 }
 
 impl<'s> ConversionState<'_, 's> {
-    pub(super) fn new(scratch: &'s crate::util::bump::Bump, on: bool, full: bool) -> Self {
+    pub(super) fn new(
+        scratch: &'s crate::util::bump::Bump,
+        clang: bool,
+        on: bool,
+        full: bool,
+    ) -> Self {
         Self {
+            clang,
             on,
             full: on && full,
             start: (0, false),
@@ -398,7 +407,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         bit_field
             || (start..self.conversions.len()).any(|index| {
                 let conversion = self.conversions[index];
-                self.candidate_conversion(conversion.expression, conversion.ty)
+                // A load or decay changes no value.
+                !matches!(
+                    conversion.kind,
+                    super::ConversionKind::Lvalue
+                        | super::ConversionKind::ArrayDecay
+                        | super::ConversionKind::FunctionDecay
+                ) && self.candidate_conversion(conversion.expression, conversion.ty)
             })
     }
 
@@ -1178,10 +1193,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 
     /// Whether `info` is an integer constant expression to Clang
     /// (`CheckICE`): bcc's, except that Clang also asks it of the arm of a
-    /// `?:` a constant condition does not take.
+    /// `?:` a constant condition does not take, and refuses what
+    /// [`Self::refused_constant`] names.
     /// C99: §6.6 paragraph 6, p. 95; PDF p. 107.
-    pub(super) fn clang_ice(&self, info: super::ExpressionInfo<'tu>) -> bool {
-        if !info.ice {
+    pub(super) fn clang_ice(&mut self, info: super::ExpressionInfo<'tu>) -> bool {
+        if !info.ice || self.refused_constant(info.expression) {
             return false;
         }
         let mut work = ArenaVec::new_in(self.scratch);
@@ -1224,14 +1240,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         self.float_constant(e).is_some()
     }
 
-    /// Whether folding `e` meets what bcc folds to a value and Clang's
-    /// integer constant expression (`getIntegerConstantExpr`,
-    /// `CheckEvalInICE`) refuses: a floating value converted to an integer
-    /// type that cannot hold it, a shift by a count at least the width of
-    /// the promoted left operand or negative, a comma, or `nullptr`.
-    /// C99: §6.3.1.4 paragraph 1, p. 43; PDF p. 55; §6.5.7 paragraph 3,
-    /// p. 84; PDF p. 96.
-    pub(super) fn folds_undefined(&mut self, e: &'tu Expression<'tu>) -> bool {
+    /// Whether Clang's integer constant expression (`CheckICE`, through
+    /// `getIntegerConstantExpr`) refuses `e`, which bcc may fold all the
+    /// same: a comma, `nullptr`, a floating operand that is no floating
+    /// constant cast to an integer type, or such a cast of a value out of
+    /// the integer's range, which is undefined. An oversized shift or a
+    /// signed overflow Clang folds with a note, and keeps.
+    /// C99: §6.6 paragraphs 3 and 6, p. 95; PDF p. 107; §6.3.1.4
+    /// paragraph 1, p. 43; PDF p. 55.
+    pub(super) fn refused_constant(&mut self, e: &'tu Expression<'tu>) -> bool {
         let mut work = ArenaVec::new_in(self.scratch);
         work.push(e);
         while let Some(e) = work.pop() {
@@ -1241,12 +1258,23 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     operand_expression, ..
                 } => {
                     let target = self.expression_info(e).ty;
-                    if let Some((bits, signed)) = self.integer_type(target)
-                        && let Some(Value::Floating(value)) =
-                            self.evaluate_ignoring_side_effects(operand_expression)
-                        && floating_to_integer(value.real, bits, signed).is_none()
+                    let operand = self.stripped(operand_expression);
+                    if self.integer_type(target).is_some()
+                        && self
+                            .float_semantics(self.expression_info(operand).ty)
+                            .is_some()
                     {
-                        return true;
+                        if !matches!(operand.kind, E::Constant(_)) {
+                            return true;
+                        }
+                        if let Some((bits, signed)) = self.integer_type(target)
+                            && let Some(Value::Floating(value)) =
+                                self.evaluate_ignoring_side_effects(operand)
+                            && floating_to_integer(value.real, bits, signed).is_none()
+                        {
+                            return true;
+                        }
+                        continue;
                     }
                     work.push(operand_expression);
                 },
@@ -1254,26 +1282,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | E::Binary {
                     operator: B::Comma, ..
                 } => return true,
+                | E::Constant(_) if self.float_semantics(self.expression_info(e).ty).is_some() =>
+                    return true,
                 | E::Binary {
-                    operator,
                     left_expression,
                     right_expression,
+                    ..
                 } => {
-                    if matches!(
-                        operator,
-                        B::LeftShift
-                            | B::RightShift
-                            | B::LeftShiftAssignment
-                            | B::RightShiftAssignment
-                    ) && let Some((bits, _)) = self.integer_type(self.expression_info(e).ty)
-                        && let Some(count) = self
-                            .expression_info(right_expression)
-                            .integer
-                            .and_then(super::Integer::to_i128)
-                        && (count < 0 || count >= i128::from(bits))
-                    {
-                        return true;
-                    }
                     work.push(left_expression);
                     work.push(right_expression);
                 },
@@ -1370,9 +1385,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | E::Cast {
                 operand_expression, ..
             } => self.may_fold(operand_expression),
+            // A condition the evaluator folds decides which arm it reads.
             | E::Conditional(c) | E::OmittedConditional(c) =>
-                self.may_fold(c.condition_expression)
-                    && (self.may_fold(c.then_expression) || self.may_fold(c.else_expression)),
+                match self.walk_condition_truth(c.condition_expression) {
+                    | Some(true) => self.may_fold(c.then_expression),
+                    | Some(false) => self.may_fold(c.else_expression),
+                    | None =>
+                        self.may_fold(c.condition_expression)
+                            && (self.may_fold(c.then_expression)
+                                || self.may_fold(c.else_expression)),
+                },
             | E::Builtin(builtin) => builtin.operands.iter().all(|operand| match *operand {
                 | SyntaxOperand::Expression(operand) => self.may_fold(operand),
                 | _ => true,
@@ -1382,10 +1404,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 arguments,
             } => {
                 // A builtin Clang folds, as `__builtin_expect` or
-                // `__builtin_ffs`, named as a function.
-                matches!(self.stripped(function_expression).kind, E::Identifier(name)
-                    if self.context.string_cache.at(name.name).starts_with("__builtin"))
-                    && arguments.iter().all(|&argument| self.may_fold(argument))
+                // `__builtin_ffs`, named as a function; `__builtin_constant_p`
+                // folds whatever its operand.
+                match self.stripped(function_expression).kind {
+                    | E::Identifier(name) => {
+                        let name = self.context.string_cache.at(name.name);
+                        name == "__builtin_constant_p"
+                            || (name.starts_with("__builtin")
+                                && arguments.iter().all(|&argument| self.may_fold(argument)))
+                    },
+                    | _ => false,
+                }
             },
             | _ => false,
         };

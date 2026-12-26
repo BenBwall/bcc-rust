@@ -106,6 +106,20 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         {
             return;
         }
+        // A comma's value is its right operand's, checked as itself
+        // (`CheckCommaOperand`).
+        let mut source = source;
+        loop {
+            match source.expression.kind {
+                | E::Parenthesized { expression }
+                | E::Binary {
+                    operator: crate::translation_phases::parsing::syntax::BinaryOperator::Comma,
+                    right_expression: expression,
+                    ..
+                } => source = self.expression_info(expression),
+                | _ => break,
+            }
+        }
         // A builtin integer type: Clang checks no enumeration nor `_BitInt`
         // here (`BuiltinType::isInteger`).
         if !self.builtin_integer(source.ty) || self.enum_tag(source.ty).is_some() {
@@ -127,7 +141,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // value out of the integer's range or shifts past the width, nor a
         // comma or a null pointer comparison, which are no such expression.
         // C99: §6.6 paragraphs 3 and 6, p. 95; PDF p. 107.
-        let integer = integer.filter(|_| !self.folds_undefined(source.expression));
+        let integer = integer.filter(|_| !self.refused_constant(source.expression));
         let Some(value) = integer.filter(|value| value.wide.is_none()) else {
             return;
         };
