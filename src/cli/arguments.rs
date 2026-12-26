@@ -1155,6 +1155,8 @@ impl Cli {
         let clang = CompilerIdentity::from(self.compiler_identity) != CompilerIdentity::Gcc;
         let triple = self.target.triple();
         let mut failed = false;
+        let mut arch = None;
+        let mut tune = None;
         for option in &self.language_option {
             let option = option.as_str();
             if self.target.is_wasm() {
@@ -1191,9 +1193,12 @@ impl Cli {
                 }
                 continue;
             }
-            let Some(fault) = crate::target::processor_option_fault(option, clang) else {
-                continue;
-            };
+            // The driver's words come first, in order: Clang's refusal of
+            // `-mcpu=` for x86, GCC's deprecation of it and GCC's missing
+            // names. The compiler proper then checks the last `-march=` and
+            // the last `-mtune=` (GCC's `-mcpu=` among them), in that order,
+            // unless the driver failed; Clang checks the tuning only after
+            // a processor it takes.
             if let Some(name) = option.strip_prefix("-mcpu=") {
                 if clang {
                     // Clang's driver warns of the empty value before it
@@ -1216,22 +1221,47 @@ impl Cli {
                     failed = true;
                     continue;
                 }
-                // GCC's driver warns of its deprecated `-mcpu=`, then reads
-                // it as `-mtune=`, which reports its own fault.
-                report(self, Severity::Warning, format_args!("{fault}"));
-                let Some(fault) = (if name.is_empty() {
-                    Some(crate::target::ProcessorFault::missing("-mcpu="))
+                if let Some(fault) = crate::target::processor_option_fault(option, clang) {
+                    self.report_processor_fault(&fault);
+                }
+                if name.is_empty() {
+                    let fault = crate::target::ProcessorFault::missing("-mcpu=");
+                    self.report_processor_fault(&fault);
+                    failed = true;
                 } else {
-                    crate::target::processor_fault("-mtune=", name, false)
-                }) else {
-                    continue;
-                };
-                self.report_processor_fault(&fault);
-                failed |= fault.error;
+                    tune = Some(("-mtune=", name));
+                }
                 continue;
             }
+            let Some((switch, name)) = ["-march=", "-mtune="]
+                .into_iter()
+                .find_map(|switch| Some((switch, option.strip_prefix(switch)?)))
+            else {
+                continue;
+            };
+            if let Some(fault) =
+                crate::target::processor_fault(switch, name, clang).filter(|fault| fault.driver)
+            {
+                self.report_processor_fault(&fault);
+                failed |= fault.error;
+            } else if switch == "-march=" {
+                arch = Some((switch, name));
+            } else {
+                tune = Some((switch, name));
+            }
+        }
+        if failed {
+            return true;
+        }
+        for (switch, name) in [arch, tune].into_iter().flatten() {
+            let Some(fault) = crate::target::processor_fault(switch, name, clang) else {
+                continue;
+            };
             self.report_processor_fault(&fault);
             failed |= fault.error;
+            if clang && failed {
+                break;
+            }
         }
         failed
     }

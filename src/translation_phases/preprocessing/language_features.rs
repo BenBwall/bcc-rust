@@ -1479,7 +1479,12 @@ pub(super) fn with_identity_macros<'a>(
         }
     }
     let (removed, added) = x86.processor_macros();
-    for name in removed.iter().filter(|_| !msvc) {
+    for name in removed
+        .iter()
+        .copied()
+        .chain(x86.baseline_removed())
+        .filter(|_| !msvc)
+    {
         _ = writeln!(out, "#undef {name}");
     }
     for name in added.filter(|_| !msvc) {

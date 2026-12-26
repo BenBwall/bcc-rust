@@ -265,12 +265,44 @@ mod tests {
             "{}",
             text(&output.stderr)
         );
+        // GCC's driver warns of `-mcpu=` before `cc1` reports anything, and
+        // `cc1` checks the last `-march=` before the last `-mtune=`.
+        let output = bcc(&[
+            linux,
+            "--compiler-identity=gcc",
+            "-mtune=foo",
+            "-march=bar",
+            "-mcpu=baz",
+        ]);
+        let lines: Vec<String> = text(&output.stderr)
+            .lines()
+            .filter(|line| !line.contains("note:"))
+            .map(str::to_owned)
+            .collect();
+        assert!(lines.len() == 3, "{lines:?}");
+        assert!(
+            lines[0].contains("warning: '-mcpu=' is deprecated"),
+            "{lines:?}"
+        );
+        assert!(
+            lines[1].contains("error: bad value 'bar' for '-march='"),
+            "{lines:?}"
+        );
+        assert!(
+            lines[2].contains("error: bad value 'baz' for '-mtune='"),
+            "{lines:?}"
+        );
         // Clang's `-march=` without a name leaves the target without
         // processor macros, as with no processor at all.
         let output = bcc(&[linux, "-march="]);
         assert!(output.status.success(), "{}", text(&output.stderr));
         let found = defined(&output);
-        assert!(!found.contains("__k8") && !found.contains("__k8__") && found.contains("__SSE2__"));
+        assert!(
+            !found.contains("__k8")
+                && !found.contains("__k8__")
+                && !found.contains("__FXSR__")
+                && found.contains("__SSE2__")
+        );
     }
 
     /// A later option outranks an earlier one, in both orders: `-mno-avx2`

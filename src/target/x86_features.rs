@@ -232,11 +232,77 @@ const BASELINE_MACROS: [(u8, &str); 6] = [
 
 /// The length of a buffer that holds LLVM's feature string for every feature
 /// of [`COMMAND_LINE`] at once ([`X86Features::llvm_features`]).
-pub(crate) const LLVM_FEATURES_BYTES: usize = 512;
+pub(crate) const LLVM_FEATURES_BYTES: usize = 1024;
 
 /// The features x86-64 always has. An attribute may name them; turning one
 /// off is something bcc does not compile ([`FunctionTarget::refused`]).
 const BASELINE: [&str; 5] = ["x87", "mmx", "fxsr", "sse", "sse2"];
+
+/// The feature list bcc hands LLVM for the features `enabled` and those
+/// explicitly `disabled`, on a processor name that brings `cpu_brings`: the
+/// features to turn on and those to turn off. LLVM turns on with a feature
+/// everything it implies (`vaes` brings `avx2`, `x86-64-v2` brings
+/// `crc32`), which the identity's compiler may have off (GCC keeps VAES
+/// after `-mno-avx2`), so the list is closed under LLVM's implications: a
+/// feature on whose closure leaves `enabled` is turned off instead, as is
+/// everything the processor name brings beyond what stays on. What LLVM
+/// then has on is within `enabled`. The macros keep the identity's
+/// compiler's features; bcc's intrinsics of a feature turned off this way
+/// (VAES, VPCLMULQDQ) are written over the 128-bit instructions and need
+/// none of what it implies.
+fn llvm_list(enabled: u128, disabled: u128, cpu_brings: u128) -> (u128, u128) {
+    let on = llvm_usable(enabled);
+    // What a feature kept covers stays on in LLVM, whatever the options say:
+    // turning it off would take the feature with it.
+    let covered = covered_by(on);
+    let off = (disabled | (enabled & !on) | (cpu_brings & !on)) & !covered;
+    (on & !off, off)
+}
+
+/// The features whose instructions `features` include in an encoding of
+/// their own, which LLVM implies with them and GCC does not: AVX-512
+/// Foundation has EVEX forms of the FMA instructions and of the half-float
+/// conversions (`VFMADD*`, `VCVTPH2PS`), which GCC 14 emits under `-mavx512f
+/// -mno-fma` too. Intel SDM Vol. 1, §15.2 "Detection of AVX-512 Foundation
+/// Instructions"; Vol. 2, `VFMADD132PD` and `VCVTPH2PS`, EVEX forms.
+const fn covered_by(features: u128) -> u128 {
+    if features & AVX512F != 0 {
+        FMA | F16C
+    } else {
+        0
+    }
+}
+
+/// The features of `enabled` whose closure under LLVM's implications
+/// (`processors::llvm::IMPLIES`) stays within the others kept, to a fixed
+/// point, since one left out may leave out another.
+fn llvm_usable(enabled: u128) -> u128 {
+    let mut usable = enabled;
+    loop {
+        let mut next = usable;
+        let mut rest = usable;
+        while rest != 0 {
+            let bit = rest.trailing_zeros() as usize;
+            rest &= rest - 1;
+            let own = covered_by(processors::llvm::IMPLIES[bit] & usable);
+            if processors::llvm::IMPLIES[bit] & !(usable | own) != 0 {
+                next &= !(1 << bit);
+            }
+        }
+        if next == usable {
+            return usable;
+        }
+        usable = next;
+    }
+}
+
+/// The features LLVM's processor `name` brings beyond the baseline, by
+/// `table.rs` bit; none for a name the table lacks.
+fn llvm_cpu_brings(name: &str) -> u128 {
+    processors::llvm::CPUS
+        .binary_search_by(|&(cpu, _)| cpu.cmp(name))
+        .map_or(0, |row| processors::llvm::CPUS[row].1)
+}
 
 /// An empty slot of [`FunctionTarget`]'s `named_order`.
 const NO_FEATURE: u8 = u8::MAX;
@@ -438,6 +504,11 @@ impl X86Features {
             x87_math:          false,
             rebuilds:          false,
         };
+        // GCC reads a `target` over the command line's options as they
+        // came out, a feature `-march=` brought by default included: CRC32
+        // stays after `no-sse4.2`, EVEX512 after `knl`'s `no-avx512f`
+        // (`tests/fixtures/x86_processors/gcc-pragma.list`).
+        target.settle();
         target.read(text);
         target
     }
@@ -478,7 +549,7 @@ impl X86Features {
             | "x86-64-v2" => (Some(Cpu::V2), V2 | self.architecture_crc32()),
             | "x86-64-v3" => (Some(Cpu::V3), V3 | self.architecture_crc32()),
             | "x86-64-v4" => (Some(Cpu::V4), V4 | self.architecture_crc32()),
-            | "native" => (Some(Cpu::Native), native()),
+            | "native" => (Some(Cpu::Native), self.native_features()),
             | _ => match named {
                 | Some((row, features)) =>
                     (Some(Cpu::Named(row)), self.processor_features(features)),
@@ -648,10 +719,39 @@ impl X86Features {
         }
     }
 
+    /// The host's features as `-march=native`'s defaults, by the rules of a
+    /// named processor ([`Self::processor_features`]): the host's SSE4.2
+    /// brings CRC32, its own in Clang and a default in GCC, and its AVX512F
+    /// EVEX512, its own in GCC, so `-mno-sse4.2` keeps `__CRC32__` in Clang
+    /// and `-mno-avx512f` `__EVEX512__` in GCC, as both compilers do.
+    fn native_features(self) -> u128 {
+        let mut host = native();
+        if host & SSE4_2 != 0 {
+            host |= CRC32;
+        }
+        if !self.clang && host & AVX512F != 0 {
+            host |= EVEX512;
+        }
+        self.processor_features(host)
+    }
+
     /// `-march=x86-64-v2` has CRC32 of its own in Clang, and from SSE4.2 alone
     /// in GCC.
     const fn architecture_crc32(self) -> u128 {
         if self.clang { CRC32 } else { 0 }
+    }
+
+    /// The features the processor name LLVM's target machine gets brings
+    /// (`x86-64-v3`, the host's under `-march=native`), beyond the baseline;
+    /// a named processor's or `/arch:`'s features reach it one by one.
+    pub(crate) fn llvm_cpu_brings(self) -> u128 {
+        match self.cpu {
+            | Some(Cpu::V2) => llvm_cpu_brings("x86-64-v2"),
+            | Some(Cpu::V3) => llvm_cpu_brings("x86-64-v3"),
+            | Some(Cpu::V4) => llvm_cpu_brings("x86-64-v4"),
+            | Some(Cpu::Native) => native_name().map_or(0, llvm_cpu_brings),
+            | Some(Cpu::Named(_) | Cpu::Listed) | None => 0,
+        }
     }
 
     pub(crate) const fn cpu(self) -> Option<Cpu> {
@@ -727,6 +827,16 @@ impl X86Features {
             .chain(evex256.then_some("__EVEX256__"))
     }
 
+    /// The baseline macro these options take away: Clang's `__FXSR__`, with no
+    /// processor at all (`-march=` alone).
+    pub(crate) const fn baseline_removed(self) -> Option<&'static str> {
+        if self.no_processor {
+            Some("__FXSR__")
+        } else {
+            None
+        }
+    }
+
     /// The processor macros these options change in the target definitions:
     /// those to undefine, and those to define. Clang's `-march=` replaces the
     /// target's (`__k8`, `__k8__`, `__tune_k8__`) with its processor's, and
@@ -797,17 +907,31 @@ impl X86Features {
     pub(crate) fn llvm_features(self, buffer: &mut [u8; LLVM_FEATURES_BYTES]) -> &CStr {
         let mut length = 0;
         let enabled = self.enabled();
-        let off = self.decided & !enabled;
-        for bit in COMMAND_LINE {
-            let sign: &[u8] = match (off & bit != 0, enabled & bit != 0) {
-                | (true, _) => b"-",
-                | (_, true) => b"+",
-                | _ => continue,
-            };
+        // Closed under LLVM's implications ([`llvm_list`]): what LLVM may
+        // be given on, and what it must be told is off.
+        let (on, off) = llvm_list(enabled, self.decided & !enabled, self.llvm_cpu_brings());
+        let mut push = |sign: &[u8], bit: u128| {
             let name = FEATURES[index(bit)].llvm.unwrap_or_default();
             for byte in [sign, name.as_bytes(), b","].concat_bytes() {
                 buffer[length] = byte;
                 length += 1;
+            }
+        };
+        for bit in COMMAND_LINE {
+            if off & bit != 0 {
+                push(b"-", bit);
+            } else if on & bit != 0 {
+                push(b"+", bit);
+            }
+        }
+        // What the processor name brings beyond those, which the
+        // identity's compiler has off (`cx16` is decided below).
+        let mut rest = off & !COMMAND_LINE_MASK & !CX16;
+        while rest != 0 {
+            let bit = rest.isolate_lowest_one();
+            rest &= rest - 1;
+            if FEATURES[index(bit)].llvm.is_some() {
+                push(b"-", bit);
             }
         }
         // `cmpxchg16b`, which LLVM inlines 16-byte atomics with: as asked,
@@ -964,8 +1088,15 @@ impl FunctionTarget {
         let features = &mut self.features;
         let compiler = usize::from(features.clang);
         features.cpu = Some(Cpu::Named(row));
-        features.architecture =
-            features.processor_features(PROCESSORS[usize::from(row)].features[compiler]);
+        let own = PROCESSORS[usize::from(row)].features[compiler];
+        // GCC's `x86-64-v4` has EVEX512 by default with AVX512F, as on the
+        // command line (`V4`).
+        let own = if PROCESSORS[usize::from(row)].name == "x86-64-v4" {
+            own & !features.evex512_by_default(own)
+        } else {
+            own
+        };
+        features.architecture = features.processor_features(own);
         features.unknown_cpu = false;
         features.ignored_cpu = 0;
         // The processor's macros, and its tuning unless a `tune=` follows,
@@ -1252,14 +1383,24 @@ impl CodeFeatures {
 
     /// LLVM's names of the features on (`true`) and explicitly off, in table
     /// order; GCC's features without an LLVM name are left out.
-    pub(crate) fn llvm_features(&self) -> impl Iterator<Item = (bool, &'static str)> {
-        let (enabled, disabled) = (self.enabled, self.disabled);
+    /// LLVM's names of the features on (`true`) and off, closed under
+    /// LLVM's implications over the processor LLVM gets ([`llvm_list`]):
+    /// the `arch=` one, else the machine's, whose features `machine` says
+    /// ([`X86Features::llvm_cpu_brings`]).
+    pub(crate) fn llvm_features(
+        &self,
+        machine: u128,
+    ) -> impl Iterator<Item = (bool, &'static str)> {
+        let brings = self.cpu.map_or(machine, |row| {
+            llvm_cpu_brings(PROCESSORS[usize::from(row)].llvm.unwrap_or("x86-64"))
+        });
+        let (on, off) = llvm_list(self.enabled, self.disabled, brings);
         FEATURES
             .iter()
             .enumerate()
             .filter_map(move |(bit, feature)| {
-                let on = enabled >> bit & 1 != 0;
-                let off = disabled >> bit & 1 != 0;
+                let off = off >> bit & 1 != 0;
+                let on = !off && on >> bit & 1 != 0;
                 feature.llvm.filter(|_| on || off).map(|name| (on, name))
             })
     }

@@ -10,6 +10,7 @@
 
 mod clang;
 mod gcc;
+pub(super) mod llvm;
 
 pub(crate) use clang::{
     MSVC_ARCH_VALID,

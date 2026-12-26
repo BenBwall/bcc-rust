@@ -1135,6 +1135,11 @@ struct State {
     /// The last `/arch:` value that selects features, which bcc reads as
     /// `--msvc-arch=` unless a `-march=` replaces it.
     msvc_arch:               Option<String>,
+    /// The last `/arch:` value as written, valid or not, which clang-cl's
+    /// `/vlen=` is checked against.
+    arch_written:            Option<String>,
+    /// clang-cl's last `/arch:` is a value it does not take for x86-64.
+    arch_invalid:            bool,
     /// clang-cl's warnings about `/arch:` values it does not take for
     /// x86-64, reported with [`State::unused`].
     arch_warnings:           Vec<String>,
@@ -1261,6 +1266,8 @@ impl Default for State {
             openmp:                  None,
             unused:                  Vec::new(),
             msvc_arch:               None,
+            arch_written:            None,
+            arch_invalid:            false,
             arch_warnings:           Vec::new(),
             unused_severity:         DriverSeverity::Warning,
             option_ignored:          Vec::new(),
@@ -1969,8 +1976,6 @@ impl State {
         }
     }
 
-    /// Refuses an option `cl` knows that bcc does not implement and that
-    /// would change the program.
     /// `/arch:VALUE`, of which the last decides. clang-cl takes for x86-64
     /// the values its warning about any other lists (`AVX2`; not `SSE2`),
     /// each selecting a processor's features and macros as `-march=` does,
@@ -1983,7 +1988,9 @@ impl State {
     /// Microsoft C++ documentation, "/arch (x64)"; Clang's `getX86TargetCPU`
     /// (`clang/lib/Driver/ToolChains/Arch/X86.cpp`).
     fn arch(&mut self, invocation: &Invocation, option: &str, value: &str) {
+        self.arch_written = Some(value.to_owned());
         if invocation.personality.is_clang_cl() {
+            self.arch_invalid = !crate::target::is_msvc_arch(value);
             if crate::target::is_msvc_arch(value) {
                 self.msvc_arch = Some(value.to_owned());
             } else {
@@ -2018,15 +2025,20 @@ impl State {
     /// as a processor ahead of the `-m` options, which outrank it wherever
     /// they stand: `common` gets its `--msvc-arch=`.
     fn x86_features(&self, x86_options: &[&str], common: &mut Vec<OsString>) -> X86Features {
-        let arch = self
-            .msvc_arch
-            .as_ref()
-            .filter(|_| {
-                !x86_options
-                    .iter()
-                    .any(|option| option.starts_with("-march="))
-            })
-            .map(|value| format!("{}{value}", crate::target::MSVC_ARCH));
+        // A last `/arch:` clang-cl does not take leaves no processor at all,
+        // as `-march=` alone does: no `__k8` and no `__FXSR__`.
+        let arch = if x86_options
+            .iter()
+            .any(|option| option.starts_with("-march="))
+        {
+            None
+        } else if let Some(value) = &self.msvc_arch {
+            Some(format!("{}{value}", crate::target::MSVC_ARCH))
+        } else if self.arch_invalid {
+            Some("-march=".to_owned())
+        } else {
+            None
+        };
         if let Some(option) = &arch {
             common.push(option.into());
         }
@@ -2037,6 +2049,8 @@ impl State {
         X86Features::from_options(&options, true)
     }
 
+    /// Refuses an option `cl` knows that bcc does not implement and that
+    /// would change the program.
     fn unsupported(&mut self, invocation: &Invocation, option: &str, why: &str) {
         self.command_line_error(
             invocation,

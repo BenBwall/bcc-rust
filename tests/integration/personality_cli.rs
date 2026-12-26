@@ -13609,6 +13609,37 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
         }
         let invalid_last = clang_cl(&["/arch:AVX2", "/arch:SSE2"]);
         assert!(!invalid_last.contains("__AVX__"));
+        // A last `/arch:` clang-cl does not take leaves no processor, as
+        // `-march=` alone does.
+        for name in ["__k8", "__k8__", "__FXSR__"] {
+            assert!(!invalid_last.contains(name), "{name}");
+            assert!(clang_cl(&[]).contains(name) || name == "__k8", "{name}");
+        }
+        // `/vlen=` against the last `/arch:` as written.
+        for (options, warned) in [
+            (&["/arch:AVX512", "/vlen=512"][..], None),
+            (&["/arch:AVX512F", "/vlen=256"], None),
+            (&["/arch:AVX10.1", "/vlen=512"], None),
+            (&["/arch:AVX2", "/vlen=256"], None),
+            (&["/arch:AVX2", "/vlen=512"], Some("AVX2")),
+            (&["/arch:AVX", "/vlen=512"], Some("AVX")),
+            (&["/vlen=256"], Some("SSE2")),
+        ] {
+            let args = [options, &["/c", "x.c"]].concat();
+            let output = directory.bcc("--clang-cl-mode", &args);
+            succeeds(&output);
+            let expected = warned.map_or_else(String::new, |arch| {
+                let vlen = options
+                    .iter()
+                    .find(|option| option.starts_with("/vlen"))
+                    .unwrap();
+                format!(
+                    "clang-cl: warning: invalid argument '{vlen}' not allowed with '/arch:{arch}' \
+                     [-Woption-ignored]\n"
+                )
+            });
+            assert_eq!(stderr(&output), expected, "{options:?}");
+        }
         // `cl`: the documented macros alone, of those clang-cl defines for
         // `/arch:AVX512`, listed through a probe.
         let probed: Vec<&str> = [

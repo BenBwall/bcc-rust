@@ -1779,6 +1779,13 @@ impl<'id> Session<'id> {
     /// starts its own list with, which replaces the machine's: under
     /// `-march=native`, the host's, since the host processor's name alone
     /// claims features a virtual machine or the kernel may withhold.
+    /// The features the target machine's processor name brings, which a
+    /// function's own list closes over unless it names a processor
+    /// (`CodeFeatures::llvm_features`).
+    pub(super) fn machine_cpu_brings(&self) -> u128 {
+        self.code.x86_features.llvm_cpu_brings()
+    }
+
     pub(super) fn host_features(&self) -> &'id str {
         self.host_features
     }

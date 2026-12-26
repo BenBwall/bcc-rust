@@ -32,6 +32,17 @@ compiler does with a probe:
   named feature in turn.
 - clang-cl's `/arch:` values for x86-64: the processor macros and features
   each selects, measured like a processor's, and the warning for the rest.
+- LLVM's own implications between features and the features each processor
+  name brings, as the pinned Clang's `-cc1` expands `-target-cpu` and
+  `-target-feature` (LLVM's `X86TargetParser`):
+  `src/target/x86_features/processors/llvm.rs`, which bcc closes the feature
+  list it hands LLVM under, so LLVM never turns on a feature the identity's
+  compiler has off (`vaes` brings `avx2` in LLVM, not in GCC).
+- GCC 14's `#pragma GCC target` over a processor: for each processor and each
+  feature bcc implements, the macros after `#pragma GCC target("no-FEATURE")`
+  under `-march=`, and after `#pragma GCC target("arch=NAME,no-FEATURE")`
+  alone (the `target` attribute's reading), in
+  `tests/fixtures/x86_processors/gcc-pragma.list`.
 
 Pass `--cc1` the `cc1` of GCC 14.2 for x86_64-linux-gnu (as
 scripts/update_gcc_target_macros.py does) and `--clang` the pinned Clang.
@@ -67,34 +78,34 @@ class Compiler:
     def __init__(self, name, run):
         self.name, self.run = name, run
 
-    def probe(self, options):
+    def probe(self, options, text=""):
         """(status, macros, the first error or else warning, the first note) of
-        `-E -dM` with `options`."""
-        out = self.run(options)
+        `-E -dM` with `options` on `text`."""
+        out = self.run(options, text)
         error = re.search(r"error: (.*)", out.stderr) or re.search(r"warning: (.*)", out.stderr)
         note = re.search(r"note: (.*)", out.stderr)
         return out.returncode, macros(out.stdout), error and error[1], note and note[1]
 
 
 def clang_cl_compiler(clang):
-    def run(options):
+    def run(options, text=""):
         return subprocess.run([clang, "--driver-mode=cl", "--target=x86_64-pc-windows-msvc", *options,
                                "/E", "/clang:-dM", "/TC", "-"],
-                              input="", capture_output=True, text=True)
+                              input=text, capture_output=True, text=True)
     return Compiler("clang-cl", run)
 
 
 def clang_compiler(clang, triple=TRIPLE):
-    def run(options):
+    def run(options, text=""):
         return subprocess.run([clang, "--target=" + triple, "-E", "-dM", "-x", "c", "-", *options],
-                              input="", capture_output=True, text=True)
+                              input=text, capture_output=True, text=True)
     return Compiler("clang", run)
 
 
 def gcc_compiler(cc1):
-    def run(options):
+    def run(options, text=""):
         return subprocess.run([cc1, "-quiet", "-E", "-dM", *options, "-", "-o", "-"],
-                              input="", capture_output=True, text=True)
+                              input=text, capture_output=True, text=True)
     return Compiler("gcc", run)
 
 
@@ -255,6 +266,148 @@ def msvc_arch(clang_cl, cpu, constants):
         features = sorted(constants[k] for k in found if k in constants)
         rows.append((value, own, features, "__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16" in found, found))
     return rows, valid
+
+
+def llvm_expanded(clang, cpu, features=()):
+    """The features LLVM turns on for `cpu` with `features`, as Clang's
+    `-cc1` writes them into a function's `target-features`."""
+    command = [clang, "-cc1", "-triple", TRIPLE, "-target-cpu", cpu, "-emit-llvm", "-o", "-", "-x", "c", "-"]
+    for feature in features:
+        command += ["-target-feature", feature]
+    out = subprocess.run(command, input="void g(void) {}\n", capture_output=True, text=True)
+    found = re.search(r'"target-features"="([^"]*)"', out.stdout)
+    assert found, (cpu, features, out.stderr)
+    return {item[1:] for item in found[1].split(",") if item.startswith("+")}
+
+
+def llvm_table(clang, version):
+    """`processors/llvm.rs`: each `table.rs` feature's closure under LLVM's
+    implications, by bit, and the features each processor name LLVM gets
+    brings, both beyond the baseline `x86-64` (`cmov`, `cx8`, `fxsr`, `mmx`,
+    `sse`, `sse2`, `x87`)."""
+    table = (ROOT / "src/target/x86_features/table.rs").read_text()
+    features = re.findall(r'Feature \{ name: "[^"]+", llvm: (?:Some\("([^"]+)"\)|None)', table)
+    bits = {name: bit for bit, name in enumerate(features) if name}
+    base = llvm_expanded(clang, "x86-64")
+
+    def mask(names):
+        unknown = names - base - set(bits)
+        assert not unknown, unknown
+        return sum(1 << bits[name] for name in names - base)
+    def closure(name):
+        """What LLVM's `+name` implies. Clang's expansion adds its own
+        defaults beside the implications (`popcnt` and `crc32` with
+        `sse4.2`, `xsave` with `avx`), which LLVM's back end does not: a
+        feature `+name` brings is implied where `-feature` after it takes
+        `name` away too, as LLVM's implications do and a default does not."""
+        if not name:
+            return 0
+        found = {name}
+        for other in sorted(llvm_expanded(clang, "x86-64", ["+" + name]) - base - {name}):
+            if name not in llvm_expanded(clang, "x86-64", ["+" + name, "-" + other]):
+                found.add(other)
+        return mask(found)
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        closures = list(pool.map(closure, features))
+        cpus = sorted({"x86-64", "x86-64-v2", "x86-64-v3", "x86-64-v4"}
+                      | set(re.findall(r'Processor \{ name: "[^"]+", llvm: Some\("([^"]+)"\)', table)))
+        cpu_masks = list(pool.map(lambda cpu: mask(llvm_expanded(clang, cpu)), cpus))
+    lines = [
+        "//! Generated by `scripts/measure_x86_processors.py` from probes of",
+        "//! %s; do not edit." % version,
+        "//!",
+        "//! LLVM's implications between x86 features and the features each",
+        "//! processor name brings, as `-cc1` expands them, by `table.rs` bit",
+        "//! (`FEATURES`), beyond the baseline `x86-64`.",
+        "",
+        "/// Each feature's closure under LLVM's implications, itself included,",
+        "/// without Clang's defaults (`popcnt` with `sse4.2`); 0 for one LLVM",
+        "/// does not know.",
+        "#[rustfmt::skip]",
+        "pub(in crate::target::x86_features) static IMPLIES: [u128; %d] = [" % len(features),
+    ]
+    def hexadecimal(value):
+        digits = "%032x" % value
+        return "0x" + "_".join(digits[at:at + 4] for at in range(0, 32, 4))
+    lines += ["    %s," % hexadecimal(closure) for closure in closures]
+    lines += [
+        "];",
+        "",
+        "/// The features each processor name LLVM gets brings, by name, sorted.",
+        "#[rustfmt::skip]",
+        "pub(in crate::target::x86_features) static CPUS: [(&str, u128); %d] = [" % len(cpus),
+    ]
+    lines += ['    ("%s", %s),' % (cpu, hexadecimal(value)) for cpu, value in zip(cpus, cpu_masks)]
+    lines.append("];")
+    return "\n".join(lines) + "\n"
+
+
+def gcc_pragma(compiler, cc1, names, version):
+    """GCC 14's `#pragma GCC target` over a processor: per processor and
+    feature, the macros of `scope` the pragma's `no-FEATURE` takes away
+    under `-march=NAME`, and those `arch=NAME,no-FEATURE` leaves without
+    one, where they differ from `-march=NAME -mno-FEATURE`'s."""
+    # GCC sets `__FP_FAST_FMA*` and `__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16` once,
+    # from the command line; a pragma changes neither.
+    scope = {name for name in implemented_macros()
+             if not name.startswith(("__FP_FAST_FMA", "__GCC_HAVE_SYNC"))}
+    features = [feature for feature in implemented_features() if compiler.probe(["-mno-" + feature])[0] == 0]
+    jobs = []
+    for name in names:
+        jobs.append((name, None, "base"))
+        for feature in features:
+            jobs.append((name, feature, "pragma"))
+            jobs.append((name, feature, "arch"))
+            jobs.append((name, feature, "options"))
+
+    # The pragma changes the macros in the compiler proper, not under `-E`:
+    # each macro of `scope` is probed with `#warning`.
+    probes = "".join("#ifdef %s\n#warning HAVE %s\n#endif\n" % (name, name) for name in sorted(scope))
+
+    def defined(options, pragma):
+        out = subprocess.run([cc1, "-quiet", "-fsyntax-only", *options, "-", "-o", "/dev/null"],
+                             input=pragma + probes, capture_output=True, text=True)
+        status = 1 if re.search(r"error:", out.stderr) else 0
+        return status, set(re.findall(r"warning: #warning HAVE (\S+)", out.stderr)), None, None
+
+    def run(job):
+        name, feature, form = job
+        if form == "base":
+            return job, defined(["-march=" + name], "")
+        if form == "pragma":
+            return job, defined(["-march=" + name], '#pragma GCC target("no-%s")\n' % feature)
+        if form == "options":
+            return job, defined(["-march=" + name, "-mno-" + feature], "")
+        return job, defined([], '#pragma GCC target("arch=%s,no-%s")\n' % (name, feature))
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        results = dict(pool.map(run, jobs))
+    lines = [
+        "# Generated by scripts/measure_x86_processors.py from %s; do not edit." % version,
+        "# For each processor `-march=` takes: `pragma FEATURE` lists the macros of `scope`",
+        "# that `#pragma GCC target(\"no-FEATURE\")` takes away under `-march=NAME`, and",
+        "# `arch FEATURE` the macros of `scope` that `#pragma GCC target(\"arch=NAME,",
+        "# no-FEATURE\")` alone leaves defined, where they differ from what",
+        "# `-march=NAME -mno-FEATURE` leaves (`gcc-without.list`).",
+        "scope " + " ".join(sorted(scope)),
+        "features " + " ".join(features),
+    ]
+    for name in names:
+        status, base, _, _ = results[(name, None, "base")]
+        if status != 0:
+            continue
+        lines.append("march " + name)
+        kept = {k for k in base if k in scope}
+        for feature in features:
+            status, found, _, _ = results[(name, feature, "pragma")]
+            assert status == 0, (name, feature)
+            removed = sorted(kept - {k for k in found if k in scope})
+            if removed:
+                lines.append(" ".join(["pragma", feature, *removed]))
+            status, found, _, _ = results[(name, feature, "arch")]
+            _, options, _, _ = results[(name, feature, "options")]
+            if status == 0 and found != options:
+                lines.append(" ".join(["arch", feature, *sorted(k for k in found if k in scope)]))
+    return "\n".join(lines) + "\n"
 
 
 def kind_of(error):
@@ -484,6 +637,7 @@ def main():
                                   clang_cl=clang_cl_compiler(args.clang))
             ok &= write_or_check(TABLES / "clang.rs", text, args.check)
             ok &= write_or_check(FIXTURES / "clang.list", fixture, args.check)
+            ok &= write_or_check(TABLES / "llvm.rs", llvm_table(args.clang, version), args.check)
             ok &= write_or_check(FIXTURES / "clang-without.list",
                                  without(clang_compiler(args.clang), names, version), args.check)
     if args.only != "clang":
@@ -495,6 +649,8 @@ def main():
             text, fixture = table(gcc_compiler(args.cc1), version, names)
             ok &= write_or_check(TABLES / "gcc.rs", text, args.check)
             ok &= write_or_check(FIXTURES / "gcc.list", fixture, args.check)
+            ok &= write_or_check(FIXTURES / "gcc-pragma.list",
+                                 gcc_pragma(gcc_compiler(args.cc1), args.cc1, names, version), args.check)
             ok &= write_or_check(FIXTURES / "gcc-without.list",
                                  without(gcc_compiler(args.cc1), names, version), args.check)
     sys.exit(0 if ok else 1)
