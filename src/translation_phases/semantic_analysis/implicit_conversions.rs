@@ -1542,13 +1542,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return;
         }
         // With only the default groups on, what is left to report needs a
-        // constant integer operand or an enumeration made another.
+        // constant integer operand or an enumeration made another; an
+        // operand that cannot be a constant to Clang is not evaluated.
         if self.implicit_conversions.defaults_only
             && !(self.enum_tag(source).is_some() && self.enum_tag(target).is_some())
-            && !matches!(
-                self.evaluate_ignoring_side_effects(e),
-                Some(Value::Integer(_))
-            )
+            && !(self.may_fold(e)
+                && matches!(
+                    self.evaluate_ignoring_side_effects(e),
+                    Some(Value::Integer(_))
+                ))
         {
             return;
         }
