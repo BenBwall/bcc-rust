@@ -89,12 +89,15 @@ fn copied_sections_behave_as_written_ones() {
         ),
         (
             "__attribute__((section(\".s1\"))) const int dst = 4;\n",
-            "__attribute__((section(\".s1\"))) int src;\n__attribute__((copy(src))) const int \
-             dst = 4;\n",
+            "__attribute__((section(\".s1\"))) int src;\n__attribute__((copy(src))) const int dst \
+             = 4;\n",
         ),
     ] {
         let mut copied_kinds = kinds(copied, CompilerIdentity::Gcc);
-        assert!(!copied_kinds.contains(&SemanticErrorKind::UnsupportedCopy), "{copied}");
+        assert!(
+            !copied_kinds.contains(&SemanticErrorKind::UnsupportedCopy),
+            "{copied}"
+        );
         copied_kinds.retain(|&kind| kind != SemanticErrorKind::SectionMismatch);
         let mut written_kinds = kinds(written, CompilerIdentity::Gcc);
         written_kinds.retain(|&kind| kind != SemanticErrorKind::SectionMismatch);
