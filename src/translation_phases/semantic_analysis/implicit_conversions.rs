@@ -919,13 +919,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         // The operands of `&&`, `||` and `!` convert to a truth value
         // (`CheckBoolLikeConversion`).
-        let bool_type = self.types.scalar(Scalar::Bool);
         match e.kind {
             | E::Binary {
                 operator: operator @ (B::LogicalAnd | B::LogicalOr),
                 left_expression,
                 right_expression,
             } => {
+                let bool_type = self.types.scalar(Scalar::Bool);
                 let site = e.operator_source_vectors.unwrap_or(e.source_vectors);
                 for operand in [left_expression, right_expression] {
                     let operand = self.stripped(operand);
@@ -940,6 +940,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 operand_expression,
             } => {
                 let operand = self.stripped(operand_expression);
+                let bool_type = self.types.scalar(Scalar::Bool);
                 self.check_bool_like(operand, bool_type, cc);
             },
             | _ => {},
