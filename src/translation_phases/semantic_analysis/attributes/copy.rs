@@ -146,7 +146,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
         }
         let kind = declarator.kind.as_slice();
-        let (mut named_function, mut after_function) = (false, false);
+        let (mut own_suffix, mut after_function) = (false, false);
         for (index, direct) in kind.iter().enumerate() {
             match *direct {
                 | DirectDeclarator::Parenthesized(group) => {
@@ -213,7 +213,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | DirectDeclarator::Function { .. }
                 | DirectDeclarator::KAndRStyleFunction { .. } => {
                     // Only the first suffix after the name is its own.
-                    named_function =
+                    own_suffix =
                         index > 0 && matches!(kind[index - 1], DirectDeclarator::Identifier(_));
                     after_function = true;
                 },
@@ -223,7 +223,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             .attributes
                             .copy_function_type_lists
                             .insert(address(specifier), ());
-                        if named_function {
+                        if own_suffix {
                             _ = self
                                 .attributes
                                 .copy_function_lists
@@ -232,7 +232,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     }
                 },
                 | DirectDeclarator::Attributes(_) => {},
-                | _ => (named_function, after_function) = (false, false),
+                | _ => (own_suffix, after_function) = (false, false),
             }
         }
     }

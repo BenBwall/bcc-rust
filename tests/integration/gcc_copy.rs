@@ -268,11 +268,11 @@ mod tests {
                 }
             }
         }
-        let mut row = format!("calls={calls} sink={}", u8::from(kept));
-        if let Some(section) = placed {
-            row += &format!(" section={section}");
+        let row = format!("calls={calls} sink={}", u8::from(kept));
+        match placed {
+            | Some(section) => format!("{row} section={section}"),
+            | None => row,
         }
-        row
     }
 
     /// How the code reaches the thread-local `dst`, by its relocation.
