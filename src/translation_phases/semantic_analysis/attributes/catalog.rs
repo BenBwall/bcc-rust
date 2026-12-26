@@ -32,6 +32,7 @@ mod gcc;
 mod spellings;
 mod type_attributes;
 
+use conventions::Spelling;
 use spellings::Spellings;
 
 use super::super::UnsupportedAttribute;
@@ -255,14 +256,39 @@ pub(in crate::translation_phases::semantic_analysis) fn unsupported_convention(
 }
 
 /// Whether the compiler bcc's identity follows (`gcc` for GCC 14, else
-/// Clang 23) applies the calling convention `name` on `target`, from the
-/// code each emits (`conventions.rs`); `None` when unmeasured.
+/// Clang 23) applies the calling convention `name`, written in `syntax`
+/// and `namespace`, on `target`, from the code each emits
+/// (`conventions.rs`); `None` when unmeasured.
 pub(in crate::translation_phases::semantic_analysis) fn applied_convention(
+    syntax: AttributeSyntax,
+    namespace: Option<&str>,
     name: &str,
     target: Target,
     gcc: bool,
 ) -> Option<bool> {
-    conventions::applied(name, target, gcc)
+    conventions::applied(name, convention_spelling(syntax, namespace)?, target, gcc)
+}
+
+/// Whether GCC 14 applies the convention `name` written in `syntax` and
+/// `namespace` on a target it was measured on (`conventions::gcc_applies`).
+pub(in crate::translation_phases::semantic_analysis) fn gcc_applies_convention(
+    syntax: AttributeSyntax,
+    namespace: Option<&str>,
+    name: &str,
+) -> bool {
+    convention_spelling(syntax, namespace)
+        .is_some_and(|spelling| conventions::gcc_applies(name, spelling))
+}
+
+/// The measured table's spelling of a convention written in `syntax` and
+/// `namespace`; `None` for a namespace neither compiler gives one.
+fn convention_spelling(syntax: AttributeSyntax, namespace: Option<&str>) -> Option<Spelling> {
+    match (syntax, namespace) {
+        | (AttributeSyntax::Standard, Some("gnu")) => Some(Spelling::GnuScope),
+        | (AttributeSyntax::Standard, Some("clang")) => Some(Spelling::ClangScope),
+        | (AttributeSyntax::Standard, _) => None,
+        | _ => Some(Spelling::Gnu),
+    }
 }
 
 /// Whether Clang knows `name` in `syntax` and `namespace` for some target.
@@ -816,7 +842,11 @@ fn gnu(name: &str) -> Option<Rule> {
         | "allocating"
         | "noderef"
         | "lifetimebound"
-        | "unavailable" => Rule::Accepted,
+        | "unavailable"
+        // GCC's stack scrubbing: an interface its "at-calls" mode changes is
+        // refused where the declared entity is known (`strub.rs`); the other
+        // modes leave every call as it is.
+        | "strub" => Rule::Accepted,
         | _ => return None,
     })
 }

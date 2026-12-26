@@ -5,7 +5,9 @@
 //! there with the same warning.
 //!
 //! `scripts/calling_convention_effects.py` generates the table: every
-//! convention, in its GNU spelling, on the functions of
+//! convention, in each spelling (the compilers differ by spelling: GCC
+//! applies `no_callee_saved_registers` written `__attribute__` or
+//! `[[gnu::]]` and ignores `[[clang::]]`), on the functions of
 //! `tests/fixtures/semantic/convention-probe.c` (aggregate, complex,
 //! `__int128`, `long double` and vector parameters and results), compiled by
 //! the pinned Clang 23 for each bcc target and by GCC 14 for x86-64 Linux,
@@ -22,11 +24,22 @@
 
 use crate::target::Target;
 
+/// How a convention is written, the table's second key.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(in crate::translation_phases::semantic_analysis) enum Spelling {
+    /// `__attribute__((name))` (and the `__declspec` keywords).
+    Gnu,
+    /// `[[gnu::name]]`.
+    GnuScope,
+    /// `[[clang::name]]`.
+    ClangScope,
+}
+
 /// Whether the compiler bcc's identity follows (`gcc` for GCC 14, else Clang
-/// 23) applies the calling convention `name` on `target`; `None` when the
-/// table has no measurement (a name that is no convention, or GCC 14 on a
-/// target other than x86-64 Linux).
-pub(super) fn applied(name: &str, target: Target, gcc: bool) -> Option<bool> {
+/// 23) applies the calling convention `name` written in `spelling` on
+/// `target`; `None` when the table has no measurement (a name that is no
+/// convention, or GCC 14 on a target other than x86-64 Linux).
+pub(super) fn applied(name: &str, spelling: Spelling, target: Target, gcc: bool) -> Option<bool> {
     let bit = match target {
         | Target::LinuxGnu => LINUX_GNU,
         | Target::LinuxMusl => LINUX_MUSL,
@@ -38,11 +51,23 @@ pub(super) fn applied(name: &str, target: Target, gcc: bool) -> Option<bool> {
     if gcc && bit & (LINUX_GNU | LINUX_MUSL) == 0 {
         return None;
     }
-    let index = CONVENTIONS
-        .binary_search_by(|(entry, ..)| (*entry).cmp(name))
-        .ok()?;
-    let (_, clang, gcc_applied) = CONVENTIONS[index];
+    let (_, _, clang, gcc_applied) = row(name, spelling)?;
     Some((if gcc { gcc_applied } else { clang }) & bit != 0)
+}
+
+/// Whether GCC 14 applies `name` written in `spelling` on any target it
+/// was measured on: a convention a correct call to a GCC-compiled function
+/// needs, which bcc refuses by name under Clang's identity too where Clang
+/// knows it nowhere (`no_callee_saved_registers`).
+pub(super) fn gcc_applies(name: &str, spelling: Spelling) -> bool {
+    row(name, spelling).is_some_and(|(.., gcc)| gcc != 0)
+}
+
+fn row(name: &str, spelling: Spelling) -> Option<(&'static str, Spelling, u8, u8)> {
+    CONVENTIONS
+        .binary_search_by(|(entry, written, ..)| (*entry, *written).cmp(&(name, spelling)))
+        .ok()
+        .map(|index| CONVENTIONS[index])
 }
 
 const LINUX_GNU: u8 = 1;
@@ -51,68 +76,183 @@ const WINDOWS_GNU: u8 = 1 << 2;
 const WINDOWS_MSVC: u8 = 1 << 3;
 const WASM32: u8 = 1 << 4;
 const WASI: u8 = 1 << 5;
+const GNU: Spelling = Spelling::Gnu;
+const GNU_SCOPE: Spelling = Spelling::GnuScope;
+const CLANG_SCOPE: Spelling = Spelling::ClangScope;
 
-/// Each convention, sorted by name, with the targets where Clang 23 and
-/// where GCC 14 apply it.
-const CONVENTIONS: &[(&str, u8, u8)] = &[
+/// Each convention and spelling, sorted, with the targets where Clang 23
+/// and where GCC 14 apply it.
+const CONVENTIONS: &[(&str, Spelling, u8, u8)] = &[
     // convention-effects:start
-    ("aarch64_sve_pcs", 0, 0),
-    ("aarch64_vector_pcs", 0, 0),
-    ("cdecl", 0, 0),
+    ("aarch64_sve_pcs", GNU, 0, 0),
+    ("aarch64_sve_pcs", GNU_SCOPE, 0, 0),
+    ("aarch64_sve_pcs", CLANG_SCOPE, 0, 0),
+    ("aarch64_vector_pcs", GNU, 0, 0),
+    ("aarch64_vector_pcs", GNU_SCOPE, 0, 0),
+    ("aarch64_vector_pcs", CLANG_SCOPE, 0, 0),
+    ("cdecl", GNU, 0, 0),
+    ("cdecl", GNU_SCOPE, 0, 0),
+    ("cdecl", CLANG_SCOPE, 0, 0),
     (
         "device_kernel",
+        GNU,
         LINUX_GNU | LINUX_MUSL | WINDOWS_GNU | WINDOWS_MSVC,
         0,
     ),
-    ("fastcall", 0, 0),
+    ("device_kernel", GNU_SCOPE, 0, 0),
+    (
+        "device_kernel",
+        CLANG_SCOPE,
+        LINUX_GNU | LINUX_MUSL | WINDOWS_GNU | WINDOWS_MSVC,
+        0,
+    ),
+    ("fastcall", GNU, 0, 0),
+    ("fastcall", GNU_SCOPE, 0, 0),
+    ("fastcall", CLANG_SCOPE, 0, 0),
     (
         "intel_ocl_bicc",
+        GNU,
         LINUX_GNU | LINUX_MUSL | WINDOWS_GNU | WINDOWS_MSVC,
         0,
     ),
-    ("m68k_rtd", 0, 0),
-    ("ms_abi", LINUX_GNU | LINUX_MUSL, LINUX_GNU | LINUX_MUSL),
-    ("no_callee_saved_registers", 0, LINUX_GNU | LINUX_MUSL),
-    ("pascal", 0, 0),
-    ("pcs", 0, 0),
+    ("intel_ocl_bicc", GNU_SCOPE, 0, 0),
+    ("intel_ocl_bicc", CLANG_SCOPE, 0, 0),
+    ("m68k_rtd", GNU, 0, 0),
+    ("m68k_rtd", GNU_SCOPE, 0, 0),
+    ("m68k_rtd", CLANG_SCOPE, 0, 0),
+    (
+        "ms_abi",
+        GNU,
+        LINUX_GNU | LINUX_MUSL,
+        LINUX_GNU | LINUX_MUSL,
+    ),
+    (
+        "ms_abi",
+        GNU_SCOPE,
+        LINUX_GNU | LINUX_MUSL,
+        LINUX_GNU | LINUX_MUSL,
+    ),
+    ("ms_abi", CLANG_SCOPE, 0, 0),
+    ("no_callee_saved_registers", GNU, 0, LINUX_GNU | LINUX_MUSL),
+    (
+        "no_callee_saved_registers",
+        GNU_SCOPE,
+        0,
+        LINUX_GNU | LINUX_MUSL,
+    ),
+    ("no_callee_saved_registers", CLANG_SCOPE, 0, 0),
+    ("pascal", GNU, 0, 0),
+    ("pascal", GNU_SCOPE, 0, 0),
+    ("pascal", CLANG_SCOPE, 0, 0),
+    ("pcs", GNU, 0, 0),
+    ("pcs", GNU_SCOPE, 0, 0),
+    ("pcs", CLANG_SCOPE, 0, 0),
     (
         "preserve_all",
+        GNU,
+        LINUX_GNU | LINUX_MUSL | WINDOWS_GNU | WINDOWS_MSVC,
+        0,
+    ),
+    ("preserve_all", GNU_SCOPE, 0, 0),
+    (
+        "preserve_all",
+        CLANG_SCOPE,
         LINUX_GNU | LINUX_MUSL | WINDOWS_GNU | WINDOWS_MSVC,
         0,
     ),
     (
         "preserve_most",
+        GNU,
+        LINUX_GNU | LINUX_MUSL | WINDOWS_GNU | WINDOWS_MSVC,
+        0,
+    ),
+    ("preserve_most", GNU_SCOPE, 0, 0),
+    (
+        "preserve_most",
+        CLANG_SCOPE,
         LINUX_GNU | LINUX_MUSL | WINDOWS_GNU | WINDOWS_MSVC,
         0,
     ),
     (
         "preserve_none",
+        GNU,
+        LINUX_GNU | LINUX_MUSL | WINDOWS_GNU | WINDOWS_MSVC,
+        0,
+    ),
+    ("preserve_none", GNU_SCOPE, 0, 0),
+    (
+        "preserve_none",
+        CLANG_SCOPE,
         LINUX_GNU | LINUX_MUSL | WINDOWS_GNU | WINDOWS_MSVC,
         0,
     ),
     (
         "regcall",
+        GNU,
         LINUX_GNU | LINUX_MUSL | WINDOWS_GNU | WINDOWS_MSVC,
         0,
     ),
-    ("regparm", WASM32 | WASI, 0),
-    ("riscv_vector_cc", 0, 0),
-    ("riscv_vls_cc", 0, 0),
-    ("stdcall", 0, 0),
+    (
+        "regcall",
+        GNU_SCOPE,
+        LINUX_GNU | LINUX_MUSL | WINDOWS_GNU | WINDOWS_MSVC,
+        0,
+    ),
+    ("regcall", CLANG_SCOPE, 0, 0),
+    ("regparm", GNU, WASM32 | WASI, 0),
+    ("regparm", GNU_SCOPE, WASM32 | WASI, 0),
+    ("regparm", CLANG_SCOPE, 0, 0),
+    ("riscv_vector_cc", GNU, 0, 0),
+    ("riscv_vector_cc", GNU_SCOPE, 0, 0),
+    ("riscv_vector_cc", CLANG_SCOPE, 0, 0),
+    ("riscv_vls_cc", GNU, 0, 0),
+    ("riscv_vls_cc", GNU_SCOPE, 0, 0),
+    ("riscv_vls_cc", CLANG_SCOPE, 0, 0),
+    ("stdcall", GNU, 0, 0),
+    ("stdcall", GNU_SCOPE, 0, 0),
+    ("stdcall", CLANG_SCOPE, 0, 0),
     (
         "swiftasynccall",
+        GNU,
+        LINUX_GNU | LINUX_MUSL | WINDOWS_GNU | WINDOWS_MSVC | WASM32 | WASI,
+        0,
+    ),
+    ("swiftasynccall", GNU_SCOPE, 0, 0),
+    (
+        "swiftasynccall",
+        CLANG_SCOPE,
         LINUX_GNU | LINUX_MUSL | WINDOWS_GNU | WINDOWS_MSVC | WASM32 | WASI,
         0,
     ),
     (
         "swiftcall",
+        GNU,
         LINUX_GNU | LINUX_MUSL | WINDOWS_GNU | WINDOWS_MSVC | WASM32 | WASI,
         0,
     ),
-    ("sysv_abi", WINDOWS_GNU | WINDOWS_MSVC, 0),
-    ("thiscall", 0, 0),
+    ("swiftcall", GNU_SCOPE, 0, 0),
+    (
+        "swiftcall",
+        CLANG_SCOPE,
+        LINUX_GNU | LINUX_MUSL | WINDOWS_GNU | WINDOWS_MSVC | WASM32 | WASI,
+        0,
+    ),
+    ("sysv_abi", GNU, WINDOWS_GNU | WINDOWS_MSVC, 0),
+    ("sysv_abi", GNU_SCOPE, WINDOWS_GNU | WINDOWS_MSVC, 0),
+    ("sysv_abi", CLANG_SCOPE, 0, 0),
+    ("thiscall", GNU, 0, 0),
+    ("thiscall", GNU_SCOPE, 0, 0),
+    ("thiscall", CLANG_SCOPE, 0, 0),
     (
         "vectorcall",
+        GNU,
+        LINUX_GNU | LINUX_MUSL | WINDOWS_GNU | WINDOWS_MSVC,
+        0,
+    ),
+    ("vectorcall", GNU_SCOPE, 0, 0),
+    (
+        "vectorcall",
+        CLANG_SCOPE,
         LINUX_GNU | LINUX_MUSL | WINDOWS_GNU | WINDOWS_MSVC,
         0,
     ),
@@ -127,7 +267,9 @@ mod tests {
     #[test]
     fn the_table_is_sorted() {
         assert!(
-            CONVENTIONS.windows(2).all(|pair| pair[0].0 < pair[1].0),
+            CONVENTIONS
+                .windows(2)
+                .all(|pair| (pair[0].0, pair[0].1) < (pair[1].0, pair[1].1)),
             "sorted"
         );
     }

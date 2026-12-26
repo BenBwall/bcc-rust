@@ -141,6 +141,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
                 continue;
             }
+            self.check_strub(Some(subject), specifier, attribute);
             let Some(rule) = rule(
                 specifier.syntax,
                 attribute.namespace,
@@ -743,10 +744,31 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             return;
         };
         let entity = self.entity_of(binding);
-        if self.attributes.entity(entity).clones.is_some()
-            && self.inlining_conflicts_with_clones(inlining, attribute.name, attribute.source)
-        {
-            return;
+        if self.gcc_identity() {
+            if self.attributes.entity(entity).clones.is_some()
+                && self.inlining_conflicts_with_clones(inlining, attribute.name, attribute.source)
+            {
+                return;
+            }
+        } else {
+            // Clang names the attribute as written, with its namespace.
+            let base = if inlining == Inlining::Always {
+                "always_inline"
+            } else {
+                "noinline"
+            };
+            let spelled = match attribute.namespace {
+                | Some(namespace) => format_in!(self.scratch, "{namespace}::{base}"),
+                | None => base,
+            };
+            let name = self.context.string_cache.intern(spelled);
+            if self.attributes.declaration.clones {
+                self.clone_inlining_conflict(name, binding);
+                return;
+            }
+            if self.attributes.declaration.inlining.is_none() {
+                self.attributes.declaration.inlining = Some(name);
+            }
         }
         let attributes = self.attributes.entity(entity);
         if attributes.inlining != Inlining::Never {
@@ -1804,6 +1826,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         &mut self,
     ) -> SymbolFacts<'tu> {
         let tu = self.types.tu;
+        self.finish_counts();
         self.finish_weak_pragmas();
         self.finish_clones();
         self.finish_versions();
@@ -2437,12 +2460,37 @@ fn follows_definition(rule: Rule, name: &str) -> bool {
     ) && name != "noreturn"
 }
 
+/// What one declaration writes of `target_clones` and the inlining
+/// attributes.
+#[derive(Clone, Copy, Default)]
+pub(super) struct DeclarationClones {
+    /// The first inlining attribute written, `noinline` or `always_inline`
+    /// as spelled.
+    pub(super) inlining: Option<StringCacheId>,
+    /// Whether Clang's refusal of the two together was reported: once a
+    /// declaration.
+    pub(super) reported: bool,
+    /// Whether `target_clones` is written.
+    pub(super) clones:   bool,
+}
+
 /// Attribute work in semantic scratch.
 pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 's> {
     /// Specifier lists already checked by name, by address.
     pub(in crate::translation_phases::semantic_analysis) checked: ArenaMap<'s, usize, ()>,
     /// The list being checked is a statement's.
     pub(in crate::translation_phases::semantic_analysis) on_statement: bool,
+    /// The attribute lists written in a type name (a cast's, `sizeof`'s, a
+    /// compound literal's), by address, outside its parameters: Clang
+    /// ignores a declaration attribute there (`device_kernel`).
+    pub(in crate::translation_phases::semantic_analysis) type_name_lists: ArenaMap<'s, usize, ()>,
+    /// What the declaration being applied writes of `target_clones` and
+    /// the inlining attributes, which Clang refuses together on one
+    /// declaration only (`target_clones.rs`).
+    pub(super) declaration: DeclarationClones,
+    /// Counts untagged records name without declaring them, which a record
+    /// taking one as an anonymous member may declare (`counted_by.rs`).
+    pub(super) pending_counts: ArenaVec<'s, super::counted_by::PendingCount>,
     pub(in crate::translation_phases::semantic_analysis) refusals: ArenaVec<'s, AttributeRefusal>,
     pub(in crate::translation_phases::semantic_analysis) conventions:
         ArenaVec<'s, super::super::ConventionFacts>,
@@ -2573,6 +2621,9 @@ impl<'tu, 's> AttributeState<'tu, 's> {
         Self {
             checked:             ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             on_statement:        false,
+            type_name_lists:     ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            declaration:         DeclarationClones::default(),
+            pending_counts:      ArenaVec::new_in(scratch),
             refusals:            ArenaVec::new_in(scratch),
             conventions:         ArenaVec::new_in(scratch),
             entities:            ArenaMap::with_hasher_in(FxBuildHasher, scratch),

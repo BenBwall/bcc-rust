@@ -298,17 +298,26 @@ mod tests {
             parse_module,
             verify_module,
         },
+        optimizer::draft::analyzed_blocks,
         test_support::processor_time::{
             assert_linear_cost,
             cost,
         },
         util::bump::Bump,
     };
+    /// A branch whose arm calls a function is no select: the pass must
+    /// reject it before it builds any whole-function analysis, which it once
+    /// did for every branch, so `n` such triangles cost `n` squared. The
+    /// work is counted, not timed: the blocks the analyses cover
+    /// (`draft::analysis::analyzed_blocks`) and the analysis bytes retained,
+    /// both deterministic, where the processor time of the run had grown 8.5
+    /// to 18.7 times from a quarter of the input while another suite loaded
+    /// the machine, against a bound of 8 that a linear cost meets alone.
     #[test]
-    fn ineligible_call_arms_use_bounded_time_and_scratch() {
+    fn ineligible_call_arms_use_bounded_analysis_and_scratch() {
         use std::fmt::Write as _;
-        // The processor time of `count` triangles, which must retain under
-        // 1 KiB of analysis each.
+        // The blocks analyzed and the analysis bytes retained for `count`
+        // triangles.
         let triangles = |count: usize, calls: bool| {
             let mut text = "function @sink() external\nfunction @f(i1) external {\nblock0(v0: \
                             i1):\n"
@@ -342,25 +351,31 @@ mod tests {
             let mut draft = Draft::lift(body, &scratch);
             let before = scratch.used();
             let mut report = OptimizationReport::new(None);
-            let time = cost("call triangles", || {
-                assert!(!run(&mut draft, &mut report));
-            });
-            assert!(
-                scratch.high_water() - before < count * 1024,
-                "{count} call triangles retained {} analysis bytes",
-                scratch.high_water() - before
-            );
-            time
+            let analyzed = analyzed_blocks();
+            let changed = run(&mut draft, &mut report);
+            (
+                changed,
+                analyzed_blocks() - analyzed,
+                scratch.high_water() - before,
+            )
         };
-        for calls in [true, false] {
-            // Fail at the small size before a quadratic implementation can
-            // retain gigabytes at the full review workload.
-            _ = triangles(1000, calls);
-            assert_linear_cost(
-                format_args!("call triangles (calls={calls})"),
-                40_000,
-                |count| triangles(count, calls),
-            );
+        for count in [1000, 10_000, 40_000] {
+            let blocks = u64::try_from(2 * count + 2).unwrap();
+            for calls in [true, false] {
+                // No arm is a select's (an arm that calls never is, and an
+                // empty one passes no value), so nothing changes; at most
+                // one analysis of the function serves every branch.
+                let (changed, analyzed, retained) = triangles(count, calls);
+                assert!(!changed, "{count} triangles (calls={calls}) changed");
+                assert!(
+                    analyzed <= 2 * blocks,
+                    "{count} triangles (calls={calls}) analyzed {analyzed} blocks of {blocks}"
+                );
+                assert!(
+                    retained < count * 1024,
+                    "{count} triangles (calls={calls}) retained {retained} analysis bytes"
+                );
+            }
         }
     }
 

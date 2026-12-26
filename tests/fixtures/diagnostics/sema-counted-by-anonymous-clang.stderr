@@ -1,0 +1,7 @@
+sema-counted-by-anonymous-clang.c:11:55: error: use of undeclared identifier 'n'
+   11 | struct b1 { struct { int *p __attribute__((counted_by(n))); }; int n; };
+      |                                                       ^
+sema-counted-by-anonymous-clang.c:12:62: error: use of undeclared identifier 'm'
+   12 | struct b2 { int n; struct { int *p __attribute__((counted_by(m))); }; };
+      |                                                              ^
+2 errors generated.

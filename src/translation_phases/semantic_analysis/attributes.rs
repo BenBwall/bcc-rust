@@ -56,6 +56,7 @@ mod alloc_size;
 mod availability;
 mod call_diagnostics;
 mod catalog;
+mod counted_by;
 mod discard;
 mod dll;
 mod entities;
@@ -73,6 +74,7 @@ mod optimize;
 mod overloads;
 mod predicates;
 mod storage_order;
+mod strub;
 mod target_clones;
 mod target_versions;
 mod transparent;
@@ -112,6 +114,7 @@ use super::{
     SemanticErrorKind,
     SpecifierExtension,
     SpecifierExtensionKind,
+    TypeName,
     facts::{
         AttributeRefusal,
         UnsupportedAttribute,
@@ -156,6 +159,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         );
         for attribute in self.written_attributes(specifier) {
             self.note_marking_attribute(specifier, attribute.name);
+            if self.device_kernel_in_type_name(specifier, attribute) {
+                continue;
+            }
+            // A type name declares no entity for `entities.rs` to check.
+            if self
+                .attributes
+                .type_name_lists
+                .contains_key(&std::ptr::from_ref(specifier).addr())
+            {
+                self.check_strub(None, specifier, attribute);
+            }
             if !self.gcc_identity() && self.clang_unsupported_convention(specifier, attribute) {
                 continue;
             }
@@ -218,6 +232,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             // rule, unmeasured.
             let rule = match rule {
                 | catalog::Rule::Convention(convention) => match catalog::applied_convention(
+                    specifier.syntax,
+                    attribute.namespace,
                     attribute.name,
                     self.context.configuration.target(),
                     self.gcc_identity(),
@@ -401,6 +417,81 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         list
     }
 
+    /// Records the attribute lists `name` writes in its specifiers and its
+    /// abstract declarator, but not in a parameter's declaration, which
+    /// declares something (`AttributeState::type_name_lists`).
+    pub(super) fn note_type_name_attributes(&mut self, name: &'tu TypeName<'tu>) {
+        let mut chain = name.declaration_specifiers.extensions;
+        while let Some(item) = chain {
+            if let SpecifierExtensionKind::Attributes(specifier) = item.kind {
+                _ = self
+                    .attributes
+                    .type_name_lists
+                    .insert(std::ptr::from_ref(specifier).addr(), ());
+            }
+            chain = item.next;
+        }
+        let mut pending = name.declarator;
+        while let Some(declarator) = pending.take() {
+            for level in declarator.pointer.levels {
+                let mut chain = level.attributes;
+                while let Some(item) = chain {
+                    if let SpecifierExtensionKind::Attributes(specifier) = item.kind {
+                        _ = self
+                            .attributes
+                            .type_name_lists
+                            .insert(std::ptr::from_ref(specifier).addr(), ());
+                    }
+                    chain = item.next;
+                }
+            }
+            for direct in declarator.kind {
+                match *direct {
+                    | DirectDeclarator::Attributes(specifier) => {
+                        _ = self
+                            .attributes
+                            .type_name_lists
+                            .insert(std::ptr::from_ref(specifier).addr(), ());
+                    },
+                    | DirectDeclarator::Parenthesized(inner) => pending = Some(inner.declarator),
+                    | _ => {},
+                }
+            }
+        }
+    }
+
+    /// Under Clang's rules, Clang's `device_kernel` in a type name: Clang
+    /// takes it as a declaration's attribute, so where no declaration is,
+    /// it warns that it ignored the attribute when parsing the type and
+    /// compiles the type plain (whether bcc would apply it or not).
+    /// Clang: `Parser::ParseTypeName` and `diag::warn_type_attribute_
+    /// ignored_when_parsing_type` (`ProcessDeclAttributeList` with
+    /// `DeclAttrsMode::IgnoreTypeAttrs`) in `clang/lib/Parse/ParseDecl.cpp`.
+    fn device_kernel_in_type_name(
+        &mut self,
+        specifier: &AttributeSpecifier<'tu>,
+        attribute: written::WrittenAttribute<'_>,
+    ) -> bool {
+        if self.gcc_identity()
+            || attribute.name != "device_kernel"
+            || specifier.syntax == AttributeSyntax::Standard
+            || !self
+                .attributes
+                .type_name_lists
+                .contains_key(&std::ptr::from_ref(specifier).addr())
+        {
+            return false;
+        }
+        let name = self.context.string_cache.intern(attribute.name);
+        self.error(
+            SemanticErrorKind::IgnoredParsingType,
+            attribute.source,
+            Some(name),
+            None,
+        );
+        true
+    }
+
     /// Checks the attribute lists and MSVC modifiers of a specifier chain.
     pub(super) fn check_extension_chain(
         &mut self,
@@ -509,10 +600,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     ///   rejects any other, saying nothing more.
     /// - GCC's `no_callee_saved_registers` changes which registers a call
     ///   preserves: Clang ignores it, and a caller compiled so keeps values in
-    ///   registers a GCC-compiled callee does not preserve. bcc warns as Clang
-    ///   does and refuses the function by name when it generates code, as an
-    ///   attribute needed for a correct call is honored or refused, never
-    ///   dropped.
+    ///   registers a GCC-compiled callee does not preserve. In a spelling GCC
+    ///   applies (`__attribute__`, `[[gnu::]]`; it ignores `[[clang::]]`,
+    ///   `catalog::gcc_applies_convention`) bcc warns as Clang does and refuses
+    ///   the function by name when it generates code, as an attribute needed
+    ///   for a correct call is honored or refused, never dropped.
     ///
     /// Clang: `Parser::ParseAttributeArgsCommon` in
     /// `clang/lib/Parse/ParseDecl.cpp`.
@@ -542,6 +634,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         if attribute.name == "no_callee_saved_registers"
             && specifier.syntax != AttributeSyntax::Msvc
+            && catalog::gcc_applies_convention(
+                specifier.syntax,
+                attribute.namespace,
+                attribute.name,
+            )
         {
             self.refuse(
                 UnsupportedAttribute::CallingConvention,
@@ -636,6 +733,73 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
     }
 
+    /// Two calling conventions on one function declaration, each
+    /// compiler's error: Clang names each convention it does not ignore by
+    /// what it means on the target (the target's own one as `cdecl`, which
+    /// `regparm` leaves alone) and refuses every later one that differs
+    /// from the first, at its attribute; GCC refuses `ms_abi` with
+    /// `sysv_abi`, at the declaration. Measured from Clang 23 and GCC 14 on
+    /// every pair of the 24 conventions.
+    /// Clang: `Sema::CheckCallingConvAttr` and `diag::err_attributes_are_
+    /// not_compatible` in `clang/lib/Sema/SemaType.cpp`.
+    /// GNU extension: GCC manual, "x86 Function Attributes", `ms_abi`.
+    fn check_convention_conflicts(&mut self, lists: &[&'tu AttributeSpecifier<'tu>]) {
+        let target = self.context.configuration.target();
+        let gcc = self.gcc_identity();
+        let mut first: Option<&'static str> = None;
+        let (mut microsoft, mut system_v) = (false, false);
+        for &specifier in lists {
+            if specifier.recovered {
+                continue;
+            }
+            for attribute in self.written_attributes(specifier) {
+                if gcc {
+                    if matches!(
+                        (specifier.syntax, attribute.namespace),
+                        (AttributeSyntax::Gnu, None) | (AttributeSyntax::Standard, Some("gnu"))
+                    ) {
+                        microsoft |= attribute.name == "ms_abi";
+                        system_v |= attribute.name == "sysv_abi";
+                    }
+                    continue;
+                }
+                if !catalog::clang_knows_written(
+                    specifier.syntax,
+                    attribute.namespace,
+                    attribute.name,
+                ) {
+                    continue;
+                }
+                let Some(meaning) = clang_convention_meaning(attribute.name, target) else {
+                    continue;
+                };
+                match first {
+                    | None => first = Some(meaning),
+                    | Some(previous) if previous != meaning => {
+                        let message = crate::diagnostics::format_in!(
+                            self.scratch,
+                            "{meaning} and {previous} attributes are not compatible"
+                        );
+                        let at = self.context.retain_source_start(attribute.scope_source);
+                        self.attribute_refusal(message, at);
+                    },
+                    | Some(_) => {},
+                }
+            }
+        }
+        if microsoft && system_v {
+            let at = self
+                .attributes
+                .declaration_start
+                .or_else(|| lists.first().map(|list| list.source_vectors));
+            // GCC ranges its error over the declaration's first token.
+            if let Some(at) = at {
+                let at = crate::translation_phases::Context::first_token_vector(at);
+                self.attribute_refusal("'ms_abi' and 'sysv_abi' attributes are not compatible", at);
+            }
+        }
+    }
+
     /// Applies the entity attributes of one declaration: those of its
     /// specifiers, its declarator, pointer levels and grouped declarators.
     /// GNU attributes in any of these positions describe the declaration,
@@ -671,7 +835,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             chain = item.next;
         }
         self.type_position_attributes(specifiers, declarator);
+        self.attributes.declaration = entities::DeclarationClones::default();
         let lists = self.declaration_attribute_lists(specifiers, declarator);
+        if matches!(subject, Subject::Function { .. }) {
+            self.check_convention_conflicts(&lists);
+        }
         let typed = self.type_attribute_lists(specifiers, declarator);
         self.pragma_target_attribute(subject, true);
         for &specifier in &lists {
@@ -984,6 +1152,33 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
         }
     }
+}
+
+/// What Clang 23 takes the calling convention `name` to mean on `target`,
+/// as its incompatibility error names it: the target's own convention is
+/// `cdecl`, which every convention it ignores there also leaves; `None` for
+/// one that never conflicts (`regparm`, `device_kernel`,
+/// `no_callee_saved_registers`) or no convention.
+fn clang_convention_meaning(name: &str, target: Target) -> Option<&'static str> {
+    let x86 = !target.is_wasm();
+    let windows = matches!(target, Target::WindowsGnu | Target::WindowsMsvc);
+    Some(match name {
+        | "swiftcall" => "swiftcall",
+        | "swiftasynccall" => "swiftasynccall",
+        | "vectorcall" if x86 => "vectorcall",
+        | "regcall" if x86 => "regcall",
+        | "preserve_most" if x86 => "preserve_most",
+        | "preserve_all" if x86 => "preserve_all",
+        | "preserve_none" if x86 => "preserve_none",
+        | "intel_ocl_bicc" if x86 => "intel_ocl_bicc",
+        | "ms_abi" if x86 && !windows => "ms_abi",
+        | "sysv_abi" if x86 && windows => "sysv_abi",
+        | "cdecl" | "stdcall" | "fastcall" | "thiscall" | "pascal" | "vectorcall" | "regcall"
+        | "preserve_most" | "preserve_all" | "preserve_none" | "intel_ocl_bicc" | "ms_abi"
+        | "sysv_abi" | "pcs" | "aarch64_vector_pcs" | "aarch64_sve_pcs" | "riscv_vector_cc"
+        | "riscv_vls_cc" | "m68k_rtd" => "cdecl",
+        | _ => return None,
+    })
 }
 
 /// Whether the first of `arguments` is a string literal as Clang reads

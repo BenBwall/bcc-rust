@@ -1318,6 +1318,9 @@ pub(crate) enum SemanticErrorKind {
     /// not support (`catalog::unsupported_convention`), which Clang ignores;
     /// the name is the attribute as written, with its namespace.
     IgnoredConvention,
+    /// Clang `-Wignored-attributes`: a declaration's attribute written in a
+    /// type name, which declares nothing (`device_kernel` in a cast).
+    IgnoredParsingType,
     /// Clang: an attribute's arguments have the wrong number or kind.
     /// GNU extension: GCC manual, "Attribute Syntax".
     AttributeArguments,
@@ -1340,6 +1343,13 @@ pub(crate) enum SemanticErrorKind {
     /// GNU extension: GCC manual, "x86 Function Attributes", `target`.
     /// Clang extension: Clang Attributes Reference, "target".
     TargetAttribute(crate::configuration::DiagnosticGroup),
+    /// A warning about an attribute in its compiler's words (the
+    /// diagnostic's name), under that compiler's group: what an argument or
+    /// a combination of attributes means to GCC or Clang.
+    AttributeWarning(crate::configuration::DiagnosticGroup),
+    /// An attribute's argument or combination its compiler refuses, in its
+    /// words (the diagnostic's name).
+    AttributeError,
     /// A `target` attribute one compiler refuses, in its words (the
     /// diagnostic's name), as GCC refuses a part it does not know.
     /// GNU extension: GCC manual, "x86 Function Attributes", `target`.
@@ -1512,6 +1522,7 @@ impl SemanticErrorKind {
             | Self::ExcessiveRegsave(_) => Some(DiagnosticGroup::ExcessiveRegsave),
             | Self::IgnoredAttribute
             | Self::IgnoredConvention
+            | Self::IgnoredParsingType
             | Self::WeakrefWithoutAlias
             | Self::UselessAlignment
             | Self::AttributeAfterDefinition
@@ -1621,17 +1632,20 @@ impl SemanticErrorKind {
             | Self::UnknownAttribute | Self::UnknownStatementAttribute => "unknown attribute",
             | Self::IgnoredAttribute
             | Self::TargetAttribute(_)
+            | Self::AttributeWarning(_)
             | Self::AllocSizeAttribute(_)
             | Self::NonstringPlacement(_)
             | Self::TypePositionAttribute(..)
             | Self::IgnoredDiscard(_) => "attribute ignored here",
             | Self::IgnoredConvention => "convention not supported on this target",
+            | Self::IgnoredParsingType => "attribute ignored in a type name",
             | Self::AttributeArguments => "invalid attribute arguments",
             | Self::AttributeRequiresConstant => "priority is not an integer constant",
             | Self::InvalidPriority => "priority outside 0 to 65535",
             | Self::ReservedPriority => "reserved priority",
             | Self::AttributeSubject => "not a function or global variable",
             | Self::InvalidTargetAttribute => "invalid target attribute",
+            | Self::AttributeError => "invalid attribute",
             | Self::Multiversion(_) => "invalid version of a multiversioned function",
             | Self::InvalidAllocSizeAttribute => "invalid alloc_size attribute",
             | Self::WeakInternal => "weak declaration without external linkage",
@@ -1955,12 +1969,15 @@ impl SemanticErrorKind {
             | Self::UnknownStatementAttribute
             | Self::IgnoredAttribute
             | Self::IgnoredConvention
+            | Self::IgnoredParsingType
             | Self::AttributeArguments
             | Self::AttributeRequiresConstant
             | Self::InvalidPriority
             | Self::ReservedPriority
             | Self::AttributeSubject
             | Self::TargetAttribute(_)
+            | Self::AttributeWarning(_)
+            | Self::AttributeError
             | Self::InvalidTargetAttribute
             | Self::Multiversion(_)
             | Self::AllocSizeAttribute(_)
@@ -3734,6 +3751,11 @@ impl SemanticErrorKind {
                  Clang ignores it and refuses it by name where Clang still applies it \
                  (`device_kernel` on x86-64)",
             ),
+            | Self::IgnoredParsingType => (
+                "attribute ignored when parsing type",
+                "Clang -Wignored-attributes: Clang takes the attribute for a declaration's, and a \
+                 type name declares nothing, so it ignores it there and the type stays plain",
+            ),
             | Self::AttributeArguments => (
                 "wrong number or kind of attribute arguments",
                 "GCC Attribute Syntax: cleanup takes one identifier; alias, section and \
@@ -3758,6 +3780,16 @@ impl SemanticErrorKind {
             | Self::AttributeSubject => (
                 "attribute only applies to functions and global variables",
                 "Clang: alias and section name a symbol, which automatic variables do not have",
+            ),
+            | Self::AttributeWarning(_) => (
+                "attribute ignored",
+                "GCC Attribute Syntax and Clang Attributes Reference: the compiler takes the \
+                 attribute's argument, or its place beside the others, as the message says",
+            ),
+            | Self::AttributeError => (
+                "invalid attribute",
+                "GCC Attribute Syntax and Clang Attributes Reference: the compiler refuses the \
+                 attribute's argument, or its place beside the others, as the message says",
             ),
             | Self::TargetAttribute(_) => (
                 "target attribute ignored",
@@ -4054,6 +4086,7 @@ impl SemanticErrorKind {
             | Self::ShadowOrBody(group)
             | Self::Parentheses(group)
             | Self::TargetAttribute(group)
+            | Self::AttributeWarning(group)
             | Self::AllocSizeAttribute(group)
             | Self::Format(group, _)
             | Self::SwitchCases(group)
@@ -4211,6 +4244,11 @@ impl SemanticError {
                 )),
             // Clang 23 names the attribute as written
             // (`Sema::DiagnoseUnknownAttribute`).
+            | (F::Clang, SemanticErrorKind::IgnoredParsingType) =>
+                return Some((
+                    format_in!(arena, "'{name}' attribute ignored when parsing type"),
+                    Some("ignored-attributes"),
+                )),
             | (F::Clang, SemanticErrorKind::IgnoredConvention) =>
                 return Some((
                     format_in!(
@@ -4786,6 +4824,8 @@ impl ToDiagnostic for SemanticError {
                 | SemanticErrorKind::MustTail
                 | SemanticErrorKind::GccStatementAttributes
                 | SemanticErrorKind::TargetAttribute(_)
+                | SemanticErrorKind::AttributeWarning(_)
+                | SemanticErrorKind::AttributeError
                 | SemanticErrorKind::InvalidTargetAttribute
                 | SemanticErrorKind::NonstringPlacement(_)
                 | SemanticErrorKind::TypePositionAttribute(..)
@@ -5168,6 +5208,7 @@ impl GetSeverity for SemanticError {
                 | SemanticErrorKind::WeakrefWithoutAlias
                 | SemanticErrorKind::CpuFeatureUnknown
                 | SemanticErrorKind::IgnoredConvention
+                | SemanticErrorKind::IgnoredParsingType
                 | SemanticErrorKind::ExcessiveRegsave(_)
                 | SemanticErrorKind::ReservedPriority
                 | SemanticErrorKind::AliasTypeMismatch
