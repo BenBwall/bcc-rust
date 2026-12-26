@@ -4635,17 +4635,18 @@ does not (`const`, `pure`, `cold`, `hot`). What bcc carries:
   carried. With an alignment the declarations ask for themselves
   (`aligned`, `_Alignas`, an earlier copy) the larger stays. The alignment
   goes where a written `aligned` goes, so the object's later declarations
-  keep it, a block-scope `extern` one included (which under GCC's identity
-  a written `aligned` now also gives the file-scope definition it no
-  longer sees, as GCC 14 does). A member takes the same alignment, and
+  keep it. A member takes the same alignment, and
   the packing of the variable's structure, union or enumeration type, or
   a function's code alignment.
 - A typedef takes the alignment of the named entity's structure, union or
   enumeration type, else the oldest `aligned` its declarations write, which
   may lower it; GCC's warning for `packed`, which it ignores there.
-- After the destination's definition only a copy that changes nothing
-  there (no alignment, and nothing but `unused`, `common` and `nocommon`)
-  is carried; GCC still gives such a declaration the alignment and section.
+- After the destination's definition, and on a block-scope declaration
+  of an entity with linkage, only a copy that changes nothing there (no
+  alignment, no `noreturn`, and nothing but `unused`, `common` and
+  `nocommon`) is carried; GCC still gives such a declaration the
+  alignment and section, and merges the block's into the entity's other
+  declarations.
 - In a type position GCC gives `copy` to the type: the standard
   `[[gnu::copy]]` after a specifier or a declarator, a GNU list after a `*`
   or at the start of a parenthesized declarator, a list in a type name and
@@ -4665,7 +4666,8 @@ pointer after `int * __attribute__((copy(x)))` with `x` of an aligned
 structure type, a structure definition, a parameter's pointer type); a
 bit-field, which takes no copied alignment in bcc's layout; a GNU list
 inside parentheses after the name, which GCC's grammar rejects; a copy
-after the definition that carries an alignment or section; a copied
+after the definition or on a block-scope declaration with linkage that
+carries anything; a weak reference source; a copied
 calling convention other than the target's own, a representation,
 `hardbool`, and the effects bcc gives no declaration even when written
 (`retain`'s retained section, `noinit`, `persistent`, `symver`, `strub`); a
@@ -4673,35 +4675,46 @@ constructor or destructor copied onto a function with parameters, which
 bcc does not run; a typedef whose source carries more than `aligned`
 (GCC rejects `section` there). `__has_attribute(copy)` answers GCC's 1.
 
-Beside `copy`, under GCC's identity: a copied section that differs from
-another the destination is given (on an earlier declaration, written on
-this one, or carried by another `copy`) or whose source's kind of section
-(code, read-only, writable, thread-local data) differs from the
-destination's is refused naming `copy`, where GCC errors or keeps another;
-written sections keep their behaviour. A copied `common` or `nocommon` on
-a declaration that defines nothing is refused naming `copy`, as GCC drops
-it there; written ones keep bcc's rule. `tls_model`, written or copied, is
-accepted and not applied, silently where GCC accepts it, with GCC's
-warnings where GCC ignores it (not a variable, no thread storage) and its
-error for an unknown model: bcc chooses each access model itself, the
-general-dynamic one where the variable may be another module's, which is
-correct for every model the attribute names. A block-scope `extern`'s
-alignment reaches the object's other declarations, as GCC 14 merges them,
-under GCC's identity only (Clang 23 does not after an earlier file-scope
-declaration). `copy` naming the entity its own first declaration declares
-is GCC's "undeclared". `cold` and `hot`, written or copied, place no
-function in `.text.unlikely` or `.text.hot` (an open item below); a copy
-gives exactly the written attribute's code.
+The rule under GCC's identity: `copy` gives GCC 14's effect, or behaves
+exactly as the same attribute written on the destination does in bcc (for
+what bcc does not act on or does not diagnose even when written: `cold`,
+`hot`, `const`, `pure`, `tls_model` and section type conflicts), or is
+refused naming `copy`. Code without `copy` behaves as before, except that
+`tls_model` gets GCC's own diagnostics.
+
+- A copied section is the same section written on the destination: two
+  on one declaration get the written warning, and bcc diagnoses no
+  section type conflict (an open item below).
+- A copied `common` or `nocommon` on a declaration that defines nothing
+  is dropped, as GCC drops it (the object's last definition decides);
+  written ones keep bcc's rule.
+- `tls_model`, written or copied, is accepted and not applied, silently
+  where GCC accepts it, with GCC's warnings where GCC ignores it (not a
+  variable, no thread storage) and its error for an unknown model: bcc
+  chooses each access model itself, the general-dynamic one where the
+  variable may be another module's, which is correct for every model.
+- bcc merges no attribute of a block-scope declaration of an entity with
+  linkage into the entity's other declarations, which GCC 14 does (an
+  open item): a `copy` on such a declaration that would carry anything
+  (an alignment, a section, `noreturn`, ...) is refused naming `copy`;
+  one whose source carries nothing changes nothing, as in GCC.
+- `copy` naming the entity its own first declaration declares is GCC's
+  "undeclared"; a weak reference source is refused naming `copy`.
 
 Open items that predate the rule and contradict it, recorded on
 2026-12-24 for separate work:
 
 - `cold` and `hot`, written or copied, leave a function in `.text`, where
   GCC 14 places it in `.text.unlikely` or `.text.hot`.
-- Written sections under GCC's identity keep bcc's verdict where GCC 14
-  differs: a `const volatile` object and a writable one in one named
-  section are GCC's section type conflict, which bcc accepts, and two
-  sections on one declaration get Clang's warning rather than GCC's.
+- Sections under GCC's identity, written or copied, keep bcc's verdict
+  where GCC 14 differs: entities of different kinds in one named section
+  (a `const volatile` object and a writable one, a function and data) are
+  GCC's section type conflict, which bcc accepts, and two sections on one
+  declaration get Clang's warning rather than GCC's.
+- A block-scope `extern` declaration's attributes (its alignment, for
+  one) reach the entity's other declarations in GCC 14, before and after
+  the block, and not in bcc. The reviewers' `BLK` matrix (342 programs,
+  `-O0` and `-O2`) is the specification.
 - Shared with main, no fix yet: `counted_by` whose count is a member of an
   anonymous union (Clang's "cannot refer to a union member") or names an
   enumerator is accepted where Clang 23 rejects it; and `strub` with no
