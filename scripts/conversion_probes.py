@@ -43,6 +43,9 @@ TARGET = "x86_64-unknown-linux-gnu"
 TARGETS = {"x86": TARGET, "win": "x86_64-pc-windows-msvc", "wasm": "wasm32-unknown-unknown"}
 # The random corpus's lines per file and seed (`generate --random`).
 RANDOM_LINES, RANDOM_SEED = 2300, 572
+# The random files of each language mode and target the committed record
+# covers: a slice of the corpus the review's generator writes.
+RECORDED_RANDOM = 1
 
 
 def file_extra(name):
@@ -272,17 +275,28 @@ DIAGNOSTIC = re.compile(
 def parse(output):
     """(file, line, column, severity, group, text) of each diagnostic."""
     found = []
-    for line in output.splitlines():
+    lines = output.splitlines()
+    for index, line in enumerate(lines):
         match = DIAGNOSTIC.match(line)
         if not match:
             continue
         group = match.group("group") or ""
+        text = match.group("text")
+        # Clang spells a type written with a statement expression over
+        # several lines; the group ends the message's last one.
+        if not group:
+            for following in lines[index + 1:index + 40]:
+                if DIAGNOSTIC.match(following):
+                    break
+                if end := re.search(r" \[(-W[^\]]+)\]$", following):
+                    group, text = end.group(1), text + " ..."
+                    break
         # GCC's -Werror spelling names the group after `=`, Clang's after
         # a comma.
         group = re.sub(r"^-Werror=", "-W", re.sub(r"^-Werror,", "", group)).split(",")[0]
         found.append((Path(match.group("file")).name, int(match.group("line")),
                       int(match.group("column")), match.group("severity"),
-                      group, match.group("text")))
+                      group, text))
     return found
 
 
@@ -390,6 +404,17 @@ def conversion_warnings(command, source, options, identity, syntax_only=False):
     """The family's warnings of one compilation, as record lines."""
     standard = "c23" if source.name.startswith("c23") else "gnu17"
     _, found = compile_with(command, source, options.split(), standard, identity, syntax_only)
+    if file_extra(source.name):
+        # A random file is compared by line and group: the compilers name
+        # its typedefs and `typeof` types differently, and place some
+        # warnings at another column of the line (a macro's argument). A
+        # line with an error is recorded as such, without its warnings.
+        errors = {(d[0], d[1]) for d in found if d[3] == "error"}
+        return sorted({f"{d[0]}:{d[1]}:0: [{d[4]}]" for d in found
+                       if d[3] == "warning" and (d[0], d[1]) not in errors
+                       and CONVERSION_GROUPS.search(d[4])}
+                      | {f"{name}:{line}:0: error" for name, line in errors},
+                      key=record_order)
     return sorted({f"{d[0]}:{d[1]}:{d[2]}: [{d[4]}] {d[5]}" for d in found
                    if d[3] == "warning" and CONVERSION_GROUPS.search(d[4] or d[5])},
                   key=record_order)
@@ -419,6 +444,12 @@ def record_text(identity, compiler, bcc, directory):
                 mode = [bcc, "--clang-mode" if identity == "clang" else "--gcc-mode",
                         f"--target={file_target(source.name)}", *file_extra(source.name)]
                 ours = set(conversion_warnings(mode, source, options, identity, syntax_only=True))
+                # The reference's errors stand for both; bcc's own are not
+                # compared.
+                failed = {line.rsplit(":", 2)[0] for line in theirs if line.endswith(": error")}
+                ours = {line for line in ours if not line.endswith(": error")
+                        and line.rsplit(":", 2)[0] not in failed}
+                ours |= {line for line in theirs if line.endswith(": error")}
             # `extra` marks a warning only bcc gives, which the record keeps
             # in view rather than hides.
             lines = sorted(set(theirs) | ours, key=record_order)
@@ -432,7 +463,7 @@ def record_text(identity, compiler, bcc, directory):
 def record(args):
     """Write, or with --check compare, the committed corpus and records."""
     directory = Path(args.directory)
-    files = corpus("small")
+    files = corpus("small", RECORDED_RANDOM)
     if args.check:
         stale = [name for name, text in files.items()
                  if not (directory / name).is_file() or (directory / name).read_bytes() != text.encode("utf-8")]
@@ -455,7 +486,7 @@ def record(args):
             return 1
         print(f"expected.clang matches {clang}: {len(live)} lines")
         return 0
-    generate(directory, "small")
+    generate(directory, "small", RECORDED_RANDOM)
     for identity, compiler in (("clang", args.clang), ("gcc", args.gcc)):
         if compiler:
             text = record_text(identity, compiler, args.bcc, directory)

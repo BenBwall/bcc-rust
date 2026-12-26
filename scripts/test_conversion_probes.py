@@ -13,7 +13,7 @@ import conversion_probes as probes
 
 class CorpusTests(unittest.TestCase):
     def test_the_committed_corpus_is_the_generators(self):
-        for name, text in probes.corpus("small").items():
+        for name, text in probes.corpus("small", probes.RECORDED_RANDOM).items():
             self.assertEqual((probes.RECORD / name).read_bytes(), text.encode("utf-8"), name)
 
     def test_each_probe_is_one_line_with_its_own_function(self):

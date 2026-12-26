@@ -3,7 +3,9 @@
 //! cross-section of the arithmetic types in each conversion context, each
 //! operand shape into each type, constants in each context, bit-fields,
 //! subscripts, shift counts, `case` values and string conditions, in GNU17
-//! and C23 (`scripts/conversion_probes.py`, profile `small`). Beside it,
+//! and C23 (`scripts/conversion_probes.py`, profile `small`), and a random
+//! file of each language mode and target from the review's generator
+//! (`scripts/conversion_random.py`), compared by line and group. Beside it,
 //! `expected.clang` (Clang 23.1.5) and `expected.gcc` (GCC 14.2) record each
 //! compiler's warnings of the family under each option set, by line,
 //! column, group and text; `missed` marks one bcc does not give and `extra`
@@ -118,7 +120,8 @@ mod tests {
         // is compiled freestanding, so only the compilers' own headers are
         // read.
         let parts: Vec<_> = source.split('-').collect();
-        let (target, extra): (&str, &[&str]) = match parts.get(1).filter(|_| parts.len() > 2) {
+        let random = parts.len() > 2;
+        let (target, extra): (&str, &[&str]) = match parts.get(1).filter(|_| random) {
             | Some(&"win") => ("x86_64-pc-windows-msvc", &["-ffreestanding"]),
             | Some(&"wasm") => ("wasm32-unknown-unknown", &["-ffreestanding"]),
             | Some(_) => ("x86_64-unknown-linux-gnu", &["-ffreestanding"]),
@@ -136,15 +139,28 @@ mod tests {
             .env("NO_COLOR", "1")
             .output()
             .unwrap();
-        String::from_utf8_lossy(&output.stderr)
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        // A random file is compared by line and group, without the lines
+        // that have an error (`conversion_probes.py`'s `conversion_warnings`).
+        let errors: BTreeSet<&str> = stderr
+            .lines()
+            .filter_map(|line| line.split_once(": error: "))
+            .filter_map(|(place, _)| place.rsplit_once(':').map(|(line, _)| line))
+            .collect();
+        stderr
             .lines()
             .filter_map(|line| {
                 let (place, rest) = line.split_once(": warning: ")?;
                 let (text, group) = rest.rsplit_once(" [-W")?;
                 let group = group.strip_suffix(']')?;
-                FAMILY
-                    .contains(&group)
-                    .then(|| format!("{place}: [-W{group}] {text}"))
+                if !FAMILY.contains(&group) {
+                    return None;
+                }
+                if !random {
+                    return Some(format!("{place}: [-W{group}] {text}"));
+                }
+                let (line, _) = place.rsplit_once(':')?;
+                (!errors.contains(line)).then(|| format!("{line}:0: [-W{group}]"))
             })
             .collect()
     }
@@ -158,11 +174,32 @@ mod tests {
             // GCC's record covers the crossed corpus alone.
             .filter(|name| identity == "clang" || name.split('-').count() == 2)
             .collect();
-        assert_eq!(sources.len(), 8, "the corpus's files");
-        for (options, (wanted, missed)) in recorded(identity) {
+        // The crossed corpus's eight, and a random file of each language
+        // mode and target for Clang's.
+        assert_eq!(
+            sources.len(),
+            if identity == "clang" { 14 } else { 8 },
+            "the corpus's files"
+        );
+        for (options, (mut wanted, missed)) in recorded(identity) {
+            // A random file's line the reference refuses is recorded as an
+            // error, and bcc's warnings there are not compared.
+            let failed: BTreeSet<String> = wanted
+                .iter()
+                .filter_map(|line| line.strip_suffix(":0: error"))
+                .map(str::to_owned)
+                .collect();
+            wanted.retain(|line| !line.ends_with(":0: error"));
             let mut given = BTreeSet::new();
             for source in &sources {
-                given.extend(warned(identity, &options, source));
+                given.extend(
+                    warned(identity, &options, source)
+                        .into_iter()
+                        .filter(|line| {
+                            line.split_once(":0: ")
+                                .is_none_or(|(place, _)| !failed.contains(place))
+                        }),
+                );
             }
             let extra: Vec<_> = given.difference(&wanted).take(10).collect();
             let absent: Vec<_> = wanted.difference(&given).take(10).collect();
