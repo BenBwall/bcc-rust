@@ -420,6 +420,148 @@ memoized `may_fold` (one lookup per subexpression per full expression);
 only an operand that may fold is evaluated (memoized), since every
 default-on check needs a constant integer operand or two enumerations.
 
+## Third review round (2026-12-26)
+
+The third review found a panic, three warnings lost against `main`, one
+warning only bcc gave, and a default-flags cost above 1%. Each is fixed:
+
+- A `_BitInt` or `__int128` bit-field wider than 64 bits overflowed the
+  width arithmetic of a constant's change (`sign_extended`, `low_bits`,
+  now total over every width); the generators and the committed corpus
+  store in such bit-fields too.
+- Clang's `CheckICE` is structural: arithmetic that overflows and a shift
+  by an oversized count stay integer constant expressions with the value
+  its evaluator folds. bcc folds the value but clears the mark, so
+  `clang_ice` takes such a fold for one: `-Wimplicit-const-int-float-conversion`
+  after a signed overflow is back, and `u <= (-1 >> 64)` is quiet, as
+  Clang's tautology check finds it.
+- A floating literal in the association a `_Generic` selects reports its
+  `-Wliteral-conversion` once the selection is known, and an assignment of
+  the generic selection looks through it to that association, as Clang's
+  `IgnoreParens` does.
+- A `_BitInt` constant converted to a floating type is no
+  `-Wimplicit-const-int-float-conversion` (Clang's check takes builtin
+  integer types only).
+- A shift whose count is a builtin query bcc folds and Clang's evaluator
+  does not (`__builtin_ctz`, `__builtin_constant_p`) is ranged as unknown,
+  and a compound assignment to a bit-field likewise.
+- `may_fold` follows Clang's C evaluator: a parameter never folds, a
+  `const` object only with a constant initializer; `-Wsign-compare` with a
+  `const` operand is back.
+- The evaluator negates a floating value it computed (`-(NAN / 2.0)` made
+  a `size_t` is `-Wfloat-overflow-conversion`), as it already added,
+  subtracted, multiplied and divided one.
+
+The review's findings n7, n3b, n11c, n10b, n2 and n15 now give what Clang
+gives. n12 (`-Wsign-compare` against `-(__builtin_ffs(~0))`, which `main`
+gives too), n13 and n13b (`-Winteger-overflow` in a `sizeof` product on
+wasm32 and an `8LL * LLONG_MAX` condition) remain: Clang takes a builtin
+call it can evaluate for an integer constant expression (`CheckEvalInICE`),
+which `clang_ice` does not model yet.
+
+Under default flags the walk queues a full expression only when a
+conversion semantic analysis recorded in it may draw a default group's
+warning (`has_candidate_conversion`: an enumeration, a constant that does
+not fit an integer target, a bit-field store), and reads the converted
+operand's facts from the expressions recorded last before asking the
+lookup by address. Each function's end looks through its own queued roots
+only (file-scope roots wait apart for the unit's end; before, every
+function's end filtered all of them). A macro's name is read from its
+definition's line found by scanning back, not from the file's line table,
+which the `true`/`false` test of `IsEnumConstOrFromMacro` built for the
+whole of `sqlite3.c`; the table itself is built with the byte scan now.
+`conversion_walk.rs` counts a nested chain of narrowing stores, whose
+ranges only the memo keeps linear: 55 ranges per statement with it, 159
+without, against a bound of 64.
+
+Reports keep reading order under `-ferror-limit`: each root's warnings are
+ordered as read at its last token (`ReportOrder::ReadAt`), and the review's
+order probe prints Clang's first 20 errors, under default flags and under
+`-Wconversion`, and all of them without a limit. One order differs from
+Clang's: Clang prints a literal conversion inside a statement expression in
+a `_Generic` association after the function's later warnings.
+
+### Fresh seeds
+
+The review's generator with five new seeds (`gen.py` 1301, 2402, 3503,
+4604, 5705) and its new-shape generator (`gen2.py` 6806, 7907), 106,531
+lines, each under ten option sets (default, `-Wconversion`,
+`-Wsign-conversion`, `-Wshorten-64-to-32`, `-Wfloat-conversion`,
+`-Wimplicit-int-conversion`, `-Wsign-compare`, `-Wall -Wextra`,
+`-Weverything`, `-funsigned-char -Wconversion`), GNU17 and C23, x86-64
+Linux, x86-64 Windows and wasm32, by line and group, the family's groups:
+
+| corpus | Clang's warnings | agree | bcc-only | column-only | missed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| s1301 | 40,392 | 38,800 | 0 | 781 | 3,499 |
+| s2402 | 40,753 | 38,949 | 0 | 718 | 3,722 |
+| s3503 | 40,239 | 38,747 | 0 | 791 | 3,529 |
+| s4604 | 39,888 | 37,935 | 0 | 767 | 3,684 |
+| s5705 | 40,587 | 38,832 | 0 | 772 | 3,714 |
+| n6806 | 44,293 | 48,398 | 0 | 300 | 988 |
+| n7907 | 43,554 | 47,464 | 0 | 233 | 842 |
+
+(agree counts each option set's line; Clang's column counts distinct
+lines.) Against `main` under default flags and `-Wall -Wextra`, one
+warning is lost: s4604 on wasm32, GNU17, line 239, where `main`'s
+`-Wliteral-conversion` was itself a false positive at another column (a
+system macro's literal in a `sizeof`) and Clang's own, on a `?:`
+condition, neither gives. Outside the family, bcc-only warnings appear only
+under option sets `main` was not run with, in equal numbers under each, and
+under default flags and `-Wall -Wextra` all are `main`'s. The committed
+gate now holds a second file of each language mode and target from the
+generator (`p01`) and one of the new-shape generator per language mode on
+Windows and wasm32 (`s00`, `scripts/conversion_shapes.py`), 52,059 Clang
+lines: no `extra` line, 3,169 missed.
+
+### Real code, fuzzing, generated code
+
+The 2,706 units (64 with errors left out): under default flags and
+`-Wall -Wextra`, nothing `main` and Clang both give is lost, and no warning
+of the family is bcc's alone; under `-Wconversion -Wsign-conversion`, 94 of
+the family's warnings are missed (85 `-Wsign-conversion`, 60 of them
+one line of a Redis header, a `ConnectionState` value made `int`, in 60 units, 7
+`-Wshorten-64-to-32`, 2 `-Wfloat-conversion` of complex values), none is
+bcc's alone, and 18 sit at another column. The review's fuzzer (seed 4242,
+400 files, 20,000 statements, 3,305 of them bit-field stores including
+`_BitInt` and `__int128` ones) under four option sets, two language modes
+and two targets, 6,400 compilations: no panic. The crossed corpus's 32
+option sets give no `extra` line, and generated code stays byte for byte
+that of the merge base: 300 torture programs, both identities, LLVM IR and
+native assembly at `-O0` and `-O2`, 2,400 outputs.
+
+### Instructions
+
+Instructions counted by Cachegrind (`--cache-sim=no`) on the review's
+build of each (the `dev` profile with fat LTO, `target-cpu=x86-64-v3`,
+`--features parser-study-small-regions`, a 1 GiB compilation stack),
+`--clang-mode -fsyntax-only`, against the merge base `eed2b0eba`:
+
+| unit | flags | merge base | branch | change |
+| --- | --- | ---: | ---: | ---: |
+| sqlite3.c | `-w` | 36,550,848,894 | 36,589,682,799 | +0.11% |
+| sqlite3.c | default | 36,739,612,374 | 36,935,767,383 | +0.53% |
+| sqlite3.c | `-Wconversion` | 36,740,338,301 | 39,478,573,990 | +7.45% |
+| zstd_compress.c | `-w` | 6,786,244,703 | 6,793,761,657 | +0.11% |
+| zstd_compress.c | default | 6,816,882,511 | 6,866,362,147 | +0.73% |
+| zstd_compress.c | `-Wconversion` | 6,817,684,887 | 7,102,518,421 | +4.18% |
+| Redis module.c | `-w` | 7,059,457,085 | 7,066,074,696 | +0.09% |
+| Redis module.c | default | 7,075,410,829 | 7,093,107,694 | +0.25% |
+| Redis module.c | `-Wconversion` | 7,076,147,483 | 7,300,358,208 | +3.17% |
+| mbedtls ecp_curves.c | `-w` | 16,080,135,022 | 16,093,792,039 | +0.08% |
+| mbedtls ecp_curves.c | default | 16,088,573,442 | 16,192,459,151 | +0.65% |
+| mbedtls ecp_curves.c | `-Wconversion` | 16,089,308,457 | 16,653,272,939 | +3.51% |
+| mbedtls ssl_tls.c | `-w` | 5,823,319,150 | 5,827,294,704 | +0.07% |
+| mbedtls ssl_tls.c | default | 5,834,894,014 | 5,852,239,899 | +0.30% |
+| mbedtls ssl_tls.c | `-Wconversion` | 5,835,629,028 | 5,981,258,125 | +2.50% |
+
+Default flags stay within 1% on every unit and `-w` within 0.11%.
+`-Wconversion` on `sqlite3.c` costs most: of its 2.7 billion more
+instructions, the walk is 2.0 billion (5.4% of the merge base's count) and
+the rest prints the 1,400 warnings Clang gives there too, which the
+merge base does not give (0.8 billion, a quarter of it the file's line
+table).
+
 ## Reproduce
 
 ```sh

@@ -1481,7 +1481,12 @@ not matter.
 printed pp. 42-45, PDF pp. 54-57): a finished full expression, a statement's
 condition and a `case` value are queued while the function is analyzed, and
 the function's end walks them when a group of the family is on (or a
-`#pragma` could turn one on), so with every group off nothing is queued. The
+`#pragma` could turn one on), so with every group off nothing is queued.
+With only the groups Clang turns on by default, a full expression is queued
+only when a conversion semantic analysis recorded in it may draw one of their
+warnings (an enumeration on either side, a constant that does not fit an
+integer target, a bit-field store: `has_candidate_conversion`), so default
+flags walk the candidates and not the function. The
 walk follows Clang's: each operand with the type the usual arithmetic
 conversions, an assignment, an argument or a return give it
 (`resolved.conversions`), the conditional operator's arms against its
@@ -1496,15 +1501,22 @@ an operand that Clang's evaluator may fold (`may_fold`: nothing read or
 called on the way to its value but what the evaluator ignores) and bcc's
 does not is unknown (`value_unknown`), and so is a range computed from one
 (`ConversionState::unknown`, kept with each memoized range); every check
-treats unknown as silence, a missed warning rather than a false one. The
+treats unknown as silence, a missed warning rather than a false one. Whether
+an operand is an integer constant expression to Clang is `clang_ice`: Clang's
+`CheckICE` is structural, so arithmetic that overflows and a shift by an
+oversized count stay integer constant expressions with the value its
+evaluator folds (C99 §6.6p4, printed p. 95, PDF p. 107), where bcc folds the
+value but clears the mark. The
 older checks made as an expression is analyzed (constant, literal and
 int-to-float conversions, `-Wsign-compare`) follow the same rule: none in an
 operand Clang never evaluates or a `_Generic` association, nothing converted
 to an atomic type, no constant conversion of a value a bit-field store
 already truncates, and nothing folded through an undefined operation
 (`folds_undefined`).
-Reports go to their own place (`ReportOrder::AtOwnPlace`) in source order of
-the walk. Clang spells a typedef with its `aka` sugar; bcc's types carry no
+Each root's reports are ordered as read at its last token
+(`ReportOrder::ReadAt`), where Clang checks the full expression, so they keep
+reading order under `-ferror-limit` though the walk runs at the function's end
+(`docs/design/diagnostic-order.md`). Clang spells a typedef with its `aka` sugar; bcc's types carry no
 sugar, so its words name the canonical type, as `-Wsign-compare`'s do. GCC's
 `-Wconversion`, `-Wsign-conversion`, `-Wfloat-conversion` and
 `-Warith-conversion` are not modeled: their flags are accepted and warn
