@@ -106,7 +106,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         {
             return;
         }
-        if self.integer_type(source.ty).is_none() {
+        // A builtin integer type: Clang checks no enumeration here.
+        if self.integer_type(source.ty).is_none() || self.enum_tag(source.ty).is_some() {
             return;
         }
         let target = self.types.non_atomic(target).unqualified();
@@ -114,11 +115,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return;
         };
         let integer = match source.integer {
-            | Some(value) => Some(value),
+            | Some(value) if source.ice => Some(value),
+            | Some(_) => None,
             | None if self.constant_with_builtin_calls(source.expression) =>
                 self.folded_integer(source.expression),
             | None => None,
         };
+        // An integer constant expression Clang evaluates
+        // (`getIntegerConstantExpr`): not one a floating value out of the
+        // integer's range converts to, which is undefined.
+        // C99: §6.3.1.4 paragraph 1, p. 43; PDF p. 55.
+        let integer = integer.filter(|_| {
+            matches!(
+                self.evaluate_ignoring_side_effects(source.expression),
+                Some(super::super::emission::Value::Integer(_))
+            ) && !self.folds_undefined(source.expression)
+        });
         let Some(value) = integer.filter(|value| value.wide.is_none()) else {
             return;
         };

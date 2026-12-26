@@ -342,6 +342,31 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if left.ice && right.ice {
             return true;
         }
+        // Clang may take both for integer constant expressions where bcc
+        // does not (an overflowing shift is one to it), and then compares
+        // quietly; bcc stays quiet too rather than warn where Clang may not.
+        if self.may_fold(left.expression) && self.may_fold(right.expression) {
+            return true;
+        }
+        // Nor does bcc know what Clang makes of a constant operand folded
+        // through an undefined operation.
+        for operand in [left.expression, right.expression] {
+            if self.may_fold(operand) && self.folds_undefined(operand) {
+                return true;
+            }
+        }
+        // The signed operand's range starts from its value, which Clang's
+        // evaluator finds ignoring side effects (a comma's left operand); a
+        // value bcc cannot establish leaves the comparison quiet.
+        if self.may_fold(signed.expression) {
+            match self.evaluate_ignoring_side_effects(signed.expression) {
+                | Some(super::emission::Value::Integer(value))
+                    if value.to_i128().is_some_and(|value| value >= 0) =>
+                    return true,
+                | None if !self.folds_floating(signed.expression) => return true,
+                | _ => {},
+            }
+        }
         if left.ice != right.ice
             && self.clang_tautology(
                 operator,
@@ -402,9 +427,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             && (matches!(
                 Self::without_parentheses(constant.expression).kind,
                 E::Identifier(_)
-            ) || self
-                .context
-                .written_by_macro_body(constant.expression.source_vectors)))
+            ) || self.from_macro(constant.expression.source_vectors)))
+    }
+
+    /// Clang's `IsEnumConstOrFromMacro` of a constant's place: a macro's
+    /// expansion produced its first token, from the replacement list or an
+    /// argument, and the macro is not `true` or `false`.
+    fn from_macro(&self, source: crate::translation_phases::SourceVectors) -> bool {
+        if source.length() == 0 || !self.context.produced_by_macro_expansion(source) {
+            return false;
+        }
+        let name = if self.context.written_by_macro_body(source) {
+            self.context.immediate_macro_name(source)
+        } else {
+            self.context.outermost_macro_name(source)
+        };
+        !matches!(name, Some("true" | "false"))
     }
 
     /// Clang's `TryGetExprRange`, with its approximation of sums: the fewest
@@ -417,13 +455,23 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let e = self.selected_operand(e);
         // The implicit conversion walk asks of every operand: each range is
         // computed once there.
+        // A range that rests on a value bcc cannot establish as Clang does is
+        // unknown, which taints every range computed from it
+        // ([`Self::range_unknown`]).
         if self.implicit_conversions.walking {
             let key = (std::ptr::from_ref(e).addr(), limit);
-            if let Some(&range) = self.implicit_conversions.ranges.get(&key) {
+            if let Some(&(range, unknown)) = self.implicit_conversions.ranges.get(&key) {
+                self.implicit_conversions.unknown |= unknown;
                 return range;
             }
+            let outer = std::mem::take(&mut self.implicit_conversions.unknown);
             let range = self.computed_clang_range(e, limit);
-            _ = self.implicit_conversions.ranges.insert(key, range);
+            let unknown = self.implicit_conversions.unknown;
+            self.implicit_conversions.unknown = outer || unknown;
+            _ = self
+                .implicit_conversions
+                .ranges
+                .insert(key, (range, unknown));
             return range;
         }
         self.computed_clang_range(e, limit)
@@ -432,6 +480,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// [`Self::clang_range`] of `e`, parentheses and selections stepped
     /// through, computed.
     fn computed_clang_range(&mut self, e: &'tu Expression<'tu>, limit: u32) -> IntRange {
+        #[cfg(test)]
+        self.review_step(7);
         // `TryGetExprRange` first tries `EvaluateAsRValue`, which ignores
         // side effects; the walk asks so, and `-Wsign-compare` as before.
         let value = if self.implicit_conversions.walking {
@@ -447,11 +497,27 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if let Some(value) = value.and_then(Integer::to_i128) {
             return IntRange::of_value(value, limit);
         }
+        if self.implicit_conversions.walking && self.value_unknown(e) {
+            self.implicit_conversions.unknown = true;
+        }
         let info = self.expression_info(e);
         let whole = self.clang_type_range(info.ty);
         match e.kind {
             | E::Conditional(c) => {
-                if let Some(taken) = self.folded_condition(c.condition_expression) {
+                // `EvaluateAsBooleanCondition` ignores side effects, as the
+                // walk's evaluation does.
+                let condition = c.condition_expression;
+                let taken = self.folded_condition(condition).or_else(|| {
+                    if !self.implicit_conversions.walking {
+                        return None;
+                    }
+                    let taken = self.walk_condition_truth(condition);
+                    if taken.is_none() && self.value_unknown(condition) {
+                        self.implicit_conversions.unknown = true;
+                    }
+                    taken
+                });
+                if let Some(taken) = taken {
                     let arm = if taken {
                         c.then_expression
                     } else {
@@ -586,8 +652,20 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 IntRange::join,
             | _ => return whole,
         };
-        let left = self.clang_converted_range(left, ty, width);
-        let right = self.clang_converted_range(right, ty, width);
+        // A compound assignment's left operand is the object itself, and
+        // its right one converts to the operation's type, not the result's.
+        let (left, right) = if operator == B::BitwiseAndAssignment {
+            let operation = self.converted_or_own(right);
+            (
+                self.clang_range(left, width),
+                self.clang_converted_range(right, operation, width),
+            )
+        } else {
+            (
+                self.clang_converted_range(left, ty, width),
+                self.clang_converted_range(right, ty, width),
+            )
+        };
         let combined = combine(left, right);
         IntRange {
             width:        combined.width.min(limit),
@@ -622,7 +700,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     signed: true,
                     wide: None,
                 }),
-                | None => return self.clang_type_range(ty),
+                // Out of range, the conversion is undefined; Clang's
+                // evaluator goes on with a value of its own
+                // (`APFloat::convertToInteger`), which the walk does not
+                // establish.
+                // C99: §6.3.1.4 paragraph 1, p. 43; PDF p. 55.
+                | None => {
+                    self.implicit_conversions.unknown = true;
+                    return self.clang_type_range(ty);
+                },
             }
         } else {
             None

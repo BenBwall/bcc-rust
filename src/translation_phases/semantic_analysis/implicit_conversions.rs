@@ -189,7 +189,24 @@ pub(super) struct ConversionState<'tu, 's> {
     pub(super) walking:  bool,
     /// The ranges ([`Analyzer::clang_range`]) of the root being walked, by
     /// expression address and width limit.
-    pub(super) ranges:   ArenaMap<'s, (usize, u32), super::sign_compare::IntRange>,
+    pub(super) ranges:   ArenaMap<'s, (usize, u32), (super::sign_compare::IntRange, bool)>,
+    /// Whether a range or value computed since the flag was cleared rests on
+    /// a value bcc could not establish ([`Analyzer::value_unknown`]).
+    pub(super) unknown:  bool,
+    /// Whether an expression may be a constant to Clang's evaluator, by
+    /// address, within the root being walked.
+    foldable:            ArenaMap<'s, usize, bool>,
+    /// Whether the assignment being analyzed stores a constant a bit-field
+    /// changes, whose conversion Clang then does not check
+    /// ([`Analyzer::bit_field_truncation`]).
+    pub(super) narrowed: bool,
+}
+
+/// A constant a bit-field store changes ([`Analyzer::bit_field_truncation`]).
+pub(super) struct BitFieldTruncation {
+    original_value: i128,
+    kept:           i128,
+    one_bit:        bool,
 }
 
 /// How a full expression the walk checks is finished.
@@ -198,8 +215,9 @@ enum Finished {
     /// As it is, in the type its own conversions leave it, in the context
     /// that starts at the place given (`ActOnFinishFullExpr`'s `CC`).
     Plain(SourceVectors),
-    /// As it is, in its own type: the initializer of an atomic object.
-    Unconverted(SourceVectors),
+    /// The initializer of an atomic object, converted to its atomic type,
+    /// which no check of the family takes (a conditional's arms included).
+    Atomic(SourceVectors, TypeId),
     /// As a statement's condition, also taken as a truth value at the
     /// statement's keyword (`Sema::CheckBooleanCondition`).
     Condition(SourceVectors),
@@ -225,6 +243,9 @@ impl<'s> ConversionState<'_, 's> {
             defaults_only: false,
             walking: false,
             ranges: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            unknown: false,
+            foldable: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            narrowed: false,
         }
     }
 }
@@ -281,21 +302,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             // Clang's context is a returned value's `return`, an
             // initializer's declarator name, or else the expression's own
             // place.
-            let mut atomic = false;
+            let mut atomic = None;
             let cc = match self.implicit_conversions.returned {
                 | Some((value, keyword)) if value == address => keyword,
                 | _ => match self.functions.initializer {
                     | Some(binding) => {
-                        atomic = self.is_atomic(self.bindings[binding].ty);
+                        let ty = self.bindings[binding].ty;
+                        atomic = self.is_atomic(ty).then_some(ty);
                         self.bindings[binding].name.source_vectors
                     },
                     | None => Self::clang_location(e),
                 },
             };
-            let finished = if atomic {
-                Finished::Unconverted(cc)
-            } else {
-                Finished::Plain(cc)
+            let finished = match atomic {
+                | Some(ty) => Finished::Atomic(cc, ty),
+                | None => Finished::Plain(cc),
             };
             self.implicit_conversions
                 .roots
@@ -395,6 +416,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         self.implicit_conversions.defaults_only =
             !NOT_DEFAULT.iter().any(|&group| self.group_may_warn(group));
         for &(e, finished) in &mine {
+            #[cfg(test)]
+            self.review_step(5);
             // Clang checks a full expression once it has read it, in the
             // order of its walk, not of the places it names.
             let order = if e.source_vectors.length() == 0 {
@@ -410,6 +433,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     .contains_key(&std::ptr::from_ref(e).addr());
                 analyzer.implicit_conversions.walking = true;
                 analyzer.implicit_conversions.ranges.clear();
+                analyzer.implicit_conversions.foldable.clear();
                 analyzer.remember_ignoring_side_effects();
                 match finished {
                     | Finished::Plain(_)
@@ -421,9 +445,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         let target = analyzer.converted_or_own(e);
                         analyzer.analyze_conversions(e, target, cc);
                     },
-                    | Finished::Unconverted(cc) => {
-                        let own = analyzer.expression_info(e).ty;
-                        analyzer.analyze_conversions(e, own, cc);
+                    | Finished::Atomic(cc, ty) => {
+                        analyzer.analyze_conversions(e, ty, cc);
                     },
                     | Finished::Condition(keyword) => {
                         let operand = analyzer.stripped(e);
@@ -449,7 +472,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     /// The type `e`'s implicit conversions leave it, or its own.
-    fn converted_or_own(&self, e: &'tu Expression<'tu>) -> TypeId {
+    pub(super) fn converted_or_own(&self, e: &'tu Expression<'tu>) -> TypeId {
         self.resolved
             .converted_type(e)
             .unwrap_or_else(|| self.expression_info(e).ty)
@@ -751,10 +774,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         let mut suspicious = false;
         let taken = self.cfg_condition_truth(c.condition_expression);
+        // A condition Clang may fold and bcc does not may leave either arm
+        // unreachable: both are taken for possibly dead, which keeps the
+        // reports that need a reachable arm silent.
+        let unknown = taken.is_none() && self.value_unknown(c.condition_expression);
         let dead = self.implicit_conversions.dead;
         for (operand, skipped) in [
-            (then, taken == Some(false)),
-            (c.else_expression, taken == Some(true)),
+            (then, unknown || taken == Some(false)),
+            (c.else_expression, unknown || taken == Some(true)),
         ] {
             self.implicit_conversions.dead = dead || skipped;
             let operand = self.stripped(operand);
@@ -894,9 +921,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return;
         }
         // Clang converts a value stored in an atomic object to the atomic
-        // type, which no check of the family takes.
+        // type, which no check of the family takes, nor of a conditional's
+        // arms.
         let stored = if self.is_atomic(self.expression_info(left).ty) {
-            self.expression_info(right).ty
+            self.expression_info(left).ty
         } else {
             self.converted_or_own(right)
         };
@@ -926,7 +954,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// type `ty` keeps (`IsSameFloatAfterCast`), its value folded as bcc's
     /// `long double` or as a binary128 one.
     fn constant_fits(&mut self, e: &'tu Expression<'tu>, ty: TypeId) -> bool {
-        if let Some(Value::Floating(value)) = self.evaluate_value(e, 0) {
+        if let Some(Value::Floating(value)) = self.evaluate_ignoring_side_effects(e) {
             return self.same_after_round(value.real, ty);
         }
         if let Some(value) = self.expression_info(self.stripped(e)).binary128() {
@@ -1003,6 +1031,225 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         self.folded_condition(condition)
             .or_else(|| self.evaluate_value(condition, 0).and_then(Value::truth))
+            .or_else(|| self.binary128_truth(condition))
+    }
+
+    /// The truth of `e` as Clang's evaluator finds it ignoring side
+    /// effects: bcc's evaluation, or the binary128 value semantic analysis
+    /// folded, which the evaluator does not.
+    pub(super) fn walk_condition_truth(&mut self, e: &'tu Expression<'tu>) -> Option<bool> {
+        self.evaluate_ignoring_side_effects(e)
+            .and_then(Value::truth)
+            .or_else(|| self.binary128_truth(e))
+    }
+
+    /// Whether the binary128 constant `e` is not zero, a NaN included.
+    /// C99: §6.8.4.1 paragraph 2, p. 133; PDF p. 145.
+    fn binary128_truth(&mut self, e: &'tu Expression<'tu>) -> Option<bool> {
+        match self.float_constant(e)? {
+            | float_text::FloatConstant::Binary128(bits) => Some(bits << 1 != 0),
+            | float_text::FloatConstant::Standard(_) => None,
+        }
+    }
+
+    /// Whether `e` may have a value Clang's evaluator (`EvaluateAsRValue`)
+    /// finds that bcc's does not: it may be a constant, and neither bcc's
+    /// integer nor its floating evaluation gives one. Every check of the
+    /// walk treats such an operand as unknown and stays silent.
+    pub(super) fn value_unknown(&mut self, e: &'tu Expression<'tu>) -> bool {
+        self.may_fold(e)
+            && self.evaluate_ignoring_side_effects(e).is_none()
+            && self.float_constant(e).is_none()
+    }
+
+    /// Whether `e` is a floating constant bcc folds ([`Self::float_constant`]).
+    pub(super) fn folds_floating(&mut self, e: &'tu Expression<'tu>) -> bool {
+        self.float_constant(e).is_some()
+    }
+
+    /// Whether folding `e` meets an operation whose result is undefined,
+    /// which bcc folds to a value and Clang's constant evaluation
+    /// (`CheckEvalInICE`) refuses: a floating value converted to an integer
+    /// type that cannot hold it, or a shift by a count at least the width
+    /// of the promoted left operand or negative.
+    /// C99: §6.3.1.4 paragraph 1, p. 43; PDF p. 55; §6.5.7 paragraph 3,
+    /// p. 84; PDF p. 96.
+    pub(super) fn folds_undefined(&mut self, e: &'tu Expression<'tu>) -> bool {
+        let mut work = ArenaVec::new_in(self.scratch);
+        work.push(e);
+        while let Some(e) = work.pop() {
+            match e.kind {
+                | E::Parenthesized { expression } => work.push(expression),
+                | E::Cast {
+                    operand_expression, ..
+                } => {
+                    let target = self.expression_info(e).ty;
+                    if let Some((bits, signed)) = self.integer_type(target)
+                        && let Some(Value::Floating(value)) =
+                            self.evaluate_ignoring_side_effects(operand_expression)
+                        && floating_to_integer(value.real, bits, signed).is_none()
+                    {
+                        return true;
+                    }
+                    work.push(operand_expression);
+                },
+                | E::Binary {
+                    operator,
+                    left_expression,
+                    right_expression,
+                } => {
+                    if matches!(
+                        operator,
+                        B::LeftShift
+                            | B::RightShift
+                            | B::LeftShiftAssignment
+                            | B::RightShiftAssignment
+                    ) && let Some((bits, _)) = self.integer_type(self.expression_info(e).ty)
+                        && let Some(count) = self
+                            .expression_info(right_expression)
+                            .integer
+                            .and_then(super::Integer::to_i128)
+                        && (count < 0 || count >= i128::from(bits))
+                    {
+                        return true;
+                    }
+                    work.push(left_expression);
+                    work.push(right_expression);
+                },
+                | E::Unary {
+                    operand_expression, ..
+                } => work.push(operand_expression),
+                | E::Conditional(c) | E::OmittedConditional(c) => {
+                    work.push(c.condition_expression);
+                    work.push(c.then_expression);
+                    work.push(c.else_expression);
+                },
+                | E::Call { arguments, .. } => work.extend(arguments.iter().copied()),
+                | _ => {},
+            }
+        }
+        false
+    }
+
+    /// Whether Clang's evaluator may fold `e` to a constant: no object is
+    /// read nor any function called on the way to its value, except within
+    /// what the evaluator ignores (a comma's left operand) or skips (an
+    /// operand a constant condition does not take). Unsure answers are yes,
+    /// so the walk errs toward silence. Kept per root walked.
+    pub(super) fn may_fold(&mut self, e: &'tu Expression<'tu>) -> bool {
+        let e = self.stripped(e);
+        let key = std::ptr::from_ref(e).addr();
+        if let Some(&answer) = self.implicit_conversions.foldable.get(&key) {
+            return answer;
+        }
+        let answer = match e.kind {
+            | E::Constant(_)
+            | E::SizeofExpr(_)
+            | E::SizeofType(_)
+            | E::AlignofExpr(_)
+            | E::AlignofType(_)
+            | E::Countof(_)
+            | E::Boolean(_)
+            | E::Nullptr
+            | E::Generic(_) => true,
+            | E::StatementExpression(block) => self.statement_expression_may_fold(block),
+            | E::Identifier(_) => {
+                let info = self.expression_info(e);
+                info.binding.is_none_or(|binding| {
+                    self.bindings[binding].kind == BindingKind::Enumerator
+                        || info.ty.qualifiers.contains(super::TypeQualifiers::CONST)
+                })
+            },
+            | E::Binary {
+                operator: B::Comma,
+                right_expression,
+                ..
+            } => self.may_fold(right_expression),
+            | E::Binary {
+                operator: B::LogicalAnd | B::LogicalOr,
+                left_expression,
+                ..
+            } => self.may_fold(left_expression),
+            | E::Binary {
+                operator,
+                left_expression,
+                right_expression,
+            } =>
+                !is_assignment_operator(operator)
+                    && self.may_fold(left_expression)
+                    && self.may_fold(right_expression),
+            | E::Unary {
+                operator,
+                operand_expression,
+            } =>
+                !matches!(
+                    operator,
+                    U::PreIncrement | U::PreDecrement | U::PostIncrement | U::PostDecrement
+                ) && self.may_fold(operand_expression),
+            | E::Cast {
+                operand_expression, ..
+            } => self.may_fold(operand_expression),
+            | E::Conditional(c) | E::OmittedConditional(c) =>
+                self.may_fold(c.condition_expression)
+                    && (self.may_fold(c.then_expression) || self.may_fold(c.else_expression)),
+            | E::Builtin(builtin) => builtin.operands.iter().all(|operand| match *operand {
+                | SyntaxOperand::Expression(operand) => self.may_fold(operand),
+                | _ => true,
+            }),
+            | E::Call {
+                function_expression,
+                arguments,
+            } => {
+                // A builtin Clang folds, as `__builtin_expect` or
+                // `__builtin_ffs`, named as a function.
+                matches!(self.stripped(function_expression).kind, E::Identifier(name)
+                    if self.context.string_cache.at(name.name).starts_with("__builtin"))
+                    && arguments.iter().all(|&argument| self.may_fold(argument))
+            },
+            | _ => false,
+        };
+        _ = self.implicit_conversions.foldable.insert(key, answer);
+        answer
+    }
+
+    /// [`Self::may_fold`] of a statement expression, which Clang's
+    /// evaluator runs item by item: each declaration's initializer and the
+    /// value must fold, and in C it reads no variable that is not `const`,
+    /// the block's own included; another statement is an unsure yes. GNU
+    /// extension: GCC manual, "Statements and Declarations in Expressions".
+    fn statement_expression_may_fold(
+        &mut self,
+        block: &'tu crate::translation_phases::parsing::syntax::Statement<'tu>,
+    ) -> bool {
+        use crate::translation_phases::parsing::{
+            declaration_syntax::InitializerType,
+            syntax::{
+                BlockItem,
+                StatementType,
+            },
+        };
+        let StatementType::Compound { items } = block.kind else {
+            return true;
+        };
+        let Some((_, value)) = self.statement_expression_tail(block) else {
+            return false;
+        };
+        for item in items.iter() {
+            match *item {
+                | BlockItem::Declaration(declaration) => {
+                    for init in declaration.init_declarators.iter() {
+                        if let Some(initializer) = init.initializer
+                            && let InitializerType::AssignmentExpression(e) = initializer.kind
+                            && !self.may_fold(e)
+                        {
+                            return false;
+                        }
+                    }
+                },
+                | BlockItem::Statement(_) | BlockItem::FunctionDefinition(_) => {},
+            }
+        }
+        self.may_fold(value)
     }
 
     /// The parameter types of the function `callee` names when its type
@@ -1271,6 +1518,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         conditional: Option<&mut bool>,
         owned_constants: bool,
     ) {
+        #[cfg(test)]
+        self.review_step(6);
         // No assignment check sees a case value's conversion.
         let owned_constants = owned_constants || self.implicit_conversions.in_case;
         let source = self.expression_info(e).ty;
@@ -1303,16 +1552,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         {
             return;
         }
-        // A constant expression whose value Clang's evaluator finds and
-        // bcc's does not (a signed overflow, which Clang folds with a note)
-        // would be judged by its type alone: none of the checks below is
-        // made of it, which may miss a warning but never adds one.
-        if self.expression_info(e).constant == super::ConstantClass::Arithmetic
-            && self.evaluate_ignoring_side_effects(e).is_none()
-            && self.float_constant(e).is_none()
-        {
+        // A warning is given only where bcc has established what Clang
+        // establishes: an operand whose value Clang's evaluator may find and
+        // bcc's does not is judged by none of the checks below, which may
+        // miss a warning but never adds one. Each range below is checked the
+        // same way ([`ConversionState::unknown`]).
+        if self.value_unknown(e) {
             return;
         }
+        self.implicit_conversions.unknown = false;
         // Complex values: a complex value made a real one loses its
         // imaginary part; otherwise the parts' types are checked.
         let (source_part, target_part) =
@@ -1366,11 +1614,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             if self.builtin_integer(source_part) {
                 let width = self.integer_type(source_part).map_or(0, |(bits, _)| bits);
                 let range = self.clang_range(e, width);
+                if self.implicit_conversions.unknown {
+                    return;
+                }
                 // A constant is checked as a constant
                 // (`-Wimplicit-const-int-float-conversion`), an overflowing
-                // one too: Clang's `getIntegerConstantExpr` takes it.
+                // one too: Clang's `getIntegerConstantExpr` takes it. An
+                // operand that may be one to Clang (a builtin's call, a
+                // comparison of null pointers) is left alone.
                 if range.width > precision
                     && self.expression_info(e).constant != super::ConstantClass::Arithmetic
+                    && !self.may_fold(e)
                     && let (Some(from), Some(to)) = (
                         self.type_spelling(source.unqualified(), false),
                         self.type_spelling(target.unqualified(), false),
@@ -1394,6 +1648,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return;
         }
         let range = self.clang_range(e, source_bits);
+        if self.implicit_conversions.unknown {
+            return;
+        }
         let target_range_signed = target_signed;
         if range.width > target_bits {
             // A constant is reported as a constant conversion, where the
@@ -1746,16 +2003,58 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         value: &'tu Expression<'tu>,
         site: SourceVectors,
     ) -> bool {
-        if self.is_bool_type(ty) {
+        let Some(BitFieldTruncation {
+            original_value,
+            kept,
+            one_bit,
+        }) = self.bit_field_truncation(ty, width, value)
+        else {
             return false;
+        };
+        let original = self.stripped(value);
+        let Some(from) = self.type_spelling(self.expression_info(original).ty.unqualified(), false)
+        else {
+            return false;
+        };
+        let text = if one_bit {
+            format_in!(
+                self.scratch,
+                "implicit truncation from '{from}' to a one-bit wide bit-field changes value from \
+                 {original_value} to {kept}"
+            )
+        } else {
+            format_in!(
+                self.scratch,
+                "implicit truncation from '{from}' to bit-field changes value from \
+                 {original_value} to {kept}"
+            )
+        };
+        let group = if one_bit {
+            G::SingleBitBitFieldConstantConversion
+        } else {
+            G::BitFieldConstantConversion
+        };
+        self.report_conversion(group, site, text);
+        true
+    }
+
+    /// The change `AnalyzeBitFieldAssignment` finds in the constant `value`
+    /// stored in a bit-field of `width` bits and type `ty`, if it finds one;
+    /// Clang then checks no conversion of the stored value.
+    pub(super) fn bit_field_truncation(
+        &mut self,
+        ty: TypeId,
+        width: u32,
+        value: &'tu Expression<'tu>,
+    ) -> Option<BitFieldTruncation> {
+        if self.is_bool_type(ty) {
+            return None;
         }
         let original = self.stripped(value);
         let Some(Value::Integer(constant)) = self.evaluate_ignoring_side_effects(original) else {
-            return false;
+            return None;
         };
-        let Some(number) = constant.to_i128() else {
-            return false;
-        };
+        let number = constant.to_i128()?;
         // `true` from a system header stored in a one-bit field means the
         // field is a truth value.
         if width == 1
@@ -1763,7 +2062,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             && self.in_system_macro_context(original.source_vectors)
             && self.context.outermost_macro_name(original.source_vectors) == Some("true")
         {
-            return false;
+            return None;
         }
         let negative = constant.signed && number < 0;
         let mut original_width = constant.bits;
@@ -1787,7 +2086,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             };
         }
         if original_width <= width {
-            return false;
+            return None;
         }
         let signed_field = self.integer_type(ty).is_some_and(|(_, signed)| signed);
         // The value the bit-field keeps, read as the field's sign.
@@ -1804,34 +2103,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         } else {
             number & ((1_i128 << constant.bits) - 1)
         };
-        if original_value == kept {
-            return false;
-        }
-        let Some(from) = self.type_spelling(self.expression_info(original).ty.unqualified(), false)
-        else {
-            return false;
-        };
-        let one_bit = width == 1 && number == 1;
-        let text = if one_bit {
-            format_in!(
-                self.scratch,
-                "implicit truncation from '{from}' to a one-bit wide bit-field changes value from \
-                 {original_value} to {kept}"
-            )
-        } else {
-            format_in!(
-                self.scratch,
-                "implicit truncation from '{from}' to bit-field changes value from \
-                 {original_value} to {kept}"
-            )
-        };
-        let group = if one_bit {
-            G::SingleBitBitFieldConstantConversion
-        } else {
-            G::BitFieldConstantConversion
-        };
-        self.report_conversion(group, site, text);
-        true
+        (original_value != kept).then_some(BitFieldTruncation {
+            original_value,
+            kept,
+            one_bit: width == 1 && number == 1,
+        })
     }
 
     fn is_bool_type(&self, ty: TypeId) -> bool {
@@ -2035,4 +2311,9 @@ const fn exponent_range(precision: u32) -> Option<(i32, i32)> {
         | 53 => Some((1023, -1022)),
         | _ => None,
     }
+}
+
+/// Whether `operator` stores to its left operand.
+const fn is_assignment_operator(operator: B) -> bool {
+    matches!(operator, B::Assignment) || is_compound_assignment(operator)
 }

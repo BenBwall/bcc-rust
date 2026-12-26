@@ -402,6 +402,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if self.tainted {
             return;
         }
+        // Clang's checks come from the walk of a full expression
+        // (`Sema::CheckImplicitConversions`), which never reaches an operand
+        // it does not evaluate and takes nothing converted to an atomic type.
+        if self.context.configuration.compiler_identity().rules()
+            == crate::configuration::RuleSet::Clang
+            && (matches!(self.types.nodes[target.index], TypeKind::Atomic(_))
+                || self.implicit_conversions.narrowed
+                || self.in_unevaluated_operand())
+        {
+            return;
+        }
         // Clang's `constexpr` refusal stands alone here too.
         if self.underspecified == 0 {
             self.check_int_float_source(target, source);

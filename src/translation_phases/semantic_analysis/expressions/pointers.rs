@@ -93,6 +93,26 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         })
     }
 
+    /// [`Self::assigned_value_conversion`] into the object `left` names:
+    /// Clang checks no conversion of a constant a bit-field store changes
+    /// (`AnalyzeAssignment`).
+    pub(in crate::translation_phases::semantic_analysis) fn assigned_value_conversion_to(
+        &mut self,
+        left: ExpressionInfo<'tu>,
+        source: ExpressionInfo<'tu>,
+        e: &'tu Expression<'tu>,
+    ) -> bool {
+        let truncated = self.implicit_conversions.on
+            && left.bit_field.is_some_and(|width| {
+                self.bit_field_truncation(left.ty, width, source.expression)
+                    .is_some()
+            });
+        let outer = std::mem::replace(&mut self.implicit_conversions.narrowed, truncated);
+        let converted = self.assigned_value_conversion(left.ty, source, e);
+        self.implicit_conversions.narrowed = outer;
+        converted
+    }
+
     /// [`Self::assignment_conversion`] of an initializer, reported at
     /// `diagnostic_site`; `braced` when it is an element of a brace-enclosed
     /// list written for the subobject that holds it, not one brace elision
@@ -876,11 +896,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             preprocessing::FloatTokenType,
         };
         // Clang checks builtin integer targets only, not an enumeration or
-        // an atomic type, and not where a system macro wrote the context.
+        // an atomic type, not where a system macro wrote the context, and
+        // not in an operand it never evaluates, which no full expression's
+        // walk reaches (`Sema::CheckImplicitConversions`); the walk steps
+        // into the association a `_Generic` selects alone, which bcc does
+        // not know here, so none in an association is reported.
+        let clang = self.context.configuration.compiler_identity().rules()
+            == crate::configuration::RuleSet::Clang;
         if self.context.configuration.float_conversion_rules() == crate::configuration::RuleSet::Gcc
             || !matches!(self.types.nodes[target.index], TypeKind::Scalar(_))
             || self.integer_type(target).is_none()
             || self.conversion_in_system_macro()
+            || (clang && (self.in_unevaluated_operand() || self.functions.generic_selections != 0))
         {
             return;
         }
