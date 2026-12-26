@@ -4698,6 +4698,10 @@ Open items that predate the rule and contradict it, recorded on
 
 - `cold` and `hot`, written or copied, leave a function in `.text`, where
   GCC 14 places it in `.text.unlikely` or `.text.hot`.
+- Written sections under GCC's identity keep bcc's verdict where GCC 14
+  differs: a `const volatile` object and a writable one in one named
+  section are GCC's section type conflict, which bcc accepts, and two
+  sections on one declaration get Clang's warning rather than GCC's.
 - Shared with main, no fix yet: `counted_by` whose count is a member of an
   anonymous union (Clang's "cannot refer to a union member") or names an
   enumerator is accepted where Clang 23 rejects it; and `strub` with no
