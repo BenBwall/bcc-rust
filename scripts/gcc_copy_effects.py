@@ -61,7 +61,10 @@ SOURCES = {
     "atomic_tag_al16": "struct __attribute__((aligned(16))) A {int i;}; _Atomic struct A src;",
     "tag_after_al": "struct A {int i;} __attribute__((aligned(16))); struct A src;",
     "nested_member": "struct __attribute__((aligned(16))) A {int i;}; struct O {struct A a;} src;",
+    # Declared plain before the copy, aligned after it (`LATER`).
+    "later_attr": "extern int src;",
 }
+LATER = "int src __attribute__((aligned(16)));\n"
 ARGUMENTS = {"name": "src", "addr": "&src", "deref": "*src", "cast": "(__typeof__(src) *)0"}
 DESTINATIONS = {
     "var": ("__attribute__((copy(ARG))) char t;", ["sizeof(t)", "_Alignof(t)"]),
@@ -130,6 +133,291 @@ VARIABLE_ATTRIBUTES = {
 }
 
 
+# The reviewers' shapes: variable sources against every spelling and position
+# of the destination, its redeclarations, explicit attributes beside the
+# copy, two copies, chains and odd arguments. Each records the destination's
+# alignment and size, its symbol facts and, for a thread-local one, how GCC
+# reaches it.
+SHAPE_SOURCES = {
+    "al": "__attribute__((aligned(32))) int src;",
+    "alsec": '__attribute__((aligned(32), section(".s1"))) int src;',
+    "all4": '__attribute__((aligned(32), section(".s1"), visibility("hidden"), weak)) int src;',
+    "secused": '__attribute__((section(".s1"), used)) int src;',
+    "vis": '__attribute__((visibility("protected"))) int src;',
+    "weak": "__attribute__((weak)) int src;",
+    "al64sep": 'extern int src __attribute__((aligned(64)));\nint src __attribute__((section(".s2")));',
+    "common": "__attribute__((common)) int src;",
+    "nocommon": "__attribute__((nocommon)) int src;",
+    "unused": "__attribute__((unused, deprecated)) int src;",
+    "alignas": "_Alignas(32) int src;",
+    "const": "__attribute__((aligned(32))) const int src = 1;",
+    "volatile": "__attribute__((aligned(32))) volatile int src;",
+    "atomic": "__attribute__((aligned(32))) _Atomic int src;",
+    "static": '__attribute__((aligned(32), section(".s1"))) static int src;',
+    "extern": '__attribute__((aligned(32), section(".s1"))) extern int src;',
+    "vector": "typedef int v4 __attribute__((vector_size(16)));\nv4 src;",
+    "vectoral": "typedef int v4 __attribute__((vector_size(16)));\n__attribute__((aligned(32))) v4 src;",
+    "mode": "int src __attribute__((mode(DI)));",
+    "modeal": "int src __attribute__((mode(DI), aligned(32)));",
+    "arr": "__attribute__((aligned(32))) int src[4];",
+    "fp": '__attribute__((aligned(32), section(".s1"))) int (*src)(int);',
+    "tls": "__attribute__((aligned(32))) __thread int src;",
+}
+SHAPE_DESTINATIONS = {
+    "gnu_before": "__attribute__((copy(src))) int dst;",
+    "gnu_after_spec": "int __attribute__((copy(src))) dst;",
+    "gnu_after_decl": "int dst __attribute__((copy(src)));",
+    "gnu_init": "int dst __attribute__((copy(src))) = 5;",
+    "std_before": "[[gnu::copy(src)]] int dst;",
+    "std_after_spec": "int [[gnu::copy(src)]] dst;",
+    "std_after_id": "int dst [[gnu::copy(src)]];",
+    "std_reserved": "[[__gnu__::__copy__(src)]] int dst;",
+    "gnu_reserved": "__attribute__((__copy__(src))) int dst;",
+    "macro": "#define COPY(x) __attribute__((__copy__(x)))\nCOPY(src) int dst;",
+    "extern_def": "__attribute__((copy(src))) extern int dst;\nint dst = 3;",
+    "static": "__attribute__((copy(src))) static int dst;",
+    "block_extern_def": "void g(void) { extern __attribute__((copy(src))) int dst; }\nint dst;",
+    "def_then_extern": "int dst = 1;\n__attribute__((copy(src))) extern int dst;",
+    "extern_twice": "__attribute__((copy(src))) extern int dst;\nextern int dst;\nint dst;",
+}
+SHAPE_EXTRA = {
+    "tls_ie": '__thread int src __attribute__((tls_model("initial-exec")));\n'
+              "__attribute__((copy(src))) __thread int dst;",
+    "tls_le": '__thread int src __attribute__((tls_model("local-exec"), aligned(32)));\n'
+              "__attribute__((copy(src))) _Thread_local int dst;",
+    "tls_ie_nontls": '__thread int src __attribute__((tls_model("initial-exec")));\n'
+                     "__attribute__((copy(src))) int dst;",
+    "tls_to_plain": "__attribute__((aligned(32))) __thread int src;\n__attribute__((copy(src))) int dst;",
+    "expl_sep_lists": "__attribute__((aligned(32))) int src;\n"
+                      "__attribute__((aligned(8))) __attribute__((copy(src))) int dst;",
+    "expl_sep_lists_after": "__attribute__((aligned(32))) int src;\n"
+                            "__attribute__((copy(src))) int dst __attribute__((aligned(64)));",
+    "expl_typedef_al8": "__attribute__((aligned(32))) int src;\ntypedef int I8 __attribute__((aligned(8)));\n"
+                        "__attribute__((copy(src))) I8 dst;",
+    "two_copies": '__attribute__((aligned(32))) int a;\n__attribute__((section(".s1"))) int b;\n'
+                  "__attribute__((copy(a), copy(b))) int dst;",
+    "two_copies_al": "__attribute__((aligned(32))) int a;\n__attribute__((aligned(64))) int b;\n"
+                     "__attribute__((copy(b), copy(a))) int dst;",
+    "two_lists": "__attribute__((aligned(64))) int a;\n__attribute__((aligned(32))) int b;\n"
+                 "__attribute__((copy(b))) __attribute__((copy(a))) int dst;",
+    "two_copies_sec": '__attribute__((section(".s1"))) int a;\n__attribute__((section(".s2"))) int b;\n'
+                      "__attribute__((copy(a), copy(b))) int dst;",
+    "copy_twice_same": "__attribute__((aligned(32))) int src;\n__attribute__((copy(src), copy(src))) int dst;",
+    "gnu_and_std": "__attribute__((aligned(32))) int src;\n[[gnu::copy(src)]] __attribute__((copy(src))) int dst;",
+    "redecl_later_copy": '__attribute__((aligned(32), section(".s1"))) int src;\nextern int dst;\n'
+                         "__attribute__((copy(src))) extern int dst;",
+    "redecl_tentative_before": '__attribute__((aligned(32), section(".s1"))) int src;\nint dst;\n'
+                               "__attribute__((copy(src))) int dst;",
+    "redecl_use_between": "__attribute__((aligned(32))) int src;\nextern int dst;\nint U = _Alignof(dst);\n"
+                          "__attribute__((copy(src))) extern int dst;\nint dst;",
+    "src_after": "extern int src;\n__attribute__((copy(src))) int dst;\n__attribute__((aligned(32))) int src;",
+    "src_later_attribute": '__attribute__((section(".s1"))) extern int src;\n__attribute__((copy(src))) int dst;\n'
+                           "extern int src __attribute__((aligned(32)));",
+    "src_block_extern": "int f(void) { extern int src __attribute__((aligned(32))); return src; }\n"
+                        "__attribute__((copy(src))) int dst;",
+    "src_in_block": "void g(void) { extern __attribute__((aligned(32))) int src; "
+                    "extern __attribute__((copy(src))) int dst; }\nint dst;",
+    "self": "int dst;\n__attribute__((copy(dst))) int dst;",
+    "self_aligned": "__attribute__((aligned(32))) int dst;\n__attribute__((copy(dst))) int dst;",
+    "chain3": '__attribute__((aligned(32), section(".s1"))) int a;\n__attribute__((copy(a))) int b;\n'
+              "__attribute__((copy(b))) int mid;\n__attribute__((copy(mid))) int dst;",
+    "src_member": "struct S { int m __attribute__((aligned(32))); } s;\n__attribute__((copy(s.m))) int dst;",
+    "src_member_pointer": "struct S { int m __attribute__((aligned(32))); } *p;\n__attribute__((copy(p->m))) int dst;",
+    "src_element": "__attribute__((aligned(32))) int arr[4];\n__attribute__((copy(arr[0]))) int dst;",
+    "src_enumerator": "enum { E1 = 1 };\n__attribute__((copy(E1))) int dst;",
+    "src_function": '__attribute__((aligned(32), section(".t1"))) int src(int);\n__attribute__((copy(src))) int dst;',
+    "src_string": '__attribute__((copy("x"))) int dst;',
+    "src_integer": "__attribute__((copy(0))) int dst;",
+    "src_parenthesized": "__attribute__((aligned(32))) int src;\n__attribute__((copy((src)))) int dst;",
+    "src_address_parenthesized": "__attribute__((aligned(32))) int src;\n__attribute__((copy(&(src)))) int dst;",
+    "dst_array": '__attribute__((aligned(32), section(".s1"))) int src;\n__attribute__((copy(src))) int dst[3];',
+    "dst_struct": 'struct P { char c; int i; };\n__attribute__((aligned(32), section(".s1"))) int src;\n'
+                  "__attribute__((copy(src))) struct P dst;",
+    "dst_char_src_struct": "struct __attribute__((aligned(16))) Q { int i; };\nstruct Q src;\n"
+                           "__attribute__((copy(src))) char dst;",
+    "dst_int_src_packed": "struct __attribute__((packed)) Q { char c; int i; };\nstruct Q src;\n"
+                          "__attribute__((copy(src))) int dst;",
+    "dst_first_of_two": "__attribute__((aligned(32))) int src;\n__attribute__((copy(src))) int dst, other;",
+    "dst_second_of_two": "__attribute__((aligned(32))) int src;\nint other, __attribute__((copy(src))) dst;",
+    "dst_const": '__attribute__((aligned(32), section(".s1"))) int src;\n__attribute__((copy(src))) const int dst = 4;',
+    "dst_extension": "__attribute__((aligned(32))) int src;\n__extension__ __attribute__((copy(src))) int dst;",
+    "dst_asm_label": '__attribute__((aligned(32))) int src;\nint dst __asm__("dst") __attribute__((copy(src)));',
+}
+for order in ("before", "after"):
+    def both(explicit, order=order):
+        return (f"__attribute__(({explicit}, copy(src)))" if order == "before"
+                else f"__attribute__((copy(src), {explicit}))")
+    SHAPE_EXTRA.update({
+        f"explicit_al8_{order}": "__attribute__((aligned(32))) int src;\n" + both("aligned(8)") + " int dst;",
+        f"explicit_al64_{order}": "__attribute__((aligned(32))) int src;\n" + both("aligned(64)") + " int dst;",
+        f"explicit_al32_{order}": "__attribute__((aligned(32))) int src;\n" + both("aligned(32)") + " int dst;",
+        f"explicit_section_{order}": '__attribute__((section(".s1"))) int src;\n' + both('section(".d1")') + " int dst;",
+        f"explicit_same_section_{order}": '__attribute__((section(".s1"))) int src;\n'
+                                          + both('section(".s1")') + " int dst;",
+        f"explicit_visibility_{order}": '__attribute__((visibility("hidden"))) int src;\n'
+                                        + both('visibility("default")') + " int dst;",
+        f"explicit_weak_{order}": '__attribute__((aligned(32), section(".s1"))) int src;\n' + both("weak") + " int dst;",
+        f"explicit_used_{order}": "__attribute__((aligned(32))) int src;\n" + both("used") + " static int dst;",
+        f"explicit_alignas8_{order}": "__attribute__((aligned(32))) int src;\n" + both("unused") + " _Alignas(8) int dst;",
+        f"explicit_alignas64_{order}": "__attribute__((aligned(32))) int src;\n"
+                                       + both("unused") + " _Alignas(64) int dst;",
+    })
+SHAPE_TAIL = "int R0 = _Alignof(dst);\nint R1 = sizeof(dst);\nvoid *A(void) { return (void *)&dst; }\n"
+
+# Type positions, where GCC gives `copy` to a type: that type takes the
+# attributes of the type of what the argument names, or of the type it
+# points to, and a function type takes a function's `noreturn`.
+POSITION_SOURCES = {
+    "int_al32": "__attribute__((aligned(32))) int src;",
+    "tag_al16": "struct __attribute__((aligned(16))) Q { int i; };\nstruct Q src;",
+    "tag_packed": "struct __attribute__((packed)) P { char c; int i; };\nstruct P src;",
+    "pointer_tag_al16": "struct __attribute__((aligned(16))) Q { int i; };\nstruct Q *src;",
+    "typedef_al16": "typedef int I16 __attribute__((aligned(16)));\nI16 src;",
+    "vector": "typedef int v4 __attribute__((vector_size(16)));\nv4 src;",
+    "function": "__attribute__((aligned(64))) int src(int);",
+    "function_noreturn": "__attribute__((noreturn)) void src(void);",
+}
+POSITIONS = {
+    "gnu_pointer": "int * __attribute__((copy(src))) dst;",
+    "gnu_pointer_const": "int * const __attribute__((copy(src))) dst;",
+    "gnu_pointer_pointer": "int ** __attribute__((copy(src))) dst;",
+    "gnu_pointer_address": "int * __attribute__((copy(&src))) dst;",
+    "gnu_pointer_two": "char * __attribute__((copy(src))) dst, x;",
+    "std_pointer": "int *[[gnu::copy(src)]] dst;",
+    "gnu_function_pointer": "int (* __attribute__((copy(src))) dst)(void);",
+    "gnu_array_pointer": "int (* __attribute__((copy(src))) dst)[2];",
+    "gnu_nested": "int (__attribute__((copy(src))) dst);",
+    "gnu_nested_pointer": "int (__attribute__((copy(src))) *dst);\nint R2 = _Alignof(*dst);",
+    "gnu_nested_array": "int (__attribute__((copy(src))) dst)[2];",
+    "std_after_specifier": "int [[gnu::copy(src)]] dst;",
+    "std_after_array": "int dst[2] [[gnu::copy(src)]];",
+    "gnu_after_array": "int dst[2] __attribute__((copy(src)));",
+    "gnu_member_pointer": "struct T { char c; int * __attribute__((copy(src))) m; } dst;",
+    "std_member": "struct T { int [[gnu::copy(src)]] m; char c; } dst;",
+    "typeof_type_name": "typeof(int __attribute__((copy(src)))) dst;",
+    "struct_definition": "struct __attribute__((copy(src))) T { char c; int i; } dst;",
+    "struct_definition_after": "struct T { char c; int i; } __attribute__((copy(src))) dst;",
+    "enum_definition": "enum __attribute__((copy(src))) E { X } dst;",
+    "parameter_pointer": "void g(int * __attribute__((copy(src))) q);\nint dst;",
+}
+
+# Code: function attributes whose effect is in the code calling or placing
+# the function. Each case is compiled three times: as written, with the
+# `copy` (`COPY`, written once in it); plain, without it; and with the
+# attribute written instead, at the start of the copy's line. GCC's verdict
+# says which of the other two the copy gives.
+CODE_ATTRIBUTES = {
+    "noreturn": "__attribute__((noreturn))",
+    "std_noreturn": "[[noreturn]]",
+    "gnu_std_noreturn": "[[gnu::noreturn]]",
+    "keyword_noreturn": "_Noreturn",
+    "const": "__attribute__((const))",
+    "pure": "__attribute__((pure))",
+    "cold": "__attribute__((cold))",
+    "hot": "__attribute__((hot))",
+    "noinline": "__attribute__((noinline))",
+    "always_inline": "__attribute__((always_inline))",
+}
+GNU_COPY, STD_COPY = "__attribute__((copy(src)))", "[[gnu::copy(src)]]"
+CALL_DESTINATIONS = {
+    "gnu_before": ("", "COPY int dst(int);", GNU_COPY),
+    "gnu_after": ("", "int dst(int) COPY;", GNU_COPY),
+    "gnu_after_specifier": ("", "int COPY dst(int);", GNU_COPY),
+    "std_before": ("", "COPY int dst(int);", STD_COPY),
+    "std_after_id": ("", "int dst COPY (int);", STD_COPY),
+    "std_after_declarator": ("", "int dst(int) COPY;", STD_COPY),
+    "std_after_specifier": ("", "int COPY dst(int);", STD_COPY),
+    "gnu_nested": ("", "int (COPY dst)(int);", GNU_COPY),
+    "address": ("", "COPY int dst(int);", "__attribute__((copy(&src)))"),
+    "redeclared": ("", "int dst(int);\nCOPY int dst(int);", GNU_COPY),
+    "redeclared_after": ("", "COPY int dst(int);\nint dst(int);", GNU_COPY),
+    "chain": ("", "__attribute__((copy(src))) int mid(int);\nCOPY int dst(int);", "__attribute__((copy(mid)))"),
+    "source_redeclared": ("int src(int);\n", "COPY int dst(int);", GNU_COPY),
+}
+DEFINITION_DESTINATIONS = {
+    "definition": ("COPY int dst(int x) { return x * 5 + 2; }", GNU_COPY),
+    "declared_then_defined": ("COPY int dst(int x);\nint dst(int x) { return x * 5 + 2; }", GNU_COPY),
+    "std_definition": ("COPY int dst(int x) { return x * 5 + 2; }", STD_COPY),
+}
+CODE_OPTIONS = ["-std=gnu2x", "-O2", "-fcf-protection=none", "-fno-asynchronous-unwind-tables",
+                "-w", "-S", "-o", "-"]
+
+
+def shape_cases():
+    cases = {}
+    for source_name, source in SHAPE_SOURCES.items():
+        for destination_name, destination in SHAPE_DESTINATIONS.items():
+            cases[f"shape.{source_name}.{destination_name}"] = f"{source}\n{destination}\n{SHAPE_TAIL}"
+    for name, body in SHAPE_EXTRA.items():
+        cases[f"shape.{name}"] = f"{body}\n{SHAPE_TAIL}"
+    for source_name, source in POSITION_SOURCES.items():
+        for position, destination in POSITIONS.items():
+            cases[f"position.{source_name}.{position}"] = f"{source}\n{destination}\n{SHAPE_TAIL}"
+    return cases
+
+
+def code_cases():
+    """Code cases as (source, the copy's text, the written attribute)."""
+    cases = {}
+    for name, attribute in CODE_ATTRIBUTES.items():
+        if name in ("cold", "hot", "noinline", "always_inline"):
+            source = f"{attribute} int src(int x) {{ return x * 3 + 1; }}\n"
+            for destination_name, (destination, copy) in DEFINITION_DESTINATIONS.items():
+                cases[f"code.{name}.{destination_name}"] = (
+                    source + destination.replace("COPY", copy) + "\nint caller(int a) { return dst(a) + 1; }\n",
+                    copy, attribute)
+            continue
+        for destination_name, (prefix, destination, copy) in CALL_DESTINATIONS.items():
+            cases[f"code.{name}.{destination_name}"] = (
+                prefix + f"{attribute} int src(int);\n" + destination.replace("COPY", copy)
+                + "\nstatic volatile int sink;\nint caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }\n",
+                copy, attribute)
+    return cases
+
+
+def code_variant(source, copy, attribute):
+    """`source` without its `copy` text, and with `attribute` at the start
+    of that line when it is given."""
+    at = source.index(copy)
+    line = source.rfind("\n", 0, at) + 1
+    text = source[:at] + source[at + len(copy):]
+    return text[:line] + (attribute + " " if attribute else "") + text[line:]
+
+
+def code_facts(assembly):
+    """How `caller` calls `dst` (calls, and whether the store after them is
+    kept) and the section `dst` is defined in."""
+    lines = assembly.splitlines()
+    calls, kept, inside, section, placed = 0, False, False, ".text", None
+    for line in lines:
+        stripped = line.strip()
+        word = stripped.split(None, 1)[0] if stripped else ""
+        if word in (".text", ".data", ".bss"):
+            section = word
+        elif word == ".section":
+            section = stripped.split(None, 1)[1].split(",")[0].strip()
+        if stripped == "dst:":
+            placed = section
+        if stripped == "caller:":
+            inside = True
+            continue
+        if inside:
+            if re.match(r"^[A-Za-z_][\w.]*:$", stripped) and not stripped.startswith(".L"):
+                inside = False
+                continue
+            if word in (".size", ".cfi_endproc") and "caller" in stripped or word == ".Lfunc_end0:":
+                inside = False
+                continue
+            if re.match(r"^(call|jmp)\w*\s+\*?dst\b", stripped):
+                calls += 1
+            if "sink" in stripped:
+                kept = True
+    row = f"calls={calls} sink={int(kept)}"
+    if placed is not None:
+        row += f" section={placed}"
+    return row
+
+
 def layout_cases():
     cases = {}
     for source_name, source in SOURCES.items():
@@ -142,6 +430,8 @@ def layout_cases():
                 continue
             for destination_name, (destination, expressions) in DESTINATIONS.items():
                 body = source + "\n" + destination.replace("ARG", argument) + "\n"
+                if source_name == "later_attr":
+                    body += LATER
                 for index, expression in enumerate(expressions):
                     body += f"int R{index} = {expression};\n"
                 cases[f"layout.{source_name}.{argument_name}.{destination_name}"] = body
@@ -210,7 +500,7 @@ def symbol_facts(assembly):
     bytes or more, and the constructor and destructor arrays naming it."""
     section, align = ".text", 1
     facts = {name: {"bind": "LOCAL", "vis": "DEFAULT"} for name in ("src", "mid", "dst")}
-    arrays = []
+    arrays, local = [], set()
     for line in assembly.splitlines():
         line = line.strip()
         directive = line.split(None, 1)
@@ -231,10 +521,13 @@ def symbol_facts(assembly):
             facts[rest]["bind"] = "WEAK"
         elif word in (".hidden", ".internal") and rest in facts:
             facts[rest]["vis"] = "HIDDEN"
+        elif word == ".local":
+            local.add(rest)
         elif word == ".comm":
             name, *fields = [part.strip() for part in rest.split(",")]
             if name in facts:
-                facts[name]["section"] = "COMMON"
+                # A local common symbol is an object in `.bss`.
+                facts[name]["section"] = ".bss" if name in local else "COMMON"
                 facts[name]["align32"] = len(fields) > 1 and int(fields[1], 0) >= 32
         elif word in (".quad", ".8byte") and rest in facts and ("init_array" in section or "fini_array" in section):
             # A priority's digits, which the linker reads as a number.
@@ -254,23 +547,64 @@ def symbol_facts(assembly):
     return rows
 
 
-def measure(item):
-    name, source = item
+def gcc(source, options):
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "case.c"
         path.write_text(source)
-        result = subprocess.run([ARGS.gcc, *OPTIONS, str(path)], capture_output=True, text=True)
+        return subprocess.run([ARGS.gcc, *options, str(path)], capture_output=True, text=True)
+
+
+def tls_row(assembly):
+    """How the code reaches the thread-local `dst`, by its relocation."""
+    match = re.search(r"\bdst@(gottpoff|tpoff|tlsgd|tlsld|dtpoff)\b", assembly, re.I)
+    return [f"tls dst {match.group(1).lower()}"] if match else []
+
+
+def measure(item):
+    name, case = item
+    if name.startswith("code."):
+        source, copy, attribute = case
+        facts = {}
+        for variant in ("copy", "plain", "written"):
+            text = source if variant == "copy" else code_variant(
+                source, copy, attribute if variant == "written" else "")
+            result = gcc(text, CODE_OPTIONS)
+            if result.returncode != 0:
+                return name, source, None
+            facts[variant] = code_facts(result.stdout)
+        # A case where GCC itself does nothing with the attribute written
+        # shows nothing about `copy`; one whose copy gives neither shows
+        # what no rule here describes.
+        if facts["written"] == facts["plain"]:
+            return name, source, None
+        if facts["copy"] == facts["written"]:
+            verdict = "written"
+        elif facts["copy"] == facts["plain"]:
+            verdict = "plain"
+        else:
+            print(f"{name}: GCC's copy gives neither: {facts}", file=sys.stderr)
+            return name, source, None
+        rows = [f"copy {copy}", f"written {attribute}", f"verdict {verdict}"]
+        rows += [f"gcc {variant} {facts[variant]}" for variant in ("plain", "written", "copy")]
+        return name, source, rows
+    source = case
+    result = gcc(source, OPTIONS)
     if result.returncode != 0:
         return name, source, None
     if name.startswith("symbol."):
         return name, source, symbol_facts(result.stdout)
     count = len(re.findall(r"^int R\d+ = ", source, re.M)) or len(re.findall(r"^int R\d+;", source, re.M))
     values = layout_values(result.stdout, count)
-    return name, source, None if values is None else ["values " + " ".join(map(str, values))]
+    if values is None:
+        return name, source, None
+    rows = ["values " + " ".join(map(str, values))]
+    if name.startswith(("shape.", "position.")):
+        rows += symbol_facts(result.stdout) + tls_row(result.stdout)
+    return name, source, rows
 
 
 def render():
-    cases = {**layout_cases(), **symbol_cases()}
+    cases = {**layout_cases(), **symbol_cases(), **shape_cases(), **code_cases()}
     with ThreadPoolExecutor(8) as executor:
         results = list(executor.map(measure, sorted(cases.items())))
     text = ""

@@ -21,13 +21,36 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(effects.symbol_facts(assembly), [
             "mid COMMON LOCAL DEFAULT align32=1", "dst .xs GLOBAL DEFAULT align32=1", "array .init_array.200:dst"])
 
+    def test_a_local_common_symbol_is_an_object_in_bss(self):
+        assembly = "\t.local\tdst\n\t.comm\tdst,4,32\n"
+        self.assertEqual(effects.symbol_facts(assembly), ["dst .bss LOCAL DEFAULT align32=1"])
+
+    def test_tls_row_names_the_relocation(self):
+        self.assertEqual(effects.tls_row("\tmovq\tdst@gottpoff(%rip), %rax\n"), ["tls dst gottpoff"])
+        self.assertEqual(effects.tls_row("\tleaq\tdst@TPOFF(%rax), %rax\n"), ["tls dst tpoff"])
+        self.assertEqual(effects.tls_row("\tcall\tdst@PLT\n"), [])
+
+    def test_code_variants_move_the_attribute_to_the_copy_s_line(self):
+        source = "int src(int);\nint dst(int) [[gnu::copy(src)]];\nint caller(int a);\n"
+        self.assertEqual(effects.code_variant(source, "[[gnu::copy(src)]]", ""),
+                         "int src(int);\nint dst(int) ;\nint caller(int a);\n")
+        self.assertEqual(effects.code_variant(source, "[[gnu::copy(src)]]", "_Noreturn"),
+                         "int src(int);\n_Noreturn int dst(int) ;\nint caller(int a);\n")
+
+    def test_code_facts_read_calls_the_store_and_the_section(self):
+        gcc = "\n".join(["\t.text", "caller:", "\tcall\tdst", "\tmovl\t%eax, sink(%rip)", "\tjmp\tdst",
+                         "\t.size\tcaller, .-caller", '\t.section\t.text.unlikely,"ax",@progbits', "dst:"])
+        bcc = "\n".join(["caller:", "\tcallq\tdst@PLT", "\tretq", "\t.size\tcaller, .-caller"])
+        self.assertEqual(effects.code_facts(gcc), "calls=2 sink=1 section=.text.unlikely")
+        self.assertEqual(effects.code_facts(bcc), "calls=1 sink=0")
+
     def test_every_case_has_an_expectation(self):
         text = effects.FIXTURE.read_text()
         for block in text.split("=== ")[1:]:
             name, rest = block.split("\n", 1)
             source, expected = rest.split("--- gcc\n")
             self.assertTrue(expected.strip(), name)
-            self.assertIn("copy(", source, name)
+            self.assertRegex(source, r"copy(__)?\(", name)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,1067 @@
 # GCC 14's effect of `copy`, case by case, from scripts/gcc_copy_effects.py
 # (--write regenerates it); tests/integration/gcc_copy.rs checks bcc against it.
+=== code.cold.declared_then_defined
+__attribute__((cold)) int src(int x) { return x * 3 + 1; }
+__attribute__((copy(src))) int dst(int x);
+int dst(int x) { return x * 5 + 2; }
+int caller(int a) { return dst(a) + 1; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((cold))
+verdict written
+gcc plain calls=0 sink=0 section=.text
+gcc written calls=0 sink=0 section=.text.unlikely
+gcc copy calls=0 sink=0 section=.text.unlikely
+=== code.cold.definition
+__attribute__((cold)) int src(int x) { return x * 3 + 1; }
+__attribute__((copy(src))) int dst(int x) { return x * 5 + 2; }
+int caller(int a) { return dst(a) + 1; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((cold))
+verdict written
+gcc plain calls=0 sink=0 section=.text
+gcc written calls=0 sink=0 section=.text.unlikely
+gcc copy calls=0 sink=0 section=.text.unlikely
+=== code.cold.std_definition
+__attribute__((cold)) int src(int x) { return x * 3 + 1; }
+[[gnu::copy(src)]] int dst(int x) { return x * 5 + 2; }
+int caller(int a) { return dst(a) + 1; }
+--- gcc
+copy [[gnu::copy(src)]]
+written __attribute__((cold))
+verdict written
+gcc plain calls=0 sink=0 section=.text
+gcc written calls=0 sink=0 section=.text.unlikely
+gcc copy calls=0 sink=0 section=.text.unlikely
+=== code.const.address
+__attribute__((const)) int src(int);
+__attribute__((copy(&src))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(&src)))
+written __attribute__((const))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=1 sink=1
+=== code.const.chain
+__attribute__((const)) int src(int);
+__attribute__((copy(src))) int mid(int);
+__attribute__((copy(mid))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(mid)))
+written __attribute__((const))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=1 sink=1
+=== code.const.gnu_after
+__attribute__((const)) int src(int);
+int dst(int) __attribute__((copy(src)));
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((const))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=1 sink=1
+=== code.const.gnu_after_specifier
+__attribute__((const)) int src(int);
+int __attribute__((copy(src))) dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((const))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=1 sink=1
+=== code.const.gnu_before
+__attribute__((const)) int src(int);
+__attribute__((copy(src))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((const))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=1 sink=1
+=== code.const.gnu_nested
+__attribute__((const)) int src(int);
+int (__attribute__((copy(src))) dst)(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((const))
+verdict plain
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=2 sink=1
+=== code.const.redeclared
+__attribute__((const)) int src(int);
+int dst(int);
+__attribute__((copy(src))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((const))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=1 sink=1
+=== code.const.redeclared_after
+__attribute__((const)) int src(int);
+__attribute__((copy(src))) int dst(int);
+int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((const))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=1 sink=1
+=== code.const.source_redeclared
+int src(int);
+__attribute__((const)) int src(int);
+__attribute__((copy(src))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((const))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=1 sink=1
+=== code.const.std_after_declarator
+__attribute__((const)) int src(int);
+int dst(int) [[gnu::copy(src)]];
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy [[gnu::copy(src)]]
+written __attribute__((const))
+verdict plain
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=2 sink=1
+=== code.const.std_after_id
+__attribute__((const)) int src(int);
+int dst [[gnu::copy(src)]] (int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy [[gnu::copy(src)]]
+written __attribute__((const))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=1 sink=1
+=== code.const.std_after_specifier
+__attribute__((const)) int src(int);
+int [[gnu::copy(src)]] dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy [[gnu::copy(src)]]
+written __attribute__((const))
+verdict plain
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=2 sink=1
+=== code.const.std_before
+__attribute__((const)) int src(int);
+[[gnu::copy(src)]] int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy [[gnu::copy(src)]]
+written __attribute__((const))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=1 sink=1
+=== code.gnu_std_noreturn.address
+[[gnu::noreturn]] int src(int);
+__attribute__((copy(&src))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(&src)))
+written [[gnu::noreturn]]
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.gnu_std_noreturn.chain
+[[gnu::noreturn]] int src(int);
+__attribute__((copy(src))) int mid(int);
+__attribute__((copy(mid))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(mid)))
+written [[gnu::noreturn]]
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.gnu_std_noreturn.gnu_after
+[[gnu::noreturn]] int src(int);
+int dst(int) __attribute__((copy(src)));
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written [[gnu::noreturn]]
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.gnu_std_noreturn.gnu_after_specifier
+[[gnu::noreturn]] int src(int);
+int __attribute__((copy(src))) dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written [[gnu::noreturn]]
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.gnu_std_noreturn.gnu_before
+[[gnu::noreturn]] int src(int);
+__attribute__((copy(src))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written [[gnu::noreturn]]
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.gnu_std_noreturn.gnu_nested
+[[gnu::noreturn]] int src(int);
+int (__attribute__((copy(src))) dst)(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written [[gnu::noreturn]]
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.gnu_std_noreturn.redeclared
+[[gnu::noreturn]] int src(int);
+int dst(int);
+__attribute__((copy(src))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written [[gnu::noreturn]]
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.gnu_std_noreturn.redeclared_after
+[[gnu::noreturn]] int src(int);
+__attribute__((copy(src))) int dst(int);
+int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written [[gnu::noreturn]]
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.gnu_std_noreturn.source_redeclared
+int src(int);
+[[gnu::noreturn]] int src(int);
+__attribute__((copy(src))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written [[gnu::noreturn]]
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.gnu_std_noreturn.std_after_declarator
+[[gnu::noreturn]] int src(int);
+int dst(int) [[gnu::copy(src)]];
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy [[gnu::copy(src)]]
+written [[gnu::noreturn]]
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.gnu_std_noreturn.std_after_id
+[[gnu::noreturn]] int src(int);
+int dst [[gnu::copy(src)]] (int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy [[gnu::copy(src)]]
+written [[gnu::noreturn]]
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.gnu_std_noreturn.std_after_specifier
+[[gnu::noreturn]] int src(int);
+int [[gnu::copy(src)]] dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy [[gnu::copy(src)]]
+written [[gnu::noreturn]]
+verdict plain
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=2 sink=1
+=== code.gnu_std_noreturn.std_before
+[[gnu::noreturn]] int src(int);
+[[gnu::copy(src)]] int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy [[gnu::copy(src)]]
+written [[gnu::noreturn]]
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.hot.declared_then_defined
+__attribute__((hot)) int src(int x) { return x * 3 + 1; }
+__attribute__((copy(src))) int dst(int x);
+int dst(int x) { return x * 5 + 2; }
+int caller(int a) { return dst(a) + 1; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((hot))
+verdict written
+gcc plain calls=0 sink=0 section=.text
+gcc written calls=0 sink=0 section=.text.hot
+gcc copy calls=0 sink=0 section=.text.hot
+=== code.hot.definition
+__attribute__((hot)) int src(int x) { return x * 3 + 1; }
+__attribute__((copy(src))) int dst(int x) { return x * 5 + 2; }
+int caller(int a) { return dst(a) + 1; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((hot))
+verdict written
+gcc plain calls=0 sink=0 section=.text
+gcc written calls=0 sink=0 section=.text.hot
+gcc copy calls=0 sink=0 section=.text.hot
+=== code.hot.std_definition
+__attribute__((hot)) int src(int x) { return x * 3 + 1; }
+[[gnu::copy(src)]] int dst(int x) { return x * 5 + 2; }
+int caller(int a) { return dst(a) + 1; }
+--- gcc
+copy [[gnu::copy(src)]]
+written __attribute__((hot))
+verdict written
+gcc plain calls=0 sink=0 section=.text
+gcc written calls=0 sink=0 section=.text.hot
+gcc copy calls=0 sink=0 section=.text.hot
+=== code.keyword_noreturn.address
+_Noreturn int src(int);
+__attribute__((copy(&src))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(&src)))
+written _Noreturn
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.keyword_noreturn.chain
+_Noreturn int src(int);
+__attribute__((copy(src))) int mid(int);
+__attribute__((copy(mid))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(mid)))
+written _Noreturn
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.keyword_noreturn.gnu_after
+_Noreturn int src(int);
+int dst(int) __attribute__((copy(src)));
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written _Noreturn
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.keyword_noreturn.gnu_after_specifier
+_Noreturn int src(int);
+int __attribute__((copy(src))) dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written _Noreturn
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.keyword_noreturn.gnu_before
+_Noreturn int src(int);
+__attribute__((copy(src))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written _Noreturn
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.keyword_noreturn.gnu_nested
+_Noreturn int src(int);
+int (__attribute__((copy(src))) dst)(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written _Noreturn
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.keyword_noreturn.redeclared
+_Noreturn int src(int);
+int dst(int);
+__attribute__((copy(src))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written _Noreturn
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.keyword_noreturn.redeclared_after
+_Noreturn int src(int);
+__attribute__((copy(src))) int dst(int);
+int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written _Noreturn
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.keyword_noreturn.source_redeclared
+int src(int);
+_Noreturn int src(int);
+__attribute__((copy(src))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written _Noreturn
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.keyword_noreturn.std_after_declarator
+_Noreturn int src(int);
+int dst(int) [[gnu::copy(src)]];
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy [[gnu::copy(src)]]
+written _Noreturn
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.keyword_noreturn.std_after_id
+_Noreturn int src(int);
+int dst [[gnu::copy(src)]] (int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy [[gnu::copy(src)]]
+written _Noreturn
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.keyword_noreturn.std_after_specifier
+_Noreturn int src(int);
+int [[gnu::copy(src)]] dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy [[gnu::copy(src)]]
+written _Noreturn
+verdict plain
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=2 sink=1
+=== code.keyword_noreturn.std_before
+_Noreturn int src(int);
+[[gnu::copy(src)]] int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy [[gnu::copy(src)]]
+written _Noreturn
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.noinline.declared_then_defined
+__attribute__((noinline)) int src(int x) { return x * 3 + 1; }
+__attribute__((copy(src))) int dst(int x);
+int dst(int x) { return x * 5 + 2; }
+int caller(int a) { return dst(a) + 1; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((noinline))
+verdict plain
+gcc plain calls=0 sink=0 section=.text
+gcc written calls=1 sink=0 section=.text
+gcc copy calls=0 sink=0 section=.text
+=== code.noinline.definition
+__attribute__((noinline)) int src(int x) { return x * 3 + 1; }
+__attribute__((copy(src))) int dst(int x) { return x * 5 + 2; }
+int caller(int a) { return dst(a) + 1; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((noinline))
+verdict plain
+gcc plain calls=0 sink=0 section=.text
+gcc written calls=1 sink=0 section=.text
+gcc copy calls=0 sink=0 section=.text
+=== code.noinline.std_definition
+__attribute__((noinline)) int src(int x) { return x * 3 + 1; }
+[[gnu::copy(src)]] int dst(int x) { return x * 5 + 2; }
+int caller(int a) { return dst(a) + 1; }
+--- gcc
+copy [[gnu::copy(src)]]
+written __attribute__((noinline))
+verdict plain
+gcc plain calls=0 sink=0 section=.text
+gcc written calls=1 sink=0 section=.text
+gcc copy calls=0 sink=0 section=.text
+=== code.noreturn.address
+__attribute__((noreturn)) int src(int);
+__attribute__((copy(&src))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(&src)))
+written __attribute__((noreturn))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.noreturn.chain
+__attribute__((noreturn)) int src(int);
+__attribute__((copy(src))) int mid(int);
+__attribute__((copy(mid))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(mid)))
+written __attribute__((noreturn))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.noreturn.gnu_after
+__attribute__((noreturn)) int src(int);
+int dst(int) __attribute__((copy(src)));
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((noreturn))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.noreturn.gnu_after_specifier
+__attribute__((noreturn)) int src(int);
+int __attribute__((copy(src))) dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((noreturn))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.noreturn.gnu_before
+__attribute__((noreturn)) int src(int);
+__attribute__((copy(src))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((noreturn))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.noreturn.gnu_nested
+__attribute__((noreturn)) int src(int);
+int (__attribute__((copy(src))) dst)(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((noreturn))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.noreturn.redeclared
+__attribute__((noreturn)) int src(int);
+int dst(int);
+__attribute__((copy(src))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((noreturn))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.noreturn.redeclared_after
+__attribute__((noreturn)) int src(int);
+__attribute__((copy(src))) int dst(int);
+int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((noreturn))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.noreturn.source_redeclared
+int src(int);
+__attribute__((noreturn)) int src(int);
+__attribute__((copy(src))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((noreturn))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.noreturn.std_after_declarator
+__attribute__((noreturn)) int src(int);
+int dst(int) [[gnu::copy(src)]];
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy [[gnu::copy(src)]]
+written __attribute__((noreturn))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.noreturn.std_after_id
+__attribute__((noreturn)) int src(int);
+int dst [[gnu::copy(src)]] (int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy [[gnu::copy(src)]]
+written __attribute__((noreturn))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.noreturn.std_after_specifier
+__attribute__((noreturn)) int src(int);
+int [[gnu::copy(src)]] dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy [[gnu::copy(src)]]
+written __attribute__((noreturn))
+verdict plain
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=2 sink=1
+=== code.noreturn.std_before
+__attribute__((noreturn)) int src(int);
+[[gnu::copy(src)]] int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy [[gnu::copy(src)]]
+written __attribute__((noreturn))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.pure.address
+__attribute__((pure)) int src(int);
+__attribute__((copy(&src))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(&src)))
+written __attribute__((pure))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=1 sink=1
+=== code.pure.chain
+__attribute__((pure)) int src(int);
+__attribute__((copy(src))) int mid(int);
+__attribute__((copy(mid))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(mid)))
+written __attribute__((pure))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=1 sink=1
+=== code.pure.gnu_after
+__attribute__((pure)) int src(int);
+int dst(int) __attribute__((copy(src)));
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((pure))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=1 sink=1
+=== code.pure.gnu_after_specifier
+__attribute__((pure)) int src(int);
+int __attribute__((copy(src))) dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((pure))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=1 sink=1
+=== code.pure.gnu_before
+__attribute__((pure)) int src(int);
+__attribute__((copy(src))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((pure))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=1 sink=1
+=== code.pure.gnu_nested
+__attribute__((pure)) int src(int);
+int (__attribute__((copy(src))) dst)(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((pure))
+verdict plain
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=2 sink=1
+=== code.pure.redeclared
+__attribute__((pure)) int src(int);
+int dst(int);
+__attribute__((copy(src))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((pure))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=1 sink=1
+=== code.pure.redeclared_after
+__attribute__((pure)) int src(int);
+__attribute__((copy(src))) int dst(int);
+int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((pure))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=1 sink=1
+=== code.pure.source_redeclared
+int src(int);
+__attribute__((pure)) int src(int);
+__attribute__((copy(src))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((pure))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=1 sink=1
+=== code.pure.std_after_declarator
+__attribute__((pure)) int src(int);
+int dst(int) [[gnu::copy(src)]];
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy [[gnu::copy(src)]]
+written __attribute__((pure))
+verdict plain
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=2 sink=1
+=== code.pure.std_after_id
+__attribute__((pure)) int src(int);
+int dst [[gnu::copy(src)]] (int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy [[gnu::copy(src)]]
+written __attribute__((pure))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=1 sink=1
+=== code.pure.std_after_specifier
+__attribute__((pure)) int src(int);
+int [[gnu::copy(src)]] dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy [[gnu::copy(src)]]
+written __attribute__((pure))
+verdict plain
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=2 sink=1
+=== code.pure.std_before
+__attribute__((pure)) int src(int);
+[[gnu::copy(src)]] int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy [[gnu::copy(src)]]
+written __attribute__((pure))
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=1
+gcc copy calls=1 sink=1
+=== code.std_noreturn.address
+[[noreturn]] int src(int);
+__attribute__((copy(&src))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(&src)))
+written [[noreturn]]
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.std_noreturn.chain
+[[noreturn]] int src(int);
+__attribute__((copy(src))) int mid(int);
+__attribute__((copy(mid))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(mid)))
+written [[noreturn]]
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.std_noreturn.gnu_after
+[[noreturn]] int src(int);
+int dst(int) __attribute__((copy(src)));
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written [[noreturn]]
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.std_noreturn.gnu_after_specifier
+[[noreturn]] int src(int);
+int __attribute__((copy(src))) dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written [[noreturn]]
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.std_noreturn.gnu_before
+[[noreturn]] int src(int);
+__attribute__((copy(src))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written [[noreturn]]
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.std_noreturn.gnu_nested
+[[noreturn]] int src(int);
+int (__attribute__((copy(src))) dst)(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written [[noreturn]]
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.std_noreturn.redeclared
+[[noreturn]] int src(int);
+int dst(int);
+__attribute__((copy(src))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written [[noreturn]]
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.std_noreturn.redeclared_after
+[[noreturn]] int src(int);
+__attribute__((copy(src))) int dst(int);
+int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written [[noreturn]]
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.std_noreturn.source_redeclared
+int src(int);
+[[noreturn]] int src(int);
+__attribute__((copy(src))) int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy __attribute__((copy(src)))
+written [[noreturn]]
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.std_noreturn.std_after_declarator
+[[noreturn]] int src(int);
+int dst(int) [[gnu::copy(src)]];
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy [[gnu::copy(src)]]
+written [[noreturn]]
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.std_noreturn.std_after_id
+[[noreturn]] int src(int);
+int dst [[gnu::copy(src)]] (int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy [[gnu::copy(src)]]
+written [[noreturn]]
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
+=== code.std_noreturn.std_after_specifier
+[[noreturn]] int src(int);
+int [[gnu::copy(src)]] dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy [[gnu::copy(src)]]
+written [[noreturn]]
+verdict plain
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=2 sink=1
+=== code.std_noreturn.std_before
+[[noreturn]] int src(int);
+[[gnu::copy(src)]] int dst(int);
+static volatile int sink;
+int caller(int a) { int r = dst(a); r += dst(a); sink = r; return r; }
+--- gcc
+copy [[gnu::copy(src)]]
+written [[noreturn]]
+verdict written
+gcc plain calls=2 sink=1
+gcc written calls=1 sink=0
+gcc copy calls=1 sink=0
 === layout.alignas16.name.array_var
 _Alignas(16) int src;
 __attribute__((copy(src))) char t[3];
@@ -975,6 +2037,107 @@ values 8 8
 === layout.func_al64.name.var_int
 __attribute__((aligned(64))) void src(void);
 __attribute__((copy(src))) int t;
+int R0 = sizeof(t);
+int R1 = _Alignof(t);
+--- gcc
+values 4 4
+=== layout.later_attr.name.array_var
+extern int src;
+__attribute__((copy(src))) char t[3];
+int src __attribute__((aligned(16)));
+int R0 = sizeof(t);
+int R1 = _Alignof(t);
+--- gcc
+values 3 1
+=== layout.later_attr.name.bitfield
+extern int src;
+struct T { char c; __attribute__((copy(src))) int m:3; };
+int src __attribute__((aligned(16)));
+int R0 = sizeof(struct T);
+int R1 = _Alignof(struct T);
+--- gcc
+values 4 4
+=== layout.later_attr.name.member
+extern int src;
+struct T { char c; __attribute__((copy(src))) int m; };
+int src __attribute__((aligned(16)));
+int R0 = sizeof(struct T);
+int R1 = _Alignof(struct T);
+int R2 = __builtin_offsetof(struct T, m);
+--- gcc
+values 8 4 4
+=== layout.later_attr.name.member_after
+extern int src;
+struct T { char c; int m __attribute__((copy(src))); };
+int src __attribute__((aligned(16)));
+int R0 = sizeof(struct T);
+int R1 = _Alignof(struct T);
+int R2 = __builtin_offsetof(struct T, m);
+--- gcc
+values 8 4 4
+=== layout.later_attr.name.member_char
+extern int src;
+struct T { char c; __attribute__((copy(src))) char m; char d; };
+int src __attribute__((aligned(16)));
+int R0 = sizeof(struct T);
+int R1 = _Alignof(struct T);
+int R2 = __builtin_offsetof(struct T, m);
+--- gcc
+values 3 1 1
+=== layout.later_attr.name.struct_def
+extern int src;
+struct __attribute__((copy(src))) T { char c; int i; };
+int src __attribute__((aligned(16)));
+int R0 = sizeof(struct T);
+int R1 = _Alignof(struct T);
+int R2 = __builtin_offsetof(struct T, i);
+--- gcc
+values 8 4 4
+=== layout.later_attr.name.struct_def_after
+extern int src;
+struct T { char c; int i; } __attribute__((copy(src)));
+int src __attribute__((aligned(16)));
+int R0 = sizeof(struct T);
+int R1 = _Alignof(struct T);
+int R2 = __builtin_offsetof(struct T, i);
+--- gcc
+values 8 4 4
+=== layout.later_attr.name.typedef
+extern int src;
+typedef char T __attribute__((copy(src)));
+int src __attribute__((aligned(16)));
+int R0 = sizeof(T);
+int R1 = _Alignof(T);
+--- gcc
+values 1 1
+=== layout.later_attr.name.var
+extern int src;
+__attribute__((copy(src))) char t;
+int src __attribute__((aligned(16)));
+int R0 = sizeof(t);
+int R1 = _Alignof(t);
+--- gcc
+values 1 1
+=== layout.later_attr.name.var_after
+extern int src;
+char t __attribute__((copy(src)));
+int src __attribute__((aligned(16)));
+int R0 = sizeof(t);
+int R1 = _Alignof(t);
+--- gcc
+values 1 1
+=== layout.later_attr.name.var_double
+extern int src;
+__attribute__((copy(src))) double t;
+int src __attribute__((aligned(16)));
+int R0 = sizeof(t);
+int R1 = _Alignof(t);
+--- gcc
+values 8 8
+=== layout.later_attr.name.var_int
+extern int src;
+__attribute__((copy(src))) int t;
+int src __attribute__((aligned(16)));
 int R0 = sizeof(t);
 int R1 = _Alignof(t);
 --- gcc
@@ -3115,6 +4278,5351 @@ int R0 = sizeof(t);
 int R1 = _Alignof(t);
 --- gcc
 values 4 4
+=== position.function.enum_definition
+__attribute__((aligned(64))) int src(int);
+enum __attribute__((copy(src))) E { X } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function.gnu_after_array
+__attribute__((aligned(64))) int src(int);
+int dst[2] __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function.gnu_array_pointer
+__attribute__((aligned(64))) int src(int);
+int (* __attribute__((copy(src))) dst)[2];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function.gnu_function_pointer
+__attribute__((aligned(64))) int src(int);
+int (* __attribute__((copy(src))) dst)(void);
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function.gnu_member_pointer
+__attribute__((aligned(64))) int src(int);
+struct T { char c; int * __attribute__((copy(src))) m; } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 16
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function.gnu_nested
+__attribute__((aligned(64))) int src(int);
+int (__attribute__((copy(src))) dst);
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function.gnu_nested_array
+__attribute__((aligned(64))) int src(int);
+int (__attribute__((copy(src))) dst)[2];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function.gnu_nested_pointer
+__attribute__((aligned(64))) int src(int);
+int (__attribute__((copy(src))) *dst);
+int R2 = _Alignof(*dst);
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function.gnu_pointer
+__attribute__((aligned(64))) int src(int);
+int * __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function.gnu_pointer_address
+__attribute__((aligned(64))) int src(int);
+int * __attribute__((copy(&src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function.gnu_pointer_const
+__attribute__((aligned(64))) int src(int);
+int * const __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .rodata GLOBAL DEFAULT align32=0
+=== position.function.gnu_pointer_pointer
+__attribute__((aligned(64))) int src(int);
+int ** __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function.gnu_pointer_two
+__attribute__((aligned(64))) int src(int);
+char * __attribute__((copy(src))) dst, x;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function.parameter_pointer
+__attribute__((aligned(64))) int src(int);
+void g(int * __attribute__((copy(src))) q);
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function.std_after_array
+__attribute__((aligned(64))) int src(int);
+int dst[2] [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function.std_after_specifier
+__attribute__((aligned(64))) int src(int);
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function.std_member
+__attribute__((aligned(64))) int src(int);
+struct T { int [[gnu::copy(src)]] m; char c; } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function.std_pointer
+__attribute__((aligned(64))) int src(int);
+int *[[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function.struct_definition
+__attribute__((aligned(64))) int src(int);
+struct __attribute__((copy(src))) T { char c; int i; } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function.struct_definition_after
+__attribute__((aligned(64))) int src(int);
+struct T { char c; int i; } __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function.typeof_type_name
+__attribute__((aligned(64))) int src(int);
+typeof(int __attribute__((copy(src)))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function_noreturn.enum_definition
+__attribute__((noreturn)) void src(void);
+enum __attribute__((copy(src))) E { X } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function_noreturn.gnu_after_array
+__attribute__((noreturn)) void src(void);
+int dst[2] __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function_noreturn.gnu_array_pointer
+__attribute__((noreturn)) void src(void);
+int (* __attribute__((copy(src))) dst)[2];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function_noreturn.gnu_function_pointer
+__attribute__((noreturn)) void src(void);
+int (* __attribute__((copy(src))) dst)(void);
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function_noreturn.gnu_member_pointer
+__attribute__((noreturn)) void src(void);
+struct T { char c; int * __attribute__((copy(src))) m; } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 16
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function_noreturn.gnu_nested
+__attribute__((noreturn)) void src(void);
+int (__attribute__((copy(src))) dst);
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function_noreturn.gnu_nested_array
+__attribute__((noreturn)) void src(void);
+int (__attribute__((copy(src))) dst)[2];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function_noreturn.gnu_nested_pointer
+__attribute__((noreturn)) void src(void);
+int (__attribute__((copy(src))) *dst);
+int R2 = _Alignof(*dst);
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function_noreturn.gnu_pointer
+__attribute__((noreturn)) void src(void);
+int * __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function_noreturn.gnu_pointer_address
+__attribute__((noreturn)) void src(void);
+int * __attribute__((copy(&src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function_noreturn.gnu_pointer_const
+__attribute__((noreturn)) void src(void);
+int * const __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .rodata GLOBAL DEFAULT align32=0
+=== position.function_noreturn.gnu_pointer_pointer
+__attribute__((noreturn)) void src(void);
+int ** __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function_noreturn.gnu_pointer_two
+__attribute__((noreturn)) void src(void);
+char * __attribute__((copy(src))) dst, x;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function_noreturn.parameter_pointer
+__attribute__((noreturn)) void src(void);
+void g(int * __attribute__((copy(src))) q);
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function_noreturn.std_after_array
+__attribute__((noreturn)) void src(void);
+int dst[2] [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function_noreturn.std_after_specifier
+__attribute__((noreturn)) void src(void);
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function_noreturn.std_member
+__attribute__((noreturn)) void src(void);
+struct T { int [[gnu::copy(src)]] m; char c; } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function_noreturn.std_pointer
+__attribute__((noreturn)) void src(void);
+int *[[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function_noreturn.struct_definition
+__attribute__((noreturn)) void src(void);
+struct __attribute__((copy(src))) T { char c; int i; } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function_noreturn.struct_definition_after
+__attribute__((noreturn)) void src(void);
+struct T { char c; int i; } __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.function_noreturn.typeof_type_name
+__attribute__((noreturn)) void src(void);
+typeof(int __attribute__((copy(src)))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.int_al32.enum_definition
+__attribute__((aligned(32))) int src;
+enum __attribute__((copy(src))) E { X } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.int_al32.gnu_after_array
+__attribute__((aligned(32))) int src;
+int dst[2] __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 8
+dst .bss GLOBAL DEFAULT align32=1
+=== position.int_al32.gnu_array_pointer
+__attribute__((aligned(32))) int src;
+int (* __attribute__((copy(src))) dst)[2];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.int_al32.gnu_function_pointer
+__attribute__((aligned(32))) int src;
+int (* __attribute__((copy(src))) dst)(void);
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.int_al32.gnu_member_pointer
+__attribute__((aligned(32))) int src;
+struct T { char c; int * __attribute__((copy(src))) m; } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 16
+dst .bss GLOBAL DEFAULT align32=0
+=== position.int_al32.gnu_nested
+__attribute__((aligned(32))) int src;
+int (__attribute__((copy(src))) dst);
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.int_al32.gnu_nested_array
+__attribute__((aligned(32))) int src;
+int (__attribute__((copy(src))) dst)[2];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.int_al32.gnu_nested_pointer
+__attribute__((aligned(32))) int src;
+int (__attribute__((copy(src))) *dst);
+int R2 = _Alignof(*dst);
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.int_al32.gnu_pointer
+__attribute__((aligned(32))) int src;
+int * __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.int_al32.gnu_pointer_address
+__attribute__((aligned(32))) int src;
+int * __attribute__((copy(&src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.int_al32.gnu_pointer_const
+__attribute__((aligned(32))) int src;
+int * const __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .rodata GLOBAL DEFAULT align32=0
+=== position.int_al32.gnu_pointer_pointer
+__attribute__((aligned(32))) int src;
+int ** __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.int_al32.gnu_pointer_two
+__attribute__((aligned(32))) int src;
+char * __attribute__((copy(src))) dst, x;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.int_al32.parameter_pointer
+__attribute__((aligned(32))) int src;
+void g(int * __attribute__((copy(src))) q);
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.int_al32.std_after_array
+__attribute__((aligned(32))) int src;
+int dst[2] [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.int_al32.std_after_specifier
+__attribute__((aligned(32))) int src;
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.int_al32.std_member
+__attribute__((aligned(32))) int src;
+struct T { int [[gnu::copy(src)]] m; char c; } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.int_al32.std_pointer
+__attribute__((aligned(32))) int src;
+int *[[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.int_al32.struct_definition
+__attribute__((aligned(32))) int src;
+struct __attribute__((copy(src))) T { char c; int i; } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.int_al32.struct_definition_after
+__attribute__((aligned(32))) int src;
+struct T { char c; int i; } __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.int_al32.typeof_type_name
+__attribute__((aligned(32))) int src;
+typeof(int __attribute__((copy(src)))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.pointer_tag_al16.enum_definition
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q *src;
+enum __attribute__((copy(src))) E { X } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.pointer_tag_al16.gnu_after_array
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q *src;
+int dst[2] __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.pointer_tag_al16.gnu_array_pointer
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q *src;
+int (* __attribute__((copy(src))) dst)[2];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.pointer_tag_al16.gnu_function_pointer
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q *src;
+int (* __attribute__((copy(src))) dst)(void);
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.pointer_tag_al16.gnu_member_pointer
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q *src;
+struct T { char c; int * __attribute__((copy(src))) m; } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 32
+dst .bss GLOBAL DEFAULT align32=1
+=== position.pointer_tag_al16.gnu_nested
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q *src;
+int (__attribute__((copy(src))) dst);
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.pointer_tag_al16.gnu_nested_array
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q *src;
+int (__attribute__((copy(src))) dst)[2];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.pointer_tag_al16.gnu_nested_pointer
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q *src;
+int (__attribute__((copy(src))) *dst);
+int R2 = _Alignof(*dst);
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8 16
+dst .bss GLOBAL DEFAULT align32=0
+=== position.pointer_tag_al16.gnu_pointer
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q *src;
+int * __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.pointer_tag_al16.gnu_pointer_address
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q *src;
+int * __attribute__((copy(&src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.pointer_tag_al16.gnu_pointer_const
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q *src;
+int * const __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 8
+dst .rodata GLOBAL DEFAULT align32=0
+=== position.pointer_tag_al16.gnu_pointer_pointer
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q *src;
+int ** __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.pointer_tag_al16.gnu_pointer_two
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q *src;
+char * __attribute__((copy(src))) dst, x;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.pointer_tag_al16.parameter_pointer
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q *src;
+void g(int * __attribute__((copy(src))) q);
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.pointer_tag_al16.std_after_array
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q *src;
+int dst[2] [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.pointer_tag_al16.std_after_specifier
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q *src;
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.pointer_tag_al16.std_member
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q *src;
+struct T { int [[gnu::copy(src)]] m; char c; } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 16
+dst .bss GLOBAL DEFAULT align32=0
+=== position.pointer_tag_al16.std_pointer
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q *src;
+int *[[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.pointer_tag_al16.struct_definition
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q *src;
+struct __attribute__((copy(src))) T { char c; int i; } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 16
+dst .bss GLOBAL DEFAULT align32=0
+=== position.pointer_tag_al16.struct_definition_after
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q *src;
+struct T { char c; int i; } __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 16
+dst .bss GLOBAL DEFAULT align32=0
+=== position.pointer_tag_al16.typeof_type_name
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q *src;
+typeof(int __attribute__((copy(src)))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_al16.enum_definition
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q src;
+enum __attribute__((copy(src))) E { X } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_al16.gnu_after_array
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q src;
+int dst[2] __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_al16.gnu_array_pointer
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q src;
+int (* __attribute__((copy(src))) dst)[2];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_al16.gnu_function_pointer
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q src;
+int (* __attribute__((copy(src))) dst)(void);
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_al16.gnu_member_pointer
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q src;
+struct T { char c; int * __attribute__((copy(src))) m; } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 32
+dst .bss GLOBAL DEFAULT align32=1
+=== position.tag_al16.gnu_nested
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q src;
+int (__attribute__((copy(src))) dst);
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_al16.gnu_nested_array
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q src;
+int (__attribute__((copy(src))) dst)[2];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_al16.gnu_nested_pointer
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q src;
+int (__attribute__((copy(src))) *dst);
+int R2 = _Alignof(*dst);
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8 16
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_al16.gnu_pointer
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q src;
+int * __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_al16.gnu_pointer_address
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q src;
+int * __attribute__((copy(&src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_al16.gnu_pointer_const
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q src;
+int * const __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 8
+dst .rodata GLOBAL DEFAULT align32=0
+=== position.tag_al16.gnu_pointer_pointer
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q src;
+int ** __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_al16.gnu_pointer_two
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q src;
+char * __attribute__((copy(src))) dst, x;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_al16.parameter_pointer
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q src;
+void g(int * __attribute__((copy(src))) q);
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_al16.std_after_array
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q src;
+int dst[2] [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_al16.std_after_specifier
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q src;
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_al16.std_member
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q src;
+struct T { int [[gnu::copy(src)]] m; char c; } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 16
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_al16.std_pointer
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q src;
+int *[[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_al16.struct_definition
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q src;
+struct __attribute__((copy(src))) T { char c; int i; } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 16
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_al16.struct_definition_after
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q src;
+struct T { char c; int i; } __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 16
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_al16.typeof_type_name
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q src;
+typeof(int __attribute__((copy(src)))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_packed.enum_definition
+struct __attribute__((packed)) P { char c; int i; };
+struct P src;
+enum __attribute__((copy(src))) E { X } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 1 1
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_packed.gnu_after_array
+struct __attribute__((packed)) P { char c; int i; };
+struct P src;
+int dst[2] __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_packed.gnu_array_pointer
+struct __attribute__((packed)) P { char c; int i; };
+struct P src;
+int (* __attribute__((copy(src))) dst)[2];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_packed.gnu_function_pointer
+struct __attribute__((packed)) P { char c; int i; };
+struct P src;
+int (* __attribute__((copy(src))) dst)(void);
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_packed.gnu_member_pointer
+struct __attribute__((packed)) P { char c; int i; };
+struct P src;
+struct T { char c; int * __attribute__((copy(src))) m; } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 16
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_packed.gnu_nested
+struct __attribute__((packed)) P { char c; int i; };
+struct P src;
+int (__attribute__((copy(src))) dst);
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_packed.gnu_nested_array
+struct __attribute__((packed)) P { char c; int i; };
+struct P src;
+int (__attribute__((copy(src))) dst)[2];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_packed.gnu_nested_pointer
+struct __attribute__((packed)) P { char c; int i; };
+struct P src;
+int (__attribute__((copy(src))) *dst);
+int R2 = _Alignof(*dst);
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_packed.gnu_pointer
+struct __attribute__((packed)) P { char c; int i; };
+struct P src;
+int * __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_packed.gnu_pointer_address
+struct __attribute__((packed)) P { char c; int i; };
+struct P src;
+int * __attribute__((copy(&src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_packed.gnu_pointer_const
+struct __attribute__((packed)) P { char c; int i; };
+struct P src;
+int * const __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .rodata GLOBAL DEFAULT align32=0
+=== position.tag_packed.gnu_pointer_pointer
+struct __attribute__((packed)) P { char c; int i; };
+struct P src;
+int ** __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_packed.gnu_pointer_two
+struct __attribute__((packed)) P { char c; int i; };
+struct P src;
+char * __attribute__((copy(src))) dst, x;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_packed.parameter_pointer
+struct __attribute__((packed)) P { char c; int i; };
+struct P src;
+void g(int * __attribute__((copy(src))) q);
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_packed.std_after_array
+struct __attribute__((packed)) P { char c; int i; };
+struct P src;
+int dst[2] [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_packed.std_after_specifier
+struct __attribute__((packed)) P { char c; int i; };
+struct P src;
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_packed.std_member
+struct __attribute__((packed)) P { char c; int i; };
+struct P src;
+struct T { int [[gnu::copy(src)]] m; char c; } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_packed.std_pointer
+struct __attribute__((packed)) P { char c; int i; };
+struct P src;
+int *[[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_packed.struct_definition
+struct __attribute__((packed)) P { char c; int i; };
+struct P src;
+struct __attribute__((copy(src))) T { char c; int i; } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 1 5
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_packed.struct_definition_after
+struct __attribute__((packed)) P { char c; int i; };
+struct P src;
+struct T { char c; int i; } __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 1 5
+dst .bss GLOBAL DEFAULT align32=0
+=== position.tag_packed.typeof_type_name
+struct __attribute__((packed)) P { char c; int i; };
+struct P src;
+typeof(int __attribute__((copy(src)))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.typedef_al16.enum_definition
+typedef int I16 __attribute__((aligned(16)));
+I16 src;
+enum __attribute__((copy(src))) E { X } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.typedef_al16.gnu_after_array
+typedef int I16 __attribute__((aligned(16)));
+I16 src;
+int dst[2] __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.typedef_al16.gnu_array_pointer
+typedef int I16 __attribute__((aligned(16)));
+I16 src;
+int (* __attribute__((copy(src))) dst)[2];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.typedef_al16.gnu_function_pointer
+typedef int I16 __attribute__((aligned(16)));
+I16 src;
+int (* __attribute__((copy(src))) dst)(void);
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.typedef_al16.gnu_member_pointer
+typedef int I16 __attribute__((aligned(16)));
+I16 src;
+struct T { char c; int * __attribute__((copy(src))) m; } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 16
+dst .bss GLOBAL DEFAULT align32=0
+=== position.typedef_al16.gnu_nested
+typedef int I16 __attribute__((aligned(16)));
+I16 src;
+int (__attribute__((copy(src))) dst);
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.typedef_al16.gnu_nested_array
+typedef int I16 __attribute__((aligned(16)));
+I16 src;
+int (__attribute__((copy(src))) dst)[2];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.typedef_al16.gnu_nested_pointer
+typedef int I16 __attribute__((aligned(16)));
+I16 src;
+int (__attribute__((copy(src))) *dst);
+int R2 = _Alignof(*dst);
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.typedef_al16.gnu_pointer
+typedef int I16 __attribute__((aligned(16)));
+I16 src;
+int * __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.typedef_al16.gnu_pointer_address
+typedef int I16 __attribute__((aligned(16)));
+I16 src;
+int * __attribute__((copy(&src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.typedef_al16.gnu_pointer_const
+typedef int I16 __attribute__((aligned(16)));
+I16 src;
+int * const __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .rodata GLOBAL DEFAULT align32=0
+=== position.typedef_al16.gnu_pointer_pointer
+typedef int I16 __attribute__((aligned(16)));
+I16 src;
+int ** __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.typedef_al16.gnu_pointer_two
+typedef int I16 __attribute__((aligned(16)));
+I16 src;
+char * __attribute__((copy(src))) dst, x;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.typedef_al16.parameter_pointer
+typedef int I16 __attribute__((aligned(16)));
+I16 src;
+void g(int * __attribute__((copy(src))) q);
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.typedef_al16.std_after_array
+typedef int I16 __attribute__((aligned(16)));
+I16 src;
+int dst[2] [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.typedef_al16.std_after_specifier
+typedef int I16 __attribute__((aligned(16)));
+I16 src;
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.typedef_al16.std_member
+typedef int I16 __attribute__((aligned(16)));
+I16 src;
+struct T { int [[gnu::copy(src)]] m; char c; } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.typedef_al16.std_pointer
+typedef int I16 __attribute__((aligned(16)));
+I16 src;
+int *[[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.typedef_al16.struct_definition
+typedef int I16 __attribute__((aligned(16)));
+I16 src;
+struct __attribute__((copy(src))) T { char c; int i; } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.typedef_al16.struct_definition_after
+typedef int I16 __attribute__((aligned(16)));
+I16 src;
+struct T { char c; int i; } __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.typedef_al16.typeof_type_name
+typedef int I16 __attribute__((aligned(16)));
+I16 src;
+typeof(int __attribute__((copy(src)))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.vector.enum_definition
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+enum __attribute__((copy(src))) E { X } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.vector.gnu_after_array
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+int dst[2] __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.vector.gnu_array_pointer
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+int (* __attribute__((copy(src))) dst)[2];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.vector.gnu_function_pointer
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+int (* __attribute__((copy(src))) dst)(void);
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.vector.gnu_member_pointer
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+struct T { char c; int * __attribute__((copy(src))) m; } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 16
+dst .bss GLOBAL DEFAULT align32=0
+=== position.vector.gnu_nested
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+int (__attribute__((copy(src))) dst);
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.vector.gnu_nested_array
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+int (__attribute__((copy(src))) dst)[2];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.vector.gnu_nested_pointer
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+int (__attribute__((copy(src))) *dst);
+int R2 = _Alignof(*dst);
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.vector.gnu_pointer
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+int * __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.vector.gnu_pointer_address
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+int * __attribute__((copy(&src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.vector.gnu_pointer_const
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+int * const __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .rodata GLOBAL DEFAULT align32=0
+=== position.vector.gnu_pointer_pointer
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+int ** __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.vector.gnu_pointer_two
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+char * __attribute__((copy(src))) dst, x;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.vector.parameter_pointer
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+void g(int * __attribute__((copy(src))) q);
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.vector.std_after_array
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+int dst[2] [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.vector.std_after_specifier
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== position.vector.std_member
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+struct T { int [[gnu::copy(src)]] m; char c; } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.vector.std_pointer
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+int *[[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 8 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.vector.struct_definition
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+struct __attribute__((copy(src))) T { char c; int i; } dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.vector.struct_definition_after
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+struct T { char c; int i; } __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 8
+dst .bss GLOBAL DEFAULT align32=0
+=== position.vector.typeof_type_name
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+typeof(int __attribute__((copy(src)))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.al.block_extern_def
+__attribute__((aligned(32))) int src;
+void g(void) { extern __attribute__((copy(src))) int dst; }
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.al.def_then_extern
+__attribute__((aligned(32))) int src;
+int dst = 1;
+__attribute__((copy(src))) extern int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .data GLOBAL DEFAULT align32=1
+=== shape.al.extern_def
+__attribute__((aligned(32))) int src;
+__attribute__((copy(src))) extern int dst;
+int dst = 3;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .data GLOBAL DEFAULT align32=1
+=== shape.al.extern_twice
+__attribute__((aligned(32))) int src;
+__attribute__((copy(src))) extern int dst;
+extern int dst;
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.al.gnu_after_decl
+__attribute__((aligned(32))) int src;
+int dst __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.al.gnu_after_spec
+__attribute__((aligned(32))) int src;
+int __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.al.gnu_before
+__attribute__((aligned(32))) int src;
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.al.gnu_init
+__attribute__((aligned(32))) int src;
+int dst __attribute__((copy(src))) = 5;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .data GLOBAL DEFAULT align32=1
+=== shape.al.gnu_reserved
+__attribute__((aligned(32))) int src;
+__attribute__((__copy__(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.al.macro
+__attribute__((aligned(32))) int src;
+#define COPY(x) __attribute__((__copy__(x)))
+COPY(src) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.al.static
+__attribute__((aligned(32))) int src;
+__attribute__((copy(src))) static int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss LOCAL DEFAULT align32=1
+=== shape.al.std_after_id
+__attribute__((aligned(32))) int src;
+int dst [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.al.std_after_spec
+__attribute__((aligned(32))) int src;
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.al.std_before
+__attribute__((aligned(32))) int src;
+[[gnu::copy(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.al.std_reserved
+__attribute__((aligned(32))) int src;
+[[__gnu__::__copy__(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.al64sep.def_then_extern
+extern int src __attribute__((aligned(64)));
+int src __attribute__((section(".s2")));
+int dst = 1;
+__attribute__((copy(src))) extern int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 64 4
+dst .s2 GLOBAL DEFAULT align32=1
+=== shape.al64sep.extern_def
+extern int src __attribute__((aligned(64)));
+int src __attribute__((section(".s2")));
+__attribute__((copy(src))) extern int dst;
+int dst = 3;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 64 4
+dst .s2 GLOBAL DEFAULT align32=1
+=== shape.al64sep.extern_twice
+extern int src __attribute__((aligned(64)));
+int src __attribute__((section(".s2")));
+__attribute__((copy(src))) extern int dst;
+extern int dst;
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 64 4
+dst .s2 GLOBAL DEFAULT align32=1
+=== shape.al64sep.gnu_after_decl
+extern int src __attribute__((aligned(64)));
+int src __attribute__((section(".s2")));
+int dst __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 64 4
+dst .s2 GLOBAL DEFAULT align32=1
+=== shape.al64sep.gnu_after_spec
+extern int src __attribute__((aligned(64)));
+int src __attribute__((section(".s2")));
+int __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 64 4
+dst .s2 GLOBAL DEFAULT align32=1
+=== shape.al64sep.gnu_before
+extern int src __attribute__((aligned(64)));
+int src __attribute__((section(".s2")));
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 64 4
+dst .s2 GLOBAL DEFAULT align32=1
+=== shape.al64sep.gnu_init
+extern int src __attribute__((aligned(64)));
+int src __attribute__((section(".s2")));
+int dst __attribute__((copy(src))) = 5;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 64 4
+dst .s2 GLOBAL DEFAULT align32=1
+=== shape.al64sep.gnu_reserved
+extern int src __attribute__((aligned(64)));
+int src __attribute__((section(".s2")));
+__attribute__((__copy__(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 64 4
+dst .s2 GLOBAL DEFAULT align32=1
+=== shape.al64sep.macro
+extern int src __attribute__((aligned(64)));
+int src __attribute__((section(".s2")));
+#define COPY(x) __attribute__((__copy__(x)))
+COPY(src) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 64 4
+dst .s2 GLOBAL DEFAULT align32=1
+=== shape.al64sep.static
+extern int src __attribute__((aligned(64)));
+int src __attribute__((section(".s2")));
+__attribute__((copy(src))) static int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 64 4
+dst .s2 LOCAL DEFAULT align32=1
+=== shape.al64sep.std_after_id
+extern int src __attribute__((aligned(64)));
+int src __attribute__((section(".s2")));
+int dst [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 64 4
+dst .s2 GLOBAL DEFAULT align32=1
+=== shape.al64sep.std_after_spec
+extern int src __attribute__((aligned(64)));
+int src __attribute__((section(".s2")));
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.al64sep.std_before
+extern int src __attribute__((aligned(64)));
+int src __attribute__((section(".s2")));
+[[gnu::copy(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 64 4
+dst .s2 GLOBAL DEFAULT align32=1
+=== shape.al64sep.std_reserved
+extern int src __attribute__((aligned(64)));
+int src __attribute__((section(".s2")));
+[[__gnu__::__copy__(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 64 4
+dst .s2 GLOBAL DEFAULT align32=1
+=== shape.alignas.block_extern_def
+_Alignas(32) int src;
+void g(void) { extern __attribute__((copy(src))) int dst; }
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.alignas.def_then_extern
+_Alignas(32) int src;
+int dst = 1;
+__attribute__((copy(src))) extern int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .data GLOBAL DEFAULT align32=0
+=== shape.alignas.extern_def
+_Alignas(32) int src;
+__attribute__((copy(src))) extern int dst;
+int dst = 3;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .data GLOBAL DEFAULT align32=0
+=== shape.alignas.extern_twice
+_Alignas(32) int src;
+__attribute__((copy(src))) extern int dst;
+extern int dst;
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.alignas.gnu_after_decl
+_Alignas(32) int src;
+int dst __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.alignas.gnu_after_spec
+_Alignas(32) int src;
+int __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.alignas.gnu_before
+_Alignas(32) int src;
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.alignas.gnu_init
+_Alignas(32) int src;
+int dst __attribute__((copy(src))) = 5;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .data GLOBAL DEFAULT align32=0
+=== shape.alignas.gnu_reserved
+_Alignas(32) int src;
+__attribute__((__copy__(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.alignas.macro
+_Alignas(32) int src;
+#define COPY(x) __attribute__((__copy__(x)))
+COPY(src) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.alignas.static
+_Alignas(32) int src;
+__attribute__((copy(src))) static int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss LOCAL DEFAULT align32=0
+=== shape.alignas.std_after_id
+_Alignas(32) int src;
+int dst [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.alignas.std_after_spec
+_Alignas(32) int src;
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.alignas.std_before
+_Alignas(32) int src;
+[[gnu::copy(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.alignas.std_reserved
+_Alignas(32) int src;
+[[__gnu__::__copy__(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.all4.def_then_extern
+__attribute__((aligned(32), section(".s1"), visibility("hidden"), weak)) int src;
+int dst = 1;
+__attribute__((copy(src))) extern int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.all4.extern_def
+__attribute__((aligned(32), section(".s1"), visibility("hidden"), weak)) int src;
+__attribute__((copy(src))) extern int dst;
+int dst = 3;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.all4.extern_twice
+__attribute__((aligned(32), section(".s1"), visibility("hidden"), weak)) int src;
+__attribute__((copy(src))) extern int dst;
+extern int dst;
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.all4.gnu_after_decl
+__attribute__((aligned(32), section(".s1"), visibility("hidden"), weak)) int src;
+int dst __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.all4.gnu_after_spec
+__attribute__((aligned(32), section(".s1"), visibility("hidden"), weak)) int src;
+int __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.all4.gnu_before
+__attribute__((aligned(32), section(".s1"), visibility("hidden"), weak)) int src;
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.all4.gnu_init
+__attribute__((aligned(32), section(".s1"), visibility("hidden"), weak)) int src;
+int dst __attribute__((copy(src))) = 5;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.all4.gnu_reserved
+__attribute__((aligned(32), section(".s1"), visibility("hidden"), weak)) int src;
+__attribute__((__copy__(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.all4.macro
+__attribute__((aligned(32), section(".s1"), visibility("hidden"), weak)) int src;
+#define COPY(x) __attribute__((__copy__(x)))
+COPY(src) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.all4.static
+__attribute__((aligned(32), section(".s1"), visibility("hidden"), weak)) int src;
+__attribute__((copy(src))) static int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 LOCAL DEFAULT align32=1
+=== shape.all4.std_after_id
+__attribute__((aligned(32), section(".s1"), visibility("hidden"), weak)) int src;
+int dst [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.all4.std_after_spec
+__attribute__((aligned(32), section(".s1"), visibility("hidden"), weak)) int src;
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.all4.std_before
+__attribute__((aligned(32), section(".s1"), visibility("hidden"), weak)) int src;
+[[gnu::copy(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.all4.std_reserved
+__attribute__((aligned(32), section(".s1"), visibility("hidden"), weak)) int src;
+[[__gnu__::__copy__(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.alsec.def_then_extern
+__attribute__((aligned(32), section(".s1"))) int src;
+int dst = 1;
+__attribute__((copy(src))) extern int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.alsec.extern_def
+__attribute__((aligned(32), section(".s1"))) int src;
+__attribute__((copy(src))) extern int dst;
+int dst = 3;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.alsec.extern_twice
+__attribute__((aligned(32), section(".s1"))) int src;
+__attribute__((copy(src))) extern int dst;
+extern int dst;
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.alsec.gnu_after_decl
+__attribute__((aligned(32), section(".s1"))) int src;
+int dst __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.alsec.gnu_after_spec
+__attribute__((aligned(32), section(".s1"))) int src;
+int __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.alsec.gnu_before
+__attribute__((aligned(32), section(".s1"))) int src;
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.alsec.gnu_init
+__attribute__((aligned(32), section(".s1"))) int src;
+int dst __attribute__((copy(src))) = 5;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.alsec.gnu_reserved
+__attribute__((aligned(32), section(".s1"))) int src;
+__attribute__((__copy__(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.alsec.macro
+__attribute__((aligned(32), section(".s1"))) int src;
+#define COPY(x) __attribute__((__copy__(x)))
+COPY(src) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.alsec.static
+__attribute__((aligned(32), section(".s1"))) int src;
+__attribute__((copy(src))) static int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 LOCAL DEFAULT align32=1
+=== shape.alsec.std_after_id
+__attribute__((aligned(32), section(".s1"))) int src;
+int dst [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.alsec.std_after_spec
+__attribute__((aligned(32), section(".s1"))) int src;
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.alsec.std_before
+__attribute__((aligned(32), section(".s1"))) int src;
+[[gnu::copy(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.alsec.std_reserved
+__attribute__((aligned(32), section(".s1"))) int src;
+[[__gnu__::__copy__(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.arr.block_extern_def
+__attribute__((aligned(32))) int src[4];
+void g(void) { extern __attribute__((copy(src))) int dst; }
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.arr.def_then_extern
+__attribute__((aligned(32))) int src[4];
+int dst = 1;
+__attribute__((copy(src))) extern int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .data GLOBAL DEFAULT align32=1
+=== shape.arr.extern_def
+__attribute__((aligned(32))) int src[4];
+__attribute__((copy(src))) extern int dst;
+int dst = 3;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .data GLOBAL DEFAULT align32=1
+=== shape.arr.extern_twice
+__attribute__((aligned(32))) int src[4];
+__attribute__((copy(src))) extern int dst;
+extern int dst;
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.arr.gnu_after_decl
+__attribute__((aligned(32))) int src[4];
+int dst __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.arr.gnu_after_spec
+__attribute__((aligned(32))) int src[4];
+int __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.arr.gnu_before
+__attribute__((aligned(32))) int src[4];
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.arr.gnu_init
+__attribute__((aligned(32))) int src[4];
+int dst __attribute__((copy(src))) = 5;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .data GLOBAL DEFAULT align32=1
+=== shape.arr.gnu_reserved
+__attribute__((aligned(32))) int src[4];
+__attribute__((__copy__(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.arr.macro
+__attribute__((aligned(32))) int src[4];
+#define COPY(x) __attribute__((__copy__(x)))
+COPY(src) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.arr.static
+__attribute__((aligned(32))) int src[4];
+__attribute__((copy(src))) static int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss LOCAL DEFAULT align32=1
+=== shape.arr.std_after_id
+__attribute__((aligned(32))) int src[4];
+int dst [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.arr.std_after_spec
+__attribute__((aligned(32))) int src[4];
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.arr.std_before
+__attribute__((aligned(32))) int src[4];
+[[gnu::copy(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.arr.std_reserved
+__attribute__((aligned(32))) int src[4];
+[[__gnu__::__copy__(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.atomic.block_extern_def
+__attribute__((aligned(32))) _Atomic int src;
+void g(void) { extern __attribute__((copy(src))) int dst; }
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.atomic.def_then_extern
+__attribute__((aligned(32))) _Atomic int src;
+int dst = 1;
+__attribute__((copy(src))) extern int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .data GLOBAL DEFAULT align32=1
+=== shape.atomic.extern_def
+__attribute__((aligned(32))) _Atomic int src;
+__attribute__((copy(src))) extern int dst;
+int dst = 3;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .data GLOBAL DEFAULT align32=1
+=== shape.atomic.extern_twice
+__attribute__((aligned(32))) _Atomic int src;
+__attribute__((copy(src))) extern int dst;
+extern int dst;
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.atomic.gnu_after_decl
+__attribute__((aligned(32))) _Atomic int src;
+int dst __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.atomic.gnu_after_spec
+__attribute__((aligned(32))) _Atomic int src;
+int __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.atomic.gnu_before
+__attribute__((aligned(32))) _Atomic int src;
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.atomic.gnu_init
+__attribute__((aligned(32))) _Atomic int src;
+int dst __attribute__((copy(src))) = 5;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .data GLOBAL DEFAULT align32=1
+=== shape.atomic.gnu_reserved
+__attribute__((aligned(32))) _Atomic int src;
+__attribute__((__copy__(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.atomic.macro
+__attribute__((aligned(32))) _Atomic int src;
+#define COPY(x) __attribute__((__copy__(x)))
+COPY(src) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.atomic.static
+__attribute__((aligned(32))) _Atomic int src;
+__attribute__((copy(src))) static int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss LOCAL DEFAULT align32=1
+=== shape.atomic.std_after_id
+__attribute__((aligned(32))) _Atomic int src;
+int dst [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.atomic.std_after_spec
+__attribute__((aligned(32))) _Atomic int src;
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.atomic.std_before
+__attribute__((aligned(32))) _Atomic int src;
+[[gnu::copy(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.atomic.std_reserved
+__attribute__((aligned(32))) _Atomic int src;
+[[__gnu__::__copy__(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.chain3
+__attribute__((aligned(32), section(".s1"))) int a;
+__attribute__((copy(a))) int b;
+__attribute__((copy(b))) int mid;
+__attribute__((copy(mid))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+mid .s1 GLOBAL DEFAULT align32=1
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.common.block_extern_def
+__attribute__((common)) int src;
+void g(void) { extern __attribute__((copy(src))) int dst; }
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.common.def_then_extern
+__attribute__((common)) int src;
+int dst = 1;
+__attribute__((copy(src))) extern int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .data GLOBAL DEFAULT align32=0
+=== shape.common.extern_def
+__attribute__((common)) int src;
+__attribute__((copy(src))) extern int dst;
+int dst = 3;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .data GLOBAL DEFAULT align32=0
+=== shape.common.extern_twice
+__attribute__((common)) int src;
+__attribute__((copy(src))) extern int dst;
+extern int dst;
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.common.gnu_after_decl
+__attribute__((common)) int src;
+int dst __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst COMMON LOCAL DEFAULT align32=0
+=== shape.common.gnu_after_spec
+__attribute__((common)) int src;
+int __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst COMMON LOCAL DEFAULT align32=0
+=== shape.common.gnu_before
+__attribute__((common)) int src;
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst COMMON LOCAL DEFAULT align32=0
+=== shape.common.gnu_init
+__attribute__((common)) int src;
+int dst __attribute__((copy(src))) = 5;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .data GLOBAL DEFAULT align32=0
+=== shape.common.gnu_reserved
+__attribute__((common)) int src;
+__attribute__((__copy__(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst COMMON LOCAL DEFAULT align32=0
+=== shape.common.macro
+__attribute__((common)) int src;
+#define COPY(x) __attribute__((__copy__(x)))
+COPY(src) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst COMMON LOCAL DEFAULT align32=0
+=== shape.common.static
+__attribute__((common)) int src;
+__attribute__((copy(src))) static int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss LOCAL DEFAULT align32=0
+=== shape.common.std_after_id
+__attribute__((common)) int src;
+int dst [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst COMMON LOCAL DEFAULT align32=0
+=== shape.common.std_after_spec
+__attribute__((common)) int src;
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.common.std_before
+__attribute__((common)) int src;
+[[gnu::copy(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst COMMON LOCAL DEFAULT align32=0
+=== shape.common.std_reserved
+__attribute__((common)) int src;
+[[__gnu__::__copy__(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst COMMON LOCAL DEFAULT align32=0
+=== shape.const.block_extern_def
+__attribute__((aligned(32))) const int src = 1;
+void g(void) { extern __attribute__((copy(src))) int dst; }
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.const.def_then_extern
+__attribute__((aligned(32))) const int src = 1;
+int dst = 1;
+__attribute__((copy(src))) extern int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .data GLOBAL DEFAULT align32=1
+=== shape.const.extern_def
+__attribute__((aligned(32))) const int src = 1;
+__attribute__((copy(src))) extern int dst;
+int dst = 3;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .data GLOBAL DEFAULT align32=1
+=== shape.const.extern_twice
+__attribute__((aligned(32))) const int src = 1;
+__attribute__((copy(src))) extern int dst;
+extern int dst;
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.const.gnu_after_decl
+__attribute__((aligned(32))) const int src = 1;
+int dst __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.const.gnu_after_spec
+__attribute__((aligned(32))) const int src = 1;
+int __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.const.gnu_before
+__attribute__((aligned(32))) const int src = 1;
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.const.gnu_init
+__attribute__((aligned(32))) const int src = 1;
+int dst __attribute__((copy(src))) = 5;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .data GLOBAL DEFAULT align32=1
+=== shape.const.gnu_reserved
+__attribute__((aligned(32))) const int src = 1;
+__attribute__((__copy__(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.const.macro
+__attribute__((aligned(32))) const int src = 1;
+#define COPY(x) __attribute__((__copy__(x)))
+COPY(src) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.const.static
+__attribute__((aligned(32))) const int src = 1;
+__attribute__((copy(src))) static int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss LOCAL DEFAULT align32=1
+=== shape.const.std_after_id
+__attribute__((aligned(32))) const int src = 1;
+int dst [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.const.std_after_spec
+__attribute__((aligned(32))) const int src = 1;
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.const.std_before
+__attribute__((aligned(32))) const int src = 1;
+[[gnu::copy(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.const.std_reserved
+__attribute__((aligned(32))) const int src = 1;
+[[__gnu__::__copy__(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.copy_twice_same
+__attribute__((aligned(32))) int src;
+__attribute__((copy(src), copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.dst_array
+__attribute__((aligned(32), section(".s1"))) int src;
+__attribute__((copy(src))) int dst[3];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 12
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.dst_asm_label
+__attribute__((aligned(32))) int src;
+int dst __asm__("dst") __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.dst_char_src_struct
+struct __attribute__((aligned(16))) Q { int i; };
+struct Q src;
+__attribute__((copy(src))) char dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 16 1
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.dst_extension
+__attribute__((aligned(32))) int src;
+__extension__ __attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.dst_first_of_two
+__attribute__((aligned(32))) int src;
+__attribute__((copy(src))) int dst, other;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.dst_int_src_packed
+struct __attribute__((packed)) Q { char c; int i; };
+struct Q src;
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.dst_second_of_two
+__attribute__((aligned(32))) int src;
+int other, __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.dst_struct
+struct P { char c; int i; };
+__attribute__((aligned(32), section(".s1"))) int src;
+__attribute__((copy(src))) struct P dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 8
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.expl_sep_lists
+__attribute__((aligned(32))) int src;
+__attribute__((aligned(8))) __attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.expl_sep_lists_after
+__attribute__((aligned(32))) int src;
+__attribute__((copy(src))) int dst __attribute__((aligned(64)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 64 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.expl_typedef_al8
+__attribute__((aligned(32))) int src;
+typedef int I8 __attribute__((aligned(8)));
+__attribute__((copy(src))) I8 dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.explicit_al32_after
+__attribute__((aligned(32))) int src;
+__attribute__((copy(src), aligned(32))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.explicit_al32_before
+__attribute__((aligned(32))) int src;
+__attribute__((aligned(32), copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.explicit_al64_after
+__attribute__((aligned(32))) int src;
+__attribute__((copy(src), aligned(64))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 64 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.explicit_al64_before
+__attribute__((aligned(32))) int src;
+__attribute__((aligned(64), copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 64 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.explicit_al8_after
+__attribute__((aligned(32))) int src;
+__attribute__((copy(src), aligned(8))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.explicit_al8_before
+__attribute__((aligned(32))) int src;
+__attribute__((aligned(8), copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.explicit_alignas64_after
+__attribute__((aligned(32))) int src;
+__attribute__((copy(src), unused)) _Alignas(64) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 64 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.explicit_alignas64_before
+__attribute__((aligned(32))) int src;
+__attribute__((unused, copy(src))) _Alignas(64) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 64 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.explicit_alignas8_after
+__attribute__((aligned(32))) int src;
+__attribute__((copy(src), unused)) _Alignas(8) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.explicit_alignas8_before
+__attribute__((aligned(32))) int src;
+__attribute__((unused, copy(src))) _Alignas(8) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.explicit_same_section_after
+__attribute__((section(".s1"))) int src;
+__attribute__((copy(src), section(".s1"))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .s1 GLOBAL DEFAULT align32=0
+=== shape.explicit_same_section_before
+__attribute__((section(".s1"))) int src;
+__attribute__((section(".s1"), copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .s1 GLOBAL DEFAULT align32=0
+=== shape.explicit_used_after
+__attribute__((aligned(32))) int src;
+__attribute__((copy(src), used)) static int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss LOCAL DEFAULT align32=1
+=== shape.explicit_used_before
+__attribute__((aligned(32))) int src;
+__attribute__((used, copy(src))) static int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss LOCAL DEFAULT align32=1
+=== shape.explicit_visibility_after
+__attribute__((visibility("hidden"))) int src;
+__attribute__((copy(src), visibility("default"))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.explicit_visibility_before
+__attribute__((visibility("hidden"))) int src;
+__attribute__((visibility("default"), copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.explicit_weak_after
+__attribute__((aligned(32), section(".s1"))) int src;
+__attribute__((copy(src), weak)) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 WEAK DEFAULT align32=1
+=== shape.explicit_weak_before
+__attribute__((aligned(32), section(".s1"))) int src;
+__attribute__((weak, copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 WEAK DEFAULT align32=1
+=== shape.extern.def_then_extern
+__attribute__((aligned(32), section(".s1"))) extern int src;
+int dst = 1;
+__attribute__((copy(src))) extern int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.extern.extern_def
+__attribute__((aligned(32), section(".s1"))) extern int src;
+__attribute__((copy(src))) extern int dst;
+int dst = 3;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.extern.extern_twice
+__attribute__((aligned(32), section(".s1"))) extern int src;
+__attribute__((copy(src))) extern int dst;
+extern int dst;
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.extern.gnu_after_decl
+__attribute__((aligned(32), section(".s1"))) extern int src;
+int dst __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.extern.gnu_after_spec
+__attribute__((aligned(32), section(".s1"))) extern int src;
+int __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.extern.gnu_before
+__attribute__((aligned(32), section(".s1"))) extern int src;
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.extern.gnu_init
+__attribute__((aligned(32), section(".s1"))) extern int src;
+int dst __attribute__((copy(src))) = 5;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.extern.gnu_reserved
+__attribute__((aligned(32), section(".s1"))) extern int src;
+__attribute__((__copy__(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.extern.macro
+__attribute__((aligned(32), section(".s1"))) extern int src;
+#define COPY(x) __attribute__((__copy__(x)))
+COPY(src) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.extern.static
+__attribute__((aligned(32), section(".s1"))) extern int src;
+__attribute__((copy(src))) static int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 LOCAL DEFAULT align32=1
+=== shape.extern.std_after_id
+__attribute__((aligned(32), section(".s1"))) extern int src;
+int dst [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.extern.std_after_spec
+__attribute__((aligned(32), section(".s1"))) extern int src;
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.extern.std_before
+__attribute__((aligned(32), section(".s1"))) extern int src;
+[[gnu::copy(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.extern.std_reserved
+__attribute__((aligned(32), section(".s1"))) extern int src;
+[[__gnu__::__copy__(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.fp.def_then_extern
+__attribute__((aligned(32), section(".s1"))) int (*src)(int);
+int dst = 1;
+__attribute__((copy(src))) extern int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.fp.extern_def
+__attribute__((aligned(32), section(".s1"))) int (*src)(int);
+__attribute__((copy(src))) extern int dst;
+int dst = 3;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.fp.extern_twice
+__attribute__((aligned(32), section(".s1"))) int (*src)(int);
+__attribute__((copy(src))) extern int dst;
+extern int dst;
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.fp.gnu_after_decl
+__attribute__((aligned(32), section(".s1"))) int (*src)(int);
+int dst __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.fp.gnu_after_spec
+__attribute__((aligned(32), section(".s1"))) int (*src)(int);
+int __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.fp.gnu_before
+__attribute__((aligned(32), section(".s1"))) int (*src)(int);
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.fp.gnu_init
+__attribute__((aligned(32), section(".s1"))) int (*src)(int);
+int dst __attribute__((copy(src))) = 5;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.fp.gnu_reserved
+__attribute__((aligned(32), section(".s1"))) int (*src)(int);
+__attribute__((__copy__(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.fp.macro
+__attribute__((aligned(32), section(".s1"))) int (*src)(int);
+#define COPY(x) __attribute__((__copy__(x)))
+COPY(src) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.fp.static
+__attribute__((aligned(32), section(".s1"))) int (*src)(int);
+__attribute__((copy(src))) static int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 LOCAL DEFAULT align32=1
+=== shape.fp.std_after_id
+__attribute__((aligned(32), section(".s1"))) int (*src)(int);
+int dst [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.fp.std_after_spec
+__attribute__((aligned(32), section(".s1"))) int (*src)(int);
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.fp.std_before
+__attribute__((aligned(32), section(".s1"))) int (*src)(int);
+[[gnu::copy(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.fp.std_reserved
+__attribute__((aligned(32), section(".s1"))) int (*src)(int);
+[[__gnu__::__copy__(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.gnu_and_std
+__attribute__((aligned(32))) int src;
+[[gnu::copy(src)]] __attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.mode.block_extern_def
+int src __attribute__((mode(DI)));
+void g(void) { extern __attribute__((copy(src))) int dst; }
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.mode.def_then_extern
+int src __attribute__((mode(DI)));
+int dst = 1;
+__attribute__((copy(src))) extern int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .data GLOBAL DEFAULT align32=0
+=== shape.mode.extern_def
+int src __attribute__((mode(DI)));
+__attribute__((copy(src))) extern int dst;
+int dst = 3;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .data GLOBAL DEFAULT align32=0
+=== shape.mode.extern_twice
+int src __attribute__((mode(DI)));
+__attribute__((copy(src))) extern int dst;
+extern int dst;
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.mode.gnu_after_decl
+int src __attribute__((mode(DI)));
+int dst __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.mode.gnu_after_spec
+int src __attribute__((mode(DI)));
+int __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.mode.gnu_before
+int src __attribute__((mode(DI)));
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.mode.gnu_init
+int src __attribute__((mode(DI)));
+int dst __attribute__((copy(src))) = 5;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .data GLOBAL DEFAULT align32=0
+=== shape.mode.gnu_reserved
+int src __attribute__((mode(DI)));
+__attribute__((__copy__(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.mode.macro
+int src __attribute__((mode(DI)));
+#define COPY(x) __attribute__((__copy__(x)))
+COPY(src) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.mode.static
+int src __attribute__((mode(DI)));
+__attribute__((copy(src))) static int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss LOCAL DEFAULT align32=0
+=== shape.mode.std_after_id
+int src __attribute__((mode(DI)));
+int dst [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.mode.std_after_spec
+int src __attribute__((mode(DI)));
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.mode.std_before
+int src __attribute__((mode(DI)));
+[[gnu::copy(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.mode.std_reserved
+int src __attribute__((mode(DI)));
+[[__gnu__::__copy__(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.modeal.block_extern_def
+int src __attribute__((mode(DI), aligned(32)));
+void g(void) { extern __attribute__((copy(src))) int dst; }
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.modeal.def_then_extern
+int src __attribute__((mode(DI), aligned(32)));
+int dst = 1;
+__attribute__((copy(src))) extern int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .data GLOBAL DEFAULT align32=1
+=== shape.modeal.extern_def
+int src __attribute__((mode(DI), aligned(32)));
+__attribute__((copy(src))) extern int dst;
+int dst = 3;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .data GLOBAL DEFAULT align32=1
+=== shape.modeal.extern_twice
+int src __attribute__((mode(DI), aligned(32)));
+__attribute__((copy(src))) extern int dst;
+extern int dst;
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.modeal.gnu_after_decl
+int src __attribute__((mode(DI), aligned(32)));
+int dst __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.modeal.gnu_after_spec
+int src __attribute__((mode(DI), aligned(32)));
+int __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.modeal.gnu_before
+int src __attribute__((mode(DI), aligned(32)));
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.modeal.gnu_init
+int src __attribute__((mode(DI), aligned(32)));
+int dst __attribute__((copy(src))) = 5;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .data GLOBAL DEFAULT align32=1
+=== shape.modeal.gnu_reserved
+int src __attribute__((mode(DI), aligned(32)));
+__attribute__((__copy__(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.modeal.macro
+int src __attribute__((mode(DI), aligned(32)));
+#define COPY(x) __attribute__((__copy__(x)))
+COPY(src) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.modeal.static
+int src __attribute__((mode(DI), aligned(32)));
+__attribute__((copy(src))) static int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss LOCAL DEFAULT align32=1
+=== shape.modeal.std_after_id
+int src __attribute__((mode(DI), aligned(32)));
+int dst [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.modeal.std_after_spec
+int src __attribute__((mode(DI), aligned(32)));
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.modeal.std_before
+int src __attribute__((mode(DI), aligned(32)));
+[[gnu::copy(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.modeal.std_reserved
+int src __attribute__((mode(DI), aligned(32)));
+[[__gnu__::__copy__(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.nocommon.block_extern_def
+__attribute__((nocommon)) int src;
+void g(void) { extern __attribute__((copy(src))) int dst; }
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.nocommon.def_then_extern
+__attribute__((nocommon)) int src;
+int dst = 1;
+__attribute__((copy(src))) extern int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .data GLOBAL DEFAULT align32=0
+=== shape.nocommon.extern_def
+__attribute__((nocommon)) int src;
+__attribute__((copy(src))) extern int dst;
+int dst = 3;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .data GLOBAL DEFAULT align32=0
+=== shape.nocommon.extern_twice
+__attribute__((nocommon)) int src;
+__attribute__((copy(src))) extern int dst;
+extern int dst;
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.nocommon.gnu_after_decl
+__attribute__((nocommon)) int src;
+int dst __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.nocommon.gnu_after_spec
+__attribute__((nocommon)) int src;
+int __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.nocommon.gnu_before
+__attribute__((nocommon)) int src;
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.nocommon.gnu_init
+__attribute__((nocommon)) int src;
+int dst __attribute__((copy(src))) = 5;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .data GLOBAL DEFAULT align32=0
+=== shape.nocommon.gnu_reserved
+__attribute__((nocommon)) int src;
+__attribute__((__copy__(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.nocommon.macro
+__attribute__((nocommon)) int src;
+#define COPY(x) __attribute__((__copy__(x)))
+COPY(src) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.nocommon.static
+__attribute__((nocommon)) int src;
+__attribute__((copy(src))) static int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss LOCAL DEFAULT align32=0
+=== shape.nocommon.std_after_id
+__attribute__((nocommon)) int src;
+int dst [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.nocommon.std_after_spec
+__attribute__((nocommon)) int src;
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.nocommon.std_before
+__attribute__((nocommon)) int src;
+[[gnu::copy(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.nocommon.std_reserved
+__attribute__((nocommon)) int src;
+[[__gnu__::__copy__(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.redecl_later_copy
+__attribute__((aligned(32), section(".s1"))) int src;
+extern int dst;
+__attribute__((copy(src))) extern int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+=== shape.redecl_tentative_before
+__attribute__((aligned(32), section(".s1"))) int src;
+int dst;
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.redecl_use_between
+__attribute__((aligned(32))) int src;
+extern int dst;
+int U = _Alignof(dst);
+__attribute__((copy(src))) extern int dst;
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.secused.def_then_extern
+__attribute__((section(".s1"), used)) int src;
+int dst = 1;
+__attribute__((copy(src))) extern int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .s1 GLOBAL DEFAULT align32=0
+=== shape.secused.extern_def
+__attribute__((section(".s1"), used)) int src;
+__attribute__((copy(src))) extern int dst;
+int dst = 3;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .s1 GLOBAL DEFAULT align32=0
+=== shape.secused.extern_twice
+__attribute__((section(".s1"), used)) int src;
+__attribute__((copy(src))) extern int dst;
+extern int dst;
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .s1 GLOBAL DEFAULT align32=0
+=== shape.secused.gnu_after_decl
+__attribute__((section(".s1"), used)) int src;
+int dst __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .s1 GLOBAL DEFAULT align32=0
+=== shape.secused.gnu_after_spec
+__attribute__((section(".s1"), used)) int src;
+int __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .s1 GLOBAL DEFAULT align32=0
+=== shape.secused.gnu_before
+__attribute__((section(".s1"), used)) int src;
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .s1 GLOBAL DEFAULT align32=0
+=== shape.secused.gnu_init
+__attribute__((section(".s1"), used)) int src;
+int dst __attribute__((copy(src))) = 5;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .s1 GLOBAL DEFAULT align32=0
+=== shape.secused.gnu_reserved
+__attribute__((section(".s1"), used)) int src;
+__attribute__((__copy__(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .s1 GLOBAL DEFAULT align32=0
+=== shape.secused.macro
+__attribute__((section(".s1"), used)) int src;
+#define COPY(x) __attribute__((__copy__(x)))
+COPY(src) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .s1 GLOBAL DEFAULT align32=0
+=== shape.secused.static
+__attribute__((section(".s1"), used)) int src;
+__attribute__((copy(src))) static int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .s1 LOCAL DEFAULT align32=0
+=== shape.secused.std_after_id
+__attribute__((section(".s1"), used)) int src;
+int dst [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .s1 GLOBAL DEFAULT align32=0
+=== shape.secused.std_after_spec
+__attribute__((section(".s1"), used)) int src;
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.secused.std_before
+__attribute__((section(".s1"), used)) int src;
+[[gnu::copy(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .s1 GLOBAL DEFAULT align32=0
+=== shape.secused.std_reserved
+__attribute__((section(".s1"), used)) int src;
+[[__gnu__::__copy__(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .s1 GLOBAL DEFAULT align32=0
+=== shape.self
+int dst;
+__attribute__((copy(dst))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.self_aligned
+__attribute__((aligned(32))) int dst;
+__attribute__((copy(dst))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.src_address_parenthesized
+__attribute__((aligned(32))) int src;
+__attribute__((copy(&(src)))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.src_after
+extern int src;
+__attribute__((copy(src))) int dst;
+__attribute__((aligned(32))) int src;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.src_element
+__attribute__((aligned(32))) int arr[4];
+__attribute__((copy(arr[0]))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.src_function
+__attribute__((aligned(32), section(".t1"))) int src(int);
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.src_in_block
+void g(void) { extern __attribute__((aligned(32))) int src; extern __attribute__((copy(src))) int dst; }
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.src_later_attribute
+__attribute__((section(".s1"))) extern int src;
+__attribute__((copy(src))) int dst;
+extern int src __attribute__((aligned(32)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .s1 GLOBAL DEFAULT align32=0
+=== shape.src_member
+struct S { int m __attribute__((aligned(32))); } s;
+__attribute__((copy(s.m))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.src_member_pointer
+struct S { int m __attribute__((aligned(32))); } *p;
+__attribute__((copy(p->m))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.src_parenthesized
+__attribute__((aligned(32))) int src;
+__attribute__((copy((src)))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.static.def_then_extern
+__attribute__((aligned(32), section(".s1"))) static int src;
+int dst = 1;
+__attribute__((copy(src))) extern int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.static.extern_def
+__attribute__((aligned(32), section(".s1"))) static int src;
+__attribute__((copy(src))) extern int dst;
+int dst = 3;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.static.extern_twice
+__attribute__((aligned(32), section(".s1"))) static int src;
+__attribute__((copy(src))) extern int dst;
+extern int dst;
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.static.gnu_after_decl
+__attribute__((aligned(32), section(".s1"))) static int src;
+int dst __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.static.gnu_after_spec
+__attribute__((aligned(32), section(".s1"))) static int src;
+int __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.static.gnu_before
+__attribute__((aligned(32), section(".s1"))) static int src;
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.static.gnu_init
+__attribute__((aligned(32), section(".s1"))) static int src;
+int dst __attribute__((copy(src))) = 5;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.static.gnu_reserved
+__attribute__((aligned(32), section(".s1"))) static int src;
+__attribute__((__copy__(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.static.macro
+__attribute__((aligned(32), section(".s1"))) static int src;
+#define COPY(x) __attribute__((__copy__(x)))
+COPY(src) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.static.static
+__attribute__((aligned(32), section(".s1"))) static int src;
+__attribute__((copy(src))) static int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 LOCAL DEFAULT align32=1
+=== shape.static.std_after_id
+__attribute__((aligned(32), section(".s1"))) static int src;
+int dst [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.static.std_after_spec
+__attribute__((aligned(32), section(".s1"))) static int src;
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.static.std_before
+__attribute__((aligned(32), section(".s1"))) static int src;
+[[gnu::copy(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.static.std_reserved
+__attribute__((aligned(32), section(".s1"))) static int src;
+[[__gnu__::__copy__(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.tls.block_extern_def
+__attribute__((aligned(32))) __thread int src;
+void g(void) { extern __attribute__((copy(src))) int dst; }
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.tls.def_then_extern
+__attribute__((aligned(32))) __thread int src;
+int dst = 1;
+__attribute__((copy(src))) extern int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .data GLOBAL DEFAULT align32=1
+=== shape.tls.extern_def
+__attribute__((aligned(32))) __thread int src;
+__attribute__((copy(src))) extern int dst;
+int dst = 3;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .data GLOBAL DEFAULT align32=1
+=== shape.tls.extern_twice
+__attribute__((aligned(32))) __thread int src;
+__attribute__((copy(src))) extern int dst;
+extern int dst;
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.tls.gnu_after_decl
+__attribute__((aligned(32))) __thread int src;
+int dst __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.tls.gnu_after_spec
+__attribute__((aligned(32))) __thread int src;
+int __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.tls.gnu_before
+__attribute__((aligned(32))) __thread int src;
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.tls.gnu_init
+__attribute__((aligned(32))) __thread int src;
+int dst __attribute__((copy(src))) = 5;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .data GLOBAL DEFAULT align32=1
+=== shape.tls.gnu_reserved
+__attribute__((aligned(32))) __thread int src;
+__attribute__((__copy__(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.tls.macro
+__attribute__((aligned(32))) __thread int src;
+#define COPY(x) __attribute__((__copy__(x)))
+COPY(src) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.tls.static
+__attribute__((aligned(32))) __thread int src;
+__attribute__((copy(src))) static int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss LOCAL DEFAULT align32=1
+=== shape.tls.std_after_id
+__attribute__((aligned(32))) __thread int src;
+int dst [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.tls.std_after_spec
+__attribute__((aligned(32))) __thread int src;
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.tls.std_before
+__attribute__((aligned(32))) __thread int src;
+[[gnu::copy(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.tls.std_reserved
+__attribute__((aligned(32))) __thread int src;
+[[__gnu__::__copy__(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.tls_ie
+__thread int src __attribute__((tls_model("initial-exec")));
+__attribute__((copy(src))) __thread int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .tbss GLOBAL DEFAULT align32=0
+tls dst gottpoff
+=== shape.tls_ie_nontls
+__thread int src __attribute__((tls_model("initial-exec")));
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.tls_le
+__thread int src __attribute__((tls_model("local-exec"), aligned(32)));
+__attribute__((copy(src))) _Thread_local int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .tbss GLOBAL DEFAULT align32=1
+tls dst tpoff
+=== shape.tls_to_plain
+__attribute__((aligned(32))) __thread int src;
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.two_copies
+__attribute__((aligned(32))) int a;
+__attribute__((section(".s1"))) int b;
+__attribute__((copy(a), copy(b))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .s1 GLOBAL DEFAULT align32=1
+=== shape.two_copies_al
+__attribute__((aligned(32))) int a;
+__attribute__((aligned(64))) int b;
+__attribute__((copy(b), copy(a))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 64 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.two_lists
+__attribute__((aligned(64))) int a;
+__attribute__((aligned(32))) int b;
+__attribute__((copy(b))) __attribute__((copy(a))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 64 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.unused.block_extern_def
+__attribute__((unused, deprecated)) int src;
+void g(void) { extern __attribute__((copy(src))) int dst; }
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.unused.def_then_extern
+__attribute__((unused, deprecated)) int src;
+int dst = 1;
+__attribute__((copy(src))) extern int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .data GLOBAL DEFAULT align32=0
+=== shape.unused.extern_def
+__attribute__((unused, deprecated)) int src;
+__attribute__((copy(src))) extern int dst;
+int dst = 3;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .data GLOBAL DEFAULT align32=0
+=== shape.unused.extern_twice
+__attribute__((unused, deprecated)) int src;
+__attribute__((copy(src))) extern int dst;
+extern int dst;
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.unused.gnu_after_decl
+__attribute__((unused, deprecated)) int src;
+int dst __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.unused.gnu_after_spec
+__attribute__((unused, deprecated)) int src;
+int __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.unused.gnu_before
+__attribute__((unused, deprecated)) int src;
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.unused.gnu_init
+__attribute__((unused, deprecated)) int src;
+int dst __attribute__((copy(src))) = 5;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .data GLOBAL DEFAULT align32=0
+=== shape.unused.gnu_reserved
+__attribute__((unused, deprecated)) int src;
+__attribute__((__copy__(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.unused.macro
+__attribute__((unused, deprecated)) int src;
+#define COPY(x) __attribute__((__copy__(x)))
+COPY(src) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.unused.static
+__attribute__((unused, deprecated)) int src;
+__attribute__((copy(src))) static int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss LOCAL DEFAULT align32=0
+=== shape.unused.std_after_id
+__attribute__((unused, deprecated)) int src;
+int dst [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.unused.std_after_spec
+__attribute__((unused, deprecated)) int src;
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.unused.std_before
+__attribute__((unused, deprecated)) int src;
+[[gnu::copy(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.unused.std_reserved
+__attribute__((unused, deprecated)) int src;
+[[__gnu__::__copy__(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.vector.block_extern_def
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+void g(void) { extern __attribute__((copy(src))) int dst; }
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.vector.def_then_extern
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+int dst = 1;
+__attribute__((copy(src))) extern int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .data GLOBAL DEFAULT align32=0
+=== shape.vector.extern_def
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+__attribute__((copy(src))) extern int dst;
+int dst = 3;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .data GLOBAL DEFAULT align32=0
+=== shape.vector.extern_twice
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+__attribute__((copy(src))) extern int dst;
+extern int dst;
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.vector.gnu_after_decl
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+int dst __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.vector.gnu_after_spec
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+int __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.vector.gnu_before
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.vector.gnu_init
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+int dst __attribute__((copy(src))) = 5;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .data GLOBAL DEFAULT align32=0
+=== shape.vector.gnu_reserved
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+__attribute__((__copy__(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.vector.macro
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+#define COPY(x) __attribute__((__copy__(x)))
+COPY(src) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.vector.static
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+__attribute__((copy(src))) static int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss LOCAL DEFAULT align32=0
+=== shape.vector.std_after_id
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+int dst [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.vector.std_after_spec
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.vector.std_before
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+[[gnu::copy(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.vector.std_reserved
+typedef int v4 __attribute__((vector_size(16)));
+v4 src;
+[[__gnu__::__copy__(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.vectoral.block_extern_def
+typedef int v4 __attribute__((vector_size(16)));
+__attribute__((aligned(32))) v4 src;
+void g(void) { extern __attribute__((copy(src))) int dst; }
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.vectoral.def_then_extern
+typedef int v4 __attribute__((vector_size(16)));
+__attribute__((aligned(32))) v4 src;
+int dst = 1;
+__attribute__((copy(src))) extern int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .data GLOBAL DEFAULT align32=1
+=== shape.vectoral.extern_def
+typedef int v4 __attribute__((vector_size(16)));
+__attribute__((aligned(32))) v4 src;
+__attribute__((copy(src))) extern int dst;
+int dst = 3;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .data GLOBAL DEFAULT align32=1
+=== shape.vectoral.extern_twice
+typedef int v4 __attribute__((vector_size(16)));
+__attribute__((aligned(32))) v4 src;
+__attribute__((copy(src))) extern int dst;
+extern int dst;
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.vectoral.gnu_after_decl
+typedef int v4 __attribute__((vector_size(16)));
+__attribute__((aligned(32))) v4 src;
+int dst __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.vectoral.gnu_after_spec
+typedef int v4 __attribute__((vector_size(16)));
+__attribute__((aligned(32))) v4 src;
+int __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.vectoral.gnu_before
+typedef int v4 __attribute__((vector_size(16)));
+__attribute__((aligned(32))) v4 src;
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.vectoral.gnu_init
+typedef int v4 __attribute__((vector_size(16)));
+__attribute__((aligned(32))) v4 src;
+int dst __attribute__((copy(src))) = 5;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .data GLOBAL DEFAULT align32=1
+=== shape.vectoral.gnu_reserved
+typedef int v4 __attribute__((vector_size(16)));
+__attribute__((aligned(32))) v4 src;
+__attribute__((__copy__(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.vectoral.macro
+typedef int v4 __attribute__((vector_size(16)));
+__attribute__((aligned(32))) v4 src;
+#define COPY(x) __attribute__((__copy__(x)))
+COPY(src) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.vectoral.static
+typedef int v4 __attribute__((vector_size(16)));
+__attribute__((aligned(32))) v4 src;
+__attribute__((copy(src))) static int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss LOCAL DEFAULT align32=1
+=== shape.vectoral.std_after_id
+typedef int v4 __attribute__((vector_size(16)));
+__attribute__((aligned(32))) v4 src;
+int dst [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.vectoral.std_after_spec
+typedef int v4 __attribute__((vector_size(16)));
+__attribute__((aligned(32))) v4 src;
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.vectoral.std_before
+typedef int v4 __attribute__((vector_size(16)));
+__attribute__((aligned(32))) v4 src;
+[[gnu::copy(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.vectoral.std_reserved
+typedef int v4 __attribute__((vector_size(16)));
+__attribute__((aligned(32))) v4 src;
+[[__gnu__::__copy__(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.vis.block_extern_def
+__attribute__((visibility("protected"))) int src;
+void g(void) { extern __attribute__((copy(src))) int dst; }
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.vis.def_then_extern
+__attribute__((visibility("protected"))) int src;
+int dst = 1;
+__attribute__((copy(src))) extern int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .data GLOBAL DEFAULT align32=0
+=== shape.vis.extern_def
+__attribute__((visibility("protected"))) int src;
+__attribute__((copy(src))) extern int dst;
+int dst = 3;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .data GLOBAL DEFAULT align32=0
+=== shape.vis.extern_twice
+__attribute__((visibility("protected"))) int src;
+__attribute__((copy(src))) extern int dst;
+extern int dst;
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.vis.gnu_after_decl
+__attribute__((visibility("protected"))) int src;
+int dst __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.vis.gnu_after_spec
+__attribute__((visibility("protected"))) int src;
+int __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.vis.gnu_before
+__attribute__((visibility("protected"))) int src;
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.vis.gnu_init
+__attribute__((visibility("protected"))) int src;
+int dst __attribute__((copy(src))) = 5;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .data GLOBAL DEFAULT align32=0
+=== shape.vis.gnu_reserved
+__attribute__((visibility("protected"))) int src;
+__attribute__((__copy__(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.vis.macro
+__attribute__((visibility("protected"))) int src;
+#define COPY(x) __attribute__((__copy__(x)))
+COPY(src) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.vis.static
+__attribute__((visibility("protected"))) int src;
+__attribute__((copy(src))) static int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss LOCAL DEFAULT align32=0
+=== shape.vis.std_after_id
+__attribute__((visibility("protected"))) int src;
+int dst [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.vis.std_after_spec
+__attribute__((visibility("protected"))) int src;
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.vis.std_before
+__attribute__((visibility("protected"))) int src;
+[[gnu::copy(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.vis.std_reserved
+__attribute__((visibility("protected"))) int src;
+[[__gnu__::__copy__(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.volatile.block_extern_def
+__attribute__((aligned(32))) volatile int src;
+void g(void) { extern __attribute__((copy(src))) int dst; }
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.volatile.def_then_extern
+__attribute__((aligned(32))) volatile int src;
+int dst = 1;
+__attribute__((copy(src))) extern int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .data GLOBAL DEFAULT align32=1
+=== shape.volatile.extern_def
+__attribute__((aligned(32))) volatile int src;
+__attribute__((copy(src))) extern int dst;
+int dst = 3;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .data GLOBAL DEFAULT align32=1
+=== shape.volatile.extern_twice
+__attribute__((aligned(32))) volatile int src;
+__attribute__((copy(src))) extern int dst;
+extern int dst;
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.volatile.gnu_after_decl
+__attribute__((aligned(32))) volatile int src;
+int dst __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.volatile.gnu_after_spec
+__attribute__((aligned(32))) volatile int src;
+int __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.volatile.gnu_before
+__attribute__((aligned(32))) volatile int src;
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.volatile.gnu_init
+__attribute__((aligned(32))) volatile int src;
+int dst __attribute__((copy(src))) = 5;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .data GLOBAL DEFAULT align32=1
+=== shape.volatile.gnu_reserved
+__attribute__((aligned(32))) volatile int src;
+__attribute__((__copy__(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.volatile.macro
+__attribute__((aligned(32))) volatile int src;
+#define COPY(x) __attribute__((__copy__(x)))
+COPY(src) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.volatile.static
+__attribute__((aligned(32))) volatile int src;
+__attribute__((copy(src))) static int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss LOCAL DEFAULT align32=1
+=== shape.volatile.std_after_id
+__attribute__((aligned(32))) volatile int src;
+int dst [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.volatile.std_after_spec
+__attribute__((aligned(32))) volatile int src;
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.volatile.std_before
+__attribute__((aligned(32))) volatile int src;
+[[gnu::copy(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.volatile.std_reserved
+__attribute__((aligned(32))) volatile int src;
+[[__gnu__::__copy__(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 32 4
+dst .bss GLOBAL DEFAULT align32=1
+=== shape.weak.block_extern_def
+__attribute__((weak)) int src;
+void g(void) { extern __attribute__((copy(src))) int dst; }
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.weak.def_then_extern
+__attribute__((weak)) int src;
+int dst = 1;
+__attribute__((copy(src))) extern int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .data GLOBAL DEFAULT align32=0
+=== shape.weak.extern_def
+__attribute__((weak)) int src;
+__attribute__((copy(src))) extern int dst;
+int dst = 3;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .data GLOBAL DEFAULT align32=0
+=== shape.weak.extern_twice
+__attribute__((weak)) int src;
+__attribute__((copy(src))) extern int dst;
+extern int dst;
+int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.weak.gnu_after_decl
+__attribute__((weak)) int src;
+int dst __attribute__((copy(src)));
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.weak.gnu_after_spec
+__attribute__((weak)) int src;
+int __attribute__((copy(src))) dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.weak.gnu_before
+__attribute__((weak)) int src;
+__attribute__((copy(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.weak.gnu_init
+__attribute__((weak)) int src;
+int dst __attribute__((copy(src))) = 5;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .data GLOBAL DEFAULT align32=0
+=== shape.weak.gnu_reserved
+__attribute__((weak)) int src;
+__attribute__((__copy__(src))) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.weak.macro
+__attribute__((weak)) int src;
+#define COPY(x) __attribute__((__copy__(x)))
+COPY(src) int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.weak.static
+__attribute__((weak)) int src;
+__attribute__((copy(src))) static int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss LOCAL DEFAULT align32=0
+=== shape.weak.std_after_id
+__attribute__((weak)) int src;
+int dst [[gnu::copy(src)]];
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.weak.std_after_spec
+__attribute__((weak)) int src;
+int [[gnu::copy(src)]] dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.weak.std_before
+__attribute__((weak)) int src;
+[[gnu::copy(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
+=== shape.weak.std_reserved
+__attribute__((weak)) int src;
+[[__gnu__::__copy__(src)]] int dst;
+int R0 = _Alignof(dst);
+int R1 = sizeof(dst);
+void *A(void) { return (void *)&dst; }
+--- gcc
+values 4 4
+dst .bss GLOBAL DEFAULT align32=0
 === silent.tp_array
 __attribute__((aligned(32))) int src;
 int t[2] [[gnu::copy(src)]];
