@@ -342,6 +342,81 @@ DEFINITION_DESTINATIONS = {
 CODE_OPTIONS = ["-std=gnu2x", "-O2", "-fcf-protection=none", "-fno-asynchronous-unwind-tables",
                 "-w", "-S", "-o", "-"]
 
+# Attributes GCC 14 copies whose effect shows in diagnostics or in other
+# code than a call: each case compiles three ways, as a code case does, and
+# FACT says what is compared: `warnings` (how many), `returns:F` (the
+# constant F returns), `calls:S:F` (calls in F, or anywhere for `*`, to a
+# function whose name contains S).
+ATTRIBUTE_CASES = {
+    "format": (
+        "int src(const char *, ...) __attribute__((format(printf, 1, 2)));\n"
+        "int dst(const char *, ...) COPY;\nvoid h(void) { dst(\"%d\", 1, 2); }\n",
+        "__attribute__((copy(src)))", "__attribute__((format(printf, 1, 2)))", ["-O2", "-Wall"], "warnings"),
+    "format_arg": (
+        "const char *src(const char *) __attribute__((format_arg(1)));\n"
+        "const char *dst(const char *) COPY;\nextern int printf(const char *, ...);\n"
+        "void h(void) { printf(dst(\"%d\"), \"s\"); }\n",
+        "__attribute__((copy(src)))", "__attribute__((format_arg(1)))", ["-O2", "-Wall"], "warnings"),
+    "alloc_size": (
+        "void *src(unsigned long) __attribute__((alloc_size(1)));\nvoid *dst(unsigned long) COPY;\n"
+        "unsigned long n(void) { char *p = dst(7); return __builtin_object_size(p, 0); }\n",
+        "__attribute__((copy(src)))", "__attribute__((alloc_size(1)))", ["-O2"], "returns:n"),
+    "returns_nonnull": (
+        "char *src(char *) __attribute__((returns_nonnull));\nchar *dst(char *) COPY;\n"
+        "char *dst(char *p) { return p; }\n",
+        "__attribute__((copy(src)))", "__attribute__((returns_nonnull))",
+        ["-O2", "-fsanitize=returns-nonnull-attribute"], "calls:nonnull_return:*"),
+    "cleanup": (
+        "void cl(int *);\n"
+        "int f(void) { int src __attribute__((cleanup(cl))) = 1;\nint dst COPY = 2; return dst; }\n",
+        "__attribute__((copy(src)))", "__attribute__((cleanup(cl)))", ["-O2"], "calls:cl:f"),
+}
+# A `copy` naming a deprecated or unavailable source uses it, as an
+# expression naming it does: GCC's exit status and number of diagnostics.
+USE_CASES = {
+    "unavailable": "int src(int) __attribute__((unavailable));\nint dst(int) __attribute__((copy(src)));\n"
+                   "int h(void) { return dst(1); }\n",
+    "deprecated": "int src(int) __attribute__((deprecated));\nint dst(int) __attribute__((copy(src)));\n"
+                  "int h(void) { return dst(1); }\n",
+}
+ATTRIBUTE_OPTIONS = ["-std=gnu2x", "-fcf-protection=none", "-fno-asynchronous-unwind-tables", "-S", "-o", "-"]
+
+
+def function_body(assembly, function):
+    """The lines of `function` in an assembly listing."""
+    lines, inside = [], False
+    for line in assembly.splitlines():
+        stripped = line.strip()
+        if stripped == f"{function}:":
+            inside = True
+            continue
+        if inside:
+            word = stripped.split(None, 1)[0] if stripped else ""
+            if (re.match(r"^[A-Za-z_][\w.]*:$", stripped) and not stripped.startswith(".L")
+                    or word in (".size", ".cfi_endproc") and function in stripped):
+                break
+            lines.append(stripped)
+    return lines
+
+
+def attribute_facts(assembly, stderr, fact):
+    """What `fact` reads of a compilation (see `ATTRIBUTE_CASES`)."""
+    if fact == "warnings":
+        return f"warnings={sum(1 for line in stderr.splitlines() if 'warning:' in line)}"
+    kind, _, rest = fact.partition(":")
+    if kind == "returns":
+        for line in function_body(assembly, rest):
+            match = re.match(r"^mov[lq]?\s+\$(-?\d+),\s*%[er]ax$", line)
+            if match:
+                return f"returns={match.group(1)}"
+        return "returns=none"
+    part, _, function = rest.partition(":")
+    lines = ([line.strip() for line in assembly.splitlines()] if function == "*"
+             else function_body(assembly, function))
+    calls = sum(1 for line in lines
+                if re.match(rf"^(call|jmp)\w*\s+\*?\S*{re.escape(part)}", line))
+    return f"calls={calls}"
+
 
 def shape_cases():
     cases = {}
@@ -562,6 +637,31 @@ def tls_row(assembly):
 
 def measure(item):
     name, case = item
+    if name.startswith("attribute."):
+        source, copy, attribute, options, fact = case
+        facts = {}
+        for variant in ("copy", "plain", "written"):
+            text = source.replace("COPY", copy) if variant == "copy" else code_variant(
+                source.replace("COPY", copy), copy, attribute if variant == "written" else "")
+            result = gcc(text, ATTRIBUTE_OPTIONS + options)
+            if result.returncode != 0:
+                return name, text, None
+            facts[variant] = attribute_facts(result.stdout, result.stderr, fact)
+        if facts["written"] == facts["plain"]:
+            print(f"{name}: GCC's written attribute changes nothing: {facts}", file=sys.stderr)
+            return name, source, None
+        verdict = "written" if facts["copy"] == facts["written"] else "plain" if facts["copy"] == facts["plain"] else None
+        if verdict is None:
+            print(f"{name}: GCC's copy gives neither: {facts}", file=sys.stderr)
+            return name, source, None
+        rows = [f"copy {copy}", f"written {attribute}", f"options {' '.join(options)}", f"fact {fact}",
+                f"verdict {verdict}"]
+        rows += [f"gcc {variant} {facts[variant]}" for variant in ("plain", "written", "copy")]
+        return name, source.replace("COPY", copy), rows
+    if name.startswith("use."):
+        result = gcc(case, ATTRIBUTE_OPTIONS)
+        diagnostics = sum(1 for line in result.stderr.splitlines() if ": warning:" in line or ": error:" in line)
+        return name, case, [f"status {int(result.returncode != 0)}", f"diagnostics {diagnostics}"]
     if name.startswith("code."):
         source, copy, attribute = case
         facts = {}
@@ -604,7 +704,9 @@ def measure(item):
 
 
 def render():
-    cases = {**layout_cases(), **symbol_cases(), **shape_cases(), **code_cases()}
+    cases = {**layout_cases(), **symbol_cases(), **shape_cases(), **code_cases(),
+             **{f"attribute.{name}": case for name, case in ATTRIBUTE_CASES.items()},
+             **{f"use.{name}": case for name, case in USE_CASES.items()}}
     with ThreadPoolExecutor(8) as executor:
         results = list(executor.map(measure, sorted(cases.items())))
     text = ""

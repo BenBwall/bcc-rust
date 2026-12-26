@@ -44,6 +44,14 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(effects.code_facts(gcc), "calls=2 sink=1 section=.text.unlikely")
         self.assertEqual(effects.code_facts(bcc), "calls=1 sink=0")
 
+    def test_attribute_facts_read_warnings_returns_and_calls(self):
+        assembly = "\n".join(["n:", "\tmovl\t$7, %eax", "\tret", "\t.size\tn, .-n", "f:", "\tcall\tcl",
+                               "\tcallq\tcl@PLT", "\t.size\tf, .-f", "dst.cold:", "\tcall\t__ubsan_handle_nonnull_return_v1"])
+        self.assertEqual(effects.attribute_facts(assembly, "x.c:1: warning: too many\n", "warnings"), "warnings=1")
+        self.assertEqual(effects.attribute_facts(assembly, "", "returns:n"), "returns=7")
+        self.assertEqual(effects.attribute_facts(assembly, "", "calls:cl:f"), "calls=2")
+        self.assertEqual(effects.attribute_facts(assembly, "", "calls:nonnull_return:*"), "calls=1")
+
     def test_every_case_has_an_expectation(self):
         text = effects.FIXTURE.read_text()
         for block in text.split("=== ")[1:]:

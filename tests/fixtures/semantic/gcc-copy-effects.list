@@ -1,5 +1,71 @@
 # GCC 14's effect of `copy`, case by case, from scripts/gcc_copy_effects.py
 # (--write regenerates it); tests/integration/gcc_copy.rs checks bcc against it.
+=== attribute.alloc_size
+void *src(unsigned long) __attribute__((alloc_size(1)));
+void *dst(unsigned long) __attribute__((copy(src)));
+unsigned long n(void) { char *p = dst(7); return __builtin_object_size(p, 0); }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((alloc_size(1)))
+options -O2
+fact returns:n
+verdict written
+gcc plain returns=-1
+gcc written returns=7
+gcc copy returns=7
+=== attribute.cleanup
+void cl(int *);
+int f(void) { int src __attribute__((cleanup(cl))) = 1;
+int dst __attribute__((copy(src))) = 2; return dst; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((cleanup(cl)))
+options -O2
+fact calls:cl:f
+verdict written
+gcc plain calls=1
+gcc written calls=2
+gcc copy calls=2
+=== attribute.format
+int src(const char *, ...) __attribute__((format(printf, 1, 2)));
+int dst(const char *, ...) __attribute__((copy(src)));
+void h(void) { dst("%d", 1, 2); }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((format(printf, 1, 2)))
+options -O2 -Wall
+fact warnings
+verdict written
+gcc plain warnings=0
+gcc written warnings=1
+gcc copy warnings=1
+=== attribute.format_arg
+const char *src(const char *) __attribute__((format_arg(1)));
+const char *dst(const char *) __attribute__((copy(src)));
+extern int printf(const char *, ...);
+void h(void) { printf(dst("%d"), "s"); }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((format_arg(1)))
+options -O2 -Wall
+fact warnings
+verdict written
+gcc plain warnings=0
+gcc written warnings=1
+gcc copy warnings=1
+=== attribute.returns_nonnull
+char *src(char *) __attribute__((returns_nonnull));
+char *dst(char *) __attribute__((copy(src)));
+char *dst(char *p) { return p; }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((returns_nonnull))
+options -O2 -fsanitize=returns-nonnull-attribute
+fact calls:nonnull_return:*
+verdict written
+gcc plain calls=0
+gcc written calls=1
+gcc copy calls=1
 === code.cold.declared_then_defined
 __attribute__((cold)) int src(int x) { return x * 3 + 1; }
 __attribute__((copy(src))) int dst(int x);
@@ -10988,3 +11054,17 @@ static __attribute__((copy(src))) int dst = 2;
 int *use(void) { return &dst; }
 --- gcc
 dst .data LOCAL DEFAULT align32=0
+=== use.deprecated
+int src(int) __attribute__((deprecated));
+int dst(int) __attribute__((copy(src)));
+int h(void) { return dst(1); }
+--- gcc
+status 0
+diagnostics 1
+=== use.unavailable
+int src(int) __attribute__((unavailable));
+int dst(int) __attribute__((copy(src)));
+int h(void) { return dst(1); }
+--- gcc
+status 1
+diagnostics 1

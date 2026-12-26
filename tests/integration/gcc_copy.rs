@@ -113,6 +113,12 @@ mod tests {
         if name.starts_with("code.") {
             return code_case(name, source, &expected);
         }
+        if name.starts_with("attribute.") {
+            return attribute_case(name, source, &expected);
+        }
+        if name.starts_with("use.") {
+            return use_case(name, source, &expected);
+        }
         let (success, assembly, stderr) = compile(source, &[]);
         let silent = name.starts_with("silent.");
         if !success {
@@ -212,6 +218,153 @@ mod tests {
                  written {written}"
             ))
         }
+    }
+
+    /// An attribute case: compiled with the copy, plain and with the
+    /// attribute written, with the case's options, bcc's copy gives what
+    /// GCC's verdict says by the case's fact, and bcc's written attribute
+    /// changes it.
+    fn attribute_case(name: &str, source: &str, expected: &[&str]) -> Outcome {
+        let row = |key: &str| {
+            expected
+                .iter()
+                .find_map(|row| row.strip_prefix(key))
+                .unwrap()
+        };
+        let (copy, attribute, verdict) = (row("copy "), row("written "), row("verdict "));
+        let (options, fact) = (row("options "), row("fact "));
+        let options: Vec<&str> = options.split_whitespace().collect();
+        let mut facts = Vec::new();
+        for text in [
+            source.to_owned(),
+            code_variant(source, copy, ""),
+            code_variant(source, copy, attribute),
+        ] {
+            let (success, assembly, stderr) = compile(&text, &options);
+            if !success {
+                return if stderr.contains("'copy' attribute not yet supported here") {
+                    Outcome::Refused
+                } else {
+                    Outcome::Failed(format!("{name}: {stderr}"))
+                };
+            }
+            facts.push(attribute_facts(&assembly, &stderr, fact));
+        }
+        let (copied, plain, written) = (&facts[0], &facts[1], &facts[2]);
+        if written == plain {
+            return Outcome::Failed(format!(
+                "{name}: bcc's written attribute changes nothing ({written})"
+            ));
+        }
+        let expected = if verdict == "written" { written } else { plain };
+        if copied == expected {
+            Outcome::Matched
+        } else {
+            Outcome::Failed(format!(
+                "{name}: GCC's copy gives the {verdict} fact; bcc's {copied}, plain {plain}, \
+                 written {written}"
+            ))
+        }
+    }
+
+    /// A use case: a `copy` naming a deprecated or unavailable source gives
+    /// GCC's exit status and number of diagnostics.
+    fn use_case(name: &str, source: &str, expected: &[&str]) -> Outcome {
+        let (success, _, stderr) = compile(source, &[]);
+        let diagnostics = stderr
+            .lines()
+            .filter(|line| line.starts_with("warning:") || line.starts_with("error:"))
+            .count();
+        let found = [
+            format!("status {}", u8::from(!success)),
+            format!("diagnostics {diagnostics}"),
+        ];
+        if found
+            .iter()
+            .map(String::as_str)
+            .eq(expected.iter().copied())
+        {
+            Outcome::Matched
+        } else {
+            Outcome::Failed(format!("{name}: GCC {expected:?}, bcc {found:?}: {stderr}"))
+        }
+    }
+
+    /// The lines of `function` in an assembly listing.
+    fn function_body<'a>(assembly: &'a str, function: &str) -> Vec<&'a str> {
+        let mut lines = Vec::new();
+        let mut inside = false;
+        for line in assembly.lines() {
+            let stripped = line.trim();
+            if stripped.strip_suffix(':') == Some(function) {
+                inside = true;
+                continue;
+            }
+            if inside {
+                let word = stripped.split_whitespace().next().unwrap_or("");
+                let label = stripped.strip_suffix(':').is_some_and(|label| {
+                    !label.starts_with(".L")
+                        && label
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+                });
+                if label
+                    || (matches!(word, ".size" | ".cfi_endproc") && stripped.contains(function))
+                {
+                    break;
+                }
+                lines.push(stripped);
+            }
+        }
+        lines
+    }
+
+    /// What an attribute case's fact reads of a compilation, as
+    /// `scripts/gcc_copy_effects.py` reads GCC's.
+    fn attribute_facts(assembly: &str, stderr: &str, fact: &str) -> String {
+        if fact == "warnings" {
+            let count = stderr
+                .lines()
+                .filter(|line| line.contains("warning:"))
+                .count();
+            return format!("warnings={count}");
+        }
+        let (kind, rest) = fact.split_once(':').unwrap();
+        if kind == "returns" {
+            for line in function_body(assembly, rest) {
+                let mut parts = line.split_whitespace();
+                if let (Some(instruction), Some(operands)) = (parts.next(), parts.next())
+                    && matches!(instruction, "mov" | "movl" | "movq")
+                    && let Some(value) = operands
+                        .strip_prefix('$')
+                        .and_then(|operands| operands.strip_suffix(','))
+                    && matches!(parts.next(), Some("%eax" | "%rax"))
+                    && value.parse::<i64>().is_ok()
+                {
+                    return format!("returns={value}");
+                }
+            }
+            return "returns=none".to_owned();
+        }
+        let (part, function) = rest.split_once(':').unwrap();
+        let lines: Vec<&str> = if function == "*" {
+            assembly.lines().map(str::trim).collect()
+        } else {
+            function_body(assembly, function)
+        };
+        let calls = lines
+            .iter()
+            .filter(|line| {
+                let mut parts = line.split_whitespace();
+                matches!(
+                    (parts.next(), parts.next()),
+                    (Some(instruction), Some(target))
+                        if (instruction.starts_with("call") || instruction.starts_with("jmp"))
+                            && target.contains(part)
+                )
+            })
+            .count();
+        format!("calls={calls}")
     }
 
     /// `source` without the copy's text, and with `attribute` at the start
