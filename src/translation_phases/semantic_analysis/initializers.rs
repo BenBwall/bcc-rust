@@ -799,7 +799,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             self.check_bit_field_initializer(e, target, bits.width);
         }
         if !root {
-            self.note_braced_element(e);
+            self.note_braced_element(e, target);
         }
         let reverse = self.reverse_store(site, target);
         // GNU: a static object's compound literal of its type gives it the

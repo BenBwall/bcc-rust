@@ -141,6 +141,10 @@ struct DeferredWarning {
     /// ([`completion`]): it is reported as the walk alone decides, even
     /// when an error keeps Clang from asking its graph.
     rejected:   bool,
+    /// The full expression whose conversion walk gave it, which runs when
+    /// the function ends: Clang gives it as it finishes that full
+    /// expression, among the others in reading order.
+    root:       Option<SourceVectors>,
 }
 
 /// Whether Clang's graph holds a waiting warning's expression; it takes one
@@ -418,6 +422,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             unchecked: false,
             rejected: false,
+            root: self
+                .implicit_conversions
+                .walking
+                .then_some(self.implicit_conversions.root)
+                .flatten()
+                .map(|root| root.source_vectors),
         });
     }
 
@@ -447,6 +457,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             held: Held::Required,
             unchecked: false,
             rejected: false,
+            root: None,
         });
     }
 
@@ -554,13 +565,35 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             self.reachability.completing.truncate(start);
             self.reachability.deferred.extend_from_slice(waiting);
         }
-        let deferred =
+        let mut deferred =
             std::mem::replace(&mut self.reachability.deferred, ArenaVec::new_in(scratch));
         if !deferred.iter().any(|w| w.function == function.id) {
             self.reachability.deferred = deferred;
             return;
         }
         let clang = self.context.configuration.compiler_identity().rules() == RuleSet::Clang;
+        // Clang queued each as it finished the full expression it is about,
+        // the conversion walk's among the others: they go in reading order
+        // of their full expressions, a walk's first in its own.
+        if clang && deferred.iter().any(|w| w.root.is_some()) {
+            let key = |analyzer: &Self, warning: &DeferredWarning| {
+                analyzer.context.token_position(Context::first_token_vector(
+                    warning.root.unwrap_or(warning.site),
+                ))
+            };
+            let mut keyed = ArenaVec::new_in(scratch);
+            for warning in &deferred {
+                keyed.push((key(self, warning), *warning));
+            }
+            if keyed.iter().all(|(key, _)| key.is_some()) {
+                // A stable sort keeps each full expression's own order.
+                keyed.sort_by_key(|(key, _)| *key);
+                deferred.clear();
+                for (_, warning) in &keyed {
+                    deferred.push(*warning);
+                }
+            }
+        }
         let mut flow = Flow::new(scratch);
         // After an error that is no promoted warning, Clang reports every
         // waiting warning without building the graph

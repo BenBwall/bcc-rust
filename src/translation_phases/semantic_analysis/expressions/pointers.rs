@@ -102,6 +102,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         source: ExpressionInfo<'tu>,
         e: &'tu Expression<'tu>,
     ) -> bool {
+        // A store in a bit-field is walked under the default groups too.
+        if left.bit_field.is_some() {
+            self.implicit_conversions.start.1 = true;
+        }
         let truncated = self.implicit_conversions.on
             && left.bit_field.is_some_and(|width| {
                 self.bit_field_truncation(left.ty, width, source.expression)
@@ -899,15 +903,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         // an atomic type, not where a system macro wrote the context, and
         // not in an operand it never evaluates, which no full expression's
         // walk reaches (`Sema::CheckImplicitConversions`); the walk steps
-        // into the association a `_Generic` selects alone, which bcc does
-        // not know here, so none in an association is reported.
+        // into the association a `_Generic` selects alone, which waits for
+        // the selection ([`Self::warn_if_selected`]).
         let clang = self.context.configuration.compiler_identity().rules()
             == crate::configuration::RuleSet::Clang;
         if self.context.configuration.float_conversion_rules() == crate::configuration::RuleSet::Gcc
             || !matches!(self.types.nodes[target.index], TypeKind::Scalar(_))
             || self.integer_type(target).is_none()
             || self.conversion_in_system_macro()
-            || (clang && (self.in_unevaluated_operand() || self.functions.generic_selections != 0))
+            || (clang && self.in_unevaluated_operand())
         {
             return;
         }
@@ -1016,15 +1020,27 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             )
         };
         let text = self.context.string_cache.intern(text);
-        self.group_diagnostic(
-            DiagnosticGroup::LiteralConversion,
+        let kind =
             crate::translation_phases::semantic_analysis::SemanticErrorKind::LiteralConversion(
                 text,
-            ),
-            source.expression.source_vectors,
-            None,
-            None,
-        );
+            );
+        if clang && self.functions.generic_selections != 0 {
+            self.warn_if_selected(
+                source.expression,
+                DiagnosticGroup::LiteralConversion,
+                kind,
+                source.expression.source_vectors,
+                None,
+            );
+        } else {
+            self.group_diagnostic(
+                DiagnosticGroup::LiteralConversion,
+                kind,
+                source.expression.source_vectors,
+                None,
+                None,
+            );
+        }
     }
 
     /// Diagnoses suspicious but valid C null pointer constants. Parentheses

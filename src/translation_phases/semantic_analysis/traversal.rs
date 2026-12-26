@@ -831,6 +831,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     fn enter_expression(&mut self, e: &'tu Expression<'tu>) {
         if self.expression_depth == 0 {
             self.full_expression_start = self.pending_overflows.len();
+            self.implicit_conversions.start = (self.conversions.len(), false);
         }
         self.expression_depth += 1;
         if self.silences_evaluation_warnings(e) {
@@ -967,6 +968,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         nested: super::reachability::Nested<'tu>,
     ) {
         let completion = self.begin_completed_checks(nested);
+        self.implicit_conversions
+            .nested
+            .push(self.implicit_conversions.start);
         self.work.push(Work::RestoreFullExpression(
             self.expression_depth,
             self.full_expression_start,

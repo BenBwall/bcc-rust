@@ -124,7 +124,7 @@ impl Analyzer<'_, '_, '_> {
 
 /// The walked groups Clang leaves off by default; with all of them off
 /// the walk takes its fast path ([`ConversionState::defaults_only`]).
-const NOT_DEFAULT: &[G] = &[
+pub(super) const NOT_DEFAULT: &[G] = &[
     G::Conversion,
     G::SignConversion,
     G::Shorten64To32,
@@ -165,7 +165,7 @@ pub(super) struct ConversionState<'tu, 's> {
     walked:              ArenaVec<'s, (&'tu Expression<'tu>, Finished)>,
     /// The root being walked, for the reachability of a report outside any
     /// function.
-    root:                Option<&'tu Expression<'tu>>,
+    pub(super) root:     Option<&'tu Expression<'tu>>,
     /// Whether the walk is in a `case` value, which Clang's control-flow
     /// graph holds in no block it reaches: its runtime-behavior reports
     /// (constant conversions) never appear.
@@ -188,8 +188,12 @@ pub(super) struct ConversionState<'tu, 's> {
     /// Whether a walk is in progress, which keeps each range it computes.
     pub(super) walking:  bool,
     /// The ranges ([`Analyzer::clang_range`]) of the root being walked, by
-    /// expression address and width limit.
-    pub(super) ranges:   ArenaMap<'s, (usize, u32), (super::sign_compare::IntRange, bool)>,
+    /// expression address, width limit and exactness.
+    pub(super) ranges:   ArenaMap<'s, (usize, u32, bool), (super::sign_compare::IntRange, bool)>,
+    /// Whether ranges are computed without Clang's approximation of sums
+    /// and products (`TryGetExprRange`'s `Approximate` false), as its
+    /// tautological comparison check asks.
+    pub(super) exact:    bool,
     /// Whether a range or value computed since the flag was cleared rests on
     /// a value bcc could not establish ([`Analyzer::value_unknown`]).
     pub(super) unknown:  bool,
@@ -200,6 +204,16 @@ pub(super) struct ConversionState<'tu, 's> {
     /// changes, whose conversion Clang then does not check
     /// ([`Analyzer::bit_field_truncation`]).
     pub(super) narrowed: bool,
+    /// Whether a group only `-Wconversion` and its kin turn on may warn (or
+    /// a `#pragma` may turn one on): the whole walk runs. Otherwise only a
+    /// full expression with a candidate conversion is walked
+    /// ([`Analyzer::candidate_conversion`]).
+    pub(super) full:     bool,
+    /// The first conversion semantic analysis recorded in the full
+    /// expression being analyzed, and whether it stores in a bit-field.
+    pub(super) start:    (usize, bool),
+    /// The same for the full expressions that hold nested ones.
+    pub(super) nested:   ArenaVec<'s, (usize, bool)>,
 }
 
 /// A constant a bit-field store changes ([`Analyzer::bit_field_truncation`]).
@@ -227,9 +241,12 @@ enum Finished {
 }
 
 impl<'s> ConversionState<'_, 's> {
-    pub(super) fn new(scratch: &'s crate::util::bump::Bump, on: bool) -> Self {
+    pub(super) fn new(scratch: &'s crate::util::bump::Bump, on: bool, full: bool) -> Self {
         Self {
             on,
+            full: on && full,
+            start: (0, false),
+            nested: ArenaVec::new_in(scratch),
             roots: ArenaVec::new_in(scratch),
             returned: None,
             work: ArenaVec::new_in(scratch),
@@ -244,6 +261,7 @@ impl<'s> ConversionState<'_, 's> {
             walking: false,
             ranges: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             unknown: false,
+            exact: false,
             foldable: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             narrowed: false,
         }
@@ -293,6 +311,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// evaluated, outside a constant expression, under Clang's rules.
     pub(super) fn note_finished_full_expression(&mut self, e: &'tu Expression<'tu>) {
         if self.implicit_conversions.on
+            && (self.implicit_conversions.full || self.has_candidate_conversion())
             && self.constant_contexts == 0
             && !self.in_unevaluated_operand()
             && self.context.configuration.compiler_identity().rules() == RuleSet::Clang
@@ -332,7 +351,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         e: &'tu Expression<'tu>,
         keyword: SourceVectors,
     ) {
-        if self.implicit_conversions.on
+        // A condition's own checks (a truth value) are none of the groups on
+        // by default.
+        if self.implicit_conversions.full
             && self.context.configuration.compiler_identity().rules() == RuleSet::Clang
         {
             let function = self.functions.current.map(|function| function.id);
@@ -356,21 +377,110 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 .implicit_conversions
                 .case_values
                 .insert(std::ptr::from_ref(e).addr(), ());
-            self.implicit_conversions
-                .roots
-                .push((function, e, Finished::Case(ty)));
+            // Nor are a `case` value's, which report no constant conversion.
+            if self.implicit_conversions.full {
+                self.implicit_conversions
+                    .roots
+                    .push((function, e, Finished::Case(ty)));
+            }
         }
+    }
+
+    /// Whether the full expression just finished holds a conversion that a
+    /// group on by default may report: one involving an enumeration, a
+    /// constant that may change value, or a store in a bit-field. With only
+    /// those groups on, no other full expression is walked, and the
+    /// conversions semantic analysis recorded are read instead
+    /// ([`Self::convert`]).
+    fn has_candidate_conversion(&mut self) -> bool {
+        let (start, bit_field) = self.implicit_conversions.start;
+        self.implicit_conversions.start = (self.conversions.len(), false);
+        bit_field
+            || (start..self.conversions.len()).any(|index| {
+                let conversion = self.conversions[index];
+                self.candidate_conversion(conversion.expression, conversion.ty)
+            })
+    }
+
+    /// Whether converting `e` to `target` may draw a warning of a group on
+    /// by default (`-Wconstant-conversion`, `-Wimplicit-enum-enum-cast`,
+    /// `-Wenum-compare`): either type is an enumeration, or a constant
+    /// operand, or a conditional arm or comma operand, does not fit an
+    /// integer target.
+    fn candidate_conversion(&self, e: &'tu Expression<'tu>, target: TypeId) -> bool {
+        let source = self.expression_info(e).ty;
+        if Self::same_type(source, target) {
+            return false;
+        }
+        if self.enum_tag(source).is_some() || self.enum_tag(target).is_some() {
+            return true;
+        }
+        let Some((bits, signed)) = self.integer_type(target) else {
+            return false;
+        };
+        let mut work = ArenaVec::new_in(self.scratch);
+        work.push(e);
+        while let Some(e) = work.pop() {
+            match e.kind {
+                | E::Parenthesized { expression } => work.push(expression),
+                | E::Binary {
+                    operator: B::Comma,
+                    right_expression,
+                    ..
+                } => work.push(right_expression),
+                | E::Conditional(c) | E::OmittedConditional(c) => {
+                    work.push(c.then_expression);
+                    work.push(c.else_expression);
+                },
+                | _ => {
+                    let info = self.expression_info(e);
+                    if info.integer.is_some_and(|value| {
+                        value.to_i128().is_none_or(|value| {
+                            let fits = if signed {
+                                sign_extended(value, bits) == value
+                            } else {
+                                low_bits(value, bits) == value
+                            };
+                            !fits
+                        })
+                    }) {
+                        return true;
+                    }
+                },
+            }
+        }
+        false
     }
 
     /// Notes that `e` is the value of an element of a brace-enclosed
     /// initializer list.
     /// C99: §6.7.8p17, p. 126; PDF p. 138.
-    pub(super) fn note_braced_element(&mut self, e: &'tu Expression<'tu>) {
+    pub(super) fn note_braced_element(&mut self, e: &'tu Expression<'tu>, target: TypeId) {
         if self.implicit_conversions.on {
             _ = self
                 .implicit_conversions
                 .braced
                 .insert(std::ptr::from_ref(e).addr(), ());
+            // Its conversion to the element's type is known only now, after
+            // the element finished as a full expression: under the default
+            // groups alone it is walked when that conversion is a candidate.
+            if !self.implicit_conversions.full
+                && self.candidate_conversion(e, target)
+                && self.constant_contexts == 0
+                && self.context.configuration.compiler_identity().rules() == RuleSet::Clang
+                && !self
+                    .implicit_conversions
+                    .roots
+                    .last()
+                    .is_some_and(|&(_, root, _)| std::ptr::eq(root, e))
+            {
+                let function = self.functions.current.map(|function| function.id);
+                self.implicit_conversions.roots.push((
+                    function,
+                    e,
+                    Finished::Plain(Self::clang_location(e)),
+                ));
+            }
         }
     }
 
@@ -419,11 +529,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             #[cfg(test)]
             self.review_step(5);
             // Clang checks a full expression once it has read it, in the
-            // order of its walk, not of the places it names.
+            // order of its walk, not of the places it names; the walk here
+            // runs when the function ends, so each report has that point of
+            // its own rather than following what analysis queued since
+            // (`docs/design/diagnostic-order.md`).
             let order = if e.source_vectors.length() == 0 {
                 ReportOrder::AtOwnPlace
             } else {
-                ReportOrder::AfterRead(Context::last_source_vector(e.source_vectors))
+                ReportOrder::ReadAt(Context::last_source_vector(e.source_vectors))
             };
             self.with_report_order(order, |analyzer| {
                 analyzer.implicit_conversions.root = Some(e);
@@ -849,20 +962,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         };
         let left_info = self.expression_info(left);
         let right_info = self.expression_info(right);
-        if left_info.ice && right_info.ice {
+        let (left_ice, right_ice) = (self.clang_ice(left_info), self.clang_ice(right_info));
+        if left_ice && right_ice {
             both(self, work);
             return;
         }
-        if left_info.ice != right_info.ice {
+        if left_ice != right_ice {
             let E::Binary { operator, .. } = e.kind else {
                 return;
             };
-            let (constant, other) = if left_info.ice {
+            let (constant, other) = if left_ice {
                 (left_info, right_info)
             } else {
                 (right_info, left_info)
             };
-            if self.clang_tautology(operator, constant, left_info.ice, other, bits) {
+            if self.clang_tautology(operator, constant, left_ice, other, bits) {
                 both(self, work);
                 return;
             }
@@ -1062,16 +1176,59 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             && self.float_constant(e).is_none()
     }
 
+    /// Whether `info` is an integer constant expression to Clang
+    /// (`CheckICE`): bcc's, except that Clang also asks it of the arm of a
+    /// `?:` a constant condition does not take.
+    /// C99: §6.6 paragraph 6, p. 95; PDF p. 107.
+    pub(super) fn clang_ice(&self, info: super::ExpressionInfo<'tu>) -> bool {
+        if !info.ice {
+            return false;
+        }
+        let mut work = ArenaVec::new_in(self.scratch);
+        work.push(info.expression);
+        while let Some(e) = work.pop() {
+            match e.kind {
+                | E::Parenthesized { expression } => work.push(expression),
+                | E::Conditional(c) => {
+                    if !self.expression_info(c.then_expression).ice
+                        || !self.expression_info(c.else_expression).ice
+                    {
+                        return false;
+                    }
+                    work.push(c.condition_expression);
+                    work.push(c.then_expression);
+                    work.push(c.else_expression);
+                },
+                | E::Binary {
+                    left_expression,
+                    right_expression,
+                    ..
+                } => {
+                    work.push(left_expression);
+                    work.push(right_expression);
+                },
+                | E::Unary {
+                    operand_expression, ..
+                }
+                | E::Cast {
+                    operand_expression, ..
+                } => work.push(operand_expression),
+                | _ => {},
+            }
+        }
+        true
+    }
+
     /// Whether `e` is a floating constant bcc folds ([`Self::float_constant`]).
     pub(super) fn folds_floating(&mut self, e: &'tu Expression<'tu>) -> bool {
         self.float_constant(e).is_some()
     }
 
-    /// Whether folding `e` meets an operation whose result is undefined,
-    /// which bcc folds to a value and Clang's constant evaluation
-    /// (`CheckEvalInICE`) refuses: a floating value converted to an integer
-    /// type that cannot hold it, or a shift by a count at least the width
-    /// of the promoted left operand or negative.
+    /// Whether folding `e` meets what bcc folds to a value and Clang's
+    /// integer constant expression (`getIntegerConstantExpr`,
+    /// `CheckEvalInICE`) refuses: a floating value converted to an integer
+    /// type that cannot hold it, a shift by a count at least the width of
+    /// the promoted left operand or negative, a comma, or `nullptr`.
     /// C99: §6.3.1.4 paragraph 1, p. 43; PDF p. 55; §6.5.7 paragraph 3,
     /// p. 84; PDF p. 96.
     pub(super) fn folds_undefined(&mut self, e: &'tu Expression<'tu>) -> bool {
@@ -1093,6 +1250,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     }
                     work.push(operand_expression);
                 },
+                | E::Nullptr
+                | E::Binary {
+                    operator: B::Comma, ..
+                } => return true,
                 | E::Binary {
                     operator,
                     left_expression,
@@ -1142,6 +1303,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if let Some(&answer) = self.implicit_conversions.foldable.get(&key) {
             return answer;
         }
+        // A `const` object whose initializer reads it folds to nothing.
+        _ = self.implicit_conversions.foldable.insert(key, false);
         let answer = match e.kind {
             | E::Constant(_)
             | E::SizeofExpr(_)
@@ -1151,14 +1314,32 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | E::Countof(_)
             | E::Boolean(_)
             | E::Nullptr
+            // A string a builtin reads, as `__builtin_nan("")`'s.
+            | E::StringLiteral(_)
             | E::Generic(_) => true,
             | E::StatementExpression(block) => self.statement_expression_may_fold(block),
-            | E::Identifier(_) => {
-                let info = self.expression_info(e);
-                info.binding.is_none_or(|binding| {
-                    self.bindings[binding].kind == BindingKind::Enumerator
-                        || info.ty.qualifiers.contains(super::TypeQualifiers::CONST)
-                })
+            // An enumeration constant, or a `const` object (not `volatile`,
+            // not a parameter) whose initializer folds: what Clang's
+            // evaluator reads in C (`VarDecl::evaluateValue`), at file
+            // scope, `static` or local alike.
+            // C99: §6.7.3 paragraph 3, p. 108; PDF p. 120.
+            | E::Identifier(_) => match self.expression_info(e).binding {
+                | None => true,
+                | Some(binding) => {
+                    let data = self.bindings[binding];
+                    match data.kind {
+                        | BindingKind::Enumerator => true,
+                        | BindingKind::Object
+                            if data.ty.qualifiers.contains(super::TypeQualifiers::CONST)
+                                && !data
+                                    .ty
+                                    .qualifiers
+                                    .contains(super::TypeQualifiers::VOLATILE) =>
+                            self.constant_scalar(binding)
+                                .is_some_and(|initializer| self.may_fold(initializer)),
+                        | _ => false,
+                    }
+                },
             },
             | E::Binary {
                 operator: B::Comma,
@@ -1837,15 +2018,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // `PrettyPrintInRange`: the value's low bits in the target's range.
         let kept = if bits == 0 {
             0
-        } else if bits >= 128 {
-            original
+        } else if signed {
+            sign_extended(original, bits)
         } else {
-            let low = original & ((1_i128 << bits) - 1);
-            if signed && low & (1_i128 << (bits - 1)) != 0 {
-                low - (1_i128 << bits)
-            } else {
-                low
-            }
+            low_bits(original, bits)
         };
         let text = format_in!(
             self.scratch,
@@ -1888,7 +2064,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 
     /// Whether `ty` is one of the standard integer types or `_Bool` (a
     /// Clang `BuiltinType`), not an enumeration or a bit-precise type.
-    fn builtin_integer(&self, ty: TypeId) -> bool {
+    pub(super) fn builtin_integer(&self, ty: TypeId) -> bool {
         matches!(
             self.types.nodes[ty.unqualified().index],
             TypeKind::Scalar(_)
@@ -2093,16 +2269,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // The value the bit-field keeps, read as the field's sign.
         let kept = if signed_field {
             sign_extended(number, width)
-        } else if width >= 128 {
-            number
         } else {
-            number & ((1_i128 << width) - 1)
+            low_bits(number, width)
         };
         // `APSInt::isSameValue` compares the two values themselves.
-        let original_value = if constant.signed || constant.bits >= 128 {
+        let original_value = if constant.signed {
             number
         } else {
-            number & ((1_i128 << constant.bits) - 1)
+            low_bits(number, constant.bits)
         };
         (original_value != kept).then_some(BitFieldTruncation {
             original_value,
@@ -2293,8 +2467,20 @@ const fn is_compound_assignment(operator: B) -> bool {
     )
 }
 
+/// `value`'s low `bits` bits read as an unsigned number: every bit at 128
+/// or more. Each width is checked, so no width overflows a shift.
+pub(super) fn low_bits(value: i128, bits: u32) -> i128 {
+    if bits >= 128 {
+        return value;
+    }
+    let mask = 1_u128
+        .checked_shl(bits)
+        .map_or(u128::MAX, |bound| bound.wrapping_sub(1));
+    (value.cast_unsigned() & mask).cast_signed()
+}
+
 /// `value`'s low `bits` bits read as a signed number.
-fn sign_extended(value: i128, bits: u32) -> i128 {
+pub(super) fn sign_extended(value: i128, bits: u32) -> i128 {
     if bits == 0 || bits >= 128 {
         return value;
     }

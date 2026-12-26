@@ -856,6 +856,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     }
                 },
             | Work::RestoreFullExpression(depth, start, negations, completion) => {
+                // The holding full expression's conversions resume, and a
+                // nested one's candidates are its own.
+                if let Some((first, bit_field)) = self.implicit_conversions.nested.pop() {
+                    self.implicit_conversions.start = (first, bit_field);
+                }
                 self.expression_depth = depth;
                 self.full_expression_start = start;
                 self.negations_start = negations;
