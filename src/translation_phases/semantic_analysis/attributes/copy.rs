@@ -341,6 +341,23 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if !self.gcc_identity() {
             return;
         }
+        // GCC evaluates the argument as an expression: naming a deprecated
+        // or unavailable source is a use of it.
+        if let Some(source) = self.copy_binding(attribute)
+            && let Some(token) = attribute.arguments.and_then(|tokens| {
+                tokens
+                    .iter()
+                    .find(|token| matches!(token.kind, TokenType::Identifier))
+            })
+        {
+            self.check_identifier_availability(
+                source,
+                crate::translation_phases::parsing::syntax::Identifier {
+                    name:           token.contents,
+                    source_vectors: token.source_vectors,
+                },
+            );
+        }
         // In a type position GCC changes nothing unless the source's type
         // carries attributes, which bcc cannot give the type there.
         let typed = self.copy_in_type_position(specifier);
@@ -617,6 +634,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             self.written_attributes(list).iter().all(|written| {
                 written.name == "copy"
                     || !catalog::gcc_copies(kind, written.name)
+                        && !catalog::gcc_copy_unmatched(kind, written.name)
                     || matches!(written.name, "unused" | "common" | "nocommon")
                     || matches!(
                         self.copied_effect(list.syntax, written.namespace, written.name),
@@ -704,6 +722,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 return false;
             }
         }
+        // What GCC ignores on the destination, or could not be asked
+        // about, bcc does not guess.
+        if lists.iter().any(|list| {
+            self.written_attributes(list)
+                .iter()
+                .any(|written| catalog::gcc_copy_unmatched(kind, written.name))
+        }) {
+            return false;
+        }
         let mut applied = ArenaVec::new_in(self.scratch);
         for &list in lists {
             for written in self.written_attributes(list) {
@@ -741,9 +768,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 {
                     continue;
                 }
+                // Every attribute GCC copies applies as though written,
+                // through the same handling, also one bcc gives no effect
+                // (which then has none either).
                 match self.copied_effect(list.syntax, written.namespace, written.name) {
-                    | CopiedEffect::Applied => applied.push(written.name),
-                    | CopiedEffect::None => {},
+                    | CopiedEffect::Applied | CopiedEffect::None => applied.push(written.name),
                     | CopiedEffect::Refused => return false,
                 }
             }
@@ -930,7 +959,24 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 };
                 let mut sources = ArenaVec::new_in(self.scratch);
                 self.copied_lists(source, COPY_DEPTH, &mut sources);
-                let (alignment, packs) = if self.bindings[source].kind == BindingKind::Function {
+                // A member takes the alignment and packing below; of what
+                // else GCC copies or ignores on a member, bcc carries
+                // nothing but what changes nothing on one (`MEMBER_INERT`),
+                // and of a function's nothing but its alignment.
+                let function = self.bindings[source].kind == BindingKind::Function;
+                if sources.iter().any(|list| {
+                    self.written_attributes(list).iter().any(|written| {
+                        written.name != "copy"
+                            && written.name != "aligned"
+                            && (function
+                                || catalog::gcc_copy_unmatched(CopyKind::Member, written.name)
+                                || catalog::gcc_copies(CopyKind::Member, written.name)
+                                    && !MEMBER_INERT.contains(&written.name))
+                    })
+                }) {
+                    continue;
+                }
+                let (alignment, packs) = if function {
                     let alignment = sources
                         .iter()
                         .map(|list| self.written_attribute_alignment(list))
@@ -991,18 +1037,29 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 Rule::Convention(Convention::Microsoft | Convention::SystemV | Convention::Other)
                 | Rule::Representation
                 | Rule::RecordLayout
-                | Rule::Unsupported(_),
+                | Rule::Unsupported(_)
+                // Dropped with a warning when written.
+                | Rule::Ignored,
             ) => CopiedEffect::Refused,
             | Some(
                 Rule::Convention(Convention::Default | Convention::X86 | Convention::Pascal)
-                | Rule::Accepted
-                | Rule::Ignored,
+                | Rule::Accepted,
             )
             | None => CopiedEffect::None,
             | Some(_) => CopiedEffect::Applied,
         }
     }
 }
+
+/// What GCC's `copy` carries to a member that has no effect on one in bcc,
+/// written or copied: no type-based alias analysis, no Objective-C, no
+/// patching of a member, and no `-Wunused` for members.
+const MEMBER_INERT: &[&str] = &[
+    "may_alias",
+    "objc_nullability",
+    "patchable_function_entry",
+    "unused",
+];
 
 /// Whether bcc refuses a `copy` carrying the attribute `name`: a
 /// representation, or what GCC gives a symbol and bcc gives no declaration

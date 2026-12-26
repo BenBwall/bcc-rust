@@ -278,6 +278,8 @@ pub(in crate::translation_phases::semantic_analysis) fn applied_convention(
 pub(in crate::translation_phases::semantic_analysis) enum CopyKind {
     Function,
     Variable,
+    /// A structure or union member naming a variable.
+    Member,
 }
 
 /// Whether GCC 14's `copy` on a declaration of `kind` carries the attribute
@@ -289,8 +291,24 @@ pub(in crate::translation_phases::semantic_analysis) fn gcc_copies(
     let names = match kind {
         | CopyKind::Function => copy::FUNCTION,
         | CopyKind::Variable => copy::VARIABLE,
+        | CopyKind::Member => copy::MEMBER,
     };
     names.contains(&name)
+}
+
+/// Whether GCC 14's `copy` on a declaration of `kind` ignores the attribute
+/// `name` of the declaration it names with a warning or an error, or GCC
+/// could not be asked about it (`copy.rs`): bcc refuses such a copy.
+pub(in crate::translation_phases::semantic_analysis) fn gcc_copy_unmatched(
+    kind: CopyKind,
+    name: &str,
+) -> bool {
+    let ignored = match kind {
+        | CopyKind::Function => copy::FUNCTION_IGNORED,
+        | CopyKind::Variable => copy::VARIABLE_IGNORED,
+        | CopyKind::Member => copy::MEMBER_IGNORED,
+    };
+    ignored.contains(&name) || copy::UNMEASURED.contains(&name)
 }
 
 /// Whether GCC 14 applies the convention `name` written in `syntax` and
