@@ -273,13 +273,24 @@ enum Finished {
 }
 
 impl<'tu, 's> ConversionState<'tu, 's> {
+    /// The state for a translation unit compiled with `configuration`,
+    /// where `pragmas` says whether a `#pragma` may change a group's
+    /// severity: which of the walk and the constant checks may report.
     pub(super) fn new(
         scratch: &'s crate::util::bump::Bump,
-        clang: bool,
-        on: bool,
-        full: bool,
-        constants: bool,
+        configuration: &crate::configuration::CompilerConfiguration,
+        pragmas: bool,
     ) -> Self {
+        let clang = configuration.compiler_identity().rules() == RuleSet::Clang;
+        let may_warn = |groups: &[G]| {
+            pragmas
+                || groups
+                    .iter()
+                    .any(|&group| configuration.diagnostic_severity(group).is_some())
+        };
+        let on = clang && may_warn(WALKED_GROUPS);
+        let full = may_warn(NOT_DEFAULT);
+        let constants = may_warn(CONSTANT_GROUPS);
         Self {
             clang,
             constant: clang && constants,

@@ -183,20 +183,8 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             reachability: super::reachability::ReachabilityState::new(scratch),
             implicit_conversions: super::implicit_conversions::ConversionState::new(
                 scratch,
-                configuration.compiler_identity().rules() == crate::configuration::RuleSet::Clang,
-                configuration.compiler_identity().rules() == crate::configuration::RuleSet::Clang
-                    && (pragmas
-                        || super::implicit_conversions::WALKED_GROUPS
-                            .iter()
-                            .any(|&group| configuration.diagnostic_severity(group).is_some())),
-                pragmas
-                    || super::implicit_conversions::NOT_DEFAULT
-                        .iter()
-                        .any(|&group| configuration.diagnostic_severity(group).is_some()),
-                pragmas
-                    || super::implicit_conversions::CONSTANT_GROUPS
-                        .iter()
-                        .any(|&group| configuration.diagnostic_severity(group).is_some()),
+                &configuration,
+                pragmas,
             ),
             uninitialized: super::uninitialized::UninitializedState::new(scratch),
             control: super::facts::builder::Builder::new(scratch),

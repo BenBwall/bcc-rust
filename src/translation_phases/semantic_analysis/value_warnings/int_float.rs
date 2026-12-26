@@ -60,16 +60,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // A converted comma's value is its right operand's, checked as
         // itself (`CheckCommaOperand`); a `?:` arm's comma is not.
         let mut source = source;
-        loop {
-            match source.expression.kind {
-                | E::Parenthesized { expression }
-                | E::Binary {
-                    operator: crate::translation_phases::parsing::syntax::BinaryOperator::Comma,
-                    right_expression: expression,
-                    ..
-                } => source = self.expression_info(expression),
-                | _ => break,
-            }
+        while let E::Parenthesized { expression }
+        | E::Binary {
+            operator: crate::translation_phases::parsing::syntax::BinaryOperator::Comma,
+            right_expression: expression,
+            ..
+        } = source.expression.kind
+        {
+            source = self.expression_info(expression);
         }
         let mut pending = crate::util::bump::ArenaVec::new_in(self.scratch);
         pending.push(source);
