@@ -204,6 +204,9 @@ pub(super) struct ConversionState<'tu, 's> {
     /// Whether an expression may be a constant to Clang's evaluator, by
     /// address, within the root being walked.
     foldable:            ArenaMap<'s, usize, bool>,
+    /// [`Analyzer::value_unknown`]'s answers by expression address, kept
+    /// as long as [`Self::foldable`]'s.
+    unknown_values:      ArenaMap<'s, usize, bool>,
     /// Whether the assignment being analyzed stores a constant a bit-field
     /// changes, whose conversion Clang then does not check
     /// ([`Analyzer::bit_field_truncation`]).
@@ -301,6 +304,7 @@ impl<'tu, 's> ConversionState<'tu, 's> {
             unknown: false,
             exact: false,
             foldable: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            unknown_values: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             narrowed: false,
             recent: [(0, 0); RECENT],
         }
@@ -658,6 +662,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 analyzer.implicit_conversions.walking = true;
                 analyzer.implicit_conversions.ranges.clear();
                 analyzer.implicit_conversions.foldable.clear();
+                analyzer.implicit_conversions.unknown_values.clear();
                 analyzer.remember_ignoring_side_effects();
                 match finished {
                     | Finished::Plain(_)
@@ -1283,9 +1288,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// integer nor its floating evaluation gives one. Every check of the
     /// walk treats such an operand as unknown and stays silent.
     pub(super) fn value_unknown(&mut self, e: &'tu Expression<'tu>) -> bool {
-        self.may_fold(e)
+        let key = std::ptr::from_ref(e).addr();
+        if let Some(&answer) = self.implicit_conversions.unknown_values.get(&key) {
+            return answer;
+        }
+        let answer = self.may_fold(e)
             && self.evaluate_ignoring_side_effects(e).is_none()
-            && self.float_constant(e).is_none()
+            && self.float_constant(e).is_none();
+        _ = self.implicit_conversions.unknown_values.insert(key, answer);
+        answer
     }
 
     /// Whether `info` is an integer constant expression to Clang
