@@ -418,6 +418,13 @@ fn sign_compare_follows_each_compiler() {
         ("int f(unsigned __int128 a) { return a < -1; }", 1, 1),
         ("int f(unsigned __int128 a) { return a <= -1; }", 1, 0),
         ("int f(unsigned _BitInt(200) a) { return a < -1; }", 1, 1),
+        // Clang clamps the oversized count and finds -1, which no value of
+        // the operand compares below.
+        (
+            "int f(unsigned long long a) { return a <= (-1 >> 64); }",
+            1,
+            0,
+        ),
         ("int f(_Atomic int a, unsigned b) { return a < b; }", 1, 0),
         ("int f(int a, _Atomic unsigned b) { return a < b; }", 1, 1),
     ] {

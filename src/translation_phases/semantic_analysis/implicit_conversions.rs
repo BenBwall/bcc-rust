@@ -1234,10 +1234,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// Whether `info` is an integer constant expression to Clang
     /// (`CheckICE`): bcc's, except that Clang also asks it of the arm of a
     /// `?:` a constant condition does not take, and refuses what
-    /// [`Self::refused_constant`] names.
-    /// C99: §6.6 paragraph 6, p. 95; PDF p. 107.
+    /// [`Self::refused_constant`] names. Clang's check is structural, so
+    /// arithmetic that overflows or shifts by an oversized count stays an
+    /// integer constant expression with the value its evaluator folds,
+    /// where bcc keeps the value but not the mark; a division by zero or
+    /// of the minimum by -1 is none to either.
+    /// C99: §6.6 paragraphs 4 and 6, p. 95; PDF p. 107.
     pub(super) fn clang_ice(&mut self, info: super::ExpressionInfo<'tu>) -> bool {
-        if !info.ice || self.refused_constant(info.expression) {
+        if !Self::marked_clang_ice(info) || self.refused_constant(info.expression) {
             return false;
         }
         let mut work = ArenaVec::new_in(self.scratch);
@@ -1246,8 +1250,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             match e.kind {
                 | E::Parenthesized { expression } => work.push(expression),
                 | E::Conditional(c) => {
-                    if !self.expression_info(c.then_expression).ice
-                        || !self.expression_info(c.else_expression).ice
+                    if !Self::marked_clang_ice(self.expression_info(c.then_expression))
+                        || !Self::marked_clang_ice(self.expression_info(c.else_expression))
                     {
                         return false;
                     }
@@ -1273,6 +1277,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
         }
         true
+    }
+
+    /// The mark [`Self::clang_ice`] starts from: bcc's, or an exceptional
+    /// fold that kept a value.
+    fn marked_clang_ice(info: super::ExpressionInfo<'tu>) -> bool {
+        use super::expressions::ConstantFolding as F;
+        info.ice || (info.integer.is_some() && matches!(info.folding, F::Wrapped | F::Undefined))
     }
 
     /// Whether `e`'s value rests on a `__builtin_constant_p` of an operand
