@@ -230,6 +230,29 @@ fn conversion_groups_follow_their_options() {
     }
 }
 
+/// Under `-Wconversion` Clang's evaluator folds floating arithmetic that is
+/// no constant expression, a negation of it included, and finds the NaN
+/// out of `unsigned long`'s range (`-Wfloat-overflow-conversion`).
+#[test]
+fn clang_negates_a_computed_floating_value() {
+    for source in [
+        "unsigned long g; void f(void) { g = __builtin_nan(\"\") / 2.0; }",
+        "unsigned long g; void f(void) { g = -(__builtin_nan(\"\") / 2.0); }",
+        "unsigned long g; void f(void) { g = +(__builtin_nan(\"\") / 2.0); }",
+    ] {
+        let mut count = 0;
+        with_configuration(
+            source,
+            CompilerConfiguration::new(CStandard::C17, ExtensionPolicy::Allow)
+                .with_gnu_extensions(true)
+                .with_compiler_identity(CompilerIdentity::Clang)
+                .with_warning_option(DiagnosticGroup::Conversion, WarningOption::Enable(true)),
+            |context, _| count = context.take_pending_errors().len(),
+        );
+        assert_eq!(count, 1, "{source}");
+    }
+}
+
 #[test]
 fn overflow_options_control_gccs_pedantic_report() {
     // The kinds and error count of `int x = 1e10;` under GCC's rules.

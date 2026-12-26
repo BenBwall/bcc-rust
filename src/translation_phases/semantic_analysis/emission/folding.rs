@@ -565,15 +565,29 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         }
                     }),
                 | UnaryOperator::Extension => self.evaluate_value(operand_expression, depth),
-                | UnaryOperator::Plus | UnaryOperator::Minus | UnaryOperator::BitwiseNot => {
-                    let Value::Integer(value) = self.evaluate_value(operand_expression, depth)?
-                    else {
-                        return None;
-                    };
-                    self.wide
-                        .unary(value, operator)
-                        .map(|value| self.converted_value(Value::Integer(value), expression))
-                },
+                | UnaryOperator::Plus | UnaryOperator::Minus | UnaryOperator::BitwiseNot =>
+                    match self.evaluate_value(operand_expression, depth)? {
+                        | Value::Integer(value) => self
+                            .wide
+                            .unary(value, operator)
+                            .map(|value| self.converted_value(Value::Integer(value), expression)),
+                        // `EvaluateAsRValue` also negates floating arithmetic
+                        // whose operand is no constant expression, as for the
+                        // binary operators below.
+                        // C99: §6.5.3.3 paragraphs 2-3, p. 79; PDF p. 91.
+                        | Value::Floating(value)
+                            if self.functions.emission.ignore_side_effects
+                                && operator != UnaryOperator::BitwiseNot =>
+                        {
+                            let value = if operator == UnaryOperator::Minus {
+                                Self::floating_negate(value)
+                            } else {
+                                value
+                            };
+                            self.cast_value(Value::Floating(value), expression)
+                        },
+                        | _ => None,
+                    },
                 | _ => None,
             },
             | ExpressionType::Cast {
