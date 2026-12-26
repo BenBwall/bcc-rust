@@ -438,17 +438,22 @@ impl<'tu> Context<'tu> {
         let source = self.source_texts.get(index as usize)?.as_ref()?;
         Some(*source.line_starts.get_or_init(|| {
             let bytes = source.text.as_bytes();
-            self.tu.alloc_slice_fill_iter(
-                std::iter::once(0).chain(
-                    bytes
-                        .iter()
-                        .enumerate()
-                        .filter(|&(index, &byte)| {
-                            byte == b'\n' || (byte == b'\r' && bytes.get(index + 1) != Some(&b'\n'))
-                        })
-                        .map(|(index, _)| index + 1),
-                ),
-            )
+            // A line ends after a line feed, or after a carriage return no
+            // line feed follows; the scan skips to each candidate byte.
+            let mut next = 0;
+            let breaks = std::iter::from_fn(move || {
+                while next < bytes.len() {
+                    let at = next + crate::util::byte_scan::find_line_break(&bytes[next..]);
+                    next = at + 1;
+                    if at < bytes.len() && (bytes[at] == b'\n' || bytes.get(at + 1) != Some(&b'\n'))
+                    {
+                        return Some(at + 1);
+                    }
+                }
+                None
+            });
+            self.tu
+                .alloc_slice_fill_iter(std::iter::once(0).chain(breaks))
         }))
     }
 
