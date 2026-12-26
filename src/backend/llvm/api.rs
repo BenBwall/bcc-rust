@@ -1779,6 +1779,13 @@ impl<'id> Session<'id> {
     /// starts its own list with, which replaces the machine's: under
     /// `-march=native`, the host's, since the host processor's name alone
     /// claims features a virtual machine or the kernel may withhold.
+    /// The features the target machine's processor name brings, which a
+    /// function's own list closes over unless it names a processor
+    /// (`CodeFeatures::llvm_features`).
+    pub(super) fn machine_cpu_brings(&self) -> u128 {
+        self.code.x86_features.llvm_cpu_brings()
+    }
+
     pub(super) fn host_features(&self) -> &'id str {
         self.host_features
     }
@@ -2097,7 +2104,7 @@ impl<'id> Session<'id> {
         let mut host = None;
         let cpu = match x86.cpu() {
             // Only a function's `target` attribute names other processors.
-            | None | Some(Cpu::Named(_)) => c"x86-64".as_ptr(),
+            | None | Some(Cpu::Named(_) | Cpu::Listed) => c"x86-64".as_ptr(),
             | Some(Cpu::V2) => c"x86-64-v2".as_ptr(),
             | Some(Cpu::V3) => c"x86-64-v3".as_ptr(),
             | Some(Cpu::V4) => c"x86-64-v4".as_ptr(),

@@ -50,6 +50,7 @@ use std::{
 };
 
 pub(crate) use processors::{
+    MSVC_ARCH_VALID,
     WASM_CPUS,
     WASM_VALID,
 };
@@ -231,14 +232,98 @@ const BASELINE_MACROS: [(u8, &str); 6] = [
 
 /// The length of a buffer that holds LLVM's feature string for every feature
 /// of [`COMMAND_LINE`] at once ([`X86Features::llvm_features`]).
-pub(crate) const LLVM_FEATURES_BYTES: usize = 512;
+pub(crate) const LLVM_FEATURES_BYTES: usize = 1024;
 
 /// The features x86-64 always has. An attribute may name them; turning one
 /// off is something bcc does not compile ([`FunctionTarget::refused`]).
 const BASELINE: [&str; 5] = ["x87", "mmx", "fxsr", "sse", "sse2"];
 
+/// The feature list bcc hands LLVM for the features `enabled` and those
+/// explicitly `disabled`, on a processor name that brings `cpu_brings`: the
+/// features to turn on and those to turn off. LLVM turns on with a feature
+/// everything it implies (`vaes` brings `avx2`, `x86-64-v2` brings
+/// `crc32`), which the identity's compiler may have off (GCC keeps VAES
+/// after `-mno-avx2`), so the list is closed under LLVM's implications: a
+/// feature on whose closure leaves `enabled` is turned off instead, as is
+/// everything the processor name brings beyond what stays on. What LLVM
+/// then has on is within `enabled`. The macros keep the identity's
+/// compiler's features; bcc's intrinsics of a feature turned off this way
+/// (VAES, VPCLMULQDQ) are written over the 128-bit instructions and need
+/// none of what it implies.
+fn llvm_list(enabled: u128, disabled: u128, cpu_brings: u128) -> (u128, u128) {
+    let mut on = llvm_usable(enabled);
+    // A function may borrow one feature up to SSE4.2 alone ([`LENDABLE`]),
+    // SSE4.2 without SSE4.1 under `cl` or TCC: it gets what LLVM implies
+    // with it, the lesser ones of the same family, rather than losing it.
+    let mut lent = enabled & LENDABLE;
+    while lent != 0 {
+        let bit = lent.trailing_zeros() as usize;
+        lent &= lent - 1;
+        on |= processors::llvm::IMPLIES[bit];
+    }
+    // What a feature kept covers stays on in LLVM, whatever the options say:
+    // turning it off would take the feature with it.
+    let covered = covered_by(on);
+    let off = (disabled | (enabled & !on) | (cpu_brings & !on)) & !covered;
+    (on & !off, off)
+}
+
+/// The features whose instructions `features` include in an encoding of
+/// their own, which LLVM implies with them and GCC does not: AVX-512
+/// Foundation has EVEX forms of the FMA instructions and of the half-float
+/// conversions (`VFMADD*`, `VCVTPH2PS`), which GCC 14 emits under `-mavx512f
+/// -mno-fma` too. Intel SDM Vol. 1, §15.2 "Detection of AVX-512 Foundation
+/// Instructions"; Vol. 2, `VFMADD132PD` and `VCVTPH2PS`, EVEX forms.
+const fn covered_by(features: u128) -> u128 {
+    if features & AVX512F != 0 {
+        FMA | F16C
+    } else {
+        0
+    }
+}
+
+/// The features of `enabled` whose closure under LLVM's implications
+/// (`processors::llvm::IMPLIES`) stays within the others kept and what
+/// their own encodings cover ([`covered_by`]), to a fixed point, since one
+/// left out may leave out another.
+fn llvm_usable(enabled: u128) -> u128 {
+    let mut usable = enabled;
+    loop {
+        let mut next = usable;
+        let mut rest = usable;
+        while rest != 0 {
+            let bit = rest.trailing_zeros() as usize;
+            rest &= rest - 1;
+            let closure = processors::llvm::IMPLIES[bit];
+            let own = covered_by(closure & usable);
+            if closure & !(usable | own) != 0 {
+                next &= !(1 << bit);
+            }
+        }
+        if next == usable {
+            return usable;
+        }
+        usable = next;
+    }
+}
+
+/// The features LLVM's processor `name` brings beyond the baseline, by
+/// `table.rs` bit; none for a name the table lacks.
+fn llvm_cpu_brings(name: &str) -> u128 {
+    processors::llvm::CPUS
+        .binary_search_by(|&(cpu, _)| cpu.cmp(name))
+        .map_or(0, |row| processors::llvm::CPUS[row].1)
+}
+
+/// An empty slot of [`FunctionTarget`]'s `named_order`.
+const NO_FEATURE: u8 = u8::MAX;
+
 /// What the feature options said, in the order they came.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Independent facts the options decide, each read on its own."
+)]
 pub(crate) struct X86Features {
     /// The features explicit options left on.
     turned_on:    u128,
@@ -270,6 +355,9 @@ pub(crate) struct X86Features {
     /// The processor of the last `-mtune=` (or GCC's `-mcpu=`), in that
     /// table.
     tune:         Option<u8>,
+    /// Clang: the last `-march=` names no processor (`-march=` alone), which
+    /// leaves the target without processor macros.
+    no_processor: bool,
 }
 
 /// The option the GCC and Clang personalities give for a `-march=` or feature
@@ -280,6 +368,16 @@ pub(crate) const UNKNOWN_VECTOR_ABI: &str = "--unknown-vector-abi";
 /// ignore that is in effect at the end of the command line, followed by the
 /// features of [`LENDABLE`] its processor has, by name, parted by commas.
 pub(crate) const LENT_FEATURES: &str = "--lent-x86-features=";
+
+/// The option the clang-cl and `cl` personalities give for the last `/arch:`
+/// value clang-cl takes, when no `-march=` replaces it: its features and
+/// processor macros, as a `-march=` would give them, from Clang's table.
+pub(crate) const MSVC_ARCH: &str = "--msvc-arch=";
+
+/// Whether clang-cl takes `/arch:VALUE` for x86-64.
+pub(crate) fn is_msvc_arch(value: &str) -> bool {
+    processors::msvc_arch(value).is_some()
+}
 
 /// A processor LLVM generates for, apart from baseline `x86-64`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -292,6 +390,9 @@ pub(crate) enum Cpu {
     /// The processor of a `target` attribute's `arch=`, by its row in the
     /// processor table.
     Named(u8),
+    /// clang-cl's `/arch:` ([`MSVC_ARCH`]): features LLVM's `x86-64` takes
+    /// one by one, as for a processor `-march=` names.
+    Listed,
 }
 
 impl X86Features {
@@ -308,6 +409,7 @@ impl X86Features {
         cx16:         None,
         march:        None,
         tune:         None,
+        no_processor: false,
     };
 
     /// No options yet, under GCC's rules or Clang's.
@@ -373,6 +475,15 @@ impl X86Features {
             // it for x86 ([`processor_option_fault`]).
             self.tune = processors::row(name, self.clang)
                 .filter(|&row| processors::macros(row, self.clang, true).is_some());
+        } else if let Some(value) = option.strip_prefix(MSVC_ARCH) {
+            if let Some(row) = processors::msvc_arch(value) {
+                self.cpu = Some(Cpu::Listed);
+                self.architecture = processors::get(row, true).features.unwrap_or(0);
+                self.march = Some(row);
+                self.no_processor = false;
+                self.unknown_cpu = false;
+                self.ignored_cpu = 0;
+            }
         } else if matches!(option, "-mcx16" | "-mno-cx16") {
             self.cx16 = Some(option == "-mcx16");
         } else if let Some(names) = option.strip_prefix(LENT_FEATURES) {
@@ -397,12 +508,18 @@ impl X86Features {
         let mut target = FunctionTarget {
             features:          self,
             named:             0,
+            named_order:       [NO_FEATURE; 4],
             tune:              None,
             baseline_off:      0,
             general_regs_only: false,
             x87_math:          false,
             rebuilds:          false,
         };
+        // GCC reads a `target` over the command line's options as they
+        // came out, a feature `-march=` brought by default included: CRC32
+        // stays after `no-sse4.2`, EVEX512 after `knl`'s `no-avx512f`
+        // (`tests/fixtures/x86_processors/gcc-pragma.list`).
+        target.settle();
         target.read(text);
         target
     }
@@ -433,16 +550,20 @@ impl X86Features {
                 let row = PROCESSORS
                     .iter()
                     .position(|known| known.name == architecture)?;
-                Some((u8::try_from(row).ok()?, own?))
+                // EVEX512 comes with these processors' AVX512F by default,
+                // and `-mno-avx512f` takes it away, as in GCC.
+                let own = own? & !self.evex512_by_default(own?);
+                Some((u8::try_from(row).ok()?, own))
             })
             .filter(|_| taken);
         let (cpu, features) = match architecture {
             | "x86-64-v2" => (Some(Cpu::V2), V2 | self.architecture_crc32()),
             | "x86-64-v3" => (Some(Cpu::V3), V3 | self.architecture_crc32()),
             | "x86-64-v4" => (Some(Cpu::V4), V4 | self.architecture_crc32()),
-            | "native" => (Some(Cpu::Native), native()),
+            | "native" => (Some(Cpu::Native), self.native_features()),
             | _ => match named {
-                | Some((row, features)) => (Some(Cpu::Named(row)), features),
+                | Some((row, features)) =>
+                    (Some(Cpu::Named(row)), self.processor_features(features)),
                 | None => (None, 0),
             },
         };
@@ -454,7 +575,9 @@ impl X86Features {
             processors::row(architecture, self.clang)
         }
         .filter(|&row| processors::macros(row, self.clang, false).is_some());
-        self.unknown_cpu = !BASELINE_ARCHITECTURES.contains(&architecture) && cpu.is_none();
+        self.no_processor = self.clang && architecture.is_empty();
+        self.unknown_cpu =
+            !BASELINE_ARCHITECTURES.contains(&architecture) && cpu.is_none() && !self.no_processor;
         // A processor bcc doesn't generate code for keeps the features up to
         // SSE4.2 it has for intrinsics; one the table doesn't know, all of
         // them.
@@ -579,10 +702,67 @@ impl X86Features {
         self.enabled() | self.lendable()
     }
 
+    /// A named processor's `features` as the defaults of `-march=` or
+    /// `arch=`: under GCC without CRC32 where SSE4.2 brings it, which no GCC
+    /// processor has of its own, so that `-mno-sse4.2` takes it away, as in
+    /// GCC (`tests/fixtures/x86_processors/gcc-without.list`). Clang's
+    /// processors have CRC32 of their own.
+    const fn processor_features(self, features: u128) -> u128 {
+        if !self.clang && features & SSE4_2 != 0 && FEATURES[index(SSE4_2)].defaults[0] & CRC32 != 0
+        {
+            features & !CRC32
+        } else {
+            features
+        }
+    }
+
+    /// EVEX512 where GCC's AVX512F brings it by default to a processor of
+    /// `features`, else nothing; the processors whose `-march=` macros alone
+    /// tell their features (`knl`, `knm`) have it only so.
+    const fn evex512_by_default(self, features: u128) -> u128 {
+        if !self.clang
+            && features & AVX512F != 0
+            && FEATURES[index(AVX512F)].defaults[0] & EVEX512 != 0
+        {
+            EVEX512
+        } else {
+            0
+        }
+    }
+
+    /// The host's features as `-march=native`'s defaults, by the rules of a
+    /// named processor ([`Self::processor_features`]): the host's SSE4.2
+    /// brings CRC32, its own in Clang and a default in GCC, and its AVX512F
+    /// EVEX512, its own in GCC, so `-mno-sse4.2` keeps `__CRC32__` in Clang
+    /// and `-mno-avx512f` `__EVEX512__` in GCC, as both compilers do.
+    fn native_features(self) -> u128 {
+        let mut host = native();
+        if host & SSE4_2 != 0 {
+            host |= CRC32;
+        }
+        if !self.clang && host & AVX512F != 0 {
+            host |= EVEX512;
+        }
+        self.processor_features(host)
+    }
+
     /// `-march=x86-64-v2` has CRC32 of its own in Clang, and from SSE4.2 alone
     /// in GCC.
     const fn architecture_crc32(self) -> u128 {
         if self.clang { CRC32 } else { 0 }
+    }
+
+    /// The features the processor name LLVM's target machine gets brings
+    /// (`x86-64-v3`, the host's under `-march=native`), beyond the baseline;
+    /// a named processor's or `/arch:`'s features reach it one by one.
+    pub(crate) fn llvm_cpu_brings(self) -> u128 {
+        match self.cpu {
+            | Some(Cpu::V2) => llvm_cpu_brings("x86-64-v2"),
+            | Some(Cpu::V3) => llvm_cpu_brings("x86-64-v3"),
+            | Some(Cpu::V4) => llvm_cpu_brings("x86-64-v4"),
+            | Some(Cpu::Native) => native_name().map_or(0, llvm_cpu_brings),
+            | Some(Cpu::Named(_) | Cpu::Listed) | None => 0,
+        }
     }
 
     pub(crate) const fn cpu(self) -> Option<Cpu> {
@@ -658,6 +838,16 @@ impl X86Features {
             .chain(evex256.then_some("__EVEX256__"))
     }
 
+    /// The baseline macro these options take away: Clang's `__FXSR__`, with no
+    /// processor at all (`-march=` alone).
+    pub(crate) const fn baseline_removed(self) -> Option<&'static str> {
+        if self.no_processor {
+            Some("__FXSR__")
+        } else {
+            None
+        }
+    }
+
     /// The processor macros these options change in the target definitions:
     /// those to undefine, and those to define. Clang's `-march=` replaces the
     /// target's (`__k8`, `__k8__`, `__tune_k8__`) with its processor's, and
@@ -670,7 +860,7 @@ impl X86Features {
         self,
     ) -> (&'static [&'static str], impl Iterator<Item = &'static str>) {
         let clang = self.clang;
-        let removed = if self.march.is_some() {
+        let removed = if self.march.is_some() || self.no_processor {
             processors::base(clang)
         } else {
             &[]
@@ -713,7 +903,7 @@ impl X86Features {
             | (Some(cx16), _) => cx16,
             // A named processor has it as the compiler's table says: not the
             // first K8s (`athlon-fx`).
-            | (None, Some(Cpu::Named(_))) => self
+            | (None, Some(Cpu::Named(_) | Cpu::Listed)) => self
                 .march
                 .is_some_and(|row| processors::get(row, self.clang).cx16),
             | (None, cpu) => cpu.is_some(),
@@ -728,22 +918,37 @@ impl X86Features {
     pub(crate) fn llvm_features(self, buffer: &mut [u8; LLVM_FEATURES_BYTES]) -> &CStr {
         let mut length = 0;
         let enabled = self.enabled();
-        let off = self.decided & !enabled;
-        for bit in COMMAND_LINE {
-            let sign: &[u8] = match (off & bit != 0, enabled & bit != 0) {
-                | (true, _) => b"-",
-                | (_, true) => b"+",
-                | _ => continue,
-            };
+        // Closed under LLVM's implications ([`llvm_list`]): what LLVM may
+        // be given on, and what it must be told is off.
+        let (on, off) = llvm_list(enabled, self.decided & !enabled, self.llvm_cpu_brings());
+        let mut push = |sign: &[u8], bit: u128| {
             let name = FEATURES[index(bit)].llvm.unwrap_or_default();
             for byte in [sign, name.as_bytes(), b","].concat_bytes() {
                 buffer[length] = byte;
                 length += 1;
             }
+        };
+        for bit in COMMAND_LINE {
+            if off & bit != 0 {
+                push(b"-", bit);
+            } else if on & bit != 0 {
+                push(b"+", bit);
+            }
+        }
+        // What the processor name brings beyond those, which the
+        // identity's compiler has off (`cx16` is decided below).
+        let mut rest = off & !COMMAND_LINE_MASK & !CX16;
+        while rest != 0 {
+            let bit = rest.isolate_lowest_one();
+            rest &= rest - 1;
+            if FEATURES[index(bit)].llvm.is_some() {
+                push(b"-", bit);
+            }
         }
         // `cmpxchg16b`, which LLVM inlines 16-byte atomics with: as asked,
         // or as a named processor has it, which LLVM's `x86-64` lacks.
-        let named_cx16 = matches!(self.cpu, Some(Cpu::Named(_))) && self.has_compare_and_swap_16();
+        let named_cx16 =
+            matches!(self.cpu, Some(Cpu::Named(_) | Cpu::Listed)) && self.has_compare_and_swap_16();
         if let Some(cx16) = self.cx16.or(named_cx16.then_some(true)) {
             let sign: &[u8] = if cx16 { b"+" } else { b"-" };
             for byte in [sign, &b"cx16"[..], b","].concat_bytes() {
@@ -765,6 +970,10 @@ pub(crate) struct FunctionTarget {
     features:          X86Features,
     /// The features the attribute itself turned on.
     named:             u128,
+    /// The first of them, by their bit, in the order the attribute names
+    /// them ([`NO_FEATURE`] past the last), which Clang checks first when it
+    /// refuses to inline an `always_inline` function.
+    named_order:       [u8; 4],
     /// The processor of `tune=`, by its row in the processor table.
     tune:              Option<u8>,
     /// The baseline features the attribute leaves off, by their bit in
@@ -845,7 +1054,18 @@ impl FunctionTarget {
                 }
             } else {
                 match self.features.machine(part, ALL_FEATURES) {
-                    | Some((bit, true)) => self.named |= bit,
+                    | Some((bit, true)) => {
+                        self.named |= bit;
+                        let bit = u8::try_from(index(bit)).unwrap_or(NO_FEATURE);
+                        if !self.named_order.contains(&bit)
+                            && let Some(slot) = self
+                                .named_order
+                                .iter_mut()
+                                .find(|slot| **slot == NO_FEATURE)
+                        {
+                            *slot = bit;
+                        }
+                    },
                     | Some((_, false)) => self.named &= self.features.turned_on,
                     | None => {},
                 }
@@ -879,18 +1099,28 @@ impl FunctionTarget {
         let features = &mut self.features;
         let compiler = usize::from(features.clang);
         features.cpu = Some(Cpu::Named(row));
-        features.architecture = PROCESSORS[usize::from(row)].features[compiler];
+        let own = PROCESSORS[usize::from(row)].features[compiler];
+        // GCC's `x86-64-v4` has EVEX512 by default with AVX512F, as on the
+        // command line (`V4`).
+        let own = if PROCESSORS[usize::from(row)].name == "x86-64-v4" {
+            own & !features.evex512_by_default(own)
+        } else {
+            own
+        };
+        features.architecture = features.processor_features(own);
         features.unknown_cpu = false;
         features.ignored_cpu = 0;
         // The processor's macros, and its tuning unless a `tune=` follows,
         // as GCC sets the tuning of an `arch=` without one.
         features.march = processors::row(PROCESSORS[usize::from(row)].name, features.clang);
+        features.no_processor = false;
         features.tune = None;
         if !features.clang {
             features.turned_on = 0;
             features.decided = 0;
             features.unknown_avx = false;
             self.named = 0;
+            self.named_order = [NO_FEATURE; 4];
             self.baseline_off = 0;
         }
     }
@@ -982,12 +1212,13 @@ impl FunctionTarget {
     }
 
     /// What the back ends read.
-    pub(crate) const fn code(&self) -> CodeFeatures {
+    pub(crate) fn code(&self) -> CodeFeatures {
         let mut enabled = self.features.enabled();
         let mut disabled = self.features.decided & !enabled;
         // The command line's `-mcx16` or `-mno-cx16` holds in every
         // function whose attribute does not decide `cx16` itself, as in
-        // both compilers.
+        // both compilers; else the processor's `cmpxchg16b`, as the target
+        // machine has it, so that a function and the ones it inlines agree.
         if self.features.decided & CX16 == 0 {
             match self.features.cx16 {
                 | Some(true) => enabled |= CX16,
@@ -995,7 +1226,10 @@ impl FunctionTarget {
                     enabled &= !CX16;
                     disabled |= CX16;
                 },
-                | None => {},
+                | None =>
+                    if self.features.has_compare_and_swap_16() {
+                        enabled |= CX16;
+                    },
             }
         }
         CodeFeatures {
@@ -1027,6 +1261,13 @@ impl FunctionTarget {
     /// there is one; else what the function borrows to use the rest.
     pub(crate) fn callee_features(&self, callee: &Self) -> Result<LentFeatures, &'static str> {
         let used = callee.features.enabled();
+        let lacking = used & !self.features.enabled();
+        if self.features.clang
+            && lacking & !self.features.lendable() != 0
+            && let Some(name) = callee.clang_first(lacking)
+        {
+            return Err(name);
+        }
         let missing = used & !self.features.usable();
         let first = if missing & callee.named != 0 {
             missing & callee.named
@@ -1034,6 +1275,36 @@ impl FunctionTarget {
             missing
         };
         self.borrow(used, first)
+    }
+
+    /// The feature of `lacking` Clang names first when it refuses to inline
+    /// this function: those the attribute named, as it named them, then those
+    /// of its `arch=` in Clang's order (`processors::Row::inline`), by LLVM's
+    /// names; `None` past those. Clang's `CodeGenFunction::checkTargetFeatures`
+    /// (`clang/lib/CodeGen/CodeGenFunction.cpp`) walks the attribute's
+    /// features, then the callee's feature map.
+    fn clang_first(&self, lacking: u128) -> Option<&'static str> {
+        let llvm = |bit: usize| FEATURES[bit].llvm.unwrap_or(FEATURES[bit].name);
+        let named = self
+            .named_order
+            .iter()
+            .filter(|&&bit| bit != NO_FEATURE)
+            .map(|&bit| usize::from(bit))
+            .find(|&bit| lacking & self.named & 1 << bit != 0)
+            .map(llvm);
+        let order = match self.features.cpu {
+            | Some(Cpu::Named(row)) => processors::row(PROCESSORS[usize::from(row)].name, true)
+                .map_or(&[][..], |row| processors::get(row, true).inline),
+            | _ => &[],
+        };
+        named.or_else(|| {
+            order.iter().copied().find(|&name| {
+                FEATURES
+                    .iter()
+                    .position(|feature| feature.llvm == Some(name))
+                    .is_some_and(|bit| lacking & 1 << bit != 0)
+            })
+        })
     }
 
     /// What this function lacks of the code of `callee`, an `always_inline`
@@ -1127,14 +1398,24 @@ impl CodeFeatures {
 
     /// LLVM's names of the features on (`true`) and explicitly off, in table
     /// order; GCC's features without an LLVM name are left out.
-    pub(crate) fn llvm_features(&self) -> impl Iterator<Item = (bool, &'static str)> {
-        let (enabled, disabled) = (self.enabled, self.disabled);
+    /// LLVM's names of the features on (`true`) and off, closed under
+    /// LLVM's implications over the processor LLVM gets ([`llvm_list`]):
+    /// the `arch=` one, else the machine's, whose features `machine` says
+    /// ([`X86Features::llvm_cpu_brings`]).
+    pub(crate) fn llvm_features(
+        &self,
+        machine: u128,
+    ) -> impl Iterator<Item = (bool, &'static str)> {
+        let brings = self.cpu.map_or(machine, |row| {
+            llvm_cpu_brings(PROCESSORS[usize::from(row)].llvm.unwrap_or("x86-64"))
+        });
+        let (on, off) = llvm_list(self.enabled, self.disabled, brings);
         FEATURES
             .iter()
             .enumerate()
             .filter_map(move |(bit, feature)| {
-                let on = enabled >> bit & 1 != 0;
-                let off = disabled >> bit & 1 != 0;
+                let off = off >> bit & 1 != 0;
+                let on = !off && on >> bit & 1 != 0;
                 feature.llvm.filter(|_| on || off).map(|name| (on, name))
             })
     }
@@ -1193,8 +1474,10 @@ impl CodeFeatures {
                 let Some(bit) = FEATURES.iter().position(|feature| feature.name == name) else {
                     return false;
                 };
+                // IR text names LLVM's features, each with what LLVM
+                // implies with it.
                 if sign == "+" {
-                    self.enabled |= 1 << bit;
+                    self.enabled |= 1 << bit | processors::llvm::IMPLIES[bit];
                 } else {
                     self.disabled |= 1 << bit;
                 }
@@ -1534,6 +1817,7 @@ fn find_off(name: &str, allowed: u128) -> Option<u128> {
 pub(crate) fn is_feature_option(text: &str) -> bool {
     matches!(text, "-mcx16" | "-mno-cx16")
         || is_processor_option(text)
+        || text.strip_prefix(MSVC_ARCH).is_some_and(is_msvc_arch)
         || text
             .strip_prefix("-m")
             .and_then(|name| find(name, COMMAND_LINE_MASK))
@@ -1554,66 +1838,155 @@ pub(crate) fn is_processor_option(text: &str) -> bool {
 }
 
 /// How the compiler of `clang` reports a processor option for an x86-64
-/// target, if it reports it: its message, the note listing the valid names
-/// that follows it, and whether it is an error rather than a warning.
-/// Clang: "unknown target CPU", and `-mcpu=` "unsupported" for x86;
-/// GCC: "bad value", a processor only `-mtune=` takes or one without
-/// x86-64, and its deprecated `-mcpu=`.
-pub(crate) fn processor_option_fault(
-    text: &str,
-    clang: bool,
-) -> Option<(impl fmt::Display + '_, Option<impl fmt::Display>, bool)> {
-    use processors::Choice;
+/// target, if it reports it ([`processor_fault`]).
+pub(crate) fn processor_option_fault(text: &str, clang: bool) -> Option<ProcessorFault<'_>> {
     let (switch, name) = ["-march=", "-mtune=", "-mcpu="]
         .into_iter()
         .find_map(|prefix| Some((prefix, text.strip_prefix(prefix)?)))?;
+    processor_fault(switch, name, clang)
+}
+
+/// How a compiler reports a processor option, `switch` (`-march=`,
+/// `-mtune=` or `-mcpu=`) with `name`.
+pub(crate) struct ProcessorFault<'a> {
+    switch:            &'a str,
+    name:              &'a str,
+    clang:             bool,
+    kind:              FaultKind,
+    /// An error rather than a warning.
+    pub(crate) error:  bool,
+    /// The driver reports it (`gcc:`), rather than the compiler proper
+    /// (GCC's `cc1:`, Clang's front end, which names neither).
+    pub(crate) driver: bool,
+}
+
+#[derive(Clone, Copy)]
+enum FaultKind {
+    /// Clang refuses `-mcpu=` for x86.
+    ClangMcpu,
+    /// GCC's driver warns of its deprecated `-mcpu=`.
+    GccMcpu,
+    /// GCC's driver: no name after the switch.
+    Missing,
+    /// A build without LLVM cannot tell the host's processor.
+    NoHost,
+    /// The compiler's table refuses the name, or warns of it.
+    Choice(processors::Choice),
+}
+
+/// The fault of `switch` with `name` under the compiler of `clang`, if it
+/// has one: Clang's "unknown target CPU" and its unsupported `-mcpu=`; GCC's
+/// "bad value", a processor only `-mtune=` takes or one without x86-64, a
+/// deprecated processor, its deprecated `-mcpu=` (which reads as `-mtune=`,
+/// whose own fault the caller reports too) and a missing name, which Clang
+/// takes as no processor at all. `native` in a build without LLVM, which
+/// cannot tell the host's processor, is refused by name rather than taken
+/// as the baseline.
+pub(crate) fn processor_fault<'a>(
+    switch: &'a str,
+    name: &'a str,
+    clang: bool,
+) -> Option<ProcessorFault<'a>> {
+    use processors::Choice;
     let tune = switch != "-march=";
-    let choice = if name == "native" {
-        Choice::Macros(&[])
-    } else {
-        processors::choice(name, clang, tune)
+    let fault = |kind, error, driver| {
+        Some(ProcessorFault {
+            switch,
+            name,
+            clang,
+            kind,
+            error,
+            driver,
+        })
     };
-    let mcpu = switch == "-mcpu=";
-    let warning = processors::warning(name, clang, tune);
-    let message = move |f: &mut fmt::Formatter<'_>| match choice {
-        | _ if mcpu && clang => f.write_str("unsupported option '-mcpu=' for target"),
-        | _ if mcpu => f.write_str("'-mcpu=' is deprecated; use '-mtune=' or '-march=' instead"),
-        | _ if clang => write!(f, "unknown target CPU '{name}'"),
-        | Choice::Macros(_) => f.write_str(warning.unwrap_or_default()),
-        | Choice::TuneOnly => write!(f, "'{name}' CPU can be used only for '-mtune=' switch"),
-        | Choice::NotX86_64 =>
-            f.write_str("CPU you selected does not support x86-64 instruction set"),
-        | Choice::Unknown => write!(f, "bad value '{name}' for '{switch}' switch"),
-    };
-    let listed = !mcpu && matches!(choice, Choice::Unknown);
-    let note = move |f: &mut fmt::Formatter<'_>| {
-        if clang {
-            write!(
-                f,
-                "valid target CPU values are: {}",
-                processors::valid(clang, tune)
-            )
+    if switch == "-mcpu=" {
+        return if clang {
+            fault(FaultKind::ClangMcpu, true, true)
         } else {
-            write!(
-                f,
-                "valid arguments to '{switch}' switch are: {}",
-                processors::valid(clang, tune)
-            )
-        }
-    };
-    match (mcpu, choice) {
-        // Clang refuses `-mcpu=` for x86; GCC warns of it and reads it as
-        // `-mtune=`, refusing a name that one would.
-        | (true, _) if clang => Some((fmt::from_fn(message), None, true)),
-        | (true, Choice::Macros(_)) => Some((fmt::from_fn(message), None, false)),
+            fault(FaultKind::GccMcpu, false, true)
+        };
+    }
+    if name.is_empty() {
+        return if clang {
+            None
+        } else {
+            fault(FaultKind::Missing, true, true)
+        };
+    }
+    if name == "native" {
+        return if cfg!(feature = "native") {
+            None
+        } else {
+            fault(FaultKind::NoHost, true, false)
+        };
+    }
+    let choice = processors::choice(name, clang, tune);
+    match choice {
+        | Choice::Macros(_) if processors::warning(name, clang, tune).is_none() => None,
         // GCC's deprecated processors (`knl`) and `-mtune=x86-64`.
-        | (false, Choice::Macros(_)) =>
-            warning.map(|_| (fmt::from_fn(message), None::<fmt::FromFn<_>>, false)),
-        | _ => Some((
-            fmt::from_fn(message),
-            listed.then(|| fmt::from_fn(note)),
-            true,
-        )),
+        | Choice::Macros(_) => fault(FaultKind::Choice(choice), false, false),
+        | _ => fault(FaultKind::Choice(choice), true, false),
+    }
+}
+
+impl ProcessorFault<'_> {
+    /// GCC driver's error for `switch` without a name.
+    pub(crate) const fn missing(switch: &str) -> ProcessorFault<'_> {
+        ProcessorFault {
+            switch,
+            name: "",
+            clang: false,
+            kind: FaultKind::Missing,
+            error: true,
+            driver: true,
+        }
+    }
+
+    /// The note that follows the message: the valid names, after an unknown
+    /// one.
+    pub(crate) fn note(&self) -> Option<impl fmt::Display + '_> {
+        let tune = self.switch != "-march=";
+        matches!(self.kind, FaultKind::Choice(processors::Choice::Unknown)).then(move || {
+            fmt::from_fn(move |f| {
+                let valid = processors::valid(self.clang, tune);
+                if self.clang {
+                    write!(f, "valid target CPU values are: {valid}")
+                } else {
+                    write!(
+                        f,
+                        "valid arguments to '{}' switch are: {valid}",
+                        self.switch
+                    )
+                }
+            })
+        })
+    }
+}
+
+impl fmt::Display for ProcessorFault<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use processors::Choice;
+        let (switch, name) = (self.switch, self.name);
+        let tune = switch != "-march=";
+        match self.kind {
+            | FaultKind::ClangMcpu => f.write_str("unsupported option '-mcpu=' for target"),
+            | FaultKind::GccMcpu =>
+                f.write_str("'-mcpu=' is deprecated; use '-mtune=' or '-march=' instead"),
+            | FaultKind::Missing => write!(f, "missing argument to '{switch}'"),
+            | FaultKind::NoHost => write!(
+                f,
+                "'{switch}native' is not supported: the host processor is not known to this build"
+            ),
+            | FaultKind::Choice(_) if self.clang => write!(f, "unknown target CPU '{name}'"),
+            | FaultKind::Choice(Choice::Macros(_)) =>
+                f.write_str(processors::warning(name, self.clang, tune).unwrap_or_default()),
+            | FaultKind::Choice(Choice::TuneOnly) =>
+                write!(f, "'{name}' CPU can be used only for '-mtune=' switch"),
+            | FaultKind::Choice(Choice::NotX86_64) =>
+                f.write_str("CPU you selected does not support x86-64 instruction set"),
+            | FaultKind::Choice(Choice::Unknown) =>
+                write!(f, "bad value '{name}' for '{switch}' switch"),
+        }
     }
 }
 
