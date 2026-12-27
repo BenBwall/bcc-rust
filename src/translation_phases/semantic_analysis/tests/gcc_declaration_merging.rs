@@ -274,4 +274,10 @@ fn copies_of_a_function_pointer_s_own_attributes_are_carried() {
     assert_eq!(kinds(copied, CompilerIdentity::Gcc), []);
     let plain = copied.replace("__attribute__((copy(src))) ", "");
     assert!(!kinds(&plain, CompilerIdentity::Gcc).is_empty());
+    // Onto a function GCC ignores the copy with its warning, as from any
+    // variable.
+    let onto_function = "void (*src)(void) __attribute__((noreturn));\n__attribute__((copy(src))) \
+                         void dst(void);\n";
+    let found = kinds(onto_function, CompilerIdentity::Gcc);
+    assert!(!found.is_empty() && !refused(onto_function), "{found:?}");
 }
