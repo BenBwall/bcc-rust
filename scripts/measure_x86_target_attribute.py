@@ -18,10 +18,14 @@ compiler does with a probe:
   features through each feature's own macro, and told apart the same way with
   `-mno-implied`.
 - A processor's features are Clang's `target-features` for `arch=cpu` and
-  GCC's macros for `-march=cpu`; its LLVM name is Clang's `target-cpu`.
+  GCC's macros for `-march=cpu`, without those GCC gives it only as another
+  feature's default: one that `-march=cpu` with every feature bringing it
+  turned off lacks (LZCNT with ABM on `amdfam10`, CRC32 with SSE4.2). Its
+  LLVM name is Clang's `target-cpu`.
 - The feature an x86 builtin of src/builtins/x86.rs needs is the one Clang
   names when a call with operands of its signature stands in a function
-  without it ("needs target feature").
+  without it ("needs target feature"); one Clang does not know (GCC's or
+  bcc's own) keeps the feature the table records for it.
 
 Pass `--cc1` the `cc1` of GCC 14.2 for x86_64-linux-gnu (as
 scripts/update_gcc_target_macros.py does) and `--clang` the pinned Clang.
@@ -142,6 +146,9 @@ def builtin_features(probe):
         elif kind == "VectorPointer":
             types[name] = ("%s%s __attribute__((vector_size(%d))) *" % (const, scalar, int(a[1]) * SIZES[scalar]), "0")
     found = {}
+    table = OUT.read_text() if OUT.exists() else ""
+    names = {constant(n): n for n in re.findall(r'Feature \{ name: "([^"]+)"', table)}
+    recorded = {name: names[c] for name, c in re.findall(r'^    \("(\w+)", (\w+)\),$', table, re.M)}
     source = probe.dir / "builtin.c"
     for name, params, args in re.findall(r'x86\(Id::\w+, "(\w+)", \w+, &\[([^\]]*)\], &\[([^\]]*)\]\)', registry):
         params = [p.strip() for p in params.split(",") if p.strip()]
@@ -159,6 +166,13 @@ def builtin_features(probe):
         source.write_text("void f(void) { %s (void)%s(%s); }\n" % (" ".join(decls), name, ", ".join(values)))
         out = subprocess.run([probe.clang, "--target=" + TRIPLE, "-c", "-w", str(source), "-o", "/dev/null"],
                              capture_output=True, text=True)
+        # A builtin of GCC's or bcc's alone (`__builtin_ia32_rdseed_di_step`,
+        # `__bcc_builtin_ia32_sha1rnds4`) has no Clang feature to measure; it
+        # keeps the one the table records for it, if any.
+        if "unknown builtin" in out.stderr or "undeclared function" in out.stderr:
+            if name in recorded:
+                found[name] = recorded[name]
+            continue
         m = re.search(r"needs target feature (\S+)", out.stderr)
         assert out.returncode == 0 or m, (name, out.stderr)
         if m:
@@ -221,7 +235,17 @@ def measure(probe):
             row["llvm_tune"] = name
         if ga is None:
             found = probe.gcc_macros(["-march=" + name])
-            row["gcc"] = sorted(d for d, m in own.items() if m in found)
+            have = {d for d, m in own.items() if m in found}
+            # A feature the processor has only as the default of another
+            # (LZCNT with ABM, CRC32 with SSE4.2) goes when every feature
+            # that brings it is turned off; the row keeps the processor's
+            # own, and bcc adds the defaults of those as GCC does.
+            for d in sorted(have):
+                bringers = sorted(n for n in have if d in gcc.get(n, (set(), set()))[1])
+                if bringers and own[d] not in probe.gcc_macros(
+                        ["-march=" + name, *("-mno-" + n for n in bringers)]):
+                    have.discard(d)
+            row["gcc"] = sorted(have)
         if any(row[k] for k in ("gcc_arch", "gcc_tune", "clang_arch", "clang_tune")):
             cpus.append(row)
     # Check `no-` against Clang's own reading: it turns off what needs the

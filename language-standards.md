@@ -7638,17 +7638,29 @@ which its `arch=` refuses, those its `-march=` macros name.
   `aes`, `x86-64-v2` brings `crc32`), which the identity's compiler may have
   off: GCC keeps VAES and VPCLMULQDQ after `-mno-avx2`, `-mno-xsave` or
   `-mno-aes`. bcc closes the feature list it hands LLVM under that graph,
-  measured from the pinned Clang's `-cc1` into
+  read from the pinned LLVM's own subtarget (the features its
+  `MCSubtargetInfo` ends with, so `avx10.1-512` implies the AVX-512 family;
+  `scripts/x86_llvm_subtarget.cpp`) into
   `src/target/x86_features/processors/llvm.rs` (implications without
-  Clang's own defaults, and what each processor name brings): a feature on
-  whose closure leaves the compiler's features is turned off instead, and
-  everything the processor name brings beyond what stays on is turned off
-  explicitly. This holds on the command line, in `target` attributes and
-  pragmas, `target_clones`, `-march=native` and `/arch:`, and a unit test
-  checks, by applying each list as LLVM does, that LLVM's features stay
-  within the compiler's for every processor, feature and order under both
-  identities. The one implication kept is AVX-512 Foundation's FMA and
-  F16C, whose EVEX forms AVX512F has and GCC 14 emits under `-mno-fma` too.
+  Clang's own front-end defaults, and what each processor name brings): a
+  feature on whose closure leaves the compiler's features is turned off
+  instead, and everything the processor name brings beyond what stays on
+  is turned off explicitly. This holds on the command line, in `target`
+  attributes and pragmas, `target_clones`, `-march=native` and `/arch:`,
+  and a unit test checks, by applying each list as LLVM does, that LLVM's
+  features stay within what the reference compiler recorded for every
+  cell: every processor with every feature off on the command line (both
+  orders), in GCC's `target("arch=NAME,no-FEATURE")` and `#pragma GCC
+  target("no-FEATURE")` for every feature GCC's `target` takes, and in
+  Clang's for every feature Clang's takes, against what LLVM's subtarget
+  ends with for Clang's own function. Two exceptions are deliberate. The
+  first is AVX-512 Foundation's FMA and F16C (`covered_by` in
+  `src/target/x86_features.rs`): LLVM's back end has `avx512f` imply both,
+  so it cannot have AVX512F without them, and their instructions are
+  AVX512F's own EVEX forms, which GCC 14 emits under `-mavx512f -mno-fma`
+  too (VEX `vfmadd132sd` after `-march=skylake-avx512 -mno-fma`,
+  `vcvtps2ph` after `-mno-f16c`). The second is `cmpxchg16b`, which bcc
+  decides from `-mcx16` and the processor apart from the rest.
   The macros stay the compiler's: `__VAES__` after `-mno-avx2` under GCC,
   whose intrinsics bcc writes over the 128-bit AES and PCLMUL instructions,
   so they need nothing LLVM's `vaes` implies.
@@ -7657,9 +7669,16 @@ which its `arch=` refuses, those its `-march=` macros name.
   over the command line's features as they came out, so a feature `-march=`
   brought by default stays (`-march=haswell` with `#pragma GCC
   target("no-sse4.2")` keeps `__CRC32__`, `-march=knl` with `no-avx512f`
-  keeps `__EVEX512__`), while `target("arch=NAME,no-FEATURE")` gives what
-  `-march=NAME -mno-FEATURE` gives. GCC's `__FP_FAST_FMA` and
-  `__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16` follow the command line only.
+  keeps `__EVEX512__`), while `target("arch=NAME,no-FEATURE")` takes from
+  `arch=NAME` what GCC's does, for every feature GCC's `target` takes and
+  over every feature macro. A processor's feature that GCC gives it only as
+  another feature's default goes with that feature (2026-12-27):
+  `arch=amdfam10,no-abm` has no LZCNT or POPCNT, `arch=bdver4,no-abm` no
+  LZCNT, as in GCC 14, where bcc kept both and handed LLVM `+lzcnt`.
+  `table.rs` keeps each GCC processor's own features, those `-march=NAME`
+  keeps with every feature that brings them turned off. GCC's
+  `__FP_FAST_FMA` and `__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16` follow the
+  command line only.
 - **Inlining refusals.** When Clang refuses to inline an `always_inline`
   function into one without its features, it names the first the caller
   lacks of those the callee's `target` names, as written, then of its

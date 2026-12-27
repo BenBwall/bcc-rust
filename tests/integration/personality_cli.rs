@@ -13640,6 +13640,20 @@ int g(void) { switch ((enum e)B) { case A: return 1; } return 0; }
             });
             assert_eq!(stderr(&output), expected, "{options:?}");
         }
+        // For each source, as clang-cl builds its job: the invalid `/arch:`
+        // first, then `/vlen=`, then `/JMC`.
+        let output = directory.bcc(
+            "--clang-cl-mode",
+            &["/arch:SSE2", "/vlen=256", "/JMC", "/c", "x.c", "empty.c"],
+        );
+        succeeds(&output);
+        let job = "clang-cl: warning: ignoring invalid /arch: argument 'SSE2'; for 64-bit \
+                   expected one of AVX, AVX10.1, AVX10.2, AVX2, AVX512, AVX512F \
+                   [-Wunused-command-line-argument]\nclang-cl: warning: invalid argument \
+                   '/vlen=256' not allowed with '/arch:SSE2' [-Woption-ignored]\nclang-cl: \
+                   warning: /JMC requires debug info. Use '/Zi', '/Z7' or debug options that \
+                   enable debugger's stepping function; option ignored [-Woption-ignored]\n";
+        assert_eq!(stderr(&output), job.repeat(2));
         // `cl`: the documented macros alone, of those clang-cl defines for
         // `/arch:AVX512`, listed through a probe.
         let probed: Vec<&str> = [
