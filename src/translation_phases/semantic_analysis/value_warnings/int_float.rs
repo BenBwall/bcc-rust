@@ -57,27 +57,34 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if self.target_format(target).is_none() {
             return;
         }
-        // A converted comma's value is its right operand's, checked as
-        // itself (`CheckCommaOperand`); a `?:` arm's comma is not.
+        // A converted comma's value is its right operand's, checked as a
+        // whole (`CheckCommaOperand` calls `CheckImplicitConversion`, which
+        // does not split a `?:` into its arms); a `?:` arm's comma is not.
         let mut source = source;
-        while let E::Parenthesized { expression }
-        | E::Binary {
-            operator: crate::translation_phases::parsing::syntax::BinaryOperator::Comma,
-            right_expression: expression,
-            ..
-        } = source.expression.kind
-        {
-            source = self.expression_info(expression);
+        let mut through_comma = false;
+        loop {
+            match source.expression.kind {
+                | E::Parenthesized { expression } => source = self.expression_info(expression),
+                | E::Binary {
+                    operator: crate::translation_phases::parsing::syntax::BinaryOperator::Comma,
+                    right_expression,
+                    ..
+                } => {
+                    through_comma = true;
+                    source = self.expression_info(right_expression);
+                },
+                | _ => break,
+            }
         }
         let mut pending = crate::util::bump::ArenaVec::new_in(self.scratch);
         pending.push(source);
         while let Some(source) = pending.pop() {
             let e = self.selected_operand(source.expression);
             let (c, then_expression) = match e.kind {
-                | E::Conditional(c) => (c, c.then_expression),
+                | E::Conditional(c) if !through_comma => (c, c.then_expression),
                 // The omitted operand is the condition's value.
                 // GNU extension: GCC manual, "Conditionals".
-                | E::OmittedConditional(c) => (c, c.condition_expression),
+                | E::OmittedConditional(c) if !through_comma => (c, c.condition_expression),
                 | _ => {
                     let source = if std::ptr::eq(e, source.expression) {
                         source
@@ -139,7 +146,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // value out of the integer's range or shifts past the width, nor a
         // comma or a null pointer comparison, which are no such expression.
         // C99: §6.6 paragraphs 3 and 6, p. 95; PDF p. 107.
-        let integer = integer.filter(|_| !self.refused_constant(source.expression));
+        // Nor is one that reads an object: a `const` object bcc folds is no
+        // integer constant expression in C (§6.6p6).
+        let integer = integer.filter(|_| {
+            !self.refused_constant(source.expression)
+                && !self.reads_object(source.expression)
+                && !self.undefined_to_check_ice(source.expression)
+        });
         let Some(value) = integer.filter(|value| value.wide.is_none()) else {
             return;
         };
@@ -253,6 +266,105 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
         }
         call
+    }
+
+    /// Whether `CheckICE` refuses `e` for an undefined operation: a
+    /// quotient of a type's minimum over -1 (`IK_ICEIfUnevaluated`), or a
+    /// builtin call whose argument folds through an undefined operation,
+    /// whose evaluation (`CheckEvalInICE`) then fails.
+    /// C99: §6.6 paragraphs 4 and 6, p. 95; PDF p. 107.
+    fn undefined_to_check_ice(&self, e: &'tu Expression<'tu>) -> bool {
+        use super::super::expressions::ConstantFolding as F;
+        let mut pending = crate::util::bump::ArenaVec::new_in(self.scratch);
+        pending.push(e);
+        while let Some(e) = pending.pop() {
+            if self.expression_info(e).folding == F::UndefinedQuotient {
+                return true;
+            }
+            match e.kind {
+                | E::Parenthesized { expression } => pending.push(expression),
+                | E::Unary {
+                    operand_expression, ..
+                }
+                | E::Cast {
+                    operand_expression, ..
+                } => pending.push(operand_expression),
+                | E::Binary {
+                    left_expression,
+                    right_expression,
+                    ..
+                } => {
+                    pending.push(left_expression);
+                    pending.push(right_expression);
+                },
+                | E::Conditional(c) => {
+                    pending.push(c.condition_expression);
+                    pending.push(c.then_expression);
+                    pending.push(c.else_expression);
+                },
+                | E::Call { arguments, .. } => {
+                    if arguments
+                        .iter()
+                        .any(|&argument| self.expression_info(argument).folding.exceptional())
+                    {
+                        return true;
+                    }
+                    pending.extend(arguments.iter().copied());
+                },
+                | _ => {},
+            }
+        }
+        false
+    }
+
+    /// Whether `e` reads an object (a `const` one bcc folds) outside an
+    /// operand that is not evaluated: no integer constant expression may.
+    /// C99: §6.6 paragraph 6, p. 95; PDF p. 107.
+    pub(in crate::translation_phases::semantic_analysis) fn reads_object(
+        &self,
+        e: &'tu Expression<'tu>,
+    ) -> bool {
+        let mut pending = crate::util::bump::ArenaVec::new_in(self.scratch);
+        pending.push(e);
+        while let Some(e) = pending.pop() {
+            match e.kind {
+                // A C23 named constant (a `constexpr` object) may be an
+                // integer constant expression's operand (C23 §6.6p8).
+                | E::Identifier(_) =>
+                    if self.expression_info(e).binding.is_some_and(|binding| {
+                        matches!(
+                            self.bindings[binding].kind,
+                            super::super::BindingKind::Object
+                                | super::super::BindingKind::Parameter
+                        ) && !self.named_objects.contains_key(&binding)
+                    }) {
+                        return true;
+                    },
+                | E::Parenthesized { expression } => pending.push(expression),
+                | E::Unary {
+                    operand_expression, ..
+                }
+                | E::Cast {
+                    operand_expression, ..
+                } => pending.push(operand_expression),
+                | E::Binary {
+                    left_expression,
+                    right_expression,
+                    ..
+                } => {
+                    pending.push(left_expression);
+                    pending.push(right_expression);
+                },
+                | E::Conditional(c) => {
+                    pending.push(c.condition_expression);
+                    pending.push(c.then_expression);
+                    pending.push(c.else_expression);
+                },
+                | E::Call { arguments, .. } => pending.extend(arguments.iter().copied()),
+                | _ => {},
+            }
+        }
+        false
     }
 
     /// The format of `target`, when it is a real floating type.

@@ -611,6 +611,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// tell the two apart; the others that take this path report both as a
     /// value that loses bits.
     fn clang_constant_conversion(&mut self, narrowing: Narrowing, e: &'tu Expression<'tu>) {
+        // A value bcc folds through a `__builtin_constant_p` Clang's
+        // evaluator leaves unanswered outside a constant context is none to
+        // check; a `?:` whose condition asks one is split into its arms
+        // before this.
+        if self.unfolded_query(e) {
+            return;
+        }
         let info = self.expression_info(e);
         let Some(value) = info.integer.filter(|value| value.wide.is_none()) else {
             return;
