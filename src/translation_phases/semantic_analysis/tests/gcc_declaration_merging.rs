@@ -281,3 +281,46 @@ fn copies_of_a_function_pointer_s_own_attributes_are_carried() {
     let found = kinds(onto_function, CompilerIdentity::Gcc);
     assert!(!found.is_empty() && !refused(onto_function), "{found:?}");
 }
+
+/// GCC's `copy` gives what it is written on the attributes of the type of
+/// what it names, or of the type that points to: from a pointer to a
+/// packed structure GCC packs a member, and from a pointer to a `hardbool`
+/// or `designated_init` type it rejects the copy. No such class is
+/// measured, so each is refused naming `copy`.
+#[test]
+fn copies_carrying_a_pointee_type_s_attributes_are_refused() {
+    for source in [
+        "struct __attribute__((packed)) P { char c; int i; };\nstruct P *src;\nstruct T { char c; \
+         __attribute__((copy(src))) struct P *m; };\n",
+        "struct __attribute__((packed)) P { char c; int i; };\ntypedef struct P *PP;\nPP \
+         src;\nstruct T { char c; __attribute__((copy(src))) int *m; };\n",
+        "typedef char HB __attribute__((hardbool));\nHB *src;\n__attribute__((copy(src))) char \
+         *dst;\n",
+        "struct __attribute__((designated_init)) DS { int i; };\nstruct DS \
+         *src;\n__attribute__((copy(src))) struct DS *dst;\n",
+        "struct P;\nstruct P *src;\nstruct __attribute__((packed)) P { char c; int i; };\nstruct \
+         T { char c; __attribute__((copy(src))) struct P *m; };\n",
+    ] {
+        assert!(refused(source), "{source}");
+    }
+}
+
+/// What a source's type carries is read from the source's own declaration:
+/// an unrelated typedef with attributes over the same type changes nothing.
+#[test]
+fn an_unrelated_attributed_typedef_does_not_taint_a_copy() {
+    for source in [
+        "typedef int printf_like(const char *, ...) __attribute__((format(printf, 1, 2)));\nint \
+         __impl(const char *fmt, ...) { return 0; }\nextern __typeof(__impl) alias_name \
+         __attribute__((alias(\"__impl\"), copy(__impl)));\n",
+        "typedef void (*FPA)(void) __attribute__((aligned(16)));\nvoid \
+         (*src)(void);\n__attribute__((copy(src))) void (*dst)(void);\n",
+    ] {
+        assert!(!refused(source), "{source}");
+    }
+    // A source declared through the attributed typedef carries it.
+    assert!(refused(
+        "typedef int printf_like(const char *, ...) __attribute__((format(printf, 1, \
+         2)));\nprintf_like *src;\n__attribute__((copy(src))) int (*dst)(const char *, ...);\n"
+    ));
+}
