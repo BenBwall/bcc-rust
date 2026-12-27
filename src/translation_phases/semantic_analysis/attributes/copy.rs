@@ -518,7 +518,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
 
     /// Whether the variable `source` holds a function type and carries
     /// anything GCC's `copy` would carry from it: an attribute on any of its
-    /// declarations (one there may be the function type's), a `noreturn`
+    /// declarations that GCC gives the function type, a `noreturn`
     /// bcc records for it, or a function type a typedef with attributes
     /// declared. bcc measures no copy from such a variable and refuses it
     /// (the closed-world rule); one carrying nothing changes nothing.
@@ -540,10 +540,19 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if self.bindings[source].kind != BindingKind::Object {
             return typedef;
         }
-        let entity = self.entity_of(source);
-        typedef
-            || self.attributes.written_lists.contains_key(&entity)
-            || self.functions.emission.noreturn.contains_key(&source)
+        if typedef || self.functions.emission.noreturn.contains_key(&source) {
+            return true;
+        }
+        // An attribute GCC takes on an ordinary variable is the variable's
+        // (its alignment, section, ...: measured); any other written on it
+        // reaches the function type.
+        let mut lists = ArenaVec::new_in(self.scratch);
+        self.copied_lists(source, COPY_DEPTH, &mut lists);
+        lists.iter().any(|list| {
+            self.written_attributes(list)
+                .iter()
+                .any(|written| written.name != "copy" && !variable_attribute(written.name))
+        })
     }
 
     /// The attribute lists the entity of `binding` was declared with, in
@@ -1141,6 +1150,19 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | Some(_) => CopiedEffect::Applied,
         }
     }
+}
+
+/// Whether GCC 14 takes the attribute `name` on an ordinary variable (it
+/// copies it, ignores it on a copy, or it is one of the variable's own),
+/// rather than on the function type a variable may hold.
+fn variable_attribute(name: &str) -> bool {
+    !matches!(name, "const" | "noreturn" | "volatile")
+        && (catalog::gcc_copies(CopyKind::Variable, name)
+            || catalog::gcc_copy_unmatched(CopyKind::Variable, name)
+            || matches!(
+                name,
+                "deprecated" | "unavailable" | "weak" | "visibility" | "alias" | "weakref" | "copy"
+            ))
 }
 
 /// What GCC's `copy` carries to a member that has no effect on one in bcc,
