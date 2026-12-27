@@ -4687,6 +4687,30 @@ constructor or destructor copied onto a function with parameters, which
 bcc does not run; a typedef whose source carries more than `aligned`
 (GCC rejects `section` there). `__has_attribute(copy)` answers GCC's 1.
 
+The rule is closed-world: bcc carries `copy` only for the classes of
+source and destination the generator measures and the replay test covers
+(a function onto a function; a variable of a type holding no function type
+onto a variable or a member, or a typedef; the type positions above). Any
+other source that carries an attribute, on any of its declarations or in
+its type, is refused naming `copy`. That covers a variable holding a
+function type (a pointer to a function, an array of them, through a
+typedef), whose pointee's attributes GCC carries (`noreturn`, `format`,
+`nonnull`, `sentinel`, `warn_unused_result`, `access`, `format_arg`,
+`assume_aligned`, `alloc_align`, `returns_nonnull`, ...). It also covers a
+function declared through a typedef with attributes. A source carrying no
+attribute at all changes nothing, as in GCC. The "carries anything" test
+reads the attributes of every declaration of the source, merged. It also
+reads the source's type: a structure's, union's or enumeration's
+attributes, through one pointer and through `_Atomic` and qualifiers, and
+every function type it holds through pointers, arrays, results and
+parameters. A typedef's alignment, a vector or a `mode` carry nothing
+(measured). bcc acts on none of `nonnull` on a function pointer,
+`returns_nonnull` on one, `sentinel`, `warn_unused_result`, `access`,
+`format_arg`, `assume_aligned`, `alloc_align`, or `format` on a member
+even when they are written. A copy of them onto a function is the written
+attribute's (nothing more); from a function pointer or onto a member it is
+refused under the closed-world rule.
+
 The rule under GCC's identity: `copy` gives GCC 14's effect, or behaves
 exactly as the same attribute written on the destination does in bcc (for
 what bcc does not act on or does not diagnose even when written: `cold`,
