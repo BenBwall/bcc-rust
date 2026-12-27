@@ -324,3 +324,36 @@ fn an_unrelated_attributed_typedef_does_not_taint_a_copy() {
          2)));\nprintf_like *src;\n__attribute__((copy(src))) int (*dst)(const char *, ...);\n"
     ));
 }
+
+/// GCC's `copy` reads one type of its source's: a variable's own type or
+/// the one it points to, a function's own function type; never a
+/// parameter's or the result's, an array's element or what a pointer to a
+/// pointer reaches (the effect list's `level.` probes). What those carry
+/// changes nothing and refuses nothing.
+#[test]
+fn copy_reads_only_the_levels_gcc_reads() {
+    let packed = "struct __attribute__((packed)) P { char c; int i; };\n";
+    for source in [
+        "long __impl(struct P *a) { return 0; }\nextern __typeof(__impl) impl \
+         __attribute__((alias(\"__impl\"), copy(__impl)));\n",
+        "struct P *__impl(void) { return 0; }\nextern __typeof(__impl) impl \
+         __attribute__((alias(\"__impl\"), copy(__impl)));\n",
+        "void src(struct P);\nstruct T { char c; __attribute__((copy(src))) char *m; \
+         };\n_Static_assert(__builtin_offsetof(struct T, m) == 8, \"\");\n",
+        "struct P **src;\nstruct T { char c; __attribute__((copy(src))) char *m; \
+         };\n_Static_assert(__builtin_offsetof(struct T, m) == 8, \"\");\n",
+        "struct P *src[2];\nstruct T { char c; __attribute__((copy(src))) char *m; \
+         };\n_Static_assert(__builtin_offsetof(struct T, m) == 8, \"\");\n",
+        "void (*src)(struct P *);\nstruct T { char c; __attribute__((copy(src))) char *m; \
+         };\n_Static_assert(__builtin_offsetof(struct T, m) == 8, \"\");\n",
+    ] {
+        let unit = format!("{packed}{source}");
+        assert_eq!(kinds(&unit, CompilerIdentity::Gcc), [], "{unit}");
+    }
+    // Its own function type GCC reads: a typedef's `format` there is not
+    // measured, and refused.
+    assert!(refused(
+        "typedef int F(const char *, ...) __attribute__((format(printf, 1, 2)));\nF src;\nint \
+         dst(const char *, ...) __attribute__((copy(src)));\n"
+    ));
+}
