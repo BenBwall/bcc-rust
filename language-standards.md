@@ -4702,7 +4702,8 @@ them, written by `scripts/gcc_copy_effects.py` from its kept cases: a
 structure's `aligned` or `packed`, an enumeration's `packed` and a union's
 `aligned` on the source's own type, a structure's `aligned` through one
 pointer or as an array's element, and a typedef's `aligned` or
-`vector_size`, each onto a variable, a member, a typedef or a type position.
+`vector_size`, each onto a variable, a member, a typedef or a type position,
+and onto a bit-field where the source carries nothing else.
 Any other source carrying an attribute in its type is refused naming
 `copy`, as is a function source whose type carries any. So is a variable
 holding a function type with an attribute on its declarations that GCC
@@ -4718,8 +4719,7 @@ on the function or pointer type), pointers to pointers and arrays of
 function pointers, `pure` or `const` through a typedef, a tag's or
 typedef's `may_alias`, `deprecated` or `transparent_union`, a `mode`
 typedef, a `weak`, `vector_size` or `mode` source onto a typedef or a
-parameter, an aligned structure onto a block-scope `extern`, and any such
-source onto a bit-field. GCC's "'packed' attribute ignored" warnings for a
+parameter, and an aligned structure onto a block-scope `extern`. GCC's "'packed' attribute ignored" warnings for a
 packed structure or enumeration object copied onto a member or a
 block-scope `extern` are not given; the code is the same. bcc acts on none
 of `nonnull` on a function pointer, `returns_nonnull` on one, `sentinel`,
