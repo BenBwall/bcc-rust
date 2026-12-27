@@ -60,6 +60,16 @@ class ReaderTests(unittest.TestCase):
             self.assertTrue(expected.strip(), name)
             self.assertRegex(source, r"copy(__)?\(", name)
 
+    def test_the_type_table_is_the_kept_cases_classes(self):
+        names = effects.case_names(effects.FIXTURE.read_text())
+        self.assertEqual(effects.TYPE_TABLE.read_text(), effects.render_types(names))
+
+    def test_type_rows_come_from_named_and_addressed_sources_only(self):
+        names = ["layout.ptr_tag_al16.deref.member", "layout.ptr_tag_al16.name.member",
+                 "layout.tag_packed.name.bitfield", "position.vector.gnu_pointer", "shape.al.gnu_before"]
+        self.assertEqual(effects.type_rows(names), [
+            ("aligned", "struct*", "Member"), ("vector_size", "typedef", "Type")])
+
 
 if __name__ == "__main__":
     unittest.main()

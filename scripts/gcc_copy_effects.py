@@ -29,6 +29,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = ROOT / "tests" / "fixtures" / "semantic" / "gcc-copy-effects.list"
+TYPE_TABLE = (ROOT / "src" / "translation_phases" / "semantic_analysis" / "attributes" / "catalog"
+              / "copy_types.rs")
 OPTIONS = ["-std=gnu2x", "-O0", "-fcf-protection=none", "-w", "-S", "-o", "-"]
 
 # Layout: sources of an alignment or packing, against destinations.
@@ -300,6 +302,108 @@ POSITIONS = {
     "enum_definition": "enum __attribute__((copy(src))) E { X } dst;",
     "parameter_pointer": "void g(int * __attribute__((copy(src))) q);\nint dst;",
 }
+
+# The attributes the type of each source above carries, and where: on the
+# structure, union or enumeration it is ("struct"), points to ("struct*") or
+# holds as array elements ("struct[]"), or on its typedef ("typedef"); bcc
+# reads them from the source's declaration (`attributes/copy/marks.rs`).
+# Every (attribute, place, destination) a kept case covers is a class bcc
+# may carry (`catalog/copy_types.rs`, written from them); bcc refuses a
+# `copy` from a source whose type carries anything else.
+TYPE_MARKS = {
+    "layout.tag_al16": [("aligned", "struct")],
+    "layout.tag_packed": [("packed", "struct")],
+    "layout.tag_pk_al2": [("packed", "struct"), ("aligned", "struct")],
+    "layout.ptr_tag_al16": [("aligned", "struct*")],
+    "layout.arr_tag_al16": [("aligned", "struct[]")],
+    "layout.typedef_int_al8": [("aligned", "typedef")],
+    "layout.typedef_tag_al16": [("aligned", "struct")],
+    "layout.typedef_struct_al16": [("aligned", "struct")],
+    "layout.tag_al16_var_al64": [("aligned", "struct")],
+    "layout.enum_packed": [("packed", "enum")],
+    "layout.union_al8": [("aligned", "union")],
+    "layout.vec16": [("vector_size", "typedef")],
+    "layout.var_al4_tag_al16": [("aligned", "struct")],
+    "layout.qual_tag_al16": [("aligned", "struct")],
+    "layout.atomic_tag_al16": [("aligned", "struct")],
+    "layout.tag_after_al": [("aligned", "struct")],
+    "shape.vector": [("vector_size", "typedef")],
+    "shape.vectoral": [("vector_size", "typedef")],
+    "position.tag_al16": [("aligned", "struct")],
+    "position.tag_packed": [("packed", "struct")],
+    "position.pointer_tag_al16": [("aligned", "struct*")],
+    "position.typedef_al16": [("aligned", "typedef")],
+    "position.vector": [("vector_size", "typedef")],
+}
+# The kind of destination each layout destination is; a bit-field's copy
+# bcc refuses whatever it carries.
+LAYOUT_DESTINATION_KINDS = {
+    "var": "Variable", "var_int": "Variable", "var_double": "Variable", "array_var": "Variable",
+    "var_after": "Variable", "member": "Member", "member_char": "Member", "member_after": "Member",
+    "struct_def": "Type", "struct_def_after": "Type", "typedef": "Typedef",
+}
+MARK_LEVELS = {
+    "struct": "MarkLevel::Tag(MarkTag::Struct, TagDepth::Direct)",
+    "union": "MarkLevel::Tag(MarkTag::Union, TagDepth::Direct)",
+    "enum": "MarkLevel::Tag(MarkTag::Enum, TagDepth::Direct)",
+    "struct*": "MarkLevel::Tag(MarkTag::Struct, TagDepth::Pointer)",
+    "struct[]": "MarkLevel::Tag(MarkTag::Struct, TagDepth::Element)",
+    "typedef": "MarkLevel::Typedef",
+}
+
+
+def type_rows(names):
+    """The measured (attribute, place, destination) classes the kept cases
+    `names` cover: a layout case naming its source plainly or by address, a
+    shape case (onto a variable) or a position case (onto a type)."""
+    rows = set()
+    for name in names:
+        family, source, rest = (name.split(".", 2) + ["", ""])[:3]
+        marks = TYPE_MARKS.get(f"{family}.{source}")
+        if not marks:
+            continue
+        if family == "layout":
+            argument, destination = rest.split(".", 1)
+            kind = LAYOUT_DESTINATION_KINDS.get(destination)
+            if argument not in ("name", "addr") or kind is None:
+                continue
+        elif family == "shape":
+            kind = "Variable"
+        elif family == "position":
+            kind = "Type"
+        else:
+            continue
+        rows.update((attribute, place, kind) for attribute, place in marks)
+    return sorted(rows)
+
+
+def render_types(names):
+    """`catalog/copy_types.rs` for the kept cases `names`."""
+    rows = ""
+    for attribute, place, kind in type_rows(names):
+        items = [f'"{attribute}"', MARK_LEVELS[place], f"CopyDestination::{kind}"]
+        # As rustfmt lays a tuple out: on one line while its items fit in 60.
+        if len(", ".join(items)) <= 60:
+            rows += f'    ({", ".join(items)}),\n'
+        else:
+            rows += "    (\n" + "".join(f"        {item},\n" for item in items) + "    ),\n"
+    return ("//! The classes of `copy` from a variable whose type carries attributes\n"
+            "//! that GCC 14's effect list measured\n"
+            "//! (`tests/fixtures/semantic/gcc-copy-effects.list`), written by\n"
+            "//! `scripts/gcc_copy_effects.py` from its kept cases: the attribute, where\n"
+            "//! in the source's type it is written, and what the `copy` is written on.\n"
+            "//! bcc's GCC identity refuses a `copy` whose source's type carries any\n"
+            "//! other (`attributes/copy/marks.rs`). Do not edit by hand.\n"
+            "//! GNU extension: GCC manual, \"Common Variable Attributes\", `copy`.\n\n"
+            "use super::{\n    CopyDestination,\n    MarkLevel,\n    MarkTag,\n    TagDepth,\n};\n\n"
+            "pub(super) const MEASURED: &[(&str, MarkLevel, CopyDestination)] = &[\n"
+            f"{rows}];\n")
+
+
+def case_names(text):
+    """The names of the cases in the effect list `text`."""
+    return [block.split("\n", 1)[0] for block in text.split("=== ")[1:]]
+
 
 # Code: function attributes whose effect is in the code calling or placing
 # the function. Each case is compiled three times: as written, with the
@@ -729,13 +833,18 @@ def main():
     header = ("# GCC 14's effect of `copy`, case by case, from scripts/gcc_copy_effects.py\n"
               "# (--write regenerates it); tests/integration/gcc_copy.rs checks bcc against it.\n")
     text = header + render()
+    types = render_types(case_names(text))
     if ARGS.check:
         if FIXTURE.read_text() != text:
             print(f"{FIXTURE.relative_to(ROOT)} differs from GCC 14's effects", file=sys.stderr)
             return 1
+        if TYPE_TABLE.read_text() != types:
+            print(f"{TYPE_TABLE.relative_to(ROOT)} differs from the measured classes", file=sys.stderr)
+            return 1
         print(f"checked {text.count('=== ')} copy cases against GCC 14")
         return 0
     FIXTURE.write_text(text)
+    TYPE_TABLE.write_text(types)
     print(f"wrote {text.count('=== ')} copy cases")
     return 0
 

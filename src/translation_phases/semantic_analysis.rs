@@ -704,6 +704,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         s.storage_class == Some(StorageClass::Static);
                     self.attributes.availability.specifiers_start = s.source_vectors;
                     self.declaration_attributes(subject, s.extensions, Some(d));
+                    self.record_copy_type_marks(binding, s, Some(d));
                     self.inherit_typedef_alloc_size(binding, s);
                     self.declaration_dll(subject, s, initialized);
                 }
