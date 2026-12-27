@@ -49,6 +49,10 @@ RECORDED_RANDOM = 2
 # The second review's real-code shapes (`conversion_shapes.py`): one file of
 # each language mode for the targets whose header reads no host library.
 SHAPES_LINES, SHAPES_SEED, SHAPES_TARGETS = 2300, 6806, ("win", "wasm")
+# The third review's constants (`conversion_constants.py`): one file of each
+# language mode for the targets whose Clang takes every declaration it
+# writes (on wasm32 a `_BitInt` wider than 128 bits is refused).
+CONSTANTS_LINES, CONSTANTS_SEED, CONSTANTS_TARGETS = 1000, 707, ("x86", "win")
 
 
 def file_extra(name):
@@ -246,8 +250,9 @@ def probe_files(standard, profile="full"):
 def corpus(profile="full", random_files=0):
     """Every corpus file of `profile`: name to source; with `random_files`,
     as many random files of each language mode and target too
-    (`conversion_random.py`), and a file of the real-code shapes
-    (`conversion_shapes.py`)."""
+    (`conversion_random.py`), a file of the real-code shapes
+    (`conversion_shapes.py`) and one of the constants
+    (`conversion_constants.py`)."""
     files = {}
     for standard in ("gnu17", "c23"):
         files.update(probe_files(standard, profile))
@@ -263,7 +268,26 @@ def corpus(profile="full", random_files=0):
                 seed = SHAPES_SEED + 7 * list(TARGETS).index(kind) + (standard == "c23")
                 files.update(conversion_shapes.shapes_corpus(
                     standard, kind, 1, SHAPES_LINES, seed))
+            for kind in CONSTANTS_TARGETS:
+                seed = CONSTANTS_SEED + 7 * list(TARGETS).index(kind) + (standard == "c23")
+                files.update(constants_corpus(standard, kind, CONSTANTS_LINES, seed))
     return files
+
+
+def constants_corpus(standard, kind, lines, seed):
+    """One file of the third review's generator (`conversion_constants.py`)
+    for `standard` and target `kind`, named for the record, with its
+    `sys3.h`."""
+    import tempfile
+    script = Path(__file__).with_name("conversion_constants.py")
+    with tempfile.TemporaryDirectory() as directory:
+        subprocess.run([sys.executable, "-I", str(script), directory, standard, kind, "1",
+                        str(lines), str(seed)], check=True)
+        out = Path(directory)
+        return {
+            "sys3.h": (out / "sys3.h").read_text(encoding="utf-8"),
+            f"{standard}-{kind}-c00.c": (out / "p00.c").read_text(encoding="utf-8"),
+        }
 
 
 def generate(directory, profile="full", random_files=0):
@@ -331,7 +355,10 @@ def compile_with(command, source, options, standard, identity, syntax_only=False
     # GCC reports some warnings only as it generates code; bcc reports
     # them all as it analyzes.
     mode = ["-fsyntax-only"] if identity == "clang" or syntax_only else ["-S", "-o", os.devnull]
-    done = subprocess.run([*command, std, *mode, *options, str(source)], env={**os.environ, "LC_ALL": "C"},
+    # Without an error limit: a file with many errors (the constants
+    # slice) would otherwise stop each compiler at its own twentieth.
+    limit = ["-ferror-limit=0"] if identity == "clang" else []
+    done = subprocess.run([*command, std, *mode, *limit, *options, str(source)], env={**os.environ, "LC_ALL": "C"},
                           capture_output=True, text=True, check=False, timeout=900)
     return done.returncode, parse(done.stderr)
 
