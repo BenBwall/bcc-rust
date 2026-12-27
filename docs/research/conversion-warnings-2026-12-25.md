@@ -699,23 +699,23 @@ Instructions (Cachegrind, the review's build setup, `--clang-mode -fsyntax-only`
 
 | unit | flags | merge base | branch | change |
 | --- | --- | ---: | ---: | ---: |
-| sqlite3.c | `-w` | 36,551,180,900 | 36,589,625,566 | +0.11% |
-| sqlite3.c | default | 36,739,944,829 | 36,935,753,420 | +0.53% |
-| sqlite3.c | `-Wconversion` | 36,740,671,098 | 39,505,346,920 | +7.52% |
-| zstd_compress.c | `-w` | 6,786,416,148 | 6,793,655,065 | +0.11% |
-| zstd_compress.c | default | 6,817,055,586 | 6,866,690,040 | +0.73% |
-| zstd_compress.c | `-Wconversion` | 6,817,858,145 | 7,104,689,649 | +4.21% |
-| Redis module.c | `-w` | 7,059,856,299 | 7,066,076,615 | +0.09% |
-| Redis module.c | default | 7,075,816,262 | 7,093,136,916 | +0.24% |
-| Redis module.c | `-Wconversion` | 7,076,553,376 | 7,301,939,576 | +3.18% |
-| mbedtls ecp_curves.c | `-w` | 16,079,798,896 | 16,094,095,549 | +0.09% |
-| mbedtls ecp_curves.c | default | 16,088,237,794 | 16,192,765,291 | +0.65% |
-| mbedtls ecp_curves.c | `-Wconversion` | 16,088,973,099 | 16,653,897,734 | +3.51% |
-| mbedtls ssl_tls.c | `-w` | 5,823,372,802 | 5,827,182,020 | +0.07% |
-| mbedtls ssl_tls.c | default | 5,834,948,330 | 5,852,278,166 | +0.30% |
-| mbedtls ssl_tls.c | `-Wconversion` | 5,835,683,637 | 5,982,593,838 | +2.52% |
+| sqlite3.c | `-w` | 36,551,180,900 | 36,590,197,075 | +0.11% |
+| sqlite3.c | default | 36,739,944,829 | 36,936,337,319 | +0.53% |
+| sqlite3.c | `-Wconversion` | 36,740,671,098 | 39,513,979,193 | +7.55% |
+| zstd_compress.c | `-w` | 6,786,416,148 | 6,793,357,054 | +0.10% |
+| zstd_compress.c | default | 6,817,055,586 | 6,866,645,891 | +0.73% |
+| zstd_compress.c | `-Wconversion` | 6,817,858,145 | 7,106,992,706 | +4.24% |
+| Redis module.c | `-w` | 7,059,856,299 | 7,065,814,655 | +0.08% |
+| Redis module.c | default | 7,075,816,262 | 7,092,880,690 | +0.24% |
+| Redis module.c | `-Wconversion` | 7,076,553,376 | 7,302,270,256 | +3.19% |
+| mbedtls ecp_curves.c | `-w` | 16,079,798,896 | 16,093,615,100 | +0.09% |
+| mbedtls ecp_curves.c | default | 16,088,237,794 | 16,192,282,268 | +0.65% |
+| mbedtls ecp_curves.c | `-Wconversion` | 16,088,973,099 | 16,653,606,643 | +3.51% |
+| mbedtls ssl_tls.c | `-w` | 5,823,372,802 | 5,827,196,158 | +0.07% |
+| mbedtls ssl_tls.c | default | 5,834,948,330 | 5,852,342,638 | +0.30% |
+| mbedtls ssl_tls.c | `-Wconversion` | 5,835,683,637 | 5,983,218,551 | +2.53% |
 
-A guard this round added first asked every constant conversion whether a `__builtin_constant_p` reached it, `-w` included (+3% on `ecp_curves.c`); it now asks only of a value that would warn.
+A guard this round added first asked every constant conversion whether a `__builtin_constant_p` reached it, `-w` included (+3% on `ecp_curves.c`); it now asks only of a value that would warn. CI's linearity test then found a deep chain of `+ * - / &` under `-Wconversion` growing 7 times for 4 times the input, on the previous head too: the range of each divisor and shift count asked `refused_constant` and, since this round, `reads_object` of its whole operand; both now come after the test for a value, and the chain grows 3.95 times in instructions (`main` 3.93).
 
 ## Reproduce
 
