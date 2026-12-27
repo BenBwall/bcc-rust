@@ -31,6 +31,7 @@ mod cli;
 mod code_generation_cli;
 mod compile_resources;
 mod complex_integers;
+mod convention_codegen;
 mod convention_types;
 mod debug_info;
 mod decimal_float;

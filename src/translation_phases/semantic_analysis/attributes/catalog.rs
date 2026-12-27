@@ -402,19 +402,24 @@ pub(in crate::translation_phases::semantic_analysis) fn rule(
         return None;
     }
     // A calling convention GCC 14 does not know on the target (`pcs`,
-    // `vectorcall`, `preserve_most`, `swiftcall`, `m68k_rtd` on x86-64,
-    // whether or not Clang supports it there): under GCC's
-    // identity it is unknown, as GCC warns of it ("attribute directive
-    // ignored"), and the function keeps the target's convention.
+    // `aarch64_*`, `riscv_*` on x86-64, which no compiler applies there):
+    // under GCC's identity it is unknown, as GCC warns of it ("attribute
+    // directive ignored"), and the function keeps the target's convention.
+    // On x86-64 Linux, where GCC 14 was measured, so are the conventions
+    // only Clang knows (`vectorcall`, `preserve_most`, `swiftcall`); on a
+    // target GCC was not measured on they stay refused by name where code
+    // is generated, as before.
     if configuration.compiler_identity() == CompilerIdentity::Gcc
         && matches!(
             (syntax, namespace),
             (AttributeSyntax::Gnu, None) | (AttributeSyntax::Standard, Some("gnu"))
         )
-        && (matches!(
-            clang_rule(AttributeSyntax::Gnu, None, name, target),
-            Some(Rule::Convention(_))
-        ) || unsupported_convention(name, target).is_some())
+        && (unsupported_convention(name, target).is_some()
+            || matches!(target, Target::LinuxGnu | Target::LinuxMusl)
+                && matches!(
+                    clang_rule(AttributeSyntax::Gnu, None, name, target),
+                    Some(Rule::Convention(_))
+                ))
         && gcc::gcc(
             name,
             matches!(target, Target::WindowsGnu | Target::WindowsMsvc),
