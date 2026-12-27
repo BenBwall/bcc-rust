@@ -218,12 +218,14 @@ spelling it prints after the parameters, on a bare function type too:
 
 ## Implementation
 
-- `FunctionAbi` (`semantic_analysis/types.rs`), one byte in
-  `TypeKind::Function { abi }`, packs the convention (`Convention`), GNU
-  `regparm` and its count, and whether GCC's `[[gnu::]]` spelling wrote the
+- `FunctionAbi` (`semantic_analysis/types.rs`), two bytes in
+  `TypeKind::Function { abi }`, packs the convention (`Convention`, four
+  bits), GNU `regparm` (three bits: none, or the count 0 to 6 plus one, as
+  Clang takes on x86-64), whether GCC's `[[gnu::]]` spelling wrote the
   convention, which only printing reads (`FunctionAbi::identity` leaves it
-  out). It fits the padding after the variant's two flags: `TypeKind` keeps
-  its 40 bytes (`semantic_analysis/tests/conventions.rs` pins it;
+  out), and Clang's `no_caller_saved_registers`, which its function types
+  keep beside the convention (`FunctionType::ExtInfo`). It fits the padding
+  after the variant's two flags: `TypeKind` keeps its 40 bytes (`semantic_analysis/tests/conventions.rs` pins it;
   `parsing/tests/node_sizes.rs` pins the syntax nodes, which are unchanged).
   Hash-consing gives each convention its own `TypeId`.
 - Which written convention changes the type is measured, per name,
@@ -242,11 +244,29 @@ spelling it prints after the parameters, on a bare function type too:
   declaration's end (`declared_convention`, for definitions too), inside a
   declarator at the function nearest it (`pointee_conventions`,
   `Analyzer::direct`). It holds Clang's redeclaration merge (inheritance,
-  `err_cconv_change`, the `regparm` mismatch), GCC's "conflicting types"
-  wording with both types, the variadic and no-prototype errors, and
-  `-Wcast-calling-convention` (a new Clang-only group). A convention keyword
-  takes part in #569's "X and Y attributes are not compatible" check as an
-  attribute does, in source order with the attributes.
+  `err_cconv_change`, the `regparm` and `no_caller_saved_registers`
+  mismatches), GCC's "conflicting types" wording with both types, the
+  variadic and no-prototype errors, and `-Wcast-calling-convention` (a new
+  Clang-only group). A convention keyword takes part in #569's "X and Y
+  attributes are not compatible" check as an attribute does, in source order
+  with the attributes.
+- Where a convention among the specifiers lands, as measured: on the
+  declared function, else on the function its pointers or arrays lead to
+  (Clang), or only through one pointer (GCC, which otherwise ignores it).
+  One after a `*` is the pointed-to function's in both. Clang's
+  `device_kernel` among a function's specifiers is also its returned
+  pointee's where the declarator writes that function, never through a
+  typedef name, and is used up by the first function a declaration
+  declares. A declarator with no function type for the convention, among
+  the specifiers or after the declarator's name or array suffix, gets each
+  compiler's "only applies to function types" warning (Clang: "...; type
+  here is 'int'") in place of what the compiler says of the convention
+  otherwise; GCC says nothing of `cdecl` and the other x86-32 conventions
+  once `ms_abi` has made the function MS ABI.
+- `regparm`'s argument: Clang refuses a missing one and a count outside 0
+  to 6 ("'regparm' parameter must be between 0 and 6 inclusive"), GCC warns
+  of one above 6 ("argument to 'regparm' attribute larger than 6"); either
+  leaves the type alone.
 - Compatibility and composite compare `abi.identity()`; every other rule
   (assignment, arguments, `?:`, equality, `_Generic`,
   `__builtin_types_compatible_p`, `typeof`) follows with no code of its own.
@@ -254,7 +274,12 @@ spelling it prints after the parameters, on a bare function type too:
 - `type_spelling` prints Clang's suffix (and `preserve_*` prefix) forms and
   GCC's pointer-group and `[[gnu::]]` forms.
 - Code generation is unchanged: the refusals by name stay, and a
-  convention bcc does not implement still stops lowering.
+  convention bcc does not implement still stops lowering. Under GCC's
+  identity the conventions only Clang knows are GCC's unknown attributes
+  on x86-64 Linux, where GCC 14 was measured, and stay refused by name
+  elsewhere. `tests/integration/convention_codegen.rs` pins what code
+  generation does with every convention, spelling, target and identity to
+  what main did (`tests/fixtures/semantic/convention-codegen.list`).
 - The default-convention options change no type, as before: the MSVC
   driver accepts `/Gd`, `/Gr` and `/Gz`, which select x86-32 conventions
   that are the default on x86-64, and refuses `/Gv` ("bcc's default calling
@@ -263,9 +288,10 @@ spelling it prints after the parameters, on a bare function type too:
   ("unrecognized command-line option"). An unwritten convention is
   `Default`, which Clang names `cdecl`.
 
-`tests/integration/convention_types.rs` compiles all 21,144 cases of the
-fixture (24 conventions, four spellings, 40 contexts, Clang on six targets
-and GCC 14 on x86-64 Linux and musl), one bcc run per identity and target.
+`tests/integration/convention_types.rs` compiles all 31,224 cases of the
+fixture (24 conventions and `no_caller_saved_registers`, four spellings,
+55 contexts, Clang on six targets and GCC 14 on x86-64 Linux and musl), one
+bcc run per identity and target.
 Every verdict at `-fsyntax-only` is the reference compiler's, and every
 case's diagnostics are, except the cases listed in
 `tests/fixtures/semantic/convention-types.gaps`.
@@ -295,7 +321,24 @@ whatever the convention:
   pointers;
 - `order`: Clang reports `device_kernel`'s unsupported-target warning
   before the no-prototype error, bcc after;
-- under GCC, an ignored `[[gnu::regparm(2)]]` still printed in a type.
+- `per-declarator`: both compilers repeat a warning about an attribute
+  among the specifiers for each declarator of a declaration, any attribute
+  (`[[clang::bogus]] int a, b;` is two warnings), where bcc gives it once;
+- `gcc-sorry`: GCC words its "sorry, unimplemented:" without "error:" and
+  names the function before it;
+- `sugar`: Clang prints a `preserve_*` prefix with one space where the
+  attribute was written after the `*` and two where it was written before,
+  and in the canonical type of an `aka` the suffix form, `intel_ocl_bicc`
+  for its sugar's `inteloclbicc`, and no space before `swiftasynccall`;
+  bcc, which keeps no attributed-type sugar, prints one form;
+- `gcc-ignored-attribute`: GCC prints a `[[gnu::]]` attribute it ignores
+  in a type (`int(int) [[gnu::regparm(2)]]`, an unknown one as a space).
+
+Each excuse is exact: the classifier in `convention_types.rs` replaces
+only Clang's `'name' (aka 'T')` by `'T'`, drops only the "did you mean"
+suffix, takes a GCC keyword case only where GCC gives its own "expected"
+error and bcc rejects too, and counts a repeated line as `per-declarator`
+only where bcc gives that line.
 
 Attributed-type sugar (a written but non-distinct convention, `int (int)
 __attribute__((stdcall))` on Linux) is still not printed.
