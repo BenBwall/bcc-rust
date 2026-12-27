@@ -1,0 +1,16 @@
+sema-conversion-review3-sign-clang.c:11:31: warning: overflow in expression; result is -2'147'483'648 with type 'int' [-Winteger-overflow]
+   11 |   switch (g_u) { case INT_MAX + 1: break; }
+      |                               ^
+sema-conversion-review3-sign-clang.c:12:24: warning: implicit conversion changes signedness: 'int' to 'unsigned int' [-Wsign-conversion]
+   12 |   switch (g_u) { case (INT_MIN): break; }
+      |                        ^~~~~~~
+<built-in>/limits.h:52:27: note: expanded from macro 'INT_MIN'
+   52 | #define INT_MIN (-INT_MAX - 1)
+      |                           ^
+sema-conversion-review3-sign-clang.c:13:23: warning: implicit conversion changes signedness: 'int' to 'unsigned int' [-Wsign-conversion]
+   13 |   switch (g_u) { case -1: break; }
+      |                       ^
+sema-conversion-review3-sign-clang.c:18:12: warning: implicit conversion loses integer precision: 'int' to 'unsigned char' [-Wimplicit-int-conversion]
+   18 |   g_uc = p >> fk;
+      |            ^~
+4 warnings generated.

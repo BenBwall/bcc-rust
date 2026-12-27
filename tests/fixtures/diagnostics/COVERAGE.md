@@ -11,7 +11,12 @@ system header's macro inside a `return`, an initializer and an assignment,
 which Clang still reports because its context is the `return` keyword, the
 declarator or the operator; `sema-conversion-controls-gcc` pins
 `-Werror=overflow` and GCC's pragmas; `sema-conversion-string-clang` the
-groups on by default. `tests/fixtures/conversion` holds the corpus and both
+groups on by default. `sema-conversion-review3-clang` and
+`sema-conversion-review3-sign-clang` pin the third review's reproducers
+(overflow under assignments of each type, a comma's conditional,
+`-Wsign-compare` against undefined constants, `case` values from system
+macros, `const` aggregates, wide bit-precise constants), whose warnings
+equal Clang 23.1.5's by line, column and group. `tests/fixtures/conversion` holds the corpus and both
 compilers' records (`tests/integration/conversion_matrix.rs`), and
 `docs/research/conversion-warnings-2026-12-25.md` the measurements.
 
