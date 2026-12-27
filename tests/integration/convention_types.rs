@@ -143,24 +143,30 @@ mod tests {
             std::fs::write(directory.join(&name), &units[&case.unit]).unwrap();
             names.push(name);
         }
-        let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
-            .args([
-                &format!("--target={}", triple(&first.target)),
-                &format!("--compiler-identity={}", first.identity),
-                &format!("--diagnostic-format={}", first.identity),
-                "-std=gnu17",
-                "-fsyntax-only",
-                "-fno-caret-diagnostics",
-            ])
-            .args(microsoft(first).then_some("-fms-extensions"))
-            .args(&names)
-            .current_dir(&directory)
-            .env("NO_COLOR", "1")
-            .output()
-            .unwrap();
+        // A few thousand files a run keep the command line within
+        // Windows's 32,767 characters.
+        let mut stderr = String::new();
+        for chunk in names.chunks(2000) {
+            let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .args([
+                    &format!("--target={}", triple(&first.target)),
+                    &format!("--compiler-identity={}", first.identity),
+                    &format!("--diagnostic-format={}", first.identity),
+                    "-std=gnu17",
+                    "-fsyntax-only",
+                    "-fno-caret-diagnostics",
+                ])
+                .args(microsoft(first).then_some("-fms-extensions"))
+                .args(chunk)
+                .current_dir(&directory)
+                .env("NO_COLOR", "1")
+                .output()
+                .unwrap();
+            stderr.push_str(&String::from_utf8_lossy(&output.stderr));
+        }
         std::fs::remove_dir_all(&directory).unwrap();
         let mut found = vec![Vec::new(); cases.len()];
-        for line in String::from_utf8_lossy(&output.stderr).lines() {
+        for line in stderr.lines() {
             let (file, rest) = line
                 .split_once(':')
                 .unwrap_or_else(|| panic!("unplaced: {line}"));
