@@ -482,6 +482,11 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
             && old_style_parameters.is_some_and(|parameters| {
                 self.next_declaration_declares_one_of(parameters.as_slice())
             });
+        let identifier_list_head = shell
+            .init_declarators
+            .first()
+            .and_then(|init| init.declarator.function_suffix())
+            .is_some_and(|suffix| matches!(suffix, DirectDeclarator::KAndRStyleFunction { .. }));
         // A GNU nested function (block context) starts at `{` after a
         // function declarator, or at a declaration-list that declares one of
         // its identifier-list parameters. A prototype head followed by a
@@ -489,10 +494,19 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         // definition swallowing the rest of the block.
         let starts_function_definition = has_sole_uninitialized_declarator
             && match shell.context {
+                // A calling convention keyword after a declarator without an
+                // identifier list starts no parameter's declaration: Clang
+                // ends the declarator before it ("expected ';' after top
+                // level declarator"); after `f(a)` it may (`__cdecl int a;`).
                 | DeclarationContext::External =>
                     is_operator(token, OperatorTokenType::OpeningCurlyBrace)
                         || !errors_since_entry
-                            && token.is_some_and(|token| self.declaration_starter(token))
+                            && token.is_some_and(|token| {
+                                self.declaration_starter(token)
+                                    && (identifier_list_head
+                                        || !matches!(token.kind, TokenType::Keyword(keyword)
+                                            if crate::translation_phases::parsing::extensions::msvc::calling_convention(keyword)))
+                            })
                         || continues_old_style_definition,
                 | DeclarationContext::Block => match shell
                     .init_declarators

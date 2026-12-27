@@ -444,7 +444,13 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         let mut closed = false;
         loop {
             let token = self.cursor.current();
-            if self.parse_ms_modifier(parts, token, true) {
+            // A Microsoft type modifier may follow the name; a calling
+            // convention keyword may not, which Clang reads as the end of
+            // the declarator ("expected ';' after top level declarator").
+            if token.is_some_and(|token| {
+                matches!(token.kind, TokenType::Keyword(keyword) if !msvc::calling_convention(keyword))
+            }) && self.parse_ms_modifier(parts, token, true)
+            {
                 continue;
             }
             if token.is_some_and(|token| {
