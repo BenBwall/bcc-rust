@@ -335,9 +335,9 @@ TYPE_MARKS = {
     "position.typedef_al16": [("aligned", "typedef")],
     "position.vector": [("vector_size", "typedef")],
 }
-# The kind of destination each layout destination is; a bit-field's copy
-# bcc refuses whatever it carries.
+# The kind of destination each layout destination is.
 LAYOUT_DESTINATION_KINDS = {
+    "bitfield": "BitField",
     "var": "Variable", "var_int": "Variable", "var_double": "Variable", "array_var": "Variable",
     "var_after": "Variable", "member": "Member", "member_char": "Member", "member_after": "Member",
     "struct_def": "Type", "struct_def_after": "Type", "typedef": "Typedef",

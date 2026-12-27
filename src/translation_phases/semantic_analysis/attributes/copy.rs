@@ -478,13 +478,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     }
 
     /// Whether the function or object `binding` carries nothing GCC's `copy`
-    /// copies: no attribute on any of its declarations, and for an object no
-    /// alignment or packing of its type.
+    /// copies: no attribute on any of its declarations or anywhere in its
+    /// type, and for an object no alignment or packing of its type.
     fn copies_nothing(&mut self, binding: usize) -> bool {
+        self.copies_nothing_but_type(binding) && !self.copy_type_carries(binding)
+    }
+
+    /// Whether `binding` carries nothing GCC's `copy` copies but what its
+    /// type's attributes may carry ([`Self::copies_nothing`]).
+    fn copies_nothing_but_type(&mut self, binding: usize) -> bool {
         let entity = self.entity_of(binding);
         if self.attributes.written_lists.contains_key(&entity)
             || self.function_variable_carries(binding)
-            || self.copy_type_carries(binding)
         {
             return false;
         }
@@ -983,7 +988,19 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 continue;
             }
             for attribute in self.written_attributes(list) {
-                if attribute.name != "copy" || bit_field {
+                if attribute.name != "copy" {
+                    continue;
+                }
+                // GCC's `copy` onto a bit-field changes nothing it was
+                // measured for: a source carrying no attribute, alignment or
+                // packing but what its type carries in a measured class.
+                if bit_field {
+                    if let Some(source) = self.copy_binding(attribute)
+                        && self.copies_nothing_but_type(source)
+                        && self.copy_type_measured(source, CopyDestination::BitField)
+                    {
+                        self.handled(list);
+                    }
                     continue;
                 }
                 // An anonymous structure or union member declares no

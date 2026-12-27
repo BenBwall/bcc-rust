@@ -18,6 +18,11 @@ pub(super) const MEASURED: &[(&str, MarkLevel, CopyDestination)] = &[
     (
         "aligned",
         MarkLevel::Tag(MarkTag::Struct, TagDepth::Direct),
+        CopyDestination::BitField,
+    ),
+    (
+        "aligned",
+        MarkLevel::Tag(MarkTag::Struct, TagDepth::Direct),
         CopyDestination::Member,
     ),
     (
@@ -38,6 +43,11 @@ pub(super) const MEASURED: &[(&str, MarkLevel, CopyDestination)] = &[
     (
         "aligned",
         MarkLevel::Tag(MarkTag::Struct, TagDepth::Pointer),
+        CopyDestination::BitField,
+    ),
+    (
+        "aligned",
+        MarkLevel::Tag(MarkTag::Struct, TagDepth::Pointer),
         CopyDestination::Member,
     ),
     (
@@ -58,6 +68,11 @@ pub(super) const MEASURED: &[(&str, MarkLevel, CopyDestination)] = &[
     (
         "aligned",
         MarkLevel::Tag(MarkTag::Struct, TagDepth::Element),
+        CopyDestination::BitField,
+    ),
+    (
+        "aligned",
+        MarkLevel::Tag(MarkTag::Struct, TagDepth::Element),
         CopyDestination::Member,
     ),
     (
@@ -75,6 +90,7 @@ pub(super) const MEASURED: &[(&str, MarkLevel, CopyDestination)] = &[
         MarkLevel::Tag(MarkTag::Struct, TagDepth::Element),
         CopyDestination::Variable,
     ),
+    ("aligned", MarkLevel::Typedef, CopyDestination::BitField),
     ("aligned", MarkLevel::Typedef, CopyDestination::Member),
     ("aligned", MarkLevel::Typedef, CopyDestination::Type),
     ("aligned", MarkLevel::Typedef, CopyDestination::Typedef),
@@ -82,6 +98,11 @@ pub(super) const MEASURED: &[(&str, MarkLevel, CopyDestination)] = &[
     (
         "aligned",
         MarkLevel::Tag(MarkTag::Union, TagDepth::Direct),
+        CopyDestination::BitField,
+    ),
+    (
+        "aligned",
+        MarkLevel::Tag(MarkTag::Union, TagDepth::Direct),
         CopyDestination::Member,
     ),
     (
@@ -102,6 +123,11 @@ pub(super) const MEASURED: &[(&str, MarkLevel, CopyDestination)] = &[
     (
         "packed",
         MarkLevel::Tag(MarkTag::Enum, TagDepth::Direct),
+        CopyDestination::BitField,
+    ),
+    (
+        "packed",
+        MarkLevel::Tag(MarkTag::Enum, TagDepth::Direct),
         CopyDestination::Member,
     ),
     (
@@ -122,6 +148,11 @@ pub(super) const MEASURED: &[(&str, MarkLevel, CopyDestination)] = &[
     (
         "packed",
         MarkLevel::Tag(MarkTag::Struct, TagDepth::Direct),
+        CopyDestination::BitField,
+    ),
+    (
+        "packed",
+        MarkLevel::Tag(MarkTag::Struct, TagDepth::Direct),
         CopyDestination::Member,
     ),
     (
@@ -139,6 +170,7 @@ pub(super) const MEASURED: &[(&str, MarkLevel, CopyDestination)] = &[
         MarkLevel::Tag(MarkTag::Struct, TagDepth::Direct),
         CopyDestination::Variable,
     ),
+    ("vector_size", MarkLevel::Typedef, CopyDestination::BitField),
     ("vector_size", MarkLevel::Typedef, CopyDestination::Member),
     ("vector_size", MarkLevel::Typedef, CopyDestination::Type),
     ("vector_size", MarkLevel::Typedef, CopyDestination::Typedef),

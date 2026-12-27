@@ -334,6 +334,7 @@ pub(in crate::translation_phases::semantic_analysis) enum CopyDestination {
     Function,
     Variable,
     Member,
+    BitField,
     Typedef,
     /// A type position: after a `*`, a specifier or a declarator, a type
     /// name, a structure, union or enumeration specifier, an anonymous

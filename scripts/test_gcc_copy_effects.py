@@ -68,7 +68,8 @@ class ReaderTests(unittest.TestCase):
         names = ["layout.ptr_tag_al16.deref.member", "layout.ptr_tag_al16.name.member",
                  "layout.tag_packed.name.bitfield", "position.vector.gnu_pointer", "shape.al.gnu_before"]
         self.assertEqual(effects.type_rows(names), [
-            ("aligned", "struct*", "Member"), ("vector_size", "typedef", "Type")])
+            ("aligned", "struct*", "Member"), ("packed", "struct", "BitField"),
+            ("vector_size", "typedef", "Type")])
 
 
 if __name__ == "__main__":
