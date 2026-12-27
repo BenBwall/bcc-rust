@@ -1098,6 +1098,23 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     work.push((left_expression, true));
                 }
             },
+            // Clang's evaluator gives up on an assignment of any type but an
+            // integer one (an atomic integer is none) before it evaluates
+            // either operand, so nothing
+            // under it is reported (`FloatExprEvaluator` and the base
+            // evaluator's `VisitBinaryOperator`).
+            | E::Binary {
+                operator,
+                left_expression,
+                ..
+            } if Self::is_assignment(operator)
+                && self.exceptional_rules() == RuleSet::Clang
+                && {
+                    // The stored-to object's type: the assignment's own is
+                    // unqualified, an atomic one's too.
+                    let ty = self.expression_info(left_expression).ty;
+                    self.integer_type(ty).is_none() || self.is_atomic(ty)
+                } => {},
             | E::Binary {
                 operator,
                 left_expression,
