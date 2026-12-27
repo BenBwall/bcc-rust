@@ -651,12 +651,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // in C (§6.6p6), so Clang narrows nothing by it.
         // Nor is a quotient of a type's minimum over -1, which `CheckICE`
         // takes only where it is not evaluated (`IK_ICEIfUnevaluated`).
-        // Only an operand that may have a value is walked for an object it
-        // reads: a deep operand without one stays linear.
-        if self.refused_constant(e)
+        // Only an operand that may have a value is walked for what refuses
+        // it: a deep operand without one stays linear.
+        if self.expression_info(e).integer.is_none() && !self.may_fold(e)
             || self.expression_info(e).folding
                 == super::expressions::ConstantFolding::UndefinedQuotient
-            || self.expression_info(e).integer.is_none() && !self.may_fold(e)
+            || self.refused_constant(e)
             || self.reads_object(e)
         {
             return None;
