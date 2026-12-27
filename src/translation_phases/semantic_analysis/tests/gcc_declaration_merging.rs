@@ -234,3 +234,28 @@ fn copy_of_a_weak_reference_is_refused() {
          dst(int) __attribute__((copy(src)));\nint u(void) { return dst(1); }\n"
     ));
 }
+
+/// A copy from a variable holding a function type that carries anything,
+/// on its declaration or through a typedef, is refused naming `copy`: no
+/// such class is measured (the closed-world rule). One carrying nothing
+/// changes nothing.
+#[test]
+fn copies_from_function_pointers_carrying_anything_are_refused() {
+    for source in [
+        "void (*src)(void) __attribute__((noreturn));\n__attribute__((copy(src))) void (*dst)(void);\n",
+        "int (*src)(const char *, ...) __attribute__((format(printf, 1, 2)));\n\
+         __attribute__((copy(src))) int (*dst)(const char *, ...);\n",
+        "void (*src[2])(void) __attribute__((noreturn));\n__attribute__((copy(src))) void (*dst[2])(void);\n",
+        "typedef void (*F)(void) __attribute__((noreturn));\nF src;\n__attribute__((copy(src))) F dst;\n",
+        "void (*src)(void) __attribute__((noreturn));\nstruct T { __attribute__((copy(src))) void (*m)(void); } t;\n",
+    ] {
+        assert!(refused(source), "{source}");
+    }
+    assert_eq!(
+        kinds(
+            "void (*src)(void);\n__attribute__((copy(src))) void (*dst)(void);\n",
+            CompilerIdentity::Gcc
+        ),
+        []
+    );
+}
