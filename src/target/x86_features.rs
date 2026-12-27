@@ -603,7 +603,13 @@ impl X86Features {
             .strip_prefix("no-")
             .and_then(|name| find_off(name, allowed))
         {
-            let off = bit | what_needs(bit, compiler);
+            let mut off = bit | what_needs(bit, compiler);
+            // A feature LLVM does not know is, in Clang, an alias for those
+            // it needs (`apxf` for `egpr`, `ndd` and the rest of APX), and
+            // turning it off turns them off.
+            if self.clang && FEATURES[index(bit)].llvm.is_none() {
+                off |= FEATURES[index(bit)].needs[compiler];
+            }
             self.turned_on &= !off;
             self.decided |= off;
             // What turns on AVX beyond the table needs what these turn off.
@@ -702,11 +708,13 @@ impl X86Features {
         self.enabled() | self.lendable()
     }
 
-    /// A named processor's `features` as the defaults of `-march=` or
-    /// `arch=`: under GCC without CRC32 where SSE4.2 brings it, which no GCC
-    /// processor has of its own, so that `-mno-sse4.2` takes it away, as in
-    /// GCC (`tests/fixtures/x86_processors/gcc-without.list`). Clang's
-    /// processors have CRC32 of their own.
+    /// A processor's `features` as the defaults of `-march=` or `arch=`:
+    /// under GCC without CRC32 where SSE4.2 brings it, which no GCC processor
+    /// has of its own, so that `-mno-sse4.2` takes it away, as in GCC
+    /// (`tests/fixtures/x86_processors/gcc-without.list`). `table.rs`'s rows
+    /// have none already (they keep a processor's own features); the host's
+    /// under `-march=native` may. Clang's processors have CRC32 of their
+    /// own.
     const fn processor_features(self, features: u128) -> u128 {
         if !self.clang && features & SSE4_2 != 0 && FEATURES[index(SSE4_2)].defaults[0] & CRC32 != 0
         {
@@ -1099,14 +1107,11 @@ impl FunctionTarget {
         let features = &mut self.features;
         let compiler = usize::from(features.clang);
         features.cpu = Some(Cpu::Named(row));
+        // The processor's own features: `table.rs` leaves out those GCC gives
+        // it only as another feature's default (LZCNT with ABM on `amdfam10`,
+        // EVEX512 with AVX512F on `x86-64-v4`), which `enabled` adds unless
+        // an option decides them.
         let own = PROCESSORS[usize::from(row)].features[compiler];
-        // GCC's `x86-64-v4` has EVEX512 by default with AVX512F, as on the
-        // command line (`V4`).
-        let own = if PROCESSORS[usize::from(row)].name == "x86-64-v4" {
-            own & !features.evex512_by_default(own)
-        } else {
-            own
-        };
         features.architecture = features.processor_features(own);
         features.unknown_cpu = false;
         features.ignored_cpu = 0;
