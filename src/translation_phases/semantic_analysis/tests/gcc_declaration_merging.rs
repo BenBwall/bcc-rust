@@ -263,3 +263,15 @@ fn copies_from_function_pointers_carrying_anything_are_refused() {
         []
     );
 }
+
+#[test]
+fn copies_of_a_function_pointer_s_own_attributes_are_carried() {
+    // `aligned` and `section` are the variable's, not its function type's:
+    // GCC copies them as from any variable, which is measured.
+    let copied = "__attribute__((aligned(32), section(\".s1\"))) int \
+                  (*src)(int);\n__attribute__((copy(src))) int \
+                  (*dst)(int);\n_Static_assert(__alignof__(dst) == 32, \"\");\n";
+    assert_eq!(kinds(copied, CompilerIdentity::Gcc), []);
+    let plain = copied.replace("__attribute__((copy(src))) ", "");
+    assert!(!kinds(&plain, CompilerIdentity::Gcc).is_empty());
+}
