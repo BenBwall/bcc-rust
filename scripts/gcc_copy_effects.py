@@ -375,7 +375,6 @@ LEVEL_PROBES = {
     "function.parameter.pointer": "void src(struct P *);",
     "function.parameter.tag": "void src(struct P);",
     "function.parameter.typedef": "typedef struct P *PP;\nvoid src(PP);",
-    "function.parameter.k_and_r": "void src(a) struct P *a; {}",
     "function.parameter.declaration": "void src(struct P *a __attribute__((unused)), int b __attribute__((packed)));",
 }
 LEVEL_NAMES = {

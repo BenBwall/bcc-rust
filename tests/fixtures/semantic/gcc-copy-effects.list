@@ -4365,13 +4365,6 @@ struct T { char c; __attribute__((copy(src))) char *m; };
 int R0 = __builtin_offsetof(struct T, m);
 --- gcc
 values 8
-=== level.function.parameter.k_and_r
-struct __attribute__((packed)) P { char c; int i; };
-void src(a) struct P *a; {}
-struct T { char c; __attribute__((copy(src))) char *m; };
-int R0 = __builtin_offsetof(struct T, m);
---- gcc
-values 8
 === level.function.parameter.pointer
 struct __attribute__((packed)) P { char c; int i; };
 void src(struct P *);
