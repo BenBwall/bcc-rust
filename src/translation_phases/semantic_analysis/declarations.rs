@@ -3488,7 +3488,7 @@ fn calling_convention(keyword: super::super::preprocessing::KeywordTokenType) ->
     use super::super::preprocessing::KeywordTokenType as K;
     matches!(
         keyword,
-        K::Cdecl | K::Stdcall | K::Fastcall | K::Vectorcall | K::Thiscall
+        K::Cdecl | K::Stdcall | K::Fastcall | K::Vectorcall | K::Thiscall | K::Pascal | K::Regcall
     )
 }
 

@@ -110,6 +110,8 @@ pub(in crate::translation_phases::parsing) fn calling_convention(
             | KeywordTokenType::Fastcall
             | KeywordTokenType::Vectorcall
             | KeywordTokenType::Thiscall
+            | KeywordTokenType::Pascal
+            | KeywordTokenType::Regcall
     )
 }
 

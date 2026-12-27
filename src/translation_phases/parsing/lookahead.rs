@@ -92,6 +92,8 @@ impl Parser<'_, '_, '_> {
                 | KeywordTokenType::Fastcall
                 | KeywordTokenType::Vectorcall
                 | KeywordTokenType::Thiscall
+                | KeywordTokenType::Pascal
+                | KeywordTokenType::Regcall
                 | KeywordTokenType::Int
                 | KeywordTokenType::Long
                 | KeywordTokenType::Register
