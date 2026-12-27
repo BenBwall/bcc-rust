@@ -4700,7 +4700,8 @@ its function type (`noreturn`, `format`, `nonnull`, `sentinel`,
 `alloc_align`, `returns_nonnull`, `const`, ...: any attribute on its
 declarations that is not a variable's), whose pointee's attributes GCC
 carries; the variable's own `aligned`, `section` or `used` are carried as
-from any variable (measured). It also covers a
+from any variable (measured). Onto a function, GCC ignores a copy from any
+variable with a warning, and so does bcc. It also covers a
 function declared through a typedef with attributes. A source carrying no
 attribute at all changes nothing, as in GCC. The "carries anything" test
 reads the attributes of every declaration of the source, merged. It also
