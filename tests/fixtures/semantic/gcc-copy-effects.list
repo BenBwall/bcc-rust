@@ -53,6 +53,20 @@ verdict written
 gcc plain warnings=0
 gcc written warnings=1
 gcc copy warnings=1
+=== attribute.format_typedef
+typedef int F(const char *, ...) __attribute__((format(printf, 1, 2)));
+F src;
+int dst(const char *, ...) __attribute__((copy(src)));
+void h(void) { dst("%d", 1, 2); }
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((format(printf, 1, 2)))
+options -O2 -Wall
+fact warnings
+verdict written
+gcc plain warnings=0
+gcc written warnings=1
+gcc copy warnings=1
 === attribute.returns_nonnull
 char *src(char *) __attribute__((returns_nonnull));
 char *dst(char *) __attribute__((copy(src)));
@@ -4344,6 +4358,142 @@ int R0 = sizeof(t);
 int R1 = _Alignof(t);
 --- gcc
 values 4 4
+=== level.function.parameter.declaration
+struct __attribute__((packed)) P { char c; int i; };
+void src(struct P *a __attribute__((unused)), int b __attribute__((packed)));
+struct T { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct T, m);
+--- gcc
+values 8
+=== level.function.parameter.k_and_r
+struct __attribute__((packed)) P { char c; int i; };
+void src(a) struct P *a; {}
+struct T { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct T, m);
+--- gcc
+values 8
+=== level.function.parameter.pointer
+struct __attribute__((packed)) P { char c; int i; };
+void src(struct P *);
+struct T { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct T, m);
+--- gcc
+values 8
+=== level.function.parameter.tag
+struct __attribute__((packed)) P { char c; int i; };
+void src(struct P);
+struct T { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct T, m);
+--- gcc
+values 8
+=== level.function.parameter.typedef
+struct __attribute__((packed)) P { char c; int i; };
+typedef struct P *PP;
+void src(PP);
+struct T { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct T, m);
+--- gcc
+values 8
+=== level.function.result.pointer
+struct __attribute__((packed)) P { char c; int i; };
+struct P *src(void);
+struct T { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct T, m);
+--- gcc
+values 8
+=== level.function.result.tag
+struct __attribute__((packed)) P { char c; int i; };
+struct P src(void);
+struct T { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct T, m);
+--- gcc
+values 8
+=== level.object.direct.tag
+struct __attribute__((packed)) P { char c; int i; };
+struct P src;
+struct T { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct T, m);
+--- gcc
+values 1
+=== level.object.element.pointer
+struct __attribute__((packed)) P { char c; int i; };
+struct P *src[2];
+struct T { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct T, m);
+--- gcc
+values 8
+=== level.object.element.tag
+struct __attribute__((packed)) P { char c; int i; };
+struct P src[2];
+struct T { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct T, m);
+--- gcc
+values 8
+=== level.object.pointee.tag
+struct __attribute__((packed)) P { char c; int i; };
+struct P *src;
+struct T { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct T, m);
+--- gcc
+values 1
+=== level.object.pointee.typedef
+struct __attribute__((packed)) P { char c; int i; };
+typedef struct P *PP;
+PP src;
+struct T { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct T, m);
+--- gcc
+values 1
+=== level.object.pointee2.tag
+struct __attribute__((packed)) P { char c; int i; };
+struct P **src;
+struct T { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct T, m);
+--- gcc
+values 8
+=== level.object.pointee2.typedef
+struct __attribute__((packed)) P { char c; int i; };
+typedef struct P *PP;
+PP *src;
+struct T { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct T, m);
+--- gcc
+values 8
+=== level.object.pointee_element.tag
+struct __attribute__((packed)) P { char c; int i; };
+struct P (*src)[2];
+struct T { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct T, m);
+--- gcc
+values 8
+=== level.object.pointee_parameter.pointer
+struct __attribute__((packed)) P { char c; int i; };
+void (*src)(struct P *);
+struct T { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct T, m);
+--- gcc
+values 8
+=== level.object.pointee_parameter.tag
+struct __attribute__((packed)) P { char c; int i; };
+void (*src)(struct P);
+struct T { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct T, m);
+--- gcc
+values 8
+=== level.object.pointee_result.pointer
+struct __attribute__((packed)) P { char c; int i; };
+struct P *(*src)(void);
+struct T { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct T, m);
+--- gcc
+values 8
+=== level.object.pointee_result.tag
+struct __attribute__((packed)) P { char c; int i; };
+struct P (*src)(void);
+struct T { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct T, m);
+--- gcc
+values 8
 === position.function.enum_definition
 __attribute__((aligned(64))) int src(int);
 enum __attribute__((copy(src))) E { X } dst;

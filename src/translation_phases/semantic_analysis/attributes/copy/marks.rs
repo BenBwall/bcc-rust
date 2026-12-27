@@ -1,18 +1,25 @@
 //! What the type of a declaration carries for GCC's `copy`, read from the
-//! declaration as written, under GCC's identity: GCC's `copy` gives what it
-//! is written on the attributes of the type of what it names, or of the
-//! type that type points to (`handle_copy_attribute`), and bcc carries only
-//! the classes GCC 14's effect list measured (`catalog/copy_types.rs`).
+//! declaration as written, under GCC's identity. GCC's `copy` gives what it
+//! is written on the attributes of one type: the type of what it names, or
+//! the type that points to (`handle_copy_attribute`); of a function, its
+//! own function type, never its parameters' or result's. The effect list
+//! measures which levels GCC reads for each kind of source (the `level.`
+//! probes, `catalog/copy_types.rs`): what a level GCC does not read carries
+//! is dropped, and of the levels it reads bcc carries only the classes the
+//! effect list measured and refuses the rest.
 //!
 //! Each declaration of a function, a variable or a typedef records its
-//! marks ([`TypeMark`]): every attribute written anywhere in its type, at
-//! every level, through the typedefs it names (each typedef's own marks
-//! and the attributes its declaration writes), the structures, unions and
+//! marks ([`TypeMark`]): every attribute written anywhere in its type, with
+//! the path from the declared type to the type it is written on ([`Path`]),
+//! through the typedefs it names (each typedef's own marks and the
+//! attributes its declaration writes), the structures, unions and
 //! enumerations it names (their attributes are read when a `copy` asks, so
 //! a later definition counts), pointer, array and function declarators,
 //! parameters and the result, `typeof` and `_Atomic`. Bindings are keyed
 //! by declaration, never by type: bcc's types are structural, and two
 //! equal types written through different typedefs are different sources.
+//! An attribute whose exact place bcc does not track is put on the
+//! outermost type it may be on, never deeper.
 //! GNU extension: GCC manual, "Common Variable Attributes", `copy`.
 
 use super::super::{
@@ -36,9 +43,10 @@ use super::super::{
     catalog::{
         self,
         CopyDestination,
-        MarkLevel,
+        CopySource,
+        MarkCarrier,
         MarkTag,
-        TagDepth,
+        TypeLevel,
     },
 };
 use crate::{
@@ -49,23 +57,66 @@ use crate::{
     util::bump::ArenaVec,
 };
 
-/// Something the type of a declaration carries for `copy`.
+/// Something the type of a declaration carries for `copy`, and where.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::translation_phases::semantic_analysis) enum TypeMark<'s> {
-    /// An attribute written in the type, at `MarkLevel::Typedef` or
-    /// `MarkLevel::Other`.
-    Attribute(&'s str, MarkLevel),
-    /// A structure, union or enumeration the type reaches, by tag index;
-    /// `None` where it is deeper than [`TagDepth`] names.
-    Tag(usize, Option<TagDepth>),
+    /// An attribute written on a typedef (`MarkCarrier::Typedef`) or
+    /// anywhere else in the type (`MarkCarrier::Other`).
+    Attribute(&'s str, MarkCarrier, Path),
+    /// A structure, union or enumeration the type reaches, by tag index.
+    Tag(usize, Path),
 }
 
-/// A step from a declaration's specifiers to its type.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Derivation {
+/// A step from a type to a type in it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Step {
     Pointer,
     Array,
-    Function,
+    Result,
+    Parameter,
+}
+
+/// The path from a declared type to a type in it: its first two steps,
+/// which decide its [`TypeLevel`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(in crate::translation_phases::semantic_analysis) struct Path {
+    steps: [Option<Step>; 2],
+}
+
+impl Path {
+    /// This path, then `step`.
+    fn then(self, step: Step) -> Self {
+        self.join(Self {
+            steps: [Some(step), None],
+        })
+    }
+
+    /// This path, then `inner`.
+    fn join(self, inner: Self) -> Self {
+        let mut steps = self.steps;
+        let mut next = inner.steps.into_iter().flatten();
+        for slot in &mut steps {
+            if slot.is_none() {
+                *slot = next.next();
+            }
+        }
+        Self { steps }
+    }
+
+    /// Where the type this path reaches is.
+    fn level(self) -> TypeLevel {
+        match self.steps {
+            | [None, _] => TypeLevel::Direct,
+            | [Some(Step::Pointer), None] => TypeLevel::Pointee,
+            | [Some(Step::Pointer), Some(Step::Pointer)] => TypeLevel::Pointee2,
+            | [Some(Step::Pointer), Some(Step::Array)] => TypeLevel::PointeeElement,
+            | [Some(Step::Pointer), Some(Step::Result)] => TypeLevel::PointeeResult,
+            | [Some(Step::Pointer), Some(Step::Parameter)] => TypeLevel::PointeeParameter,
+            | [Some(Step::Array), _] => TypeLevel::Element,
+            | [Some(Step::Result), _] => TypeLevel::Result,
+            | [Some(Step::Parameter), _] => TypeLevel::Parameter,
+        }
+    }
 }
 
 impl<'tu, 's> Analyzer<'_, 'tu, 's> {
@@ -90,13 +141,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         )
         .then(|| self.entity_of(binding));
         self.attributes.copy_marking = declared;
-        self.declaration_marks(specifiers, declarator, &mut marks);
+        self.declaration_marks(specifiers, declarator, Path::default(), &mut marks);
         self.attributes.copy_marking = None;
         match self.bindings[binding].kind {
             | BindingKind::Typedef => {
                 for list in self.declaration_attribute_lists(specifiers.extensions, declarator) {
                     for written in self.written_attributes(list) {
-                        marks.push(TypeMark::Attribute(written.name, MarkLevel::Typedef));
+                        marks.push(TypeMark::Attribute(
+                            written.name,
+                            MarkCarrier::Typedef,
+                            Path::default(),
+                        ));
                     }
                 }
                 let marks = self.scratch.alloc_slice_copy(&marks);
@@ -143,60 +198,75 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         _ = self.attributes.copy_tag_names.insert(tag, names);
     }
 
-    /// Whether the type of the function or variable `source` carries any
-    /// attribute at any level.
+    /// Whether the type of the function or variable `source` carries an
+    /// attribute at a level GCC's `copy` reads.
     pub(super) fn copy_type_carries(&mut self, source: usize) -> bool {
-        let entity = self.entity_of(source);
-        let marks = self
-            .attributes
-            .copy_marks
-            .get(&entity)
-            .copied()
-            .unwrap_or(&[]);
-        marks.iter().any(|&mark| match mark {
-            | TypeMark::Attribute(..) => true,
-            | TypeMark::Tag(tag, _) => !self.tag_attributes(tag).is_empty(),
+        let (kind, marks) = self.source_marks(source);
+        marks.iter().any(|&mark| {
+            catalog::gcc_copy_reads(kind, mark_path(mark).level()) != Some(false)
+                && self.mark_carries(mark)
         })
     }
 
-    /// Whether every attribute the type of `source` carries is, where it
-    /// is written, a class GCC 14's effect list measured for a variable's
-    /// `copy` onto `destination` (`catalog::gcc_copy_type_measured`): bcc
-    /// refuses every other, and from a function anything its type carries.
+    /// Whether every attribute the type of `source` carries at a level
+    /// GCC's `copy` reads is, where it is written, a class GCC 14's effect
+    /// list measured for a variable's `copy` onto `destination`
+    /// (`catalog::gcc_copy_type_measured`): bcc refuses every other, and
+    /// from a function anything its own type carries.
     pub(super) fn copy_type_measured(
         &mut self,
         source: usize,
         destination: CopyDestination,
     ) -> bool {
+        let (kind, marks) = self.source_marks(source);
+        let object = kind == CopySource::Object;
+        marks.iter().all(|&mark| {
+            let level = mark_path(mark).level();
+            match catalog::gcc_copy_reads(kind, level) {
+                | Some(false) => true,
+                | None => !self.mark_carries(mark),
+                | Some(true) => match mark {
+                    | TypeMark::Attribute(name, carrier, _) =>
+                        object && catalog::gcc_copy_type_measured(name, carrier, level, destination),
+                    | TypeMark::Tag(tag, _) => {
+                        let carrier = MarkCarrier::Tag(match self.types.tags[tag].kind {
+                            | TagKind::Struct => MarkTag::Struct,
+                            | TagKind::Union => MarkTag::Union,
+                            | TagKind::Enum => MarkTag::Enum,
+                        });
+                        self.tag_attributes(tag).iter().all(|&name| {
+                            object
+                                && catalog::gcc_copy_type_measured(name, carrier, level, destination)
+                        })
+                    },
+                },
+            }
+        })
+    }
+
+    /// The kind of source `source` is, and its marks.
+    fn source_marks(&mut self, source: usize) -> (CopySource, &'s [TypeMark<'s>]) {
         let entity = self.entity_of(source);
+        let kind = if self.bindings[source].kind == BindingKind::Function {
+            CopySource::Function
+        } else {
+            CopySource::Object
+        };
         let marks = self
             .attributes
             .copy_marks
             .get(&entity)
             .copied()
             .unwrap_or(&[]);
-        let object = self.bindings[source].kind == BindingKind::Object;
-        marks.iter().all(|&mark| match mark {
-            | TypeMark::Attribute(name, level) =>
-                object && catalog::gcc_copy_type_measured(name, level, destination),
-            | TypeMark::Tag(tag, depth) => {
-                let kind = match self.types.tags[tag].kind {
-                    | TagKind::Struct => MarkTag::Struct,
-                    | TagKind::Union => MarkTag::Union,
-                    | TagKind::Enum => MarkTag::Enum,
-                };
-                self.tag_attributes(tag).iter().all(|&name| {
-                    object
-                        && depth.is_some_and(|depth| {
-                            catalog::gcc_copy_type_measured(
-                                name,
-                                MarkLevel::Tag(kind, depth),
-                                destination,
-                            )
-                        })
-                })
-            },
-        })
+        (kind, marks)
+    }
+
+    /// Whether `mark` carries an attribute.
+    fn mark_carries(&self, mark: TypeMark<'s>) -> bool {
+        match mark {
+            | TypeMark::Attribute(..) => true,
+            | TypeMark::Tag(tag, _) => !self.tag_attributes(tag).is_empty(),
+        }
     }
 
     /// The attributes the tag `tag` carries: those its specifiers' lists
@@ -223,29 +293,30 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         names
     }
 
-    /// The marks of the type `specifiers` and `declarator` give.
+    /// The marks of the type `specifiers` and `declarator` give, at
+    /// `prefix` from the declared type.
     fn declaration_marks(
         &mut self,
         specifiers: DeclarationSpecifiers<'tu>,
         declarator: Option<Declarator<'tu>>,
+        prefix: Path,
         marks: &mut ArenaVec<'s, TypeMark<'s>>,
     ) {
-        let mut base = ArenaVec::new_in(self.scratch);
-        self.specifier_marks(specifiers, &mut base);
-        let mut derivations = ArenaVec::new_in(self.scratch);
-        if let Some(declarator) = declarator {
-            derivations_of(declarator, &mut derivations);
-            self.declarator_marks(declarator, false, marks);
-        }
-        marks.extend(base.iter().map(|&mark| derived(mark, &derivations)));
+        let base = match declarator {
+            | Some(declarator) => self.declarator_marks(declarator, prefix, false, marks),
+            | None => prefix,
+        };
+        self.specifier_marks(specifiers, prefix, base, marks);
     }
 
-    /// The marks the specifiers give the base type: the lists after a
-    /// specifier, a calling convention keyword, the typedef, tag, `typeof`
-    /// or `_Atomic` type named.
+    /// The marks the specifiers give the base type, at `base`: the lists
+    /// after a specifier, the typedef, tag, `typeof` or `_Atomic` type
+    /// named; a calling convention keyword, at `prefix`.
     fn specifier_marks(
         &mut self,
         specifiers: DeclarationSpecifiers<'tu>,
+        prefix: Path,
+        base: Path,
         marks: &mut ArenaVec<'s, TypeMark<'s>>,
     ) {
         for item in std::iter::successors(specifiers.extensions, |item| item.next) {
@@ -253,32 +324,42 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | SpecifierExtensionKind::Attributes(list)
                     if list.syntax == AttributeSyntax::Standard
                         && list.position != AttributePosition::Entity =>
-                    self.other_marks(list, marks),
-                | SpecifierExtensionKind::MsModifier(_) =>
-                    marks.push(TypeMark::Attribute("ms_modifier", MarkLevel::Other)),
+                    self.other_marks(list, base, marks),
+                | SpecifierExtensionKind::MsModifier(_) => marks.push(TypeMark::Attribute(
+                    "ms_modifier",
+                    MarkCarrier::Other,
+                    prefix,
+                )),
                 | _ => {},
             }
         }
+        let joined = |marks: &mut ArenaVec<'s, TypeMark<'s>>, found: &[TypeMark<'s>]| {
+            marks.extend(found.iter().map(|&mark| match mark {
+                | TypeMark::Attribute(name, carrier, path) =>
+                    TypeMark::Attribute(name, carrier, base.join(path)),
+                | TypeMark::Tag(tag, path) => TypeMark::Tag(tag, base.join(path)),
+            }));
+        };
         match specifiers.type_specifiers {
             | TypeSpecifiers::TypedefName(name) => {
                 if let Some(entry) = self.lookup(Namespace::Ordinary, name.name)
                     && let Some(&typedef) = self.attributes.copy_typedef_marks.get(&entry.binding)
                 {
-                    marks.extend_from_slice(typedef);
+                    joined(marks, typedef);
                 }
             },
             | TypeSpecifiers::StructOrUnion(record) => {
-                self.tag_mark(std::ptr::from_ref(record).addr(), marks);
+                self.tag_mark(std::ptr::from_ref(record).addr(), base, marks);
             },
             | TypeSpecifiers::Enum(enumeration) => {
-                self.tag_mark(std::ptr::from_ref(enumeration).addr(), marks);
+                self.tag_mark(std::ptr::from_ref(enumeration).addr(), base, marks);
             },
             | TypeSpecifiers::Extended(extended) => match *extended {
                 | ExtendedType::Atomic(name)
                 | ExtendedType::Typeof {
                     operand: SyntaxOperand::Type(name),
                     ..
-                } => self.type_name_marks(name, marks),
+                } => self.type_name_marks(name, base, marks),
                 | ExtendedType::Typeof {
                     operand: SyntaxOperand::Expression(expression),
                     ..
@@ -306,59 +387,67 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         | Some((_, entity)) if self.attributes.copy_marking == Some(entity) => {},
                         | Some((binding, entity)) => {
                             if let Some(&named) = self.attributes.copy_marks.get(&entity) {
-                                marks.extend_from_slice(named);
+                                joined(marks, named);
                             }
                             if self.bindings[binding].kind == BindingKind::Function
                                 && self.attributes.written_lists.contains_key(&entity)
                             {
-                                marks.push(TypeMark::Attribute("typeof", MarkLevel::Other));
+                                marks.push(TypeMark::Attribute("typeof", MarkCarrier::Other, base));
                             }
                         },
-                        | None => marks.push(TypeMark::Attribute("typeof", MarkLevel::Other)),
+                        | None =>
+                            marks.push(TypeMark::Attribute("typeof", MarkCarrier::Other, base)),
                     }
                 },
                 | ExtendedType::Inferred | ExtendedType::AutoType =>
-                    marks.push(TypeMark::Attribute("auto", MarkLevel::Other)),
+                    marks.push(TypeMark::Attribute("auto", MarkCarrier::Other, base)),
                 | _ => {},
             },
             | _ => {},
         }
     }
 
-    /// The mark of the tag the specifier at `specifier` named, directly.
-    fn tag_mark(&self, specifier: usize, marks: &mut ArenaVec<'s, TypeMark<'s>>) {
+    /// The mark of the tag the specifier at `specifier` named, at `path`.
+    fn tag_mark(&self, specifier: usize, path: Path, marks: &mut ArenaVec<'s, TypeMark<'s>>) {
         if let Some(&tag) = self.attributes.copy_tag_specifiers.get(&specifier) {
-            marks.push(TypeMark::Tag(tag, Some(TagDepth::Direct)));
+            marks.push(TypeMark::Tag(tag, path));
         }
     }
 
-    /// The marks of a type name.
+    /// The marks of a type name, at `prefix`.
     fn type_name_marks(
         &mut self,
         name: &'tu TypeName<'tu>,
+        prefix: Path,
         marks: &mut ArenaVec<'s, TypeMark<'s>>,
     ) {
-        self.declaration_marks(name.declaration_specifiers, name.declarator, marks);
+        self.declaration_marks(name.declaration_specifiers, name.declarator, prefix, marks);
     }
 
-    /// The marks `declarator` writes itself, all `MarkLevel::Other`: lists
-    /// after a `*`, at the start of or inside parentheses, a standard list
-    /// after an array or function declarator, a calling convention keyword,
-    /// and every mark of each parameter. A GNU list after the declarator,
-    /// and a standard one after its name, are the declaration's.
+    /// The marks `declarator` writes itself, the type it declares at
+    /// `prefix`, and the path to the type its specifiers give: its
+    /// parentheses' declarator is outermost, then its suffixes in order,
+    /// then its pointers. A parameter's marks are at the function type's
+    /// parameter step; a list after an array or function declarator is on
+    /// that type; a list after a `*`, at the start of or inside
+    /// parentheses, and a calling convention keyword are put on the
+    /// outermost type they may be on. A GNU list after the declarator, and
+    /// a standard one after its name, are the declaration's.
     fn declarator_marks(
         &mut self,
         declarator: Declarator<'tu>,
+        prefix: Path,
         inside: bool,
         marks: &mut ArenaVec<'s, TypeMark<'s>>,
-    ) {
-        for level in declarator.pointer.levels {
-            for item in std::iter::successors(level.attributes, |item| item.next) {
-                if let SpecifierExtensionKind::Attributes(list) = item.kind {
-                    self.other_marks(list, marks);
-                }
-            }
+    ) -> Path {
+        let mut path = prefix;
+        if let Some(group) = declarator.kind.iter().find_map(|direct| match *direct {
+            | DirectDeclarator::Parenthesized(group) => Some(group),
+            | _ => None,
+        }) {
+            path = self.declarator_marks(group.declarator, prefix, true, marks);
         }
+        let mut node = prefix;
         for direct in declarator.kind {
             match *direct {
                 | DirectDeclarator::Attributes(list) => {
@@ -368,36 +457,60 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         !inside
                     };
                     if !declaration {
-                        self.other_marks(list, marks);
+                        self.other_marks(list, node, marks);
                     }
                 },
-                | DirectDeclarator::MsModifier(..) =>
-                    marks.push(TypeMark::Attribute("ms_modifier", MarkLevel::Other)),
-                | DirectDeclarator::Parenthesized(group) =>
-                    self.declarator_marks(group.declarator, true, marks),
-                | DirectDeclarator::Function { parameter_list, .. } =>
+                | DirectDeclarator::MsModifier(..) => marks.push(TypeMark::Attribute(
+                    "ms_modifier",
+                    MarkCarrier::Other,
+                    prefix,
+                )),
+                | DirectDeclarator::Array { .. } => {
+                    node = path;
+                    path = path.then(Step::Array);
+                },
+                | DirectDeclarator::Function { parameter_list, .. } => {
+                    node = path;
                     for parameter in parameter_list {
-                        let mut found = ArenaVec::new_in(self.scratch);
                         self.declaration_marks(
                             parameter.declaration_specifiers,
                             parameter.declarator,
-                            &mut found,
+                            path.then(Step::Parameter),
+                            marks,
                         );
-                        marks.extend(
-                            found
-                                .iter()
-                                .map(|&mark| derived(mark, &[Derivation::Function])),
-                        );
-                    },
+                    }
+                    path = path.then(Step::Result);
+                },
+                | DirectDeclarator::KAndRStyleFunction { .. } => {
+                    node = path;
+                    path = path.then(Step::Result);
+                },
                 | _ => {},
             }
         }
+        for level in declarator.pointer.levels {
+            for item in std::iter::successors(level.attributes, |item| item.next) {
+                if let SpecifierExtensionKind::Attributes(list) = item.kind {
+                    self.other_marks(list, path, marks);
+                }
+            }
+        }
+        for _ in declarator.pointer.levels {
+            path = path.then(Step::Pointer);
+        }
+        path
     }
 
-    /// Each attribute `list` writes, as a `MarkLevel::Other` mark.
-    fn other_marks(&self, list: &AttributeSpecifier<'tu>, marks: &mut ArenaVec<'s, TypeMark<'s>>) {
+    /// Each attribute `list` writes, as a `MarkCarrier::Other` mark at
+    /// `path`.
+    fn other_marks(
+        &self,
+        list: &AttributeSpecifier<'tu>,
+        path: Path,
+        marks: &mut ArenaVec<'s, TypeMark<'s>>,
+    ) {
         for written in self.written_attributes(list) {
-            marks.push(TypeMark::Attribute(written.name, MarkLevel::Other));
+            marks.push(TypeMark::Attribute(written.name, MarkCarrier::Other, path));
         }
     }
 
@@ -426,48 +539,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     }
 }
 
-/// The steps from the specifiers to the type `declarator` declares, in
-/// that order: its pointers, then its suffixes from the last, then those of
-/// the declarator its parentheses hold.
-fn derivations_of(declarator: Declarator<'_>, derivations: &mut ArenaVec<'_, Derivation>) {
-    derivations.extend(
-        declarator
-            .pointer
-            .levels
-            .iter()
-            .map(|_| Derivation::Pointer),
-    );
-    let mut inner = None;
-    for direct in declarator.kind.iter().rev() {
-        match *direct {
-            | DirectDeclarator::Array { .. } => derivations.push(Derivation::Array),
-            | DirectDeclarator::Function { .. } | DirectDeclarator::KAndRStyleFunction { .. } =>
-                derivations.push(Derivation::Function),
-            | DirectDeclarator::Parenthesized(group) => inner = Some(group.declarator),
-            | _ => {},
-        }
-    }
-    if let Some(inner) = inner {
-        derivations_of(inner, derivations);
-    }
-}
-
-/// `mark`, of a type, in the type `derivations` derive from it: a tag
-/// directly reached becomes one a pointer points to, or an array's element,
-/// after exactly that step; anything else derived is `MarkLevel::Other`.
-fn derived<'s>(mark: TypeMark<'s>, derivations: &[Derivation]) -> TypeMark<'s> {
-    if derivations.is_empty() {
-        return mark;
-    }
+/// Where `mark` is.
+fn mark_path(mark: TypeMark<'_>) -> Path {
     match mark {
-        | TypeMark::Attribute(name, _) => TypeMark::Attribute(name, MarkLevel::Other),
-        | TypeMark::Tag(tag, depth) => TypeMark::Tag(
-            tag,
-            match (depth, derivations) {
-                | (Some(TagDepth::Direct), [Derivation::Pointer]) => Some(TagDepth::Pointer),
-                | (Some(TagDepth::Direct), [Derivation::Array]) => Some(TagDepth::Element),
-                | _ => None,
-            },
-        ),
+        | TypeMark::Attribute(_, _, path) | TypeMark::Tag(_, path) => path,
     }
 }

@@ -343,13 +343,72 @@ LAYOUT_DESTINATION_KINDS = {
     "struct_def": "Type", "struct_def_after": "Type", "typedef": "Typedef",
 }
 MARK_LEVELS = {
-    "struct": "MarkLevel::Tag(MarkTag::Struct, TagDepth::Direct)",
-    "union": "MarkLevel::Tag(MarkTag::Union, TagDepth::Direct)",
-    "enum": "MarkLevel::Tag(MarkTag::Enum, TagDepth::Direct)",
-    "struct*": "MarkLevel::Tag(MarkTag::Struct, TagDepth::Pointer)",
-    "struct[]": "MarkLevel::Tag(MarkTag::Struct, TagDepth::Element)",
-    "typedef": "MarkLevel::Typedef",
+    "struct": ("MarkCarrier::Tag(MarkTag::Struct)", "TypeLevel::Direct"),
+    "union": ("MarkCarrier::Tag(MarkTag::Union)", "TypeLevel::Direct"),
+    "enum": ("MarkCarrier::Tag(MarkTag::Enum)", "TypeLevel::Direct"),
+    "struct*": ("MarkCarrier::Tag(MarkTag::Struct)", "TypeLevel::Pointee"),
+    "struct[]": ("MarkCarrier::Tag(MarkTag::Struct)", "TypeLevel::Element"),
+    "typedef": ("MarkCarrier::Typedef", "TypeLevel::Direct"),
 }
+# Which levels of its source's type GCC's `copy` reads: a packed structure
+# at one level of a variable's or a function's type, copied onto a pointer
+# member after a `char`; GCC packs the member (offset 1) where it reads the
+# level, and leaves it (offset 8) where it does not. A function's own type
+# is the `attribute.format_typedef` case's. bcc drops what its source's type
+# carries at a level GCC does not read (`catalog/copy_types.rs`).
+LEVEL_PACKED = "struct __attribute__((packed)) P { char c; int i; };"
+LEVEL_PROBES = {
+    "object.direct.tag": "struct P src;",
+    "object.pointee.tag": "struct P *src;",
+    "object.pointee.typedef": "typedef struct P *PP;\nPP src;",
+    "object.element.tag": "struct P src[2];",
+    "object.element.pointer": "struct P *src[2];",
+    "object.pointee2.tag": "struct P **src;",
+    "object.pointee2.typedef": "typedef struct P *PP;\nPP *src;",
+    "object.pointee_element.tag": "struct P (*src)[2];",
+    "object.pointee_result.pointer": "struct P *(*src)(void);",
+    "object.pointee_result.tag": "struct P (*src)(void);",
+    "object.pointee_parameter.pointer": "void (*src)(struct P *);",
+    "object.pointee_parameter.tag": "void (*src)(struct P);",
+    "function.result.pointer": "struct P *src(void);",
+    "function.result.tag": "struct P src(void);",
+    "function.parameter.pointer": "void src(struct P *);",
+    "function.parameter.tag": "void src(struct P);",
+    "function.parameter.typedef": "typedef struct P *PP;\nvoid src(PP);",
+    "function.parameter.k_and_r": "void src(a) struct P *a; {}",
+    "function.parameter.declaration": "void src(struct P *a __attribute__((unused)), int b __attribute__((packed)));",
+}
+LEVEL_NAMES = {
+    "direct": "Direct", "pointee": "Pointee", "element": "Element", "pointee2": "Pointee2",
+    "pointee_element": "PointeeElement", "pointee_result": "PointeeResult",
+    "pointee_parameter": "PointeeParameter", "result": "Result", "parameter": "Parameter",
+}
+
+
+def level_cases():
+    return {f"level.{name}": f"{LEVEL_PACKED}\n{source}\nstruct T {{ char c; __attribute__((copy(src))) char *m; }};\n"
+                             "int R0 = __builtin_offsetof(struct T, m);\n"
+            for name, source in LEVEL_PROBES.items()}
+
+
+def level_rows(text):
+    """(source kind, level, read) for each level the kept cases of the
+    effect list `text` probe: read where any probe of it shows GCC's copy
+    reading it."""
+    reads = {}
+    for block in text.split("=== ")[1:]:
+        name, rest = block.split("\n", 1)
+        rows = rest.split("--- gcc\n")[1].splitlines()
+        if name.startswith("level."):
+            kind, level = name.split(".")[1:3]
+            read = rows[0] == "values 1"
+        elif name == "attribute.format_typedef":
+            kind, level, read = "function", "direct", "verdict written" in rows
+        else:
+            continue
+        key = (kind.capitalize(), LEVEL_NAMES[level])
+        reads[key] = reads.get(key, False) or read
+    return sorted((kind, level, read) for (kind, level), read in reads.items())
 
 
 def type_rows(names):
@@ -377,11 +436,11 @@ def type_rows(names):
     return sorted(rows)
 
 
-def render_types(names):
-    """`catalog/copy_types.rs` for the kept cases `names`."""
+def render_types(text):
+    """`catalog/copy_types.rs` for the kept cases of the effect list `text`."""
     rows = ""
-    for attribute, place, kind in type_rows(names):
-        items = [f'"{attribute}"', MARK_LEVELS[place], f"CopyDestination::{kind}"]
+    for attribute, place, kind in type_rows(case_names(text)):
+        items = [f'"{attribute}"', *MARK_LEVELS[place], f"CopyDestination::{kind}"]
         # As rustfmt lays a tuple out: on one line while its items fit in 60.
         if len(", ".join(items)) <= 60:
             rows += f'    ({", ".join(items)}),\n'
@@ -395,9 +454,15 @@ def render_types(names):
             "//! bcc's GCC identity refuses a `copy` whose source's type carries any\n"
             "//! other (`attributes/copy/marks.rs`). Do not edit by hand.\n"
             "//! GNU extension: GCC manual, \"Common Variable Attributes\", `copy`.\n\n"
-            "use super::{\n    CopyDestination,\n    MarkLevel,\n    MarkTag,\n    TagDepth,\n};\n\n"
-            "pub(super) const MEASURED: &[(&str, MarkLevel, CopyDestination)] = &[\n"
-            f"{rows}];\n")
+            "use super::{\n    CopyDestination,\n    CopySource,\n    MarkCarrier,\n    MarkTag,\n    TypeLevel,\n};\n\n"
+            "pub(super) const MEASURED: &[(&str, MarkCarrier, TypeLevel, CopyDestination)] = &[\n"
+            f"{rows}];\n\n"
+            "/// Whether GCC 14's `copy` reads the types at each level of its source's\n"
+            "/// type, by the kind of source (the `level.` probes).\n"
+            "pub(super) const LEVELS: &[(CopySource, TypeLevel, bool)] = &[\n"
+            + "".join(f"    (CopySource::{kind}, TypeLevel::{level}, {str(read).lower()}),\n"
+                      for kind, level, read in level_rows(text))
+            + "];\n")
 
 
 def case_names(text):
@@ -452,6 +517,11 @@ CODE_OPTIONS = ["-std=gnu2x", "-O2", "-fcf-protection=none", "-fno-asynchronous-
 # constant F returns), `calls:S:F` (calls in F, or anywhere for `*`, to a
 # function whose name contains S).
 ATTRIBUTE_CASES = {
+    # A function's own type: the `format` a typedef gives it.
+    "format_typedef": (
+        "typedef int F(const char *, ...) __attribute__((format(printf, 1, 2)));\nF src;\n"
+        "int dst(const char *, ...) COPY;\nvoid h(void) { dst(\"%d\", 1, 2); }\n",
+        "__attribute__((copy(src)))", "__attribute__((format(printf, 1, 2)))", ["-O2", "-Wall"], "warnings"),
     "format": (
         "int src(const char *, ...) __attribute__((format(printf, 1, 2)));\n"
         "int dst(const char *, ...) COPY;\nvoid h(void) { dst(\"%d\", 1, 2); }\n",
@@ -808,7 +878,7 @@ def measure(item):
 
 
 def render():
-    cases = {**layout_cases(), **symbol_cases(), **shape_cases(), **code_cases(),
+    cases = {**layout_cases(), **level_cases(), **symbol_cases(), **shape_cases(), **code_cases(),
              **{f"attribute.{name}": case for name, case in ATTRIBUTE_CASES.items()},
              **{f"use.{name}": case for name, case in USE_CASES.items()}}
     with ThreadPoolExecutor(8) as executor:
@@ -833,7 +903,7 @@ def main():
     header = ("# GCC 14's effect of `copy`, case by case, from scripts/gcc_copy_effects.py\n"
               "# (--write regenerates it); tests/integration/gcc_copy.rs checks bcc against it.\n")
     text = header + render()
-    types = render_types(case_names(text))
+    types = render_types(text)
     if ARGS.check:
         if FIXTURE.read_text() != text:
             print(f"{FIXTURE.relative_to(ROOT)} differs from GCC 14's effects", file=sys.stderr)

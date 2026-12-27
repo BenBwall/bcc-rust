@@ -61,8 +61,15 @@ class ReaderTests(unittest.TestCase):
             self.assertRegex(source, r"copy(__)?\(", name)
 
     def test_the_type_table_is_the_kept_cases_classes(self):
-        names = effects.case_names(effects.FIXTURE.read_text())
-        self.assertEqual(effects.TYPE_TABLE.read_text(), effects.render_types(names))
+        self.assertEqual(effects.TYPE_TABLE.read_text(), effects.render_types(effects.FIXTURE.read_text()))
+
+    def test_level_rows_read_the_probes(self):
+        text = ("=== level.object.pointee.tag\nx\n--- gcc\nvalues 1\n"
+                "=== level.object.element.tag\nx\n--- gcc\nvalues 8\n"
+                "=== level.object.element.pointer\nx\n--- gcc\nvalues 8\n"
+                "=== attribute.format_typedef\nx\n--- gcc\ncopy c\nverdict written\n")
+        self.assertEqual(effects.level_rows(text), [
+            ("Function", "Direct", True), ("Object", "Element", False), ("Object", "Pointee", True)])
 
     def test_type_rows_come_from_named_and_addressed_sources_only(self):
         names = ["layout.ptr_tag_al16.deref.member", "layout.ptr_tag_al16.name.member",
