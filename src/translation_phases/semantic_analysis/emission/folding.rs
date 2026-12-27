@@ -426,6 +426,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         let depth = depth + 1;
         let value = match expression.kind {
+            // C23 `nullptr` is a null pointer value, as `(void *)0`.
+            // C23 (N3220): §6.4.4.6 paragraph 3, p. 66; PDF p. 79.
+            | ExpressionType::Nullptr => info.integer.map(Value::Integer),
             | ExpressionType::Parenthesized { expression } =>
                 self.evaluate_value(expression, depth),
             | ExpressionType::Binary {
