@@ -619,13 +619,26 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if value.signed && self.wide.compare(value, zero) == std::cmp::Ordering::Less {
             return None;
         }
-        let width = (129..=value.bits.max(129))
-            .find(|&bits| {
-                self.wide
-                    .compare(value, self.wide.bound(bits, false, false))
-                    != std::cmp::Ordering::Greater
-            })
-            .unwrap_or(value.bits);
+        // The least width whose unsigned maximum holds the value, by binary
+        // search: a bit-precise type may be a million bits wide.
+        let fits = |bits: u32| {
+            self.wide
+                .compare(value, self.wide.bound(bits, false, false))
+                != std::cmp::Ordering::Greater
+        };
+        let (mut low, mut high) = (129, value.bits.max(129));
+        if !fits(high) {
+            low = high;
+        }
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if fits(middle) {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        let width = low;
         Some(IntRange {
             width:        width.min(limit),
             non_negative: true,
