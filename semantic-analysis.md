@@ -1496,24 +1496,38 @@ arithmetic (`-Wenum-enum-conversion`, `-Wenum-float-conversion`,
 with its approximation), shared with `-Wsign-compare`. A constant's change is
 `-Wconstant-conversion` where the code runs (as `DiagRuntimeBehavior` asks),
 and a floating constant's text is APFloat's (`implicit_conversions/float_text.rs`).
-A warning is given only where bcc has established what Clang establishes:
-an operand that Clang's evaluator may fold (`may_fold`: nothing read or
-called on the way to its value but what the evaluator ignores) and bcc's
-does not is unknown (`value_unknown`), and so is a range computed from one
-(`ConversionState::unknown`, kept with each memoized range); every check
-treats unknown as silence, a missed warning rather than a false one. That
-holds for a check that needs a value to warn; a check that needs a value to
-stay quiet asks the other question, `known_value`, where only a value bcc
-established counts, so an operand it cannot evaluate (an undefined operation,
-as `__builtin_abs(INT_MIN)`) leaves `-Wsign-compare` to the ranges, as a
-failed evaluation leaves it to Clang's. Whether
-an operand is an integer constant expression to Clang is `clang_ice`: Clang's
-`CheckICE` is structural, so arithmetic that overflows and a shift by an
-oversized count stay integer constant expressions with the value its
-evaluator folds (C99 §6.6p4, printed p. 95, PDF p. 107), where bcc folds the
-value but clears the mark; so is a call of a builtin bcc folds whose
-arguments are, as `CheckEvalInICE` takes one, and the operand a generic
-selection selects. Clang's overflow check of a finished full expression
+A warning is given only where bcc has established what Clang establishes.
+What Clang's constant evaluation makes of an integer expression is one
+module, `clang_constants.rs`, with one answer (`ClangConstant`: a value bcc
+established, a value Clang finds that bcc cannot, or none) for each of the
+two ways Clang asks. `clang_integer_constant` is `getIntegerConstantExpr`:
+`clang_ice` follows `CheckICE` from the syntax (literals, enumerators, C23
+named constants, `sizeof` of a complete type, integer casts and the explicit
+cast of a floating constant that fits, the operators with Clang's rules for a
+comma, a quotient by zero, `&&`, `||` and `?:`, and the operand a selection
+selects), and evaluates in a constant context what `CheckEvalInICE` takes by
+value: a builtin's call, `offsetof`, and a `?:` on `__builtin_constant_p`,
+where reading a `const` object is allowed and an undefined operation refuses
+the expression. Arithmetic that overflows and a shift by an oversized count
+stay integer constant expressions with the value Clang's evaluator folds (C99
+§6.6p4, printed p. 95, PDF p. 107). The int-to-floating constant check, a
+shift count, a divisor and the constant of a tautological comparison ask it.
+`clang_folded` is `EvaluateAsRValue` outside a constant context, as
+`TryGetExprRange` and the walk evaluate an operand: an operand Clang's
+evaluator may fold (`may_fold`: nothing read or called on the way to its value
+but what the evaluator ignores) and bcc's does not is unknown, unless the
+evaluation fails for Clang too (`evaluation_refused`: an undefined operation, a
+builtin's call bcc folds but that gives no value, as `__builtin_abs(INT_MIN)`).
+Checks ask through two questions: one that needs a value to warn asks
+`value_unknown` and treats unknown as silence (as does a range computed from
+one, `ConversionState::unknown`, kept with each memoized range), a missed
+warning rather than a false one; one that needs a value to stay quiet asks
+`known_value`, where only a value bcc established counts and the ranges decide
+otherwise, as a failed evaluation leaves `-Wsign-compare` to Clang's.
+`semantic_analysis/tests/clang_constants.rs` checks `clang_integer_constant`
+against the pinned Clang's answers for each builtin with each kind of argument
+and for each operator form (`scripts/clang_constant_table.py`, `--check`).
+Clang's overflow check of a finished full expression
 (`CheckForIntOverflow`) evaluates it with the evaluator of its type, which
 gives up on an assignment of any type but a non-atomic integer before it
 evaluates either operand, so no `-Winteger-overflow` is reported under one

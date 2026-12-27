@@ -717,6 +717,112 @@ Instructions (Cachegrind, the review's build setup, `--clang-mode -fsyntax-only`
 
 A guard this round added first asked every constant conversion whether a `__builtin_constant_p` reached it, `-w` included (+3% on `ecp_curves.c`); it now asks only of a value that would warn. CI's linearity test then found a deep chain of `+ * - / &` under `-Wconversion` growing 7 times for 4 times the input, on the previous head too: the range of each divisor and shift count asked `refused_constant` and, since this round, `reads_object` of its whole operand; both now come after the test for a value, and the chain grows 3.95 times in instructions (`main` 3.93).
 
+## Fifth review round (2026-12-27)
+
+The fourth review found four lines that broke the default and `-Wall -Wextra`
+bar, all from one cause: bcc kept its own approximations of what Clang can
+evaluate, scattered across the checks. They are replaced by one module,
+`semantic_analysis/clang_constants.rs`, with an answer for each of the two ways
+Clang asks: `clang_integer_constant` (`getIntegerConstantExpr`: `CheckICE`, and
+`CheckEvalInICE` for builtin calls, `offsetof`, `__builtin_object_size` and a
+`?:` on `__builtin_constant_p`) and `clang_folded` (`EvaluateAsRValue` outside a
+constant context). Each answer is a value bcc established, a value Clang finds
+that bcc cannot, or none. In a constant context Clang's evaluation fails on any
+undefined operation (a signed overflow, an oversized shift); outside one it goes
+on past those and fails only on a division by zero or a builtin that gives no
+value (`__builtin_abs(INT_MIN)`, `__builtin_clz(0)`). A `?:` on
+`__builtin_constant_p` is folded (`FoldConstant`) and so also goes on past
+them. bcc now computes the value Clang's evaluator gives such an operation: a
+wrapped overflow, the minimum for `INT_MIN / -1`, and a count clamped to the
+width minus one for an oversized shift (`1 << 40` is `INT_MIN`).
+
+`semantic_analysis/tests/clang_constants.rs` checks `clang_integer_constant`
+against the pinned Clang on 253 rows. These are 19 builtin or operator forms
+with each of ten kinds of argument (a literal, an enumerator, `const` local,
+`static` and file-scope objects, a C23 `constexpr`, a parameter, a `volatile`
+object and one with a side effect), plus 63 others: the undefined zero cases, the
+object sizes, the floating classifiers, and operator forms. Clang's answers
+(163 integer constant expressions, 27 that Clang folds only as an extension, 63
+neither) are recorded by `scripts/clang_constant_table.py`, whose `--check`
+re-records them. bcc gives every value and answers no row unknown.
+
+The fourth review's reproducers now equal Clang 23.1.5:
+
+| finding | shape | change |
+| --- | --- | --- |
+| s1 | `(__builtin_constant_p(g) ? g : -1) >= u` under `-Wall` | `CheckEvalInICE` of the `?:`; the tautology check takes `-1` |
+| s2 | `u >> (__builtin_constant_p(g) ? g : 1)`, `case __builtin_constant_p(g):`, `u >> __builtin_object_size(&g, 0)` | constant-context value; a `case` value's range in a constant context; the object's size |
+| s3 | `do {} while ((long double)1e20);` on wasm32 | the binary128 condition decides reachability |
+| s4 | `v_f = __builtin_abs(k)`, `__builtin_bswap16(kc)` with `const` `k` | builtin calls read `const` objects in `CheckEvalInICE` |
+| s5 | `_Generic(..., default: ({ char t = 1e40; t; }))` in a dead arm | `-Wliteral-conversion` waits for the selection, not reachability |
+| s6 | `bf.u31 = 1.25L` on wasm32 | a binary128 constant's converted value ranges exactly |
+| s7 | `static int f = (double)1e300;` | a static initializer's floating operand keeps its own value |
+
+The same work closed other misses main has too:
+
+- `-Wsign-compare` in a selected `_Generic` association;
+- `-Wliteral-conversion` of a floating literal taken as a truth value (`while (1.5)`, `!1.5`, `256.0 ? a : b`; a `?:` condition even where it is not evaluated, as Clang checks it while building the conditional);
+- the int-to-floating constant check in a dead arm inside a function, which Clang reports when an earlier error keeps it from asking its graph;
+- the tautology check's macro test through a selection (`_Generic(x, default: (INT_MIN >> 32)) >= sz`).
+
+The committed gate's record marks 1,574 Clang warnings bcc now gives as no longer
+missed (4,105 down to 2,531, still 4 bcc-only) and one as missed: a dead arm's
+warning in a wasm32 file where Clang stops asking its graph after an error bcc
+does not give (`typeof` of a bit-field).
+
+Gate (final code): the reviewers' seeds so far (gen.py 31337, 4711, 2718, 8128,
+9973, 6151, 7369; gen2.py 1618, 5772, 1414, 2024, 3141, 1729, 8191; gen3.py 101,
+202, 303, 404, 505, 606, 1234) plus three new ones each (gen.py 4242, 5353, 6464;
+gen2.py 7575, 8686, 9797; gen3.py 1313, 2424, 3535). It ran ten option sets ×
+gnu17/c23 × three targets, plus c99/c11/c17 slices of the gen3 corpora.
+
+| option sets | bcc-only (not main's) | bcc-only, main's too | lost |
+| --- | ---: | ---: | ---: |
+| default, `-Wall -Wextra`, `-Wsign-compare` | 0 | 6 | 1 |
+| `-Wconversion` sets | 11 real, all the previous head's too; 44 artifact | – | – |
+
+The lost line (t303 wasm32 1186) is the one recorded before: main's false
+positive at another column, where Clang's real warning (a statement expression's
+overflow in an untaken arm) is missed by both. The six bcc-only lines main gives
+too are the MSVC `-9223372036854775808LL`, the wide negative `wb` literals,
+`(char)1e309L` in `_Generic`, and `(-k) << (...)` with a dead-arm overflow. The
+eleven real `-Wconversion` lines are the recorded classes (the MSVC literal, wide
+negative literals, a `const`-member shift, `(enum E)(-1u) - __builtin_constant_p(...)`).
+The 44 artifacts name a declaration Clang rejects (mostly wasm32's
+`_BitInt(200)`).
+
+Soak: 20 new seeds per generator (gen.py 10001-10020, gen2.py 20001-20020,
+gen3.py 30001-30020) at default and `-Wall -Wextra`, x86-64 gnu17 (gen3 also
+wasm32). Bcc-only lines not main's: 0. Lost: 1 (t30015 825). There Clang warns
+about the argument `0xffffffff` converted to `__builtin_bswap16`'s parameter,
+which bcc does not check for a builtin (main misses it too); the line counts as
+lost only because main gives a false positive at another column on it, which
+bcc no longer does.
+
+Real code (2,706 units): nothing lost and no family warning bcc-only, as before;
+`-Wconversion -Wsign-conversion` misses 94 (85 sign, 7 shorten, 2 float). The
+crossed corpus gives 0 extra in all 32 option sets. Generated code equals
+main's for 2,400 of 2,400 outputs. Fuzz: the 400-file set (21,600 statements,
+6,400 compilations) and the fourth review's 400-file set (seeds 5150 and 6260,
+20,000 statements, 14,400 compilations) gave no panic and no timeout.
+
+Instructions (Cachegrind, the fourth review's setup), merge base `fc63e36`
+against this round's final code:
+
+| unit | `-w` | default | `-Wconversion` |
+| --- | ---: | ---: | ---: |
+| sqlite3.c | +0.04% | +0.63% | +7.97% |
+| zstd_compress.c | +0.06% | +0.83% | +4.35% |
+| Redis module.c | +0.06% | +0.30% | +3.35% |
+| mbedtls ecp_curves.c | +0.07% | +0.65% | +3.51% |
+| mbedtls ssl_tls.c | +0.04% | +0.33% | +2.64% |
+
+A first version ran the new constant checks under `-w` as well (+0.22% on
+sqlite); they now return when no constant group may warn. The linearity test
+(`implicit_conversion_walks_stay_linear`) caught a walk of each operand for `__builtin_constant_p` that the new
+evaluation asked even of operands without a value; it now asks only of a value
+bcc folded.
+
 ## Reproduce
 
 ```sh
