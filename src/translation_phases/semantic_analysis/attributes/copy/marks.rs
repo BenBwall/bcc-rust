@@ -274,7 +274,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.tag_mark(std::ptr::from_ref(enumeration).addr(), marks);
             },
             | TypeSpecifiers::Extended(extended) => match *extended {
-                | ExtendedType::Atomic(name) => self.type_name_marks(name, marks),
+                | ExtendedType::Atomic(name)
                 | ExtendedType::Typeof {
                     operand: SyntaxOperand::Type(name),
                     ..
