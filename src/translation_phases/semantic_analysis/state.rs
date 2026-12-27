@@ -58,6 +58,8 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             references: ArenaVec::new_in(tu),
             #[cfg(test)]
             review_steps: Cell::new([0; 8]),
+            #[cfg(test)]
+            constant_probes: ArenaVec::new_in(scratch),
             error_stop: super::diagnostics::AnalysisErrorStop::NONE,
             context,
             scratch,

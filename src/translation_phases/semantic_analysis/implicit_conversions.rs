@@ -100,14 +100,11 @@ pub(super) fn append_binary128_text(
     );
 }
 
-/// The value toward zero of the floating `value` converted to an integer
-/// type of `bits` bits and `signed`, when it fits an `i128` and the type.
-pub(super) fn floating_to_integer(
-    value: crate::float_parsing::LongDouble,
-    bits: u32,
-    signed: bool,
-) -> Option<i128> {
-    match float_text::to_integer(float_text::FloatConstant::Standard(value), bits, signed) {
+/// The value toward zero of the floating constant `value`, of any format,
+/// converted to an integer type of `bits` bits and `signed`, when it fits an
+/// `i128` and the type.
+fn constant_to_integer(value: float_text::FloatConstant, bits: u32, signed: bool) -> Option<i128> {
+    match float_text::to_integer(value, bits, signed) {
         | (float_text::Converted::Invalid, _) => None,
         | (_, value) => value,
     }
@@ -173,7 +170,7 @@ pub(super) struct ConversionState<'tu, 's> {
     /// Whether the walk is in a `case` value, which Clang's control-flow
     /// graph holds in no block it reaches: its runtime-behavior reports
     /// (constant conversions) never appear.
-    in_case:             bool,
+    pub(super) in_case:  bool,
     /// Whether the step being walked is in an operand that never runs
     /// ([`Item::dead`]).
     dead:                bool,
@@ -207,6 +204,14 @@ pub(super) struct ConversionState<'tu, 's> {
     /// [`Analyzer::value_unknown`]'s answers by expression address, kept
     /// as long as [`Self::foldable`]'s.
     unknown_values:      ArenaMap<'s, usize, bool>,
+    /// [`Analyzer::clang_ice`]'s answers by expression address, kept as
+    /// long as [`Self::foldable`]'s.
+    pub(super) ices:     ArenaMap<'s, usize, super::clang_constants::Ice>,
+    /// Whether Clang's evaluation of an expression fails where bcc's folds
+    /// or refuses it, by address, kept likewise.
+    pub(super) refusals: ArenaMap<'s, (usize, bool), bool>,
+    /// [`Analyzer::wrapped_value`]'s answers by address, kept likewise.
+    pub(super) wrapped:  ArenaMap<'s, usize, Option<super::Integer>>,
     /// Whether the assignment being analyzed stores a constant a bit-field
     /// changes, whose conversion Clang then does not check
     /// ([`Analyzer::bit_field_truncation`]).
@@ -316,6 +321,9 @@ impl<'tu, 's> ConversionState<'tu, 's> {
             exact: false,
             foldable: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             unknown_values: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            ices: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            refusals: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            wrapped: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             narrowed: false,
             recent: [(0, 0); RECENT],
         }
@@ -674,6 +682,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 analyzer.implicit_conversions.ranges.clear();
                 analyzer.implicit_conversions.foldable.clear();
                 analyzer.implicit_conversions.unknown_values.clear();
+                analyzer.implicit_conversions.ices.clear();
+                analyzer.implicit_conversions.refusals.clear();
+                analyzer.implicit_conversions.wrapped.clear();
                 analyzer.remember_ignoring_side_effects();
                 match finished {
                     | Finished::Plain(_)
@@ -1093,7 +1104,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         };
         let left_info = self.expression_info(left);
         let right_info = self.expression_info(right);
-        let (left_ice, right_ice) = (self.clang_ice(left_info), self.clang_ice(right_info));
+        let (left_ice, right_ice) = (
+            self.clang_ice_operand(left_info),
+            self.clang_ice_operand(right_info),
+        );
         if left_ice && right_ice {
             both(self, work);
             return;
@@ -1185,14 +1199,38 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// or as semantic analysis folded a binary128 one, which the evaluator
     /// does not.
     fn float_constant(&mut self, e: &'tu Expression<'tu>) -> Option<float_text::FloatConstant> {
-        if let Some(Value::Floating(value)) = self.evaluate_ignoring_side_effects(e) {
-            return Some(float_text::FloatConstant::Standard(value.real));
+        match self.evaluate_ignoring_side_effects(e) {
+            | Some(Value::Floating(value)) =>
+                return Some(float_text::FloatConstant::Standard(value.real)),
+            // A static initializer keeps the value its conversion stores,
+            // not the floating operand's own.
+            | Some(Value::Integer(_)) =>
+                if let Some(value) = self.expression_info(self.stripped(e)).floating()
+                    && value.imag.is_zero()
+                {
+                    return Some(float_text::FloatConstant::Standard(value.real));
+                },
+            | _ => {},
         }
         let value = self.expression_info(self.stripped(e)).binary128()?;
         value
             .imag
             .is_zero()
             .then(|| float_text::FloatConstant::Binary128(value.real.to_bits()))
+    }
+
+    /// The value of the floating constant `e` converted to an integer type
+    /// of `bits` bits, a binary128 one's included; `None` inside when the
+    /// type does not hold it, and none at all when bcc has no value.
+    /// C99: §6.3.1.4 paragraph 1, p. 43; PDF p. 55.
+    pub(super) fn floating_constant_to_integer(
+        &mut self,
+        e: &'tu Expression<'tu>,
+        bits: u32,
+        signed: bool,
+    ) -> Option<Option<i128>> {
+        self.float_constant(e)
+            .map(|value| constant_to_integer(value, bits, signed))
     }
 
     /// Whether `e` is a floating constant that rounding to the floating
@@ -1297,168 +1335,30 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
-    /// The value bcc has established for the integer operand `info`, as
-    /// Clang's evaluator finds it ignoring side effects: the second of the
-    /// two questions a check asks of a value. A check that needs a value to
-    /// warn asks [`Self::value_unknown`] and stays silent where Clang may
-    /// know more than bcc; a check that needs a value to stay quiet asks
-    /// this, and only a value bcc established proves anything, so an
-    /// operand it cannot evaluate (an undefined operation, as
-    /// `__builtin_abs(INT_MIN)`) leaves the warning to the ranges, as a
-    /// failed evaluation leaves it to Clang's. A `__builtin_constant_p`
-    /// answer bcc folds is no value to Clang's evaluator here.
+    /// The value Clang's evaluator finds for the integer operand `info`
+    /// outside a constant context, when bcc has established it
+    /// ([`Self::clang_folded`]): the question a check that needs a value to
+    /// stay quiet asks. An operand bcc cannot evaluate leaves the warning
+    /// to the ranges, as a failed evaluation leaves it to Clang's.
     pub(super) fn known_value(&mut self, info: super::ExpressionInfo<'tu>) -> Option<i128> {
-        let query = self.unfolded_query(info.expression);
-        match info
-            .integer
-            .filter(|_| !info.runtime_query && !info.late_query && !query)
-        {
-            | Some(value) => value.to_i128(),
-            | None if self.may_fold(info.expression) =>
-                match self.evaluate_ignoring_side_effects(info.expression) {
-                    | Some(Value::Integer(value)) => value.to_i128(),
-                    | _ => None,
-                },
-            | None => None,
-        }
+        self.clang_folded(info).value().and_then(super::Integer::to_i128)
     }
 
     /// Whether `e` may have a value Clang's evaluator (`EvaluateAsRValue`)
-    /// finds that bcc's does not: it may be a constant, and neither bcc's
-    /// integer nor its floating evaluation gives one. Every check of the
-    /// walk treats such an operand as unknown and stays silent.
+    /// finds that bcc's does not ([`Self::clang_folded`]), as an integer or
+    /// a floating constant: the question a check that needs a value to warn
+    /// asks. Every check of the walk treats such an operand as unknown and
+    /// stays silent.
     pub(super) fn value_unknown(&mut self, e: &'tu Expression<'tu>) -> bool {
         let key = std::ptr::from_ref(e).addr();
         if let Some(&answer) = self.implicit_conversions.unknown_values.get(&key) {
             return answer;
         }
-        let answer = self.may_fold(e)
-            && self.evaluate_ignoring_side_effects(e).is_none()
+        let info = self.expression_info(e);
+        let answer = self.clang_folded(info) == super::clang_constants::ClangConstant::Unknown
             && self.float_constant(e).is_none();
         _ = self.implicit_conversions.unknown_values.insert(key, answer);
         answer
-    }
-
-    /// Whether `info` is an integer constant expression to Clang
-    /// (`CheckICE`): bcc's, except that Clang also asks it of the arm of a
-    /// `?:` a constant condition does not take, and refuses what
-    /// [`Self::refused_constant`] names. Clang's check is structural, so
-    /// arithmetic that overflows or shifts by an oversized count stays an
-    /// integer constant expression with the value its evaluator folds,
-    /// where bcc keeps the value but not the mark; a division by zero or
-    /// of the minimum by -1 is none to either.
-    /// C99: §6.6 paragraphs 4 and 6, p. 95; PDF p. 107.
-    pub(super) fn clang_ice(&mut self, info: super::ExpressionInfo<'tu>) -> bool {
-        if !(Self::marked_clang_ice(info)
-            || self.folded_integer(info.expression).is_some() && self.builtin_ice(info.expression))
-            || self.refused_constant(info.expression)
-        {
-            return false;
-        }
-        let mut work = ArenaVec::new_in(self.scratch);
-        work.push(info.expression);
-        while let Some(e) = work.pop() {
-            match e.kind {
-                | E::Parenthesized { expression } => work.push(expression),
-                // `CheckICE` asks of the operand a generic selection or
-                // `__builtin_choose_expr` selects.
-                | E::Generic(_) | E::Builtin(_) => {
-                    if let Some(selected) = self.expression_info(e).selected_expression
-                        && !std::ptr::eq(selected, e)
-                    {
-                        if !Self::marked_clang_ice(self.expression_info(selected)) {
-                            return false;
-                        }
-                        work.push(selected);
-                    }
-                },
-                | E::Conditional(c) => {
-                    if !Self::marked_clang_ice(self.expression_info(c.then_expression))
-                        || !Self::marked_clang_ice(self.expression_info(c.else_expression))
-                    {
-                        return false;
-                    }
-                    work.push(c.condition_expression);
-                    work.push(c.then_expression);
-                    work.push(c.else_expression);
-                },
-                | E::Binary {
-                    left_expression,
-                    right_expression,
-                    ..
-                } => {
-                    work.push(left_expression);
-                    work.push(right_expression);
-                },
-                | E::Unary {
-                    operand_expression, ..
-                }
-                | E::Cast {
-                    operand_expression, ..
-                } => work.push(operand_expression),
-                | _ => {},
-            }
-        }
-        true
-    }
-
-    /// Whether `e` is an integer constant expression to Clang through
-    /// calls of builtins bcc folds, which `CheckICE` takes when they
-    /// evaluate to an integer without an undefined operation
-    /// (`CheckEvalInICE`): every leaf is marked one, or such a call whose
-    /// arguments are.
-    /// C99: §6.6 paragraph 6, p. 95; PDF p. 107.
-    fn builtin_ice(&self, e: &'tu Expression<'tu>) -> bool {
-        let mut work = ArenaVec::new_in(self.scratch);
-        work.push(e);
-        let mut call = false;
-        while let Some(e) = work.pop() {
-            let info = self.expression_info(e);
-            if Self::marked_clang_ice(info) {
-                continue;
-            }
-            match e.kind {
-                | E::Parenthesized { expression } => work.push(expression),
-                | E::Unary {
-                    operator: U::Plus | U::Minus | U::BitwiseNot | U::LogicalNot,
-                    operand_expression,
-                }
-                | E::Cast {
-                    operand_expression, ..
-                } => work.push(operand_expression),
-                | E::Binary {
-                    operator,
-                    left_expression,
-                    right_expression,
-                } if !is_assignment_operator(operator) && operator != B::Comma => {
-                    work.push(left_expression);
-                    work.push(right_expression);
-                },
-                | E::Call {
-                    function_expression,
-                    arguments,
-                } if matches!(self.stripped(function_expression).kind, E::Identifier(name)
-                        if self.context.string_cache.at(name.name).starts_with("__builtin")) =>
-                {
-                    for &argument in arguments {
-                        if self.expression_info(argument).folding.exceptional() {
-                            return false;
-                        }
-                        work.push(argument);
-                    }
-                    call = true;
-                },
-                | _ => return false,
-            }
-        }
-        call
-    }
-
-    /// The mark [`Self::clang_ice`] starts from: bcc's, or an exceptional
-    /// fold that kept a value.
-    fn marked_clang_ice(info: super::ExpressionInfo<'tu>) -> bool {
-        use super::expressions::ConstantFolding as F;
-        info.ice || (info.integer.is_some() && matches!(info.folding, F::Wrapped | F::Undefined))
     }
 
     /// Whether `e`'s value rests on a `__builtin_constant_p` of an operand
@@ -1473,6 +1373,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let mut work = ArenaVec::new_in(self.scratch);
         work.push(e);
         while let Some(e) = work.pop() {
+            // Through parentheses and the operand a selection selects.
+            let e = self.stripped(e);
             if self.constant_query_call(e) {
                 return true;
             }
@@ -1497,73 +1399,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     work.push(c.then_expression);
                     work.push(c.else_expression);
                 },
-                | _ => {},
-            }
-        }
-        false
-    }
-
-    /// Whether Clang's integer constant expression (`CheckICE`, through
-    /// `getIntegerConstantExpr`) refuses `e`, which bcc may fold all the
-    /// same: a comma, `nullptr`, a floating operand that is no floating
-    /// constant cast to an integer type, or such a cast of a value out of
-    /// the integer's range, which is undefined. An oversized shift or a
-    /// signed overflow Clang folds with a note, and keeps.
-    /// C99: §6.6 paragraphs 3 and 6, p. 95; PDF p. 107; §6.3.1.4
-    /// paragraph 1, p. 43; PDF p. 55.
-    pub(super) fn refused_constant(&mut self, e: &'tu Expression<'tu>) -> bool {
-        let mut work = ArenaVec::new_in(self.scratch);
-        work.push(e);
-        while let Some(e) = work.pop() {
-            match e.kind {
-                | E::Parenthesized { expression } => work.push(expression),
-                | E::Cast {
-                    operand_expression, ..
-                } => {
-                    let target = self.expression_info(e).ty;
-                    let operand = self.stripped(operand_expression);
-                    if self.integer_type(target).is_some()
-                        && self
-                            .float_semantics(self.expression_info(operand).ty)
-                            .is_some()
-                    {
-                        if !matches!(operand.kind, E::Constant(_)) {
-                            return true;
-                        }
-                        if let Some((bits, signed)) = self.integer_type(target)
-                            && let Some(Value::Floating(value)) =
-                                self.evaluate_ignoring_side_effects(operand)
-                            && floating_to_integer(value.real, bits, signed).is_none()
-                        {
-                            return true;
-                        }
-                        continue;
-                    }
-                    work.push(operand_expression);
-                },
-                | E::Nullptr
-                | E::Binary {
-                    operator: B::Comma, ..
-                } => return true,
-                | E::Constant(_) if self.float_semantics(self.expression_info(e).ty).is_some() =>
-                    return true,
-                | E::Binary {
-                    left_expression,
-                    right_expression,
-                    ..
-                } => {
-                    work.push(left_expression);
-                    work.push(right_expression);
-                },
-                | E::Unary {
-                    operand_expression, ..
-                } => work.push(operand_expression),
-                | E::Conditional(c) | E::OmittedConditional(c) => {
-                    work.push(c.condition_expression);
-                    work.push(c.then_expression);
-                    work.push(c.else_expression);
-                },
-                | E::Call { arguments, .. } => work.extend(arguments.iter().copied()),
                 | _ => {},
             }
         }
@@ -2158,10 +1993,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 // A constant is checked as a constant
                 // (`-Wimplicit-const-int-float-conversion`), an overflowing
                 // one too: Clang's `getIntegerConstantExpr` takes it. An
-                // operand that may be one to Clang (a builtin's call, a
-                // comparison of null pointers) is left alone.
+                // operand that may fold all the same (a comparison of null
+                // pointers) is left alone.
                 if range.width > precision
-                    && self.expression_info(e).constant != super::ConstantClass::Arithmetic
+                    && !self.clang_integer_constant(e).is_constant()
                     && !self.may_fold(e)
                     && let (Some(from), Some(to)) = (
                         self.type_spelling(source.unqualified(), false),
@@ -2660,7 +2495,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 
     /// A real floating type's significand bits and its rank among the
     /// floating types (`getFloatingTypeSemanticOrder`).
-    fn float_semantics(&self, ty: TypeId) -> Option<(u32, u32)> {
+    pub(super) fn float_semantics(&self, ty: TypeId) -> Option<(u32, u32)> {
         let TypeKind::Scalar(scalar) = self.types.nodes[ty.unqualified().index] else {
             return None;
         };
@@ -2857,6 +2692,6 @@ const fn exponent_range(precision: u32) -> Option<(i32, i32)> {
 }
 
 /// Whether `operator` stores to its left operand.
-const fn is_assignment_operator(operator: B) -> bool {
+pub(super) const fn is_assignment_operator(operator: B) -> bool {
     matches!(operator, B::Assignment) || is_compound_assignment(operator)
 }

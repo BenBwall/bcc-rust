@@ -13,6 +13,7 @@
 use super::{
     Analyzer,
     ExpressionInfo,
+    clang_constants::ClangConstant,
     Integer,
     SemanticErrorKind,
     types::{
@@ -59,7 +60,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     | B::Equal
                     | B::NotEqual
             )
-            && !self.evaluation_inhibited()
+            // Clang's warning is about what runs, which its graph finds in
+            // the association a `_Generic` selects.
+            && !if self.context.configuration.compiler_identity().rules()
+                == crate::configuration::RuleSet::Clang
+            {
+                self.selected_evaluation_inhibited()
+            } else {
+                self.evaluation_inhibited()
+            }
         {
             self.check_sign_compare(
                 e,
@@ -339,7 +348,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             unsigned,
             bits,
         } = *comparison;
-        let (left_ice, right_ice) = (self.clang_ice(left), self.clang_ice(right));
+        let (left_ice, right_ice) = (self.clang_ice_operand(left), self.clang_ice_operand(right));
         if left_ice && right_ice {
             return true;
         }
@@ -391,11 +400,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         other: ExpressionInfo<'tu>,
         bits: u32,
     ) -> bool {
-        // The value `getIntegerConstantExpr` finds: bcc's, or the fold of
-        // the builtin calls `clang_ice` takes.
-        let Some(value) = constant
-            .integer
-            .or_else(|| self.folded_integer(constant.expression))
+        // The value `getIntegerConstantExpr` finds; without one bcc can
+        // establish (an object's size bcc does not find, arithmetic on an
+        // undefined shift's value), the ranges decide.
+        let Some(value) = self
+            .clang_integer_constant(constant.expression)
+            .value()
             .and_then(Integer::to_i128)
         else {
             return false;
@@ -439,10 +449,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             order.in_range
         };
         // `IsEnumConstOrFromMacro` asks of the constant past its
-        // parentheses (`IgnoreParenImpCasts`): `(INT_MIN >> 32)` starts in a
-        // macro.
+        // parentheses and the operand a selection selects
+        // (`IgnoreParenImpCasts`): `(INT_MIN >> 32)` starts in a macro.
         // An enumerator counts, not another named constant.
-        let constant = Self::without_parentheses(constant.expression);
+        let constant = self.selected_operand(constant.expression);
         let enumerator = matches!(constant.kind, E::Identifier(_))
             && self
                 .expression_info(constant)
@@ -511,7 +521,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         self.review_step(7);
         // `TryGetExprRange` first tries `EvaluateAsRValue`, which ignores
         // side effects; the walk asks so, and `-Wsign-compare` as before.
-        let value = if self.implicit_conversions.walking {
+        // A `case` value is evaluated in a constant context, where
+        // `__builtin_constant_p` of an operand that does not fold is 0, as
+        // bcc's semantic value has it.
+        let constant_context = self.implicit_conversions.in_case
+            && self.expression_info(e).integer.is_some();
+        // An out-of-range floating conversion's value is the bound (or 0 for
+        // a NaN) that Clang's evaluator gives it too, going on past the
+        // undefined conversion.
+        // C99: §6.3.1.4 paragraph 1, p. 43; PDF p. 55.
+        let overflowed = self.expression_info(e).folding.overflowed();
+        let value = if constant_context || overflowed {
+            self.expression_info(e).integer
+        } else if self.implicit_conversions.walking {
             match self.evaluate_ignoring_side_effects(e) {
                 | Some(super::emission::Value::Integer(value))
                     if self.integer_type(self.expression_info(e).ty).is_some() =>
@@ -521,8 +543,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         } else {
             self.folded_integer(e)
         };
+        // Clang's evaluator goes on past an undefined operation on constants
+        // (a signed overflow wraps), where bcc's stops. The walk reports no
+        // constant conversion of such a value, so a range from it is unknown
+        // there.
+        let value = match value {
+            | Some(value) => Some(value),
+            | None => match self.wrapped_value(e) {
+                | Some(_) if self.implicit_conversions.walking => {
+                    self.implicit_conversions.unknown = true;
+                    None
+                },
+                | wrapped => wrapped,
+            },
+        };
         if let Some(value) = value.and_then(Integer::to_i128)
-            && !self.unfolded_query(e)
+            && (constant_context || !self.unfolded_query(e))
         {
             return IntRange::of_value(value, limit);
         }
@@ -601,11 +637,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
-    /// The value of a shift count or divisor as Clang's
-    /// `getIntegerConstantExpr` finds it, which folds a call of a bit
-    /// builtin on a constant (`__builtin_ctz(0xf00u)`) too; an operand that
-    /// may be such a constant and that bcc cannot fold makes the range
-    /// computed from it unknown ([`Self::value_unknown`]).
     /// The range of a non-negative value wider than `i128` holds (a
     /// bit-precise constant of more than 128 bits): its active bits, as
     /// `GetValueRange` counts them. A negative one keeps its type's range.
@@ -645,35 +676,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         })
     }
 
+    /// The value of a shift count or divisor as Clang's
+    /// `getIntegerConstantExpr` finds it ([`Self::clang_integer_constant`]),
+    /// which folds a call of a builtin on a constant
+    /// (`__builtin_ctz(0xf00u)`) too; an operand that is such a constant
+    /// bcc cannot fold makes the range computed from it unknown.
     fn clang_constant_operand(&mut self, e: &'tu Expression<'tu>) -> Option<i128> {
-        // `getIntegerConstantExpr`: an operand that reads an object, a
-        // `const` one bcc folds included, is no integer constant expression
-        // in C (§6.6p6), so Clang narrows nothing by it.
-        // Nor is a quotient of a type's minimum over -1, which `CheckICE`
-        // takes only where it is not evaluated (`IK_ICEIfUnevaluated`).
-        // Only an operand that may have a value is walked for what refuses
-        // it: a deep operand without one stays linear.
-        if self.expression_info(e).integer.is_none() && !self.may_fold(e)
-            || self.expression_info(e).folding
-                == super::expressions::ConstantFolding::UndefinedQuotient
-            || self.refused_constant(e)
-            || self.reads_object(e)
-        {
-            return None;
-        }
-        // bcc's folded value, a signed overflow's included, as Clang's.
-        if let Some(value) = self.expression_info(e).integer {
-            return value.to_i128();
-        }
-        if !self.may_fold(e) {
-            return None;
-        }
-        match self.evaluate_ignoring_side_effects(e) {
-            | Some(super::emission::Value::Integer(value)) => value.to_i128(),
-            | _ => {
+        match self.clang_integer_constant(e) {
+            | ClangConstant::Value(value) => value.to_i128(),
+            | ClangConstant::Unknown => {
                 self.implicit_conversions.unknown = true;
                 None
             },
+            | ClangConstant::None => None,
         }
     }
 
@@ -804,12 +819,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // Clang evaluates the conversion itself first: a constant has the
         // range of its converted value, a floating one's toward zero.
         // C99: §6.3.1.3p2-p3, p. 43; PDF p. 55; §6.3.1.4p1, p. 43; PDF p. 55.
+        // A binary128 constant's value is exact too.
         let converted_floating = if self.implicit_conversions.walking
             && let Some((bits, signed)) = self.integer_type(ty)
-            && let Some(super::emission::Value::Floating(value)) =
-                self.evaluate_ignoring_side_effects(e)
+            && self.float_semantics(self.expression_info(e).ty).is_some()
+            && let Some(converted) = self.floating_constant_to_integer(e, bits, signed)
         {
-            match super::implicit_conversions::floating_to_integer(value.real, bits, signed) {
+            match converted {
                 | Some(value) => Some(Integer {
                     value,
                     bits: 128,

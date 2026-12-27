@@ -1260,6 +1260,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         upper: Option<&'tu Expression<'tu>>,
         source: SourceVectors,
     ) {
+        #[cfg(test)]
+        for value in [lower, upper].into_iter().flatten() {
+            let answer = self.clang_integer_constant(value);
+            self.constant_probes.push(answer);
+        }
         if self.tainted {
             return;
         }

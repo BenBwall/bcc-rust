@@ -105,6 +105,7 @@ mod value_warnings;
 // Types and constant values
 mod address_truth;
 mod bool_operation;
+mod clang_constants;
 mod comma_initializers;
 mod compiler_parity;
 mod constants;
@@ -2450,6 +2451,10 @@ struct Analyzer<'a, 'tu, 's> {
     // compilation.
     #[cfg(test)]
     review_steps:             Cell<[usize; 8]>,
+    /// [`Analyzer::clang_integer_constant`] of each `case` value, in order,
+    /// for the table test of Clang's integer constant expressions.
+    #[cfg(test)]
+    constant_probes:          ArenaVec<'s, clang_constants::ClangConstant>,
     /// Where the error limit ends analysis ([`Analyzer::past_error_limit`]).
     error_stop:               diagnostics::AnalysisErrorStop,
     context:                  &'a mut Context<'tu>,

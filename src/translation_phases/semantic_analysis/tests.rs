@@ -21,6 +21,7 @@ mod bit_field_results;
 mod bit_int_types;
 mod bit_int_widths;
 mod bits;
+mod clang_constants;
 mod builtin_names;
 mod checked_builtins;
 mod clear_padding;
