@@ -94,6 +94,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 current = item.next;
             }
         }
+        if matches!(
+            site,
+            AttributeSite::Specifiers { .. } | AttributeSite::MemberSpecifiers { .. }
+        ) {
+            let mut current = chain;
+            while let Some(item) = current {
+                if let super::SpecifierExtensionKind::Attributes(a) = item.kind {
+                    ty = self.specifier_type_convention(ty, a);
+                }
+                current = item.next;
+            }
+        }
         ty
     }
 

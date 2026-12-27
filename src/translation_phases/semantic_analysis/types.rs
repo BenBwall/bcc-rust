@@ -44,6 +44,15 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
             | TypeKind::Function { result, .. } => self.variably_modified[result.index],
             | _ => false,
         };
+        // Whether a function stands at the end of the type's pointers and
+        // arrays, decided once from the immediate child, as the calling
+        // conventions ask it of every declarator.
+        let reaches_function = match kind {
+            | TypeKind::Function { .. } => true,
+            | TypeKind::Array(next, _) | TypeKind::Pointer(next) =>
+                self.reaches_function[next.index],
+            | _ => false,
+        };
         // C99 §6.2.5p20,22: inherit the immutable tail from the immediate
         // element, so shared array derivations are never rescanned.
         #[cfg(test)]
@@ -68,6 +77,7 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
         };
         self.array_tails.push(tail);
         self.variably_modified.push(variably_modified);
+        self.reaches_function.push(reaches_function);
         self.nodes.push(kind);
         _ = self.keys.insert(kind, ty);
         ty
@@ -813,6 +823,7 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
             tags: ArenaVec::new_in(tu),
             keys: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             variably_modified: ArenaVec::new_in(scratch),
+            reaches_function: ArenaVec::new_in(scratch),
             array_tails: ArenaVec::new_in(scratch),
             target: *target,
             tu,
@@ -880,6 +891,11 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
         self.variably_modified[ty.index]
     }
 
+    /// Whether `ty` is a function type, or pointers and arrays lead to one.
+    pub(crate) fn reaches_function(&self, ty: TypeId) -> bool {
+        self.reaches_function[ty.index]
+    }
+
     /// Unmodeled extension layout suppresses dependent constraints.
     /// C99: array derivations §6.2.5p20, pp. 35-36; PDF pp. 47-48.
     pub(crate) fn unanalyzed(&self, ty: TypeId) -> bool {
@@ -943,6 +959,9 @@ pub(crate) struct TypeInterner<'tu, 's> {
     keys: ArenaMap<'s, TypeKind<'tu>, TypeId>,
     /// Variably modified nodes, decided once from immediate children.
     variably_modified: ArenaVec<'s, bool>,
+    /// Nodes a function ends through pointers and arrays, decided once from
+    /// immediate children ([`Self::reaches_function`]).
+    reaches_function: ArenaVec<'s, bool>,
     array_tails: ArenaVec<'s, ArrayTail>,
     pub(crate) target: TargetLayout,
     pub(crate) tu: &'tu Bump,

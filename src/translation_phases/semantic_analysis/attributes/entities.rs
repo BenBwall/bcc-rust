@@ -2526,6 +2526,16 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// no function type a convention there applies to
     /// (`Analyzer::declarator_reaches_function`).
     pub(in crate::translation_phases::semantic_analysis) after_object: bool,
+    /// The declaration specifiers being checked give a type a convention
+    /// in a standard list after them reaches a function through
+    /// (`Analyzer::specifier_type_convention`): a typedef name of one, or
+    /// `typeof`.
+    pub(in crate::translation_phases::semantic_analysis) specifier_function: bool,
+    /// The list being checked follows a `*` of the declarator.
+    pub(in crate::translation_phases::semantic_analysis) pointer_level: bool,
+    /// Where GCC places a warning about a type attribute after the
+    /// declaration's tag specifier: the tag's name.
+    pub(in crate::translation_phases::semantic_analysis) gcc_tag_site: Option<SourceVectors>,
     /// Under GCC's identity, where the first `ms_abi` among the specifiers
     /// of the declaration being checked stands (file, offset), after which
     /// GCC says nothing of `cdecl` and the other x86-32 conventions.
@@ -2684,6 +2694,9 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             in_specifiers:          false,
             objects_only:           false,
             after_object:           false,
+            specifier_function:     false,
+            pointer_level:          false,
+            gcc_tag_site:           None,
             gcc_ms_abi:             None,
             device_kernel_taken:    false,
             no_function_declarator: false,

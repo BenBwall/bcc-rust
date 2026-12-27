@@ -543,6 +543,26 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     ) {
         while let Some(item) = chain {
             match item.kind {
+                // A standard list after a type specifier appertains to that
+                // specifier's type (C23 §6.7.1 paragraph 9, p. 98; PDF
+                // p. 111): of a convention on a type with no function for
+                // it, each compiler says only that it applies to function
+                // types (`Analyzer::specifier_type_convention`).
+                | SpecifierExtensionKind::Attributes(specifier)
+                    if self.attributes.in_specifiers
+                        && specifier.syntax == AttributeSyntax::Standard
+                        && specifier.position == AttributePosition::AfterSpecifier
+                        && !self.attributes.specifier_function =>
+                {
+                    self.attributes.after_object = true;
+                    self.check_after_specifier_list(specifier);
+                    self.attributes.after_object = false;
+                },
+                | SpecifierExtensionKind::Attributes(specifier)
+                    if self.attributes.in_specifiers
+                        && specifier.syntax == AttributeSyntax::Standard
+                        && specifier.position == AttributePosition::AfterSpecifier =>
+                    self.check_after_specifier_list(specifier),
                 | SpecifierExtensionKind::Attributes(specifier) =>
                     self.check_attribute_list(specifier),
                 | SpecifierExtensionKind::MsModifier(keyword) =>
@@ -551,6 +571,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
             chain = item.next;
         }
+    }
+
+    /// Checks a standard list after a type specifier, which GCC reports at
+    /// a tag's name where the specifier is a tag's (`struct s [[gnu::x]]`).
+    fn check_after_specifier_list(&mut self, specifier: &'tu AttributeSpecifier<'tu>) {
+        let site = self.attributes.gcc_site;
+        self.attributes.gcc_site = self.attributes.gcc_tag_site.or(site);
+        self.check_attribute_list(specifier);
+        self.attributes.gcc_site = site;
     }
 
     /// Checks a declarator's own attribute lists, pointer-level lists and
@@ -658,6 +687,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
                 false
             },
+            // After a type specifier with no function type for it, Clang
+            // says only that the convention applies to function types
+            // (`Analyzer::specifier_type_convention`).
+            | UnsupportedConvention::Error if self.attributes.after_object => true,
             | UnsupportedConvention::Error => {
                 let text = crate::diagnostics::format_in!(
                     self.scratch,
@@ -776,16 +809,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         // Clang warns of a convention keyword the target does not support,
         // in the keyword's spelling (`'__stdcall' calling convention is not
         // supported for this target` outside Windows), as of the attribute.
+        let name = match keyword {
+            | KeywordTokenType::Cdecl => Some("cdecl"),
+            | KeywordTokenType::Stdcall => Some("stdcall"),
+            | KeywordTokenType::Fastcall => Some("fastcall"),
+            | KeywordTokenType::Thiscall => Some("thiscall"),
+            | KeywordTokenType::Vectorcall => Some("vectorcall"),
+            | KeywordTokenType::Pascal => Some("pascal"),
+            | KeywordTokenType::Regcall => Some("regcall"),
+            | _ => None,
+        };
         if !self.gcc_identity()
-            && let Some(name) = match keyword {
-                | KeywordTokenType::Stdcall => Some("stdcall"),
-                | KeywordTokenType::Fastcall => Some("fastcall"),
-                | KeywordTokenType::Thiscall => Some("thiscall"),
-                | KeywordTokenType::Vectorcall => Some("vectorcall"),
-                | KeywordTokenType::Pascal => Some("pascal"),
-                | KeywordTokenType::Regcall => Some("regcall"),
-                | _ => None,
-            }
+            && let Some(name) = name
             && unsupported_convention(name, self.context.configuration.target())
                 == Some(UnsupportedConvention::Warning)
             && !self.convention_warning_withheld()
@@ -800,12 +835,35 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 None,
             );
         }
-        let convention = if matches!(
+        // Clang applies a keyword where its code says so, measured in that
+        // spelling (`catalog::keyword_applied`: `__regcall` on x86-64, not on
+        // WebAssembly); GCC knows none, and its identity refuses the two
+        // that change code anywhere.
+        let refused = if self.gcc_identity() {
+            matches!(
+                keyword,
+                KeywordTokenType::Vectorcall | KeywordTokenType::Regcall
+            )
+        } else {
+            name.is_some_and(|name| {
+                catalog::keyword_applied(name, self.context.configuration.target())
+            })
+        };
+        let convention = if refused {
+            self.refuse(UnsupportedAttribute::CallingConvention, source);
+            C::Unsupported
+        } else if matches!(
             keyword,
             KeywordTokenType::Vectorcall | KeywordTokenType::Regcall
         ) {
-            self.refuse(UnsupportedAttribute::CallingConvention, source);
-            C::Unsupported
+            if matches!(
+                self.context.configuration.target(),
+                Target::WindowsGnu | Target::WindowsMsvc
+            ) {
+                C::Microsoft
+            } else {
+                C::SystemV
+            }
         } else if matches!(
             keyword,
             KeywordTokenType::Cdecl
@@ -900,6 +958,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         };
         let at = self.context.retain_source_start(attribute.scope_source);
         self.attribute_refusal(text, at);
+    }
+
+    /// Whether `specifier` writes Clang's `device_kernel`, whatever its
+    /// position: in a type position Clang refuses it ("cannot be applied to
+    /// types") and still gives it the declared function.
+    pub(super) fn writes_device_kernel(&self, specifier: &AttributeSpecifier<'tu>) -> bool {
+        written::every_written(specifier, self.context).any(|attribute| {
+            attribute.name == "device_kernel" && matches!(attribute.namespace, None | Some("clang"))
+        })
     }
 
     /// Whether a declaration's specifiers are checked, of which no
@@ -1160,16 +1227,21 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         let typed = self.type_attribute_lists(specifiers, declarator);
         self.pragma_target_attribute(subject, true);
+        let pointer_lists = pointer_level_lists(declarator, self.scratch);
         for &specifier in &lists {
             if !specifier.recovered {
                 self.attributes.type_position = typed
                     .iter()
                     .find(|&&(list, _)| std::ptr::eq(list, specifier))
                     .map(|&(_, after_specifier)| after_specifier);
+                self.attributes.pointer_level = pointer_lists
+                    .iter()
+                    .any(|&list| std::ptr::eq(list, specifier));
                 self.entity_attribute_list(subject, specifier);
             }
         }
         self.attributes.type_position = None;
+        self.attributes.pointer_level = false;
         self.finish_optimize(subject);
         self.pragma_target_attribute(subject, false);
         if let (Subject::Function { binding, .. }, Some(declarator)) = (subject, declarator) {
@@ -1548,6 +1620,34 @@ fn string_literal_argument(arguments: &[Token]) -> bool {
         && first
             .iter()
             .all(|token| matches!(token.kind, TokenType::String(_)))
+}
+
+/// The attribute lists after a `*` of `declarator` and the declarators it
+/// groups.
+fn pointer_level_lists<'tu, 's>(
+    declarator: Option<Declarator<'tu>>,
+    scratch: &'s crate::util::bump::Bump,
+) -> ArenaVec<'s, &'tu AttributeSpecifier<'tu>> {
+    let mut lists = ArenaVec::new_in(scratch);
+    let mut declarators = ArenaVec::new_in(scratch);
+    declarators.extend(declarator);
+    while let Some(declarator) = declarators.pop() {
+        for level in declarator.pointer.levels {
+            let mut chain = level.attributes;
+            while let Some(item) = chain {
+                if let SpecifierExtensionKind::Attributes(specifier) = item.kind {
+                    lists.push(specifier);
+                }
+                chain = item.next;
+            }
+        }
+        for direct in declarator.kind {
+            if let DirectDeclarator::Parenthesized(group) = *direct {
+                declarators.push(group.declarator);
+            }
+        }
+    }
+    lists
 }
 
 /// Whether `specifiers` or `declarator` writes a Microsoft modifier

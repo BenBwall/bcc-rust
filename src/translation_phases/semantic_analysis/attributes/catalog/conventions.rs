@@ -157,6 +157,7 @@ const CONVENTIONS: &[(&str, Spelling, u8, u8)] = &[
     ("cdecl", GNU, 0, 0),
     ("cdecl", GNU_SCOPE, 0, 0),
     ("cdecl", CLANG_SCOPE, 0, 0),
+    ("cdecl", KEYWORD, 0, 0),
     (
         "device_kernel",
         GNU,
@@ -173,6 +174,7 @@ const CONVENTIONS: &[(&str, Spelling, u8, u8)] = &[
     ("fastcall", GNU, 0, 0),
     ("fastcall", GNU_SCOPE, 0, 0),
     ("fastcall", CLANG_SCOPE, 0, 0),
+    ("fastcall", KEYWORD, 0, 0),
     (
         "intel_ocl_bicc",
         GNU,
@@ -208,6 +210,7 @@ const CONVENTIONS: &[(&str, Spelling, u8, u8)] = &[
     ("pascal", GNU, 0, 0),
     ("pascal", GNU_SCOPE, 0, 0),
     ("pascal", CLANG_SCOPE, 0, 0),
+    ("pascal", KEYWORD, 0, 0),
     ("pcs", GNU, 0, 0),
     ("pcs", GNU_SCOPE, 0, 0),
     ("pcs", CLANG_SCOPE, 0, 0),
@@ -263,6 +266,12 @@ const CONVENTIONS: &[(&str, Spelling, u8, u8)] = &[
         0,
     ),
     ("regcall", CLANG_SCOPE, 0, 0),
+    (
+        "regcall",
+        KEYWORD,
+        LINUX_GNU | LINUX_MUSL | WINDOWS_GNU | WINDOWS_MSVC,
+        0,
+    ),
     ("regparm", GNU, WASM32 | WASI, 0),
     ("regparm", GNU_SCOPE, WASM32 | WASI, 0),
     ("regparm", CLANG_SCOPE, 0, 0),
@@ -275,6 +284,7 @@ const CONVENTIONS: &[(&str, Spelling, u8, u8)] = &[
     ("stdcall", GNU, 0, 0),
     ("stdcall", GNU_SCOPE, 0, 0),
     ("stdcall", CLANG_SCOPE, 0, 0),
+    ("stdcall", KEYWORD, 0, 0),
     (
         "swiftasynccall",
         GNU,
@@ -307,6 +317,7 @@ const CONVENTIONS: &[(&str, Spelling, u8, u8)] = &[
     ("thiscall", GNU, 0, 0),
     ("thiscall", GNU_SCOPE, 0, 0),
     ("thiscall", CLANG_SCOPE, 0, 0),
+    ("thiscall", KEYWORD, 0, 0),
     (
         "vectorcall",
         GNU,
@@ -317,6 +328,12 @@ const CONVENTIONS: &[(&str, Spelling, u8, u8)] = &[
     (
         "vectorcall",
         CLANG_SCOPE,
+        LINUX_GNU | LINUX_MUSL | WINDOWS_GNU | WINDOWS_MSVC,
+        0,
+    ),
+    (
+        "vectorcall",
+        KEYWORD,
         LINUX_GNU | LINUX_MUSL | WINDOWS_GNU | WINDOWS_MSVC,
         0,
     ),

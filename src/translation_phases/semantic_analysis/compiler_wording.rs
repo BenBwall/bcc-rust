@@ -914,7 +914,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                                     }
                                 } else if !gcc {
                                     declarator.push_str(clang_convention_attribute(abi));
+                                    // Clang prints `regparm(0)` as nothing.
                                     if let Some(count) = abi.regparm()
+                                        && count != 0
                                         && abi.convention() != super::types::Convention::Default
                                     {
                                         declarator.push_str(crate::diagnostics::format_in!(
@@ -1046,8 +1048,10 @@ fn clang_convention_attribute(abi: super::types::FunctionAbi) -> &'static str {
     if let Some(count) = abi.regparm()
         && abi.convention() == C::Default
     {
+        // Clang keeps `regparm(0)` in the type and prints it as nothing
+        // (`FunctionType::ExtInfo::getHasRegParm` with a count of 0).
         return [
-            " __attribute__((regparm (0)))",
+            "",
             " __attribute__((regparm (1)))",
             " __attribute__((regparm (2)))",
             " __attribute__((regparm (3)))",

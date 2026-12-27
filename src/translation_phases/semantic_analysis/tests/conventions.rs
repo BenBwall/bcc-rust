@@ -376,3 +376,80 @@ fn a_convention_after_an_objects_name_only_applies_to_function_types() {
         }
     }
 }
+
+#[test]
+fn a_standard_list_after_a_type_specifier_is_that_types() {
+    // C23 §6.7.1 paragraph 9: the list appertains to `int`, so the function
+    // stays plain, with each compiler's one warning for the list.
+    for (identity, list) in [
+        (CompilerIdentity::Clang, "[[clang::preserve_all]]"),
+        (CompilerIdentity::Gcc, "[[gnu::ms_abi]]"),
+    ] {
+        for source in [
+            format!("int {list} f(int);\nint (*p)(int) = f;\n"),
+            format!("typedef int {list} fn(int);\nint plain(int);\nfn *q = plain;\n"),
+            format!("struct s {{ int a; }};\nstruct s {list} *f(int);\nstruct s *(*p)(int) = f;\n"),
+        ] {
+            assert_eq!(
+                kinds(&source, identity, Target::LinuxGnu),
+                [SemanticErrorKind::ConventionOnObject],
+                "{identity:?}: {source}"
+            );
+        }
+        // After a typedef name of a function, or of a pointer to one, it is
+        // that function's.
+        assert!(rejects(
+            &format!("typedef int F(int);\nF {list} g;\nint (*p)(int) = g;\n"),
+            identity
+        ));
+        assert!(rejects(
+            &format!(
+                "typedef int (*FP)(int);\nFP {list} x;\nint plain(int);\nvoid u(void) {{ x = \
+                 plain; }}\n"
+            ),
+            identity
+        ));
+    }
+}
+
+#[test]
+fn gcc_gives_an_old_style_definition_the_earlier_convention() {
+    let gcc = |source: &str| rejects(source, CompilerIdentity::Gcc);
+    for written in ["ms_abi", "no_callee_saved_registers"] {
+        // A definition with an identifier list that writes none takes it.
+        assert!(!gcc(&format!(
+            "__attribute__(({written})) int f();\nint f(a) int a; {{ return a; }}\n"
+        )));
+        assert!(!gcc(&format!(
+            "__attribute__(({written})) int f(int);\nint f(a) int a; {{ return a; }}\n"
+        )));
+        // One that writes it after a declaration without it conflicts, and
+        // a prototyped definition takes nothing.
+        assert!(gcc(&format!(
+            "int f(int);\n__attribute__(({written})) int f(a) int a; {{ return a; }}\n"
+        )));
+        assert!(gcc(&format!(
+            "__attribute__(({written})) int f();\nint f(int a) {{ return a; }}\n"
+        )));
+    }
+    // `sysv_abi`, the target's own, writes nothing GCC keeps.
+    assert!(!gcc("__attribute__((ms_abi)) int \
+                  f();\n__attribute__((sysv_abi)) int f(a) int a; { \
+                  return a; }\n"));
+}
+
+#[test]
+fn a_convention_keyword_after_the_declarator_is_a_syntax_error() {
+    for source in [
+        "int f __regcall (int);\n",
+        "int g __cdecl (int);\n",
+        "int arr[2] __pascal;\n",
+        "int (*p) __stdcall (int);\n",
+        "int h(int) __fastcall;\n",
+    ] {
+        assert!(clang_rejects(source), "{source}");
+    }
+    assert!(!clang_rejects(
+        "int (__stdcall q)(int);\nint __regcall r(int);\n"
+    ));
+}

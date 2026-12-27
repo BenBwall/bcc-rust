@@ -269,6 +269,15 @@ pub(in crate::translation_phases::semantic_analysis) fn applied_convention(
     conventions::applied(name, convention_spelling(syntax, namespace)?, target, gcc)
 }
 
+/// Whether Clang 23 applies the convention `name` written as a Microsoft
+/// keyword (`__regcall`) on `target`, from its code (`conventions.rs`).
+pub(in crate::translation_phases::semantic_analysis) fn keyword_applied(
+    name: &str,
+    target: Target,
+) -> bool {
+    conventions::applied(name, Spelling::Keyword, target, false) == Some(true)
+}
+
 /// Whether the convention `name`, written in `syntax` and `namespace` (a
 /// Microsoft keyword for `None`), makes a function type distinct from the
 /// plain one for the compiler of bcc's identity (`gcc` for GCC 14) on

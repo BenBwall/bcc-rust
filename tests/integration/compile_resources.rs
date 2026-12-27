@@ -654,6 +654,48 @@ mod tests {
         }
     }
 
+    /// A typedef'd chain of `depth` pointers, then `depth / 4` declarations
+    /// of 20 objects of its deepest type each, every declaration led by
+    /// `attribute`.
+    fn pointer_chain_declarations(depth: usize, attribute: &str) -> String {
+        let mut source = String::from("typedef int p0;\n");
+        for level in 1..depth {
+            writeln!(source, "typedef p{} *p{level};", level - 1).unwrap();
+        }
+        for line in 0..depth / 4 {
+            write!(source, "{attribute}p{} ", depth - 1).unwrap();
+            for object in 0..20 {
+                let separator = if object == 19 { ";\n" } else { ", " };
+                write!(source, "a{line}_{object}{separator}").unwrap();
+            }
+        }
+        source
+    }
+
+    /// Each declarator of a declaration asked whether its type reaches a
+    /// function for a calling convention by walking the type's whole
+    /// pointer chain, whatever the declaration wrote, which cost the square
+    /// of the chain's depth: a 16,000-level chain of typedef'd pointers with
+    /// 80,000 declarators took 9.4 s against 2.4 s before. Each type now
+    /// knows it from its pointee, with or without an attribute list.
+    #[test]
+    fn typedef_pointer_chains_stay_linear() {
+        for attribute in ["", "__attribute__((unused)) "] {
+            for identity in ["--compiler-identity=clang", "--compiler-identity=gcc"] {
+                assert_linear_within(
+                    16_000,
+                    |depth| pointer_chain_declarations(depth, attribute),
+                    &[identity],
+                    false,
+                    Budget {
+                        megabytes: 2000,
+                        seconds:   HANG_GUARD,
+                    },
+                );
+            }
+        }
+    }
+
     /// GCC's check of each `fallthrough` statement looked for the end of
     /// the scope around it from the start of the `switch` body, so a
     /// `switch` of annotated cases cost the square of their number: 8 s for

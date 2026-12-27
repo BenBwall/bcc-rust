@@ -437,6 +437,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             force_tag,
         ));
         self.attributes.in_specifiers = true;
+        self.attributes.specifier_function = self.specifier_type_reaches_function(spec);
+        self.attributes.gcc_tag_site = match spec.type_specifiers {
+            | TypeSpecifiers::StructOrUnion(record) =>
+                record.identifier.map(|name| name.source_vectors),
+            | TypeSpecifiers::Enum(enumeration) => enumeration.name.map(|name| name.source_vectors),
+            | _ => None,
+        };
         self.check_extension_chain(spec.extensions);
         self.attributes.in_specifiers = false;
         let mut extension = spec.extensions;
@@ -1332,12 +1339,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 parameters: prior_parameters,
                 prototype: true,
                 variadic: false,
-                ..
+                abi: prior_abi,
             },
             TypeKind::Function {
                 result,
                 parameters,
                 prototype: false,
+                abi,
                 ..
             },
         ) = (
@@ -1347,6 +1355,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         else {
             return false;
         };
+        // The calling conventions must agree, after a definition that writes
+        // none took the prototype's (`Self::merge_redeclared_convention`).
+        if prior_abi.identity() != abi.identity() {
+            return false;
+        }
         if self.types.composite(prior_result, result).is_none() {
             return false;
         }

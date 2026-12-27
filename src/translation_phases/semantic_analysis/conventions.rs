@@ -533,14 +533,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// Whether a function type is in `ty` through its pointers and arrays,
     /// where Clang puts a convention among the specifiers.
     pub(super) fn function_reachable(&self, ty: TypeId) -> bool {
-        let mut current = ty;
-        loop {
-            match self.types.nodes[current.index] {
-                | TypeKind::Function { .. } => return true,
-                | TypeKind::Pointer(next) | TypeKind::Array(next, _) => current = next,
-                | _ => return false,
-            }
-        }
+        self.types.reaches_function(ty)
     }
 
     /// Whether the entity `declarator` declares with the specifiers' type
@@ -565,6 +558,82 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
         } else {
             derivations.contains(&Derivation::Function) || self.function_reachable(base)
+        }
+    }
+
+    /// `ty`, the type declaration specifiers give, with the conventions a
+    /// standard list after a type specifier among them, `specifier`, writes:
+    /// the list appertains to the specifier's type (C23 §6.7.1 paragraph 9,
+    /// p. 98; PDF p. 111), as PR #562 reads the other type attributes there,
+    /// so it reaches the function that type is or points to (a typedef
+    /// name's) and never the function a declarator derives from it. Where
+    /// the type has none, each compiler says so once for the list: Clang's
+    /// "'`ms_abi`' only applies to function types; type here is 'int'" at
+    /// the attribute and GCC's "'`ms_abi`' attribute only applies to
+    /// function types" at the declaration, and the declared function stays
+    /// plain.
+    /// Clang: `processTypeAttrs` in `clang/lib/Sema/SemaType.cpp`; GCC:
+    /// `handle_cconv_attribute` in `gcc/config/i386/i386-options.cc`.
+    pub(super) fn specifier_type_convention(
+        &mut self,
+        ty: TypeId,
+        specifier: &AttributeSpecifier<'tu>,
+    ) -> TypeId {
+        if specifier.syntax != AttributeSyntax::Standard
+            || specifier.position != AttributePosition::AfterSpecifier
+        {
+            return ty;
+        }
+        let written = self.specifier_convention(specifier);
+        let Some((name, at, _)) = written.named else {
+            return ty;
+        };
+        // Clang's `device_kernel` there is its "cannot be applied to types"
+        // error, and the declared function's all the same
+        // (`Self::chain_convention`).
+        if matches!(written.convention, Some((Convention::DeviceKernel, _)))
+            && self.context.configuration.compiler_identity() != CompilerIdentity::Gcc
+        {
+            return ty;
+        }
+        if self.type_reaches_function(ty) {
+            return self.with_written_convention(ty, written);
+        }
+        // Clang names the type without its qualifiers (`const int [[...]]`
+        // says 'int'); GCC places the warning at a tag's name
+        // (`struct s [[gnu::ms_abi]] *f(int)`).
+        let site = self.attributes.gcc_site;
+        self.attributes.gcc_site = self.attributes.gcc_tag_site.or(site);
+        self.convention_object_warning(name, ty.unqualified(), at);
+        self.attributes.gcc_site = site;
+        ty
+    }
+
+    /// Whether a convention written for the type `ty` reaches a function:
+    /// for Clang through its pointers and arrays, for GCC `ty` itself or one
+    /// pointer deep.
+    fn type_reaches_function(&self, ty: TypeId) -> bool {
+        if self.context.configuration.compiler_identity() == CompilerIdentity::Gcc {
+            self.function_within_one_pointer(ty)
+        } else {
+            self.function_reachable(ty)
+        }
+    }
+
+    /// Whether the type `spec` gives may reach a function for a convention
+    /// after it ([`Self::specifier_type_convention`]): a typedef name's
+    /// type that does, or `typeof`, which the syntax does not tell.
+    pub(super) fn specifier_type_reaches_function(
+        &self,
+        spec: crate::translation_phases::parsing::declaration_syntax::DeclarationSpecifiers<'tu>,
+    ) -> bool {
+        use crate::translation_phases::parsing::declaration_syntax::TypeSpecifiers;
+        match spec.type_specifiers {
+            | TypeSpecifiers::TypedefName(name) => self
+                .lookup(super::Namespace::Ordinary, name.name)
+                .is_some_and(|entry| self.type_reaches_function(self.bindings[entry.binding].ty)),
+            | TypeSpecifiers::Extended(_) => true,
+            | _ => false,
         }
     }
 
@@ -862,6 +931,28 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         for item in items.iter().rev() {
             match item.kind {
+                // A standard list after a type specifier is that type's
+                // (`Self::specifier_type_convention`), but for Clang's
+                // `device_kernel`, which it gives the declared function after
+                // its error.
+                | SpecifierExtensionKind::Attributes(attribute)
+                    if attribute.syntax == AttributeSyntax::Standard
+                        && attribute.position == AttributePosition::AfterSpecifier =>
+                {
+                    // (but not after a typedef name of a function, whose own
+                    // type it would be)
+                    if self.context.configuration.compiler_identity() != CompilerIdentity::Gcc
+                        && !self.attributes.specifier_function
+                        && self.writes_device_kernel(attribute)
+                    {
+                        written = written.merge(WrittenConvention {
+                            convention: Some((Convention::DeviceKernel, false)),
+                            first_wins: true,
+                            source: Some(attribute.source_vectors),
+                            ..WrittenConvention::default()
+                        });
+                    }
+                },
                 | SpecifierExtensionKind::Attributes(attribute) =>
                     written = written.merge(self.specifier_convention(attribute)),
                 | SpecifierExtensionKind::MsModifier(keyword) =>
@@ -890,7 +981,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         name: Identifier,
     ) -> Option<TypeId> {
         if self.context.configuration.compiler_identity() == CompilerIdentity::Gcc {
-            return Some(new);
+            return Some(self.gcc_old_style_convention(old, new));
         }
         let (
             TypeKind::Function { abi: old_abi, .. },
@@ -922,6 +1013,27 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 return None;
             }
             abi = abi.with_convention(old_abi.convention(), old_abi.standard_spelling());
+            // Clang checks the convention a declaration without a prototype
+            // takes as one it writes (`Self::unprototyped_convention`).
+            if !prototype
+                && parameters.is_empty()
+                && !self.functions.old_style_definition
+                && matches!(
+                    old_abi.convention(),
+                    Convention::Vectorcall
+                        | Convention::Regcall
+                        | Convention::Swiftcall
+                        | Convention::Swiftasynccall
+                        | Convention::DeviceKernel
+                )
+            {
+                let text = crate::diagnostics::format_in!(
+                    self.scratch,
+                    "function with no prototype cannot use the {} calling convention",
+                    old_abi.convention().name()
+                );
+                self.convention_error(text, name.source_vectors);
+            }
         }
         if old_abi.regparm() != new_abi.regparm() {
             if let Some(count) = new_abi.regparm() {
@@ -965,6 +1077,49 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 }
 
 impl<'tu> Analyzer<'_, 'tu, '_> {
+    /// Under GCC's identity, the type `new` of a redeclaration of a function
+    /// of type `old`: a definition with an identifier list that writes no
+    /// calling convention takes the earlier declaration's (GCC 14 accepts
+    /// `__attribute__((ms_abi)) int f(); int f(a) int a; {}` and `int
+    /// __attribute__((ms_abi)) f(int);` before it), where any other
+    /// redeclaration, a prototyped definition among them, keeps its own and
+    /// conflicts. One whose type has a convention keeps it, and conflicts
+    /// with an earlier declaration without it (`Self::knr_keeps_prototype`).
+    /// GCC: `store_parm_decls_oldstyle` and `duplicate_decls` in
+    /// `gcc/c/c-decl.cc`.
+    fn gcc_old_style_convention(&mut self, old: TypeId, new: TypeId) -> TypeId {
+        if !self.functions.old_style_definition {
+            return new;
+        }
+        let (
+            TypeKind::Function { abi: old_abi, .. },
+            TypeKind::Function {
+                result,
+                parameters,
+                prototype,
+                variadic,
+                abi,
+            },
+        ) = (self.types.nodes[old.index], self.types.nodes[new.index])
+        else {
+            return new;
+        };
+        // Whether the definition writes a convention is its type's: one the
+        // target ignores (`sysv_abi` on Linux) writes nothing GCC keeps.
+        if abi == old_abi || !abi.is_default() {
+            return new;
+        }
+        self.types
+            .intern(TypeKind::Function {
+                result,
+                parameters,
+                prototype,
+                variadic,
+                abi: old_abi,
+            })
+            .qualified(new.qualifiers)
+    }
+
     /// A redeclaration of `name` with the type `ty`, incompatible with the
     /// earlier declaration `old`, in Clang's or GCC's words where the
     /// diagnostic format is theirs and both types can be spelled: Clang's
@@ -1178,7 +1333,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// Clang's error for a redeclaration that writes another `regparm` than
     /// the earlier declaration, `first`.
     fn regparm_change(&mut self, name: Identifier, new: u8, old: Option<u8>, first_binding: usize) {
-        let text = match old {
+        // Clang says a `regparm(0)` declaration was declared without one.
+        let text = match old.filter(|&count| count != 0) {
             | Some(old) => crate::diagnostics::format_in!(
                 self.scratch,
                 "function declared with regparm({new}) attribute was previously declared with the \

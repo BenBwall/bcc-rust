@@ -73,6 +73,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return;
         }
         match subject {
+            // GCC gives a list after a `*` to the pointer type, in either
+            // spelling (C23 §6.7.7.2 paragraph 1, p. 127; PDF p. 140): GCC
+            // 14 takes `int (*[[gnu::no_caller_saved_registers]] f(int))(int)
+            // {}` silently, with nothing on `f`.
+            | Subject::Function { .. } if self.gcc_identity() && self.attributes.pointer_level => {
+            },
             // GCC keeps the attribute with the function's type: a
             // redeclaration after the definition does not change the
             // function it compiled.
