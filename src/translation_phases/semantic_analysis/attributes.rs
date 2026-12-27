@@ -845,6 +845,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         self.type_position_attributes(specifiers, declarator);
         self.attributes.declaration = entities::DeclarationClones::default();
         let lists = self.declaration_attribute_lists(specifiers, declarator);
+        if let Subject::Typedef(Some(typedef)) = subject
+            && self.gcc_identity()
+            && !lists.is_empty()
+        {
+            self.note_attributed_function_types(self.bindings[typedef].ty);
+        }
         if matches!(subject, Subject::Function { .. }) {
             self.check_convention_conflicts(&lists);
         }

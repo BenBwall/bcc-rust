@@ -95,6 +95,10 @@ SHAPES = {
         ("LOCAL ATTR int src;", "__attribute__((copy(src))) int dst;"),
         ("LOCAL ATTR char src[4];", "__attribute__((copy(src))) char dst[4];"),
         ("LOCAL static ATTR int src;", "static __attribute__((copy(src))) int dst;"),
+        ("ATTR void (*src)(void);", "__attribute__((copy(src))) void (*dst)(void);"),
+        ("ATTR int (*src)(const char *, ...);", "__attribute__((copy(src))) int (*dst)(const char *, ...);"),
+        ("ATTR char *(*src)(const char *, unsigned long, ...);",
+         "__attribute__((copy(src))) char *(*dst)(const char *, unsigned long, ...);"),
     ]),
     "MEMBER": ("t.m", [
         ("ATTR int src;", "struct T { char c; __attribute__((copy(src))) int m; } t;"),
@@ -105,6 +109,9 @@ SHAPES = {
         ("ATTR int *src;", "struct T { char c; __attribute__((copy(src))) int *m; } t;"),
         ("LOCAL ATTR int src;", "struct T { char c; __attribute__((copy(src))) int m; } t;"),
         ("LOCAL ATTR char src[4];", "struct T { char c; __attribute__((copy(src))) char m[4]; } t;"),
+        ("ATTR void (*src)(void);", "struct T { char c; __attribute__((copy(src))) void (*m)(void); } t;"),
+        ("ATTR int (*src)(const char *, ...);",
+         "struct T { char c; __attribute__((copy(src))) int (*m)(const char *, ...); } t;"),
     ]),
 }
 # Attributes GCC 14 ignores, with its warning, wherever x86-64 Linux C
@@ -140,12 +147,19 @@ VARIABLE_ONLY = {
     "cleanup", "common", "nocommon", "noinit", "nonstring", "persistent", "tls_model", "uninitialized",
     "hardbool", "mode", "packed", "vector_size",
 }
+# Function attributes GCC 14 also takes on a pointer to a function, where
+# `__builtin_has_attribute` sees them; on such a pointer GCC gives the
+# others (`format`, `nonnull`, ...) to the pointee, where it cannot see
+# them. bcc carries no copy from a variable holding a function type that
+# carries anything: it refuses it (`copy.rs`, the closed-world rule).
+POINTER_FUNCTION = {"const", "noreturn", "volatile"}
+POINTEE = "a function's; on a pointer to one the pointee's, which __builtin_has_attribute cannot see"
 NOT_APPLICABLE = {
     "FUNCTION": {name: reason for name, reason in UNKNOWN_HERE.items()}
     | {name: "a variable's" for name in VARIABLE_ONLY},
-    "VARIABLE": dict(UNKNOWN_HERE) | {name: "a function's" for name in FUNCTION_ONLY}
+    "VARIABLE": dict(UNKNOWN_HERE) | {name: POINTEE for name in FUNCTION_ONLY - POINTER_FUNCTION}
     | {"artificial": "a function's", "packed": "a structure's or member's"},
-    "MEMBER": dict(UNKNOWN_HERE) | {name: "a function's" for name in FUNCTION_ONLY}
+    "MEMBER": dict(UNKNOWN_HERE) | {name: POINTEE for name in FUNCTION_ONLY - POINTER_FUNCTION}
     | {"artificial": "a function's", "packed": "a structure's or member's"},
 }
 # Attributes GCC 14 cannot be asked about on some kind: no probe of the

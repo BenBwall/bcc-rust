@@ -2614,6 +2614,10 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// after its name or pointer, which GCC's grammar does not take: a
     /// `copy` there is refused (`copy.rs`).
     pub(super) copy_unplaced_lists: ArenaMap<'s, usize, ()>,
+    /// Under GCC's identity, the function types (by type index) a typedef
+    /// declared with attributes holds, which a `copy` from a variable of
+    /// such a type would carry (`copy.rs`).
+    pub(super) attributed_function_types: ArenaMap<'s, usize, ()>,
     /// Counts untagged records name without declaring them, which a record
     /// taking one as an anonymous member may declare (`counted_by.rs`).
     pub(super) pending_counts: ArenaVec<'s, super::counted_by::PendingCount>,
@@ -2762,6 +2766,7 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             copy_function_type_lists: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             copy_tag_lists: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             copy_unplaced_lists: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            attributed_function_types: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             pending_counts: ArenaVec::new_in(scratch),
             refusals: ArenaVec::new_in(scratch),
             conventions: ArenaVec::new_in(scratch),

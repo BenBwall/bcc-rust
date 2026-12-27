@@ -101,6 +101,7 @@ pub(super) const VARIABLE: &[&str] = &[
     "aligned",
     "cleanup",
     "common",
+    "const",
     "externally_visible",
     "hardbool",
     "may_alias",
@@ -110,6 +111,7 @@ pub(super) const VARIABLE: &[&str] = &[
     "nodirect_extern_access",
     "noinit",
     "nonstring",
+    "noreturn",
     "objc_nullability",
     "patchable_function_entry",
     "persistent",
@@ -119,16 +121,20 @@ pub(super) const VARIABLE: &[&str] = &[
     "uninitialized",
     "unused",
     "used",
+    "volatile",
 ];
 pub(super) const VARIABLE_IGNORED: &[&str] = &["symver"];
 pub(super) const MEMBER: &[&str] = &[
     "aligned",
+    "const",
     "hardbool",
     "may_alias",
     "nonstring",
+    "noreturn",
     "objc_nullability",
     "patchable_function_entry",
     "unused",
+    "volatile",
 ];
 pub(super) const MEMBER_IGNORED: &[&str] = &[
     "cleanup",

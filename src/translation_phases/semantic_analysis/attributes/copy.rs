@@ -293,7 +293,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             return true;
         };
         let address = std::ptr::from_ref(specifier).addr();
-        if self.attributes.copy_unplaced_lists.contains_key(&address) {
+        if self.attributes.copy_unplaced_lists.contains_key(&address)
+            || self.function_source_carries(source)
+        {
             return true;
         }
         if self.bindings[source].kind == BindingKind::Function {
@@ -469,7 +471,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// alignment or packing of its type.
     fn copies_nothing(&mut self, binding: usize) -> bool {
         let entity = self.entity_of(binding);
-        if self.attributes.written_lists.contains_key(&entity) {
+        if self.attributes.written_lists.contains_key(&entity)
+            || self.function_source_carries(binding)
+        {
             return false;
         }
         self.bindings[binding].kind == BindingKind::Function
@@ -477,6 +481,69 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 && self
                     .copied_tag(self.bindings[binding].ty, false)
                     .is_none_or(|tag| !self.types.tags[tag].packed.get())
+    }
+
+    /// The function types `ty` holds: itself, through pointers, arrays and
+    /// `_Atomic`, and a function's result and parameters; GCC attaches a
+    /// function's type attributes (`noreturn`, `format`, `nonnull`, ...) to
+    /// them.
+    fn function_types(&self, ty: TypeId, found: &mut ArenaVec<'s, usize>) {
+        let mut work = ArenaVec::new_in(self.scratch);
+        work.push(ty);
+        while let Some(ty) = work.pop() {
+            match self.types.nodes[ty.index] {
+                | TypeKind::Pointer(inner)
+                | TypeKind::Array(inner, _)
+                | TypeKind::Atomic(inner) => work.push(inner),
+                | TypeKind::Function {
+                    result, parameters, ..
+                } => {
+                    found.push(ty.index);
+                    work.push(result);
+                    work.extend(parameters.iter().copied());
+                },
+                | _ => {},
+            }
+        }
+    }
+
+    /// Records the function types a typedef declared with attributes holds.
+    pub(super) fn note_attributed_function_types(&mut self, ty: TypeId) {
+        let mut found = ArenaVec::new_in(self.scratch);
+        self.function_types(ty, &mut found);
+        for index in found {
+            _ = self.attributes.attributed_function_types.insert(index, ());
+        }
+    }
+
+    /// Whether the variable `source` holds a function type and carries
+    /// anything GCC's `copy` would carry from it: an attribute on any of its
+    /// declarations (one there may be the function type's), a `noreturn`
+    /// bcc records for it, or a function type a typedef with attributes
+    /// declared. bcc measures no copy from such a variable and refuses it
+    /// (the closed-world rule); one carrying nothing changes nothing.
+    ///
+    /// A function's own declarations are measured; a function declared
+    /// through a typedef with attributes carries the typedef's, which no
+    /// copy is measured from either.
+    fn function_source_carries(&mut self, source: usize) -> bool {
+        let mut found = ArenaVec::new_in(self.scratch);
+        self.function_types(self.bindings[source].ty, &mut found);
+        if found.is_empty() {
+            return false;
+        }
+        let typedef = found.iter().any(|index| {
+            self.attributes
+                .attributed_function_types
+                .contains_key(index)
+        });
+        if self.bindings[source].kind != BindingKind::Object {
+            return typedef;
+        }
+        let entity = self.entity_of(source);
+        typedef
+            || self.attributes.written_lists.contains_key(&entity)
+            || self.functions.emission.noreturn.contains_key(&source)
     }
 
     /// The attribute lists the entity of `binding` was declared with, in
@@ -559,6 +626,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             self.undeclared_copy_source(destination, attribute);
             return;
         }
+        // A variable holding a function type carrying anything: no copy
+        // from one is measured, onto any kind (the closed-world rule).
+        if self.function_source_carries(source) {
+            return;
+        }
         let function = self.bindings[source].kind == BindingKind::Function;
         if function != (kind == CopyKind::Function) {
             // GCC ignores `copy` naming a declaration of the other kind.
@@ -597,6 +669,20 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if kind == CopyKind::Variable && !self.copy_variable_alignment(destination, source, &lists)
         {
             return;
+        }
+        // GCC gives a variable the packing of a packed structure, union or
+        // enumeration source's type, and ignores it there with a warning.
+        if kind == CopyKind::Variable
+            && self
+                .copied_tag(self.bindings[source].ty, false)
+                .is_some_and(|tag| self.types.tags[tag].packed.get())
+        {
+            let at = self.declaration_caret(attribute.source);
+            self.attribute_warning(
+                crate::configuration::DiagnosticGroup::GccAttributes,
+                "'packed' attribute ignored",
+                at,
+            );
         }
         if kind == CopyKind::Function {
             self.copy_noreturn(destination, source);
@@ -834,6 +920,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// (GCC rejects `section` there, for one) or the typedef asks for
     /// another alignment itself.
     fn copy_typedef(&mut self, typedef: usize, source: usize) -> bool {
+        if self.function_source_carries(source) {
+            return false;
+        }
         let mut lists = ArenaVec::new_in(self.scratch);
         self.copied_lists(source, COPY_DEPTH, &mut lists);
         if lists.iter().any(|list| {
@@ -957,6 +1046,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 let Some(source) = self.copy_binding(attribute) else {
                     continue;
                 };
+                if self.function_source_carries(source) {
+                    continue;
+                }
                 let mut sources = ArenaVec::new_in(self.scratch);
                 self.copied_lists(source, COPY_DEPTH, &mut sources);
                 // A member takes the alignment and packing below; of what
