@@ -242,12 +242,16 @@ fn copy_of_a_weak_reference_is_refused() {
 #[test]
 fn copies_from_function_pointers_carrying_anything_are_refused() {
     for source in [
-        "void (*src)(void) __attribute__((noreturn));\n__attribute__((copy(src))) void (*dst)(void);\n",
-        "int (*src)(const char *, ...) __attribute__((format(printf, 1, 2)));\n\
-         __attribute__((copy(src))) int (*dst)(const char *, ...);\n",
-        "void (*src[2])(void) __attribute__((noreturn));\n__attribute__((copy(src))) void (*dst[2])(void);\n",
-        "typedef void (*F)(void) __attribute__((noreturn));\nF src;\n__attribute__((copy(src))) F dst;\n",
-        "void (*src)(void) __attribute__((noreturn));\nstruct T { __attribute__((copy(src))) void (*m)(void); } t;\n",
+        "void (*src)(void) __attribute__((noreturn));\n__attribute__((copy(src))) void \
+         (*dst)(void);\n",
+        "int (*src)(const char *, ...) __attribute__((format(printf, 1, \
+         2)));\n__attribute__((copy(src))) int (*dst)(const char *, ...);\n",
+        "void (*src[2])(void) __attribute__((noreturn));\n__attribute__((copy(src))) void \
+         (*dst[2])(void);\n",
+        "typedef void (*F)(void) __attribute__((noreturn));\nF src;\n__attribute__((copy(src))) F \
+         dst;\n",
+        "void (*src)(void) __attribute__((noreturn));\nstruct T { __attribute__((copy(src))) void \
+         (*m)(void); } t;\n",
     ] {
         assert!(refused(source), "{source}");
     }
