@@ -1630,7 +1630,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 operator: B::Subscript,
                 left_expression,
                 right_expression,
-            } => self.const_object_part(left_expression) && self.may_fold(right_expression),
+            } =>
+                self.array_operand(left_expression)
+                    && self.const_object_part(left_expression)
+                    && self.may_fold(right_expression),
             | E::Binary {
                 operator: B::Comma,
                 right_expression,
@@ -1703,13 +1706,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 operator: B::Subscript,
                 left_expression,
                 right_expression,
-            } => self.const_object_part(left_expression) && self.may_fold(right_expression),
+            } =>
+                self.array_operand(left_expression)
+                    && self.const_object_part(left_expression)
+                    && self.may_fold(right_expression),
             | E::Identifier(_) => {
                 let Some(binding) = self.expression_info(e).binding else {
                     return false;
                 };
                 let data = self.bindings[binding];
                 if !matches!(data.kind, BindingKind::Object) {
+                    return false;
+                }
+                // The object itself holds the part: an array or a
+                // structure, not a pointer, whose element is another
+                // object's.
+                if matches!(self.types.nodes[data.ty.index], TypeKind::Pointer(_)) {
                     return false;
                 }
                 let mut ty = data.ty;
@@ -1728,6 +1740,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             },
             | _ => false,
         }
+    }
+
+    /// Whether the subscripted operand `e` is an array, whose elements are
+    /// the object's own, rather than a pointer to another object's.
+    fn array_operand(&self, e: &'tu Expression<'tu>) -> bool {
+        let ty = self.expression_info(self.stripped(e)).ty;
+        matches!(self.types.nodes[ty.index], TypeKind::Array(..))
     }
 
     /// [`Self::may_fold`] of a statement expression, which Clang's
