@@ -1141,7 +1141,8 @@ struct State {
     /// clang-cl's last `/arch:` is a value it does not take for x86-64.
     arch_invalid:            bool,
     /// clang-cl's warnings about `/arch:` values it does not take for
-    /// x86-64, reported with [`State::unused`].
+    /// x86-64, reported for each source first ([`State::warn_ignored`]),
+    /// or without one with [`State::unused`].
     arch_warnings:           Vec<String>,
     /// How clang-cl reports [`State::unused`]
     /// ([`unused_argument_severity`]).
@@ -2717,11 +2718,6 @@ impl State {
     /// ([`State::option_ignored`]). Returns whether a fatal error stopped
     /// the command line.
     fn warn_ignored(&mut self, invocation: &Invocation, arguments: &[OsString]) -> bool {
-        let ignored = std::mem::take(&mut self.ignored);
-        let option_ignored = std::mem::take(&mut self.option_ignored);
-        if ignored.is_empty() && option_ignored.is_empty() {
-            return false;
-        }
         let sources = self
             .sources
             .iter()
@@ -2729,8 +2725,31 @@ impl State {
                 source.is_c() && (source.path == "-" || Path::new(&source.path).exists())
             })
             .count();
+        // clang-cl warns of an `/arch:` value it does not take as it builds
+        // each job, first (`getX86TargetCPU`); without a job, with the
+        // unused arguments ([`State::report_unused`]).
+        let arch = if sources != 0 && self.errors == 0 {
+            std::mem::take(&mut self.arch_warnings)
+        } else {
+            Vec::new()
+        };
+        let ignored = std::mem::take(&mut self.ignored);
+        let option_ignored = std::mem::take(&mut self.option_ignored);
+        if ignored.is_empty() && option_ignored.is_empty() && arch.is_empty() {
+            return false;
+        }
         let severity = driver_warning_severity(arguments, Some("option-ignored"));
         for _ in 0..sources {
+            for message in &arch {
+                if self.driver_warning(
+                    invocation,
+                    self.unused_severity,
+                    "unused-command-line-argument",
+                    message,
+                ) {
+                    return true;
+                }
+            }
             for message in &option_ignored {
                 if self.driver_warning(invocation, severity, "option-ignored", message) {
                     return true;
