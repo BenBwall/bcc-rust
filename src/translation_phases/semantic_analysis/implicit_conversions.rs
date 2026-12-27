@@ -694,7 +694,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     },
                     | Finished::Case(ty) => {
                         let value = analyzer.stripped(e);
-                        let cc = Self::clang_location(value);
+                        // `ActOnCaseExpr` finishes the value converted to
+                        // the switch's type, whose place is where the
+                        // written value begins, parentheses included.
+                        let cc = Context::first_token_vector(e.source_vectors);
                         // Converted to the switch's type as an assignment
                         // would, a conditional arm by arm.
                         analyzer.implicit_conversions.in_case = true;
@@ -1294,6 +1297,32 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
+    /// The value bcc has established for the integer operand `info`, as
+    /// Clang's evaluator finds it ignoring side effects: the second of the
+    /// two questions a check asks of a value. A check that needs a value to
+    /// warn asks [`Self::value_unknown`] and stays silent where Clang may
+    /// know more than bcc; a check that needs a value to stay quiet asks
+    /// this, and only a value bcc established proves anything, so an
+    /// operand it cannot evaluate (an undefined operation, as
+    /// `__builtin_abs(INT_MIN)`) leaves the warning to the ranges, as a
+    /// failed evaluation leaves it to Clang's. A `__builtin_constant_p`
+    /// answer bcc folds is no value to Clang's evaluator here.
+    pub(super) fn known_value(&mut self, info: super::ExpressionInfo<'tu>) -> Option<i128> {
+        let query = self.unfolded_query(info.expression);
+        match info
+            .integer
+            .filter(|_| !info.runtime_query && !info.late_query && !query)
+        {
+            | Some(value) => value.to_i128(),
+            | None if self.may_fold(info.expression) =>
+                match self.evaluate_ignoring_side_effects(info.expression) {
+                    | Some(Value::Integer(value)) => value.to_i128(),
+                    | _ => None,
+                },
+            | None => None,
+        }
+    }
+
     /// Whether `e` may have a value Clang's evaluator (`EvaluateAsRValue`)
     /// finds that bcc's does not: it may be a constant, and neither bcc's
     /// integer nor its floating evaluation gives one. Every check of the
@@ -1320,7 +1349,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// of the minimum by -1 is none to either.
     /// C99: §6.6 paragraphs 4 and 6, p. 95; PDF p. 107.
     pub(super) fn clang_ice(&mut self, info: super::ExpressionInfo<'tu>) -> bool {
-        if !Self::marked_clang_ice(info) || self.refused_constant(info.expression) {
+        if !(Self::marked_clang_ice(info)
+            || self.builtin_ice(info.expression) && self.folded_integer(info.expression).is_some())
+            || self.refused_constant(info.expression)
+        {
             return false;
         }
         let mut work = ArenaVec::new_in(self.scratch);
@@ -1328,6 +1360,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         while let Some(e) = work.pop() {
             match e.kind {
                 | E::Parenthesized { expression } => work.push(expression),
+                // `CheckICE` asks of the operand a generic selection or
+                // `__builtin_choose_expr` selects.
+                | E::Generic(_) | E::Builtin(_) => {
+                    if let Some(selected) = self.expression_info(e).selected_expression
+                        && !std::ptr::eq(selected, e)
+                    {
+                        if !Self::marked_clang_ice(self.expression_info(selected)) {
+                            return false;
+                        }
+                        work.push(selected);
+                    }
+                },
                 | E::Conditional(c) => {
                     if !Self::marked_clang_ice(self.expression_info(c.then_expression))
                         || !Self::marked_clang_ice(self.expression_info(c.else_expression))
@@ -1356,6 +1400,58 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
         }
         true
+    }
+
+    /// Whether `e` is an integer constant expression to Clang through
+    /// calls of builtins bcc folds, which `CheckICE` takes when they
+    /// evaluate to an integer without an undefined operation
+    /// (`CheckEvalInICE`): every leaf is marked one, or such a call whose
+    /// arguments are.
+    /// C99: §6.6 paragraph 6, p. 95; PDF p. 107.
+    fn builtin_ice(&self, e: &'tu Expression<'tu>) -> bool {
+        let mut work = ArenaVec::new_in(self.scratch);
+        work.push(e);
+        let mut call = false;
+        while let Some(e) = work.pop() {
+            let info = self.expression_info(e);
+            if Self::marked_clang_ice(info) {
+                continue;
+            }
+            match e.kind {
+                | E::Parenthesized { expression } => work.push(expression),
+                | E::Unary {
+                    operator: U::Plus | U::Minus | U::BitwiseNot | U::LogicalNot,
+                    operand_expression,
+                }
+                | E::Cast {
+                    operand_expression, ..
+                } => work.push(operand_expression),
+                | E::Binary {
+                    operator,
+                    left_expression,
+                    right_expression,
+                } if !is_assignment_operator(operator) && operator != B::Comma => {
+                    work.push(left_expression);
+                    work.push(right_expression);
+                },
+                | E::Call {
+                    function_expression,
+                    arguments,
+                } if matches!(self.stripped(function_expression).kind, E::Identifier(name)
+                        if self.context.string_cache.at(name.name).starts_with("__builtin")) =>
+                {
+                    for &argument in arguments.iter() {
+                        if self.expression_info(argument).folding.exceptional() {
+                            return false;
+                        }
+                        work.push(argument);
+                    }
+                    call = true;
+                },
+                | _ => return false,
+            }
+        }
+        call
     }
 
     /// The mark [`Self::clang_ice`] starts from: bcc's, or an exceptional
@@ -1405,11 +1501,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
         }
         false
-    }
-
-    /// Whether `e` is a floating constant bcc folds ([`Self::float_constant`]).
-    pub(super) fn folds_floating(&mut self, e: &'tu Expression<'tu>) -> bool {
-        self.float_constant(e).is_some()
     }
 
     /// Whether Clang's integer constant expression (`CheckICE`, through
@@ -1528,6 +1619,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     }
                 },
             },
+            // A member or an element of a `const` object (not `volatile`,
+            // not a parameter), which Clang's evaluator reads from the
+            // object's initializer as it reads a scalar's.
+            // C99: §6.7.3 paragraph 3, p. 108; PDF p. 120.
+            | E::DirectMember {
+                base_expression, ..
+            } => self.const_object_part(base_expression),
+            | E::Binary {
+                operator: B::Subscript,
+                left_expression,
+                right_expression,
+            } => self.const_object_part(left_expression) && self.may_fold(right_expression),
             | E::Binary {
                 operator: B::Comma,
                 right_expression,
@@ -1587,6 +1690,46 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         answer
     }
 
+    /// Whether `e` designates a `const` object or a part of one, not
+    /// `volatile` and not a parameter, through members and elements: what
+    /// [`Self::may_fold`] reads a member or an element of.
+    fn const_object_part(&mut self, e: &'tu Expression<'tu>) -> bool {
+        let e = self.stripped(e);
+        match e.kind {
+            | E::DirectMember {
+                base_expression, ..
+            } => self.const_object_part(base_expression),
+            | E::Binary {
+                operator: B::Subscript,
+                left_expression,
+                right_expression,
+            } => self.const_object_part(left_expression) && self.may_fold(right_expression),
+            | E::Identifier(_) => {
+                let Some(binding) = self.expression_info(e).binding else {
+                    return false;
+                };
+                let data = self.bindings[binding];
+                if !matches!(data.kind, BindingKind::Object) {
+                    return false;
+                }
+                let mut ty = data.ty;
+                loop {
+                    if ty.qualifiers.contains(super::TypeQualifiers::VOLATILE) {
+                        return false;
+                    }
+                    if ty.qualifiers.contains(super::TypeQualifiers::CONST) {
+                        return true;
+                    }
+                    match self.types.nodes[ty.index] {
+                        | TypeKind::Array(element, _) => ty = element,
+                        | _ => return false,
+                    }
+                }
+            },
+            | _ => false,
+        }
+    }
+
     /// [`Self::may_fold`] of a statement expression, which Clang's
     /// evaluator runs item by item: each declaration's initializer and the
     /// value must fold, and in C it reads no variable that is not `const`,
@@ -1644,7 +1787,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
-    fn is_atomic(&self, ty: TypeId) -> bool {
+    pub(super) fn is_atomic(&self, ty: TypeId) -> bool {
         matches!(self.types.nodes[ty.index], TypeKind::Atomic(_))
     }
 

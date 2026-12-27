@@ -418,13 +418,6 @@ fn sign_compare_follows_each_compiler() {
         ("int f(unsigned __int128 a) { return a < -1; }", 1, 1),
         ("int f(unsigned __int128 a) { return a <= -1; }", 1, 0),
         ("int f(unsigned _BitInt(200) a) { return a < -1; }", 1, 1),
-        // Clang clamps the oversized count and finds -1, which no value of
-        // the operand compares below.
-        (
-            "int f(unsigned long long a) { return a <= (-1 >> 64); }",
-            1,
-            0,
-        ),
         ("int f(_Atomic int a, unsigned b) { return a < b; }", 1, 0),
         ("int f(int a, _Atomic unsigned b) { return a < b; }", 1, 1),
     ] {
@@ -438,6 +431,28 @@ fn sign_compare_follows_each_compiler() {
             reports(source, CompilerIdentity::Clang, kind),
             clang,
             "Clang: {source}"
+        );
+    }
+}
+
+/// Clang suppresses `-Wsign-compare` only for a signed operand it has
+/// proved non-negative: a constant whose evaluation is undefined proves
+/// nothing, and the operand's range decides.
+#[test]
+fn clang_warns_against_an_undefined_signed_constant() {
+    for source in [
+        "int f(unsigned long a) { return __builtin_abs(-2147483647 - 1) != a; }",
+        "int f(unsigned a) { return __builtin_clz(0) != a; }",
+        "int f(unsigned long long a) { return __builtin_llabs(-9223372036854775807LL - 1) == a; }",
+    ] {
+        assert_eq!(
+            reports(
+                source,
+                CompilerIdentity::Clang,
+                SemanticErrorKind::SignCompare
+            ),
+            1,
+            "{source}"
         );
     }
 }

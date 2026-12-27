@@ -343,38 +343,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if left_ice && right_ice {
             return true;
         }
-        // Clang may take both for integer constant expressions where bcc
-        // does not (an overflowing shift is one to it), and then compares
-        // quietly; bcc stays quiet too rather than warn where Clang may not.
-        if [left.expression, right.expression]
-            .into_iter()
-            .all(|operand| self.may_fold(operand) && !self.refused_constant(operand))
-        {
-            return true;
-        }
         // The signed operand's range starts from its value, which Clang's
         // evaluator finds ignoring side effects (a comma's left operand):
-        // bcc's folded value, else its evaluation; a value bcc cannot
-        // establish leaves the comparison quiet.
+        // bcc's folded value, else its evaluation. Clang suppresses the
+        // warning only once it has proved the operand non-negative, so a
+        // value bcc cannot establish (an undefined operation, as
+        // `__builtin_abs(INT_MIN)`) proves nothing and the ranges below
+        // decide, as Clang's do when its evaluation fails.
         // A `__builtin_constant_p` answer bcc folds is no value to Clang's
         // evaluator here.
-        let query = self.unfolded_query(signed.expression);
-        if let Some(value) = signed
-            .integer
-            .filter(|_| !signed.runtime_query && !signed.late_query && !query)
-            .and_then(Integer::to_i128)
-        {
-            if value >= 0 {
-                return true;
-            }
-        } else if self.may_fold(signed.expression) {
-            match self.evaluate_ignoring_side_effects(signed.expression) {
-                | Some(super::emission::Value::Integer(value))
-                    if value.to_i128().is_some_and(|value| value >= 0) =>
-                    return true,
-                | None if !self.folds_floating(signed.expression) => return true,
-                | _ => {},
-            }
+        let value = self.known_value(signed);
+        if value.is_some_and(|value| value >= 0) {
+            return true;
         }
         if left_ice != right_ice
             && self.clang_tautology(
@@ -411,26 +391,43 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         other: ExpressionInfo<'tu>,
         bits: u32,
     ) -> bool {
+        // The value `getIntegerConstantExpr` finds: bcc's, or the fold of
+        // the builtin calls `clang_ice` takes.
         let Some(value) = constant
             .integer
+            .or_else(|| self.folded_integer(constant.expression))
             .and_then(Integer::to_i128)
-            .filter(|_| bits <= MAX_MODELED_BITS)
         else {
             return false;
         };
-        let value = truncated(value, bits);
         // `CheckTautologicalComparison` ranges the other operand exactly.
         let approximate = std::mem::replace(&mut self.implicit_conversions.exact, true);
         let range = self.clang_range(other.expression, u32::MAX);
         self.implicit_conversions.exact = approximate;
+        // Above 128 bits the order of a constant `i128` holds against an
+        // operand narrower than 128 bits is the one its low 128 bits give.
+        let wide = bits > MAX_MODELED_BITS;
+        let mut range = range;
+        if wide && range.width >= MAX_MODELED_BITS {
+            // A negative constant made unsigned lies above every value of a
+            // non-negative operand narrower than the comparison: the order
+            // its low 128 bits give against a narrower range.
+            if value >= 0 || !range.non_negative || range.width >= bits - 1 {
+                return false;
+            }
+            range.width = MAX_MODELED_BITS - 2;
+        }
+        let bits = bits.min(MAX_MODELED_BITS);
+        let value = truncated(value, bits);
         let order = range.compare(value, bits);
         if order.constant_result(operator, constant_on_left).is_none() {
             return false;
         }
         let type_order = self.clang_type_range(other.ty).compare(value, bits);
-        let by_type = type_order
-            .constant_result(operator, constant_on_left)
-            .is_some();
+        let by_type = !wide
+            && type_order
+                .constant_result(operator, constant_on_left)
+                .is_some();
         if !by_type && range.width == 0 {
             return false;
         }
@@ -441,11 +438,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         } else {
             order.in_range
         };
-        !(in_range
-            && (matches!(
-                Self::without_parentheses(constant.expression).kind,
-                E::Identifier(_)
-            ) || self.written_by_macro(constant.expression.source_vectors)))
+        // `IsEnumConstOrFromMacro` asks of the constant past its
+        // parentheses (`IgnoreParenImpCasts`): `(INT_MIN >> 32)` starts in a
+        // macro.
+        // An enumerator counts, not another named constant.
+        let constant = Self::without_parentheses(constant.expression);
+        let enumerator = matches!(constant.kind, E::Identifier(_))
+            && self
+                .expression_info(constant)
+                .binding
+                .is_some_and(|binding| {
+                    matches!(self.bindings[binding].kind, super::BindingKind::Enumerator)
+                });
+        !(in_range && (enumerator || self.written_by_macro(constant.source_vectors)))
     }
 
     /// Clang's `IsEnumConstOrFromMacro` of a constant's place: a macro's
@@ -520,6 +525,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             && !self.unfolded_query(e)
         {
             return IntRange::of_value(value, limit);
+        }
+        if let Some(range) = value.and_then(|value| self.wide_value_range(value, limit)) {
+            return range;
         }
         if self.implicit_conversions.walking && self.value_unknown(e) {
             self.implicit_conversions.unknown = true;
@@ -598,8 +606,43 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// builtin on a constant (`__builtin_ctz(0xf00u)`) too; an operand that
     /// may be such a constant and that bcc cannot fold makes the range
     /// computed from it unknown ([`Self::value_unknown`]).
+    /// The range of a non-negative value wider than `i128` holds (a
+    /// bit-precise constant of more than 128 bits): its active bits, as
+    /// `GetValueRange` counts them. A negative one keeps its type's range.
+    fn wide_value_range(&self, value: Integer, limit: u32) -> Option<IntRange> {
+        _ = value.wide?;
+        let zero = Integer {
+            value: 0,
+            wide: None,
+            ..value
+        };
+        if value.signed && self.wide.compare(value, zero) == std::cmp::Ordering::Less {
+            return None;
+        }
+        let width = (129..=value.bits.max(129))
+            .find(|&bits| {
+                self.wide
+                    .compare(value, self.wide.bound(bits, false, false))
+                    != std::cmp::Ordering::Greater
+            })
+            .unwrap_or(value.bits);
+        Some(IntRange {
+            width:        width.min(limit),
+            non_negative: true,
+        })
+    }
+
     fn clang_constant_operand(&mut self, e: &'tu Expression<'tu>) -> Option<i128> {
-        if self.refused_constant(e) {
+        // `getIntegerConstantExpr`: an operand that reads an object, a
+        // `const` one bcc folds included, is no integer constant expression
+        // in C (§6.6p6), so Clang narrows nothing by it.
+        // Nor is a quotient of a type's minimum over -1, which `CheckICE`
+        // takes only where it is not evaluated (`IK_ICEIfUnevaluated`).
+        if self.refused_constant(e)
+            || self.reads_object(e)
+            || self.expression_info(e).folding
+                == super::expressions::ConstantFolding::UndefinedQuotient
+        {
             return None;
         }
         // bcc's folded value, a signed overflow's included, as Clang's.
