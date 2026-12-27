@@ -263,10 +263,27 @@ spelling it prints after the parameters, on a bare function type too:
   here is 'int'") in place of what the compiler says of the convention
   otherwise; GCC says nothing of `cdecl` and the other x86-32 conventions
   once `ms_abi` has made the function MS ABI.
+- A standard list after a type specifier appertains to that specifier's
+  type (C23 §6.7.1p9), as PR #562 reads type attributes there
+  (`Analyzer::specifier_type_convention`): `int [[clang::preserve_all]]
+  f(int);` leaves `f` plain with one "only applies to function types"
+  warning, while `F [[gnu::ms_abi]] g;` with `F` a function typedef (or a
+  pointer to one) gives `g` the convention. Under GCC's identity a
+  standard list after a `*` is the pointer type's and never the declared
+  entity's.
+- A convention keyword after a declarator's name or suffix is Clang's
+  syntax error (`int f __cdecl (int);`), as the keyword ends the
+  declarator.
+- Under GCC's identity a definition with an identifier list whose type has
+  no convention takes the earlier declaration's (GCC 14 accepts
+  `__attribute__((ms_abi)) int f(); int f(a) int a; {}`), and one with a
+  convention the earlier declaration lacks conflicts; a prototyped
+  definition takes nothing.
 - `regparm`'s argument: Clang refuses a missing one and a count outside 0
   to 6 ("'regparm' parameter must be between 0 and 6 inclusive"), GCC warns
   of one above 6 ("argument to 'regparm' attribute larger than 6"); either
-  leaves the type alone.
+  leaves the type alone. Clang prints `regparm(0)` as nothing ('int (int)',
+  "previously declared without the regparm attribute").
 - Compatibility and composite compare `abi.identity()`; every other rule
   (assignment, arguments, `?:`, equality, `_Generic`,
   `__builtin_types_compatible_p`, `typeof`) follows with no code of its own.
@@ -277,9 +294,17 @@ spelling it prints after the parameters, on a bare function type too:
   convention bcc does not implement still stops lowering. Under GCC's
   identity the conventions only Clang knows are GCC's unknown attributes
   on x86-64 Linux, where GCC 14 was measured, and stay refused by name
-  elsewhere. `tests/integration/convention_codegen.rs` pins what code
-  generation does with every convention, spelling, target and identity to
-  what main did (`tests/fixtures/semantic/convention-codegen.list`).
+  elsewhere. A convention keyword under Clang's identity is refused where
+  Clang's code applies it, measured in the keyword spelling with the
+  attributes (`scripts/calling_convention_effects.py`): `__regcall` and
+  `__vectorcall` on x86-64, not on WebAssembly.
+  `tests/integration/convention_codegen.rs` pins what code generation does
+  with every convention (the keywords, `regparm` at 0, 1, 2, 3 and 6, and
+  `no_caller_saved_registers` among them), spelling, target and identity,
+  in two programs (the placements included) and three outputs (bcc's IR,
+  LLVM's and the native back end's assembly), to what main did
+  (`tests/fixtures/semantic/convention-codegen.list`), and checks that each
+  compiled cell is byte-identical to the program without the convention.
 - The default-convention options change no type, as before: the MSVC
   driver accepts `/Gd`, `/Gr` and `/Gz`, which select x86-32 conventions
   that are the default on x86-64, and refuses `/Gv` ("bcc's default calling
@@ -288,7 +313,7 @@ spelling it prints after the parameters, on a bare function type too:
   ("unrecognized command-line option"). An unwritten convention is
   `Default`, which Clang names `cdecl`.
 
-`tests/integration/convention_types.rs` compiles all 31,224 cases of the
+`tests/integration/convention_types.rs` compiles all 40,728 cases of the
 fixture (24 conventions and `no_caller_saved_registers`, four spellings,
 55 contexts, Clang on six targets and GCC 14 on x86-64 Linux and musl), one
 bcc run per identity and target.
