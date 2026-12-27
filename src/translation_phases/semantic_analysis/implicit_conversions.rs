@@ -1350,7 +1350,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// C99: §6.6 paragraphs 4 and 6, p. 95; PDF p. 107.
     pub(super) fn clang_ice(&mut self, info: super::ExpressionInfo<'tu>) -> bool {
         if !(Self::marked_clang_ice(info)
-            || self.builtin_ice(info.expression) && self.folded_integer(info.expression).is_some())
+            || self.folded_integer(info.expression).is_some() && self.builtin_ice(info.expression))
             || self.refused_constant(info.expression)
         {
             return false;
