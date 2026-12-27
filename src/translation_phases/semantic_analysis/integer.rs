@@ -472,11 +472,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         | _ => None,
                     }
                 },
-                // A character constant has the type its analysis gave it:
-                // `int`, `wchar_t`, or the `u`, `U` and `u8` constants' own
-                // (C11 §6.4.4.4p11; C23 §6.4.4.5p12).
-                | ExpressionType::Constant(Constant::Char(_)) =>
-                    self.integer_type(self.expression_info(expression).ty),
                 | ExpressionType::Boolean(_) => Some((32, true)),
                 | ExpressionType::Identifier(name) => self
                     .lookup(Namespace::Ordinary, name.name)
@@ -574,7 +569,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         | _ => None,
                     }
                 },
-                | ExpressionType::Generic(_) | ExpressionType::Call { .. } =>
+                // A character constant has the type its analysis gave it:
+                // `int`, `wchar_t`, or the `u`, `U` and `u8` constants' own
+                // (C11 §6.4.4.4p11; C23 §6.4.4.5p12).
+                | ExpressionType::Generic(_)
+                | ExpressionType::Call { .. }
+                | ExpressionType::Constant(Constant::Char(_)) =>
                     self.integer_type(self.expression_info(expression).ty),
                 | _ => None,
             };

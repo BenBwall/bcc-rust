@@ -1440,7 +1440,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 } if matches!(self.stripped(function_expression).kind, E::Identifier(name)
                         if self.context.string_cache.at(name.name).starts_with("__builtin")) =>
                 {
-                    for &argument in arguments.iter() {
+                    for &argument in arguments {
                         if self.expression_info(argument).folding.exceptional() {
                             return false;
                         }
