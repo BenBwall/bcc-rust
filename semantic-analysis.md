@@ -1501,12 +1501,23 @@ an operand that Clang's evaluator may fold (`may_fold`: nothing read or
 called on the way to its value but what the evaluator ignores) and bcc's
 does not is unknown (`value_unknown`), and so is a range computed from one
 (`ConversionState::unknown`, kept with each memoized range); every check
-treats unknown as silence, a missed warning rather than a false one. Whether
+treats unknown as silence, a missed warning rather than a false one. That
+holds for a check that needs a value to warn; a check that needs a value to
+stay quiet asks the other question, `known_value`, where only a value bcc
+established counts, so an operand it cannot evaluate (an undefined operation,
+as `__builtin_abs(INT_MIN)`) leaves `-Wsign-compare` to the ranges, as a
+failed evaluation leaves it to Clang's. Whether
 an operand is an integer constant expression to Clang is `clang_ice`: Clang's
 `CheckICE` is structural, so arithmetic that overflows and a shift by an
 oversized count stay integer constant expressions with the value its
 evaluator folds (C99 §6.6p4, printed p. 95, PDF p. 107), where bcc folds the
-value but clears the mark. The
+value but clears the mark; so is a call of a builtin bcc folds whose
+arguments are, as `CheckEvalInICE` takes one, and the operand a generic
+selection selects. Clang's overflow check of a finished full expression
+(`CheckForIntOverflow`) evaluates it with the evaluator of its type, which
+gives up on an assignment of any type but a non-atomic integer before it
+evaluates either operand, so no `-Winteger-overflow` is reported under one
+(`overflow_walk_step`). The
 older checks made as an expression is analyzed (constant, literal and
 int-to-float conversions, `-Wsign-compare`) follow the same rule: none in an
 operand Clang never evaluates or a `_Generic` association, nothing converted

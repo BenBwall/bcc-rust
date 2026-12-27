@@ -562,6 +562,161 @@ the rest prints the 1,400 warnings Clang gives there too, which the
 merge base does not give (0.8 billion, a quarter of it the file's line
 table).
 
+## Fourth review round (2026-12-27)
+
+The fourth review found three blockers, each a rule bcc applied more
+broadly than Clang does:
+
+- `-Winteger-overflow` under an assignment. Clang's `CheckForIntOverflow`
+  evaluates a finished full expression with the evaluator of its type, and
+  every evaluator but the integer one gives up on an assignment before it
+  evaluates either operand: no overflow is reported under `d = X`,
+  `d += X`, `p = arr + X`, a complex or structure assignment, or an
+  assignment to an `_Atomic` integer (its type is no integer type to the
+  evaluator), at any depth, where an integer assignment (`i = X`, `b = X`,
+  `en = X`) reports it. `sizeof(double) * LLONG_MAX` met the rule on wasm32
+  once `sizeof` folded at `size_t`'s width; `8LL * LLONG_MAX` met it on
+  every target, on `main` too, and both now follow it.
+- A comma's right operand is checked as a whole (`CheckCommaOperand` calls
+  `CheckImplicitConversion`, which does not split a `?:` into its arms), so
+  `f = (g_s, g_i ? 1 : 16777217)` gives no
+  `-Wimplicit-const-int-float-conversion`.
+- `-Wsign-compare` against a constant whose evaluation is undefined
+  (`__builtin_abs(INT_MIN) != g_ul`, `__builtin_clz(0) != cup`,
+  `(INT_MIN >> 32) >= g_sz`). A check that needs a value to warn and one
+  that needs a value to stay quiet now ask different questions:
+  `value_unknown` (unknown is silence) and `known_value` (only an
+  established value proves anything; unknown leaves the decision to the
+  ranges, as a failed evaluation leaves it to Clang's `TryGetExprRange`).
+  `-Wsign-compare` asks the second, and the rule that took two operands
+  bcc might fold for quiet is gone. Auditing the other callers, every one
+  asks whether a value or range lets it warn. Clang's
+  `IsEnumConstOrFromMacro` looks past parentheses and exempts enumerators,
+  not every named constant.
+
+The should-fix items and what the new generators turned up:
+
+- A member or element of a `const` aggregate may fold (`kst.m`,
+  `karr[1]`), as Clang's evaluator reads them; a subscript through a
+  pointer, `const` or not, reaches another object and does not.
+- A shift count or divisor narrows a range only as an integer constant
+  expression: one that reads an object, a `const` one included, or a
+  quotient of a minimum over -1, does not.
+- `clang_ice` takes a call of a builtin bcc folds (`CheckEvalInICE`) and
+  looks into the association a `_Generic` selects; the tautology check
+  reads the call's fold, and orders a constant against an operand narrower
+  than 128 bits at any width (`unsigned _BitInt(200) f : 177` against -2).
+- A non-negative bit-precise constant wider than 128 bits ranges by its
+  active bits, not its signed type.
+- `-Wimplicit-const-int-float-conversion` takes only an integer constant
+  expression: not one reading a `const` object (a C23 `constexpr` one is
+  one), a quotient of a minimum over -1, or a builtin call whose argument
+  overflows.
+- A `case` value's conversion has its context where the written value
+  begins, so `case INT_MAX + 1` on an `unsigned` switch is quiet as a
+  system macro's; bcc takes the predefined macros for a system header's, as
+  Clang takes its `<built-in>` buffer.
+- An integer constant expression reads a `u`, `U` or `u8` constant at its
+  own type; it read `int`, so `U'a' * 65536 * 1024` overflowed in ISO
+  modes and stopped the reachability walk for the rest of the unit
+  (`main` too). `nullptr == nullptr` folds as a loop condition.
+- `_Generic`, `const` aggregates, wide constants, `case` values and system
+  macros now give what Clang gives on the review's reproducers r1, r1b,
+  r8, r8b, r12, r13, r14, r15, r15b, r16, r17c; r2, r6, r19 and r20 are
+  misses (r19 is `main`'s too), r9 the class below.
+
+### Gate
+
+The review's three generators with its nine seeds and two new seeds of
+each (`gen.py` 8128 and 9973, `gen2.py` 2024 and 3141, `gen3.py` 404 and
+505), ten option sets, GNU17 and C23, x86-64 Linux, x86-64 Windows and
+wasm32, and the `gen3.py` corpora under `-std=c99`, `c11` and `c17`
+(default, `-Wconversion`, `-Wall -Wextra`), the family's groups by line and
+group:
+
+| option set | Clang | agree | bcc-only | bcc-only, `main` too | column-only | missed | lost |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| default | 26,952 | 19,157 | 0 | 0 | 504 | 8,289 | 1 |
+| `-Wall -Wextra` | 29,869 | 25,204 | 0 | 3 | 507 | 5,251 | 1 |
+| `-Wsign-compare` | 25,045 | 21,199 | 0 | 3 | 489 | 4,321 | 1 |
+| `-Wconversion` | 123,366 | 123,662 | 31 | 0 | 556 | 8,544 | 1 |
+| `-Wsign-conversion` | 51,157 | 50,786 | 24 | 0 | 527 | 4,992 | 1 |
+| `-Wimplicit-int-conversion` | 46,757 | 43,938 | 3 | 0 | 496 | 5,294 | 1 |
+| `-Wfloat-conversion` | 45,575 | 42,802 | 3 | 0 | 491 | 4,483 | 1 |
+| `-Wshorten-64-to-32` | 26,882 | 23,052 | 0 | 0 | 491 | 4,364 | 1 |
+| `-Wconversion -Wsign-conversion -funsigned-char` | 107,100 | 108,102 | 29 | 0 | 543 | 6,782 | 1 |
+| `-Weverything` | 110,737 | 112,427 | 31 | 3 | 538 | 6,667 | 1 |
+
+Under default flags no family warning is bcc's alone. Under `-Wall -Wextra`
+and `-Wsign-compare` three lines are bcc's alone, each `main`'s too:
+`bf8.f == -9223372036854775808LL` on Windows (MSVC types the literal
+differently, r9), `bf14.f < -401734...wb` (a negative constant wider than
+128 bits, which no range here holds), and `_Generic(..., default:
+((char)1e309L)) < g_ul` (an out-of-range floating cast in a selected
+association). Against the merge base one line is lost:
+t303 wasm32 GNU17 line 1186, where `main`'s `-Winteger-overflow` was its own
+false positive at another column (an overflow in the selected `_Generic`
+association) and Clang's, on the declaration in a statement expression in
+the arm a constant condition does not take, neither gives. Under the
+`-Wconversion` sets the bcc-only lines are those classes and declarations
+Clang refuses on wasm32 (`_BitInt(200)`), whose uses the reviewer's
+`artifact.py` marks:
+
+| class | lines | option sets |
+| --- | ---: | --- |
+| declarations Clang refuses on wasm32 (`_BitInt(200)` objects and bit-fields) | 21 | `-Wconversion` family |
+| a shift by a `const` aggregate member: Clang reports `-Wimplicit-int-conversion`, bcc `-Wsign-conversion` (r12) | 2 | `-Wsign-conversion`, `-Wconversion` |
+| `-9223372036854775808LL` on Windows (r9) | 3 | `-Wimplicit-int-conversion`, `-Wconversion` |
+| a negative constant wider than 128 bits stored in a bit-field | 1 | `-Wsign-conversion`, `-Wconversion` |
+
+The committed gate adds a slice of `gen3.py` (`scripts/conversion_constants.py`,
+seed 707) for each language mode on x86-64 Linux and Windows, compared as
+the other generated files are, and every Clang record is now made without an
+error limit (a file with many errors stopped each compiler at its own
+twentieth): 57,886 Clang lines, 4,105 missed, and four `extra` lines, all
+under `-Wconversion` and of the classes above (two negative 129-bit
+literals stored in a bit-field, `-9223372036854775808LL` on Windows).
+
+### Real code, fuzzing, instructions
+
+The 2,706 real units (64 with errors left out): under default flags and
+`-Wall -Wextra` nothing `main` and Clang both give is lost and no warning of
+the family is bcc's alone; under `-Wconversion -Wsign-conversion` 94 of the
+family's warnings are missed (85 `-Wsign-conversion`, 7
+`-Wshorten-64-to-32`, 2 `-Wfloat-conversion`), none is bcc's alone, and 18
+sit at another column. On the way a subscript through a `const` pointer
+(`uint32_t *const x; ... x[0]`) briefly counted as a `const` object's
+element and silenced 56 of libsodium's warnings; the gate's real code found
+it. The fuzzer (seed 4242, 400 files, 20,000 statements) under four option
+sets, two modes and two targets, 6,400 compilations: no panic and no
+compilation over two minutes (a cast to `unsigned _BitInt(1048576)` had
+made the width search of a wide constant quadratic). The crossed corpus's
+32 option sets give no `extra` line, and generated code stays byte for byte
+that of the merge base `e0aaa2c`: 300 torture programs, both identities,
+LLVM IR and native assembly at `-O0` and `-O2`, 2,400 outputs.
+
+Instructions (Cachegrind, the review's build setup, `--clang-mode -fsyntax-only`) against the merge base `e0aaa2c`:
+
+| unit | flags | merge base | branch | change |
+| --- | --- | ---: | ---: | ---: |
+| sqlite3.c | `-w` | 36,551,180,900 | 36,589,625,566 | +0.11% |
+| sqlite3.c | default | 36,739,944,829 | 36,935,753,420 | +0.53% |
+| sqlite3.c | `-Wconversion` | 36,740,671,098 | 39,505,346,920 | +7.52% |
+| zstd_compress.c | `-w` | 6,786,416,148 | 6,793,655,065 | +0.11% |
+| zstd_compress.c | default | 6,817,055,586 | 6,866,690,040 | +0.73% |
+| zstd_compress.c | `-Wconversion` | 6,817,858,145 | 7,104,689,649 | +4.21% |
+| Redis module.c | `-w` | 7,059,856,299 | 7,066,076,615 | +0.09% |
+| Redis module.c | default | 7,075,816,262 | 7,093,136,916 | +0.24% |
+| Redis module.c | `-Wconversion` | 7,076,553,376 | 7,301,939,576 | +3.18% |
+| mbedtls ecp_curves.c | `-w` | 16,079,798,896 | 16,094,095,549 | +0.09% |
+| mbedtls ecp_curves.c | default | 16,088,237,794 | 16,192,765,291 | +0.65% |
+| mbedtls ecp_curves.c | `-Wconversion` | 16,088,973,099 | 16,653,897,734 | +3.51% |
+| mbedtls ssl_tls.c | `-w` | 5,823,372,802 | 5,827,182,020 | +0.07% |
+| mbedtls ssl_tls.c | default | 5,834,948,330 | 5,852,278,166 | +0.30% |
+| mbedtls ssl_tls.c | `-Wconversion` | 5,835,683,637 | 5,982,593,838 | +2.52% |
+
+A guard this round added first asked every constant conversion whether a `__builtin_constant_p` reached it, `-w` included (+3% on `ecp_curves.c`); it now asks only of a value that would warn.
+
 ## Reproduce
 
 ```sh
