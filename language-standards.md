@@ -4694,40 +4694,49 @@ different sources): the attributes on any of its declarations, and every
 attribute anywhere in its type, at every level, through typedefs (each
 typedef's own attributes and its type's), the structure, union or
 enumeration it names (its attributes, however written), pointers, arrays,
-function results and parameters, qualifiers, `_Atomic` and `typeof`.
-bcc carries a `copy` only when each attribute in the source's type is,
-where it is written, a class the effect generator measured onto that kind
-of destination and the replay test covers; `catalog/copy_types.rs` lists
-them, written by `scripts/gcc_copy_effects.py` from its kept cases: a
-structure's `aligned` or `packed`, an enumeration's `packed` and a union's
-`aligned` on the source's own type, a structure's `aligned` through one
-pointer or as an array's element, and a typedef's `aligned` or
-`vector_size`, each onto a variable, a member, a typedef or a type position,
-and onto a bit-field where the source carries nothing else.
-Any other source carrying an attribute in its type is refused naming
-`copy`, as is a function source whose type carries any. So is a variable
-holding a function type with an attribute on its declarations that GCC
-gives that function type (`noreturn`, `format`, `nonnull`, `const`, ...:
-any that is not a variable's); its own `aligned`, `section` or `used` are
-carried as from any variable (measured). Onto a function, GCC ignores a
-copy from any variable with a warning, and so does bcc. A source carrying
-no attribute at all, on its declarations or in its type, changes nothing,
-as in GCC. Refused although GCC's copy does nothing there: attributes
-that reach a function type through a typedef or a position GCC does not
-copy from (`noreturn` before the `*` inside parentheses, `[[gnu::noreturn]]`
-on the function or pointer type), pointers to pointers and arrays of
-function pointers, `pure` or `const` through a typedef, a tag's or
+function results and parameters, qualifiers, `_Atomic` and `typeof`. GCC
+reads the attributes of one type of the source's: a variable's own type or
+the type it points to, and a function's own function type; never a
+parameter's or the result's type, an array's element, or what a pointer to
+a pointer, to an array or to a function reaches. The generator measures
+each of these levels for each kind of source (its `level.` probes: a packed
+structure there, copied onto a pointer member, packs it only where GCC
+reads it; a function's own type through a `format` typedef), and
+`catalog/copy_types.rs` records them; what a level GCC does not read
+carries is dropped. bcc carries a `copy` only when each attribute at a
+level GCC reads is, where it is written, a class the effect generator
+measured onto that kind of destination and the replay test covers;
+`catalog/copy_types.rs` lists them, written by
+`scripts/gcc_copy_effects.py` from its kept cases: a structure's `aligned`
+or `packed`, an enumeration's `packed` and a union's `aligned` on the
+source's own type, a structure's `aligned` through one pointer or as an
+array's element, and a typedef's `aligned` or `vector_size`, each onto a
+variable, a member, a typedef or a type position, and onto a bit-field
+where the source carries nothing else. Any other source carrying an
+attribute at a level GCC reads is refused naming `copy`, as is a function
+source whose own function type carries any (a typedef's `format`, a
+standard attribute after the declarator). So is a variable holding a
+function type with an attribute on its declarations that GCC gives that
+function type (`noreturn`, `format`, `nonnull`, `const`, ...: any that is
+not a variable's); its own `aligned`, `section` or `used` are carried as
+from any variable (measured). Onto a function, GCC ignores a copy from any
+variable with a warning, and so does bcc. A source carrying no attribute at
+all, on its declarations or in its type, changes nothing, as in GCC.
+Refused although GCC's copy does nothing there: attributes that reach a
+function type through a typedef or a position GCC does not copy from
+(`noreturn` before the `*` inside parentheses, `[[gnu::noreturn]]` on the
+function or pointer type), `pure` or `const` through a typedef, a tag's or
 typedef's `may_alias`, `deprecated` or `transparent_union`, a `mode`
 typedef, a `weak`, `vector_size` or `mode` source onto a typedef or a
-parameter, and an aligned structure onto a block-scope `extern`. GCC's "'packed' attribute ignored" warnings for a
-packed structure or enumeration object copied onto a member or a
-block-scope `extern` are not given; the code is the same. bcc acts on none
-of `nonnull` on a function pointer, `returns_nonnull` on one, `sentinel`,
-`warn_unused_result`, `access`, `format_arg`, `assume_aligned`,
-`alloc_align`, or `format` on a member even when they are written. A copy
-of them onto a function is the written attribute's (nothing more); from a
-function pointer or onto a member it is refused under the closed-world
-rule.
+parameter, and an aligned structure onto a block-scope `extern`. GCC's
+"'packed' attribute ignored" warnings for a packed structure or enumeration
+object copied onto a member or a block-scope `extern` are not given; the
+code is the same. bcc acts on none of `nonnull` on a function pointer,
+`returns_nonnull` on one, `sentinel`, `warn_unused_result`, `access`,
+`format_arg`, `assume_aligned`, `alloc_align`, or `format` on a member even
+when they are written. A copy of them onto a function is the written
+attribute's (nothing more); from a function pointer or onto a member it is
+refused under the closed-world rule.
 
 The rule under GCC's identity: `copy` gives GCC 14's effect, or behaves
 exactly as the same attribute written on the destination does in bcc (for
