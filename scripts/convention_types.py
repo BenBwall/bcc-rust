@@ -87,14 +87,16 @@ KEYWORDS = {"cdecl": "__cdecl", "stdcall": "__stdcall", "fastcall": "__fastcall"
 def spellings(name, written):
     """Each spelling of the convention: its name, and its forms before a
     declaration (`L`), among the specifiers (`S`) and in a pointer
-    declarator (`P`), None where it has none."""
+    declarator (`P`), and as a standard list after a type specifier (`T`),
+    which appertains to that specifier's type, None where it has none."""
     gnu = "__attribute__((%s)) " % written
-    yield "gnu", {"L": "", "S": gnu, "P": gnu}
-    yield "gnu-scope", {"L": "[[gnu::%s]] " % written, "S": "", "P": None}
-    yield "clang-scope", {"L": "[[clang::%s]] " % written, "S": "", "P": None}
+    yield "gnu", {"L": "", "S": gnu, "P": gnu, "T": None}
+    yield "gnu-scope", {"L": "[[gnu::%s]] " % written, "S": "", "P": None, "T": "[[gnu::%s]] " % written}
+    yield "clang-scope", {"L": "[[clang::%s]] " % written, "S": "", "P": None,
+                          "T": "[[clang::%s]] " % written}
     if name in KEYWORDS:
         keyword = KEYWORDS[name] + " "
-        yield "keyword", {"L": "", "S": keyword, "P": keyword}
+        yield "keyword", {"L": "", "S": keyword, "P": keyword, "T": None}
 
 
 # Each context: its name and its unit. `{S}`, `{P}` and `{L}` are filled as
@@ -193,6 +195,31 @@ CONTEXTS = (
      "typedef char same[(_Generic(g, __typeof__(g()) (*)(void): 1, default: 2) == 1) ? 1 : -1];\n"),
     ("after-star-returned-ret", "int (*{P}g(void))(int);\n"
      "typedef char same[(_Generic(g(), int (*)(int): 1, default: 2) == 1) ? 1 : -1];\n"),
+    # A standard list after a type specifier, which appertains to that
+    # specifier's type (C23 §6.7.1p9): the function a declarator derives
+    # from it stays plain; a typedef'd function or function pointer takes it.
+    ("after-int", "int {T}f(int);\nint (*p)(int) = f;\n"),
+    ("after-int-typedef", "typedef int {T}fn(int);\nint plain(int);\nfn *q = plain;\n"),
+    ("after-int-pointer", "int {T}*f(int);\nint *(*p)(int) = f;\n"),
+    ("after-qualified-int", "int const {T}f(int);\nint (*p)(int) = f;\n"),
+    ("after-struct", "struct s { int a; };\nstruct s {T}*f(int);\nstruct s *(*p)(int) = f;\n"),
+    ("after-int-objects", "int {T}a, b;\n"),
+    ("after-typedef-function", "typedef int F(int);\nF {T}g;\nint (*p)(int) = g;\n"),
+    ("after-typedef-pointer", "typedef int (*FP)(int);\nFP {T}x;\nint plain(int);\n"
+     "void u(void) { x = plain; }\n"),
+    ("after-typedef-object", "typedef int I;\nI {T}f(int);\nint (*p)(int) = f;\n"),
+    # Which declaration takes the convention of which, by the forms of the
+    # two: unprototyped, prototyped, and a definition with an identifier
+    # list or a prototype, written on the first, the second or both.
+    ("unprototyped-then-old-style", "{L}int {S}f();\nint f(a) int a; { return a; }\n"),
+    ("unprototyped-then-old-style-own", "int f();\n{L}int {S}f(a) int a; { return a; }\n"),
+    ("prototyped-then-old-style", "{L}int {S}f(int);\nint f(a) int a; { return a; }\n"),
+    ("prototyped-then-old-style-own", "int f(int);\n{L}int {S}f(a) int a; { return a; }\n"),
+    ("prototyped-then-old-style-both", "{L}int {S}f(int);\n{L}int {S}f(a) int a; { return a; }\n"),
+    ("unprototyped-then-definition", "{L}int {S}f();\nint f(int a) { return a; }\n"),
+    ("unprototyped-then-prototyped", "{L}int {S}f();\nint f(int);\n"),
+    ("unprototyped-twice", "{L}int {S}f();\nint f();\nint g(void) { return f(1); }\n"),
+    ("unprototyped-twice-both", "{L}int {S}f();\n{L}int {S}f();\nint g(void) { return f(1); }\n"),
 )
 
 
@@ -202,6 +229,11 @@ def cases():
         for spelling, forms in spellings(name, written):
             for context, template in CONTEXTS:
                 if "{P}" in template and forms["P"] is None:
+                    continue
+                if "{T}" in template:
+                    if forms["T"] is None:
+                        continue
+                    yield name, spelling, context, template.replace("{T}", forms["T"])
                     continue
                 if "{A}" in template:
                     if spelling != "gnu":

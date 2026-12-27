@@ -234,7 +234,12 @@ mod tests {
 
     /// Why `found` differs from `expected` in general wording, or `None` if
     /// some difference is no such wording. Each excuse is exact:
-    /// - `typedef-name`: Clang's `'cfn *' (aka 'T')`, where bcc prints `'T'`;
+    /// - `typedef-name`: Clang's `'cfn *' (aka 'T')`, where bcc prints `'T'`,
+    ///   and a simple typedef's name Clang keeps in a type it attributes (`'FP
+    ///   __attribute__((vectorcall))'`);
+    /// - `old-style-parameters`: GCC's parameter types of an identifier-list
+    ///   definition in "conflicting types for 'f'; have 'int(int)'", where bcc
+    ///   prints `int()`;
     /// - `typo`: Clang's "; did you mean 'x'?" after an unknown attribute;
     /// - `sugar`: Clang's one space after a `preserve_*` prefix where the
     ///   attribute was written on the pointer, and its canonical forms in an
@@ -251,7 +256,7 @@ mod tests {
     ///   reference's lines are bcc's, some repeated;
     /// - `order`: the same lines in another order;
     /// - otherwise each differing line must fall into one of [`category`]'s.
-    fn gap(expected: &[String], found: &[String]) -> Option<String> {
+    fn gap(expected: &[String], found: &[String], typedefs: &[(String, String)]) -> Option<String> {
         let mut names = std::collections::BTreeSet::new();
         // GCC's "sorry", at the declaration's start and after the function's
         // header, is bcc's error at the name: the messages must agree, and
@@ -290,6 +295,22 @@ mod tests {
         };
         let mut plain_expected = Vec::new();
         for line in &expected {
+            // GCC names an identifier-list definition's parameters' types in
+            // "conflicting types", where bcc prints `int()`.
+            let line = &if line.contains(": error: conflicting types for '")
+                && let Some(start) = line.find("; have 'int(")
+                && found.iter().any(|line| line.contains("; have 'int()"))
+            {
+                let end = start + line[start..].find(')').unwrap();
+                _ = names.insert("old-style-parameters");
+                format!("{}; have 'int(){}", &line[..start], &line[end + 1..])
+            } else {
+                line.clone()
+            };
+            if found.contains(line) {
+                plain_expected.push(line.clone());
+                continue;
+            }
             // GCC prints a `[[gnu::]]` attribute it ignores in a type it
             // otherwise leaves alone (an unknown one as a space).
             let line = &if let Some(start) = line.find(" [[gnu::") {
@@ -302,7 +323,14 @@ mod tests {
             } else {
                 line.clone()
             };
-            let plain = with_aka_types(line);
+            let mut plain = with_aka_types(line);
+            // Clang keeps a typedef's name in a type it attributes
+            // (`'FP __attribute__((vectorcall))'`), where bcc prints the type.
+            for (name, ty) in typedefs {
+                plain = plain
+                    .replace(&format!("'{name} "), &format!("'{ty} "))
+                    .replace(&format!(" {name}'"), &format!(" {ty}'"));
+            }
             if plain != *line {
                 _ = names.insert("typedef-name");
             }
@@ -404,6 +432,32 @@ mod tests {
         out
     }
 
+    /// The typedefs of `unit` that name a type simply, by name, each with the
+    /// type as bcc prints it: `typedef int F(int);`, `typedef int
+    /// (*FP)(int);` and `typedef int I;`.
+    fn typedefs(unit: &str) -> Vec<(String, String)> {
+        let mut found = Vec::new();
+        for line in unit.lines() {
+            let Some(rest) = line.strip_prefix("typedef int ") else {
+                continue;
+            };
+            let rest = rest.trim_end_matches(';');
+            if let Some(name) = rest.strip_suffix("(int)") {
+                if let Some(name) = name
+                    .strip_prefix("(*")
+                    .and_then(|name| name.strip_suffix(')'))
+                {
+                    found.push((name.to_owned(), "int (*)(int)".to_owned()));
+                } else if name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    found.push((name.to_owned(), "int (int)".to_owned()));
+                }
+            } else if rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                found.push((rest.to_owned(), "int".to_owned()));
+            }
+        }
+        found
+    }
+
     /// `line` with each of Clang's typedef names that it explains
     /// (`'cfn *' (aka 'int (*)(int)')`) replaced by the type it stands for,
     /// as bcc prints it.
@@ -471,7 +525,7 @@ mod tests {
                     let gap = if keyword {
                         Some("gcc-syntax".to_owned())
                     } else {
-                        gap(&case.expected, &found)
+                        gap(&case.expected, &found, &typedefs(&units[&case.unit]))
                     };
                     match gap {
                         | Some(category) => writeln!(gaps, "{key} {category}").unwrap(),
