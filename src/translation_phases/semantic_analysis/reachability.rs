@@ -523,6 +523,35 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
     }
 
+    /// Reports a warning Clang gives whether or not its graph reaches the
+    /// code, in the association a `_Generic` selects only: held until the
+    /// selection is typed ([`Self::hold_warning`]).
+    /// C11: §6.5.1.1p3, p. 79; PDF p. 97.
+    pub(super) fn hold_selected_warning(
+        &mut self,
+        group: DiagnosticGroup,
+        kind: SemanticErrorKind,
+        site: SourceVectors,
+    ) {
+        if self.tainted || self.functions.current.is_none() && self.functions.dead {
+            return;
+        }
+        let order = if self.functions.current.is_some() {
+            self.report_order
+        } else {
+            self.file_initializer_order()
+        };
+        self.with_report_order(order, |analyzer| {
+            analyzer.hold_warning(super::functions::HeldWarning {
+                group,
+                kind,
+                site,
+                name: None,
+                highlights: analyzer.highlights,
+            });
+        });
+    }
+
     /// Records that the current function has a `__finally` block.
     pub(super) fn note_seh_finally(&mut self) {
         if let Some(function) = self.functions.current

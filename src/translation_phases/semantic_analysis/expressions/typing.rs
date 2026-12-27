@@ -288,7 +288,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.check_bool_operation(e, op, operand);
         }
         let ty = if op == U::LogicalNot {
-            self.boolean_conversion_warning(operand, e.source_vectors);
+            self.truth_value_warning(operand, e.source_vectors, false);
             // C99 §6.5.3.3p5: `!E` compares E with 0, like `&&` and `||`,
             // and converts nothing; an `int` conversion would read `!0.5`
             // as `!0`.
@@ -767,8 +767,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 } else {
                     left.expression.source_vectors
                 };
-                self.boolean_conversion_warning(left, left_site);
-                self.boolean_conversion_warning(right, operator);
+                self.truth_value_warning(left, left_site, false);
+                self.truth_value_warning(right, operator, false);
                 if !self.scalar_type(lt) || !self.scalar_type(rt) {
                     return self.invalid_expression(e, SemanticErrorKind::InvalidLogicalOperands);
                 }
@@ -1047,9 +1047,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             || self.context.configuration.compiler_identity().rules()
                 != crate::configuration::RuleSet::Clang
         {
-            self.boolean_conversion_warning(
+            self.truth_value_warning(
                 condition,
                 e.operator_source_vectors.unwrap_or(e.source_vectors),
+                true,
             );
         }
         let ty = if self.arithmetic(lt) && self.arithmetic(rt) {
@@ -3632,7 +3633,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 } else {
                     e.source_vectors
                 };
-                self.boolean_conversion_warning(info, site);
+                self.truth_value_warning(info, site, false);
                 self.note_statement_condition(e, statement);
             }
             if !self.types.unanalyzed(ty)

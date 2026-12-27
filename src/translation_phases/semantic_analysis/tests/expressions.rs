@@ -83,7 +83,7 @@ fn expression_categories_and_contextual_conversions_are_retained() {
 #[test]
 fn logical_not_records_no_arithmetic_conversion_of_its_operand() {
     with_source(
-        "int f(double d, int *p, char c) { return !d + !p + !c + !0.5; }",
+        "int f(double d, int *p, char c) { return !d + !p + !c + !1.0; }",
         |context, unit| {
             assert_eq!(context.pending_error_count(), 0);
             let mut negations = 0;
@@ -110,7 +110,7 @@ fn logical_not_records_no_arithmetic_conversion_of_its_operand() {
                     assert_eq!(kinds, [(ConversionKind::Lvalue, operand.ty.unqualified())]);
                 } else {
                     assert!(kinds.is_empty(), "{kinds:?}");
-                    assert_eq!(info.integer.map(|v| v.value), Some(0), "!0.5 is 0");
+                    assert_eq!(info.integer.map(|v| v.value), Some(0), "!1.0 is 0");
                 }
             }
             assert_eq!(negations, 4);

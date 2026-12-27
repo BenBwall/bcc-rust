@@ -890,7 +890,24 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// ([`crate::configuration::CompilerConfiguration::float_conversion_rules`]).
     /// C99: §6.3.1.4 paragraph 1, p. 43; PDF p. 55; §6.3.1.2 paragraph 1,
     /// p. 43; PDF p. 55.
-    fn literal_conversion_warning(&mut self, target: TypeId, source: ExpressionInfo<'tu>) {
+    pub(in crate::translation_phases::semantic_analysis) fn literal_conversion_warning(
+        &mut self,
+        target: TypeId,
+        source: ExpressionInfo<'tu>,
+    ) {
+        self.checked_literal_conversion(target, source, false);
+    }
+
+    /// [`Self::literal_conversion_warning`], `anywhere` for a check Clang
+    /// makes as it builds the expression (a `?:` condition,
+    /// `ActOnConditionalOp`), in an operand it does not evaluate or an
+    /// association a `_Generic` does not select too.
+    fn checked_literal_conversion(
+        &mut self,
+        target: TypeId,
+        source: ExpressionInfo<'tu>,
+        anywhere: bool,
+    ) {
         use crate::translation_phases::{
             parsing::syntax::{
                 Constant,
@@ -1029,7 +1046,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.wide.display(stored)
             )
         };
-        if clang && self.in_unevaluated_operand() {
+        if clang && !anywhere && self.in_unevaluated_operand() {
             return;
         }
         let text = self.context.string_cache.intern(text);
@@ -1037,14 +1054,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             crate::translation_phases::semantic_analysis::SemanticErrorKind::LiteralConversion(
                 text,
             );
-        if clang && self.functions.generic_selections != 0 {
-            self.warn_if_selected(
-                source.expression,
-                DiagnosticGroup::LiteralConversion,
-                kind,
-                place,
-                None,
-            );
+        // Clang reports it whether or not its graph reaches the code (no
+        // `DiagRuntimeBehavior`), but only in the association a `_Generic`
+        // selects, which waits for the selection; a statement expression's
+        // statements are full expressions of their own, which the
+        // selections around it do not hold.
+        if clang && !anywhere && self.functions.generic_selections != 0 {
+            self.hold_selected_warning(DiagnosticGroup::LiteralConversion, kind, place);
         } else {
             self.group_diagnostic(DiagnosticGroup::LiteralConversion, kind, place, None, None);
         }
@@ -1103,6 +1119,23 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         } else {
             self.gcc_address_warning(info.expression, Some(site));
         }
+    }
+
+    /// [`Self::boolean_conversion_warning`] of an operand taken as a truth
+    /// value (a condition, or an operand of `!`, `&&` or `||`), and Clang's
+    /// `-Wliteral-conversion` of a floating literal there other than 0 or 1,
+    /// which Clang gives whether or not the code runs; a `?:` condition's
+    /// (`conditional`) also in an operand Clang does not evaluate.
+    /// C99: §6.3.1.2 paragraph 1, p. 43; PDF p. 55.
+    pub(in crate::translation_phases::semantic_analysis) fn truth_value_warning(
+        &mut self,
+        info: ExpressionInfo<'tu>,
+        site: SourceVectors,
+        conditional: bool,
+    ) {
+        self.boolean_conversion_warning(info, site);
+        let bool_type = self.types.scalar(Scalar::Bool);
+        self.checked_literal_conversion(bool_type, info, conditional);
     }
 
     /// [`Self::boolean_conversion_warning`] for a conversion to `_Bool`, whose
