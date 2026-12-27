@@ -1326,6 +1326,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             .or_else(|| self.binary128_truth(e))
     }
 
+    /// [`Self::binary128_truth`] read from the value semantic analysis
+    /// folded alone, for a condition the evaluator has already failed on.
+    /// C99: §6.8.4.1 paragraph 2, p. 133; PDF p. 145.
+    pub(super) fn folded_binary128_truth(&self, e: &'tu Expression<'tu>) -> Option<bool> {
+        let value = self.expression_info(self.stripped(e)).binary128()?;
+        Some(!value.real.is_zero() || !value.imag.is_zero())
+    }
+
     /// Whether the binary128 constant `e` is not zero, a NaN included.
     /// C99: §6.8.4.1 paragraph 2, p. 133; PDF p. 145.
     fn binary128_truth(&mut self, e: &'tu Expression<'tu>) -> Option<bool> {

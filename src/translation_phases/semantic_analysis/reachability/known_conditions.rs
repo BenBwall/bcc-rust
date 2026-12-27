@@ -93,7 +93,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         // A binary128 constant's truth needs no arithmetic: it is true unless
         // it is zero, a NaN included.
-        self.walk_condition_truth(e)
+        self.evaluate_ignoring_side_effects(e)
+            .and_then(super::super::emission::Value::truth)
+            .or_else(|| self.folded_binary128_truth(e))
     }
 
     fn folds_to_zero(&mut self, e: &'tu Expression<'tu>) -> bool {

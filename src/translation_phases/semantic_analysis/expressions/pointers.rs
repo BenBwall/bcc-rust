@@ -1134,8 +1134,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         conditional: bool,
     ) {
         self.boolean_conversion_warning(info, site);
-        let bool_type = self.types.scalar(Scalar::Bool);
-        self.checked_literal_conversion(bool_type, info, conditional);
+        // Only where a constant check may warn, as not under `-w`.
+        if self.implicit_conversions.constant {
+            let bool_type = self.types.scalar(Scalar::Bool);
+            self.checked_literal_conversion(bool_type, info, conditional);
+        }
     }
 
     /// [`Self::boolean_conversion_warning`] for a conversion to `_Bool`, whose

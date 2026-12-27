@@ -52,7 +52,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         target: TypeId,
         source: ExpressionInfo<'tu>,
     ) {
-        if self.target_format(target).is_none() {
+        // Nothing to report where no constant check may warn, as under `-w`.
+        if !self.implicit_conversions.constant || self.target_format(target).is_none() {
             return;
         }
         // A converted comma's value is its right operand's, checked as a
