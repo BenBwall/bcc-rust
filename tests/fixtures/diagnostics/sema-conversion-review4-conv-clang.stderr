@@ -1,0 +1,16 @@
+sema-conversion-review4-conv-clang.c:10:20: warning: implicit conversion turns floating-point number into integer: 'double' to 'int' [-Wfloat-conversion]
+   10 | static int a = 2.0 * 3;
+      |                    ^
+sema-conversion-review4-conv-clang.c:11:16: warning: implicit conversion of out of range value from 'double' to 'int' is undefined [-Wfloat-overflow-conversion]
+   11 | static int f = (double)1e300;
+      |                ^
+sema-conversion-review4-conv-clang.c:12:17: warning: implicit conversion of out of range value from 'float' to 'char' is undefined [-Wfloat-overflow-conversion]
+   12 | static char g = (float)1e10f;
+      |                 ^
+sema-conversion-review4-conv-clang.c:14:19: warning: implicit conversion of out of range value from 'double' to 'int' is undefined [-Wfloat-overflow-conversion]
+   14 |   static int s2 = (double)1e300;
+      |                   ^
+sema-conversion-review4-conv-clang.c:15:12: warning: implicit conversion of out of range value from 'double' to 'int' is undefined [-Wfloat-overflow-conversion]
+   15 |   int l2 = (double)1e300;
+      |            ^
+5 warnings generated.

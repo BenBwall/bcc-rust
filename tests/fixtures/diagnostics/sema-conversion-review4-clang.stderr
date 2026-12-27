@@ -1,0 +1,34 @@
+sema-conversion-review4-clang.c:11:15: warning: implicit conversion from 'unsigned short' to '_Float16' changes value from 11265 to 11264 [-Wimplicit-const-int-float-conversion]
+   11 |   v_h = g_i ? __builtin_bswap16(kc) : 1;
+      |               ^~~~~~~~~~~~~~~~~~~~~
+sema-conversion-review4-clang.c:12:9: warning: implicit conversion from 'unsigned short' to '_Float16' changes value from 11265 to 11264 [-Wimplicit-const-int-float-conversion]
+   12 |   v_h = __builtin_bswap16(kc);
+      |         ^~~~~~~~~~~~~~~~~~~~~
+sema-conversion-review4-clang.c:13:9: warning: implicit conversion from 'int' to 'float' changes value from 16777217 to 16777216 [-Wimplicit-const-int-float-conversion]
+   13 |   v_f = __builtin_abs(k);
+      |         ^~~~~~~~~~~~~~~~
+sema-conversion-review4-clang.c:14:9: warning: implicit conversion from 'long' to 'float' changes value from 16777217 to 16777216 [-Wimplicit-const-int-float-conversion]
+   14 |   v_f = __builtin_expect(k, 0);
+      |         ^~~~~~~~~~~~~~~~~~~~~~
+sema-conversion-review4-clang.c:15:9: warning: implicit conversion from 'int' to 'float' changes value from 16777217 to 16777216 [-Wimplicit-const-int-float-conversion]
+   15 |   v_f = __builtin_abs(ks);
+      |         ^~~~~~~~~~~~~~~~~
+sema-conversion-review4-clang.c:21:11: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+   21 |   g_k = n > VAL(x);
+      |         ~ ^ ~~~~~~
+sema-conversion-review4-clang.c:22:47: warning: comparison of integers of different signs: 'int' and 'unsigned int' [-Wsign-compare]
+   22 |   g_k = (__builtin_constant_p(g_i) ? g_i : 1) >= g_u;
+      |          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~  ^  ~~~
+sema-conversion-review4-clang.c:25:40: warning: comparison of integers of different signs: 'unsigned long' and 'int' [-Wsign-compare]
+   25 |   g_k = __builtin_object_size(&g_i, 0) >= p;
+      |         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ ^  ~
+sema-conversion-review4-clang.c:26:27: warning: comparison of integers of different signs: 'int' and 'unsigned long' [-Wsign-compare]
+   26 |   g_k = (-2147483647 - 1) == __builtin_object_size(g_p, 2);
+      |          ~~~~~~~~~~~~~~~  ^  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+sema-conversion-review4-clang.c:29:73: warning: implicit conversion of out of range value from 'double' to 'char' is undefined [-Wliteral-conversion]
+   29 |   int v = (8 / sizeof(int)) ? 255 : _Generic(g_i, default: ({ char t_ = 1e40; t_; }));
+      |                                                                         ^~~~
+sema-conversion-review4-clang.c:30:36: warning: comparison of integers of different signs: 'int' and 'unsigned int' [-Wsign-compare]
+   30 |   g_k = _Generic(1.0, default: g_i <= g_u);
+      |                                ~~~ ^  ~~~
+11 warnings generated.

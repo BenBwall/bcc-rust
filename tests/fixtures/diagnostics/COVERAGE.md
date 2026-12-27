@@ -16,7 +16,14 @@ groups on by default. `sema-conversion-review3-clang` and
 (overflow under assignments of each type, a comma's conditional,
 `-Wsign-compare` against undefined constants, `case` values from system
 macros, `const` aggregates, wide bit-precise constants), whose warnings
-equal Clang 23.1.5's by line, column and group. `tests/fixtures/conversion` holds the corpus and both
+equal Clang 23.1.5's by line, column and group; `sema-conversion-review4-clang`,
+`-review4-conv-clang` and `-review4-wasm-clang` pin the fourth's (builtin calls
+reading `const` objects, `__builtin_constant_p` in a `?:` condition,
+`__builtin_object_size`, a statement expression in a dead arm's `_Generic`,
+`-Wsign-compare` in a selected association, a `case` value and shift count
+evaluated in a constant context, out-of-range floating constants in static
+initializers, and wasm32's binary128 loop conditions and literals), equal
+likewise. `tests/fixtures/conversion` holds the corpus and both
 compilers' records (`tests/integration/conversion_matrix.rs`), and
 `docs/research/conversion-warnings-2026-12-25.md` the measurements.
 
