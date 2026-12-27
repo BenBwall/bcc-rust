@@ -610,6 +610,19 @@ fn cx16_options_reach_target_functions() {
 
 /// The macros of `features` within `scope`: the features', the processor's,
 /// GCC's `__FP_FAST_FMA` family and `__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16`.
+/// Whether bcc defines the feature macro `name` for some options: those
+/// of the features the command line implements and those that come with
+/// them. The fixtures measure every feature macro, which the feature list
+/// LLVM gets is held to (`llvm_features_stay_within_each_compilers_features`);
+/// the others name instructions bcc has no intrinsics for and never defines.
+fn bcc_defines(name: &str) -> bool {
+    super::COMMAND_LINE
+        .iter()
+        .any(|&bit| super::FEATURES[super::index(bit)].macro_name == name)
+        || name.starts_with("__FP_FAST_FMA")
+        || matches!(name, "__EVEX256__" | "__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16")
+}
+
 fn macro_set<'s>(
     features: X86Features,
     clang: bool,
@@ -663,7 +676,7 @@ fn turning_a_feature_off_takes_what_each_compiler_takes() {
         for line in fixture.lines().filter(|line| !line.starts_with('#')) {
             let mut words = line.split(' ');
             match words.next() {
-                | Some("scope") => scope.extend(words),
+                | Some("scope") => scope.extend(words.filter(|name| bcc_defines(name))),
                 | Some("features") => features.extend(words),
                 | Some("march") => processors.extend(words),
                 | Some("-") => {
@@ -671,7 +684,10 @@ fn turning_a_feature_off_takes_what_each_compiler_takes() {
                     let processor = *processors.last().unwrap();
                     assert!(
                         removed
-                            .insert((processor, feature), words.collect())
+                            .insert(
+                                (processor, feature),
+                                words.filter(|name| bcc_defines(name)).collect()
+                            )
                             .is_none()
                     );
                 },
@@ -724,12 +740,14 @@ fn processors_and_features(fixture: &str) -> (Vec<&str>, Vec<&str>) {
     (processors, features)
 }
 
-/// GCC 14's `#pragma GCC target` over a processor takes what GCC takes: a
+/// GCC 14's `#pragma GCC target` over a processor takes what GCC takes, for
+/// every feature GCC's `target` takes and every feature macro: a
 /// `no-FEATURE` under `-march=NAME` leaves on what the command line brought
 /// by default (CRC32 with SSE4.2, `knl`'s EVEX512), and `arch=NAME,
-/// no-FEATURE` alone gives what `-march=NAME -mno-FEATURE` gives, as
-/// `scripts/measure_x86_processors.py` measured them
-/// (`tests/fixtures/x86_processors/gcc-pragma.list`).
+/// no-FEATURE` alone takes from `arch=NAME` what GCC's does, the features
+/// the processor has only as that feature's defaults among them (`no-abm`
+/// takes LZCNT from `amdfam10`), as `scripts/measure_x86_processors.py`
+/// measured them (`tests/fixtures/x86_processors/gcc-pragma.list`).
 #[test]
 fn gcc_pragmas_take_what_gcc_takes() {
     use std::collections::{
@@ -742,6 +760,7 @@ fn gcc_pragmas_take_what_gcc_takes() {
         .find_map(|line| line.strip_prefix("scope "))
         .unwrap()
         .split(' ')
+        .filter(|name| bcc_defines(name))
         .collect();
     let (processors, features) = processors_and_features(fixture);
     let mut pragma: BTreeMap<(&str, &str), BTreeSet<&str>> = BTreeMap::new();
@@ -753,12 +772,18 @@ fn gcc_pragmas_take_what_gcc_takes() {
             | Some("march") => current = words.next().unwrap(),
             | Some("pragma") => assert!(
                 pragma
-                    .insert((current, words.next().unwrap()), words.collect())
+                    .insert(
+                        (current, words.next().unwrap()),
+                        words.filter(|name| scope.contains(name)).collect()
+                    )
                     .is_none()
             ),
             | Some("arch") => assert!(
-                arch.insert((current, words.next().unwrap()), words.collect())
-                    .is_none()
+                arch.insert(
+                    (current, words.next().unwrap()),
+                    words.filter(|name| scope.contains(name)).collect()
+                )
+                .is_none()
             ),
             | _ => {},
         }
@@ -771,6 +796,11 @@ fn gcc_pragmas_take_what_gcc_takes() {
         let march = format!("-march={processor}");
         let options = command_line(&[&march], false);
         let before = within(&mut options.target_attribute("").macros());
+        let arch_alone = within(
+            &mut command_line(&[], false)
+                .target_attribute(&format!("arch={processor}"))
+                .macros(),
+        );
         for &feature in &features {
             let after = within(&mut options.target_attribute(&format!("no-{feature}")).macros());
             let removed: BTreeSet<&str> = before.difference(&after).copied().collect();
@@ -794,12 +824,11 @@ fn gcc_pragmas_take_what_gcc_takes() {
                     .target_attribute(&format!("arch={processor},no-{feature}"))
                     .macros(),
             );
-            let expected = arch.get(&(processor, feature)).cloned().unwrap_or_else(|| {
-                within(&mut command_line(&[&march, &format!("-mno-{feature}")], false).macros())
-            });
-            if alone != expected {
+            let removed: BTreeSet<&str> = arch_alone.difference(&alone).copied().collect();
+            let expected = arch.get(&(processor, feature)).cloned().unwrap_or_default();
+            if removed != expected {
                 wrong.push(format!(
-                    "arch={processor},no-{feature}: {alone:?}, GCC {expected:?}"
+                    "arch={processor},no-{feature}: takes {removed:?}, GCC {expected:?}"
                 ));
             }
         }
@@ -857,77 +886,247 @@ fn machine_items(features: X86Features) -> Vec<(bool, &'static str)> {
         .collect()
 }
 
-/// What LLVM has on never leaves what the identity's compiler has on, on the
-/// command line, in a `target` attribute's `arch=` and in a pragma over a
-/// processor, for every processor and every feature both compilers take
-/// with `-mno-`, in both orders: the feature list closes over LLVM's
-/// implications, so `-march=alderlake -mno-avx2` under GCC (which keeps
-/// VAES) gives LLVM no `vaes`, which would bring AVX2 back.
+/// The table bits of the features whose macros `macros` names, as GCC and
+/// Clang spell them (`__USER_MSR__` in GCC), `cmpxchg16b`'s included
+/// (`__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16`).
+fn reference_bits<'m>(macros: impl Iterator<Item = &'m str>) -> u128 {
+    use super::{
+        CX16,
+        FEATURES,
+    };
+    let mut bits = 0;
+    for name in macros {
+        if name == "__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16" {
+            bits |= CX16;
+        } else if let Some(bit) = FEATURES.iter().position(|feature| {
+            feature.macro_name == name || (feature.name == "usermsr" && name == "__USER_MSR__")
+        }) {
+            bits |= 1 << bit;
+        }
+    }
+    bits
+}
+
+/// The table bits of LLVM's feature names `names`.
+fn llvm_bits<'m>(names: impl Iterator<Item = &'m str>) -> u128 {
+    names.fold(0, |bits, name| {
+        let bit = super::FEATURES
+            .iter()
+            .position(|feature| feature.llvm == Some(name))
+            .unwrap_or_else(|| panic!("{name}"));
+        bits | 1 << bit
+    })
+}
+
+/// A fixture's cells: per processor (its `march` or `cpu` line), the words of
+/// each line whose first word is one of `keys`, by (processor, key,
+/// feature), where a key of `bases` takes no feature (an empty one).
+type Cells<'f> = std::collections::BTreeMap<(&'f str, &'f str, &'f str), Vec<&'f str>>;
+
+fn cells<'f>(
+    fixture: &'f str,
+    processor_key: &str,
+    keys: &[&str],
+    bases: &[&str],
+) -> (Vec<&'f str>, Vec<&'f str>, Cells<'f>) {
+    let mut processors = Vec::new();
+    let mut features = Vec::new();
+    let mut cells = Cells::new();
+    for line in fixture.lines().filter(|line| !line.starts_with('#')) {
+        let mut words = line.split(' ');
+        let key = words.next().unwrap();
+        if key == "features" {
+            features.extend(words);
+        } else if key == processor_key {
+            processors.push(words.next().unwrap());
+        } else if bases.contains(&key) {
+            assert!(
+                cells
+                    .insert((*processors.last().unwrap(), key, ""), words.collect())
+                    .is_none()
+            );
+        } else if keys.contains(&key) {
+            let feature = words.next().unwrap();
+            assert!(
+                cells
+                    .insert((*processors.last().unwrap(), key, feature), words.collect())
+                    .is_none()
+            );
+        }
+    }
+    (processors, features, cells)
+}
+
+/// The features LLVM ends with for `target` over the command line's
+/// `machine`.
+fn effective_of(machine: X86Features, target: &super::FunctionTarget) -> u128 {
+    let code = target.code();
+    let brings = code.cpu.map_or_else(
+        || machine.llvm_cpu_brings(),
+        |row| super::llvm_cpu_brings(super::PROCESSORS[usize::from(row)].llvm.unwrap_or("x86-64")),
+    );
+    llvm_effective(brings, code.llvm_features(machine.llvm_cpu_brings()))
+}
+
+/// What LLVM has on never leaves what the identity's compiler has on, as the
+/// reference recorded it for every cell: on the command line
+/// (`-march=NAME -mno-FEATURE` in both orders, over every feature macro,
+/// from `{gcc,clang}.list` and `{gcc,clang}-without.list`); in GCC's
+/// `arch=NAME,no-FEATURE` and its `no-FEATURE` under `-march=NAME`, for every
+/// feature GCC's `target` takes (`gcc-pragma.list`); and in Clang's, for
+/// every feature Clang's takes, against what LLVM's subtarget ends with for
+/// Clang's own function (`clang-attribute.list`). The feature list closes
+/// over LLVM's implications, so `-march=alderlake -mno-avx2` under GCC
+/// (which keeps VAES) gives LLVM no `vaes`, which would bring AVX2 back. The
+/// only features beyond GCC's are FMA and F16C under its AVX512F
+/// ([`super::covered_by`]), and `cmpxchg16b`, which bcc decides apart.
 #[test]
 fn llvm_features_stay_within_each_compilers_features() {
-    use super::CX16;
+    use super::{
+        CX16,
+        covered_by,
+    };
     let mut wrong = Vec::new();
-    for (fixture, clang) in [
+    let mut checked = 0_usize;
+    // The command line.
+    for (list, without, clang) in [
         (
+            include_str!("../../../tests/fixtures/x86_processors/clang.list"),
             include_str!("../../../tests/fixtures/x86_processors/clang-without.list"),
             true,
         ),
         (
+            include_str!("../../../tests/fixtures/x86_processors/gcc.list"),
             include_str!("../../../tests/fixtures/x86_processors/gcc-without.list"),
             false,
         ),
     ] {
-        let (processors, features) = processors_and_features(fixture);
+        let base: std::collections::BTreeMap<&str, u128> = list
+            .lines()
+            .filter_map(|line| line.strip_prefix("march "))
+            .map(|rest| {
+                let mut words = rest.split(' ');
+                let name = words.next().unwrap();
+                (name, reference_bits(words.filter(|word| *word != "|")))
+            })
+            .collect();
+        let (processors, features, removed) = cells(without, "march", &["-"], &[]);
         for &processor in &processors {
             let march = format!("-march={processor}");
             for &feature in &features {
+                let taken = removed
+                    .get(&(processor, "-", feature))
+                    .map_or(0, |macros| reference_bits(macros.iter().copied()));
+                let reference = base[processor] & !taken;
+                let allowed = reference | if clang { 0 } else { covered_by(reference) };
                 let off = format!("-mno-{feature}");
                 for options in [[&*march, &*off], [&*off, &*march]] {
                     let x = command_line(&options, clang);
-                    let cx16 = if x.has_compare_and_swap_16() { CX16 } else { 0 };
                     let effective =
                         llvm_effective(x.llvm_cpu_brings(), machine_items(x).into_iter());
-                    let beyond = effective & !(x.enabled() | cx16 | super::covered_by(x.enabled()));
-                    if beyond != 0 {
-                        wrong.push(format!("{clang} {options:?}: {beyond:#x}"));
-                    }
-                }
-                let forms = [
-                    (
-                        command_line(&[], clang),
-                        command_line(&[], clang)
-                            .target_attribute(&format!("arch={processor},no-{feature}")),
-                    ),
-                    (
-                        command_line(&[&march], clang),
-                        command_line(&[&march], clang).target_attribute(&format!("no-{feature}")),
-                    ),
-                ];
-                for (form, (machine, target)) in forms.iter().enumerate() {
-                    let code = target.code();
-                    let brings = code.cpu.map_or_else(
-                        || machine.llvm_cpu_brings(),
-                        |row| {
-                            super::llvm_cpu_brings(
-                                super::PROCESSORS[usize::from(row)].llvm.unwrap_or("x86-64"),
-                            )
-                        },
-                    );
-                    let effective =
-                        llvm_effective(brings, code.llvm_features(machine.llvm_cpu_brings()));
-                    let beyond = effective & !(code.enabled | super::covered_by(code.enabled));
-                    if beyond != 0 {
-                        wrong.push(format!(
-                            "{clang} {processor} no-{feature} form {form}: {beyond:#x}"
-                        ));
+                    checked += 1;
+                    if effective & !allowed != 0 {
+                        wrong.push(format!("{clang} {options:?}: {:#x}", effective & !allowed));
                     }
                 }
             }
         }
     }
+    // GCC's `target` and `#pragma GCC target`.
+    let (processors, features, gcc) = cells(
+        include_str!("../../../tests/fixtures/x86_processors/gcc-pragma.list"),
+        "march",
+        &["pragma", "arch"],
+        &["base", "arch-base"],
+    );
+    for &processor in &processors {
+        let march = format!("-march={processor}");
+        for &feature in &features {
+            let forms = [
+                (
+                    "pragma",
+                    "base",
+                    command_line(&[&march], false),
+                    format!("no-{feature}"),
+                ),
+                (
+                    "arch",
+                    "arch-base",
+                    command_line(&[], false),
+                    format!("arch={processor},no-{feature}"),
+                ),
+            ];
+            for (key, base_key, machine, text) in forms {
+                let Some(base) = gcc.get(&(processor, base_key, "")) else {
+                    continue;
+                };
+                let target = machine.target_attribute(&text);
+                // bcc refuses GCC's `arch=knl` and `arch=knm` and `no-evex512`.
+                if target.refused() || (key == "arch" && matches!(processor, "knl" | "knm")) {
+                    continue;
+                }
+                let taken = gcc
+                    .get(&(processor, key, feature))
+                    .map_or(0, |macros| reference_bits(macros.iter().copied()));
+                let reference = reference_bits(base.iter().copied()) & !taken;
+                let allowed = reference | covered_by(reference) | CX16;
+                let effective = effective_of(machine, &target);
+                checked += 1;
+                if effective & !allowed != 0 {
+                    wrong.push(format!(
+                        "gcc {processor} {text}: {:#x}",
+                        effective & !allowed
+                    ));
+                }
+            }
+        }
+    }
+    // Clang's `target`, against LLVM's subtarget for Clang's own function.
+    let (processors, features, clang) = cells(
+        include_str!("../../../tests/fixtures/x86_processors/clang-attribute.list"),
+        "cpu",
+        &["arch", "march"],
+        &["base", "march-base"],
+    );
+    for &processor in &processors {
+        let march = format!("-march={processor}");
+        for &feature in &features {
+            let forms = [
+                (
+                    "arch",
+                    "base",
+                    command_line(&[], true),
+                    format!("arch={processor},no-{feature}"),
+                ),
+                (
+                    "march",
+                    "march-base",
+                    command_line(&[&march], true),
+                    format!("no-{feature}"),
+                ),
+            ];
+            for (key, base_key, machine, text) in forms {
+                let target = machine.target_attribute(&text);
+                let taken = clang
+                    .get(&(processor, key, feature))
+                    .map_or(0, |names| llvm_bits(names.iter().copied()));
+                let reference =
+                    llvm_bits(clang[&(processor, base_key, "")].iter().copied()) & !taken;
+                let effective = effective_of(machine, &target);
+                checked += 1;
+                if effective & !(reference | CX16) != 0 {
+                    wrong.push(format!(
+                        "clang {processor} {text}: {:#x}",
+                        effective & !(reference | CX16)
+                    ));
+                }
+            }
+        }
+    }
+    assert!(checked > 40_000, "{checked}");
     assert!(
         wrong.is_empty(),
-        "{} wrong, as {:#?}",
+        "{} of {checked} wrong, as {:#?}",
         wrong.len(),
         &wrong[..wrong.len().min(20)]
     );

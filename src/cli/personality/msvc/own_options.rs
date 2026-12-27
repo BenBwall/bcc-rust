@@ -319,6 +319,22 @@ impl State {
             }
         }
         let compiles = self.preprocess.is_none() && !self.syntax_only;
+        // clang-cl checks `/vlen=` before `/JMC`. It takes `/vlen=512` with
+        // an AVX-512 or AVX10 `/arch:` and
+        // `/vlen=256` with AVX or AVX2 too, as a preferred vector width bcc
+        // has no use for; it checks the last `/arch:` as written, `SSE2`
+        // without one (`Clang::AddX86TargetArgs` in
+        // `clang/lib/Driver/ToolChains/Clang.cpp`).
+        if let Some(text) = self.vector_length.take() {
+            let arch = self.arch_written.as_deref().unwrap_or("SSE2");
+            let wide = matches!(arch, "AVX512" | "AVX512F") || arch.starts_with("AVX10");
+            let allowed = wide || (text == "/vlen=256" && matches!(arch, "AVX" | "AVX2"));
+            if !allowed {
+                self.option_ignored.push(format!(
+                    "invalid argument '{text}' not allowed with '/arch:{arch}'"
+                ));
+            }
+        }
         if std::mem::take(&mut self.just_my_code) {
             if !debug_information {
                 self.option_ignored.push(
@@ -337,21 +353,6 @@ impl State {
         for (text, why) in std::mem::take(&mut self.code_options) {
             if compiles {
                 self.own_refused(invocation, &text, why);
-            }
-        }
-        // clang-cl takes `/vlen=512` with an AVX-512 or AVX10 `/arch:` and
-        // `/vlen=256` with AVX or AVX2 too, as a preferred vector width bcc
-        // has no use for; it checks the last `/arch:` as written, `SSE2`
-        // without one (`Clang::AddX86TargetArgs` in
-        // `clang/lib/Driver/ToolChains/Clang.cpp`).
-        if let Some(text) = self.vector_length.take() {
-            let arch = self.arch_written.as_deref().unwrap_or("SSE2");
-            let wide = matches!(arch, "AVX512" | "AVX512F") || arch.starts_with("AVX10");
-            let allowed = wide || (text == "/vlen=256" && matches!(arch, "AVX" | "AVX2"));
-            if !allowed {
-                self.option_ignored.push(format!(
-                    "invalid argument '{text}' not allowed with '/arch:{arch}'"
-                ));
             }
         }
         if !compiles {
