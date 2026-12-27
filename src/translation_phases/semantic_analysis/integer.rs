@@ -158,13 +158,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }));
             },
             | E::Constant(Constant::Char(value)) => {
-                let scalar = if matches!(
-                    value,
-                    super::super::preprocessing::CharacterTokenType::WideChar(_)
-                ) {
-                    self.types.target.wchar_t
-                } else {
-                    Scalar::Int
+                use super::super::preprocessing::{
+                    CharacterTokenType as C,
+                    LiteralEncoding,
+                };
+                // The type the constant has where it is analyzed: `u` and
+                // `U` constants have `char16_t` and `char32_t` (C11
+                // §6.4.4.4p11), and `u8` has `char8_t` (C23 §6.4.4.5p12).
+                let scalar = match value {
+                    | C::WideChar(_) => self.types.target.wchar_t,
+                    | C::EncodedChar(_, LiteralEncoding::Utf8) => Scalar::UnsignedChar,
+                    | C::EncodedChar(_, encoding) => self.encoded_character_type(encoding),
+                    | _ => Scalar::Int,
                 };
                 let (bits, signed) = self.types.target.integer(scalar).unwrap();
                 let value = i128::from(value.target_value(&self.types.target));
@@ -467,11 +472,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         | _ => None,
                     }
                 },
-                | ExpressionType::Constant(Constant::Char(
-                    super::super::preprocessing::CharacterTokenType::WideChar(_),
-                )) => self.types.target.integer(self.types.target.wchar_t),
-                | ExpressionType::Constant(Constant::Char(_)) | ExpressionType::Boolean(_) =>
-                    Some((32, true)),
+                // A character constant has the type its analysis gave it:
+                // `int`, `wchar_t`, or the `u`, `U` and `u8` constants' own
+                // (C11 §6.4.4.4p11; C23 §6.4.4.5p12).
+                | ExpressionType::Constant(Constant::Char(_)) =>
+                    self.integer_type(self.expression_info(expression).ty),
+                | ExpressionType::Boolean(_) => Some((32, true)),
                 | ExpressionType::Identifier(name) => self
                     .lookup(Namespace::Ordinary, name.name)
                     .and_then(|e| self.integer_type(self.bindings[e.binding].ty)),
