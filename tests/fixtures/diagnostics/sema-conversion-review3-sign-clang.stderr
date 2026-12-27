@@ -13,4 +13,7 @@ sema-conversion-review3-sign-clang.c:13:23: warning: implicit conversion changes
 sema-conversion-review3-sign-clang.c:18:12: warning: implicit conversion loses integer precision: 'int' to 'unsigned char' [-Wimplicit-int-conversion]
    18 |   g_uc = p >> fk;
       |            ^~
-4 warnings generated.
+sema-conversion-review3-sign-clang.c:29:9: warning: implicit conversion changes signedness: 'unsigned int' to 'int' [-Wsign-conversion]
+   29 |   g_i = x[0];
+      |         ^
+5 warnings generated.

@@ -24,3 +24,7 @@ void wide(void) {
 void generic(void) {
   g_i = (g_ul <= _Generic(g_i, default: (1 ? __builtin_expect(-1, 0) : g_i)));
 }
+void pointer(unsigned *q) {
+  unsigned *const x = q;
+  g_i = x[0];
+}
