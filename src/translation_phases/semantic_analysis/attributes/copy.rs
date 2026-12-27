@@ -635,11 +635,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             self.undeclared_copy_source(destination, attribute);
             return;
         }
-        // A variable holding a function type carrying anything: no copy
-        // from one is measured, onto any kind (the closed-world rule).
-        if self.function_source_carries(source) {
-            return;
-        }
         let function = self.bindings[source].kind == BindingKind::Function;
         if function != (kind == CopyKind::Function) {
             // GCC ignores `copy` naming a declaration of the other kind.
@@ -651,6 +646,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                  symbol",
                 at,
             );
+            return;
+        }
+        // A source holding a function type carrying anything: no copy from
+        // one onto a declaration of its kind is measured (the closed-world
+        // rule). Onto the other kind GCC ignores it, above.
+        if self.function_source_carries(source) {
             return;
         }
         let mut lists = ArenaVec::new_in(self.scratch);
