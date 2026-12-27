@@ -4689,14 +4689,18 @@ bcc does not run; a typedef whose source carries more than `aligned`
 
 The rule is closed-world: bcc carries `copy` only for the classes of
 source and destination the generator measures and the replay test covers
-(a function onto a function; a variable of a type holding no function type
-onto a variable or a member, or a typedef; the type positions above). Any
-other source that carries an attribute, on any of its declarations or in
-its type, is refused naming `copy`. That covers a variable holding a
-function type (a pointer to a function, an array of them, through a
-typedef), whose pointee's attributes GCC carries (`noreturn`, `format`,
-`nonnull`, `sentinel`, `warn_unused_result`, `access`, `format_arg`,
-`assume_aligned`, `alloc_align`, `returns_nonnull`, ...). It also covers a
+(a function onto a function; a variable onto a variable or a member, or a
+typedef, carrying only a variable's own attributes when its type holds a
+function type; the type positions above). Any other source that carries an
+attribute, on any of its declarations or in its type, is refused naming
+`copy`. That covers a variable holding a function type (a pointer to a
+function, an array of them, through a typedef) with an attribute GCC gives
+its function type (`noreturn`, `format`, `nonnull`, `sentinel`,
+`warn_unused_result`, `access`, `format_arg`, `assume_aligned`,
+`alloc_align`, `returns_nonnull`, `const`, ...: any attribute on its
+declarations that is not a variable's), whose pointee's attributes GCC
+carries; the variable's own `aligned`, `section` or `used` are carried as
+from any variable (measured). It also covers a
 function declared through a typedef with attributes. A source carrying no
 attribute at all changes nothing, as in GCC. The "carries anything" test
 reads the attributes of every declaration of the source, merged. It also
