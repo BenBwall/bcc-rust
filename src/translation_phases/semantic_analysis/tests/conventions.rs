@@ -238,3 +238,141 @@ fn a_convention_keyword_conflicts_with_an_attribute_as_another_attribute_does() 
         "int __attribute__((sysv_abi)) __cdecl f(void);\n"
     ));
 }
+
+/// Whether `source` has an error under `identity` on x86-64 Linux.
+fn rejects(source: &str, identity: CompilerIdentity) -> bool {
+    use crate::translation_phases::{
+        ErrorSeverity,
+        GetSeverity,
+    };
+    let mut rejected = false;
+    with_configuration(
+        source,
+        CompilerConfiguration::default()
+            .with_gnu_extensions(true)
+            .with_compiler_identity(identity)
+            .with_target(Target::LinuxGnu),
+        |context, _| {
+            rejected = context
+                .take_pending_errors()
+                .iter()
+                .any(|error| error.severity() == ErrorSeverity::Error);
+        },
+    );
+    rejected
+}
+
+#[test]
+fn regparm_counts_zero_to_six_are_distinct_and_others_refused() {
+    let clang = |source: &str| rejects(source, CompilerIdentity::Clang);
+    // Each count is its own type.
+    assert!(clang(
+        "int __attribute__((regparm(4))) f(int);\nint (__attribute__((regparm(3))) *p)(int) = f;\n"
+    ));
+    assert!(!clang(
+        "int __attribute__((regparm(6))) f(int);\nint (__attribute__((regparm(6))) *p)(int) = f;\n"
+    ));
+    // Outside 0 to 6, or without a count, Clang refuses it.
+    assert!(clang("int __attribute__((regparm(7))) f(int);\n"));
+    assert!(clang("int __attribute__((regparm)) f(int);\n"));
+}
+
+#[test]
+fn no_caller_saved_registers_is_part_of_clangs_function_types() {
+    let source = "int __attribute__((no_caller_saved_registers)) f(int);\nint (*p)(int) = f;\n";
+    assert!(rejects(source, CompilerIdentity::Clang));
+    assert!(!rejects(source, CompilerIdentity::Gcc));
+    // A redeclaration may leave it out, but not add it.
+    assert!(!rejects(
+        "int __attribute__((no_caller_saved_registers)) g(int);\nint g(int);\n",
+        CompilerIdentity::Clang
+    ));
+    assert!(rejects(
+        "int g(int);\nint __attribute__((no_caller_saved_registers)) g(int);\n",
+        CompilerIdentity::Clang
+    ));
+}
+
+#[test]
+fn a_convention_lands_where_each_compiler_puts_it() {
+    let both = |source: &str, expected: bool| {
+        for identity in [CompilerIdentity::Clang, CompilerIdentity::Gcc] {
+            assert_eq!(
+                rejects(source, identity),
+                expected,
+                "{identity:?}: {source}"
+            );
+        }
+    };
+    // After the `*`: the function the pointer points to.
+    both(
+        "int plain(int);\nint (* __attribute__((ms_abi)) p)(int) = plain;\n",
+        true,
+    );
+    // Among the specifiers of a pointer to a pointer: Clang's reaches the
+    // function, GCC ignores it.
+    let deep =
+        "int __attribute__((ms_abi)) (**pp)(int);\nint (**q)(int);\nvoid u(void) { q = pp; }\n";
+    assert!(rejects(deep, CompilerIdentity::Clang));
+    assert!(!rejects(deep, CompilerIdentity::Gcc));
+    // Clang's `device_kernel` reaches a returned function the declarator
+    // writes, never one behind a typedef name.
+    let clang = |source: &str| rejects(source, CompilerIdentity::Clang);
+    assert!(!clang(
+        "typedef void (*handler)(int);\nhandler __attribute__((device_kernel)) sig(int);\nvoid \
+         h(int);\nvoid u(void) { handler o = sig(1); (void)o; }\n"
+    ));
+    assert!(clang(
+        "void __attribute__((device_kernel)) (*c(int))(int);\nvoid (*x)(int);\nvoid u(void) { x = \
+         c(1); }\n"
+    ));
+}
+
+#[test]
+fn clang_keeps_the_first_convention_written() {
+    let clang = |source: &str| rejects(source, CompilerIdentity::Clang);
+    // The ignored `pcs` means `cdecl` and stands; `vectorcall` after it is
+    // refused, and the type stays plain.
+    assert!(clang(
+        "typedef int __attribute__((pcs(\"aapcs\"))) __attribute__((vectorcall)) cfn(int);\n"
+    ));
+    // `device_kernel` yields to any other convention.
+    assert!(!clang(
+        "int __attribute__((device_kernel)) __attribute__((pcs(\"aapcs\"))) f(int);\nint \
+         (*p)(int) = f;\n"
+    ));
+}
+
+#[test]
+fn a_convention_after_an_objects_name_only_applies_to_function_types() {
+    // After the name (in either spelling) or an array suffix of a
+    // declarator with no function type, each compiler says only that the
+    // convention applies to function types; on a function, or one pointer
+    // to it, nothing.
+    for identity in [CompilerIdentity::Clang, CompilerIdentity::Gcc] {
+        for source in [
+            "int v [[gnu::stdcall]];\n",
+            "int v __attribute__((stdcall));\n",
+            "int v [[gnu::no_caller_saved_registers]];\n",
+            "int v __attribute__((regparm(2))), w;\n",
+            "int a[2] [[gnu::ms_abi]];\n",
+            "struct s { int m __attribute__((ms_abi)); };\n",
+        ] {
+            assert_eq!(
+                kinds(source, identity, Target::LinuxGnu),
+                [SemanticErrorKind::ConventionOnObject],
+                "{identity:?}: {source}"
+            );
+        }
+        for source in [
+            "int f [[gnu::ms_abi]] (void);\n",
+            "int (*v)(void) __attribute__((ms_abi));\n",
+        ] {
+            assert_eq!(
+                kinds(source, identity, Target::LinuxGnu),
+                [],
+                "{identity:?}: {source}"
+            );
+        }
+    }
+}

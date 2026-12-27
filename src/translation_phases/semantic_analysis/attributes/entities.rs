@@ -164,13 +164,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     | None => "device_kernel",
                 };
                 if matches!(subject, Subject::Function { .. }) {
+                    // Clang moves a `device_kernel` among the specifiers to
+                    // the first function it declares; the declarators after
+                    // it do not see it.
+                    self.attributes.device_kernel_taken = true;
                     let name = self.context.string_cache.intern(spelled);
                     let at = self.context.retain_source_start(attribute.scope_source);
                     self.error(SemanticErrorKind::IgnoredConvention, at, Some(name), None);
                     // It is still the declaration's attribute, which a
                     // redeclaration cannot add after the definition.
                     _ = self.ignored_after_definition(linked, attribute.name, at);
-                } else {
+                } else if !self.attributes.device_kernel_taken {
                     // Where the attribute begins, its namespace included.
                     let at = self.context.retain_source_start(attribute.scope_source);
                     let text = format_in!(
@@ -305,6 +309,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | Rule::Nothrow => self.nothrow_attribute(subject, attribute),
                 | Rule::Interrupt => self.interrupt_attribute(subject, attribute),
                 | Rule::NoCallerSaved => self.no_caller_saved_attribute(subject, attribute),
+                // Off System V bcc refuses it by name where it generates
+                // code, but Clang's calls from such a function still warn
+                // (`check_machine_entry_call`).
+                | Rule::Convention(_)
+                    if attribute.name == "no_caller_saved_registers" && !self.gcc_identity() =>
+                    if let Subject::Function { binding, .. } = subject {
+                        let entity = self.entity_of(binding);
+                        self.attributes.entity(entity).no_caller_saved = true;
+                        self.attributes.machine_entries = true;
+                    },
                 | Rule::Naked => self.naked_attribute(subject, attribute),
                 | Rule::Nonnull => self.nonnull_attribute(subject, specifier, attribute),
                 | Rule::Format => self.format_attribute(subject, attribute),
@@ -2492,6 +2506,10 @@ pub(super) struct DeclarationClones {
 }
 
 /// Attribute work in semantic scratch.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each flag is an independent fact about the list or declaration being checked."
+)]
 pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 's> {
     /// Specifier lists already checked by name, by address.
     pub(in crate::translation_phases::semantic_analysis) checked: ArenaMap<'s, usize, ()>,
@@ -2499,6 +2517,26 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     pub(in crate::translation_phases::semantic_analysis) on_statement: Option<SourceVectors>,
     /// The list being checked is among declaration specifiers.
     pub(in crate::translation_phases::semantic_analysis) in_specifiers: bool,
+    /// The declaration being checked declares only what no convention
+    /// among its specifiers reaches a function type in
+    /// (`Analyzer::convention_target_warnings_withheld`).
+    pub(in crate::translation_phases::semantic_analysis) objects_only: bool,
+    /// The list being checked follows the name or a suffix of a declarator
+    /// that gives its entity
+    /// no function type a convention there applies to
+    /// (`Analyzer::declarator_reaches_function`).
+    pub(in crate::translation_phases::semantic_analysis) after_object: bool,
+    /// Under GCC's identity, where the first `ms_abi` among the specifiers
+    /// of the declaration being checked stands (file, offset), after which
+    /// GCC says nothing of `cdecl` and the other x86-32 conventions.
+    pub(in crate::translation_phases::semantic_analysis) gcc_ms_abi: Option<(u32, u32)>,
+    /// Whether a declarator of the declaration being analyzed has taken
+    /// Clang's GNU `device_kernel` from its specifiers.
+    pub(in crate::translation_phases::semantic_analysis) device_kernel_taken: bool,
+    /// Whether no declarator of the declaration being analyzed writes a
+    /// function, where Clang reads a convention among the specifiers once
+    /// only, for the declaration, not again for a function type.
+    pub(in crate::translation_phases::semantic_analysis) no_function_declarator: bool,
     /// The attribute lists written in a type name (a cast's, `sizeof`'s, a
     /// compound literal's), by address, outside its parameters: Clang
     /// ignores a declaration attribute there (`device_kernel`).
@@ -2641,47 +2679,52 @@ impl<'tu, 's> AttributeState<'tu, 's> {
 
     pub(in crate::translation_phases::semantic_analysis) fn new(scratch: &'s Bump) -> Self {
         Self {
-            checked:             ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            on_statement:        None,
-            in_specifiers:       false,
-            type_name_lists:     ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            declaration:         DeclarationClones::default(),
-            pending_counts:      ArenaVec::new_in(scratch),
-            refusals:            ArenaVec::new_in(scratch),
-            conventions:         ArenaVec::new_in(scratch),
-            entities:            ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            machine_entries:     false,
-            call_diagnostics:    ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            sections:            ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            initializers:        ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            aliases:             ArenaVec::new_in(scratch),
-            weakrefs:            ArenaVec::new_in(scratch),
-            bare_weakrefs:       ArenaVec::new_in(scratch),
-            alias_names:         ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            weak:                super::weak_pragmas::WeakPragmaState::new_in(scratch),
-            nonstring:           ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            pending_cleanups:    ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            before_definition:   ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            initializing_jumps:  ArenaVec::new_in(scratch),
-            pending_dll:         ArenaVec::new_in(scratch),
-            targets:             ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            clone_blockers:      ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            versions:            super::target_versions::VersionState::new(scratch),
-            dll:                 ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            declaration_start:   None,
-            gcc_site:            None,
-            type_position:       None,
-            type_lists_reported: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            optimize_texts:      ArenaVec::new_in(scratch),
-            declaration_static:  false,
-            pointer_formats:     ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            alloc_sizes:         ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            nonnull:             ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            parameter_nonnull:   None,
-            own_nonnull:         ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            modified_parameters: ArenaSet::with_hasher_in(FxBuildHasher, scratch),
-            availability:        super::availability::AvailabilityState::new(scratch),
-            discard:             super::discard::DiscardState::new(scratch),
+            checked:                ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            on_statement:           None,
+            in_specifiers:          false,
+            objects_only:           false,
+            after_object:           false,
+            gcc_ms_abi:             None,
+            device_kernel_taken:    false,
+            no_function_declarator: false,
+            type_name_lists:        ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            declaration:            DeclarationClones::default(),
+            pending_counts:         ArenaVec::new_in(scratch),
+            refusals:               ArenaVec::new_in(scratch),
+            conventions:            ArenaVec::new_in(scratch),
+            entities:               ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            machine_entries:        false,
+            call_diagnostics:       ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            sections:               ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            initializers:           ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            aliases:                ArenaVec::new_in(scratch),
+            weakrefs:               ArenaVec::new_in(scratch),
+            bare_weakrefs:          ArenaVec::new_in(scratch),
+            alias_names:            ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            weak:                   super::weak_pragmas::WeakPragmaState::new_in(scratch),
+            nonstring:              ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            pending_cleanups:       ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            before_definition:      ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            initializing_jumps:     ArenaVec::new_in(scratch),
+            pending_dll:            ArenaVec::new_in(scratch),
+            targets:                ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            clone_blockers:         ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            versions:               super::target_versions::VersionState::new(scratch),
+            dll:                    ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            declaration_start:      None,
+            gcc_site:               None,
+            type_position:          None,
+            type_lists_reported:    ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            optimize_texts:         ArenaVec::new_in(scratch),
+            declaration_static:     false,
+            pointer_formats:        ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            alloc_sizes:            ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            nonnull:                ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            parameter_nonnull:      None,
+            own_nonnull:            ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            modified_parameters:    ArenaSet::with_hasher_in(FxBuildHasher, scratch),
+            availability:           super::availability::AvailabilityState::new(scratch),
+            discard:                super::discard::DiscardState::new(scratch),
         }
     }
 

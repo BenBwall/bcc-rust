@@ -68,35 +68,63 @@ use crate::{
 pub(super) struct WrittenConvention {
     /// The convention it gives the type, and whether GCC's `[[gnu::]]`
     /// spelling wrote it.
-    convention:          Option<(Convention, bool)>,
+    convention:               Option<(Convention, bool)>,
+    /// Whether the first convention written stands, as in Clang
+    /// ([`Self::merge`]).
+    first_wins:               bool,
     /// The `regparm` count it gives the type.
-    regparm:             Option<u8>,
+    regparm:                  Option<u8>,
+    /// Whether it gives the type Clang's `no_caller_saved_registers`.
+    no_caller_saved:          bool,
+    /// How that attribute was spelled, which Clang's redeclaration error
+    /// names.
+    no_caller_saved_spelling: Option<&'static str>,
     /// Whether it writes a calling convention at all, one that changes
     /// nothing included (`stdcall` on x86-64), which Clang remembers for
     /// a redeclaration (`err_cconv_change`); `device_kernel` is no such
     /// written convention to Clang.
-    pub(super) explicit: bool,
+    pub(super) explicit:      bool,
     /// Where the convention giving the type was written, at which Clang
     /// refuses it on a variadic function.
-    source:              Option<crate::translation_phases::SourceVectors>,
+    source:                   Option<crate::translation_phases::SourceVectors>,
+    /// The first convention written, as spelled, where, and whether in a
+    /// standard attribute list, which a declarator with no function type for
+    /// it is warned of ([`Analyzer::convention_on_object`]).
+    named: Option<(&'static str, crate::translation_phases::SourceVectors, bool)>,
 }
 
 impl WrittenConvention {
+    /// What `self` and the conventions written after it write together.
+    /// Clang keeps the first convention a declaration writes, an ignored one
+    /// (which means `cdecl`) included, and refuses a later different one
+    /// ("vectorcall and cdecl attributes are not compatible"); its
+    /// `device_kernel` yields to any other. GCC drops a convention it
+    /// ignores, and the later one stands.
     fn merge(self, later: Self) -> Self {
+        let first_wins = self.first_wins || later.first_wins;
+        let (convention, source) = if first_wins && self.explicit {
+            (self.convention, self.source)
+        } else if (first_wins && later.explicit) || later.convention.is_some() {
+            (later.convention, later.source)
+        } else {
+            (self.convention, self.source)
+        };
         Self {
-            convention: later.convention.or(self.convention),
-            regparm:    later.regparm.or(self.regparm),
-            explicit:   self.explicit || later.explicit,
-            source:     if later.convention.is_some() {
-                later.source
-            } else {
-                self.source
-            },
+            convention,
+            first_wins,
+            regparm: later.regparm.or(self.regparm),
+            no_caller_saved: self.no_caller_saved || later.no_caller_saved,
+            no_caller_saved_spelling: self
+                .no_caller_saved_spelling
+                .or(later.no_caller_saved_spelling),
+            explicit: self.explicit || later.explicit,
+            source,
+            named: self.named.or(later.named),
         }
     }
 
     const fn changes_type(self) -> bool {
-        self.convention.is_some() || self.regparm.is_some()
+        self.convention.is_some() || self.regparm.is_some() || self.no_caller_saved
     }
 }
 
@@ -109,16 +137,38 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let configuration = self.context.configuration;
         let gcc = configuration.compiler_identity() == CompilerIdentity::Gcc;
         let target = configuration.target();
-        let mut written = WrittenConvention::default();
+        let mut written = WrittenConvention {
+            first_wins: !gcc,
+            ..WrittenConvention::default()
+        };
         for attribute in super::attributes::written_attributes(specifier, self.context) {
             // A convention Clang knows but not for the target, which it
-            // warns of and then ignores as unknown, is still written.
+            // warns of and then ignores as unknown, is still written; one it
+            // refuses there (`regparm` on WebAssembly) is not.
             if !gcc
                 && attribute.name != "device_kernel"
                 && clang_knows_written(specifier.syntax, attribute.namespace, attribute.name)
-                && unsupported_convention(attribute.name, target).is_some()
+                && unsupported_convention(attribute.name, target)
+                    == Some(super::attributes::UnsupportedConvention::Warning)
             {
+                // It means `cdecl`, which an earlier `device_kernel` yields
+                // to, and stands against a later convention
+                // ([`WrittenConvention::merge`]).
+                if !written.explicit {
+                    written.convention = None;
+                    written.source = None;
+                }
                 written.explicit = true;
+                // Clang still says it applies to function types alone.
+                if let Some(name) = convention_spelling(attribute.name)
+                    && written.named.is_none()
+                {
+                    written.named = Some((
+                        name,
+                        attribute.scope_source,
+                        specifier.syntax == AttributeSyntax::Standard,
+                    ));
+                }
             }
             let Some(rule) = catalog_rule(
                 specifier.syntax,
@@ -135,16 +185,56 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 target,
                 gcc,
             );
+            if attribute.name != "device_kernel"
+                && let Some(name) = convention_spelling(attribute.name)
+                && written.named.is_none()
+                && (gcc
+                    || unsupported_convention(attribute.name, target)
+                        != Some(super::attributes::UnsupportedConvention::InvalidPlatform))
+                && (matches!(rule, CatalogRule::Convention(_))
+                    || matches!(attribute.name, "regparm" | "no_caller_saved_registers"))
+            {
+                written.named = Some((
+                    name,
+                    attribute.scope_source,
+                    specifier.syntax == AttributeSyntax::Standard,
+                ));
+            }
+            if attribute.name == "no_caller_saved_registers" {
+                written.no_caller_saved |= in_type;
+                if in_type && written.no_caller_saved_spelling.is_none() {
+                    written.no_caller_saved_spelling = Some(match attribute.namespace {
+                        | Some("gnu") => "gnu::no_caller_saved_registers",
+                        | Some(_) => "clang::no_caller_saved_registers",
+                        | None => "no_caller_saved_registers",
+                    });
+                }
+                continue;
+            }
             if attribute.name == "regparm" {
                 if in_type {
-                    written.regparm = Some(self.regparm_count(attribute.arguments));
+                    written.regparm = self.regparm_count(attribute.arguments);
                 }
                 continue;
             }
             if !matches!(rule, CatalogRule::Convention(_)) {
                 continue;
             }
+            // Clang keeps the first convention written, and its
+            // `device_kernel` yields to any other
+            // ([`WrittenConvention::merge`]).
+            let earlier = written.explicit;
             written.explicit |= attribute.name != "device_kernel";
+            if !gcc && earlier {
+                continue;
+            }
+            if !gcc && attribute.name != "device_kernel" {
+                written.convention = None;
+                written.source = None;
+            }
+            if !gcc && attribute.name == "device_kernel" && written.convention.is_some() {
+                continue;
+            }
             if in_type && let Some(convention) = Convention::from_name(attribute.name) {
                 let standard = gcc && specifier.syntax == AttributeSyntax::Standard;
                 written.convention = Some((convention, standard));
@@ -191,39 +281,301 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | KeywordTokenType::Stdcall => "stdcall",
             | KeywordTokenType::Fastcall => "fastcall",
             | KeywordTokenType::Thiscall => "thiscall",
+            | KeywordTokenType::Pascal => "pascal",
+            | KeywordTokenType::Regcall => "regcall",
             | _ => return WrittenConvention::default(),
         };
         let configuration = self.context.configuration;
         let gcc = configuration.compiler_identity() == CompilerIdentity::Gcc;
         let in_type = convention_in_type(None, None, name, configuration.target(), gcc);
         WrittenConvention {
-            convention: in_type
+            convention:               in_type
                 .then(|| Convention::from_name(name))
                 .flatten()
                 .map(|convention| (convention, false)),
-            regparm:    None,
-            explicit:   true,
-            source:     Some(source),
+            first_wins:               !gcc,
+            regparm:                  None,
+            no_caller_saved:          false,
+            no_caller_saved_spelling: None,
+            explicit:                 true,
+            source:                   Some(source),
+            named:                    Some((
+                match keyword {
+                    | KeywordTokenType::Vectorcall => "__vectorcall",
+                    | KeywordTokenType::Cdecl => "__cdecl",
+                    | KeywordTokenType::Stdcall => "__stdcall",
+                    | KeywordTokenType::Fastcall => "__fastcall",
+                    | KeywordTokenType::Pascal => "__pascal",
+                    | KeywordTokenType::Regcall => "__regcall",
+                    | _ => "__thiscall",
+                },
+                source,
+                false,
+            )),
         }
     }
 
-    /// The count `regparm(N)` writes, as far as a type keeps it (0 to 3;
-    /// another is reported where the attribute is checked).
+    /// The count `regparm(N)` writes, if Clang takes it (0 to
+    /// [`FunctionAbi::MAX_REGPARM`]); [`Self::regparm_argument`] reports
+    /// another, which leaves the type alone.
     fn regparm_count(
         &self,
         arguments: Option<&[crate::translation_phases::preprocessing::Token]>,
-    ) -> u8 {
-        arguments
-            .and_then(|tokens| tokens.first())
-            .and_then(|token| {
-                self.context
+    ) -> Option<u8> {
+        match self.regparm_argument(arguments) {
+            | RegparmArgument::Count(count) => u8::try_from(count)
+                .ok()
+                .filter(|count| *count <= FunctionAbi::MAX_REGPARM),
+            | _ => None,
+        }
+    }
+
+    /// What the argument of `regparm` is: a count, written as an integer
+    /// literal or its negation, none, or something else.
+    pub(super) fn regparm_argument(
+        &self,
+        arguments: Option<&[crate::translation_phases::preprocessing::Token]>,
+    ) -> RegparmArgument {
+        let number = |token: &crate::translation_phases::preprocessing::Token| {
+            self.context
+                .string_cache
+                .at(token.contents)
+                .trim_end_matches('\0')
+                .parse::<i64>()
+                .ok()
+        };
+        match arguments.unwrap_or_default() {
+            | [] => RegparmArgument::Missing,
+            | [count] => number(count).map_or(RegparmArgument::Other, RegparmArgument::Count),
+            | [sign, count]
+                if self
+                    .context
                     .string_cache
-                    .at(token.contents)
+                    .at(sign.contents)
                     .trim_end_matches('\0')
-                    .parse::<u8>()
-                    .ok()
+                    == "-" =>
+                number(count).map_or(RegparmArgument::Other, |count| {
+                    RegparmArgument::Count(-count)
+                }),
+            | _ => RegparmArgument::Other,
+        }
+    }
+
+    /// Each compiler's warning about a convention among the specifiers of
+    /// a declarator whose type `ty` gives it no function type: Clang's
+    /// "'vectorcall' only applies to function types; type here is 'int'"
+    /// at the attribute, for a type with no function through its pointers
+    /// and arrays, and GCC's "'`ms_abi`' attribute only applies to function
+    /// types" at the declaration, for one that is no function or pointer
+    /// to one. Each compiler gives it for each such declarator, in place of
+    /// what it says of the convention otherwise
+    /// ([`Self::convention_target_warnings_withheld`]).
+    /// Clang: `diag::warn_type_attribute_wrong_type` in
+    /// `clang/lib/Sema/SemaType.cpp`; GCC: `handle_cconv_attribute` in
+    /// `gcc/config/i386/i386-options.cc`.
+    fn convention_on_object(&mut self, ty: TypeId, written: WrittenConvention) {
+        let Some((name, at, standard)) = written.named else {
+            return;
+        };
+        let gcc = self.context.configuration.compiler_identity() == CompilerIdentity::Gcc;
+        let reached = if gcc {
+            self.function_within_one_pointer(ty)
+        } else {
+            self.function_reachable(ty)
+        };
+        // Clang also checks `preserve_none` as a declaration's attribute,
+        // for a function or a function pointer: an object with no function
+        // type is told once more in the GNU spelling, and one with a function
+        // behind more than one pointer once more for the type in that
+        // spelling too (in a standard list Clang reads it for the
+        // declaration alone).
+        if !gcc
+            && name == "preserve_none"
+            && !self.context.configuration.target().is_wasm()
+            && !self.function_within_one_pointer(ty)
+        {
+            let at = self.context.retain_source_start(at);
+            let text = self.context.string_cache.intern(if standard {
+                "'clang::preserve_none' attribute only applies to functions and function pointers"
+            } else {
+                "'preserve_none' attribute only applies to functions and function pointers"
+            });
+            if reached {
+                self.error(
+                    super::SemanticErrorKind::ConventionOnObject,
+                    at,
+                    Some(text),
+                    None,
+                );
+                if !standard {
+                    self.error(
+                        super::SemanticErrorKind::ConventionOnObject,
+                        at,
+                        Some(text),
+                        None,
+                    );
+                }
+                return;
+            }
+            self.convention_object_warning(name, ty, at);
+            if !standard {
+                self.error(
+                    super::SemanticErrorKind::ConventionOnObject,
+                    at,
+                    Some(text),
+                    None,
+                );
+            }
+            return;
+        }
+        if reached {
+            return;
+        }
+        self.convention_object_warning(name, ty, at);
+    }
+
+    /// The warning of [`Self::convention_on_object`] about `name`, written
+    /// at `at`, on a declarator of type `ty`.
+    fn convention_object_warning(
+        &mut self,
+        name: &str,
+        ty: TypeId,
+        at: crate::translation_phases::SourceVectors,
+    ) {
+        let gcc = self.context.configuration.compiler_identity() == CompilerIdentity::Gcc;
+        let (text, at) = if gcc {
+            let Some(site) = self.attributes.gcc_site else {
+                return;
+            };
+            (
+                crate::diagnostics::format_in!(
+                    self.scratch,
+                    "'{name}' attribute only applies to function types"
+                ),
+                crate::translation_phases::Context::first_token_vector(site),
+            )
+        } else {
+            let Some(spelled) = self.type_spelling(ty, false) else {
+                return;
+            };
+            // Clang names an attribute a macro wrote by the macro
+            // (`ParsedAttr::getMacroIdentifier`): MinGW's `__cdecl`.
+            let shown = if name.starts_with("__") {
+                name
+            } else {
+                match self.context.immediate_macro_name(at) {
+                    | Some(macro_name) =>
+                        crate::diagnostics::format_in!(self.scratch, "{macro_name}"),
+                    | None => name,
+                }
+            };
+            (
+                crate::diagnostics::format_in!(
+                    self.scratch,
+                    "'{shown}' only applies to function types; type here is '{spelled}'"
+                ),
+                self.context.retain_source_start(at),
+            )
+        };
+        let text = self.context.string_cache.intern(text);
+        self.error(
+            super::SemanticErrorKind::ConventionOnObject,
+            at,
+            Some(text),
+            None,
+        );
+    }
+
+    /// Whether no declarator of `declaration` declares a function or what
+    /// gives the identity's compiler one for a convention among the
+    /// specifiers, read from the syntax (a typedef name or `typeof` among
+    /// the specifiers may hide one, and counts as one): each declarator then
+    /// gets [`Self::convention_on_object`]'s warning, in place of what the
+    /// compiler says of the convention on the declaration.
+    pub(super) fn convention_target_warnings_withheld(
+        &self,
+        declaration: &crate::translation_phases::parsing::declaration_syntax::Declaration<'tu>,
+    ) -> bool {
+        use crate::translation_phases::parsing::declaration_syntax::TypeSpecifiers;
+        let gcc = self.context.configuration.compiler_identity() == CompilerIdentity::Gcc;
+        !declaration.init_declarators.is_empty()
+            && !matches!(
+                declaration.declaration_specifiers.type_specifiers,
+                TypeSpecifiers::TypedefName(_) | TypeSpecifiers::Extended(_)
+            )
+            && declaration.init_declarators.iter().all(|init| {
+                let mut derivations = ArenaVec::new_in(self.scratch);
+                declarator_derivations(init.declarator, &mut derivations);
+                let reached = if gcc {
+                    matches!(
+                        derivations.as_slice(),
+                        [Derivation::Function, ..]
+                            | [Derivation::Pointer, Derivation::Function, ..]
+                    )
+                } else {
+                    derivations.contains(&Derivation::Function)
+                };
+                !reached
             })
-            .map_or(0, |count| count.min(3))
+    }
+
+    /// Whether no declarator of `declaration` writes a function (`(`...`)`)
+    /// anywhere, whatever its specifiers' type.
+    pub(super) fn no_function_declarator(
+        declaration: &crate::translation_phases::parsing::declaration_syntax::Declaration<'tu>,
+    ) -> bool {
+        declaration
+            .init_declarators
+            .iter()
+            .all(|init| !declarator_writes_function(init.declarator))
+    }
+
+    /// Whether a function type is in `ty` through its pointers and arrays,
+    /// where Clang puts a convention among the specifiers.
+    pub(super) fn function_reachable(&self, ty: TypeId) -> bool {
+        let mut current = ty;
+        loop {
+            match self.types.nodes[current.index] {
+                | TypeKind::Function { .. } => return true,
+                | TypeKind::Pointer(next) | TypeKind::Array(next, _) => current = next,
+                | _ => return false,
+            }
+        }
+    }
+
+    /// Whether the entity `declarator` declares with the specifiers' type
+    /// `base` has a function type a convention written after the
+    /// declarator applies to: for Clang, one reached through its pointers
+    /// and arrays; for GCC, the entity itself or one pointer deep.
+    pub(super) fn declarator_reaches_function(
+        &self,
+        declarator: crate::translation_phases::parsing::declaration_syntax::Declarator<'_>,
+        base: TypeId,
+    ) -> bool {
+        let mut derivations = ArenaVec::new_in(self.scratch);
+        declarator_derivations(declarator, &mut derivations);
+        let base_is_function = matches!(self.types.nodes[base.index], TypeKind::Function { .. });
+        if self.context.configuration.compiler_identity() == CompilerIdentity::Gcc {
+            match derivations.as_slice() {
+                | [] => self.function_within_one_pointer(base),
+                | [Derivation::Pointer] => base_is_function,
+                | [Derivation::Function, ..] | [Derivation::Pointer, Derivation::Function, ..] =>
+                    true,
+                | _ => false,
+            }
+        } else {
+            derivations.contains(&Derivation::Function) || self.function_reachable(base)
+        }
+    }
+
+    /// Whether `ty` is a function type or a pointer to one.
+    fn function_within_one_pointer(&self, ty: TypeId) -> bool {
+        match self.types.nodes[ty.index] {
+            | TypeKind::Function { .. } => true,
+            | TypeKind::Pointer(next) =>
+                matches!(self.types.nodes[next.index], TypeKind::Function { .. }),
+            | _ => false,
+        }
     }
 
     /// `ty` with the convention `written` gives the function type nearest
@@ -283,6 +635,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if let Some(count) = written.regparm {
             abi = abi.with_regparm(count);
         }
+        if written.no_caller_saved {
+            abi = abi.with_no_caller_saved();
+        }
         let mut rebuilt = self
             .types
             .intern(TypeKind::Function {
@@ -321,29 +676,55 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     ) -> TypeId {
         let mut written = self.chain_convention(declaration.extensions);
         written = written.merge(self.chain_convention(declaration.attributes));
+        if declaration.declarator.is_some() {
+            self.convention_on_object(ty, written);
+        }
+        // GCC applies a type attribute among the specifiers to the declared
+        // function or to the function one pointer points to; deeper, it
+        // ignores it ("only applies to function types").
+        if self.context.configuration.compiler_identity() == CompilerIdentity::Gcc
+            && !self.function_within_one_pointer(ty)
+        {
+            written.convention = None;
+            written.regparm = None;
+        }
         let mut entity_keyword = WrittenConvention::default();
         if let Some(declarator) = declaration.declarator {
             for direct in declarator.kind {
                 match *direct {
                     | DirectDeclarator::Attributes(attribute)
                         if attribute.position == AttributePosition::AfterDeclarator =>
-                        written = written.merge(self.specifier_convention(attribute)),
+                    {
+                        let after = self.specifier_convention(attribute);
+                        self.convention_on_object(ty, after);
+                        written = written.merge(after);
+                    },
                     // A keyword or attribute in the declarator itself
                     // applied as the declarator was typed; it is still
                     // written for the declared entity.
                     | DirectDeclarator::MsModifier(keyword, source) =>
                         entity_keyword =
                             entity_keyword.merge(self.keyword_convention(keyword, source)),
-                    | DirectDeclarator::Attributes(attribute) =>
-                        entity_keyword = entity_keyword.merge(self.specifier_convention(attribute)),
+                    | DirectDeclarator::Attributes(attribute) => {
+                        let after_name = self.specifier_convention(attribute);
+                        self.convention_on_object(ty, after_name);
+                        entity_keyword = entity_keyword.merge(after_name);
+                    },
                     | _ => {},
                 }
             }
         }
         let mut ty = self.with_written_convention(ty, written);
         // Clang gives a `device_kernel` among a function's specifiers to the
-        // function its result points to as well.
+        // function its result points to as well, where the declarator writes
+        // that function (`int (*f(void))(int)`), not through a typedef name.
         if matches!(written.convention, Some((Convention::DeviceKernel, _)))
+            && declaration.declarator.is_some_and(|declarator| {
+                declarator
+                    .kind
+                    .iter()
+                    .any(|direct| matches!(direct, DirectDeclarator::Parenthesized(_)))
+            })
             && let TypeKind::Function {
                 result,
                 parameters,
@@ -369,6 +750,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         self.convention_written = matches!(self.types.nodes[ty.index], TypeKind::Function { .. })
             && (written.explicit || entity_keyword.explicit);
+        self.no_caller_saved_spelling = written.no_caller_saved_spelling;
         ty
     }
 
@@ -442,6 +824,29 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
         }
         self.with_written_convention(base, written)
+    }
+
+    /// What the attribute lists after a pointer declarator's `*` write
+    /// for the function the pointer points to: as among the specifiers,
+    /// but Clang takes a GNU-spelled `device_kernel` there for the
+    /// declaration's alone ([`Self::declarator_convention`]).
+    pub(super) fn pointer_level_convention(
+        &self,
+        chain: Option<&'tu SpecifierExtension<'tu>>,
+    ) -> WrittenConvention {
+        let mut written = WrittenConvention::default();
+        let mut current = chain;
+        let mut items = ArenaVec::new_in(self.scratch);
+        while let Some(item) = current {
+            items.push(item);
+            current = item.next;
+        }
+        for item in items.iter().rev() {
+            if let SpecifierExtensionKind::Attributes(attribute) = item.kind {
+                written = written.merge(self.declarator_convention(attribute));
+            }
+        }
+        written
     }
 
     /// What the attribute specifiers of `chain` write together.
@@ -526,6 +931,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             if let Some(count) = old_abi.regparm() {
                 abi = abi.with_regparm(count);
             }
+        }
+        if old_abi.no_caller_saved() != new_abi.no_caller_saved() {
+            if new_abi.no_caller_saved() {
+                let spelled = self
+                    .no_caller_saved_spelling
+                    .unwrap_or("no_caller_saved_registers");
+                let text = crate::diagnostics::format_in!(
+                    self.scratch,
+                    "function declared with '{spelled}' attribute was previously declared without \
+                     the '{spelled}' attribute"
+                );
+                self.redeclaration_error(name, text, first);
+                return None;
+            }
+            abi = abi.with_no_caller_saved();
         }
         if abi == new_abi {
             return Some(new);
@@ -770,6 +1190,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                  the regparm attribute"
             ),
         };
+        self.redeclaration_error(name, text, first_binding);
+    }
+
+    /// Clang's error `text` about the redeclaration `name` of the function
+    /// first declared as `first_binding`, at the redeclaration's name, with
+    /// "previous declaration is here".
+    fn redeclaration_error(&mut self, name: Identifier, text: &str, first_binding: usize) {
         let text = self.context.string_cache.intern(text);
         let previous = self.bindings[first_binding].name.source_vectors;
         self.error(
@@ -787,4 +1214,95 @@ pub(super) const fn function_abi(kind: TypeKind<'_>) -> FunctionAbi {
         | TypeKind::Function { abi, .. } => abi,
         | _ => FunctionAbi::DEFAULT,
     }
+}
+
+/// The name of a calling convention attribute as Clang and GCC print it
+/// (`pcs` for `pcs("aapcs")`), if `name` is one.
+fn convention_spelling(name: &str) -> Option<&'static str> {
+    const NAMES: [&str; 25] = [
+        "cdecl",
+        "stdcall",
+        "fastcall",
+        "thiscall",
+        "vectorcall",
+        "pascal",
+        "regparm",
+        "ms_abi",
+        "sysv_abi",
+        "regcall",
+        "preserve_most",
+        "preserve_all",
+        "preserve_none",
+        "swiftcall",
+        "swiftasynccall",
+        "intel_ocl_bicc",
+        "pcs",
+        "aarch64_vector_pcs",
+        "aarch64_sve_pcs",
+        "riscv_vector_cc",
+        "riscv_vls_cc",
+        "m68k_rtd",
+        "device_kernel",
+        "no_callee_saved_registers",
+        "no_caller_saved_registers",
+    ];
+    NAMES
+        .into_iter()
+        .find(|candidate| *candidate == name.trim_matches('_'))
+}
+
+/// The argument of a `regparm` attribute.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum RegparmArgument {
+    /// None was written.
+    Missing,
+    /// An integer, which may be out of range.
+    Count(i64),
+    /// Something bcc does not evaluate here.
+    Other,
+}
+
+/// A derivation a declarator adds to its type.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Derivation {
+    Pointer,
+    Array,
+    Function,
+}
+
+/// The derivations `declarator` adds, the one nearest its name first.
+fn declarator_derivations(
+    declarator: crate::translation_phases::parsing::declaration_syntax::Declarator<'_>,
+    out: &mut ArenaVec<'_, Derivation>,
+) {
+    for direct in declarator.kind.as_slice() {
+        match *direct {
+            | DirectDeclarator::Parenthesized(inner) =>
+                declarator_derivations(inner.declarator, out),
+            | DirectDeclarator::KAndRStyleFunction { .. } | DirectDeclarator::Function { .. } =>
+                out.push(Derivation::Function),
+            | DirectDeclarator::Array { .. } => out.push(Derivation::Array),
+            | _ => {},
+        }
+    }
+    for _ in declarator.pointer.levels.as_slice() {
+        out.push(Derivation::Pointer);
+    }
+}
+
+/// Whether `declarator` writes a function derivation anywhere.
+fn declarator_writes_function(
+    declarator: crate::translation_phases::parsing::declaration_syntax::Declarator<'_>,
+) -> bool {
+    declarator
+        .kind
+        .as_slice()
+        .iter()
+        .any(|direct| match *direct {
+            | DirectDeclarator::Parenthesized(inner) =>
+                declarator_writes_function(inner.declarator),
+            | DirectDeclarator::KAndRStyleFunction { .. } | DirectDeclarator::Function { .. } =>
+                true,
+            | _ => false,
+        })
 }

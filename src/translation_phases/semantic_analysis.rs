@@ -492,6 +492,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             | Work::Declaration(d) => {
                 self.attributes.gcc_site = Some(d.declaration_specifiers.source_vectors);
+                self.attributes.gcc_ms_abi =
+                    self.gcc_ms_abi_order(d.declaration_specifiers.extensions);
+                self.attributes.device_kernel_taken = false;
+                self.attributes.no_function_declarator = Self::no_function_declarator(d);
                 _ = self.declaration_sites.insert(
                     std::ptr::from_ref(d).addr(),
                     BoundSiteFacts {
@@ -547,7 +551,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 if d.init_declarators.is_empty() {
                     self.bare_enum_declaration(d.declaration_specifiers);
                 }
+                self.attributes.objects_only = self.convention_target_warnings_withheld(d);
                 self.spec(d.declaration_specifiers, d.init_declarators.is_empty());
+                self.attributes.objects_only = false;
             },
             | Work::DeclarationBase(d, bound_start) => {
                 let base = self.take_type();
@@ -717,6 +723,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | Work::Availability(work) => self.availability_work(work),
             | Work::Function(f) => {
                 self.attributes.gcc_site = Some(f.declaration_specifiers.source_vectors);
+                self.attributes.gcc_ms_abi =
+                    self.gcc_ms_abi_order(f.declaration_specifiers.extensions);
+                self.attributes.device_kernel_taken = false;
+                self.attributes.no_function_declarator = false;
                 if self.refuse_definition_in_signature(f) {
                     return;
                 }
@@ -1285,7 +1295,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
             },
             | Work::Declarator(d, base, parameter, fold_bounds) => {
-                self.check_declarator_attributes(d);
+                self.check_declarator_attributes(d, base);
                 self.work
                     .push(Work::DeclaratorDone(d, base, parameter, fold_bounds));
                 for level in d.pointer.levels {
@@ -1320,6 +1330,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         base = self.types.unmodeled(reason);
                         continue;
                     }
+                    // A convention after the `*` is the function's the
+                    // pointer points to, as both compilers take it.
+                    let written = self.pointer_level_convention(level.attributes);
+                    base = self.with_written_convention(base, written);
                     base = self.types.intern(TypeKind::Pointer(base));
                     if level.qualifiers.contains(TypeQualifiers::ATOMIC) {
                         base = self.atomic_type(base, d.source_vectors, false);
@@ -2504,6 +2518,9 @@ struct Analyzer<'a, 'tu, 's> {
     /// the function it declares ([`Self::declared_convention`]), which its
     /// binding reads.
     convention_written:       bool,
+    /// How the declaration being bound spelled Clang's
+    /// `no_caller_saved_registers`, which its redeclaration error names.
+    no_caller_saved_spelling: Option<&'static str>,
     /// The function bindings whose declaration wrote a calling convention,
     /// which Clang compares with a redeclaration's
     /// ([`Self::merge_redeclared_convention`]).

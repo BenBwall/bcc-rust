@@ -73,12 +73,20 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return;
         }
         match subject {
+            // GCC keeps the attribute with the function's type: a
+            // redeclaration after the definition does not change the
+            // function it compiled.
+            | Subject::Function { binding, .. }
+                if self.gcc_identity() && self.earlier_definition(binding).is_some() => {},
             | Subject::Function { binding, .. } => {
                 let entity = self.entity_of(binding);
                 self.attributes.entity(entity).no_caller_saved = true;
                 self.attributes.machine_entries = true;
             },
-            | Subject::Object { binding, .. } if self.points_to_function(binding) => {},
+            // Both compilers keep it with a function type: an object's is
+            // its type's, and of one with no function type for it each says
+            // so for its declarator (`Analyzer::convention_on_object`).
+            | Subject::Object { .. } => {},
             | Subject::Typedef(_) =>
                 self.refuse(UnsupportedAttribute::CallingConvention, attribute.source),
             | _ => self.ignored(attribute),
@@ -215,12 +223,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if !self.attributes.machine_entries {
             return;
         }
-        let target = target
-            .filter(|&binding| self.bindings[binding].kind == BindingKind::Function)
-            .and_then(|binding| {
-                let entity = self.entity_of(binding);
-                self.attributes.entities.get(&entity).copied()
-            });
+        let callee = target.filter(|&binding| self.bindings[binding].kind == BindingKind::Function);
+        let target = callee.and_then(|binding| {
+            let entity = self.entity_of(binding);
+            self.attributes.entities.get(&entity).copied()
+        });
         if target.is_some_and(|attributes| attributes.interrupt) {
             self.error(
                 SemanticErrorKind::InvalidMachineEntry(Fault::DirectCall),
@@ -241,12 +248,27 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return;
         };
         if enclosing.interrupt || enclosing.no_caller_saved {
-            self.error(
-                SemanticErrorKind::ExcessiveRegsave(enclosing.interrupt),
-                call.source_vectors,
-                None,
-                None,
-            );
+            // Clang names the callee where it is declared
+            // (`diag::note_entity_declared_at`).
+            let mut related = super::super::RelatedNotes::default();
+            if let Some(callee) = callee {
+                let name = self.bindings[callee].name;
+                let spelled = self.context.string_cache.at(name.name);
+                let note =
+                    crate::diagnostics::format_in!(self.scratch, "'{spelled}' declared here");
+                related.notes[0] = Some((
+                    self.context.file_location(name.source_vectors),
+                    self.context.string_cache.intern(note),
+                ));
+            }
+            self.with_related_notes(related, |analyzer| {
+                analyzer.error(
+                    SemanticErrorKind::ExcessiveRegsave(enclosing.interrupt),
+                    call.source_vectors,
+                    None,
+                    None,
+                );
+            });
         }
     }
 

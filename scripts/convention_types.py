@@ -74,10 +74,14 @@ CONVENTIONS = (
     ("aarch64_vector_pcs", "aarch64_vector_pcs"), ("aarch64_sve_pcs", "aarch64_sve_pcs"),
     ("riscv_vector_cc", "riscv_vector_cc"), ("riscv_vls_cc", "riscv_vls_cc"), ("m68k_rtd", "m68k_rtd"),
     ("device_kernel", "device_kernel"), ("no_callee_saved_registers", "no_callee_saved_registers"),
+    # Not a convention, but part of the function type in Clang (its
+    # `FunctionType::ExtInfo`), compared as one.
+    ("no_caller_saved_registers", "no_caller_saved_registers"),
 )
 # The convention keywords bcc knows, by convention.
 KEYWORDS = {"cdecl": "__cdecl", "stdcall": "__stdcall", "fastcall": "__fastcall",
-            "thiscall": "__thiscall", "vectorcall": "__vectorcall"}
+            "thiscall": "__thiscall", "vectorcall": "__vectorcall", "pascal": "__pascal",
+            "regcall": "__regcall"}
 
 
 def spellings(name, written):
@@ -155,6 +159,40 @@ CONTEXTS = (
      "typedef char same[(_Generic(g(), int (*)(int): 1, default: 2) == 1) ? 1 : -1];\n"),
     ("after-declarator", "int (*h(void))(int) {A};\n"
      "typedef char same[(_Generic(h, int (*(*)(void))(int): 1, default: 2) == 1) ? 1 : -1];\n"),
+    # Which function type a convention among the specifiers lands on, when
+    # the declared type is or returns a typedef'd or deeper function
+    # pointer: the declared function (`-own`) or what it returns (`-ret`),
+    # each probed alone.
+    ("returns-pointer-own", "{L}int {S}(*f(void))(int);\n"
+     "typedef char same[(_Generic(f, __typeof__(f()) (*)(void): 1, default: 2) == 1) ? 1 : -1];\n"),
+    ("returns-pointer-pointer-own", "{L}int {S}(**f(void))(int);\n"
+     "typedef char same[(_Generic(f, __typeof__(f()) (*)(void): 1, default: 2) == 1) ? 1 : -1];\n"),
+    ("returns-pointer-pointer-ret", "{L}int {S}(**f(void))(int);\n"
+     "typedef char same[(_Generic(*f(), int (*)(int): 1, default: 2) == 1) ? 1 : -1];\n"),
+    ("typedef-return-own", "typedef int (*handler)(int);\n{L}handler {S}sig(int);\n"
+     "typedef char same[(_Generic(sig, __typeof__(sig(1)) (*)(int): 1, default: 2) == 1) ? 1 : -1];\n"),
+    ("typedef-return-ret", "typedef int (*handler)(int);\n{L}handler {S}sig(int);\n"
+     "typedef char same[(_Generic(sig(1), int (*)(int): 1, default: 2) == 1) ? 1 : -1];\n"),
+    ("typedef-function-return-own", "typedef int hfn(int);\n{L}hfn {S}*sig(int);\n"
+     "typedef char same[(_Generic(sig, __typeof__(sig(1)) (*)(int): 1, default: 2) == 1) ? 1 : -1];\n"),
+    ("typedef-function-return-ret", "typedef int hfn(int);\n{L}hfn {S}*sig(int);\n"
+     "typedef char same[(_Generic(sig(1), int (*)(int): 1, default: 2) == 1) ? 1 : -1];\n"),
+    ("typedef-object", "typedef int (*handler)(int);\n{L}handler {S}hp;\n"
+     "typedef char same[(_Generic(hp, int (*)(int): 1, default: 2) == 1) ? 1 : -1];\n"),
+    ("pointer-pointer", "{L}int {S}(**pp)(int);\n"
+     "typedef char same[(_Generic(*pp, int (*)(int): 1, default: 2) == 1) ? 1 : -1];\n"),
+    ("pointer-array", "{L}int {S}(*arr[2])(int);\n"
+     "typedef char same[(_Generic(arr[0], int (*)(int): 1, default: 2) == 1) ? 1 : -1];\n"),
+    ("declarator-list-own", "{L}int {S}a(int), (*b)(int), c;\n"
+     "typedef char same[(_Generic(a, int (*)(int): 1, default: 2) == 1) ? 1 : -1];\n"),
+    ("declarator-list-pointer", "{L}int {S}a(int), (*b)(int), c;\n"
+     "typedef char same[(_Generic(b, int (*)(int): 1, default: 2) == 1) ? 1 : -1];\n"),
+    # A convention after a declarator's `*`.
+    ("after-star", "int plain(int);\nint (*{P}p)(int) = plain;\n"),
+    ("after-star-returned-own", "int (*{P}g(void))(int);\n"
+     "typedef char same[(_Generic(g, __typeof__(g()) (*)(void): 1, default: 2) == 1) ? 1 : -1];\n"),
+    ("after-star-returned-ret", "int (*{P}g(void))(int);\n"
+     "typedef char same[(_Generic(g(), int (*)(int): 1, default: 2) == 1) ? 1 : -1];\n"),
 )
 
 
@@ -279,6 +317,17 @@ def distinct_table(sections):
     return "".join(rows)
 
 
+def table_columns(rows, identities):
+    """The `DISTINCT` rows' columns for `identities`, by convention and
+    spelling, a row's absence reading as no target."""
+    columns = {}
+    for name, spelling, clang, gcc in re.findall(r'\("(\w+)", (\w+), ([^,]+), ([^)]+)\)', rows):
+        for identity, bits in (("clang", clang), ("gcc", gcc)):
+            if identity in identities and bits.strip() != "0":
+                columns[(name, spelling, identity)] = bits.strip()
+    return columns
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -310,7 +359,10 @@ def main():
         FIXTURE.write_text(text)
         TABLE.write_text(head + START + distinct_table(sections) + END + tail)
         return
-    if args.only is None and rest.split(END)[0] != distinct_table(sections):
+    # The table's columns for the compilers measured: all of it with both,
+    # else the measured compiler's column of every row.
+    if table_columns(rest.split(END)[0], {identity for identity, _, _ in sections}) != \
+            table_columns(distinct_table(sections), {identity for identity, _, _ in sections}):
         print("%s is out of date; run scripts/convention_types.py --write" % TABLE.relative_to(ROOT))
         sys.exit(1)
     # Compare the cases measured with the fixture's own.
@@ -321,6 +373,9 @@ def main():
     if [block.rstrip("\n") for block in recorded] != [block.rstrip("\n") for block in measured]:
         print("%s is out of date; run scripts/convention_types.py --write" % FIXTURE.relative_to(ROOT))
         sys.exit(1)
+    cases_checked = sum(len(results) for _, _, results in sections)
+    print("checked %d cases (%s) and the DISTINCT table's %s column" % (
+        cases_checked, ", ".join(sorted(wanted)), " and ".join(sorted(wanted))))
 
 
 if __name__ == "__main__":

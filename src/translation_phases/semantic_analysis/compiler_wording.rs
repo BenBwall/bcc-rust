@@ -914,6 +914,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                                     }
                                 } else if !gcc {
                                     declarator.push_str(clang_convention_attribute(abi));
+                                    if let Some(count) = abi.regparm()
+                                        && abi.convention() != super::types::Convention::Default
+                                    {
+                                        declarator.push_str(crate::diagnostics::format_in!(
+                                            self.scratch,
+                                            " __attribute__((regparm ({count})))"
+                                        ));
+                                    }
+                                    if abi.no_caller_saved() {
+                                        declarator.push_str(
+                                            " __attribute__((no_caller_saved_registers))",
+                                        );
+                                    }
                                 } else if abi.standard_spelling() {
                                     declarator.push_str(crate::diagnostics::format_in!(
                                         self.scratch,
@@ -1038,6 +1051,9 @@ fn clang_convention_attribute(abi: super::types::FunctionAbi) -> &'static str {
             " __attribute__((regparm (1)))",
             " __attribute__((regparm (2)))",
             " __attribute__((regparm (3)))",
+            " __attribute__((regparm (4)))",
+            " __attribute__((regparm (5)))",
+            " __attribute__((regparm (6)))",
         ][usize::from(count)];
     }
     match abi.convention() {

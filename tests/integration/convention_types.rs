@@ -233,77 +233,195 @@ mod tests {
     }
 
     /// Why `found` differs from `expected` in general wording, or `None` if
-    /// some difference is no such wording. Clang's typedef names (`'cfn *'
-    /// (aka '...')`) and its suggestion for a misspelled attribute are
-    /// taken out of `expected` first, as bcc prints neither.
+    /// some difference is no such wording. Each excuse is exact:
+    /// - `typedef-name`: Clang's `'cfn *' (aka 'T')`, where bcc prints `'T'`;
+    /// - `typo`: Clang's "; did you mean 'x'?" after an unknown attribute;
+    /// - `sugar`: Clang's one space after a `preserve_*` prefix where the
+    ///   attribute was written on the pointer, and its canonical forms in an
+    ///   `aka` (the suffix for `preserve_*`, `intel_ocl_bicc` for
+    ///   `inteloclbicc`, no space before `swiftasynccall`): bcc keeps no such
+    ///   sugar;
+    /// - `gcc-sorry`: GCC's "sorry, unimplemented:" at the declaration's start
+    ///   after its function header (bcc's error is at the name): the messages
+    ///   must agree;
+    /// - `gcc-ignored-attribute`: GCC prints a `[[gnu::]]` attribute it ignores
+    ///   in a type (`[[gnu::regparm(2)]]`, `[[gnu::sysv_abi]]`);
+    /// - `per-declarator`: each compiler repeats a warning about an attribute
+    ///   among the specifiers for every declarator, bcc gives it once: the
+    ///   reference's lines are bcc's, some repeated;
+    /// - `order`: the same lines in another order;
+    /// - otherwise each differing line must fall into one of [`category`]'s.
     fn gap(expected: &[String], found: &[String]) -> Option<String> {
         let mut names = std::collections::BTreeSet::new();
-        let expected: Vec<String> = expected
+        // GCC's "sorry", at the declaration's start and after the function's
+        // header, is bcc's error at the name: the messages must agree, and
+        // the headers and the sorries are compared no further.
+        let sorry = |line: &String| {
+            line.contains("sorry, unimplemented:") || line.starts_with(": In function '")
+        };
+        let message = |line: &String| {
+            line.split_once("sorry, unimplemented:")
+                .map(|(_, message)| message.to_owned())
+        };
+        let (expected, found) = if expected
+            .iter()
+            .any(|line| line.contains(": sorry, unimplemented:"))
+        {
+            let theirs: Vec<_> = expected.iter().filter_map(message).collect();
+            let ours: Vec<_> = found.iter().filter_map(message).collect();
+            if theirs != ours {
+                return None;
+            }
+            _ = names.insert("gcc-sorry");
+            (
+                expected
+                    .iter()
+                    .filter(|line| !sorry(line))
+                    .cloned()
+                    .collect::<Vec<_>>(),
+                found
+                    .iter()
+                    .filter(|line| !sorry(line))
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            )
+        } else {
+            (expected.to_vec(), found.to_vec())
+        };
+        let mut plain_expected = Vec::new();
+        for line in &expected {
+            // GCC prints a `[[gnu::]]` attribute it ignores in a type it
+            // otherwise leaves alone (an unknown one as a space).
+            let line = &if let Some(start) = line.find(" [[gnu::") {
+                let end = start + line[start..].find("]]").unwrap() + 2;
+                _ = names.insert("gcc-ignored-attribute");
+                format!("{}{}", &line[..start], &line[end..])
+            } else if line.contains("; have '") && line.contains(") '") {
+                _ = names.insert("gcc-ignored-attribute");
+                line.replacen(") '", ")'", 1)
+            } else {
+                line.clone()
+            };
+            let plain = with_aka_types(line);
+            if plain != *line {
+                _ = names.insert("typedef-name");
+            }
+            plain_expected.push(match plain.split_once("; did you mean '") {
+                | Some((before, after)) => {
+                    _ = names.insert("typo");
+                    format!("{before}{}", &after[after.find("'?").unwrap() + 2..])
+                },
+                | None => plain,
+            });
+        }
+        let expected = plain_expected;
+        let found: Vec<String> = found
             .iter()
             .map(|line| {
-                let plain = without_aka(line);
-                let plain = match plain.split_once("; did you mean '") {
-                    | Some((before, after)) => {
-                        _ = names.insert("typo");
-                        format!("{before}{}", &after[after.find("'?").unwrap() + 2..])
-                    },
-                    | None => plain,
-                };
-                if plain != *line && line.contains("(aka '") {
-                    _ = names.insert("typedef-name");
+                if expected.contains(line) {
+                    return line.clone();
                 }
-                plain
+                // Clang's `preserve_*` sugar: one space after the prefix
+                // where the attribute was written after the `*`, and the
+                // canonical suffix form inside an `aka`.
+                // Its canonical form, in an `aka`, spells `intel_ocl_bicc` so
+                // and writes `swiftasynccall` with no space before it.
+                let canonical = line.replace("inteloclbicc", "intel_ocl_bicc").replace(
+                    " __attribute__((swiftasynccall))",
+                    "__attribute__((swiftasynccall))",
+                );
+                for candidate in [
+                    line.replace("))  ", ")) "),
+                    with_prefix_as_suffix(line),
+                    canonical,
+                ] {
+                    if expected.contains(&candidate) {
+                        _ = names.insert("sugar");
+                        return candidate;
+                    }
+                }
+                line.clone()
             })
             .collect();
         if expected == found {
             return Some(names.into_iter().collect::<Vec<_>>().join("+"));
         }
         let mut sorted_expected = expected.clone();
-        let mut sorted_found = found.to_vec();
+        let mut sorted_found = found.clone();
         sorted_expected.sort();
         sorted_found.sort();
         if sorted_expected == sorted_found {
             _ = names.insert("order");
             return Some(names.into_iter().collect::<Vec<_>>().join("+"));
         }
-        for line in expected.iter().filter(|line| !found.contains(line)) {
-            _ = names.insert(category(line).or_else(|| typedef_name(line, found))?);
+        // What one side has more of than the other.
+        let surplus = |of: &[String], over: &[String]| -> Vec<String> {
+            let mut rest = over.to_vec();
+            let mut more = Vec::new();
+            for line in of {
+                match rest.iter().position(|other| other == line) {
+                    | Some(index) => drop(rest.remove(index)),
+                    | None => more.push(line.clone()),
+                }
+            }
+            more
+        };
+        for line in surplus(&expected, &found) {
+            let name = if found.contains(&line) {
+                Some("per-declarator")
+            } else {
+                category(&line)
+            };
+            _ = names.insert(name?);
         }
-        for line in found.iter().filter(|line| !expected.contains(line)) {
-            _ = names.insert(category(line).or_else(|| typedef_name(line, &expected))?);
+        for line in surplus(&found, &expected) {
+            _ = names.insert(category(&line)?);
         }
         Some(names.into_iter().collect::<Vec<_>>().join("+"))
     }
 
-    /// `line` without Clang's `(aka '...')` explanations of typedef names.
-    fn without_aka(line: &str) -> String {
+    /// `line` with each quoted type that opens with a `preserve_*` prefix
+    /// written as Clang writes the canonical type, with the attribute after
+    /// it: `'__attribute__((preserve_most))  int (*)(int)'` becomes
+    /// `'int (*)(int) __attribute__((preserve_most))'`.
+    fn with_prefix_as_suffix(line: &str) -> String {
+        let mut out = String::new();
+        let mut rest = line;
+        while let Some(start) = rest.find("'__attribute__((preserve_") {
+            out.push_str(&rest[..=start]);
+            let after = &rest[start + 1..];
+            let close = after.find("))").unwrap() + 2;
+            let attribute = &after[..close];
+            let body = after[close..].trim_start();
+            let end = body.find('\'').unwrap();
+            out.push_str(&body[..end]);
+            out.push(' ');
+            out.push_str(attribute);
+            out.push('\'');
+            rest = &body[end + 1..];
+        }
+        out.push_str(rest);
+        out
+    }
+
+    /// `line` with each of Clang's typedef names that it explains
+    /// (`'cfn *' (aka 'int (*)(int)')`) replaced by the type it stands for,
+    /// as bcc prints it.
+    fn with_aka_types(line: &str) -> String {
         let mut plain = String::new();
         let mut rest = line;
-        while let Some(start) = rest.find(" (aka '") {
-            plain.push_str(&rest[..start]);
-            let after = &rest[start + 7..];
-            rest = &after[after.find("')").unwrap() + 2..];
+        while let Some(start) = rest.find("' (aka '") {
+            let name_start = rest[..start].rfind('\'').unwrap();
+            plain.push_str(&rest[..name_start]);
+            let after = &rest[start + 8..];
+            let end = after.find("')").unwrap();
+            plain.push('\'');
+            plain.push_str(&after[..end]);
+            plain.push('\'');
+            rest = &after[end + 2..];
         }
         plain.push_str(rest);
         plain
-    }
-
-    /// `typedef-name` when `line` and a line of `others` differ only in
-    /// the quoted types, where Clang names a typedef and bcc prints the
-    /// type it stands for.
-    fn typedef_name(line: &str, others: &[String]) -> Option<&'static str> {
-        let shape = |line: &str| -> String {
-            line.split('\'')
-                .enumerate()
-                .filter(|(index, _)| index % 2 == 0)
-                .map(|(_, part)| part)
-                .collect::<Vec<_>>()
-                .join("'")
-        };
-        others
-            .iter()
-            .any(|other| shape(other) == shape(line))
-            .then_some("typedef-name")
     }
 
     #[test]
@@ -341,9 +459,15 @@ mod tests {
                     ));
                 } else if found != case.expected {
                     // GCC knows no Microsoft keyword on Linux: it reads
-                    // `__stdcall` as a name, and its syntax errors and
-                    // recovery are its own.
-                    let keyword = case.identity == "gcc" && case.unit.contains(" keyword ");
+                    // `__stdcall` as a name and gives its own syntax error,
+                    // which bcc's must match in verdict.
+                    let keyword = case.identity == "gcc"
+                        && case.unit.contains(" keyword ")
+                        && case
+                            .expected
+                            .iter()
+                            .any(|line| line.contains(": error: expected "))
+                        && found.iter().any(|line| line.contains(": error: expected "));
                     let gap = if keyword {
                         Some("gcc-syntax".to_owned())
                     } else {

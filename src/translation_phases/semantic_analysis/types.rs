@@ -1068,23 +1068,29 @@ pub(crate) enum TypeKind<'tu> {
 /// A function type's calling convention and GNU `regparm`, as far as the
 /// identity's compiler makes them part of the type on the target (Clang's
 /// `FunctionType::ExtInfo`; GCC's type attributes `ms_abi`,
-/// `no_callee_saved_registers`), packed in one byte: the convention in the
-/// low four bits, `regparm` and its count in the next three, and whether GCC's
-/// `[[gnu::]]` spelling wrote it, which GCC prints differently and
-/// compatibility ignores ([`Self::identity`]). Two function types with
+/// `no_callee_saved_registers`), packed in two bytes: the convention in the
+/// low four bits, `regparm` in the next three (zero for none, else the count
+/// plus one: Clang takes 0 to 6), whether GCC's `[[gnu::]]` spelling wrote
+/// it, which GCC prints differently and compatibility ignores
+/// ([`Self::identity`]), and Clang's `no_caller_saved_registers`, which its
+/// function types keep beside the convention. The two bytes fit the padding
+/// of the function type node, which stays 40 bytes. Two function types with
 /// different conventions or `regparm` are not compatible, as in both
 /// compilers: C99 §6.2.7 paragraph 1, p. 46; PDF p. 58, extended by the
 /// calling conventions of Clang's Attributes Reference and GCC's "x86
 /// Function Attributes".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub(crate) struct FunctionAbi(u8);
+pub(crate) struct FunctionAbi(u16);
 
 impl FunctionAbi {
-    const CONVENTION: u8 = 0x0F;
+    const CONVENTION: u16 = 0x0F;
     pub(crate) const DEFAULT: Self = Self(0);
-    const HAS_REGPARM: u8 = 0x10;
-    const REGPARM_SHIFT: u8 = 5;
-    const STANDARD_SPELLING: u8 = 0x80;
+    /// The largest `regparm` count Clang takes on x86-64.
+    pub(crate) const MAX_REGPARM: u8 = 6;
+    const NO_CALLER_SAVED: u16 = 0x100;
+    const REGPARM: u16 = 0x70;
+    const REGPARM_SHIFT: u16 = 4;
+    const STANDARD_SPELLING: u16 = 0x80;
 
     pub(crate) const fn convention(self) -> Convention {
         Convention::ALL[(self.0 & Self::CONVENTION) as usize]
@@ -1092,10 +1098,10 @@ impl FunctionAbi {
 
     /// The `regparm` count, if the type has one.
     pub(crate) const fn regparm(self) -> Option<u8> {
-        if self.0 & Self::HAS_REGPARM == 0 {
-            None
-        } else {
-            Some(self.0 >> Self::REGPARM_SHIFT & 3)
+        match (self.0 & Self::REGPARM) >> Self::REGPARM_SHIFT {
+            | 0 => None,
+            #[expect(clippy::cast_possible_truncation, reason = "Three bits.")]
+            | stored => Some(stored as u8 - 1),
         }
     }
 
@@ -1103,18 +1109,32 @@ impl FunctionAbi {
     /// `standard`.
     pub(crate) const fn with_convention(self, convention: Convention, standard: bool) -> Self {
         let kept = self.0 & !(Self::CONVENTION | Self::STANDARD_SPELLING);
-        Self(kept | convention as u8 | if standard { Self::STANDARD_SPELLING } else { 0 })
+        Self(kept | convention as u16 | if standard { Self::STANDARD_SPELLING } else { 0 })
     }
 
-    /// This with `regparm(count)`, `count` at most 3.
+    /// This with `regparm(count)`, `count` at most [`Self::MAX_REGPARM`].
     pub(crate) const fn with_regparm(self, count: u8) -> Self {
-        let kept = self.0 & !(Self::HAS_REGPARM | 3 << Self::REGPARM_SHIFT);
-        Self(kept | Self::HAS_REGPARM | (count & 3) << Self::REGPARM_SHIFT)
+        let count = if count > Self::MAX_REGPARM {
+            Self::MAX_REGPARM
+        } else {
+            count
+        };
+        Self(self.0 & !Self::REGPARM | (count as u16 + 1) << Self::REGPARM_SHIFT)
+    }
+
+    /// Whether the type is Clang's `no_caller_saved_registers`.
+    pub(crate) const fn no_caller_saved(self) -> bool {
+        self.0 & Self::NO_CALLER_SAVED != 0
+    }
+
+    /// This with Clang's `no_caller_saved_registers`.
+    pub(crate) const fn with_no_caller_saved(self) -> Self {
+        Self(self.0 | Self::NO_CALLER_SAVED)
     }
 
     /// What compatibility compares: the convention and `regparm`, not how
     /// they were spelled.
-    pub(crate) const fn identity(self) -> u8 {
+    pub(crate) const fn identity(self) -> u16 {
         self.0 & !Self::STANDARD_SPELLING
     }
 
