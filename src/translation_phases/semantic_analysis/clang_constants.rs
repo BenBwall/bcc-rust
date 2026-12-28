@@ -4,14 +4,14 @@
 //!
 //! - [`Analyzer::clang_integer_constant`] is `Expr::getIntegerConstantExpr`:
 //!   `CheckICE` decides from the syntax whether the expression is an integer
-//!   constant expression, evaluating only the builtin calls and the `?:`
-//!   whose condition is `__builtin_constant_p(...)` that it takes by value
-//!   (`CheckEvalInICE`); the value is then evaluated in a constant context.
-//!   The int-to-floating constant check, a shift count, a divisor and the
-//!   constant of a tautological comparison ask this.
-//! - [`Analyzer::clang_folded`] is `Expr::EvaluateAsRValue` outside a
-//!   constant context, ignoring side effects, as `TryGetExprRange` and the
-//!   implicit conversion walk evaluate an operand.
+//!   constant expression, evaluating only the builtin calls and the `?:` whose
+//!   condition is `__builtin_constant_p(...)` that it takes by value
+//!   (`CheckEvalInICE`); the value is then evaluated in a constant context. The
+//!   int-to-floating constant check, a shift count, a divisor and the constant
+//!   of a tautological comparison ask this.
+//! - [`Analyzer::clang_folded`] is `Expr::EvaluateAsRValue` outside a constant
+//!   context, ignoring side effects, as `TryGetExprRange` and the implicit
+//!   conversion walk evaluate an operand.
 //!
 //! Each answer is a value bcc has established, a value Clang finds that bcc
 //! cannot ([`ClangConstant::Unknown`]: a check then stays silent), or no
@@ -27,9 +27,9 @@ use super::{
     BindingKind,
     BindingOrigin,
     ExpressionInfo,
+    Integer,
     emission::Value,
     expressions::ConstantFolding,
-    Integer,
 };
 use crate::{
     builtins::BuiltinId,
@@ -68,7 +68,9 @@ impl ClangConstant {
     }
 
     /// Whether Clang finds a value, known to bcc or not.
-    pub(super) const fn is_constant(self) -> bool { !matches!(self, Self::None) }
+    pub(super) const fn is_constant(self) -> bool {
+        !matches!(self, Self::None)
+    }
 }
 
 /// `CheckICE`'s verdict (`ICEKind`), and whether bcc can tell it.
@@ -96,7 +98,11 @@ impl Ice {
             | Self::IfUnevaluated => 2,
             | Self::Not => 3,
         };
-        if rank(other) > rank(self) { other } else { self }
+        if rank(other) > rank(self) {
+            other
+        } else {
+            self
+        }
     }
 }
 
@@ -111,11 +117,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// C99: §6.6 paragraphs 3, 4 and 6, p. 95; PDF p. 107.
     pub(super) fn clang_integer_constant(&mut self, e: &'tu Expression<'tu>) -> ClangConstant {
         match self.clang_ice(e) {
-            | Ice::Constant => {
-                match self.constant_context_value(e) {
-                    | Some(value) => ClangConstant::Value(value),
-                    | None => ClangConstant::Unknown,
-                }
+            | Ice::Constant => match self.constant_context_value(e) {
+                | Some(value) => ClangConstant::Value(value),
+                | None => ClangConstant::Unknown,
             },
             | Ice::Unknown => ClangConstant::Unknown,
             | Ice::IfUnevaluated | Ice::Not => ClangConstant::None,
@@ -173,7 +177,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | E::Parenthesized { expression } => self.clang_ice(expression),
             | E::Constant(_) | E::Boolean(_) => Ice::Constant,
             // The size of a variable length array is no constant.
-            | E::SizeofExpr(_) | E::SizeofType(_) | E::AlignofExpr(_) | E::AlignofType(_)
+            | E::SizeofExpr(_)
+            | E::SizeofType(_)
+            | E::AlignofExpr(_)
+            | E::AlignofType(_)
             | E::Countof(_) =>
                 if info.integer.is_some() {
                     Ice::Constant
@@ -192,11 +199,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | _ => Ice::Not,
             },
             | E::Unary {
-                operator:
-                    U::Plus | U::Minus | U::BitwiseNot | U::LogicalNot | U::Extension,
+                operator: U::Plus | U::Minus | U::BitwiseNot | U::LogicalNot | U::Extension,
                 operand_expression,
             } => self.clang_ice(operand_expression),
-            | E::Unary { .. } => Ice::Not,
             | E::Binary {
                 operator,
                 left_expression,
@@ -357,10 +362,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let Some((bits, signed)) = self.integer_type(self.expression_info(left).ty) else {
             return false;
         };
-        signed
-            && divisor == -1
-            && bits <= 128
-            && dividend == i128::MIN >> (128 - bits)
+        signed && divisor == -1 && bits <= 128 && dividend == i128::MIN >> (128 - bits)
     }
 
     /// [`Self::clang_ice`] of a cast `e`: an explicit cast of a floating
@@ -378,12 +380,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 return Ice::Not;
             };
             return match self.floating_constant_to_integer(operand, bits, signed) {
-                | Some(Some(_)) => Ice::Constant,
-                | Some(None) => Ice::Not,
+                | Some(super::implicit_conversions::ConvertedConstant::Fits(_)) => Ice::Constant,
+                | Some(super::implicit_conversions::ConvertedConstant::OutOfRange) => Ice::Not,
                 | None => Ice::Unknown,
             };
         }
-        if self.integer_type(self.expression_info(operand).ty).is_none() {
+        if self
+            .integer_type(self.expression_info(operand).ty)
+            .is_none()
+        {
             return Ice::Not;
         }
         self.clang_ice(operand)
@@ -435,7 +440,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if self.constant_context_value(e).is_some() {
             return Ice::Constant;
         }
-        if self.may_fold(e) { Ice::Unknown } else { Ice::Not }
+        if self.may_fold(e) {
+            Ice::Unknown
+        } else {
+            Ice::Not
+        }
     }
 
     /// `CheckEvalInICE` of `__builtin_object_size(arguments)`: Clang's
@@ -515,7 +524,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if let E::Conditional(c) = e.kind
             && self.constant_query_condition(c.condition_expression)
         {
-            let arm = if self.expression_info(c.condition_expression).integer?.is_zero() {
+            let arm = if self
+                .expression_info(c.condition_expression)
+                .integer?
+                .is_zero()
+            {
                 c.else_expression
             } else {
                 c.then_expression
@@ -535,8 +548,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         {
             return self.object_size_value(e, arguments.as_slice());
         }
-        self.folded_integer(e)
-            .or_else(|| self.wrapped_value(e))
+        self.folded_integer(e).or_else(|| self.wrapped_value(e))
     }
 
     /// The value Clang's evaluator gives an operation on integer constants

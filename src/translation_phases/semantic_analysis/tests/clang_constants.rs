@@ -4,11 +4,13 @@
 //! `--check` re-records them from the pinned Clang.
 
 use super::*;
-use crate::translation_phases::semantic_analysis::clang_constants::ClangConstant;
-use crate::configuration::{
-    CompilerConfiguration,
-    CompilerIdentity,
-    ExtensionPolicy,
+use crate::{
+    configuration::{
+        CompilerConfiguration,
+        CompilerIdentity,
+        ExtensionPolicy,
+    },
+    translation_phases::semantic_analysis::clang_constants::ClangConstant,
 };
 
 /// bcc's answer for every `case` value of `source`, in order.
@@ -73,7 +75,7 @@ fn clang_integer_constants_match_the_recorded_table() {
         let agrees = match (clang.split_once(' '), bcc) {
             | (_, ClangConstant::Unknown) => unknown,
             | (Some(("ice", value)), ClangConstant::Value(integer)) =>
-                !unknown && integer.to_i128().map(|v| v.to_string()).as_deref() == Some(value),
+                !unknown && integer.to_i128() == value.parse::<i128>().ok(),
             | (Some(("fold", _)) | None, ClangConstant::None) => !unknown,
             | _ => false,
         };

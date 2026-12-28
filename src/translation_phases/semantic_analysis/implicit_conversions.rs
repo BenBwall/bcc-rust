@@ -100,6 +100,16 @@ pub(super) fn append_binary128_text(
     );
 }
 
+/// A floating constant converted to an integer type
+/// ([`Analyzer::floating_constant_to_integer`]).
+pub(super) enum ConvertedConstant {
+    /// The value toward zero, which the type holds.
+    Fits(i128),
+    /// A value the type does not hold, whose conversion is undefined.
+    /// C99: §6.3.1.4 paragraph 1, p. 43; PDF p. 55.
+    OutOfRange,
+}
+
 /// The value toward zero of the floating constant `value`, of any format,
 /// converted to an integer type of `bits` bits and `signed`, when it fits an
 /// `i128` and the type.
@@ -1220,17 +1230,20 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     /// The value of the floating constant `e` converted to an integer type
-    /// of `bits` bits, a binary128 one's included; `None` inside when the
-    /// type does not hold it, and none at all when bcc has no value.
+    /// of `bits` bits, a binary128 one's included; none when bcc has no
+    /// value.
     /// C99: §6.3.1.4 paragraph 1, p. 43; PDF p. 55.
     pub(super) fn floating_constant_to_integer(
         &mut self,
         e: &'tu Expression<'tu>,
         bits: u32,
         signed: bool,
-    ) -> Option<Option<i128>> {
+    ) -> Option<ConvertedConstant> {
         self.float_constant(e)
-            .map(|value| constant_to_integer(value, bits, signed))
+            .map(|value| match constant_to_integer(value, bits, signed) {
+                | Some(value) => ConvertedConstant::Fits(value),
+                | None => ConvertedConstant::OutOfRange,
+            })
     }
 
     /// Whether `e` is a floating constant that rounding to the floating
@@ -1349,7 +1362,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// stay quiet asks. An operand bcc cannot evaluate leaves the warning
     /// to the ranges, as a failed evaluation leaves it to Clang's.
     pub(super) fn known_value(&mut self, info: super::ExpressionInfo<'tu>) -> Option<i128> {
-        self.clang_folded(info).value().and_then(super::Integer::to_i128)
+        self.clang_folded(info)
+            .value()
+            .and_then(super::Integer::to_i128)
     }
 
     /// Whether `e` may have a value Clang's evaluator (`EvaluateAsRValue`)

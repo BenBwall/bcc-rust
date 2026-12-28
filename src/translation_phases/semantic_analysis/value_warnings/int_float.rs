@@ -194,9 +194,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         );
     }
 
-
-
-
     /// The format of `target`, when it is a real floating type.
     fn target_format(&self, target: TypeId) -> Option<Format> {
         let target = self.types.non_atomic(target).unqualified();

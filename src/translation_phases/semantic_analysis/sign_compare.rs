@@ -13,9 +13,9 @@
 use super::{
     Analyzer,
     ExpressionInfo,
-    clang_constants::ClangConstant,
     Integer,
     SemanticErrorKind,
+    clang_constants::ClangConstant,
     types::{
         Scalar,
         TypeId,
@@ -524,8 +524,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // A `case` value is evaluated in a constant context, where
         // `__builtin_constant_p` of an operand that does not fold is 0, as
         // bcc's semantic value has it.
-        let constant_context = self.implicit_conversions.in_case
-            && self.expression_info(e).integer.is_some();
+        let constant_context =
+            self.implicit_conversions.in_case && self.expression_info(e).integer.is_some();
         // An out-of-range floating conversion's value is the bound (or 0 for
         // a NaN) that Clang's evaluator gives it too, going on past the
         // undefined conversion.
@@ -826,7 +826,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             && let Some(converted) = self.floating_constant_to_integer(e, bits, signed)
         {
             match converted {
-                | Some(value) => Some(Integer {
+                | super::implicit_conversions::ConvertedConstant::Fits(value) => Some(Integer {
                     value,
                     bits: 128,
                     signed: true,
@@ -837,7 +837,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 // (`APFloat::convertToInteger`), which the walk does not
                 // establish.
                 // C99: §6.3.1.4 paragraph 1, p. 43; PDF p. 55.
-                | None => {
+                | super::implicit_conversions::ConvertedConstant::OutOfRange => {
                     self.implicit_conversions.unknown = true;
                     return self.clang_type_range(ty);
                 },
