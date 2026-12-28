@@ -1358,6 +1358,9 @@ pub(crate) enum SemanticErrorKind {
     /// diagnostic's name), as GCC refuses a part it does not know.
     /// GNU extension: GCC manual, "x86 Function Attributes", `target`.
     InvalidTargetAttribute,
+    /// GCC's `copy` where bcc does not give what GCC 14's gives
+    /// (`attributes/copy.rs`); the name is the message.
+    UnsupportedCopy,
     /// A function redeclared with another calling convention or `regparm`
     /// than its earlier declaration, in Clang's words.
     ConventionMismatch,
@@ -1664,6 +1667,7 @@ impl SemanticErrorKind {
             | Self::CastCallingConvention => "cast between incompatible calling conventions",
             | Self::ConventionOnObject => "calling convention on no function type",
             | Self::AttributeError => "invalid attribute",
+            | Self::UnsupportedCopy => "copy not carried here",
             | Self::Multiversion(_) => "invalid version of a multiversioned function",
             | Self::InvalidAllocSizeAttribute => "invalid alloc_size attribute",
             | Self::WeakInternal => "weak declaration without external linkage",
@@ -1998,6 +2002,7 @@ impl SemanticErrorKind {
             | Self::AttributeWarning(_)
             | Self::AttributeError
             | Self::InvalidTargetAttribute
+            | Self::UnsupportedCopy
             | Self::ConventionMismatch
             | Self::CastCallingConvention
             | Self::ConventionOnObject
@@ -3834,6 +3839,12 @@ impl SemanticErrorKind {
                 "GCC Common Function Attributes, alloc_size: one or two operands, each an integer \
                  constant naming an integer parameter, counted from one",
             ),
+            | Self::UnsupportedCopy => (
+                "the copy attribute is not yet supported here",
+                "GCC Common Attributes, copy: bcc gives a function, a variable or a member what \
+                 GCC 14's copy gives it in the cases language-standards.md lists, and refuses the \
+                 others rather than give a declaration another layout, section or linkage",
+            ),
             | Self::ConventionOnObject => (
                 "calling convention on no function type",
                 "Clang and GCC -Wignored-attributes / -Wattributes: a calling convention belongs \
@@ -4883,6 +4894,7 @@ impl ToDiagnostic for SemanticError {
                 | SemanticErrorKind::AttributeWarning(_)
                 | SemanticErrorKind::AttributeError
                 | SemanticErrorKind::InvalidTargetAttribute
+                | SemanticErrorKind::UnsupportedCopy
                 | SemanticErrorKind::ConventionMismatch
                 | SemanticErrorKind::CastCallingConvention
                 | SemanticErrorKind::ConventionOnObject

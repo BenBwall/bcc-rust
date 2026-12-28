@@ -228,6 +228,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     s.source_vectors,
                 );
                 self.note_tag_attributes(tag, s.attributes, define);
+                self.note_copy_tag_lists(s.attributes, true);
+                self.record_copy_tag(std::ptr::from_ref(s).addr(), tag, s.attributes);
                 self.tag_availability(tag, s.identifier, s.attributes, define);
                 self.tag_discard(tag, s.attributes);
                 let ty = self.types.intern(TypeKind::Tag(tag));

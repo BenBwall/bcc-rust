@@ -130,6 +130,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         let linked = self.attribute_entity(subject);
         for attribute in self.written_attributes(specifier) {
+            if self
+                .attributes
+                .copy_filter
+                .is_some_and(|names| !names.contains(&attribute.name))
+            {
+                continue;
+            }
             self.note_attribute_references(subject, specifier, attribute);
             // GCC ignores `scalar_storage_order` with a warning on anything
             // declared but a typedef, which `storage_order.rs` checks.
@@ -182,6 +189,24 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         "'{spelled}' attribute only applies to functions"
                     );
                     self.target_refusal(text, at);
+                }
+                continue;
+            }
+            // A standard list in a type position takes main's path (GCC
+            // says the attribute does not apply to types).
+            if attribute.name == "tls_model"
+                && self.gcc_identity()
+                && !(specifier.syntax
+                    == crate::translation_phases::parsing::AttributeSyntax::Standard
+                    && specifier.position
+                        != crate::translation_phases::parsing::AttributePosition::Entity)
+            {
+                self.gcc_tls_model(subject, attribute);
+                // Recorded as written before the definition, as main's path
+                // records it, for a later declaration's check.
+                if let Some((entity, None)) = linked {
+                    let name = self.context.string_cache.intern(attribute.name);
+                    _ = self.attributes.before_definition.insert((entity, name), ());
                 }
                 continue;
             }
@@ -358,6 +383,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | Rule::NoInstrument => self.no_instrument(subject, attribute),
                 | Rule::NoSanitize => self.no_sanitize(subject, attribute),
                 | Rule::ReturnsNonnull => self.returns_nonnull(subject, attribute),
+                | Rule::Copy if self.gcc_identity() && self.attributes.copy_filter.is_none() =>
+                    self.copy_attribute(subject, specifier, attribute),
                 | _ => {},
             }
         }
@@ -1179,6 +1206,75 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         _ = self.attributes.sections.insert(entity, attribute.source);
     }
 
+    /// GCC's `tls_model`, written or carried by `copy`, under its identity:
+    /// GCC's warnings where it ignores the attribute (on anything but a
+    /// variable, and on a variable without thread storage duration) and its
+    /// error for an argument that names no model. Otherwise it is accepted
+    /// and not applied, silently as GCC accepts it: bcc chooses each access
+    /// model itself, the general-dynamic one where the variable may be
+    /// another module's, which is correct for every model the attribute can
+    /// name. Clang's identity keeps it silently.
+    /// GNU extension: GCC manual, "Common Variable Attributes", `tls_model`.
+    fn gcc_tls_model(&mut self, subject: Subject, attribute: WrittenAttribute<'_>) {
+        let at = self.declaration_caret(attribute.source);
+        let named = match subject {
+            | Subject::Function { binding, .. }
+            | Subject::Object { binding, .. }
+            | Subject::Parameter(Some(binding))
+            | Subject::Typedef(Some(binding)) => Some(self.bindings[binding].name.name),
+            | Subject::Member(Some((_, name, _))) => Some(name.name),
+            | _ => None,
+        };
+        let name = named.map_or("", |name| self.context.string_cache.at(name));
+        let group = DiagnosticGroup::GccAttributes;
+        let thread = match subject {
+            | Subject::Object { binding, .. } =>
+                self.bindings[binding].duration == Duration::Thread,
+            | _ => {
+                let message = format_in!(
+                    self.scratch,
+                    "'tls_model' attribute ignored because '{name}' is not a variable"
+                );
+                self.attribute_warning(group, message, at);
+                return;
+            },
+        };
+        if !thread {
+            let message = format_in!(
+                self.scratch,
+                "'tls_model' attribute ignored because '{name}' does not have thread storage \
+                 duration"
+            );
+            self.attribute_warning(group, message, at);
+            return;
+        }
+        // A copied model was checked where it is written.
+        if self.attributes.copy_filter.is_none()
+            && let Some(model) = self.string_argument(attribute)
+            && !matches!(
+                model,
+                "local-exec" | "initial-exec" | "local-dynamic" | "global-dynamic"
+            )
+        {
+            self.attribute_refusal(
+                "'tls_model' argument must be one of 'local-exec', 'initial-exec', \
+                 'local-dynamic', or 'global-dynamic'",
+                at,
+            );
+        }
+    }
+
+    /// Where GCC points a declaration's attribute diagnostics: the first
+    /// token of the declaration, or `fallback` (the attribute) when the
+    /// declaration has no specifiers to point at (an implicit `int`).
+    pub(super) fn declaration_caret(&self, fallback: SourceVectors) -> SourceVectors {
+        self.attributes
+            .declaration_start
+            .map(crate::translation_phases::Context::first_token_vector)
+            .filter(|at| at.length() != 0)
+            .unwrap_or(fallback)
+    }
+
     /// GCC `used` on functions and static-storage objects.
     fn used_attribute(&mut self, subject: Subject, attribute: WrittenAttribute<'_>) {
         if !self.no_arguments(attribute) {
@@ -1868,6 +1964,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         &mut self,
     ) -> SymbolFacts<'tu> {
         let tu = self.types.tu;
+        self.finish_copies();
         self.finish_counts();
         self.finish_weak_pragmas();
         self.finish_clones();
@@ -2499,6 +2596,7 @@ fn follows_definition(rule: Rule, name: &str) -> bool {
             | Rule::RecordLayout
             | Rule::Alias
             | Rule::CallDiagnostic
+            | Rule::Copy
     ) && name != "noreturn"
 }
 
@@ -2573,9 +2671,57 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// the inlining attributes, which Clang refuses together on one
     /// declaration only (`target_clones.rs`).
     pub(super) declaration: DeclarationClones,
+    /// Under GCC's identity, each entity's written attribute lists, for a
+    /// later `copy` naming it (`copy.rs`).
+    pub(super) written_lists: ArenaMap<'s, EntityId, &'s super::copy::WrittenList<'tu, 's>>,
+    /// Under GCC's identity, each list with a `copy`, by address, where
+    /// written; and those a case bcc carries handled (`copy.rs`).
+    pub(super) copy_lists: ArenaVec<'s, super::copy::CopyList>,
+    pub(super) copy_handled: ArenaMap<'s, usize, ()>,
+    /// Under GCC's identity, the GNU lists, by address, written where GCC
+    /// gives `copy` to a type: after a `*` and at the start of a
+    /// parenthesized declarator (`copy.rs`).
+    pub(super) copy_type_lists: ArenaMap<'s, usize, ()>,
+    /// Under GCC's identity, the lists after a `*`, of either syntax, whose
+    /// pointer type a `copy` naming a function leaves alone; and the lists
+    /// written where they type the declared function's own type, which a
+    /// `copy` naming a function that does not return makes not return
+    /// (`copy.rs`).
+    pub(super) copy_pointer_lists: ArenaMap<'s, usize, ()>,
+    pub(super) copy_function_lists: ArenaMap<'s, usize, ()>,
+    /// Under GCC's identity, the lists that type a function type, the
+    /// declared function's own or another (`copy.rs`).
+    pub(super) copy_function_type_lists: ArenaMap<'s, usize, ()>,
+    /// Under GCC's identity, the lists of a structure or union (true) or an
+    /// enumeration (false) specifier, which GCC gives to that type.
+    pub(super) copy_tag_lists: ArenaMap<'s, usize, bool>,
+    /// Under GCC's identity, GNU lists inside a parenthesized declarator
+    /// after its name or pointer, which GCC's grammar does not take: a
+    /// `copy` there is refused (`copy.rs`).
+    pub(super) copy_unplaced_lists: ArenaMap<'s, usize, ()>,
+    /// Under GCC's identity, what the type of each function's or
+    /// variable's declarations carries, merged by entity, and of each
+    /// typedef, by binding; the tag each structure, union or enumeration
+    /// specifier names, by address, and the attributes each tag's lists
+    /// write (`copy/marks.rs`).
+    pub(super) copy_marks: ArenaMap<'s, EntityId, &'s [super::copy::TypeMark<'s>]>,
+    pub(super) copy_typedef_marks: ArenaMap<'s, usize, &'s [super::copy::TypeMark<'s>]>,
+    pub(super) copy_tag_specifiers: ArenaMap<'s, usize, usize>,
+    pub(super) copy_tag_names: ArenaMap<'s, usize, &'s [&'s str]>,
+    /// While a declaration's marks are recorded, the function or variable
+    /// it declares (`copy/marks.rs`).
+    pub(super) copy_marking: Option<EntityId>,
+    /// Under GCC's identity, each typedef's own attribute lists, and the
+    /// alignment the typedef a function's or variable's declaration
+    /// specifiers name asks for, by entity (`copy/marks.rs`).
+    pub(super) copy_typedef_lists: ArenaMap<'s, usize, &'s [&'tu AttributeSpecifier<'tu>]>,
+    pub(super) copy_specifier_alignments: ArenaMap<'s, EntityId, u32>,
     /// Counts untagged records name without declaring them, which a record
     /// taking one as an anonymous member may declare (`counted_by.rs`).
     pub(super) pending_counts: ArenaVec<'s, super::counted_by::PendingCount>,
+    /// While `copy` applies a declaration's lists to another, the names it
+    /// carries; every other attribute of those lists is passed over.
+    pub(super) copy_filter: Option<&'s [&'s str]>,
     pub(in crate::translation_phases::semantic_analysis) refusals: ArenaVec<'s, AttributeRefusal>,
     pub(in crate::translation_phases::semantic_analysis) conventions:
         ArenaVec<'s, super::super::ConventionFacts>,
@@ -2707,57 +2853,74 @@ impl<'tu, 's> AttributeState<'tu, 's> {
 
     pub(in crate::translation_phases::semantic_analysis) fn new(scratch: &'s Bump) -> Self {
         Self {
-            checked:                ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            on_statement:           None,
-            in_specifiers:          false,
-            objects_only:           false,
-            after_object:           false,
-            specifier_function:     false,
-            pointer_level:          false,
-            gcc_tag_site:           None,
-            specifier_sugar:        None,
-            tag_lists:              false,
-            gcc_ms_abi:             None,
-            device_kernel_taken:    false,
+            checked: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            on_statement: None,
+            in_specifiers: false,
+            objects_only: false,
+            after_object: false,
+            specifier_function: false,
+            pointer_level: false,
+            gcc_tag_site: None,
+            specifier_sugar: None,
+            tag_lists: false,
+            gcc_ms_abi: None,
+            device_kernel_taken: false,
             no_function_declarator: false,
-            type_name_lists:        ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            declaration:            DeclarationClones::default(),
-            pending_counts:         ArenaVec::new_in(scratch),
-            refusals:               ArenaVec::new_in(scratch),
-            conventions:            ArenaVec::new_in(scratch),
-            entities:               ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            machine_entries:        false,
-            call_diagnostics:       ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            sections:               ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            initializers:           ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            aliases:                ArenaVec::new_in(scratch),
-            weakrefs:               ArenaVec::new_in(scratch),
-            bare_weakrefs:          ArenaVec::new_in(scratch),
-            alias_names:            ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            weak:                   super::weak_pragmas::WeakPragmaState::new_in(scratch),
-            nonstring:              ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            pending_cleanups:       ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            before_definition:      ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            initializing_jumps:     ArenaVec::new_in(scratch),
-            pending_dll:            ArenaVec::new_in(scratch),
-            targets:                ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            clone_blockers:         ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            versions:               super::target_versions::VersionState::new(scratch),
-            dll:                    ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            declaration_start:      None,
-            gcc_site:               None,
-            type_position:          None,
-            type_lists_reported:    ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            optimize_texts:         ArenaVec::new_in(scratch),
-            declaration_static:     false,
-            pointer_formats:        ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            alloc_sizes:            ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            nonnull:                ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            parameter_nonnull:      None,
-            own_nonnull:            ArenaMap::with_hasher_in(FxBuildHasher, scratch),
-            modified_parameters:    ArenaSet::with_hasher_in(FxBuildHasher, scratch),
-            availability:           super::availability::AvailabilityState::new(scratch),
-            discard:                super::discard::DiscardState::new(scratch),
+            type_name_lists: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            declaration: DeclarationClones::default(),
+            written_lists: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            copy_filter: None,
+            copy_lists: ArenaVec::new_in(scratch),
+            copy_handled: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            copy_type_lists: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            copy_pointer_lists: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            copy_function_lists: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            copy_function_type_lists: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            copy_tag_lists: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            copy_unplaced_lists: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            copy_marks: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            copy_typedef_marks: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            copy_tag_specifiers: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            copy_tag_names: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            copy_marking: None,
+            copy_typedef_lists: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            copy_specifier_alignments: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            pending_counts: ArenaVec::new_in(scratch),
+            refusals: ArenaVec::new_in(scratch),
+            conventions: ArenaVec::new_in(scratch),
+            entities: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            machine_entries: false,
+            call_diagnostics: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            sections: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            initializers: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            aliases: ArenaVec::new_in(scratch),
+            weakrefs: ArenaVec::new_in(scratch),
+            bare_weakrefs: ArenaVec::new_in(scratch),
+            alias_names: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            weak: super::weak_pragmas::WeakPragmaState::new_in(scratch),
+            nonstring: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            pending_cleanups: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            before_definition: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            initializing_jumps: ArenaVec::new_in(scratch),
+            pending_dll: ArenaVec::new_in(scratch),
+            targets: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            clone_blockers: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            versions: super::target_versions::VersionState::new(scratch),
+            dll: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            declaration_start: None,
+            gcc_site: None,
+            type_position: None,
+            type_lists_reported: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            optimize_texts: ArenaVec::new_in(scratch),
+            declaration_static: false,
+            pointer_formats: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            alloc_sizes: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            nonnull: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            parameter_nonnull: None,
+            own_nonnull: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            modified_parameters: ArenaSet::with_hasher_in(FxBuildHasher, scratch),
+            availability: super::availability::AvailabilityState::new(scratch),
+            discard: super::discard::DiscardState::new(scratch),
         }
     }
 
