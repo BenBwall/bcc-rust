@@ -36,11 +36,13 @@ mod tests {
     /// The written form of the conventions that take an argument.
     const ARGUMENTS: [(&str, &str); 2] = [("regparm", "regparm(2)"), ("pcs", "pcs(\"aapcs\")")];
 
-    /// How the table's spellings are written around a convention.
-    const SPELLINGS: [(&str, &str, &str); 3] = [
+    /// How the table's spellings are written around a convention; the
+    /// Microsoft keyword (`__vectorcall`) with Microsoft's extensions.
+    const SPELLINGS: [(&str, &str, &str); 4] = [
         ("GNU", "__attribute__((", "))"),
         ("GNU_SCOPE", "[[gnu::", "]]"),
         ("CLANG_SCOPE", "[[clang::", "]]"),
+        ("KEYWORD", "__", ""),
     ];
 
     /// Each row of the table: the convention, its spelling and its Clang and
@@ -81,7 +83,8 @@ mod tests {
                 if gcc && !GCC_TARGETS.contains(&target_bit) {
                     continue;
                 }
-                let plain = bcc(identity, target, &PROBE.replace("ATTR", ""));
+                let plain = bcc(identity, target, &PROBE.replace("ATTR", ""), false);
+                let plain_microsoft = bcc(identity, target, &PROBE.replace("ATTR", ""), true);
                 assert_eq!(
                     plain.status.code(),
                     Some(0),
@@ -89,6 +92,13 @@ mod tests {
                     text(&plain.stderr)
                 );
                 for (name, spelling, clang_bits, gcc_bits) in &rows {
+                    // GCC knows no convention keyword: its identity keeps
+                    // its own rule for bcc's (`check_ms_modifier`).
+                    let keyword = spelling == "KEYWORD";
+                    if keyword && gcc {
+                        continue;
+                    }
+                    let plain = if keyword { &plain_microsoft } else { &plain };
                     let on_target = |bits: &str| bits.split(" | ").any(|bit| bit == target_bit);
                     // A call needs what GCC applies: a convention Clang
                     // applies nowhere but GCC applies in this spelling
@@ -113,6 +123,7 @@ mod tests {
                         identity,
                         target,
                         &PROBE.replace("ATTR", &format!("{open}{written}{close}")),
+                        keyword,
                     );
                     let stderr = text(&output.stderr);
                     let refused = output.status.code() == Some(1)
@@ -147,8 +158,13 @@ mod tests {
             )
         };
         for (_, target) in TARGETS {
-            let plain = bcc("clang", target, &cast(""));
-            let kernel = bcc("clang", target, &cast("__attribute__((device_kernel))"));
+            let plain = bcc("clang", target, &cast(""), false);
+            let kernel = bcc(
+                "clang",
+                target,
+                &cast("__attribute__((device_kernel))"),
+                false,
+            );
             assert_eq!(
                 kernel.status.code(),
                 Some(0),
@@ -201,7 +217,7 @@ mod tests {
             ),
         ];
         for source in changed {
-            let output = bcc("clang", target, source);
+            let output = bcc("clang", target, source, false);
             assert_eq!(
                 output.status.code(),
                 Some(0),
@@ -211,7 +227,7 @@ mod tests {
         }
         for identity in ["gcc", "clang"] {
             for source in changed.iter().filter(|_| identity == "gcc") {
-                let output = bcc(identity, target, source);
+                let output = bcc(identity, target, source, false);
                 let stderr = text(&output.stderr);
                 assert_eq!(
                     output.status.code(),
@@ -221,7 +237,7 @@ mod tests {
                 assert!(stderr.contains("`strub`"), "{identity}: {source}: {stderr}");
             }
             for (source, plain) in kept {
-                let output = bcc(identity, target, source);
+                let output = bcc(identity, target, source, false);
                 assert_eq!(
                     output.status.code(),
                     Some(0),
@@ -230,7 +246,7 @@ mod tests {
                 );
                 assert_eq!(
                     text(&output.stdout),
-                    text(&bcc(identity, target, plain).stdout),
+                    text(&bcc(identity, target, plain, false).stdout),
                     "{identity}: {source}"
                 );
             }
@@ -238,8 +254,9 @@ mod tests {
     }
 
     /// bcc's IR of `source` for `target` under `identity`.
-    fn bcc(identity: &str, target: &str, source: &str) -> Output {
+    fn bcc(identity: &str, target: &str, source: &str, microsoft: bool) -> Output {
         Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+            .args(microsoft.then_some("-fms-extensions"))
             .args([
                 &format!("--target={target}"),
                 &format!("--compiler-identity={identity}"),

@@ -48,6 +48,7 @@ use crate::{
     translation_phases::{
         SourceVectors,
         parsing::{
+            AttributePosition,
             SpecifierExtensionKind,
             declaration_syntax::{
                 DeclarationSpecifiers,
@@ -437,7 +438,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             spec.source_vectors,
             force_tag,
         ));
+        self.attributes.in_specifiers = true;
+        self.attributes.specifier_function = self.specifier_type_reaches_function(spec);
+        self.attributes.specifier_sugar = match spec.type_specifiers {
+            | TypeSpecifiers::TypedefName(name) => self
+                .lookup(Namespace::Ordinary, name.name)
+                .map(|entry| (self.bindings[entry.binding].ty, name.name)),
+            | _ => None,
+        };
+        self.attributes.gcc_tag_site = match spec.type_specifiers {
+            | TypeSpecifiers::StructOrUnion(record) =>
+                record.identifier.map(|name| name.source_vectors),
+            | TypeSpecifiers::Enum(enumeration) => enumeration.name.map(|name| name.source_vectors),
+            | _ => None,
+        };
         self.check_extension_chain(spec.extensions);
+        self.attributes.in_specifiers = false;
         let mut extension = spec.extensions;
         while let Some(item) = extension {
             if let SpecifierExtensionKind::Alignment(operand) = item.kind {
@@ -602,9 +618,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     ) {
         let mut base = self.take_type();
         match *direct {
-            | DirectDeclarator::Parenthesized(p) =>
+            | DirectDeclarator::Parenthesized(p) => {
+                self.suffix_conventions(p.declarator);
                 self.work
-                    .push(Work::Declarator(p.declarator, base, parameter, fold_bounds)),
+                    .push(Work::Declarator(p.declarator, base, parameter, fold_bounds));
+            },
             | DirectDeclarator::Array {
                 type_qualifiers,
                 is_static,
@@ -740,7 +758,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     parameters: &[],
                     prototype:  false,
                     variadic:   false,
+                    abi:
+                        crate::translation_phases::semantic_analysis::types::FunctionAbi::DEFAULT,
                 });
+                let ty = self.with_inward_conventions(std::ptr::from_ref(direct).addr(), ty);
                 self.values.push(ty);
                 let int = self.types.scalar(Scalar::Int);
                 let mut list = ArenaVec::new_in(self.types.tu);
@@ -761,20 +782,44 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     .insert(std::ptr::from_ref(direct).addr(), (list.leak(), 0));
             },
             | DirectDeclarator::Attributes(attribute) => {
-                let ty = if self.layout_attribute(attribute) {
+                let mut ty = if self.layout_attribute(attribute) {
                     self.types.unmodeled(UnmodeledType::ExtendedVector)
                 } else {
                     let base = self.mode_attribute(base, attribute, false);
                     self.vector_attribute(base, attribute, true, false)
                 };
+                // A convention inside the declarator applies to the function
+                // nearest it; one after the whole declarator applies to the
+                // declared entity, with the specifiers'
+                // (`Self::declared_convention`).
+                // GCC applies one after the name as the declaration's own
+                // (`Self::declared_convention`).
+                if attribute.position != AttributePosition::AfterDeclarator
+                    && self.context.configuration.compiler_identity() != CompilerIdentity::Gcc
+                    && !self
+                        .pointee_conventions
+                        .contains(&std::ptr::from_ref(direct).addr())
+                {
+                    let written = self.declarator_convention(attribute);
+                    ty = self.with_written_convention(ty, written);
+                }
                 self.values.push(ty);
             },
-            | DirectDeclarator::MsModifier(keyword, _) =>
-                self.values.push(if calling_convention(keyword) {
-                    base
+            | DirectDeclarator::MsModifier(keyword, keyword_source) =>
+                if calling_convention(keyword)
+                    && self
+                        .pointee_conventions
+                        .contains(&std::ptr::from_ref(direct).addr())
+                {
+                    self.values.push(base);
+                } else if calling_convention(keyword) {
+                    let written = self.keyword_convention(keyword, keyword_source);
+                    let ty = self.with_written_convention(base, written);
+                    self.values.push(ty);
                 } else {
-                    self.types.unmodeled(UnmodeledType::PointerModifier)
-                }),
+                    self.values
+                        .push(self.types.unmodeled(UnmodeledType::PointerModifier));
+                },
             | _ => self.values.push(base),
         }
     }
@@ -1308,11 +1353,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 parameters: prior_parameters,
                 prototype: true,
                 variadic: false,
+                abi: prior_abi,
             },
             TypeKind::Function {
                 result,
                 parameters,
                 prototype: false,
+                abi,
                 ..
             },
         ) = (
@@ -1322,6 +1369,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         else {
             return false;
         };
+        // The calling conventions must agree, after a definition that writes
+        // none took the prototype's (`Self::merge_redeclared_convention`).
+        if prior_abi.identity() != abi.identity() {
+            return false;
+        }
         if self.types.composite(prior_result, result).is_none() {
             return false;
         }
@@ -1510,6 +1562,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         duration: Duration,
         value: Option<Integer>,
     ) {
+        let convention_written = std::mem::take(&mut self.convention_written);
         let visible = self.lookup(Namespace::Ordinary, name.name);
         self.check_shadow(name, ty, kind, linkage, visible);
         if kind == BindingKind::Typedef && self.declares_stdio_file(name.name) {
@@ -1593,6 +1646,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         .flatten()
         {
             let old = self.bindings[index];
+            // Clang's redeclaration takes the earlier calling convention, or
+            // refuses another one (`Self::merge_redeclared_convention`).
+            if kind == BindingKind::Function && old.kind == kind {
+                if let Some(merged) =
+                    self.merge_redeclared_convention(old.ty, ty, convention_written, index, name)
+                {
+                    ty = merged;
+                } else {
+                    compatible = false;
+                    break;
+                }
+            }
             let gnu_redeclaration = kind == BindingKind::Function
                 && old.kind == kind
                 && old.linkage == Linkage::External
@@ -1701,17 +1766,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 // The declaration's own type stands: it replaces the
                 // builtin an earlier call declared implicitly.
             } else {
-                self.error(
-                    SemanticErrorKind::IncompatibleDeclaration,
-                    name.source_vectors,
-                    Some(name.name),
-                    Some(old.name.source_vectors),
-                );
+                if !self.worded_redeclaration(name, kind, ty, index) {
+                    self.error(
+                        SemanticErrorKind::IncompatibleDeclaration,
+                        name.source_vectors,
+                        Some(name.name),
+                        Some(old.name.source_vectors),
+                    );
+                }
                 compatible = false;
                 break;
             }
         }
         let index = self.bindings.len();
+        if convention_written && kind == BindingKind::Function {
+            _ = self.written_conventions.insert(index);
+        }
         let origin = if kind == BindingKind::Function && linkage == Linkage::External {
             self.redeclared_intrinsic(name, ty)
         } else {
@@ -3445,7 +3515,7 @@ fn calling_convention(keyword: super::super::preprocessing::KeywordTokenType) ->
     use super::super::preprocessing::KeywordTokenType as K;
     matches!(
         keyword,
-        K::Cdecl | K::Stdcall | K::Fastcall | K::Vectorcall | K::Thiscall
+        K::Cdecl | K::Stdcall | K::Fastcall | K::Vectorcall | K::Thiscall | K::Pascal | K::Regcall
     )
 }
 

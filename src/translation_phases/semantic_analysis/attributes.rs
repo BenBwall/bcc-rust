@@ -87,6 +87,14 @@ pub(super) use availability::{
     AvailabilityWork,
     Level as AvailabilityLevel,
 };
+pub(super) use catalog::{
+    Rule as CatalogRule,
+    UnsupportedConvention,
+    clang_knows_written,
+    convention_in_type,
+    rule as catalog_rule,
+    unsupported_convention,
+};
 pub(crate) use catalog::{
     clang_attribute_version,
     gcc_attribute_version,
@@ -105,6 +113,7 @@ pub(super) use written::{
     fallthrough_form,
     known_names,
     musttail_form,
+    written as written_attributes,
 };
 
 use super::{
@@ -209,22 +218,39 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 // `c-parser.cc`), in the group of the unknown ones.
                 let kind = if specifier.syntax == AttributeSyntax::Msvc {
                     SemanticErrorKind::UnsupportedDeclspec
-                } else if self.attributes.on_statement && self.gcc_identity() {
+                } else if self.attributes.on_statement.is_some() && self.gcc_identity() {
                     SemanticErrorKind::UnknownStatementAttribute
                 } else {
                     SemanticErrorKind::UnknownAttribute
                 };
                 let name = self.context.string_cache.intern(spelling);
                 // Clang points at where the attribute begins, its namespace
-                // if it has one (`Sema::DiagnoseUnknownAttribute`).
+                // if it has one (`Sema::DiagnoseUnknownAttribute`). GCC
+                // reports one on a statement at the first token on the
+                // line where the statement begins (`input_location` there).
                 let at = if kind == SemanticErrorKind::UnknownAttribute && !self.gcc_identity() {
                     self.attribute_extent(specifier, attribute)
+                } else if kind == SemanticErrorKind::UnknownAttribute {
+                    self.gcc_declaration_report(kind, attribute.source, name);
+                    continue;
+                } else if kind == SemanticErrorKind::UnknownStatementAttribute
+                    && let Some(statement) = self.attributes.on_statement
+                {
+                    // That place may come before the function's name; GCC
+                    // still names the function, and reports it in the order
+                    // it reads the statement.
+                    let at = self.context.first_token_on_line(statement);
+                    self.gcc_anchored_report(kind, at, name, statement, true);
+                    continue;
                 } else {
                     attribute.source
                 };
                 self.error(kind, at, Some(name), None);
                 continue;
             };
+            if attribute.name == "regparm" && !self.context.configuration.target().is_wasm() {
+                self.check_regparm(attribute);
+            }
             // What the identity's compiler does with a convention on this
             // target, measured from its code (`catalog::applied_convention`):
             // one it does not apply leaves the target's own, and one it
@@ -276,19 +302,37 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     None
                 },
                 | catalog::Rule::Convention(convention) => match convention {
+                    // GCC knows `cdecl` and ignores it on x86-64 outside
+                    // Windows, with its warning.
+                    | catalog::Convention::Default
+                        if self.gcc_identity()
+                            && !windows
+                            && attribute.name == "cdecl"
+                            && !self.convention_warning_withheld()
+                            && !self.after_gcc_ms_abi(attribute.source) =>
+                    {
+                        let name = self.context.string_cache.intern(attribute.name);
+                        self.gcc_declaration_report(
+                            SemanticErrorKind::IgnoredConvention,
+                            attribute.source,
+                            name,
+                        );
+                        None
+                    },
                     | catalog::Convention::Default => None,
                     | catalog::Convention::X86 | catalog::Convention::Pascal => {
                         // Clang's identities warn from Clang's own table
                         // (`Self::clang_unsupported_convention`).
                         if self.gcc_identity()
                             && (!windows || convention == catalog::Convention::Pascal)
+                            && !self.convention_warning_withheld()
+                            && !self.after_gcc_ms_abi(attribute.source)
                         {
                             let name = self.context.string_cache.intern(attribute.name);
-                            self.error(
+                            self.gcc_declaration_report(
                                 SemanticErrorKind::IgnoredConvention,
                                 attribute.source,
-                                Some(name),
-                                None,
+                                name,
                             );
                         }
                         None
@@ -504,6 +548,26 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     ) {
         while let Some(item) = chain {
             match item.kind {
+                // A standard list after a type specifier appertains to that
+                // specifier's type (C23 §6.7.1 paragraph 9, p. 98; PDF
+                // p. 111): of a convention on a type with no function for
+                // it, each compiler says only that it applies to function
+                // types (`Analyzer::specifier_type_convention`).
+                | SpecifierExtensionKind::Attributes(specifier)
+                    if self.attributes.in_specifiers
+                        && specifier.syntax == AttributeSyntax::Standard
+                        && specifier.position == AttributePosition::AfterSpecifier
+                        && !self.attributes.specifier_function =>
+                {
+                    self.attributes.after_object = true;
+                    self.check_after_specifier_list(specifier);
+                    self.attributes.after_object = false;
+                },
+                | SpecifierExtensionKind::Attributes(specifier)
+                    if self.attributes.in_specifiers
+                        && specifier.syntax == AttributeSyntax::Standard
+                        && specifier.position == AttributePosition::AfterSpecifier =>
+                    self.check_after_specifier_list(specifier),
                 | SpecifierExtensionKind::Attributes(specifier) =>
                     self.check_attribute_list(specifier),
                 | SpecifierExtensionKind::MsModifier(keyword) =>
@@ -514,9 +578,26 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
     }
 
+    /// Checks a standard list after a type specifier, which GCC reports at
+    /// a tag's name where the specifier is a tag's (`struct s [[gnu::x]]`).
+    fn check_after_specifier_list(&mut self, specifier: &'tu AttributeSpecifier<'tu>) {
+        let site = self.attributes.gcc_site;
+        self.attributes.gcc_site = self.attributes.gcc_tag_site.or(site);
+        self.check_attribute_list(specifier);
+        self.attributes.gcc_site = site;
+    }
+
     /// Checks a declarator's own attribute lists, pointer-level lists and
     /// MSVC modifiers, excluding grouped children (visited on their own).
-    pub(super) fn check_declarator_attributes(&mut self, declarator: Declarator<'tu>) {
+    /// Each compiler says of a convention after the name or the suffix of
+    /// a declarator whose entity, of the specifiers' type `base`, has no
+    /// function type for it only that it applies to function types
+    /// (`Analyzer::convention_on_object`).
+    pub(super) fn check_declarator_attributes(
+        &mut self,
+        declarator: Declarator<'tu>,
+        base: super::TypeId,
+    ) {
         if self.gcc_identity() {
             self.note_copy_type_lists(declarator);
         }
@@ -525,7 +606,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         for direct in declarator.kind {
             match *direct {
-                | DirectDeclarator::Attributes(specifier) => self.check_attribute_list(specifier),
+                | DirectDeclarator::Attributes(specifier) => {
+                    self.attributes.after_object =
+                        !self.declarator_reaches_function(declarator, base);
+                    self.check_attribute_list(specifier);
+                    self.attributes.after_object = false;
+                },
                 | DirectDeclarator::MsModifier(keyword, source) =>
                     self.check_ms_modifier(keyword, source),
                 | _ => {},
@@ -548,12 +634,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         // `device_kernel` applies to functions alone, which its entity
         // check knows (`Analyzer::entity_attribute_list`).
         if attribute.name == "device_kernel"
-            || !catalog::clang_knows_written(specifier.syntax, attribute.namespace, attribute.name)
+            || !clang_knows_written(specifier.syntax, attribute.namespace, attribute.name)
         {
             return false;
         }
         let Some(verdict) =
-            catalog::unsupported_convention(attribute.name, self.context.configuration.target())
+            unsupported_convention(attribute.name, self.context.configuration.target())
         else {
             return false;
         };
@@ -562,34 +648,82 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 crate::diagnostics::format_in!(self.scratch, "{namespace}::{}", attribute.name),
             | None => attribute.name,
         };
-        // Clang points at the attribute with a caret alone.
-        let at = self.context.retain_source_start(attribute.scope_source);
+        // Clang points at the attribute with a caret alone
+        // (`clang_names_no_range`), and notes the macro it came from.
+        let at = crate::translation_phases::Context::first_token_vector(attribute.scope_source);
         match verdict {
-            | catalog::UnsupportedConvention::Warning => {
-                let name = self.context.string_cache.intern(spelled);
-                self.error(SemanticErrorKind::IgnoredConvention, at, Some(name), None);
+            | UnsupportedConvention::Warning => {
+                if (specifier.syntax != AttributeSyntax::Gnu && !self.attributes.after_object)
+                    || !self.convention_warning_withheld()
+                {
+                    let name = self.context.string_cache.intern(spelled);
+                    self.error(SemanticErrorKind::IgnoredConvention, at, Some(name), None);
+                }
                 // In a type position Clang says no more of a convention bcc's
                 // catalog leaves unknown (`riscv_vector_cc` on x86-64);
-                // elsewhere it also gives its unknown-attribute warning.
-                specifier.syntax == AttributeSyntax::Standard
-                    && specifier.position != AttributePosition::Entity
-                    && catalog::rule(
-                        specifier.syntax,
-                        attribute.namespace,
-                        attribute.name,
-                        self.context.configuration,
-                    )
-                    .is_none()
+                // elsewhere it also gives its unknown-attribute warning. A
+                // GNU spelling in a type name is such a type position; among
+                // a declaration's specifiers Clang warns of it as unknown
+                // twice, for the declaration and for the function type a
+                // declarator writes.
+                let unknown = catalog::rule(
+                    specifier.syntax,
+                    attribute.namespace,
+                    attribute.name,
+                    self.context.configuration,
+                )
+                .is_none();
+                if specifier.syntax == AttributeSyntax::Standard {
+                    return unknown && specifier.position != AttributePosition::Entity;
+                }
+                if !unknown {
+                    return false;
+                }
+                if self
+                    .attributes
+                    .type_name_lists
+                    .contains_key(&std::ptr::from_ref(specifier).addr())
+                {
+                    return true;
+                }
+                // Clang reads it once for the declaration and once more for
+                // a function type a declarator writes.
+                if self.attributes.in_specifiers && !self.attributes.no_function_declarator {
+                    let name = self.context.string_cache.intern(spelled);
+                    let at = self.attribute_extent(specifier, attribute);
+                    self.error(SemanticErrorKind::UnknownAttribute, at, Some(name), None);
+                }
+                false
             },
-            | catalog::UnsupportedConvention::Error => {
+            // After a type specifier with no function type for it, Clang
+            // says only that the convention applies to function types
+            // (`Analyzer::specifier_type_convention`).
+            | UnsupportedConvention::Error if self.attributes.after_object => true,
+            // Clang refuses an unsupported convention only where it lands on
+            // a function type
+            // (`Analyzer::with_written_convention`); on an object it says
+            // only that the convention applies to function types.
+            // (Among a tag's own GNU lists, which no function type follows,
+            // Clang refuses it there.)
+            | UnsupportedConvention::Error => {
                 let text = crate::diagnostics::format_in!(
                     self.scratch,
                     "'{spelled}' calling convention is not supported for this target"
                 );
-                self.target_refusal(text, at);
+                if self.attributes.tag_lists && specifier.syntax == AttributeSyntax::Gnu {
+                    self.target_refusal(text, at);
+                } else {
+                    let text = self.context.string_cache.intern(text);
+                    self.deferred_refusals.push((at, text));
+                }
                 true
             },
-            | catalog::UnsupportedConvention::InvalidPlatform => {
+            // Among a tag's own GNU lists Clang does not check `regparm`.
+            | UnsupportedConvention::InvalidPlatform
+                if self.attributes.tag_lists && specifier.syntax == AttributeSyntax::Gnu =>
+                true,
+            // `regparm`'s refusal is the declaration's, wherever it lands.
+            | UnsupportedConvention::InvalidPlatform => {
                 let text = crate::diagnostics::format_in!(
                     self.scratch,
                     "'{}' is not valid on this platform",
@@ -696,15 +830,71 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Conventions". <https://learn.microsoft.com/en-us/cpp/cpp/argument-passing-and-naming-conventions>
     fn check_ms_modifier(&mut self, keyword: KeywordTokenType, source: SourceVectors) {
         use super::CallingConvention as C;
-        let convention = if keyword == KeywordTokenType::Vectorcall {
+        // Clang warns of a convention keyword the target does not support,
+        // in the keyword's spelling (`'__stdcall' calling convention is not
+        // supported for this target` outside Windows), as of the attribute.
+        let name = match keyword {
+            | KeywordTokenType::Cdecl => Some("cdecl"),
+            | KeywordTokenType::Stdcall => Some("stdcall"),
+            | KeywordTokenType::Fastcall => Some("fastcall"),
+            | KeywordTokenType::Thiscall => Some("thiscall"),
+            | KeywordTokenType::Vectorcall => Some("vectorcall"),
+            | KeywordTokenType::Pascal => Some("pascal"),
+            | KeywordTokenType::Regcall => Some("regcall"),
+            | _ => None,
+        };
+        if !self.gcc_identity()
+            && let Some(name) = name
+            && unsupported_convention(name, self.context.configuration.target())
+                == Some(UnsupportedConvention::Warning)
+            && !self.convention_warning_withheld()
+        {
+            let spelled = crate::diagnostics::format_in!(self.scratch, "__{name}");
+            let spelled = self.context.string_cache.intern(spelled);
+            let at = crate::translation_phases::Context::first_token_vector(source);
+            self.error(
+                SemanticErrorKind::IgnoredConvention,
+                at,
+                Some(spelled),
+                None,
+            );
+        }
+        // Clang applies a keyword where its code says so, measured in that
+        // spelling (`catalog::keyword_applied`: `__regcall` on x86-64, not on
+        // WebAssembly); GCC knows none, and its identity refuses the two
+        // that change code anywhere.
+        let refused = if self.gcc_identity() {
+            matches!(
+                keyword,
+                KeywordTokenType::Vectorcall | KeywordTokenType::Regcall
+            )
+        } else {
+            name.is_some_and(|name| {
+                catalog::keyword_applied(name, self.context.configuration.target())
+            })
+        };
+        let convention = if refused {
             self.refuse(UnsupportedAttribute::CallingConvention, source);
             C::Unsupported
+        } else if matches!(
+            keyword,
+            KeywordTokenType::Vectorcall | KeywordTokenType::Regcall
+        ) {
+            if matches!(
+                self.context.configuration.target(),
+                Target::WindowsGnu | Target::WindowsMsvc
+            ) {
+                C::Microsoft
+            } else {
+                C::SystemV
+            }
         } else if matches!(
             keyword,
             KeywordTokenType::Cdecl
                 | KeywordTokenType::Stdcall
                 | KeywordTokenType::Fastcall
                 | KeywordTokenType::Thiscall
+                | KeywordTokenType::Pascal
         ) {
             if matches!(
                 self.context.configuration.target(),
@@ -718,6 +908,155 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             return;
         };
         self.retain_convention(convention, source);
+    }
+
+    /// GCC's report `kind` of an attribute written at `attribute` that it
+    /// places at the declaration's first token
+    /// ([`Self::gcc_declaration_site`]), in the function the attribute is
+    /// in (a compound literal's type, a block-scope declaration), though
+    /// that place may come before the function's name.
+    fn gcc_declaration_report(
+        &mut self,
+        kind: SemanticErrorKind,
+        attribute: SourceVectors,
+        name: crate::util::string_cache::StringCacheId,
+    ) {
+        let at = self.gcc_declaration_site(attribute);
+        self.gcc_anchored_report(kind, at, name, attribute, false);
+    }
+
+    /// GCC's report `kind`, placed at `at`, about an attribute in the
+    /// function being compiled where `read` was read: named in that
+    /// function, though `at` may come before the function's name, and with
+    /// `reading_order`, ordered where `read` was read.
+    fn gcc_anchored_report(
+        &mut self,
+        kind: SemanticErrorKind,
+        at: SourceVectors,
+        name: crate::util::string_cache::StringCacheId,
+        read: SourceVectors,
+        reading_order: bool,
+    ) {
+        let anchor = self.context.file_location(read);
+        let outer = std::mem::replace(&mut self.function_anchor, anchor);
+        let order = if reading_order && self.report_order == super::errors::ReportOrder::AtSite {
+            super::errors::ReportOrder::ReadAt(read)
+        } else {
+            self.report_order
+        };
+        let outer_order = std::mem::replace(&mut self.report_order, order);
+        self.error(kind, at, Some(name), None);
+        self.report_order = outer_order;
+        self.function_anchor = outer;
+    }
+
+    /// Each compiler's word on `regparm`'s argument on x86-64: Clang refuses
+    /// a missing one and a count outside 0 to 6, and GCC warns of one above
+    /// 6; either leaves the type alone
+    /// (`Analyzer::regparm_count`).
+    /// Clang: `Sema::CheckRegparmAttr` in `clang/lib/Sema/SemaDeclAttr.cpp`;
+    /// GCC: `ix86_handle_cconv_attribute` in
+    /// `gcc/config/i386/i386-options.cc`.
+    fn check_regparm(&mut self, attribute: written::WrittenAttribute<'_>) {
+        use super::conventions::RegparmArgument as A;
+        let argument = self.regparm_argument(attribute.arguments);
+        let maximum = i64::from(super::types::FunctionAbi::MAX_REGPARM);
+        if self.gcc_identity() {
+            if let A::Count(count) = argument
+                && count > maximum
+            {
+                let at = self.gcc_declaration_site(attribute.source);
+                self.attribute_warning(
+                    crate::configuration::DiagnosticGroup::GccAttributes,
+                    "argument to 'regparm' attribute larger than 6",
+                    at,
+                );
+            }
+            return;
+        }
+        let text = match argument {
+            | A::Missing => "'regparm' attribute takes one argument",
+            | A::Count(count) if !(0..=maximum).contains(&count) =>
+                "'regparm' parameter must be between 0 and 6 inclusive",
+            | _ => return,
+        };
+        let at = self.context.retain_source_start(attribute.scope_source);
+        self.attribute_refusal(text, at);
+    }
+
+    /// Whether `specifier` writes Clang's `device_kernel`, whatever its
+    /// position: in a type position Clang refuses it ("cannot be applied to
+    /// types") and still gives it the declared function.
+    pub(super) fn writes_device_kernel(&self, specifier: &AttributeSpecifier<'tu>) -> bool {
+        written::every_written(specifier, self.context).any(|attribute| {
+            attribute.name == "device_kernel" && matches!(attribute.namespace, None | Some("clang"))
+        })
+    }
+
+    /// Whether a declaration's specifiers are checked, of which no
+    /// declarator reaches a function type: each compiler then says of the
+    /// convention only that it applies to function types
+    /// (`Analyzer::convention_target_warnings_withheld`).
+    const fn convention_warning_withheld(&self) -> bool {
+        (self.attributes.objects_only && self.attributes.in_specifiers)
+            || self.attributes.after_object
+    }
+
+    /// Under GCC's identity, where the first GNU-spelled `ms_abi` in the
+    /// specifier chain `chain` stands, if one does.
+    pub(super) fn gcc_ms_abi_order(
+        &self,
+        mut chain: Option<&'tu SpecifierExtension<'tu>>,
+    ) -> Option<(u32, u32)> {
+        if !self.gcc_identity() {
+            return None;
+        }
+        let mut first: Option<(u32, u32)> = None;
+        while let Some(item) = chain {
+            if let SpecifierExtensionKind::Attributes(specifier) = item.kind {
+                for attribute in self.written_attributes(specifier) {
+                    if attribute.name == "ms_abi"
+                        && matches!(
+                            (specifier.syntax, attribute.namespace),
+                            (AttributeSyntax::Gnu, None) | (AttributeSyntax::Standard, Some("gnu"))
+                        )
+                    {
+                        let order = self.source_order(attribute.source);
+                        first = Some(first.map_or(order, |first| first.min(order)));
+                    }
+                }
+            }
+            chain = item.next;
+        }
+        first
+    }
+
+    /// Whether GCC has made the function `ms_abi` before the attribute at
+    /// `source`: it then says nothing of `cdecl` and the other x86-32
+    /// conventions ("Do not warn when emulating the MS ABI").
+    /// GCC: `ix86_handle_cconv_attribute` in
+    /// `gcc/config/i386/i386-options.cc`.
+    fn after_gcc_ms_abi(&self, source: SourceVectors) -> bool {
+        self.attributes
+            .gcc_ms_abi
+            .is_some_and(|ms_abi| ms_abi < self.source_order(source))
+    }
+
+    /// Where `source` begins in its file, to put what one declaration
+    /// writes in source order.
+    fn source_order(&self, source: SourceVectors) -> (u32, u32) {
+        let vector = self.context.file_vector(source);
+        (vector.source_file_index, vector.index)
+    }
+
+    /// Where GCC reports an attribute it ignores or does not know on a
+    /// declaration: the declaration's first token (`decl_attributes` in
+    /// `attribs.cc` warns at the declaration), else the attribute itself.
+    fn gcc_declaration_site(&self, attribute: SourceVectors) -> SourceVectors {
+        self.attributes.gcc_site.map_or(
+            attribute,
+            crate::translation_phases::Context::first_token_vector,
+        )
     }
 
     fn retain_convention(&mut self, convention: super::CallingConvention, source: SourceVectors) {
@@ -751,11 +1090,68 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Clang: `Sema::CheckCallingConvAttr` and `diag::err_attributes_are_
     /// not_compatible` in `clang/lib/Sema/SemaType.cpp`.
     /// GNU extension: GCC manual, "x86 Function Attributes", `ms_abi`.
-    fn check_convention_conflicts(&mut self, lists: &[&'tu AttributeSpecifier<'tu>]) {
+    /// Clang counts a Microsoft convention keyword (`__cdecl`) among the
+    /// declaration's specifiers or in its declarator as it counts the
+    /// attribute, in source order with them.
+    fn check_convention_conflicts(
+        &mut self,
+        lists: &[&'tu AttributeSpecifier<'tu>],
+        specifiers: Option<&'tu SpecifierExtension<'tu>>,
+        declarator: Option<Declarator<'tu>>,
+    ) {
         let target = self.context.configuration.target();
         let gcc = self.gcc_identity();
         let mut first: Option<&'static str> = None;
         let (mut microsoft, mut system_v) = (false, false);
+        // Clang's conventions in source order: where each begins, what it
+        // means on the target and where Clang reports it.
+        let mut written = ArenaVec::new_in(self.scratch);
+        if !gcc {
+            let mut keywords = ArenaVec::new_in(self.scratch);
+            let mut chain = specifiers;
+            while let Some(item) = chain {
+                if let SpecifierExtensionKind::MsModifier(keyword) = item.kind {
+                    keywords.push((keyword, item.source_vectors));
+                }
+                chain = item.next;
+            }
+            for direct in declarator.map_or(&[][..], |declarator| declarator.kind.as_slice()) {
+                if let DirectDeclarator::MsModifier(keyword, source) = *direct
+                    && !self
+                        .pointee_conventions
+                        .contains(&std::ptr::from_ref(direct).addr())
+                {
+                    keywords.push((keyword, source));
+                }
+            }
+            // A keyword after a `*` (which the parser keeps with its level).
+            for level in
+                declarator.map_or(&[][..], |declarator| declarator.pointer.levels.as_slice())
+            {
+                let mut chain = level.attributes;
+                while let Some(item) = chain {
+                    if let SpecifierExtensionKind::MsModifier(keyword) = item.kind {
+                        keywords.push((keyword, item.source_vectors));
+                    }
+                    chain = item.next;
+                }
+            }
+            for (keyword, source) in keywords {
+                let name = match keyword {
+                    | KeywordTokenType::Cdecl => "cdecl",
+                    | KeywordTokenType::Stdcall => "stdcall",
+                    | KeywordTokenType::Fastcall => "fastcall",
+                    | KeywordTokenType::Thiscall => "thiscall",
+                    | KeywordTokenType::Vectorcall => "vectorcall",
+                    | KeywordTokenType::Pascal => "pascal",
+                    | KeywordTokenType::Regcall => "regcall",
+                    | _ => continue,
+                };
+                if let Some(meaning) = clang_convention_meaning(name, target) {
+                    written.push((self.source_order(source), meaning, source));
+                }
+            }
+        }
         for &specifier in lists {
             if specifier.recovered {
                 continue;
@@ -771,28 +1167,32 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     }
                     continue;
                 }
-                if !catalog::clang_knows_written(
-                    specifier.syntax,
-                    attribute.namespace,
-                    attribute.name,
-                ) {
+                if !clang_knows_written(specifier.syntax, attribute.namespace, attribute.name) {
                     continue;
                 }
                 let Some(meaning) = clang_convention_meaning(attribute.name, target) else {
                     continue;
                 };
-                match first {
-                    | None => first = Some(meaning),
-                    | Some(previous) if previous != meaning => {
-                        let message = crate::diagnostics::format_in!(
-                            self.scratch,
-                            "{meaning} and {previous} attributes are not compatible"
-                        );
-                        let at = self.context.retain_source_start(attribute.scope_source);
-                        self.attribute_refusal(message, at);
-                    },
-                    | Some(_) => {},
-                }
+                written.push((
+                    self.source_order(attribute.scope_source),
+                    meaning,
+                    attribute.scope_source,
+                ));
+            }
+        }
+        written.sort_by_key(|&(order, _, _)| order);
+        for &(_, meaning, source) in &written {
+            match first {
+                | None => first = Some(meaning),
+                | Some(previous) if previous != meaning => {
+                    let message = crate::diagnostics::format_in!(
+                        self.scratch,
+                        "{meaning} and {previous} attributes are not compatible"
+                    );
+                    let at = self.context.retain_source_start(source);
+                    self.attribute_refusal(message, at);
+                },
+                | Some(_) => {},
             }
         }
         if microsoft && system_v {
@@ -845,17 +1245,34 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         self.type_position_attributes(specifiers, declarator);
         self.attributes.declaration = entities::DeclarationClones::default();
         let lists = self.declaration_attribute_lists(specifiers, declarator);
-        if matches!(subject, Subject::Function { .. }) {
-            self.check_convention_conflicts(&lists);
+        // Clang refuses two conventions on any function type it builds: a
+        // function's, a typedef's or one an object points to. Only a
+        // declaration that writes an attribute list or a Microsoft modifier
+        // can write two, and only for one does the type's pointer chain get
+        // walked, which costs its depth.
+        let writes = !lists.is_empty() || writes_ms_modifier(specifiers, declarator);
+        let function_type = writes
+            && match subject {
+                | Subject::Function { .. } => true,
+                | Subject::Object { binding, .. } | Subject::Typedef(Some(binding)) =>
+                    self.function_reachable(self.bindings[binding].ty),
+                | _ => false,
+            };
+        if function_type {
+            self.check_convention_conflicts(&lists, specifiers, declarator);
         }
         let typed = self.type_attribute_lists(specifiers, declarator);
         self.pragma_target_attribute(subject, true);
+        let pointer_lists = pointer_level_lists(declarator, self.scratch);
         for &specifier in &lists {
             if !specifier.recovered {
                 self.attributes.type_position = typed
                     .iter()
                     .find(|&&(list, _)| std::ptr::eq(list, specifier))
                     .map(|&(_, after_specifier)| after_specifier);
+                self.attributes.pointer_level = pointer_lists
+                    .iter()
+                    .any(|&list| std::ptr::eq(list, specifier));
                 self.entity_attribute_list(subject, specifier);
             }
         }
@@ -875,6 +1292,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             );
             self.record_written_lists(binding, &declared);
         }
+        self.attributes.pointer_level = false;
         self.finish_optimize(subject);
         self.pragma_target_attribute(subject, false);
         if let (Subject::Function { binding, .. }, Some(declarator)) = (subject, declarator) {
@@ -1253,6 +1671,64 @@ fn string_literal_argument(arguments: &[Token]) -> bool {
         && first
             .iter()
             .all(|token| matches!(token.kind, TokenType::String(_)))
+}
+
+/// The attribute lists after a `*` of `declarator` and the declarators it
+/// groups.
+fn pointer_level_lists<'tu, 's>(
+    declarator: Option<Declarator<'tu>>,
+    scratch: &'s crate::util::bump::Bump,
+) -> ArenaVec<'s, &'tu AttributeSpecifier<'tu>> {
+    let mut lists = ArenaVec::new_in(scratch);
+    let mut declarators = ArenaVec::new_in(scratch);
+    declarators.extend(declarator);
+    while let Some(declarator) = declarators.pop() {
+        for level in declarator.pointer.levels {
+            let mut chain = level.attributes;
+            while let Some(item) = chain {
+                if let SpecifierExtensionKind::Attributes(specifier) = item.kind {
+                    lists.push(specifier);
+                }
+                chain = item.next;
+            }
+        }
+        for direct in declarator.kind {
+            if let DirectDeclarator::Parenthesized(group) = *direct {
+                declarators.push(group.declarator);
+            }
+        }
+    }
+    lists
+}
+
+/// Whether `specifiers` or `declarator` writes a Microsoft modifier
+/// (`__cdecl`, `__ptr64`).
+fn writes_ms_modifier(
+    mut specifiers: Option<&SpecifierExtension<'_>>,
+    declarator: Option<Declarator<'_>>,
+) -> bool {
+    while let Some(item) = specifiers {
+        if matches!(item.kind, SpecifierExtensionKind::MsModifier(_)) {
+            return true;
+        }
+        specifiers = item.next;
+    }
+    declarator.is_some_and(|declarator| {
+        declarator
+            .kind
+            .iter()
+            .any(|direct| matches!(direct, DirectDeclarator::MsModifier(..)))
+            || declarator.pointer.levels.iter().any(|level| {
+                let mut chain = level.attributes;
+                while let Some(item) = chain {
+                    if matches!(item.kind, SpecifierExtensionKind::MsModifier(_)) {
+                        return true;
+                    }
+                    chain = item.next;
+                }
+                false
+            })
+    })
 }
 
 /// Adds `specifier` to `typed` if it is a standard list in a type

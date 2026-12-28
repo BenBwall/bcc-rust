@@ -399,7 +399,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         {
             self.handled(specifier);
         }
-        if self.attributes.on_statement {
+        if self.attributes.on_statement.is_some() {
             self.handled(specifier);
             let name = self.context.string_cache.intern(attribute.name);
             self.error(

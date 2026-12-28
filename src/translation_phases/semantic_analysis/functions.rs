@@ -1917,6 +1917,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             result,
             parameters: prior_parameters,
             prototype,
+            abi,
             ..
         } = self.types.nodes[binding.ty.index]
         else {
@@ -1924,12 +1925,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         };
         let parameters = self.types.tu.alloc_slice_copy(&parameters);
         // A parameter the prototype's type was kept for compares with it
-        // as one prototype parameter with another.
+        // as one prototype parameter with another; the convention is the
+        // declaration's.
         let defined = self.types.intern(TypeKind::Function {
             result,
             parameters,
             prototype: kept_prototype,
             variadic: false,
+            abi,
         });
         // C99 §6.7.5.3p15: a definition's identifier list, including an empty
         // one, must match a preceding prototype's parameter count.

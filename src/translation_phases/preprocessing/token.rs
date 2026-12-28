@@ -158,6 +158,8 @@ pub(crate) enum KeywordTokenType {
     Fastcall,
     Vectorcall,
     Thiscall,
+    Pascal,
+    Regcall,
     Ptr32,
     Ptr64,
     Unaligned,
@@ -840,6 +842,8 @@ impl KeywordTokenType {
         Self::Fastcall,
         Self::Vectorcall,
         Self::Thiscall,
+        Self::Pascal,
+        Self::Regcall,
         Self::Ptr32,
         Self::Ptr64,
         Self::Unaligned,
@@ -1050,7 +1054,9 @@ impl KeywordTokenType {
                 | Self::Stdcall
                 | Self::Fastcall
                 | Self::Vectorcall
-                | Self::Thiscall => (
+                | Self::Thiscall
+                | Self::Pascal
+                | Self::Regcall => (
                     configuration.accepts(Feature::MsCallingConventions),
                     Some(Feature::MsCallingConventions.origin()),
                 ),
@@ -1202,6 +1208,8 @@ impl KeywordTokenType {
             | Self::Fastcall => "__fastcall",
             | Self::Vectorcall => "__vectorcall",
             | Self::Thiscall => "__thiscall",
+            | Self::Pascal => "__pascal",
+            | Self::Regcall => "__regcall",
             | Self::Ptr32 => "__ptr32",
             | Self::Ptr64 => "__ptr64",
             | Self::Unaligned => "__unaligned",

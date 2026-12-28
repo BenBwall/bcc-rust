@@ -20,11 +20,19 @@ class TableTests(unittest.TestCase):
         rows = effects.entries(block(effects.TABLE.read_text()))
         keys = [(name, spelling) for name, spelling, _, _ in rows]
         self.assertEqual(keys, [(name, spelling) for name, _ in sorted(effects.CONVENTIONS)
-                                for spelling, _ in effects.SPELLINGS])
+                                for spelling, _ in effects.spellings(name)])
         bits = {flag for flag, _ in effects.TARGETS} | {"0"}
         for name, _, clang, gcc in rows:
             self.assertLessEqual({part.strip() for part in clang.split("|")}, bits, name)
             self.assertLessEqual({part.strip() for part in gcc.split("|")}, set(effects.GCC_TARGETS) | {"0"}, name)
+
+    def test_keywords_are_measured_for_clang_alone(self):
+        rows = {(name, spelling): (clang, gcc)
+                for name, spelling, clang, gcc in effects.entries(block(effects.TABLE.read_text()))}
+        for name in effects.KEYWORDS:
+            self.assertEqual(rows[name, "KEYWORD"][1], "0", name)
+        # Clang applies `__regcall` on x86-64, not on WebAssembly.
+        self.assertEqual(rows["regcall", "KEYWORD"][0], "LINUX_GNU | LINUX_MUSL | WINDOWS_GNU | WINDOWS_MSVC")
 
     def test_device_kernel_is_applied_on_x86_64_though_clang_warns(self):
         rows = {(name, spelling): (clang, gcc)

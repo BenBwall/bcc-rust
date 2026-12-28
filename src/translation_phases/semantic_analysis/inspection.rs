@@ -420,6 +420,7 @@ impl<'tu> SemanticTranslationUnit<'tu> {
                                 parameters,
                                 prototype,
                                 variadic,
+                                ..
                             } => {
                                 if pointer {
                                     left.push(Part::Text("("));
