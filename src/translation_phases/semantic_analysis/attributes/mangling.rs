@@ -166,6 +166,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             parameters,
                             prototype,
                             variadic,
+                            ..
                         } => {
                             output.push('F');
                             parts.push(Part::Text("E"));

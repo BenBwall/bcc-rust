@@ -476,7 +476,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         );
     }
 
-    pub(super) fn target_refusal(&mut self, text: &str, source: SourceVectors) {
+    pub(in crate::translation_phases::semantic_analysis) fn target_refusal(
+        &mut self,
+        text: &str,
+        source: SourceVectors,
+    ) {
         let text = self.context.string_cache.intern(text);
         self.error(
             SemanticErrorKind::InvalidTargetAttribute,

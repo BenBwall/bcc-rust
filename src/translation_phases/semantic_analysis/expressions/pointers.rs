@@ -1565,7 +1565,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
             } else if !compatible {
                 let group = DiagnosticGroup::CompareDistinctPointerTypes;
-                let wording = self.pointer_mismatch_wording(false, lt, rt);
+                // Spell the types only for a warning that will be given.
+                let wording = self
+                    .context
+                    .group_severity(group, source)
+                    .and_then(|_| self.pointer_mismatch_wording(false, lt, rt));
                 self.group_diagnostic(
                     group,
                     crate::translation_phases::semantic_analysis::SemanticErrorKind::PointerConstraint(
@@ -1674,7 +1678,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             } else {
                 DiagnosticGroup::PointerTypeMismatch
             };
-            let wording = self.pointer_mismatch_wording(true, lt, rt);
+            // Spell the types only for a diagnostic that will be given.
+            let wording = self
+                .context
+                .group_severity(group, source)
+                .and_then(|_| self.pointer_mismatch_wording(true, lt, rt));
             self.group_diagnostic(
                 group,
                 crate::translation_phases::semantic_analysis::SemanticErrorKind::PointerConstraint(

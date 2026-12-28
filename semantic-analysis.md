@@ -219,8 +219,12 @@ Packed/aligned attributes and translation-ordered pragma packing are retained
 layout facts (see the storage and member-place alignment contract below).
 
 Compatibility handles qualifiers, pointer targets, constant vs incomplete array
-extents and prototype parameter types/ellipsis, and constructs composite derived
-types iteratively. Unprototyped declarations impose default-promotion stability
+extents, prototype parameter types/ellipsis and a function type's calling
+convention (`FunctionAbi`: the convention and `regparm` the identity's compiler
+keeps in the type on the target, measured per spelling into
+`catalog::convention_in_type`; `conventions.rs` applies them and merges them
+across redeclarations, see `docs/design/calling-conventions.md`), and constructs
+composite derived types iteratively, the composite keeping the convention. Unprototyped declarations impose default-promotion stability
 when compared to prototypes; old-style definition parameter types are promoted
 and checked against visible prototypes. An enumeration's compatible integer type
 is implementation-defined (§6.7.2.2p4); this implementation follows GCC and Clang

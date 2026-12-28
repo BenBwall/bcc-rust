@@ -1778,6 +1778,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             parameters: [parameter],
             prototype: true,
             variadic: false,
+            ..
         } = self.types.nodes[data.ty.index]
         else {
             return false;

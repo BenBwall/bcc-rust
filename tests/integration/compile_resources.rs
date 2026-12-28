@@ -654,6 +654,109 @@ mod tests {
         }
     }
 
+    /// A typedef'd chain of `depth` pointers, then `depth / 4` declarations
+    /// of 20 objects of its deepest type each, every declaration led by
+    /// `attribute`.
+    fn pointer_chain_declarations(depth: usize, attribute: &str) -> String {
+        let mut source = String::from("typedef int p0;\n");
+        for level in 1..depth {
+            writeln!(source, "typedef p{} *p{level};", level - 1).unwrap();
+        }
+        for line in 0..depth / 4 {
+            write!(source, "{attribute}p{} ", depth - 1).unwrap();
+            for object in 0..20 {
+                let separator = if object == 19 { ";\n" } else { ", " };
+                write!(source, "a{line}_{object}{separator}").unwrap();
+            }
+        }
+        source
+    }
+
+    /// Each declarator of a declaration asked whether its type reaches a
+    /// function for a calling convention by walking the type's whole
+    /// pointer chain, whatever the declaration wrote, which cost the square
+    /// of the chain's depth: a 16,000-level chain of typedef'd pointers with
+    /// 80,000 declarators took 9.4 s against 2.4 s before. Each type now
+    /// knows it from its pointee, with or without an attribute list.
+    #[test]
+    fn typedef_pointer_chains_stay_linear() {
+        for attribute in ["", "__attribute__((unused)) "] {
+            for identity in ["--compiler-identity=clang", "--compiler-identity=gcc"] {
+                assert_linear_within(
+                    16_000,
+                    |depth| pointer_chain_declarations(depth, attribute),
+                    &[identity],
+                    false,
+                    Budget {
+                        megabytes: 2000,
+                        seconds:   HANG_GUARD,
+                    },
+                );
+            }
+        }
+    }
+
+    /// A typedef'd chain of `depth` pointers to `end` (a function type or
+    /// `int`), then `uses` objects of its deepest type, each with a calling
+    /// convention written `spelling` (`{}` stands for the convention).
+    fn convention_chain_uses(depth: usize, uses: usize, end: &str, spelling: &str) -> String {
+        let mut source = format!("typedef {end};\n");
+        for level in 1..depth {
+            writeln!(source, "typedef p{} *p{level};", level - 1).unwrap();
+        }
+        let written = spelling.replace("{}", "preserve_all");
+        for object in 0..uses {
+            writeln!(source, "p{} {written} a{object};", depth - 1).unwrap();
+        }
+        source
+    }
+
+    /// A convention written on an object of a deep typedef'd pointer chain
+    /// cost each use time in the chain's depth where it reached a function
+    /// at the end, rebuilding the chain (2,000 uses of a 16,000-level chain
+    /// took 4.5 s against main's 0.36 s), and memory in its square where it
+    /// reached none, spelling the type for Clang's "only applies to function
+    /// types" a pointer at a time (1 GB for a 1,000-level chain). The chain
+    /// is now rebuilt once per type and what is written on it, and the type
+    /// spelled once, so both grow with the depth alone at a fixed number of
+    /// uses, under both identities and in each spelling. A warning that is
+    /// not given spelled the type all the same (12,000 levels and uses under
+    /// `-w`: 10.5 s and 799 MB against main's 59 MB); it is now spelled only
+    /// when given, so with the warning suppressed the cost grows with the
+    /// input as the depth and the number of uses grow together. Printed, the
+    /// warnings themselves grow with both, as Clang's do.
+    #[test]
+    fn conventions_on_typedef_pointer_chains_stay_linear() {
+        for end in ["void p0(void)", "int p0"] {
+            for spelling in ["__attribute__(({}))", "[[clang::{}]]"] {
+                for identity in ["--compiler-identity=clang", "--compiler-identity=gcc"] {
+                    let (_status, _messages) = assert_growth_linear(
+                        32_000,
+                        |depth| convention_chain_uses(depth, 500, end, spelling),
+                        &[identity, "-std=gnu23"],
+                        Budget {
+                            megabytes: 2000,
+                            seconds:   HANG_GUARD,
+                        },
+                    );
+                }
+            }
+            for identity in ["--compiler-identity=clang", "--compiler-identity=gcc"] {
+                for quiet in ["-w", "-Wno-ignored-attributes"] {
+                    let (_status, _messages) = assert_growth_linear(
+                        16_000,
+                        |size| convention_chain_uses(size, size, end, "__attribute__(({}))"),
+                        &[identity, quiet, "-std=gnu23"],
+                        Budget {
+                            megabytes: 2000,
+                            seconds:   HANG_GUARD,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
     /// GCC's check of each `fallthrough` statement looked for the end of
     /// the scope around it from the start of the `switch` body, so a
     /// `switch` of annotated cases cost the square of their number: 8 s for

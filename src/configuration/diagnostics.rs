@@ -1321,6 +1321,9 @@ diagnostic_groups! {
     NullConversion => Some("null-conversion"), Warning, false;
     /// GCC's `-Waddress`, which only its `-Wall` holds.
     PointerBoolConversion => Some("pointer-bool-conversion"), ClangWarning, false;
+    /// Clang: a cast of a function of the default calling convention to a
+    /// pointer to a function of another, which GCC does not report.
+    CastCallingConvention => Some("cast-calling-convention"), ClangWarning, false;
     /// A cast from a pointer to a narrower integer (GCC: an integer of any
     /// other width); the parent of Clang's enumeration and `void *` groups.
     PointerToIntCast => Some("pointer-to-int-cast"), Warning, false;

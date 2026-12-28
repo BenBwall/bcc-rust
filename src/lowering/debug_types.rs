@@ -110,6 +110,7 @@ impl<'ir> Unit<'_, '_, 'ir> {
                 parameters,
                 variadic,
                 prototype,
+                ..
             } => {
                 let result = self.debug_type_naming(result, Some(typedef));
                 Some(self.function_type(result, parameters, &[], (variadic, prototype)))
@@ -133,6 +134,7 @@ impl<'ir> Unit<'_, '_, 'ir> {
             parameters,
             variadic,
             prototype,
+            ..
         } = self.sema.types.kind(ty)
         else {
             return self.debug_type(ty);
@@ -239,6 +241,7 @@ impl<'ir> Unit<'_, '_, 'ir> {
                 parameters,
                 variadic,
                 prototype,
+                ..
             } => {
                 let result = self.debug_type(result);
                 Some(self.function_type(result, parameters, &[], (variadic, prototype)))

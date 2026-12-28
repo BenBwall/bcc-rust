@@ -1358,6 +1358,15 @@ pub(crate) enum SemanticErrorKind {
     /// diagnostic's name), as GCC refuses a part it does not know.
     /// GNU extension: GCC manual, "x86 Function Attributes", `target`.
     InvalidTargetAttribute,
+    /// A function redeclared with another calling convention or `regparm`
+    /// than its earlier declaration, in Clang's words.
+    ConventionMismatch,
+    /// Clang's warning about a cast of a function of the default calling
+    /// convention to a pointer to a function of another, in its words.
+    CastCallingConvention,
+    /// A calling convention on a declarator whose type has no function
+    /// type for it, in the compiler's words (the diagnostic's name).
+    ConventionOnObject,
     /// Clang's refusal of a declaration of a function its `target`
     /// attribute multiversions, in its words (the diagnostic's name), with
     /// the note its other place carries.
@@ -1526,6 +1535,7 @@ impl SemanticErrorKind {
             | Self::ExcessiveRegsave(_) => Some(DiagnosticGroup::ExcessiveRegsave),
             | Self::IgnoredAttribute
             | Self::IgnoredConvention
+            | Self::ConventionOnObject
             | Self::IgnoredParsingType
             | Self::WeakrefWithoutAlias
             | Self::UselessAlignment
@@ -1538,6 +1548,7 @@ impl SemanticErrorKind {
             | Self::DllImportDropped | Self::DllExportAdded =>
                 Some(DiagnosticGroup::InconsistentDllimport),
             | Self::CallAttributeWarning => Some(DiagnosticGroup::AttributeWarning),
+            | Self::CastCallingConvention => Some(DiagnosticGroup::CastCallingConvention),
             | Self::PsAbi => Some(DiagnosticGroup::Psabi),
             | Self::Deprecated => Some(DiagnosticGroup::DeprecatedDeclarations),
             | Self::ImmediateOutOfRange { .. } => Some(DiagnosticGroup::ArgumentOutsideRange),
@@ -1649,6 +1660,9 @@ impl SemanticErrorKind {
             | Self::ReservedPriority => "reserved priority",
             | Self::AttributeSubject => "not a function or global variable",
             | Self::InvalidTargetAttribute => "invalid target attribute",
+            | Self::ConventionMismatch => "calling convention mismatch",
+            | Self::CastCallingConvention => "cast between incompatible calling conventions",
+            | Self::ConventionOnObject => "calling convention on no function type",
             | Self::AttributeError => "invalid attribute",
             | Self::Multiversion(_) => "invalid version of a multiversioned function",
             | Self::InvalidAllocSizeAttribute => "invalid alloc_size attribute",
@@ -1984,6 +1998,9 @@ impl SemanticErrorKind {
             | Self::AttributeWarning(_)
             | Self::AttributeError
             | Self::InvalidTargetAttribute
+            | Self::ConventionMismatch
+            | Self::CastCallingConvention
+            | Self::ConventionOnObject
             | Self::Multiversion(_)
             | Self::AllocSizeAttribute(_)
             | Self::InvalidAllocSizeAttribute
@@ -2084,6 +2101,7 @@ impl SemanticErrorKind {
                     | crate::configuration::DiagnosticGroup::PointerCompare => "comparison between pointer and zero character constant",
                     | crate::configuration::DiagnosticGroup::NullConversion => "implicit conversion of nullptr constant to bool",
                     | crate::configuration::DiagnosticGroup::PointerBoolConversion => "address always evaluates to true in a boolean context",
+                    | crate::configuration::DiagnosticGroup::CastCallingConvention => "cast between incompatible calling conventions",
                     | crate::configuration::DiagnosticGroup::VoidPtrDereference => "dereferencing void pointer",
                     | crate::configuration::DiagnosticGroup::Nonnull => "null passed to a callee that requires a non-null argument",
                     | crate::configuration::DiagnosticGroup::PointerSign => "conversion between pointers to integer types with different sign",
@@ -3816,6 +3834,21 @@ impl SemanticErrorKind {
                 "GCC Common Function Attributes, alloc_size: one or two operands, each an integer \
                  constant naming an integer parameter, counted from one",
             ),
+            | Self::ConventionOnObject => (
+                "calling convention on no function type",
+                "Clang and GCC -Wignored-attributes / -Wattributes: a calling convention belongs \
+                 to a function type, and the declarator declares none, so it is ignored",
+            ),
+            | Self::CastCallingConvention => (
+                "cast between incompatible calling conventions",
+                "Clang -Wcast-calling-convention: a call through the pointer uses the other \
+                 convention than the function's definition, so the call may fail at run time",
+            ),
+            | Self::ConventionMismatch => (
+                "calling convention mismatch",
+                "Clang Attributes Reference, \"Calling Conventions\": a redeclaration takes the \
+                 calling convention and regparm of the earlier declaration, or writes the same",
+            ),
             | Self::InvalidTargetAttribute => (
                 "invalid target attribute",
                 "GCC x86 Function Attributes, target: the text lists features and options GCC \
@@ -4074,8 +4107,10 @@ impl SemanticErrorKind {
             | Self::Deprecated
             | Self::Unavailable
             | Self::IgnoredDiscard(_)
-            // `checkNewAttributesAfterDef` names the attribute's place.
+            // `checkNewAttributesAfterDef` names the attribute's place, and
+            // `Sema::CheckCallingConvAttr` a convention's.
             | Self::AttributeAfterDefinition
+            | Self::IgnoredConvention
             | Self::JumpIntoSehBlock
             | Self::SwitchIntoSehBlock
             | Self::IndirectJumpSehBlock
@@ -4259,6 +4294,10 @@ impl SemanticError {
                     format_in!(arena, "'{name}' attribute ignored when parsing type"),
                     Some("ignored-attributes"),
                 )),
+            | (F::Clang, SemanticErrorKind::ConventionOnObject) =>
+                return Some((format_in!(arena, "{name}"), Some("ignored-attributes"))),
+            | (F::Gcc, SemanticErrorKind::ConventionOnObject) =>
+                return Some((format_in!(arena, "{name}"), Some("attributes"))),
             | (F::Clang, SemanticErrorKind::IgnoredConvention) =>
                 return Some((
                     format_in!(
@@ -4285,6 +4324,12 @@ impl SemanticError {
                     ""
                 };
                 let message = format_in!(arena, "'{name}' {scoped}attribute directive ignored");
+                return Some((message, Some("attributes")));
+            },
+            // GCC ignores `cdecl`, `stdcall`, `fastcall` and `thiscall` on
+            // x86-64 outside Windows, and names them so.
+            | (F::Gcc, SemanticErrorKind::IgnoredConvention) => {
+                let message = format_in!(arena, "'{name}' attribute ignored");
                 return Some((message, Some("attributes")));
             },
             | (F::Gcc, SemanticErrorKind::UnknownStatementAttribute) => {
@@ -4704,7 +4749,8 @@ impl SemanticError {
                 | SemanticErrorKind::PointerConstraint(
                     crate::configuration::DiagnosticGroup::IntConversion
                     | crate::configuration::DiagnosticGroup::CompareDistinctPointerTypes
-                    | crate::configuration::DiagnosticGroup::PointerTypeMismatch,
+                    | crate::configuration::DiagnosticGroup::PointerTypeMismatch
+                    | crate::configuration::DiagnosticGroup::GccConditionalPointerMismatch,
                 ),
                 Some(words),
             ) => arena.alloc_str(words),
@@ -4837,6 +4883,9 @@ impl ToDiagnostic for SemanticError {
                 | SemanticErrorKind::AttributeWarning(_)
                 | SemanticErrorKind::AttributeError
                 | SemanticErrorKind::InvalidTargetAttribute
+                | SemanticErrorKind::ConventionMismatch
+                | SemanticErrorKind::CastCallingConvention
+                | SemanticErrorKind::ConventionOnObject
                 | SemanticErrorKind::NonstringPlacement(_)
                 | SemanticErrorKind::TypePositionAttribute(..)
                 | SemanticErrorKind::Multiversion(_)
@@ -5218,6 +5267,8 @@ impl GetSeverity for SemanticError {
                 | SemanticErrorKind::WeakrefWithoutAlias
                 | SemanticErrorKind::CpuFeatureUnknown
                 | SemanticErrorKind::IgnoredConvention
+                | SemanticErrorKind::CastCallingConvention
+                | SemanticErrorKind::ConventionOnObject
                 | SemanticErrorKind::IgnoredParsingType
                 | SemanticErrorKind::ExcessiveRegsave(_)
                 | SemanticErrorKind::ReservedPriority

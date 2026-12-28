@@ -57,6 +57,7 @@ fn spell(unit: &SemanticTranslationUnit<'_>, context: &Context<'_>, ty: TypeId) 
             parameters,
             prototype,
             variadic,
+            ..
         } => {
             assert!(prototype);
             let mut text = format!("{} (", spell(unit, context, result));

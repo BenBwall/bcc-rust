@@ -734,6 +734,7 @@ fn implicit_library_declarations_retain_prototypes_and_warn_once() {
                                 parameters,
                                 prototype,
                                 variadic,
+                                ..
                             } = unit.types.nodes[binding(name).ty.index]
                             else {
                                 panic!("function expected");
@@ -767,7 +768,7 @@ fn implicit_library_declarations_retain_prototypes_and_warn_once() {
                             }
                         }
                         assert!(
-                            matches!(unit.types.nodes[binding("outside").ty.index], TypeKind::Function {result, prototype:false, parameters:[], variadic:false} if unit.types.nodes[result.index] == TypeKind::Scalar(Scalar::Int))
+                            matches!(unit.types.nodes[binding("outside").ty.index], TypeKind::Function {result, prototype:false, parameters:[], variadic:false, ..} if unit.types.nodes[result.index] == TypeKind::Scalar(Scalar::Int))
                         );
                         let diagnostics = context.take_pending_errors();
                         let warnings: Vec<_> = diagnostics

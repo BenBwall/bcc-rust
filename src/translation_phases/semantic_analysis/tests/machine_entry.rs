@@ -176,13 +176,15 @@ fn attributes_of_the_wrong_things_are_ignored_and_arguments_refused() {
             diagnostics("__attribute__((interrupt)) int x;", identity, true),
             [(SemanticErrorKind::IgnoredAttribute, 1)]
         );
+        // Both compilers keep it with a function type and say so of an
+        // object: "only applies to function types".
         assert_eq!(
             diagnostics(
                 "__attribute__((no_caller_saved_registers)) int x;",
                 identity,
                 true
             ),
-            [(SemanticErrorKind::IgnoredAttribute, 1)]
+            [(SemanticErrorKind::ConventionOnObject, 1)]
         );
         assert_eq!(
             diagnostics(
