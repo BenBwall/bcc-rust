@@ -449,4 +449,16 @@ fn gcc_ignores_noreturn_after_an_excluding_attribute() {
         ),
         plain
     );
+    // GCC ignores `malloc` on a function not returning a pointer, which
+    // then excludes nothing.
+    assert_ne!(
+        kinds(
+            "__attribute__((malloc, noreturn)) int f(void) { return 0; }\n",
+            CompilerIdentity::Gcc
+        ),
+        kinds(
+            "__attribute__((malloc)) int f(void) { return 0; }\n",
+            CompilerIdentity::Gcc
+        )
+    );
 }
