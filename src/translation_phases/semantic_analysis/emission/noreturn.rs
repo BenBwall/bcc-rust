@@ -37,10 +37,8 @@ use super::super::{
     BindingOrigin,
     ExtendedType,
     Linkage,
-    Scalar,
     ScopeKind,
     SpecifierExtension,
-    SpecifierExtensionKind,
     SyntaxOperand,
     TypeId,
     TypeKind,
@@ -49,7 +47,6 @@ use super::super::{
 use crate::{
     builtins::BuiltinId,
     translation_phases::parsing::{
-        AttributeSyntax,
         declaration_syntax::{
             DeclarationSpecifiers,
             Declarator,
@@ -423,12 +420,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // The type walks run only when the declaration names the fact, so
         // deep pointer chains cost nothing elsewhere.
         let levels = self.noreturn_levels(spec, spec.extensions, Some(declarator), 0);
-        // GCC ignores a `noreturn` attribute written after one it excludes.
-        let excluded = data.kind == BindingKind::Function
-            && self.gcc_identity()
-            && self.noreturn_excluded(spec, declarator, data.ty);
-        let own = levels.own && !excluded && self.holds_function_type(data.ty);
-        let result = levels.result && !excluded && self.result_holds_function_type(data.ty);
+        let own = levels.own && self.holds_function_type(data.ty);
+        let result = levels.result && self.result_holds_function_type(data.ty);
         let builtin = data.kind == BindingKind::Function
             && previous.is_none()
             && self.builtin_longjmp(binding);
@@ -580,7 +573,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // The function derivations nearer the name than each declarator's
         // pointers.
         let mut functions = 0;
-        let gcc = self.gcc_identity();
         for current in chain.iter().rev() {
             for direct in current.kind {
                 match *direct {
@@ -592,42 +584,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     | _ => {},
                 }
             }
-            // GCC passes a GNU `noreturn` written after the `*` nearest a
-            // function declarator on to that function, the derivation just
-            // outside the pointer (`ATTR_FLAG_FUNCTION_NEXT` in
-            // `grokdeclarator`); Clang gives it the function type the
-            // pointer points to.
-            // GNU extension: GCC manual, "Attribute Syntax".
-            let function_next = current
-                .kind
-                .iter()
-                .rev()
-                .find(|direct| {
-                    matches!(
-                        direct,
-                        DirectDeclarator::Array { .. }
-                            | DirectDeclarator::Function { .. }
-                            | DirectDeclarator::KAndRStyleFunction { .. }
-                    )
-                })
-                .is_some_and(|direct| !matches!(direct, DirectDeclarator::Array { .. }));
-            let nearest = current.pointer.levels.len().saturating_sub(1);
-            for (index, level) in current.pointer.levels.iter().enumerate() {
-                if !self.noreturn_written(level.attributes) {
-                    continue;
+            for level in current.pointer.levels {
+                if self.noreturn_written(level.attributes) {
+                    levels.add(functions);
                 }
-                let passed_on = gcc
-                    && function_next
-                    && index == nearest
-                    && std::iter::successors(level.attributes, |item| item.next).any(|item| {
-                        matches!(
-                            item.kind,
-                            SpecifierExtensionKind::Attributes(list)
-                                if list.syntax == AttributeSyntax::Gnu
-                                    && self.noreturn_specifier(list).0
-                        )
-                    });
-                levels.add(if passed_on { functions - 1 } else { functions });
             }
         }
         let specified = match spec.type_specifiers {
@@ -656,48 +616,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             levels.add(level + functions);
         }
         levels
-    }
-
-    /// Whether the declaration of a function of type `ty` with specifiers
-    /// `spec` and `declarator` writes a GNU `noreturn` attribute after one
-    /// GCC 14 excludes it with and applies (`attr_noreturn_exclusions`:
-    /// `const`, `pure` and `returns_twice` always; `malloc`, `alloc_size`
-    /// and `alloc_align` on a function returning a pointer, as GCC ignores
-    /// them on any other; `warn_unused_result` on one not returning
-    /// `void`), which GCC then ignores; the attributes are read in source
-    /// order.
-    /// GNU extension: GCC manual, "Common Function Attributes", `noreturn`.
-    fn noreturn_excluded(
-        &self,
-        spec: DeclarationSpecifiers<'tu>,
-        declarator: Declarator<'tu>,
-        ty: TypeId,
-    ) -> bool {
-        let result = match self.types.nodes[ty.index] {
-            | TypeKind::Function { result, .. } => {
-                let result = self.types.non_atomic(result).unqualified();
-                Some(self.types.nodes[result.index])
-            },
-            | _ => None,
-        };
-        let pointer = matches!(result, Some(TypeKind::Pointer(_)));
-        let void = matches!(result, Some(TypeKind::Scalar(Scalar::Void)));
-        let mut excluding = false;
-        for list in self.declaration_attribute_lists(spec.extensions, Some(declarator)) {
-            if list.recovered || list.syntax == AttributeSyntax::Msvc {
-                continue;
-            }
-            for (_, name) in super::super::attributes::known_names(list, self.context) {
-                match name {
-                    | "const" | "pure" | "returns_twice" => excluding = true,
-                    | "alloc_align" | "alloc_size" | "malloc" if pointer => excluding = true,
-                    | "warn_unused_result" if !void => excluding = true,
-                    | "noreturn" if self.noreturn_specifier(list).0 => return excluding,
-                    | _ => {},
-                }
-            }
-        }
-        false
     }
 
     /// Whether `ty` is a function type, or a pointer to or array of one,
