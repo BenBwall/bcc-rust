@@ -36,8 +36,10 @@ use super::super::{
         SpecifierExtension,
         SpecifierExtensionKind,
         SyntaxOperand,
+        TypeKind,
         TypeName,
         TypeSpecifiers,
+        facts::EntityId,
         types::TagKind,
     },
     catalog::{
@@ -65,6 +67,19 @@ pub(in crate::translation_phases::semantic_analysis) enum TypeMark<'s> {
     Attribute(&'s str, MarkCarrier, Path),
     /// A structure, union or enumeration the type reaches, by tag index.
     Tag(usize, Path),
+    /// An attribute of the typedef the declaration's specifiers name,
+    /// which GCC gives a function the declaration declares
+    /// (`TypeLevel::Specifier`).
+    Specifier(&'s str),
+    /// An attribute in a GNU list after the `*` of the declared function's
+    /// result, which GCC passes on to the function or keeps on the pointer
+    /// (`catalog::gcc_result_pointer_reaches`); `None`, refused, for one
+    /// after another `*`, which GCC ignores, a GNU list after a `*` or
+    /// inside parentheses elsewhere in the declarator
+    /// (`declared_type_list`), and a type bcc does not read the attributes
+    /// of (`__auto_type`, `typeof` of an expression or of a function with
+    /// attributes).
+    ResultPointer(Option<&'s str>),
 }
 
 /// A step from a type to a type in it.
@@ -101,6 +116,11 @@ impl Path {
             }
         }
         Self { steps }
+    }
+
+    /// Whether the path goes through a parameter's type.
+    fn in_parameter(self) -> bool {
+        self.steps.contains(&Some(Step::Parameter))
     }
 
     /// Where the type this path reaches is.
@@ -145,7 +165,20 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         self.attributes.copy_marking = None;
         match self.bindings[binding].kind {
             | BindingKind::Typedef => {
-                for list in self.declaration_attribute_lists(specifiers.extensions, declarator) {
+                let lists = self.declaration_attribute_lists(specifiers.extensions, declarator);
+                // Only the typedef's own lists are its declaration's; a list in
+                // a type position is that type's (a mark above).
+                let typed = self.type_attribute_lists(specifiers.extensions, declarator);
+                let mut declared = ArenaVec::new_in(self.scratch);
+                declared.extend(
+                    lists
+                        .iter()
+                        .copied()
+                        .filter(|&list| !typed.iter().any(|&(typed, _)| std::ptr::eq(typed, list))),
+                );
+                let own = self.scratch.alloc_slice_copy(&declared);
+                _ = self.attributes.copy_typedef_lists.insert(binding, own);
+                for list in lists {
                     for written in self.written_attributes(list) {
                         marks.push(TypeMark::Attribute(
                             written.name,
@@ -159,6 +192,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             | BindingKind::Function | BindingKind::Object => {
                 let entity = self.entity_of(binding);
+                self.specifier_marks_of(specifiers, entity, &mut marks);
                 if let Some(&earlier) = self.attributes.copy_marks.get(&entity) {
                     marks.extend_from_slice(earlier);
                 }
@@ -202,17 +236,22 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// attribute at a level GCC's `copy` reads.
     pub(super) fn copy_type_carries(&mut self, source: usize) -> bool {
         let (kind, marks) = self.source_marks(source);
-        marks.iter().any(|&mark| {
-            catalog::gcc_copy_reads(kind, mark_path(mark).level()) != Some(false)
-                && self.mark_carries(mark)
+        marks.iter().any(|&mark| match mark {
+            // One GCC passes on is among the function's own lists; one bcc
+            // refuses carries what is not measured.
+            | TypeMark::ResultPointer(name) => name.is_none(),
+            | _ =>
+                catalog::gcc_copy_reads(kind, self.mark_level(source, mark)) != Some(false)
+                    && self.mark_carries(mark),
         })
     }
 
     /// Whether every attribute the type of `source` carries at a level
     /// GCC's `copy` reads is, where it is written, a class GCC 14's effect
-    /// list measured for a variable's `copy` onto `destination`
-    /// (`catalog::gcc_copy_type_measured`): bcc refuses every other, and
-    /// from a function anything its own type carries.
+    /// list measured for a `copy` onto `destination`
+    /// (`catalog::gcc_copy_type_measured`): bcc refuses every other; from a
+    /// function, anything its own type carries, and an attribute after its
+    /// result's `*` that GCC keeps on the pointer.
     pub(super) fn copy_type_measured(
         &mut self,
         source: usize,
@@ -221,11 +260,22 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let (kind, marks) = self.source_marks(source);
         let object = kind == CopySource::Object;
         marks.iter().all(|&mark| {
-            let level = mark_path(mark).level();
+            if let TypeMark::ResultPointer(name) = mark {
+                // One GCC passes on to the function is among the function's
+                // own lists, which carry it.
+                return name.is_some_and(catalog::gcc_result_pointer_reaches);
+            }
+            let level = self.mark_level(source, mark);
             match catalog::gcc_copy_reads(kind, level) {
                 | Some(false) => true,
                 | None => !self.mark_carries(mark),
                 | Some(true) => match mark {
+                    | TypeMark::Specifier(name) => catalog::gcc_copy_type_measured(
+                        name,
+                        MarkCarrier::Typedef,
+                        level,
+                        destination,
+                    ),
                     | TypeMark::Attribute(name, carrier, _) =>
                         object && catalog::gcc_copy_type_measured(name, carrier, level, destination),
                     | TypeMark::Tag(tag, _) => {
@@ -239,9 +289,93 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                                 && catalog::gcc_copy_type_measured(name, carrier, level, destination)
                         })
                     },
+                    | TypeMark::ResultPointer(_) => true,
                 },
             }
         })
+    }
+
+    /// The alignment the typedef the declaration specifiers of function
+    /// `source` name asks for, which GCC's `copy` carries from it (0 for
+    /// none).
+    pub(super) fn copy_specifier_alignment(&mut self, source: usize) -> u32 {
+        let entity = self.entity_of(source);
+        self.attributes
+            .copy_specifier_alignments
+            .get(&entity)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Where `mark` is in the type of `source`: a mark on the declared type
+    /// itself of a variable of pointer type is on that pointer type, which
+    /// GCC's `copy` does not read; but GCC gives an attribute that needs a
+    /// function type, written on a pointer to one, to the function type it
+    /// points to, which it reads: such a mark counts as the pointee's.
+    fn mark_level(&self, source: usize, mark: TypeMark<'s>) -> TypeLevel {
+        let level = match mark {
+            | TypeMark::Attribute(_, _, path) | TypeMark::Tag(_, path) => path.level(),
+            | TypeMark::Specifier(_) | TypeMark::ResultPointer(_) => return TypeLevel::Specifier,
+        };
+        let ty = self
+            .types
+            .non_atomic(self.bindings[source].ty)
+            .unqualified();
+        match self.types.nodes[ty.index] {
+            | TypeKind::Pointer(pointee) if level == TypeLevel::Direct => {
+                let pointee = self.types.non_atomic(pointee).unqualified();
+                if matches!(self.types.nodes[pointee.index], TypeKind::Function { .. }) {
+                    TypeLevel::Pointee
+                } else {
+                    TypeLevel::PointerSelf
+                }
+            },
+            | _ => level,
+        }
+    }
+
+    /// Records the marks of the typedef the declaration specifiers
+    /// `specifiers` of `entity` name, from its own declaration, and the
+    /// alignment those ask for.
+    fn specifier_marks_of(
+        &mut self,
+        specifiers: DeclarationSpecifiers<'tu>,
+        entity: EntityId,
+        marks: &mut ArenaVec<'s, TypeMark<'s>>,
+    ) {
+        let TypeSpecifiers::TypedefName(name) = specifiers.type_specifiers else {
+            return;
+        };
+        let Some(lists) = self
+            .lookup(Namespace::Ordinary, name.name)
+            .and_then(|entry| {
+                self.attributes
+                    .copy_typedef_lists
+                    .get(&entry.binding)
+                    .copied()
+            })
+        else {
+            return;
+        };
+        let mut alignment = 0;
+        for &list in lists {
+            alignment = alignment.max(self.written_attribute_alignment(list));
+            for written in self.written_attributes(list) {
+                marks.push(TypeMark::Specifier(written.name));
+            }
+        }
+        if alignment != 0 {
+            let earlier = self
+                .attributes
+                .copy_specifier_alignments
+                .get(&entity)
+                .copied()
+                .unwrap_or(0);
+            _ = self
+                .attributes
+                .copy_specifier_alignments
+                .insert(entity, earlier.max(alignment));
+        }
     }
 
     /// The kind of source `source` is, and its marks.
@@ -264,7 +398,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Whether `mark` carries an attribute.
     fn mark_carries(&self, mark: TypeMark<'s>) -> bool {
         match mark {
-            | TypeMark::Attribute(..) => true,
+            | TypeMark::Attribute(..) | TypeMark::Specifier(_) | TypeMark::ResultPointer(_) => true,
             | TypeMark::Tag(tag, _) => !self.tag_attributes(tag).is_empty(),
         }
     }
@@ -338,6 +472,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | TypeMark::Attribute(name, carrier, path) =>
                     TypeMark::Attribute(name, carrier, base.join(path)),
                 | TypeMark::Tag(tag, path) => TypeMark::Tag(tag, base.join(path)),
+                | other => other,
             }));
         };
         match specifiers.type_specifiers {
@@ -392,15 +527,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             if self.bindings[binding].kind == BindingKind::Function
                                 && self.attributes.written_lists.contains_key(&entity)
                             {
-                                marks.push(TypeMark::Attribute("typeof", MarkCarrier::Other, base));
+                                marks.push(TypeMark::ResultPointer(None));
                             }
                         },
-                        | None =>
-                            marks.push(TypeMark::Attribute("typeof", MarkCarrier::Other, base)),
+                        | None => marks.push(TypeMark::ResultPointer(None)),
                     }
                 },
                 | ExtendedType::Inferred | ExtendedType::AutoType =>
-                    marks.push(TypeMark::Attribute("auto", MarkCarrier::Other, base)),
+                    marks.push(TypeMark::ResultPointer(None)),
                 | _ => {},
             },
             | _ => {},
@@ -448,6 +582,39 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             path = self.declarator_marks(group.declarator, prefix, true, marks);
         }
         let mut node = prefix;
+        // Whether the declared function's own declarator is this one, its
+        // last suffix: GCC passes a GNU list after the `*` nearest it on to
+        // the function (`ATTR_FLAG_FUNCTION_NEXT`), and ignores one after
+        // another `*`.
+        let own_function = declarator
+            .kind
+            .iter()
+            .rev()
+            .find(|direct| {
+                matches!(
+                    direct,
+                    DirectDeclarator::Array { .. }
+                        | DirectDeclarator::Function { .. }
+                        | DirectDeclarator::KAndRStyleFunction { .. }
+                )
+            })
+            .is_some_and(|direct| {
+                !matches!(direct, DirectDeclarator::Array { .. })
+                    && path == Path::default()
+                    && declarator
+                        .kind
+                        .iter()
+                        .filter(|direct| {
+                            matches!(
+                                direct,
+                                DirectDeclarator::Array { .. }
+                                    | DirectDeclarator::Function { .. }
+                                    | DirectDeclarator::KAndRStyleFunction { .. }
+                            )
+                        })
+                        .count()
+                        == 1
+            });
         for direct in declarator.kind {
             match *direct {
                 | DirectDeclarator::Attributes(list) => {
@@ -458,6 +625,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     };
                     if !declaration {
                         self.other_marks(list, node, marks);
+                        if list.syntax == AttributeSyntax::Gnu {
+                            self.declared_type_list(prefix, marks);
+                        }
                     }
                 },
                 | DirectDeclarator::MsModifier(..) => marks.push(TypeMark::Attribute(
@@ -488,10 +658,22 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | _ => {},
             }
         }
-        for level in declarator.pointer.levels {
+        let last = declarator.pointer.levels.len().saturating_sub(1);
+        for (index, level) in declarator.pointer.levels.iter().enumerate() {
             for item in std::iter::successors(level.attributes, |item| item.next) {
                 if let SpecifierExtensionKind::Attributes(list) = item.kind {
-                    self.other_marks(list, path, marks);
+                    if own_function && list.syntax == AttributeSyntax::Gnu {
+                        for written in self.written_attributes(list) {
+                            marks.push(TypeMark::ResultPointer(
+                                (index == last).then_some(written.name),
+                            ));
+                        }
+                    } else {
+                        self.other_marks(list, path, marks);
+                        if list.syntax == AttributeSyntax::Gnu {
+                            self.declared_type_list(prefix, marks);
+                        }
+                    }
                 }
             }
         }
@@ -499,6 +681,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             path = path.then(Step::Pointer);
         }
         path
+    }
+
+    /// Notes a GNU list after a `*` or inside parentheses of the declarator
+    /// of the function or variable being recorded, not a parameter's: bcc
+    /// gives its attributes to the declaration, GCC some to the type
+    /// there, which no `copy` is measured from (refused, the closed-world
+    /// rule).
+    fn declared_type_list(&self, prefix: Path, marks: &mut ArenaVec<'s, TypeMark<'s>>) {
+        if self.attributes.copy_marking.is_some() && !prefix.in_parameter() {
+            marks.push(TypeMark::ResultPointer(None));
+        }
     }
 
     /// Each attribute `list` writes, as a `MarkCarrier::Other` mark at
@@ -536,12 +729,5 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 .iter()
                 .any(|written| written.name != "copy" && !super::variable_attribute(written.name))
         })
-    }
-}
-
-/// Where `mark` is.
-fn mark_path(mark: TypeMark<'_>) -> Path {
-    match mark {
-        | TypeMark::Attribute(_, _, path) | TypeMark::Tag(_, path) => path,
     }
 }

@@ -119,6 +119,9 @@ mod tests {
         if name.starts_with("use.") {
             return use_case(name, source, &expected);
         }
+        if name.starts_with("pointer.") {
+            return pointer_case(name, source, &expected);
+        }
         let (success, assembly, stderr) = compile(source, &[]);
         let silent = name.starts_with("silent.");
         if !success {
@@ -287,6 +290,47 @@ mod tests {
             Outcome::Matched
         } else {
             Outcome::Failed(format!("{name}: GCC {expected:?}, bcc {found:?}: {stderr}"))
+        }
+    }
+
+    /// A case of an attribute after the `*` of a function's result (no
+    /// `copy`): where GCC gives it the code and diagnostics of the
+    /// attribute leading the declaration, bcc must too, so that a `copy`
+    /// carries it with the function's own attributes. Where GCC keeps it on
+    /// the pointer, a `copy` from such a function is refused, and there is
+    /// nothing to compare.
+    fn pointer_case(name: &str, source: &str, expected: &[&str]) -> Outcome {
+        let attribute = expected[0].strip_prefix("attribute ").unwrap();
+        if expected[1] != "verdict reaches" {
+            return Outcome::Matched;
+        }
+        let written = format!("__attribute__(({attribute}))");
+        let mut facts = Vec::new();
+        for (after, lead) in [(written.as_str(), ""), ("", written.as_str())] {
+            let text = source.replace("PA", after).replace("DA", lead);
+            let (success, assembly, stderr) = compile(&text, &["-O2", "-Wall"]);
+            let code: Vec<&str> = assembly
+                .lines()
+                .filter(|line| {
+                    let line = line.trim_start();
+                    !line.starts_with(".file") && !line.starts_with(".ident")
+                })
+                .collect();
+            let mut diagnostics: Vec<&str> = stderr
+                .lines()
+                .filter(|line| line.starts_with("warning:") || line.starts_with("error:"))
+                .collect();
+            diagnostics.sort_unstable();
+            facts.push((success, code.join("\n"), diagnostics.join("\n")));
+        }
+        if facts[0] == facts[1] {
+            Outcome::Matched
+        } else {
+            Outcome::Failed(format!(
+                "{name}: GCC gives the function `{attribute}` after the `*` as leading the \
+                 declaration; bcc does not ({:?} / {:?})",
+                facts[0].2, facts[1].2
+            ))
         }
     }
 

@@ -2626,6 +2626,11 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// While a declaration's marks are recorded, the function or variable
     /// it declares (`copy/marks.rs`).
     pub(super) copy_marking: Option<EntityId>,
+    /// Under GCC's identity, each typedef's own attribute lists, and the
+    /// alignment the typedef a function's or variable's declaration
+    /// specifiers name asks for, by entity (`copy/marks.rs`).
+    pub(super) copy_typedef_lists: ArenaMap<'s, usize, &'s [&'tu AttributeSpecifier<'tu>]>,
+    pub(super) copy_specifier_alignments: ArenaMap<'s, EntityId, u32>,
     /// Counts untagged records name without declaring them, which a record
     /// taking one as an anonymous member may declare (`counted_by.rs`).
     pub(super) pending_counts: ArenaVec<'s, super::counted_by::PendingCount>,
@@ -2779,6 +2784,8 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             copy_tag_specifiers: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             copy_tag_names: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             copy_marking: None,
+            copy_typedef_lists: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            copy_specifier_alignments: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             pending_counts: ArenaVec::new_in(scratch),
             refusals: ArenaVec::new_in(scratch),
             conventions: ArenaVec::new_in(scratch),

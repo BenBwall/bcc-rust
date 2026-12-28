@@ -860,10 +860,20 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
         }
         self.attributes.type_position = None;
+        // A list in a type position gives its attributes to that type,
+        // which a `copy` reads only where GCC reads that type
+        // (`copy/marks.rs`), not to the declaration.
         if self.gcc_identity()
             && let Subject::Function { binding, .. } | Subject::Object { binding, .. } = subject
         {
-            self.record_written_lists(binding, &lists);
+            let mut declared = ArenaVec::new_in(self.scratch);
+            declared.extend(
+                lists
+                    .iter()
+                    .copied()
+                    .filter(|&list| !typed.iter().any(|&(typed, _)| std::ptr::eq(typed, list))),
+            );
+            self.record_written_lists(binding, &declared);
         }
         self.finish_optimize(subject);
         self.pragma_target_attribute(subject, false);

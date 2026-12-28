@@ -619,7 +619,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if block || matches!(self.attribute_entity(subject), Some((_, Some(_)))) {
             let noreturn = kind == CopyKind::Function
                 && self.functions.emission.noreturn.contains_key(&source);
-            if !noreturn && self.copies_after_definition(source, kind, &lists) {
+            let aligned = self.bindings[source].kind == BindingKind::Function
+                && self.copy_specifier_alignment(source) != 0;
+            if !noreturn && !aligned && self.copies_after_definition(source, kind, &lists) {
                 self.handled(specifier);
             }
             return;
@@ -647,6 +649,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         if kind == CopyKind::Function {
             self.copy_noreturn(destination, source);
+            // GCC gives the function the alignment of the typedef its
+            // declaration specifiers name, as its own `aligned`.
+            let alignment = self.copy_specifier_alignment(source);
+            if alignment != 0 {
+                let entity = self.entity_of(destination);
+                let attributes = self.attributes.entity(entity);
+                attributes.code_alignment = attributes.code_alignment.max(alignment);
+            }
         }
         self.handled(specifier);
     }
@@ -1050,7 +1060,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         .iter()
                         .map(|list| self.written_attribute_alignment(list))
                         .max()
-                        .unwrap_or(0);
+                        .unwrap_or(0)
+                        .max(self.copy_specifier_alignment(source));
                     (alignment, false)
                 } else {
                     if sources.iter().any(|list| {

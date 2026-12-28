@@ -315,13 +315,18 @@ pub(in crate::translation_phases::semantic_analysis) enum MarkTag {
     Enum,
 }
 
-/// Where in the type of what `copy` names a type is: the type itself, the
-/// type it points to, an array's element (and deeper), what a pointer to a
-/// pointer, an array or a function reaches, a function's result or a
-/// parameter's type (and deeper). Every type in a type has one.
+/// Where in the type of what `copy` names a type is: the type itself (a
+/// pointer variable's own pointer type is `PointerSelf`), the type it
+/// points to, an array's element (and deeper), what a pointer to a pointer,
+/// an array or a function reaches, a function's result or a parameter's
+/// type (and deeper). Every type in a type has one. `Specifier` is the
+/// typedef the declaration's specifiers name, whose own attributes GCC
+/// gives a function it declares.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::translation_phases::semantic_analysis) enum TypeLevel {
     Direct,
+    PointerSelf,
+    Specifier,
     Pointee,
     Element,
     Pointee2,
@@ -364,6 +369,18 @@ pub(in crate::translation_phases::semantic_analysis) enum CopyDestination {
     /// name, a structure, union or enumeration specifier, an anonymous
     /// member.
     Type,
+}
+
+/// Whether an attribute `name` in a GNU list after the `*` of a function's
+/// result reaches the function, as it does written leading its declaration
+/// (`copy_types.rs`, measured by the `pointer.` cases); false where it
+/// stays on the pointer type or was not measured.
+pub(in crate::translation_phases::semantic_analysis) fn gcc_result_pointer_reaches(
+    name: &str,
+) -> bool {
+    copy_types::RESULT_POINTER
+        .iter()
+        .any(|&(measured, reaches)| measured == name && reaches)
 }
 
 /// Whether GCC 14's `copy` from a variable whose type carries the attribute

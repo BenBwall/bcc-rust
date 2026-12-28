@@ -58,7 +58,8 @@ class ReaderTests(unittest.TestCase):
             name, rest = block.split("\n", 1)
             source, expected = rest.split("--- gcc\n")
             self.assertTrue(expected.strip(), name)
-            self.assertRegex(source, r"copy(__)?\(", name)
+            if not name.startswith("pointer."):
+                self.assertRegex(source, r"copy(__)?\(", name)
 
     def test_the_type_table_is_the_kept_cases_classes(self):
         self.assertEqual(effects.TYPE_TABLE.read_text(), effects.render_types(effects.FIXTURE.read_text()))

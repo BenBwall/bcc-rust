@@ -349,6 +349,7 @@ MARK_LEVELS = {
     "struct*": ("MarkCarrier::Tag(MarkTag::Struct)", "TypeLevel::Pointee"),
     "struct[]": ("MarkCarrier::Tag(MarkTag::Struct)", "TypeLevel::Element"),
     "typedef": ("MarkCarrier::Typedef", "TypeLevel::Direct"),
+    "specifier": ("MarkCarrier::Typedef", "TypeLevel::Specifier"),
 }
 # Which levels of its source's type GCC's `copy` reads: a packed structure
 # at one level of a variable's or a function's type, copied onto a pointer
@@ -370,18 +371,125 @@ LEVEL_PROBES = {
     "object.pointee_result.tag": "struct P (*src)(void);",
     "object.pointee_parameter.pointer": "void (*src)(struct P *);",
     "object.pointee_parameter.tag": "void (*src)(struct P);",
+    "object.specifier.aligned": "typedef int AI __attribute__((aligned(64)));\nAI *src;",
     "function.result.pointer": "struct P *src(void);",
     "function.result.tag": "struct P src(void);",
     "function.parameter.pointer": "void src(struct P *);",
     "function.parameter.tag": "void src(struct P);",
     "function.parameter.typedef": "typedef struct P *PP;\nvoid src(PP);",
-    "function.parameter.declaration": "void src(struct P *a __attribute__((unused)), int b __attribute__((packed)));",
+    "function.parameter.declaration": "void src(struct P *a __attribute__((unused)));",
+    "function.specifier.aligned": "typedef int AI __attribute__((aligned(64)));\nAI *src(void);",
+    "function.specifier.aligned_value": "typedef int AI __attribute__((aligned(64)));\nAI src(void);",
+}
+# The second detector: `unused` written on the type at a level (a standard
+# attribute after the specifier or the `*`), which GCC keeps among the
+# type's attributes; a copy that reads it silences -Wunused-variable on a
+# local, or -Wunused-function on a static function, as written `unused`
+# does (`attribute.level.` cases).
+LEVEL_UNUSED = {
+    "object.direct": "int [[gnu::unused]] src;",
+    "object.pointee": "int [[gnu::unused]] *src;",
+    "object.pointer_self": "int * [[gnu::unused]] src;",
+    "object.element": "int [[gnu::unused]] src[2];",
+    "object.pointee2": "int [[gnu::unused]] **src;",
+    "object.pointee_element": "int [[gnu::unused]] (*src)[2];",
+    "object.pointee_result": "int [[gnu::unused]] (*src)(void);",
+    "object.pointee_parameter": "void (*src)(int [[gnu::unused]]);",
+    "function.result": "int [[gnu::unused]] src(void);",
+    "function.parameter": "void src(int [[gnu::unused]]);",
 }
 LEVEL_NAMES = {
-    "direct": "Direct", "pointee": "Pointee", "element": "Element", "pointee2": "Pointee2",
-    "pointee_element": "PointeeElement", "pointee_result": "PointeeResult",
+    "direct": "Direct", "pointee": "Pointee", "pointer_self": "PointerSelf", "element": "Element",
+    "pointee2": "Pointee2", "pointee_element": "PointeeElement", "pointee_result": "PointeeResult",
     "pointee_parameter": "PointeeParameter", "result": "Result", "parameter": "Parameter",
+    "specifier": "Specifier",
 }
+# Every level of each kind of source must be probed by a detector GCC
+# accepts there; the generator fails otherwise.
+REQUIRED_LEVELS = (
+    [("object", level) for level in ("direct", "pointee", "pointer_self", "element", "pointee2", "pointee_element",
+                                     "pointee_result", "pointee_parameter", "specifier")]
+    + [("function", level) for level in ("direct", "result", "parameter", "specifier")])
+# A detector GCC ignores where it is written shows nothing: such a probe
+# fails the generator.
+DETECTOR_IGNORED = re.compile(r"attribute (directive )?ignored|does not apply|only applies")
+FAILURES = []
+
+# Attributes on a typedef the declaration specifiers of a function source
+# name: GCC gives the function the typedef's declaration attributes, and its
+# copy carries them (`specifier.` cases onto a member, `symbol.specifier.`
+# onto a function). A case where GCC's copy changes a diagnostic is not
+# kept, so that bcc refuses it.
+SPECIFIER_ATTRIBUTES = {
+    "aligned_64": "aligned(64)", "aligned_8": "aligned(8)", "aligned_2": "aligned(2)", "packed": "packed",
+    "may_alias": "may_alias", "deprecated": "deprecated", "unused": "unused", "vector_size": "vector_size(16)",
+    "mode": "mode(DI)", "warn_if_not_aligned": "warn_if_not_aligned(64)", "visibility": 'visibility("hidden")',
+    "cold": "cold", "used": "used", "noinit": "noinit", "hardbool": "hardbool",
+}
+
+
+def specifier_cases():
+    cases = {}
+    for key, attribute in SPECIFIER_ATTRIBUTES.items():
+        typedef = f"typedef int T __attribute__(({attribute}));\nT *src(void);\n"
+        cases[f"specifier.{key}.member"] = (
+            typedef + "struct D { char c; __attribute__((copy(src))) char *m; };\n"
+            "int R0 = __builtin_offsetof(struct D, m);\nint R1 = sizeof(struct D);\n")
+        cases[f"symbol.specifier.{key}"] = typedef + "__attribute__((copy(src))) int *dst(void) { return 0; }\n"
+    return cases
+
+
+# Attributes written in a GNU list after the `*` of a function's result: GCC
+# passes those a declaration or a function type needs on to the function
+# (`ATTR_FLAG_FUNCTION_NEXT`) and keeps the others on the pointer type. Each
+# `pointer.` case compiles the unit with the list after the `*` (`PA`) and
+# with it leading the declaration (`DA`), and records whether GCC gives both
+# the same code and diagnostics ("reaches") or not ("stays"). A copy from a
+# function with one that stays is refused (`RESULT_POINTER`).
+POINTER_ATTRIBUTES = [
+    "noreturn", "warn_unused_result", "weak", 'visibility("hidden")', 'section(".gs")', "cold", "hot", "used",
+    "noinline", "always_inline", "nonnull", "returns_nonnull", "malloc", "alloc_size(2)", "const", "pure",
+    "deprecated", "unused", "aligned(64)", "noipa", "no_instrument_function", "nothrow", "leaf", "format_arg(1)",
+    "format(printf, 1, 2)", "externally_visible", "retain", "noclone", "flatten", "sentinel", "unavailable",
+    "ms_abi", "sysv_abi", 'error("e")', 'warning("w")', "assume_aligned(16)", "alloc_align(2)",
+    "may_alias", "access(read_only, 1)", "nonstring", "stack_protect", "no_stack_protector",
+]
+POINTER_POSITIONS = {
+    "star": "{decl} char * {after} f(const char *p, ...);\nchar *f(const char *p, ...) {{ return (char *)p; }}\n",
+    "star2": "{decl} char ** {after} f(const char *p, ...);\nchar **f(const char *p, ...) {{ return (char **)p; }}\n",
+    "star_const": ("{decl} char * const {after} f(const char *p, ...);\n"
+                   "char *const f(const char *p, ...) {{ return (char *)p; }}\n"),
+    "typedef_base": ("typedef char C;\n{decl} C * {after} f(const char *p, ...);\n"
+                     "C *f(const char *p, ...) {{ return (C *)p; }}\n"),
+    "function_pointer": ("{decl} void (* {after} f(const char *p, ...))(void);\n"
+                         "void (*f(const char *p, ...))(void) {{ return 0; }}\n"),
+}
+POINTER_USE = "int g;\nint h(void) { f(\"%d\", 1); g = 42; return 0; }\n"
+POINTER_OPTIONS = ["-O2", "-Wall"]
+
+
+def pointer_cases():
+    cases = {}
+    for attribute in POINTER_ATTRIBUTES:
+        key = re.sub(r"\W+", "_", attribute).strip("_")
+        for position, template in POINTER_POSITIONS.items():
+            cases[f"pointer.{key}.{position}"] = (attribute, template.format(after="PA", decl="DA") + POINTER_USE)
+    return cases
+
+
+def pointer_variant(source, attribute, after):
+    """`source` with `attribute` after the `*` (`after`) or leading the
+    declaration."""
+    written = f"__attribute__(({attribute}))"
+    return source.replace("PA", written if after else "").replace("DA", "" if after else written)
+
+
+def compiled_facts(result):
+    """The code and diagnostics of a compilation, without locations."""
+    code = [line for line in result.stdout.splitlines() if not re.match(r"\s*\.(file|ident)\b", line)]
+    diagnostics = sorted(re.sub(r"^[^:]*:\d+:\d+: ", "", line) for line in result.stderr.splitlines()
+                         if "warning:" in line or "error:" in line)
+    return code, diagnostics
 
 
 def level_cases():
@@ -393,14 +501,18 @@ def level_cases():
 def level_rows(text):
     """(source kind, level, read) for each level the kept cases of the
     effect list `text` probe: read where any probe of it shows GCC's copy
-    reading it."""
+    reading it. A packed or aligned detector moves the member from offset
+    8; an `unused` one gives the written attribute's diagnostics."""
     reads = {}
     for block in text.split("=== ")[1:]:
         name, rest = block.split("\n", 1)
         rows = rest.split("--- gcc\n")[1].splitlines()
         if name.startswith("level."):
             kind, level = name.split(".")[1:3]
-            read = rows[0] == "values 1"
+            read = rows[0] != "values 8"
+        elif name.startswith("attribute.level."):
+            kind, level = name.split(".")[2:4]
+            read = "verdict written" in rows
         elif name == "attribute.format_typedef":
             kind, level, read = "function", "direct", "verdict written" in rows
         else:
@@ -408,6 +520,28 @@ def level_rows(text):
         key = (kind.capitalize(), LEVEL_NAMES[level])
         reads[key] = reads.get(key, False) or read
     return sorted((kind, level, read) for (kind, level), read in reads.items())
+
+
+def missing_levels(text):
+    """The required (source kind, level) pairs no kept probe covers."""
+    covered = {(kind, level) for kind, level, _ in level_rows(text)}
+    return [(kind, level) for kind, level in REQUIRED_LEVELS
+            if (kind.capitalize(), LEVEL_NAMES[level]) not in covered]
+
+
+def pointer_rows(text):
+    """(attribute name, reaches) for each attribute the `pointer.` cases
+    measured: it reaches the function only where it does in every position
+    kept."""
+    reaches = {}
+    for block in text.split("=== ")[1:]:
+        name, rest = block.split("\n", 1)
+        if not name.startswith("pointer."):
+            continue
+        rows = rest.split("--- gcc\n")[1].splitlines()
+        attribute = rows[0].split(" ", 1)[1].split("(")[0]
+        reaches[attribute] = reaches.get(attribute, True) and rows[1] == "verdict reaches"
+    return sorted(reaches.items())
 
 
 def type_rows(names):
@@ -418,7 +552,7 @@ def type_rows(names):
     for name in names:
         family, source, rest = (name.split(".", 2) + ["", ""])[:3]
         marks = TYPE_MARKS.get(f"{family}.{source}")
-        if not marks:
+        if not marks and family not in ("specifier", "symbol"):
             continue
         if family == "layout":
             argument, destination = rest.split(".", 1)
@@ -429,6 +563,10 @@ def type_rows(names):
             kind = "Variable"
         elif family == "position":
             kind = "Type"
+        elif family == "specifier":
+            marks, kind = [(SPECIFIER_ATTRIBUTES[source].split("(")[0], "specifier")], "Member"
+        elif family == "symbol" and source == "specifier":
+            marks, kind = [(SPECIFIER_ATTRIBUTES[rest].split("(")[0], "specifier")], "Function"
         else:
             continue
         rows.update((attribute, place, kind) for attribute, place in marks)
@@ -461,6 +599,12 @@ def render_types(text):
             "pub(super) const LEVELS: &[(CopySource, TypeLevel, bool)] = &[\n"
             + "".join(f"    (CopySource::{kind}, TypeLevel::{level}, {str(read).lower()}),\n"
                       for kind, level, read in level_rows(text))
+            + "];\n\n"
+            "/// Whether an attribute in a GNU list after the `*` of a function's\n"
+            "/// result reaches the function, as written leading its declaration\n"
+            "/// does (the `pointer.` cases).\n"
+            "pub(super) const RESULT_POINTER: &[(&str, bool)] = &[\n"
+            + "".join(f'    ("{name}", {str(reaches).lower()}),\n' for name, reaches in pointer_rows(text))
             + "];\n")
 
 
@@ -553,6 +697,14 @@ USE_CASES = {
                   "int h(void) { return dst(1); }\n",
 }
 ATTRIBUTE_OPTIONS = ["-std=gnu2x", "-fcf-protection=none", "-fno-asynchronous-unwind-tables", "-S", "-o", "-"]
+# The `unused` detector at each level: onto a local variable from a
+# variable, onto a static function from a function.
+for _name, _source in LEVEL_UNUSED.items():
+    _destination = ("void f(void) {\n    COPY int x;\n}\n" if _name.startswith("object.")
+                    else "COPY static void dst(void) {}\n")
+    ATTRIBUTE_CASES[f"level.{_name}.unused"] = (
+        f"{_source}\n{_destination}", "__attribute__((copy(src)))", "__attribute__((unused))", ["-Wall"], "warnings")
+DETECTOR_OPTIONS = ["-std=gnu2x", "-O0", "-fcf-protection=none", "-Wall", "-S", "-o", "-"]
 
 
 def function_body(assembly, function):
@@ -810,6 +962,30 @@ def tls_row(assembly):
 
 def measure(item):
     name, case = item
+    # A level probe's detector must be one GCC takes where it is written.
+    if name.startswith(("level.", "attribute.level.")):
+        source = case if name.startswith("level.") else case[0].replace("COPY", "")
+        result = gcc(source.replace("__attribute__((copy(src)))", ""), DETECTOR_OPTIONS)
+        if result.returncode != 0 or DETECTOR_IGNORED.search(result.stderr):
+            FAILURES.append(f"{name}: GCC does not take the detector: {result.stderr.strip()}")
+    if name.startswith("pointer."):
+        attribute, source = case
+        facts = {}
+        for after in (True, False):
+            result = gcc(pointer_variant(source, attribute, after), ATTRIBUTE_OPTIONS + POINTER_OPTIONS)
+            if result.returncode != 0:
+                return name, source, None
+            facts[after] = compiled_facts(result)
+        verdict = "reaches" if facts[True] == facts[False] else "stays"
+        return name, source, [f"attribute {attribute}", f"verdict {verdict}"]
+    if name.startswith(("specifier.", "symbol.specifier.")):
+        # A copy whose diagnostics differ from the unit's without it is
+        # not kept: bcc refuses it.
+        plain = case.replace("__attribute__((copy(src))) ", "")
+        warned = [gcc(text, DETECTOR_OPTIONS) for text in (case, plain)]
+        if any(result.returncode != 0 for result in warned) or (
+                compiled_facts(warned[0])[1] != compiled_facts(warned[1])[1]):
+            return name, case, None
     if name.startswith("attribute."):
         source, copy, attribute, options, fact = case
         facts = {}
@@ -877,7 +1053,8 @@ def measure(item):
 
 
 def render():
-    cases = {**layout_cases(), **level_cases(), **symbol_cases(), **shape_cases(), **code_cases(),
+    cases = {**layout_cases(), **level_cases(), **specifier_cases(), **pointer_cases(), **symbol_cases(),
+             **shape_cases(), **code_cases(),
              **{f"attribute.{name}": case for name, case in ATTRIBUTE_CASES.items()},
              **{f"use.{name}": case for name, case in USE_CASES.items()}}
     with ThreadPoolExecutor(8) as executor:
@@ -903,6 +1080,13 @@ def main():
               "# (--write regenerates it); tests/integration/gcc_copy.rs checks bcc against it.\n")
     text = header + render()
     types = render_types(text)
+    missing = missing_levels(text)
+    if FAILURES or missing:
+        for failure in FAILURES:
+            print(failure, file=sys.stderr)
+        for kind, level in missing:
+            print(f"no kept probe shows whether GCC's copy reads a {kind} source's {level} level", file=sys.stderr)
+        return 1
     if ARGS.check:
         if FIXTURE.read_text() != text:
             print(f"{FIXTURE.relative_to(ROOT)} differs from GCC 14's effects", file=sys.stderr)

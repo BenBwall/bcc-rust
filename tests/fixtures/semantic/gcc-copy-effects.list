@@ -67,6 +67,142 @@ verdict written
 gcc plain warnings=0
 gcc written warnings=1
 gcc copy warnings=1
+=== attribute.level.function.parameter.unused
+void src(int [[gnu::unused]]);
+__attribute__((copy(src))) static void dst(void) {}
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((unused))
+options -Wall
+fact warnings
+verdict plain
+gcc plain warnings=1
+gcc written warnings=0
+gcc copy warnings=1
+=== attribute.level.function.result.unused
+int [[gnu::unused]] src(void);
+__attribute__((copy(src))) static void dst(void) {}
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((unused))
+options -Wall
+fact warnings
+verdict plain
+gcc plain warnings=1
+gcc written warnings=0
+gcc copy warnings=1
+=== attribute.level.object.direct.unused
+int [[gnu::unused]] src;
+void f(void) {
+    __attribute__((copy(src))) int x;
+}
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((unused))
+options -Wall
+fact warnings
+verdict written
+gcc plain warnings=1
+gcc written warnings=0
+gcc copy warnings=0
+=== attribute.level.object.element.unused
+int [[gnu::unused]] src[2];
+void f(void) {
+    __attribute__((copy(src))) int x;
+}
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((unused))
+options -Wall
+fact warnings
+verdict plain
+gcc plain warnings=1
+gcc written warnings=0
+gcc copy warnings=1
+=== attribute.level.object.pointee.unused
+int [[gnu::unused]] *src;
+void f(void) {
+    __attribute__((copy(src))) int x;
+}
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((unused))
+options -Wall
+fact warnings
+verdict written
+gcc plain warnings=1
+gcc written warnings=0
+gcc copy warnings=0
+=== attribute.level.object.pointee2.unused
+int [[gnu::unused]] **src;
+void f(void) {
+    __attribute__((copy(src))) int x;
+}
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((unused))
+options -Wall
+fact warnings
+verdict plain
+gcc plain warnings=1
+gcc written warnings=0
+gcc copy warnings=1
+=== attribute.level.object.pointee_element.unused
+int [[gnu::unused]] (*src)[2];
+void f(void) {
+    __attribute__((copy(src))) int x;
+}
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((unused))
+options -Wall
+fact warnings
+verdict plain
+gcc plain warnings=1
+gcc written warnings=0
+gcc copy warnings=1
+=== attribute.level.object.pointee_parameter.unused
+void (*src)(int [[gnu::unused]]);
+void f(void) {
+    __attribute__((copy(src))) int x;
+}
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((unused))
+options -Wall
+fact warnings
+verdict plain
+gcc plain warnings=1
+gcc written warnings=0
+gcc copy warnings=1
+=== attribute.level.object.pointee_result.unused
+int [[gnu::unused]] (*src)(void);
+void f(void) {
+    __attribute__((copy(src))) int x;
+}
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((unused))
+options -Wall
+fact warnings
+verdict plain
+gcc plain warnings=1
+gcc written warnings=0
+gcc copy warnings=1
+=== attribute.level.object.pointer_self.unused
+int * [[gnu::unused]] src;
+void f(void) {
+    __attribute__((copy(src))) int x;
+}
+--- gcc
+copy __attribute__((copy(src)))
+written __attribute__((unused))
+options -Wall
+fact warnings
+verdict plain
+gcc plain warnings=1
+gcc written warnings=0
+gcc copy warnings=1
 === attribute.returns_nonnull
 char *src(char *) __attribute__((returns_nonnull));
 char *dst(char *) __attribute__((copy(src)));
@@ -4360,7 +4496,7 @@ int R1 = _Alignof(t);
 values 4 4
 === level.function.parameter.declaration
 struct __attribute__((packed)) P { char c; int i; };
-void src(struct P *a __attribute__((unused)), int b __attribute__((packed)));
+void src(struct P *a __attribute__((unused)));
 struct T { char c; __attribute__((copy(src))) char *m; };
 int R0 = __builtin_offsetof(struct T, m);
 --- gcc
@@ -4401,6 +4537,22 @@ struct T { char c; __attribute__((copy(src))) char *m; };
 int R0 = __builtin_offsetof(struct T, m);
 --- gcc
 values 8
+=== level.function.specifier.aligned
+struct __attribute__((packed)) P { char c; int i; };
+typedef int AI __attribute__((aligned(64)));
+AI *src(void);
+struct T { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct T, m);
+--- gcc
+values 64
+=== level.function.specifier.aligned_value
+struct __attribute__((packed)) P { char c; int i; };
+typedef int AI __attribute__((aligned(64)));
+AI src(void);
+struct T { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct T, m);
+--- gcc
+values 64
 === level.object.direct.tag
 struct __attribute__((packed)) P { char c; int i; };
 struct P src;
@@ -4487,6 +4639,1622 @@ struct T { char c; __attribute__((copy(src))) char *m; };
 int R0 = __builtin_offsetof(struct T, m);
 --- gcc
 values 8
+=== level.object.specifier.aligned
+struct __attribute__((packed)) P { char c; int i; };
+typedef int AI __attribute__((aligned(64)));
+AI *src;
+struct T { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct T, m);
+--- gcc
+values 8
+=== pointer.access_read_only_1.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute access(read_only, 1)
+verdict reaches
+=== pointer.access_read_only_1.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute access(read_only, 1)
+verdict reaches
+=== pointer.access_read_only_1.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute access(read_only, 1)
+verdict reaches
+=== pointer.access_read_only_1.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute access(read_only, 1)
+verdict reaches
+=== pointer.aligned_64.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute aligned(64)
+verdict stays
+=== pointer.aligned_64.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute aligned(64)
+verdict stays
+=== pointer.aligned_64.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute aligned(64)
+verdict stays
+=== pointer.aligned_64.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute aligned(64)
+verdict stays
+=== pointer.aligned_64.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute aligned(64)
+verdict stays
+=== pointer.alloc_align_2.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute alloc_align(2)
+verdict stays
+=== pointer.alloc_align_2.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute alloc_align(2)
+verdict reaches
+=== pointer.alloc_align_2.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute alloc_align(2)
+verdict reaches
+=== pointer.alloc_align_2.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute alloc_align(2)
+verdict reaches
+=== pointer.alloc_align_2.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute alloc_align(2)
+verdict reaches
+=== pointer.alloc_size_2.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute alloc_size(2)
+verdict stays
+=== pointer.alloc_size_2.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute alloc_size(2)
+verdict reaches
+=== pointer.alloc_size_2.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute alloc_size(2)
+verdict reaches
+=== pointer.alloc_size_2.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute alloc_size(2)
+verdict reaches
+=== pointer.alloc_size_2.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute alloc_size(2)
+verdict reaches
+=== pointer.always_inline.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute always_inline
+verdict reaches
+=== pointer.always_inline.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute always_inline
+verdict reaches
+=== pointer.always_inline.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute always_inline
+verdict reaches
+=== pointer.always_inline.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute always_inline
+verdict reaches
+=== pointer.always_inline.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute always_inline
+verdict reaches
+=== pointer.assume_aligned_16.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute assume_aligned(16)
+verdict stays
+=== pointer.assume_aligned_16.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute assume_aligned(16)
+verdict reaches
+=== pointer.assume_aligned_16.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute assume_aligned(16)
+verdict reaches
+=== pointer.assume_aligned_16.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute assume_aligned(16)
+verdict reaches
+=== pointer.assume_aligned_16.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute assume_aligned(16)
+verdict reaches
+=== pointer.cold.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute cold
+verdict stays
+=== pointer.cold.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute cold
+verdict stays
+=== pointer.cold.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute cold
+verdict stays
+=== pointer.cold.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute cold
+verdict stays
+=== pointer.cold.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute cold
+verdict stays
+=== pointer.const.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute const
+verdict reaches
+=== pointer.const.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute const
+verdict reaches
+=== pointer.const.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute const
+verdict reaches
+=== pointer.const.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute const
+verdict reaches
+=== pointer.const.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute const
+verdict reaches
+=== pointer.deprecated.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute deprecated
+verdict stays
+=== pointer.deprecated.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute deprecated
+verdict stays
+=== pointer.deprecated.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute deprecated
+verdict stays
+=== pointer.deprecated.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute deprecated
+verdict stays
+=== pointer.deprecated.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute deprecated
+verdict stays
+=== pointer.error_e.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute error("e")
+verdict reaches
+=== pointer.error_e.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute error("e")
+verdict reaches
+=== pointer.error_e.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute error("e")
+verdict reaches
+=== pointer.error_e.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute error("e")
+verdict reaches
+=== pointer.error_e.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute error("e")
+verdict reaches
+=== pointer.externally_visible.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute externally_visible
+verdict reaches
+=== pointer.externally_visible.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute externally_visible
+verdict reaches
+=== pointer.externally_visible.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute externally_visible
+verdict reaches
+=== pointer.externally_visible.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute externally_visible
+verdict reaches
+=== pointer.externally_visible.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute externally_visible
+verdict reaches
+=== pointer.flatten.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute flatten
+verdict reaches
+=== pointer.flatten.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute flatten
+verdict reaches
+=== pointer.flatten.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute flatten
+verdict reaches
+=== pointer.flatten.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute flatten
+verdict reaches
+=== pointer.flatten.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute flatten
+verdict reaches
+=== pointer.format_arg_1.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute format_arg(1)
+verdict reaches
+=== pointer.format_arg_1.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute format_arg(1)
+verdict reaches
+=== pointer.format_arg_1.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute format_arg(1)
+verdict reaches
+=== pointer.format_printf_1_2.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute format(printf, 1, 2)
+verdict stays
+=== pointer.format_printf_1_2.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute format(printf, 1, 2)
+verdict reaches
+=== pointer.format_printf_1_2.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute format(printf, 1, 2)
+verdict reaches
+=== pointer.format_printf_1_2.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute format(printf, 1, 2)
+verdict reaches
+=== pointer.format_printf_1_2.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute format(printf, 1, 2)
+verdict reaches
+=== pointer.hot.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute hot
+verdict stays
+=== pointer.hot.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute hot
+verdict stays
+=== pointer.hot.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute hot
+verdict stays
+=== pointer.hot.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute hot
+verdict stays
+=== pointer.hot.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute hot
+verdict stays
+=== pointer.leaf.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute leaf
+verdict reaches
+=== pointer.leaf.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute leaf
+verdict reaches
+=== pointer.leaf.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute leaf
+verdict reaches
+=== pointer.leaf.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute leaf
+verdict reaches
+=== pointer.leaf.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute leaf
+verdict reaches
+=== pointer.malloc.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute malloc
+verdict reaches
+=== pointer.malloc.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute malloc
+verdict reaches
+=== pointer.malloc.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute malloc
+verdict reaches
+=== pointer.malloc.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute malloc
+verdict reaches
+=== pointer.malloc.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute malloc
+verdict reaches
+=== pointer.may_alias.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute may_alias
+verdict reaches
+=== pointer.may_alias.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute may_alias
+verdict reaches
+=== pointer.may_alias.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute may_alias
+verdict reaches
+=== pointer.may_alias.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute may_alias
+verdict reaches
+=== pointer.may_alias.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute may_alias
+verdict reaches
+=== pointer.no_instrument_function.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute no_instrument_function
+verdict reaches
+=== pointer.no_instrument_function.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute no_instrument_function
+verdict reaches
+=== pointer.no_instrument_function.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute no_instrument_function
+verdict reaches
+=== pointer.no_instrument_function.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute no_instrument_function
+verdict reaches
+=== pointer.no_instrument_function.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute no_instrument_function
+verdict reaches
+=== pointer.no_stack_protector.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute no_stack_protector
+verdict reaches
+=== pointer.no_stack_protector.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute no_stack_protector
+verdict reaches
+=== pointer.no_stack_protector.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute no_stack_protector
+verdict reaches
+=== pointer.no_stack_protector.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute no_stack_protector
+verdict reaches
+=== pointer.no_stack_protector.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute no_stack_protector
+verdict reaches
+=== pointer.noclone.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute noclone
+verdict reaches
+=== pointer.noclone.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute noclone
+verdict reaches
+=== pointer.noclone.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute noclone
+verdict reaches
+=== pointer.noclone.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute noclone
+verdict reaches
+=== pointer.noclone.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute noclone
+verdict reaches
+=== pointer.noinline.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute noinline
+verdict reaches
+=== pointer.noinline.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute noinline
+verdict reaches
+=== pointer.noinline.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute noinline
+verdict reaches
+=== pointer.noinline.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute noinline
+verdict reaches
+=== pointer.noinline.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute noinline
+verdict reaches
+=== pointer.noipa.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute noipa
+verdict reaches
+=== pointer.noipa.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute noipa
+verdict reaches
+=== pointer.noipa.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute noipa
+verdict reaches
+=== pointer.noipa.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute noipa
+verdict reaches
+=== pointer.noipa.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute noipa
+verdict reaches
+=== pointer.nonnull.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute nonnull
+verdict reaches
+=== pointer.nonnull.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute nonnull
+verdict reaches
+=== pointer.nonnull.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute nonnull
+verdict reaches
+=== pointer.nonnull.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute nonnull
+verdict reaches
+=== pointer.nonnull.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute nonnull
+verdict reaches
+=== pointer.nonstring.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute nonstring
+verdict reaches
+=== pointer.nonstring.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute nonstring
+verdict reaches
+=== pointer.nonstring.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute nonstring
+verdict reaches
+=== pointer.nonstring.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute nonstring
+verdict reaches
+=== pointer.nonstring.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute nonstring
+verdict reaches
+=== pointer.noreturn.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute noreturn
+verdict reaches
+=== pointer.noreturn.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute noreturn
+verdict reaches
+=== pointer.noreturn.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute noreturn
+verdict reaches
+=== pointer.noreturn.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute noreturn
+verdict reaches
+=== pointer.noreturn.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute noreturn
+verdict reaches
+=== pointer.nothrow.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute nothrow
+verdict reaches
+=== pointer.nothrow.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute nothrow
+verdict reaches
+=== pointer.nothrow.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute nothrow
+verdict reaches
+=== pointer.nothrow.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute nothrow
+verdict reaches
+=== pointer.nothrow.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute nothrow
+verdict reaches
+=== pointer.pure.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute pure
+verdict reaches
+=== pointer.pure.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute pure
+verdict reaches
+=== pointer.pure.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute pure
+verdict reaches
+=== pointer.pure.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute pure
+verdict reaches
+=== pointer.pure.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute pure
+verdict reaches
+=== pointer.retain.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute retain
+verdict reaches
+=== pointer.retain.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute retain
+verdict reaches
+=== pointer.retain.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute retain
+verdict reaches
+=== pointer.retain.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute retain
+verdict reaches
+=== pointer.retain.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute retain
+verdict reaches
+=== pointer.returns_nonnull.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute returns_nonnull
+verdict reaches
+=== pointer.returns_nonnull.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute returns_nonnull
+verdict reaches
+=== pointer.returns_nonnull.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute returns_nonnull
+verdict reaches
+=== pointer.returns_nonnull.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute returns_nonnull
+verdict reaches
+=== pointer.section_gs.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute section(".gs")
+verdict reaches
+=== pointer.section_gs.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute section(".gs")
+verdict reaches
+=== pointer.section_gs.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute section(".gs")
+verdict reaches
+=== pointer.section_gs.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute section(".gs")
+verdict reaches
+=== pointer.section_gs.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute section(".gs")
+verdict reaches
+=== pointer.sentinel.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute sentinel
+verdict stays
+=== pointer.sentinel.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute sentinel
+verdict reaches
+=== pointer.sentinel.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute sentinel
+verdict reaches
+=== pointer.sentinel.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute sentinel
+verdict reaches
+=== pointer.sentinel.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute sentinel
+verdict reaches
+=== pointer.stack_protect.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute stack_protect
+verdict reaches
+=== pointer.stack_protect.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute stack_protect
+verdict reaches
+=== pointer.stack_protect.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute stack_protect
+verdict reaches
+=== pointer.stack_protect.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute stack_protect
+verdict reaches
+=== pointer.stack_protect.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute stack_protect
+verdict reaches
+=== pointer.sysv_abi.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute sysv_abi
+verdict reaches
+=== pointer.sysv_abi.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute sysv_abi
+verdict reaches
+=== pointer.sysv_abi.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute sysv_abi
+verdict reaches
+=== pointer.sysv_abi.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute sysv_abi
+verdict reaches
+=== pointer.sysv_abi.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute sysv_abi
+verdict reaches
+=== pointer.unused.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute unused
+verdict reaches
+=== pointer.unused.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute unused
+verdict reaches
+=== pointer.unused.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute unused
+verdict reaches
+=== pointer.unused.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute unused
+verdict reaches
+=== pointer.unused.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute unused
+verdict reaches
+=== pointer.used.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute used
+verdict reaches
+=== pointer.used.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute used
+verdict reaches
+=== pointer.used.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute used
+verdict reaches
+=== pointer.used.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute used
+verdict reaches
+=== pointer.used.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute used
+verdict reaches
+=== pointer.visibility_hidden.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute visibility("hidden")
+verdict stays
+=== pointer.visibility_hidden.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute visibility("hidden")
+verdict stays
+=== pointer.visibility_hidden.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute visibility("hidden")
+verdict stays
+=== pointer.visibility_hidden.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute visibility("hidden")
+verdict stays
+=== pointer.visibility_hidden.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute visibility("hidden")
+verdict stays
+=== pointer.warn_unused_result.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute warn_unused_result
+verdict stays
+=== pointer.warn_unused_result.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute warn_unused_result
+verdict reaches
+=== pointer.warn_unused_result.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute warn_unused_result
+verdict reaches
+=== pointer.warn_unused_result.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute warn_unused_result
+verdict reaches
+=== pointer.warn_unused_result.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute warn_unused_result
+verdict reaches
+=== pointer.warning_w.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute warning("w")
+verdict reaches
+=== pointer.warning_w.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute warning("w")
+verdict reaches
+=== pointer.warning_w.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute warning("w")
+verdict reaches
+=== pointer.warning_w.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute warning("w")
+verdict reaches
+=== pointer.warning_w.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute warning("w")
+verdict reaches
+=== pointer.weak.function_pointer
+DA void (* PA f(const char *p, ...))(void);
+void (*f(const char *p, ...))(void) { return 0; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute weak
+verdict reaches
+=== pointer.weak.star
+DA char * PA f(const char *p, ...);
+char *f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute weak
+verdict reaches
+=== pointer.weak.star2
+DA char ** PA f(const char *p, ...);
+char **f(const char *p, ...) { return (char **)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute weak
+verdict reaches
+=== pointer.weak.star_const
+DA char * const PA f(const char *p, ...);
+char *const f(const char *p, ...) { return (char *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute weak
+verdict reaches
+=== pointer.weak.typedef_base
+typedef char C;
+DA C * PA f(const char *p, ...);
+C *f(const char *p, ...) { return (C *)p; }
+int g;
+int h(void) { f("%d", 1); g = 42; return 0; }
+--- gcc
+attribute weak
+verdict reaches
 === position.function.enum_definition
 __attribute__((aligned(64))) int src(int);
 enum __attribute__((copy(src))) E { X } dst;
@@ -9860,6 +11628,110 @@ int R0 = sizeof(t);
 int R1 = _Alignof(t);
 --- gcc
 values 4 4
+=== specifier.aligned_2.member
+typedef int T __attribute__((aligned(2)));
+T *src(void);
+struct D { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct D, m);
+int R1 = sizeof(struct D);
+--- gcc
+values 8 16
+=== specifier.aligned_64.member
+typedef int T __attribute__((aligned(64)));
+T *src(void);
+struct D { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct D, m);
+int R1 = sizeof(struct D);
+--- gcc
+values 64 128
+=== specifier.aligned_8.member
+typedef int T __attribute__((aligned(8)));
+T *src(void);
+struct D { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct D, m);
+int R1 = sizeof(struct D);
+--- gcc
+values 8 16
+=== specifier.cold.member
+typedef int T __attribute__((cold));
+T *src(void);
+struct D { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct D, m);
+int R1 = sizeof(struct D);
+--- gcc
+values 8 16
+=== specifier.deprecated.member
+typedef int T __attribute__((deprecated));
+T *src(void);
+struct D { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct D, m);
+int R1 = sizeof(struct D);
+--- gcc
+values 8 16
+=== specifier.hardbool.member
+typedef int T __attribute__((hardbool));
+T *src(void);
+struct D { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct D, m);
+int R1 = sizeof(struct D);
+--- gcc
+values 8 16
+=== specifier.may_alias.member
+typedef int T __attribute__((may_alias));
+T *src(void);
+struct D { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct D, m);
+int R1 = sizeof(struct D);
+--- gcc
+values 8 16
+=== specifier.mode.member
+typedef int T __attribute__((mode(DI)));
+T *src(void);
+struct D { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct D, m);
+int R1 = sizeof(struct D);
+--- gcc
+values 8 16
+=== specifier.noinit.member
+typedef int T __attribute__((noinit));
+T *src(void);
+struct D { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct D, m);
+int R1 = sizeof(struct D);
+--- gcc
+values 8 16
+=== specifier.packed.member
+typedef int T __attribute__((packed));
+T *src(void);
+struct D { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct D, m);
+int R1 = sizeof(struct D);
+--- gcc
+values 8 16
+=== specifier.unused.member
+typedef int T __attribute__((unused));
+T *src(void);
+struct D { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct D, m);
+int R1 = sizeof(struct D);
+--- gcc
+values 8 16
+=== specifier.vector_size.member
+typedef int T __attribute__((vector_size(16)));
+T *src(void);
+struct D { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct D, m);
+int R1 = sizeof(struct D);
+--- gcc
+values 8 16
+=== specifier.visibility.member
+typedef int T __attribute__((visibility("hidden")));
+T *src(void);
+struct D { char c; __attribute__((copy(src))) char *m; };
+int R0 = __builtin_offsetof(struct D, m);
+int R1 = sizeof(struct D);
+--- gcc
+values 8 16
 === symbol.function.aligned
 __attribute__((aligned(64))) int src(int x);
 int src(int x) { return x + 1; }
@@ -10857,6 +12729,90 @@ dst .text GLOBAL DEFAULT align32=0
 === symbol.function_defined.zero_regs
 __attribute__((zero_call_used_regs("all"))) int src(int x) { return x + 1; }
 __attribute__((copy(src))) int dst(int x) { return x + 1; }
+--- gcc
+dst .text GLOBAL DEFAULT align32=0
+=== symbol.specifier.aligned_2
+typedef int T __attribute__((aligned(2)));
+T *src(void);
+__attribute__((copy(src))) int *dst(void) { return 0; }
+--- gcc
+dst .text GLOBAL DEFAULT align32=0
+=== symbol.specifier.aligned_64
+typedef int T __attribute__((aligned(64)));
+T *src(void);
+__attribute__((copy(src))) int *dst(void) { return 0; }
+--- gcc
+dst .text GLOBAL DEFAULT align32=1
+=== symbol.specifier.aligned_8
+typedef int T __attribute__((aligned(8)));
+T *src(void);
+__attribute__((copy(src))) int *dst(void) { return 0; }
+--- gcc
+dst .text GLOBAL DEFAULT align32=0
+=== symbol.specifier.cold
+typedef int T __attribute__((cold));
+T *src(void);
+__attribute__((copy(src))) int *dst(void) { return 0; }
+--- gcc
+dst .text GLOBAL DEFAULT align32=0
+=== symbol.specifier.deprecated
+typedef int T __attribute__((deprecated));
+T *src(void);
+__attribute__((copy(src))) int *dst(void) { return 0; }
+--- gcc
+dst .text GLOBAL DEFAULT align32=0
+=== symbol.specifier.hardbool
+typedef int T __attribute__((hardbool));
+T *src(void);
+__attribute__((copy(src))) int *dst(void) { return 0; }
+--- gcc
+dst .text GLOBAL DEFAULT align32=0
+=== symbol.specifier.may_alias
+typedef int T __attribute__((may_alias));
+T *src(void);
+__attribute__((copy(src))) int *dst(void) { return 0; }
+--- gcc
+dst .text GLOBAL DEFAULT align32=0
+=== symbol.specifier.mode
+typedef int T __attribute__((mode(DI)));
+T *src(void);
+__attribute__((copy(src))) int *dst(void) { return 0; }
+--- gcc
+dst .text GLOBAL DEFAULT align32=0
+=== symbol.specifier.noinit
+typedef int T __attribute__((noinit));
+T *src(void);
+__attribute__((copy(src))) int *dst(void) { return 0; }
+--- gcc
+dst .text GLOBAL DEFAULT align32=0
+=== symbol.specifier.packed
+typedef int T __attribute__((packed));
+T *src(void);
+__attribute__((copy(src))) int *dst(void) { return 0; }
+--- gcc
+dst .text GLOBAL DEFAULT align32=0
+=== symbol.specifier.unused
+typedef int T __attribute__((unused));
+T *src(void);
+__attribute__((copy(src))) int *dst(void) { return 0; }
+--- gcc
+dst .text GLOBAL DEFAULT align32=0
+=== symbol.specifier.used
+typedef int T __attribute__((used));
+T *src(void);
+__attribute__((copy(src))) int *dst(void) { return 0; }
+--- gcc
+dst .text GLOBAL DEFAULT align32=0
+=== symbol.specifier.vector_size
+typedef int T __attribute__((vector_size(16)));
+T *src(void);
+__attribute__((copy(src))) int *dst(void) { return 0; }
+--- gcc
+dst .text GLOBAL DEFAULT align32=0
+=== symbol.specifier.visibility
+typedef int T __attribute__((visibility("hidden")));
+T *src(void);
+__attribute__((copy(src))) int *dst(void) { return 0; }
 --- gcc
 dst .text GLOBAL DEFAULT align32=0
 === symbol.variable.aligned
