@@ -401,6 +401,27 @@ only where bcc gives that line.
 Attributed-type sugar (a written but non-distinct convention, `int (int)
 __attribute__((stdcall))` on Linux) is still not printed.
 
+Follow-ups, recorded from the fourth review and not fixed here:
+
+- **E3.** One use of a convention at each level of a deep typedef'd chain
+  (`pK __attribute__((preserve_all)) aK;` for every `K`) misses the cache
+  of rebuilt types, since each use names another type: 8,000 levels take
+  3.64 s against Clang's 1.13 s. Both compilers are quadratic in time
+  there; bcc's memory is linear.
+- A function typedef with a convention and another written on a
+  declaration of that type (`typedef int __attribute__((A)) F(int); F
+  __attribute__((B)) g;`) is Clang's "B and A attributes are not
+  compatible" error; bcc, like main, accepts it with B (158 of the
+  reviewer's pair cases). Lowering refuses either convention, so no code
+  results.
+- GCC's ignored-attribute warning for a declaration a macro writes is at
+  the declarator's first token (`8:4`) where GCC 14 says `8:1`, the macro's
+  invocation; the end-of-file error has bcc's own words.
+- The landing table covers x86-64 Linux and Windows; it has no WebAssembly
+  rows. `Analyzer::convention_landing` restates the table as a two-row
+  rule, which the integration test checks against every row; it does not
+  read the table.
+
 Outside the cases, one wording of Clang's is not modelled: a redeclared
 object whose earlier declaration's type was written with `typeof` is
 "redefinition of 'wide' with a different type: 'long' vs 'typeof
