@@ -164,6 +164,39 @@ the parentheses before `*` applies to the function nearest it.
 `int __attribute__((CONV)) (*cp)(int)` (`calling-conventions/mt.c`) makes `cp` a pointer
 to a CONV function, since the nearest function declarator is the pointee.
 
+Every place a declaration takes a convention is measured by
+`scripts/convention_landing.py` (`tests/fixtures/semantic/convention-landing.list`,
+9,158 cases of Clang 23 on x86-64 Linux and Windows and GCC 14 on x86-64
+Linux): the declaration is followed by `_Static_assert`s that its type is
+not the plain type and not that type with the convention on each of its
+function types (built from typedefs, the convention among a function
+typedef's specifiers), so the failing assertion names where the convention
+landed, with nothing read from the warnings. The places are before the
+declaration, before and after the type specifier, inside parentheses
+before a `*`, after the `*` of each pointer level, before and after the
+name, after a parameter list and after the whole declarator; the
+specifiers `int`, typedef names of `int`, of a function, of a pointer to a
+function and of a pointer to a `preserve_most` function, a structure and
+`typeof` of a function; the declarators a function, a function returning
+one or two pointers, a pointer to a function, a function returning one,
+an array of them, a pointer, a pointer to a pointer, an object. What they
+show, which `Analyzer::convention_landing` implements in one place:
+
+| Written | Clang 23 | GCC 14 |
+|---|---|---|
+| After a `*` or before it in parentheses, the type so far reaching a function | that function, through pointers and arrays | that function, the type or one pointer to it |
+| There, reaching none (`int *__vectorcall f(int)`) | the nearest function declarator nearer the name; else "only applies to function types; type here is 'int *'" | the declaration's own where a function declarator follows directly (`f`); else "attribute only applies to function types" |
+| A standard list after a `*` | that pointer's type alone | the same |
+| A standard list after a parameter list | that function | the same |
+| A list after the name | as among the specifiers | the declaration's own |
+| A convention the compiler does not keep in the type | resets the function to the default convention (C4: `t0 [[gnu::stdcall]] (*t1)(void)` drops `t0`'s `preserve_most`) | nothing |
+| `device_kernel` through a typedef name or `typeof` | nothing (C2) | (unknown) |
+
+Neither compiler takes a GNU list after the name or a suffix inside
+parentheses (`int (*f(void) __attribute__((ms_abi)))(int)`: "expected
+')'"). The keyword after a `*` is that pointer level's in bcc's syntax tree,
+as Clang reads it with the pointer's qualifiers.
+
 Clang's `device_kernel` differs. Among a declaration's specifiers it is
 the declared function's, and the function a returned pointer points to
 gets it too (`int __attribute__((device_kernel)) (*f(void))(int)` prints
@@ -367,6 +400,16 @@ only where bcc gives that line.
 
 Attributed-type sugar (a written but non-distinct convention, `int (int)
 __attribute__((stdcall))` on Linux) is still not printed.
+
+Outside the cases, one wording of Clang's is not modelled: a redeclared
+object whose earlier declaration's type was written with `typeof` is
+"redefinition of 'wide' with a different type: 'long' vs 'typeof
+(next())' (aka '_Atomic(long)')" in Clang 23, which keeps the `typeof`
+sugar and says redefinition for a tentative definition, where bcc says
+"redeclaration of 'wide' with a different type: 'long' vs '_Atomic(long)'"
+(`gcc_dg_atomic_rvalues.c` of the conformance corpus); the verdicts agree.
+Clang's "only applies to function types" names a type written with
+`typeof` as `'typeof (a)' (aka 'int **')`, where bcc prints the type alone.
 
 ## Out of scope
 
