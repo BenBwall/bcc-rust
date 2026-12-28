@@ -1168,7 +1168,7 @@ impl FunctionAbi {
 }
 
 /// A calling convention that can make a function type distinct.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub(crate) enum Convention {
     /// The target's own: what a function without a convention has.

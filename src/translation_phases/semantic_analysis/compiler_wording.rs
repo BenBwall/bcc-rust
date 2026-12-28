@@ -806,6 +806,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// vector).
     /// C99: §6.7.6p2, p. 122; PDF p. 134 (type names).
     pub(super) fn type_spelling(&self, ty: TypeId, gcc: bool) -> Option<&'tu str> {
+        self.sugared_type_spelling(ty, gcc, None)
+    }
+
+    /// `ty` as [`Self::type_spelling`] spells it, but where `sugar` names a
+    /// typedef `(its type, its name)`, the part of `ty` that is the
+    /// typedef's type spelled by that name, as Clang writes a type as
+    /// written (`p2 *` for a pointer to the typedef `p2`). The declarator
+    /// is put together once, from the pieces each derivation writes before
+    /// and after it, so the cost is linear in the type's size.
+    pub(super) fn sugared_type_spelling(
+        &self,
+        ty: TypeId,
+        gcc: bool,
+        sugar: Option<(TypeId, &str)>,
+    ) -> Option<&'tu str> {
         #[derive(Clone, Copy, PartialEq, Eq)]
         enum Last {
             None,
@@ -815,36 +830,52 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             Grouped,
         }
         let arena = self.types.tu;
-        let mut declarator = ArenaString::new_in(self.scratch);
+        // The declarator is what the derivations write before it, the
+        // innermost first, and what they write after it, in order: each
+        // derivation adds to one end or both. What goes before is kept
+        // reversed (all of it ASCII), to be read backwards once.
+        let mut before = ArenaString::new_in(self.scratch);
+        let prepend = |before: &mut ArenaString<'_>, piece: &str| {
+            for byte in piece.bytes().rev() {
+                before.push(char::from(byte));
+            }
+        };
+        let mut after = ArenaString::new_in(self.scratch);
+        let mut written = false;
         let mut last = Last::None;
         let mut ty = ty;
         // Clang writes the `preserve_*` conventions it keeps as written
         // before the whole type, a pointer's after two spaces.
         let mut prefix = "";
         let base = loop {
+            if let Some((typedef, name)) = sugar
+                && ty.index == typedef.index
+                && ty.qualifiers.contains(typedef.qualifiers)
+            {
+                ty = ty
+                    .unqualified()
+                    .qualified(ty.qualifiers - typedef.qualifiers);
+                break name;
+            }
             match self.types.nodes[ty.index] {
                 | TypeKind::Pointer(next) => {
-                    let mut text = ArenaString::new_in(self.scratch);
-                    text.push('*');
                     let words = qualifier_words(ty.qualifiers);
                     if !words.is_empty() {
-                        if gcc {
-                            text.push(' ');
+                        if written {
+                            before.push(' ');
                         }
-                        text.push_str(words);
-                        if !declarator.is_empty() {
-                            text.push(' ');
+                        prepend(&mut before, words);
+                        if gcc {
+                            before.push(' ');
                         }
                     }
-                    text.push_str(declarator.as_str());
-                    declarator = text;
+                    before.push('*');
+                    written = true;
                     last = Last::Pointer;
                     ty = next;
                 },
                 | kind @ (TypeKind::Array(..) | TypeKind::Function { .. }) => {
                     if last == Last::Pointer {
-                        let mut text = ArenaString::new_in(self.scratch);
-                        text.push('(');
                         // GCC writes a function's convention inside the
                         // pointer declarator: `int (__attribute__((ms_abi))
                         // *)(int)`.
@@ -853,26 +884,24 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             && !abi.is_default()
                             && !abi.standard_spelling()
                         {
-                            text.push_str(crate::diagnostics::format_in!(
-                                self.scratch,
-                                "__attribute__(({})) ",
-                                abi.convention().name()
-                            ));
+                            prepend(&mut before, ")) ");
+                            prepend(&mut before, abi.convention().name());
+                            prepend(&mut before, "__attribute__((");
                         }
-                        text.push_str(declarator.as_str());
-                        text.push(')');
-                        declarator = text;
+                        before.push('(');
+                        after.push(')');
                     }
+                    written = true;
                     let grouped = last == Last::Pointer;
                     match kind {
                         | TypeKind::Array(next, bound) => {
                             match bound {
-                                | ArrayBound::Constant(n) => declarator.push_str(
+                                | ArrayBound::Constant(n) => after.push_str(
                                     crate::diagnostics::format_in!(self.scratch, "[{n}]"),
                                 ),
-                                | ArrayBound::Incomplete => declarator.push_str("[]"),
+                                | ArrayBound::Incomplete => after.push_str("[]"),
                                 | ArrayBound::Variable(_) | ArrayBound::Star =>
-                                    declarator.push_str("[*]"),
+                                    after.push_str("[*]"),
                             }
                             last = if grouped { Last::Grouped } else { Last::Array };
                             ty = next;
@@ -884,23 +913,23 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             variadic,
                             abi,
                         } => {
-                            declarator.push('(');
+                            after.push('(');
                             for (index, &parameter) in parameters.iter().enumerate() {
                                 if index != 0 {
-                                    declarator.push_str(", ");
+                                    after.push_str(", ");
                                 }
-                                declarator.push_str(self.type_spelling(parameter, gcc)?);
+                                after.push_str(self.type_spelling(parameter, gcc)?);
                             }
                             if variadic {
-                                declarator.push_str(if parameters.is_empty() {
+                                after.push_str(if parameters.is_empty() {
                                     "..."
                                 } else {
                                     ", ..."
                                 });
                             } else if prototype && parameters.is_empty() {
-                                declarator.push_str("void");
+                                after.push_str("void");
                             }
-                            declarator.push(')');
+                            after.push(')');
                             // Clang writes a function's convention after its
                             // parameters, and GCC its `[[gnu::]]` spelling.
                             if !abi.is_default() {
@@ -913,24 +942,24 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                                         );
                                     }
                                 } else if !gcc {
-                                    declarator.push_str(clang_convention_attribute(abi));
+                                    after.push_str(clang_convention_attribute(abi));
                                     // Clang prints `regparm(0)` as nothing.
                                     if let Some(count) = abi.regparm()
                                         && count != 0
                                         && abi.convention() != super::types::Convention::Default
                                     {
-                                        declarator.push_str(crate::diagnostics::format_in!(
+                                        after.push_str(crate::diagnostics::format_in!(
                                             self.scratch,
                                             " __attribute__((regparm ({count})))"
                                         ));
                                     }
                                     if abi.no_caller_saved() {
-                                        declarator.push_str(
+                                        after.push_str(
                                             " __attribute__((no_caller_saved_registers))",
                                         );
                                     }
                                 } else if abi.standard_spelling() {
-                                    declarator.push_str(crate::diagnostics::format_in!(
+                                    after.push_str(crate::diagnostics::format_in!(
                                         self.scratch,
                                         " [[gnu::{}]]",
                                         abi.convention().name()
@@ -978,6 +1007,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | _ => return None,
             }
         };
+        let mut declarator = ArenaString::with_capacity_in(
+            before.as_str().len() + after.as_str().len(),
+            self.scratch,
+        );
+        for character in before.as_str().chars().rev() {
+            declarator.push(character);
+        }
+        declarator.push_str(after.as_str());
         let mut text = ArenaString::new_in(arena);
         text.push_str(prefix);
         let words = qualifier_words(ty.qualifiers);

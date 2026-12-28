@@ -49,7 +49,10 @@ use crate::{
             AttributeSyntax,
             SpecifierExtension,
             SpecifierExtensionKind,
-            declaration_syntax::DirectDeclarator,
+            declaration_syntax::{
+                Declarator,
+                DirectDeclarator,
+            },
             syntax::{
                 Expression,
                 ExpressionType,
@@ -61,6 +64,10 @@ use crate::{
     },
     util::bump::ArenaVec,
 };
+
+/// A type and what a [`WrittenConvention`] writes on it: its convention, its
+/// `regparm` count and Clang's `no_caller_saved_registers`.
+pub(super) type WrittenConventionKey = (TypeId, Option<(Convention, bool)>, Option<u8>, bool);
 
 /// What one attribute specifier, or a keyword, writes about a function
 /// type's convention.
@@ -76,6 +83,10 @@ pub(super) struct WrittenConvention {
     regparm:                  Option<u8>,
     /// Whether it gives the type Clang's `no_caller_saved_registers`.
     no_caller_saved:          bool,
+    /// Where a convention Clang refuses on the target was written, whose
+    /// refusal it gives only where the convention lands on a function type
+    /// ([`Analyzer::with_written_convention`]).
+    refusal:                  Option<crate::translation_phases::SourceVectors>,
     /// How that attribute was spelled, which Clang's redeclaration error
     /// names.
     no_caller_saved_spelling: Option<&'static str>,
@@ -118,13 +129,17 @@ impl WrittenConvention {
                 .no_caller_saved_spelling
                 .or(later.no_caller_saved_spelling),
             explicit: self.explicit || later.explicit,
+            refusal: self.refusal.or(later.refusal),
             source,
             named: self.named.or(later.named),
         }
     }
 
     const fn changes_type(self) -> bool {
-        self.convention.is_some() || self.regparm.is_some() || self.no_caller_saved
+        self.convention.is_some()
+            || self.regparm.is_some()
+            || self.no_caller_saved
+            || self.refusal.is_some()
     }
 }
 
@@ -151,12 +166,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 && unsupported_convention(attribute.name, target)
                     == Some(super::attributes::UnsupportedConvention::Warning)
             {
-                // It means `cdecl`, which an earlier `device_kernel` yields
-                // to, and stands against a later convention
-                // ([`WrittenConvention::merge`]).
+                // It means `cdecl`, the target's default, which replaces a
+                // convention the function had, which an earlier
+                // `device_kernel` yields to, and which stands against a later
+                // convention ([`WrittenConvention::merge`]).
                 if !written.explicit {
-                    written.convention = None;
-                    written.source = None;
+                    written.convention = Some((Convention::Default, false));
+                    written.source = Some(attribute.scope_source);
                 }
                 written.explicit = true;
                 // Clang still says it applies to function types alone.
@@ -169,6 +185,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         specifier.syntax == AttributeSyntax::Standard,
                     ));
                 }
+            }
+            // One Clang refuses on the target it refuses where it lands.
+            let refused = !gcc
+                && attribute.name != "device_kernel"
+                && clang_knows_written(specifier.syntax, attribute.namespace, attribute.name)
+                && unsupported_convention(attribute.name, target)
+                    == Some(super::attributes::UnsupportedConvention::Error);
+            if refused {
+                written.refusal = written.refusal.or(Some(
+                    crate::translation_phases::Context::first_token_vector(attribute.scope_source),
+                ));
             }
             let Some(rule) = catalog_rule(
                 specifier.syntax,
@@ -239,6 +266,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 let standard = gcc && specifier.syntax == AttributeSyntax::Standard;
                 written.convention = Some((convention, standard));
                 written.source = Some(attribute.scope_source);
+            } else if !gcc && !refused {
+                // Clang gives the function the target's default convention
+                // for one it does not keep in the type, which replaces a
+                // convention the function had (C4).
+                written.convention = Some((Convention::Default, false));
+                written.source = Some(attribute.scope_source);
             }
         }
         written
@@ -288,16 +321,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let configuration = self.context.configuration;
         let gcc = configuration.compiler_identity() == CompilerIdentity::Gcc;
         let in_type = convention_in_type(None, None, name, configuration.target(), gcc);
+        // Clang gives the function the target's default convention for one
+        // it does not keep in the type ([`Self::specifier_convention`]).
+        let convention = if in_type {
+            Convention::from_name(name)
+        } else {
+            (!gcc).then_some(Convention::Default)
+        };
         WrittenConvention {
-            convention:               in_type
-                .then(|| Convention::from_name(name))
-                .flatten()
-                .map(|convention| (convention, false)),
+            convention:               convention.map(|convention| (convention, false)),
             first_wins:               !gcc,
             regparm:                  None,
             no_caller_saved:          false,
             no_caller_saved_spelling: None,
             explicit:                 true,
+            refusal:                  None,
             source:                   Some(source),
             named:                    Some((
                 match keyword {
@@ -458,6 +496,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             let Some(spelled) = self.type_spelling(ty, false) else {
                 return;
             };
+            // Clang names the type as written, by the specifiers' typedef
+            // name, and what it stands for after `aka`.
+            let sugared = self.attributes.specifier_sugar.and_then(|(typedef, name)| {
+                let name = self.context.string_cache.at(name);
+                let name = crate::diagnostics::format_in!(self.scratch, "{name}");
+                self.sugared_type_spelling(ty, false, Some((typedef, name)))
+            });
+            let quoted = match sugared {
+                | Some(sugared) if sugared != spelled =>
+                    crate::diagnostics::format_in!(self.scratch, "'{sugared}' (aka '{spelled}')"),
+                | _ => crate::diagnostics::format_in!(self.scratch, "'{spelled}'"),
+            };
             // Clang names an attribute a macro wrote by the macro
             // (`ParsedAttr::getMacroIdentifier`): MinGW's `__cdecl`.
             let shown = if name.starts_with("__") {
@@ -472,7 +522,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             (
                 crate::diagnostics::format_in!(
                     self.scratch,
-                    "'{shown}' only applies to function types; type here is '{spelled}'"
+                    "'{shown}' only applies to function types; type here is {quoted}"
                 ),
                 self.context.retain_source_start(at),
             )
@@ -542,7 +592,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// and arrays; for GCC, the entity itself or one pointer deep.
     pub(super) fn declarator_reaches_function(
         &self,
-        declarator: crate::translation_phases::parsing::declaration_syntax::Declarator<'_>,
+        declarator: Declarator<'_>,
         base: TypeId,
     ) -> bool {
         let mut derivations = ArenaVec::new_in(self.scratch);
@@ -657,6 +707,67 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if !written.changes_type() {
             return ty;
         }
+        if let Some(at) = written.refusal
+            && self.types.reaches_function(ty)
+            && let Some(index) = self
+                .deferred_refusals
+                .iter()
+                .position(|&(source, _)| source == at)
+        {
+            let (at, text) = self.deferred_refusals.remove(index);
+            let text = self.context.string_cache.at(text);
+            let text = crate::diagnostics::format_in!(self.scratch, "{text}");
+            self.target_refusal(text, at);
+        }
+        // A type and what is written on it give the same type at every use:
+        // a deep chain of pointers is rebuilt once, not at each declarator.
+        let key = (
+            ty,
+            written.convention,
+            written.regparm,
+            written.no_caller_saved,
+        );
+        if let Some(&(rebuilt, variadic_convention)) = self.written_convention_types.get(&key) {
+            if let Some(convention) = variadic_convention
+                && let Some(source) = written.source
+            {
+                self.variadic_convention_error(convention, source);
+            }
+            return rebuilt;
+        }
+        let mut variadic_convention = None;
+        let rebuilt = self.rebuild_with_convention(ty, written, &mut variadic_convention);
+        _ = self
+            .written_convention_types
+            .insert(key, (rebuilt, variadic_convention));
+        rebuilt
+    }
+
+    /// Clang's error for a convention that cannot take a variable argument
+    /// list on a variadic function, where it was written.
+    fn variadic_convention_error(
+        &mut self,
+        convention: Convention,
+        source: crate::translation_phases::SourceVectors,
+    ) {
+        let text = crate::diagnostics::format_in!(
+            self.scratch,
+            "variadic function cannot use {} calling convention",
+            convention.name()
+        );
+        self.convention_error(text, source);
+    }
+
+    /// [`Self::with_written_convention`]'s type, built: the function `ty`
+    /// leads to is rebuilt with what `written` writes, and the pointers
+    /// and arrays above it. `variadic_convention` is set to a convention
+    /// Clang refuses on the variadic function.
+    fn rebuild_with_convention(
+        &mut self,
+        ty: TypeId,
+        written: WrittenConvention,
+        variadic_convention: &mut Option<Convention>,
+    ) -> TypeId {
         let mut derived = ArenaVec::new_in(self.scratch);
         let mut current = ty;
         let function = loop {
@@ -691,14 +802,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         | Convention::Swiftcall
                         | Convention::Swiftasynccall
                 )
-                && let Some(source) = written.source
             {
-                let text = crate::diagnostics::format_in!(
-                    self.scratch,
-                    "variadic function cannot use {} calling convention",
-                    convention.name()
-                );
-                self.convention_error(text, source);
+                *variadic_convention = Some(convention);
+                if let Some(source) = written.source {
+                    self.variadic_convention_error(convention, source);
+                }
             }
         }
         if let Some(count) = written.regparm {
@@ -748,14 +856,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if declaration.declarator.is_some() {
             self.convention_on_object(ty, written);
         }
-        // GCC applies a type attribute among the specifiers to the declared
-        // function or to the function one pointer points to; deeper, it
-        // ignores it ("only applies to function types").
-        if self.context.configuration.compiler_identity() == CompilerIdentity::Gcc
-            && !self.function_within_one_pointer(ty)
-        {
-            written.convention = None;
-            written.regparm = None;
+        // What a place inside the declarator passed on to the declaration
+        // (GCC's `ATTR_FLAG_FUNCTION_NEXT`), which GCC checks as the
+        // declaration's own.
+        if let Some(declarator) = declaration.declarator {
+            let returned = self.returned_to_declaration(declarator);
+            if returned.changes_type() || returned.explicit {
+                self.convention_on_object(ty, returned);
+                written = written.merge(returned);
+            }
         }
         let mut entity_keyword = WrittenConvention::default();
         if let Some(declarator) = declaration.declarator {
@@ -777,11 +886,43 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     | DirectDeclarator::Attributes(attribute) => {
                         let after_name = self.specifier_convention(attribute);
                         self.convention_on_object(ty, after_name);
+                        // GCC applies it as the declaration's own
+                        // (`grokdeclarator` returns it to the declaration).
+                        if self.context.configuration.compiler_identity() == CompilerIdentity::Gcc
+                            && !self
+                                .pointee_conventions
+                                .contains(&std::ptr::from_ref(direct).addr())
+                        {
+                            written = written.merge(after_name);
+                        }
                         entity_keyword = entity_keyword.merge(after_name);
                     },
                     | _ => {},
                 }
             }
+        }
+        // GCC applies a type attribute among the specifiers or after the
+        // declarator to the declared function or to the function one pointer
+        // points to; deeper, it ignores it ("only applies to function
+        // types").
+        if self.context.configuration.compiler_identity() == CompilerIdentity::Gcc
+            && !self.function_within_one_pointer(ty)
+        {
+            written.convention = None;
+            written.regparm = None;
+        }
+        // Clang gives `device_kernel` only to a function the declarator
+        // writes, not to one a typedef name or `typeof` gives
+        // (`fn __attribute__((device_kernel)) f;` stays plain, with the
+        // warning that it is not supported).
+        if self.context.configuration.compiler_identity() != CompilerIdentity::Gcc
+            && matches!(written.convention, Some((Convention::DeviceKernel, _)))
+            && !declaration
+                .declarator
+                .is_some_and(|declarator| declarator_writes_function(declarator))
+        {
+            written.convention = None;
+            written.source = None;
         }
         let mut ty = self.with_written_convention(ty, written);
         // Clang gives a `device_kernel` among a function's specifiers to the
@@ -833,7 +974,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     pub(super) fn unprototyped_convention(
         &mut self,
         ty: TypeId,
-        declarator: Option<crate::translation_phases::parsing::declaration_syntax::Declarator<'tu>>,
+        declarator: Option<Declarator<'tu>>,
     ) {
         if let TypeKind::Function {
             prototype: false,
@@ -868,15 +1009,20 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 
     /// `base`, the type a pointer declarator `d` points to, with the
     /// conventions `d` writes before its `*` (an attribute or a keyword
-    /// among its direct declarators), which [`Self::direct`] then leaves
-    /// alone.
-    pub(super) fn pointee_conventions(
-        &mut self,
-        d: crate::translation_phases::parsing::declaration_syntax::Declarator<'tu>,
-        base: TypeId,
-    ) -> TypeId {
+    /// among its direct declarators, which [`Self::direct`] then leaves
+    /// alone), where [`Self::convention_landing`] lands them.
+    pub(super) fn pointee_conventions(&mut self, d: Declarator<'tu>, base: TypeId) -> TypeId {
         let mut written = WrittenConvention::default();
+        let mut key = None;
         for direct in d.kind {
+            // Only what comes before the name or the parentheses is before
+            // the `*`; a list after them is the entity's or a suffix's.
+            if matches!(
+                direct,
+                DirectDeclarator::Identifier(_) | DirectDeclarator::Parenthesized(_)
+            ) {
+                break;
+            }
             let item = match *direct {
                 | DirectDeclarator::Attributes(attribute)
                     if attribute.position != AttributePosition::AfterDeclarator =>
@@ -886,19 +1032,23 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | _ => continue,
             };
             if item.changes_type() || item.explicit {
-                _ = self
-                    .pointee_conventions
-                    .insert(std::ptr::from_ref(direct).addr());
+                let address = std::ptr::from_ref(direct).addr();
+                _ = self.pointee_conventions.insert(address);
+                key = key.or(Some(address));
                 written = written.merge(item);
             }
         }
-        self.with_written_convention(base, written)
+        match key {
+            | Some(key) =>
+                self.land_convention(d, DeclaratorSite::BeforePointer, base, written, key),
+            | None => base,
+        }
     }
 
-    /// What the attribute lists after a pointer declarator's `*` write
-    /// for the function the pointer points to: as among the specifiers,
-    /// but Clang takes a GNU-spelled `device_kernel` there for the
-    /// declaration's alone ([`Self::declarator_convention`]).
+    /// What the attribute lists and convention keywords after a pointer
+    /// declarator's `*` write: as among the specifiers, but Clang takes a
+    /// GNU-spelled `device_kernel` there for the declaration's alone
+    /// ([`Self::declarator_convention`]).
     pub(super) fn pointer_level_convention(
         &self,
         chain: Option<&'tu SpecifierExtension<'tu>>,
@@ -911,11 +1061,326 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             current = item.next;
         }
         for item in items.iter().rev() {
-            if let SpecifierExtensionKind::Attributes(attribute) = item.kind {
-                written = written.merge(self.declarator_convention(attribute));
+            match item.kind {
+                | SpecifierExtensionKind::Attributes(attribute) =>
+                    written = written.merge(self.declarator_convention(attribute)),
+                | SpecifierExtensionKind::MsModifier(keyword) =>
+                    written = written.merge(self.keyword_convention(keyword, item.source_vectors)),
+                | _ => {},
             }
         }
         written
+    }
+
+    /// `base`, the type before the `*` of the pointer level `level` of `d`,
+    /// with the conventions written after that `*`, where
+    /// [`Self::convention_landing`] lands them.
+    pub(super) fn pointer_level_conventions(
+        &mut self,
+        d: Declarator<'tu>,
+        level: usize,
+        base: TypeId,
+    ) -> TypeId {
+        let chain = d.pointer.levels[level].attributes;
+        let written = self.pointer_level_convention(chain);
+        let Some(item) = chain else {
+            return base;
+        };
+        if !written.changes_type() && !written.explicit {
+            return base;
+        }
+        // A standard list after a `*` appertains to that pointer's type
+        // (C23 §6.7.6.1 paragraph 1, p. 128; PDF p. 141): neither compiler
+        // moves its convention to a function nearer the name.
+        let mut standard = true;
+        let mut current = chain;
+        while let Some(item) = current {
+            standard &= matches!(
+                item.kind,
+                SpecifierExtensionKind::Attributes(attribute)
+                    if attribute.syntax == AttributeSyntax::Standard
+            );
+            current = item.next;
+        }
+        let site = if standard {
+            DeclaratorSite::AfterPointerStandard(level)
+        } else {
+            DeclaratorSite::AfterPointer(level)
+        };
+        self.land_convention(d, site, base, written, std::ptr::from_ref(item).addr())
+    }
+
+    /// Where a convention written inside the declarator `d` at `site` lands,
+    /// as each compiler places it: `before` is the type the declarator
+    /// derives from there outward (the specifiers' type and what outer
+    /// declarators and the pointers before `site` add), and the type so far
+    /// is that type, or a pointer to it for a convention after a `*`.
+    /// Measured from both compilers by `scripts/convention_landing.py`
+    /// (`tests/fixtures/semantic/convention-landing.list`), for every place,
+    /// spelling, kind of specifier and shape of declarator:
+    ///
+    /// | Compiler | The type so far reaches a function | Otherwise |
+    /// |---|---|---|
+    /// | Clang | through its pointers and arrays: there | the function a function declarator nearer the name derives, the nearest; else nowhere |
+    /// | GCC | as a function, or one pointer to one: there | with the declaration's own, where a function declarator follows the place directly; else nowhere |
+    ///
+    /// Clang: `distributeFunctionTypeAttr` and `FunctionTypeUnwrapper` in
+    /// `clang/lib/Sema/SemaType.cpp`. GCC: `grokdeclarator`'s
+    /// `ATTR_FLAG_FUNCTION_NEXT` in `gcc/c/c-decl.cc`, and `decl_attributes`
+    /// in `gcc/attribs.cc`.
+    pub(super) fn convention_landing(
+        &self,
+        d: Declarator<'tu>,
+        site: DeclaratorSite,
+        before: TypeId,
+    ) -> Landing<'tu> {
+        let gcc = self.context.configuration.compiler_identity() == CompilerIdentity::Gcc;
+        let after_pointer = matches!(
+            site,
+            DeclaratorSite::AfterPointer(_) | DeclaratorSite::AfterPointerStandard(_)
+        );
+        if gcc {
+            // `before` behind the pointer is a function, or `before` is one or
+            // points to one.
+            let here = if after_pointer {
+                matches!(self.types.nodes[before.index], TypeKind::Function { .. })
+            } else {
+                self.function_within_one_pointer(before)
+            };
+            if here {
+                return Landing::TypeSoFar;
+            }
+            let next_is_function = match site {
+                | DeclaratorSite::AfterPointer(level) =>
+                    level + 1 == d.pointer.levels.len() && outermost_suffix_is_function(d),
+                | DeclaratorSite::AfterPointerStandard(_) | DeclaratorSite::BeforePointer => false,
+            };
+            return if next_is_function {
+                Landing::Declaration
+            } else {
+                Landing::Nowhere
+            };
+        }
+        if self.types.reaches_function(before) {
+            return Landing::TypeSoFar;
+        }
+        if matches!(site, DeclaratorSite::AfterPointerStandard(_)) {
+            return Landing::Nowhere;
+        }
+        match nearest_inward_function(d) {
+            | Some(function) => Landing::Inward(function),
+            | None => Landing::Nowhere,
+        }
+    }
+
+    /// `before` with `written`, written in `d` at `site` (the place recorded
+    /// under `key`), where [`Self::convention_landing`] lands it: on
+    /// `before`'s function now, on a function declarator's later
+    /// ([`Self::inward_conventions`]), with the declaration's
+    /// ([`Self::returned_conventions`]), or nowhere, with each compiler's
+    /// warning.
+    fn land_convention(
+        &mut self,
+        d: Declarator<'tu>,
+        site: DeclaratorSite,
+        before: TypeId,
+        written: WrittenConvention,
+        key: usize,
+    ) -> TypeId {
+        match self.convention_landing(d, site, before) {
+            | Landing::TypeSoFar => self.with_written_convention(before, written),
+            | Landing::Inward(function) => {
+                let address = std::ptr::from_ref(function).addr();
+                let merged = self
+                    .inward_conventions
+                    .get(&address)
+                    .map_or(written, |earlier| earlier.merge(written));
+                _ = self.inward_conventions.insert(address, merged);
+                before
+            },
+            | Landing::Declaration => {
+                _ = self.returned_conventions.insert(key, written);
+                before
+            },
+            | Landing::Nowhere => {
+                if let Some((name, at, _)) = written.named {
+                    let shown = match site {
+                        | DeclaratorSite::AfterPointer(_)
+                        | DeclaratorSite::AfterPointerStandard(_) =>
+                            self.types.intern(TypeKind::Pointer(before)),
+                        | DeclaratorSite::BeforePointer => before,
+                    };
+                    self.convention_object_warning(name, shown, at);
+                }
+                before
+            },
+        }
+    }
+
+    /// The function type a function declarator built for `function` (by
+    /// address), with the conventions [`Self::convention_landing`] moved to
+    /// it from a place outside.
+    pub(super) fn with_inward_conventions(&mut self, function: usize, ty: TypeId) -> TypeId {
+        let Some(written) = self.inward_conventions.remove(&function) else {
+            return ty;
+        };
+        let ty = self.with_written_convention(ty, written);
+        if !self.device_kernel_results.remove(&function) {
+            return ty;
+        }
+        // Clang's `device_kernel` after the name goes to the function the
+        // result points to as well ([`Self::device_kernel_after_name`]).
+        let TypeKind::Function {
+            result,
+            parameters,
+            prototype,
+            variadic,
+            abi,
+        } = self.types.nodes[ty.index]
+        else {
+            return ty;
+        };
+        if !matches!(self.types.nodes[result.index], TypeKind::Pointer(_)) {
+            return ty;
+        }
+        let result = self.with_written_convention(result, written);
+        let mut rebuilt = self
+            .types
+            .intern(TypeKind::Function {
+                result,
+                parameters,
+                prototype,
+                variadic,
+                abi,
+            })
+            .qualified(ty.qualifiers);
+        rebuilt.alignment = ty.alignment;
+        rebuilt
+    }
+
+    /// Under Clang's rules, a standard list after the name of `d` that
+    /// writes `device_kernel`: Clang gives it to the function `d` declares
+    /// with a function declarator and, where `d` is in parentheses, to the
+    /// function the declarator outside writes that function's result to
+    /// point to, and to nothing where the declarator writes no
+    /// function (`fn x [[clang::device_kernel]];`), as among the specifiers
+    /// ([`Self::declared_convention`]); [`Self::direct`] then leaves the
+    /// list alone.
+    pub(super) fn device_kernel_after_name(&mut self, d: Declarator<'tu>) {
+        if self.context.configuration.compiler_identity() == CompilerIdentity::Gcc {
+            return;
+        }
+        let mut after_name = false;
+        let mut function = None;
+        let mut lists = ArenaVec::new_in(self.scratch);
+        for direct in d.kind {
+            match *direct {
+                | DirectDeclarator::Identifier(_) => after_name = true,
+                | DirectDeclarator::Function { .. }
+                | DirectDeclarator::KAndRStyleFunction { .. }
+                    if after_name && function.is_none() =>
+                    function = Some(std::ptr::from_ref(direct).addr()),
+                | DirectDeclarator::Attributes(attribute)
+                    if after_name && attribute.syntax == AttributeSyntax::Standard =>
+                {
+                    let written = self.specifier_convention(attribute);
+                    if matches!(written.convention, Some((Convention::DeviceKernel, _))) {
+                        lists.push((std::ptr::from_ref(direct).addr(), written));
+                    }
+                },
+                | _ => {},
+            }
+        }
+        for (list, written) in lists {
+            _ = self.pointee_conventions.insert(list);
+            if let Some(function) = function {
+                let merged = self
+                    .inward_conventions
+                    .get(&function)
+                    .map_or(written, |earlier| earlier.merge(written));
+                _ = self.inward_conventions.insert(function, merged);
+                if self
+                    .nested_declarators
+                    .contains(&d.kind.as_slice().as_ptr().addr())
+                {
+                    _ = self.device_kernel_results.insert(function);
+                }
+            }
+        }
+    }
+
+    /// What the places inside `declarator` (and the declarators it groups)
+    /// passed on to the declaration under GCC's rules
+    /// ([`Landing::Declaration`]), together.
+    fn returned_to_declaration(&mut self, declarator: Declarator<'tu>) -> WrittenConvention {
+        let mut written = WrittenConvention::default();
+        for level in declarator.pointer.levels {
+            if let Some(item) = level.attributes
+                && let Some(returned) = self
+                    .returned_conventions
+                    .remove(&std::ptr::from_ref(item).addr())
+            {
+                written = written.merge(returned);
+            }
+        }
+        for direct in declarator.kind {
+            if let DirectDeclarator::Parenthesized(inner) = *direct {
+                written = written.merge(self.returned_to_declaration(inner.declarator));
+                // GCC applies a list inside the parentheses, after the `*`s,
+                // as the declaration's own.
+                if self.context.configuration.compiler_identity() == CompilerIdentity::Gcc {
+                    for direct in inner.declarator.kind {
+                        if let DirectDeclarator::Attributes(attribute) = *direct
+                            && !self
+                                .pointee_conventions
+                                .contains(&std::ptr::from_ref(direct).addr())
+                        {
+                            written = written.merge(self.specifier_convention(attribute));
+                        }
+                    }
+                }
+            }
+        }
+        written
+    }
+
+    /// Under Clang's rules, the conventions of the standard lists after a
+    /// function declarator's parameter list in the parenthesized declarator
+    /// `d` (`int (*f(void) [[clang::vectorcall]])(int)`), moved to that
+    /// function ([`Self::with_inward_conventions`]), which
+    /// [`Self::direct`] then leaves alone: the list appertains to the
+    /// function type (C23 §6.7.6.3 paragraph 1, p. 130; PDF p. 143).
+    pub(super) fn suffix_conventions(&mut self, d: Declarator<'tu>) {
+        _ = self
+            .nested_declarators
+            .insert(d.kind.as_slice().as_ptr().addr());
+        if self.context.configuration.compiler_identity() == CompilerIdentity::Gcc {
+            return;
+        }
+        let mut function = None;
+        for direct in d.kind {
+            match *direct {
+                | DirectDeclarator::Function { .. }
+                | DirectDeclarator::KAndRStyleFunction { .. } =>
+                    function = Some(std::ptr::from_ref(direct).addr()),
+                | DirectDeclarator::Attributes(attribute)
+                    if attribute.syntax == AttributeSyntax::Standard && function.is_some() =>
+                {
+                    let function = function.unwrap_or_default();
+                    let written = self.declarator_convention(attribute);
+                    _ = self
+                        .pointee_conventions
+                        .insert(std::ptr::from_ref(direct).addr());
+                    let merged = self
+                        .inward_conventions
+                        .get(&function)
+                        .map_or(written, |earlier| earlier.merge(written));
+                    _ = self.inward_conventions.insert(function, merged);
+                },
+                | DirectDeclarator::Attributes(_) => {},
+                | _ => function = None,
+            }
+        }
     }
 
     /// What the attribute specifiers of `chain` write together.
@@ -1427,10 +1892,7 @@ enum Derivation {
 }
 
 /// The derivations `declarator` adds, the one nearest its name first.
-fn declarator_derivations(
-    declarator: crate::translation_phases::parsing::declaration_syntax::Declarator<'_>,
-    out: &mut ArenaVec<'_, Derivation>,
-) {
+fn declarator_derivations(declarator: Declarator<'_>, out: &mut ArenaVec<'_, Derivation>) {
     for direct in declarator.kind.as_slice() {
         match *direct {
             | DirectDeclarator::Parenthesized(inner) =>
@@ -1447,9 +1909,7 @@ fn declarator_derivations(
 }
 
 /// Whether `declarator` writes a function derivation anywhere.
-fn declarator_writes_function(
-    declarator: crate::translation_phases::parsing::declaration_syntax::Declarator<'_>,
-) -> bool {
+fn declarator_writes_function(declarator: Declarator<'_>) -> bool {
     declarator
         .kind
         .as_slice()
@@ -1461,4 +1921,65 @@ fn declarator_writes_function(
                 true,
             | _ => false,
         })
+}
+
+/// A place inside a declarator where a convention is written.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum DeclaratorSite {
+    /// Among a parenthesized declarator's direct declarators, before its
+    /// first `*` (`int (__vectorcall *p)(int)`).
+    BeforePointer,
+    /// After the `*` of the pointer level with this index, the outermost
+    /// first (`int *__vectorcall f(int)`).
+    AfterPointer(usize),
+    /// A standard attribute list there (`int *[[gnu::ms_abi]] f(int)`),
+    /// which appertains to the pointer's type alone.
+    AfterPointerStandard(usize),
+}
+
+/// Where [`Analyzer::convention_landing`] lands a convention.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Landing<'tu> {
+    /// On the function the type so far leads to.
+    TypeSoFar,
+    /// On the function type this function declarator, nearer the name,
+    /// derives (Clang).
+    Inward(&'tu DirectDeclarator<'tu>),
+    /// With the declaration's own conventions (GCC).
+    Declaration,
+    /// Nowhere: each compiler warns that it applies to function types.
+    Nowhere,
+}
+
+/// The function declarator nearest outside the name of `declarator` that a
+/// place before its direct declarators reaches inward, past pointers,
+/// arrays and parentheses (Clang's declarator chunks, the outermost first).
+fn nearest_inward_function(declarator: Declarator<'_>) -> Option<&DirectDeclarator<'_>> {
+    for direct in declarator.kind.as_slice().iter().rev() {
+        match *direct {
+            | DirectDeclarator::Function { .. } | DirectDeclarator::KAndRStyleFunction { .. } =>
+                return Some(direct),
+            | DirectDeclarator::Parenthesized(inner) =>
+                return nearest_inward_function(inner.declarator),
+            | _ => {},
+        }
+    }
+    None
+}
+
+/// Whether the derivation `declarator` adds first after its pointers, its
+/// outermost suffix past parentheses without pointers, is a function's.
+fn outermost_suffix_is_function(declarator: Declarator<'_>) -> bool {
+    for direct in declarator.kind.as_slice().iter().rev() {
+        match *direct {
+            | DirectDeclarator::Function { .. } | DirectDeclarator::KAndRStyleFunction { .. } =>
+                return true,
+            | DirectDeclarator::Array { .. } => return false,
+            | DirectDeclarator::Parenthesized(inner) =>
+                return inner.declarator.pointer.levels.is_empty()
+                    && outermost_suffix_is_function(inner.declarator),
+            | _ => {},
+        }
+    }
+    false
 }

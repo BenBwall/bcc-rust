@@ -438,6 +438,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         ));
         self.attributes.in_specifiers = true;
         self.attributes.specifier_function = self.specifier_type_reaches_function(spec);
+        self.attributes.specifier_sugar = match spec.type_specifiers {
+            | TypeSpecifiers::TypedefName(name) => self
+                .lookup(Namespace::Ordinary, name.name)
+                .map(|entry| (self.bindings[entry.binding].ty, name.name)),
+            | _ => None,
+        };
         self.attributes.gcc_tag_site = match spec.type_specifiers {
             | TypeSpecifiers::StructOrUnion(record) =>
                 record.identifier.map(|name| name.source_vectors),
@@ -610,9 +616,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     ) {
         let mut base = self.take_type();
         match *direct {
-            | DirectDeclarator::Parenthesized(p) =>
+            | DirectDeclarator::Parenthesized(p) => {
+                self.suffix_conventions(p.declarator);
                 self.work
-                    .push(Work::Declarator(p.declarator, base, parameter, fold_bounds)),
+                    .push(Work::Declarator(p.declarator, base, parameter, fold_bounds));
+            },
             | DirectDeclarator::Array {
                 type_qualifiers,
                 is_static,
@@ -751,6 +759,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     abi:
                         crate::translation_phases::semantic_analysis::types::FunctionAbi::DEFAULT,
                 });
+                let ty = self.with_inward_conventions(std::ptr::from_ref(direct).addr(), ty);
                 self.values.push(ty);
                 let int = self.types.scalar(Scalar::Int);
                 let mut list = ArenaVec::new_in(self.types.tu);
@@ -781,7 +790,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 // nearest it; one after the whole declarator applies to the
                 // declared entity, with the specifiers'
                 // (`Self::declared_convention`).
+                // GCC applies one after the name as the declaration's own
+                // (`Self::declared_convention`).
                 if attribute.position != AttributePosition::AfterDeclarator
+                    && self.context.configuration.compiler_identity() != CompilerIdentity::Gcc
                     && !self
                         .pointee_conventions
                         .contains(&std::ptr::from_ref(direct).addr())

@@ -691,14 +691,30 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             // says only that the convention applies to function types
             // (`Analyzer::specifier_type_convention`).
             | UnsupportedConvention::Error if self.attributes.after_object => true,
+            // Clang refuses an unsupported convention only where it lands on
+            // a function type
+            // (`Analyzer::with_written_convention`); on an object it says
+            // only that the convention applies to function types.
+            // (Among a tag's own GNU lists, which no function type follows,
+            // Clang refuses it there.)
             | UnsupportedConvention::Error => {
                 let text = crate::diagnostics::format_in!(
                     self.scratch,
                     "'{spelled}' calling convention is not supported for this target"
                 );
-                self.target_refusal(text, at);
+                if self.attributes.tag_lists && specifier.syntax == AttributeSyntax::Gnu {
+                    self.target_refusal(text, at);
+                } else {
+                    let text = self.context.string_cache.intern(text);
+                    self.deferred_refusals.push((at, text));
+                }
                 true
             },
+            // Among a tag's own GNU lists Clang does not check `regparm`.
+            | UnsupportedConvention::InvalidPlatform
+                if self.attributes.tag_lists && specifier.syntax == AttributeSyntax::Gnu =>
+                true,
+            // `regparm`'s refusal is the declaration's, wherever it lands.
             | UnsupportedConvention::InvalidPlatform => {
                 let text = crate::diagnostics::format_in!(
                     self.scratch,
@@ -1098,6 +1114,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         .contains(&std::ptr::from_ref(direct).addr())
                 {
                     keywords.push((keyword, source));
+                }
+            }
+            // A keyword after a `*` (which the parser keeps with its level).
+            for level in
+                declarator.map_or(&[][..], |declarator| declarator.pointer.levels.as_slice())
+            {
+                let mut chain = level.attributes;
+                while let Some(item) = chain {
+                    if let SpecifierExtensionKind::MsModifier(keyword) = item.kind {
+                        keywords.push((keyword, item.source_vectors));
+                    }
+                    chain = item.next;
                 }
             }
             for (keyword, source) in keywords {
@@ -1667,6 +1695,16 @@ fn writes_ms_modifier(
             .kind
             .iter()
             .any(|direct| matches!(direct, DirectDeclarator::MsModifier(..)))
+            || declarator.pointer.levels.iter().any(|level| {
+                let mut chain = level.attributes;
+                while let Some(item) = chain {
+                    if matches!(item.kind, SpecifierExtensionKind::MsModifier(_)) {
+                        return true;
+                    }
+                    chain = item.next;
+                }
+                false
+            })
     })
 }
 

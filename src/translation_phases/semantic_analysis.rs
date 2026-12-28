@@ -491,7 +491,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.values.push(ty);
             },
             | Work::Declaration(d) => {
-                self.attributes.gcc_site = Some(d.declaration_specifiers.source_vectors);
+                self.attributes.gcc_site = Some(gcc_declaration_start(
+                    d.declaration_specifiers.source_vectors,
+                    d.source_vectors,
+                ));
                 self.attributes.gcc_ms_abi =
                     self.gcc_ms_abi_order(d.declaration_specifiers.extensions);
                 self.attributes.device_kernel_taken = false;
@@ -722,7 +725,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | Work::DeclarationEnd(declarator) => self.open_cleanup(declarator),
             | Work::Availability(work) => self.availability_work(work),
             | Work::Function(f) => {
-                self.attributes.gcc_site = Some(f.declaration_specifiers.source_vectors);
+                self.attributes.gcc_site = Some(gcc_declaration_start(
+                    f.declaration_specifiers.source_vectors,
+                    f.source_vectors,
+                ));
                 self.attributes.gcc_ms_abi =
                     self.gcc_ms_abi_order(f.declaration_specifiers.extensions);
                 self.attributes.device_kernel_taken = false;
@@ -1136,7 +1142,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 if self.unused.missing_fields {
                     self.note_tag_specifier(s);
                 }
+                self.attributes.tag_lists = true;
                 self.check_extension_chain(attributes);
+                self.attributes.tag_lists = false;
                 self.attribute_chain_operands(attributes);
             },
             | Work::SpecDone(s, q, source, force) => self.resolve_spec(s, q, source, force),
@@ -1315,7 +1323,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 if !d.pointer.levels.is_empty() {
                     base = self.pointee_conventions(d, base);
                 }
-                for level in d.pointer.levels {
+                self.device_kernel_after_name(d);
+                for (index, level) in d.pointer.levels.iter().enumerate() {
                     if !(level.qualifiers
                         - (TypeQualifiers::CONST
                             | TypeQualifiers::VOLATILE
@@ -1330,10 +1339,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         base = self.types.unmodeled(reason);
                         continue;
                     }
-                    // A convention after the `*` is the function's the
-                    // pointer points to, as both compilers take it.
-                    let written = self.pointer_level_convention(level.attributes);
-                    base = self.with_written_convention(base, written);
+                    // A convention after the `*` lands where each compiler
+                    // lands it (`Self::convention_landing`).
+                    base = self.pointer_level_conventions(d, index, base);
                     base = self.types.intern(TypeKind::Pointer(base));
                     if level.qualifiers.contains(TypeQualifiers::ATOMIC) {
                         base = self.atomic_type(base, d.source_vectors, false);
@@ -1513,13 +1521,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         !list.is_empty() || self.context.configuration.standard() >= CStandard::C23;
                     let parameters = self.types.tu.alloc_slice_copy(&parameters);
                     _ = self.parameters.insert(identity, (params, scope));
-                    self.values.push(self.types.intern(TypeKind::Function {
+                    let ty = self.types.intern(TypeKind::Function {
                         result,
                         parameters,
                         prototype,
                         variadic,
                         abi: types::FunctionAbi::DEFAULT,
-                    }));
+                    });
+                    let ty = self.with_inward_conventions(identity, ty);
+                    self.values.push(ty);
                 },
             | Work::ParameterBase(p, params, identity, member_start) => {
                 let base = self.take_type();
@@ -2529,6 +2539,29 @@ struct Analyzer<'a, 'tu, 's> {
     /// pointee before the pointer was built
     /// ([`Self::pointee_conventions`]).
     pointee_conventions:      ArenaSet<'s, usize>,
+    /// The conventions Clang moves from a place outside to the function
+    /// type a function declarator (by address) derives
+    /// ([`Self::convention_landing`]).
+    inward_conventions:       ArenaMap<'s, usize, conventions::WrittenConvention>,
+    /// The conventions GCC passes on from a pointer level's list (by
+    /// address) to the declaration ([`Self::convention_landing`]).
+    returned_conventions:     ArenaMap<'s, usize, conventions::WrittenConvention>,
+    /// What [`Self::with_written_convention`] built for a type and what was
+    /// written on it, and the convention Clang refused there on a variadic
+    /// function.
+    /// The function declarators (by address) whose `device_kernel` after
+    /// the name Clang also gives the function their result points to
+    /// ([`Self::device_kernel_after_name`]).
+    device_kernel_results:    ArenaSet<'s, usize>,
+    /// The declarators (by their direct declarators' address) inside
+    /// parentheses ([`Self::suffix_conventions`]).
+    nested_declarators:       ArenaSet<'s, usize>,
+    /// Clang's refusals of a convention on the target, by where it was
+    /// written, given where it lands on a function type
+    /// ([`Self::with_written_convention`]).
+    deferred_refusals:        ArenaVec<'s, (SourceVectors, StringCacheId)>,
+    written_convention_types:
+        ArenaMap<'s, conventions::WrittenConventionKey, (TypeId, Option<types::Convention>)>,
     work:                     ArenaVec<'s, Work<'tu, 's>>,
     values:                   ArenaVec<'s, TypeId>,
     integers:                 ArenaVec<'s, Option<Integer>>,
@@ -2815,3 +2848,16 @@ struct Analyzer<'a, 'tu, 's> {
     reason = "Tests own generated inputs and expected values outside compilation."
 )]
 mod tests;
+
+/// Where GCC reports what it says of a declaration as a whole (an attribute
+/// it ignores there): the declaration's first token, its first specifier's,
+/// or with none (an implicit `int`, a K&R definition) its declarator's,
+/// never an empty range. GCC: `decl_attributes` in `gcc/attribs.cc`.
+fn gcc_declaration_start(specifiers: SourceVectors, whole: SourceVectors) -> SourceVectors {
+    let site = if specifiers.length() == 0 {
+        whole
+    } else {
+        specifiers
+    };
+    Context::first_token_vector(site)
+}

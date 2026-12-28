@@ -308,6 +308,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | Rule::ReturnsTwice => self.returns_twice_attribute(subject, attribute),
                 | Rule::Nothrow => self.nothrow_attribute(subject, attribute),
                 | Rule::Interrupt => self.interrupt_attribute(subject, attribute),
+                // GCC gives a standard list after a type specifier with no
+                // function type to that type, which it says it ignores
+                // (`Analyzer::specifier_type_convention`): nothing on the
+                // function.
+                | Rule::NoCallerSaved
+                    if self.gcc_identity()
+                        && specifier.syntax
+                            == crate::translation_phases::parsing::AttributeSyntax::Standard
+                        && specifier.position
+                            == crate::translation_phases::parsing::AttributePosition::AfterSpecifier
+                        && !self.attributes.specifier_function => {},
                 | Rule::NoCallerSaved => self.no_caller_saved_attribute(subject, attribute),
                 // Off System V bcc refuses it by name where it generates
                 // code, but Clang's calls from such a function still warn
@@ -2536,6 +2547,13 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// Where GCC places a warning about a type attribute after the
     /// declaration's tag specifier: the tag's name.
     pub(in crate::translation_phases::semantic_analysis) gcc_tag_site: Option<SourceVectors>,
+    /// The typedef name among the specifiers being checked, with its type,
+    /// by which Clang names a type it derives (`'p2 *' (aka 'int ***')`).
+    /// The lists being checked are a structure's, union's or enumeration's
+    /// own (before the tag, or after the body).
+    pub(in crate::translation_phases::semantic_analysis) tag_lists: bool,
+    pub(in crate::translation_phases::semantic_analysis) specifier_sugar:
+        Option<(TypeId, StringCacheId)>,
     /// Under GCC's identity, where the first `ms_abi` among the specifiers
     /// of the declaration being checked stands (file, offset), after which
     /// GCC says nothing of `cdecl` and the other x86-32 conventions.
@@ -2697,6 +2715,8 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             specifier_function:     false,
             pointer_level:          false,
             gcc_tag_site:           None,
+            specifier_sugar:        None,
+            tag_lists:              false,
             gcc_ms_abi:             None,
             device_kernel_taken:    false,
             no_function_declarator: false,
