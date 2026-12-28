@@ -4709,8 +4709,10 @@ destination not return), `warn_if_not_aligned` and `used`, which change
 GCC's diagnostics, are refused. A GNU list after the `*` of a function's
 result appertains as GCC's `ATTR_FLAG_FUNCTION_NEXT` gives it: the
 attributes the `pointer.` cases measure to reach the function are among its
-own, and a copy from a function with one GCC keeps on the pointer
-(`aligned`, `cold`, `hot`, `format`, `deprecated`, `visibility`,
+own (but `noreturn`, which bcc gives as Clang does), and a copy from a
+function with `noreturn` there, with `noreturn` beside an attribute GCC
+excludes it with on any of its declarations, or with one GCC keeps on the
+pointer (`aligned`, `cold`, `hot`, `format`, `deprecated`, `visibility`,
 `warn_unused_result`, `sentinel`, `alloc_size`, `alloc_align`,
 `assume_aligned`) is refused, as is a GNU list after another `*` or after a
 variable's `*`, and a source declared with `__auto_type` or `typeof` of an
@@ -4756,20 +4758,21 @@ when they are written. A copy of them onto a function is the written
 attribute's (nothing more); from a function pointer or onto a member it is
 refused under the closed-world rule.
 
-Written attributes under GCC's identity, without `copy`, change in two
-ways, as GCC 14 measures: a GNU `noreturn` after the `*` nearest a
-function declarator makes that function not return (Clang's rule gave
-it to a function type the pointer points to, and dropped it otherwise),
-and a GNU `noreturn` written after an attribute GCC excludes it with and
-applies is ignored (GCC's `attr_noreturn_exclusions`: `const`, `pure`
-and `returns_twice`; `malloc`, `alloc_size` and `alloc_align` on a
-function returning a pointer; `warn_unused_result` on one not returning
-`void`; bcc gives no warning for it). The other attributes GCC keeps on the pointer after a
-result's `*` bcc still gives the function when written (an open item:
-their code differs from GCC's where they act, `aligned`, `cold`, `hot`,
-`visibility`, `deprecated`); a copy carrying them is refused. The Clang
-identity is unchanged. A parameter as a `copy` source is refused at any
-level, also where GCC reads nothing (`X s[2][3]`, `X *s(void)`).
+Written attributes without `copy` behave as on main under both
+identities. Follow-ups, each refused when copied: GCC gives a GNU
+`noreturn` after the `*` nearest a function declarator to that function
+(also `void * const __attribute__((noreturn)) (* f(int))(void)`), where
+bcc gives it, as Clang does, to a function type the pointer points to;
+GCC applies `noreturn` or an attribute it excludes (`const`, `pure`,
+`returns_twice`; `malloc`, `alloc_size` and `alloc_align` on a function
+returning a pointer; `warn_unused_result` on one not returning `void`)
+in an order of its own across the declaration's lists and earlier
+declarations, with an "ignoring attribute" warning, where bcc applies
+both; and the other attributes GCC keeps on the pointer after a result's
+`*` bcc gives the function (their code differs from GCC's where they
+act: `aligned`, `cold`, `hot`, `visibility`, `deprecated`). A parameter
+as a `copy` source is refused at any level, also where GCC reads nothing
+(`X s[2][3]`, `X *s(void)`).
 
 The rule under GCC's identity: `copy` gives GCC 14's effect, or behaves
 exactly as the same attribute written on the destination does in bcc (for
