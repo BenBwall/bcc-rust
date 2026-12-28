@@ -23,7 +23,18 @@ reading `const` objects, `__builtin_constant_p` in a `?:` condition,
 `-Wsign-compare` in a selected association, a `case` value and shift count
 evaluated in a constant context, out-of-range floating constants in static
 initializers, and wasm32's binary128 loop conditions and literals), equal
-likewise. `tests/fixtures/conversion` holds the corpus and both
+likewise. `sema-conversion-review5-clang`, `-review5-conv-clang` and `-review5-wasm-clang`
+pin the fifth review's (`__builtin_constant_p` of a side effect, a `volatile`
+read, a `const` object through a `const` pointer and a failing evaluation;
+builtin values in static initializers; object sizes with a `const` index; a
+binary128 constant's truth), equal likewise. `sema-typeof-bit-field-clang`
+pins the error for `typeof` of a bit-field, at GCC's column (Clang's is the
+parenthesis before it), and the dead code warnings Clang then gives.
+`sema-clang-constant-queries-clang` writes each `__builtin_constant_p`
+form and operand of `scripts/clang_constant_table.py` as `c = 300 + (E);`,
+so that `-Wconstant-conversion` names the value Clang's evaluator folds it to
+outside a constant context (or none); `clang_constant_table.py --check`
+compares Clang 23.1.5's warnings with this golden. `tests/fixtures/conversion` holds the corpus and both
 compilers' records (`tests/integration/conversion_matrix.rs`), and
 `docs/research/conversion-warnings-2026-12-25.md` the measurements.
 
