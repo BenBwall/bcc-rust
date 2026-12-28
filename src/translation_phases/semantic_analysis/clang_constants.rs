@@ -601,7 +601,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         {
             return self.object_size_value(e, arguments.as_slice());
         }
-        self.folded_integer(e).or_else(|| self.wrapped_value(e))
+        if let Some(value) = self.folded_integer(e) {
+            return Some(value);
+        }
+        // A read through a `const` pointer, which only the warnings'
+        // evaluation folds.
+        if self.reads_through_const_pointer(e)
+            && let Some(Value::Integer(value)) = self.evaluate_ignoring_side_effects(e)
+        {
+            return Some(value);
+        }
+        self.wrapped_value(e)
     }
 
     /// The value Clang's evaluator gives an operation on integer constants

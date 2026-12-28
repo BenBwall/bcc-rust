@@ -531,9 +531,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // undefined conversion.
         // C99: §6.3.1.4 paragraph 1, p. 43; PDF p. 55.
         let overflowed = self.expression_info(e).folding.overflowed();
+        let from_walk = !(constant_context || overflowed) && self.implicit_conversions.walking;
         let value = if constant_context || overflowed {
             self.expression_info(e).integer
-        } else if self.implicit_conversions.walking {
+        } else if from_walk {
             match self.evaluate_ignoring_side_effects(e) {
                 | Some(super::emission::Value::Integer(value))
                     if self.integer_type(self.expression_info(e).ty).is_some() =>
@@ -557,8 +558,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | wrapped => wrapped,
             },
         };
+        // The walk's evaluation answers a query as Clang does, so a query
+        // that typing answered otherwise leaves its value Clang's.
         if let Some(value) = value.and_then(Integer::to_i128)
-            && (constant_context || !self.unfolded_query(e))
+            && (constant_context
+                || !self.unfolded_query(e)
+                || from_walk && self.query_answers_differ(e))
         {
             return IntRange::of_value(value, limit);
         }

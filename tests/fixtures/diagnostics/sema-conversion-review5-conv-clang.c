@@ -15,4 +15,7 @@ void f(void) {
   s = __builtin_object_size(&oarr[cl], 0);
   if ((__builtin_constant_p(*fcp) ? (*fcp) : -1) < u) s++;
   c = __builtin_isnan((double)cl / 0.0 * 0.0);
+  struct { unsigned b3 : 3; } bf;
+  bf.b3 = __builtin_constant_p(*fcp);
+  if (__builtin_constant_p(*fcp) >= 0u) s++;
 }
