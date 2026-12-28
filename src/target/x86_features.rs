@@ -1029,6 +1029,15 @@ impl FunctionTarget {
         let clang = self.features.clang;
         self.rebuilds = false;
         for part in parts(text, clang) {
+            // GCC 14 reads `no-sse4` in a `target` or pragma as `sse4`, SSE4.2
+            // on (its `OPT_msse4` handler ignores the negation), and emits
+            // `popcnt` and `crc32` there; its command line's `-mno-sse4`
+            // turns SSE4.1 off ([`opposite_family`]).
+            let part = if !clang && part == "no-sse4" {
+                "sse4"
+            } else {
+                part
+            };
             let (negated, name) = match part.strip_prefix("no-") {
                 | Some(name) => (true, name),
                 | None => (false, part),
