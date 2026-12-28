@@ -8,6 +8,12 @@ extern char buffer[16];
 struct S { int a; char b[3]; };
 static const struct S agg = { 5, { 1, 2, 3 } };
 static const int arr[3] = { 4, 5, 6 };
+volatile int vo;
+static const int kv = 40000;
+const int *const kp = &kv;
+int fn(void);
+__attribute__((const)) int cfn(void);
+extern int ga[4];
 void probe(int p, int *q, int n) {
   const int cl = 5;
   static const int csl = 5;
@@ -269,4 +275,100 @@ void probe(int p, int *q, int n) {
   switch ((__int128)0) { case ((18446744073709551615ULL >> 1)) + 0: case ((18446744073709551615ULL >> 1)) + 0: ; }
   switch ((__int128)0) { case ((int)__builtin_expect(cl, 0)) + 0: case ((int)__builtin_expect(cl, 0)) + 0: ; }
   switch ((__int128)0) { case (__builtin_abs(cl) + __builtin_abs(5)) + 0: case (__builtin_abs(cl) + __builtin_abs(5)) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(5)) + 0: case (__builtin_constant_p(5)) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(1.5)) + 0: case (__builtin_constant_p(1.5)) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(1.0L)) + 0: case (__builtin_constant_p(1.0L)) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p("abc")) + 0: case (__builtin_constant_p("abc")) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(&"abc"[0])) + 0: case (__builtin_constant_p(&"abc"[0])) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(&"abc"[1])) + 0: case (__builtin_constant_p(&"abc"[1])) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p((char *)0)) + 0: case (__builtin_constant_p((char *)0)) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p((int *)100)) + 0: case (__builtin_constant_p((int *)100)) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(&g)) + 0: case (__builtin_constant_p(&g)) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(g)) + 0: case (__builtin_constant_p(g)) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(p)) + 0: case (__builtin_constant_p(p)) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(cl)) + 0: case (__builtin_constant_p(cl)) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(cs)) + 0: case (__builtin_constant_p(cs)) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(*kp)) + 0: case (__builtin_constant_p(*kp)) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(kp)) + 0: case (__builtin_constant_p(kp)) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(agg.a)) + 0: case (__builtin_constant_p(agg.a)) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(arr[1])) + 0: case (__builtin_constant_p(arr[1])) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(ga[1])) + 0: case (__builtin_constant_p(ga[1])) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(vo)) + 0: case (__builtin_constant_p(vo)) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(vc)) + 0: case (__builtin_constant_p(vc)) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(g = 1)) + 0: case (__builtin_constant_p(g = 1)) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(g++)) + 0: case (__builtin_constant_p(g++)) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(x++)) + 0: case (__builtin_constant_p(x++)) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(fn())) + 0: case (__builtin_constant_p(fn())) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(cfn())) + 0: case (__builtin_constant_p(cfn())) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p((g, 5))) + 0: case (__builtin_constant_p((g, 5))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p((5, g))) + 0: case (__builtin_constant_p((5, g))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(sizeof(g++))) + 0: case (__builtin_constant_p(sizeof(g++))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_abs(-2147483647 - 1))) + 0: case (__builtin_constant_p(__builtin_abs(-2147483647 - 1))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(1 / 0)) + 0: case (__builtin_constant_p(1 / 0)) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(2147483647 + 1)) + 0: case (__builtin_constant_p(2147483647 + 1)) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_clz(0))) + 0: case (__builtin_constant_p(__builtin_clz(0))) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(5) ? 7 : 9)) + 0: case ((__builtin_constant_p(5) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(1.5) ? 7 : 9)) + 0: case ((__builtin_constant_p(1.5) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(1.0L) ? 7 : 9)) + 0: case ((__builtin_constant_p(1.0L) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p("abc") ? 7 : 9)) + 0: case ((__builtin_constant_p("abc") ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(&"abc"[0]) ? 7 : 9)) + 0: case ((__builtin_constant_p(&"abc"[0]) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(&"abc"[1]) ? 7 : 9)) + 0: case ((__builtin_constant_p(&"abc"[1]) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p((char *)0) ? 7 : 9)) + 0: case ((__builtin_constant_p((char *)0) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p((int *)100) ? 7 : 9)) + 0: case ((__builtin_constant_p((int *)100) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(&g) ? 7 : 9)) + 0: case ((__builtin_constant_p(&g) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(g) ? 7 : 9)) + 0: case ((__builtin_constant_p(g) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(p) ? 7 : 9)) + 0: case ((__builtin_constant_p(p) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(cl) ? 7 : 9)) + 0: case ((__builtin_constant_p(cl) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(cs) ? 7 : 9)) + 0: case ((__builtin_constant_p(cs) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(*kp) ? 7 : 9)) + 0: case ((__builtin_constant_p(*kp) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(kp) ? 7 : 9)) + 0: case ((__builtin_constant_p(kp) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(agg.a) ? 7 : 9)) + 0: case ((__builtin_constant_p(agg.a) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(arr[1]) ? 7 : 9)) + 0: case ((__builtin_constant_p(arr[1]) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(ga[1]) ? 7 : 9)) + 0: case ((__builtin_constant_p(ga[1]) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(vo) ? 7 : 9)) + 0: case ((__builtin_constant_p(vo) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(vc) ? 7 : 9)) + 0: case ((__builtin_constant_p(vc) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(g = 1) ? 7 : 9)) + 0: case ((__builtin_constant_p(g = 1) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(g++) ? 7 : 9)) + 0: case ((__builtin_constant_p(g++) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(x++) ? 7 : 9)) + 0: case ((__builtin_constant_p(x++) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(fn()) ? 7 : 9)) + 0: case ((__builtin_constant_p(fn()) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(cfn()) ? 7 : 9)) + 0: case ((__builtin_constant_p(cfn()) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p((g, 5)) ? 7 : 9)) + 0: case ((__builtin_constant_p((g, 5)) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p((5, g)) ? 7 : 9)) + 0: case ((__builtin_constant_p((5, g)) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(sizeof(g++)) ? 7 : 9)) + 0: case ((__builtin_constant_p(sizeof(g++)) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(__builtin_abs(-2147483647 - 1)) ? 7 : 9)) + 0: case ((__builtin_constant_p(__builtin_abs(-2147483647 - 1)) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(1 / 0) ? 7 : 9)) + 0: case ((__builtin_constant_p(1 / 0) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(2147483647 + 1) ? 7 : 9)) + 0: case ((__builtin_constant_p(2147483647 + 1) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case ((__builtin_constant_p(__builtin_clz(0)) ? 7 : 9)) + 0: case ((__builtin_constant_p(__builtin_clz(0)) ? 7 : 9)) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(5))) + 0: case (__builtin_constant_p(__builtin_constant_p(5))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(1.5))) + 0: case (__builtin_constant_p(__builtin_constant_p(1.5))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(1.0L))) + 0: case (__builtin_constant_p(__builtin_constant_p(1.0L))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p("abc"))) + 0: case (__builtin_constant_p(__builtin_constant_p("abc"))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(&"abc"[0]))) + 0: case (__builtin_constant_p(__builtin_constant_p(&"abc"[0]))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(&"abc"[1]))) + 0: case (__builtin_constant_p(__builtin_constant_p(&"abc"[1]))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p((char *)0))) + 0: case (__builtin_constant_p(__builtin_constant_p((char *)0))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p((int *)100))) + 0: case (__builtin_constant_p(__builtin_constant_p((int *)100))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(&g))) + 0: case (__builtin_constant_p(__builtin_constant_p(&g))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(g))) + 0: case (__builtin_constant_p(__builtin_constant_p(g))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(p))) + 0: case (__builtin_constant_p(__builtin_constant_p(p))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(cl))) + 0: case (__builtin_constant_p(__builtin_constant_p(cl))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(cs))) + 0: case (__builtin_constant_p(__builtin_constant_p(cs))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(*kp))) + 0: case (__builtin_constant_p(__builtin_constant_p(*kp))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(kp))) + 0: case (__builtin_constant_p(__builtin_constant_p(kp))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(agg.a))) + 0: case (__builtin_constant_p(__builtin_constant_p(agg.a))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(arr[1]))) + 0: case (__builtin_constant_p(__builtin_constant_p(arr[1]))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(ga[1]))) + 0: case (__builtin_constant_p(__builtin_constant_p(ga[1]))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(vo))) + 0: case (__builtin_constant_p(__builtin_constant_p(vo))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(vc))) + 0: case (__builtin_constant_p(__builtin_constant_p(vc))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(g = 1))) + 0: case (__builtin_constant_p(__builtin_constant_p(g = 1))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(g++))) + 0: case (__builtin_constant_p(__builtin_constant_p(g++))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(x++))) + 0: case (__builtin_constant_p(__builtin_constant_p(x++))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(fn()))) + 0: case (__builtin_constant_p(__builtin_constant_p(fn()))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(cfn()))) + 0: case (__builtin_constant_p(__builtin_constant_p(cfn()))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p((g, 5)))) + 0: case (__builtin_constant_p(__builtin_constant_p((g, 5)))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p((5, g)))) + 0: case (__builtin_constant_p(__builtin_constant_p((5, g)))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(sizeof(g++)))) + 0: case (__builtin_constant_p(__builtin_constant_p(sizeof(g++)))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(__builtin_abs(-2147483647 - 1)))) + 0: case (__builtin_constant_p(__builtin_constant_p(__builtin_abs(-2147483647 - 1)))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(1 / 0))) + 0: case (__builtin_constant_p(__builtin_constant_p(1 / 0))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(2147483647 + 1))) + 0: case (__builtin_constant_p(__builtin_constant_p(2147483647 + 1))) + 0: ; }
+  switch ((__int128)0) { case (__builtin_constant_p(__builtin_constant_p(__builtin_clz(0)))) + 0: case (__builtin_constant_p(__builtin_constant_p(__builtin_clz(0)))) + 0: ; }
 }

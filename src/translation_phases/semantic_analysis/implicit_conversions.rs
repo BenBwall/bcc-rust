@@ -1384,14 +1384,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         answer
     }
 
-    /// Whether `e`'s value rests on a `__builtin_constant_p` of an operand
-    /// that does not fold, which Clang's evaluator answers only in a
-    /// constant context: outside one (`TryGetExprRange`) the value is not
-    /// folded, though bcc's semantic value is the constant context's zero.
+    /// Whether `e`'s value rests on a `__builtin_constant_p` whose answer
+    /// Clang's evaluator defers ([`Self::deferred_query`]): outside a
+    /// constant context (`TryGetExprRange`) the value is not folded, though
+    /// bcc's semantic value is the constant context's zero.
     /// GNU extension: GCC manual, "Other Builtins".
     pub(super) fn unfolded_query(&mut self, e: &'tu Expression<'tu>) -> bool {
         if self.may_fold(e) {
-            return false;
+            // A query Clang answers 1 where typing answered 0 still makes
+            // typing's value not Clang's.
+            return self.query_answers_differ(e);
         }
         let mut work = ArenaVec::new_in(self.scratch);
         work.push(e);
@@ -1399,7 +1401,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             // Through parentheses and the operand a selection selects.
             let e = self.stripped(e);
             if self.constant_query_call(e) {
-                return true;
+                // Unanswered here, or answered 1 where typing answered 0.
+                if self.deferred_query(e)
+                    || self.expression_info(e).integer.is_some_and(super::Integer::is_zero)
+                        && self.clang_query_folds(e)
+                {
+                    return true;
+                }
+                continue;
             }
             match e.kind {
                 | E::Parenthesized { expression } => work.push(expression),
@@ -1426,6 +1435,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
         }
         false
+    }
+
+    /// Whether Clang's evaluator leaves the `__builtin_constant_p` call
+    /// `call` unanswered outside a constant context
+    /// ([`Self::clang_query_answer`]). A constant context answers 0 for it.
+    /// GNU extension: GCC manual, "Other Builtins".
+    pub(super) fn deferred_query(&mut self, call: &'tu Expression<'tu>) -> bool {
+        self.clang_query_answer(call).is_none()
     }
 
     /// Whether Clang's evaluator may fold `e` to a constant: no object is
@@ -1535,6 +1552,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | SyntaxOperand::Expression(operand) => self.may_fold(operand),
                 | _ => true,
             }),
+            | E::Call { .. } if self.constant_query_call(e) => !self.deferred_query(e),
             | E::Call {
                 function_expression,
                 arguments,
@@ -2499,7 +2517,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         })
     }
 
-    fn is_bool_type(&self, ty: TypeId) -> bool {
+    pub(super) fn is_bool_type(&self, ty: TypeId) -> bool {
         matches!(
             self.types.nodes[ty.unqualified().index],
             TypeKind::Scalar(Scalar::Bool)

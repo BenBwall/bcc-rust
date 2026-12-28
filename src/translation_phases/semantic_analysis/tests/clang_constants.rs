@@ -19,7 +19,8 @@ fn case_answers(source: &str) -> Vec<ClangConstant> {
     let scratch = Bump::new();
     let configuration = CompilerConfiguration::new(CStandard::C23, ExtensionPolicy::Allow)
         .with_gnu_extensions(true)
-        .with_compiler_identity(CompilerIdentity::Clang);
+        .with_compiler_identity(CompilerIdentity::Clang)
+        .with_compiler_extensions(true);
     let mut context = Context::with_configuration(&tu, configuration);
     let unit = crate::pipeline::parse_translation_unit(
         &mut context,

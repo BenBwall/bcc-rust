@@ -168,9 +168,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         expression: &'tu Expression<'tu>,
     ) -> Option<Value> {
         let outer = self.begin_memo();
-        self.functions.emission.ignore_side_effects = true;
+        // A nested call (a `__builtin_constant_p` operand's) leaves the outer
+        // evaluation's mode as it was.
+        let previous = std::mem::replace(&mut self.functions.emission.ignore_side_effects, true);
         let value = self.evaluate_value(expression, 0);
-        self.functions.emission.ignore_side_effects = false;
+        self.functions.emission.ignore_side_effects = previous;
         let emission = &mut self.functions.emission;
         emission.depth_cut = outer.0;
         emission.weak_read = outer.1;
@@ -448,21 +450,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 right_expression,
             } => {
                 let deciding = operator == BinaryOperator::LogicalOr;
-                let Some(left) = self
-                    .evaluate_value(left_expression, depth)
-                    .and_then(Value::truth)
-                else {
+                let Some(left) = self.truth_value(left_expression, depth) else {
                     if !self.functions.emission.ignore_side_effects {
                         return None;
                     }
-                    let right = self.evaluate_value(right_expression, depth)?.truth()?;
+                    let right = self.truth_value(right_expression, depth)?;
                     return (right == deciding)
                         .then(|| Value::Integer(Integer::int(i128::from(right))));
                 };
                 if left == deciding {
                     Some(Value::Integer(Integer::int(i128::from(left))))
                 } else {
-                    let right = self.evaluate_value(right_expression, depth)?.truth()?;
+                    let right = self.truth_value(right_expression, depth)?;
                     Some(Value::Integer(Integer::int(i128::from(right))))
                 }
             },
@@ -536,10 +535,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             | ExpressionType::Conditional(conditional)
             | ExpressionType::OmittedConditional(conditional) => {
-                let taken = if self
-                    .evaluate_value(conditional.condition_expression, depth)?
-                    .truth()?
-                {
+                let taken = if self.truth_value(conditional.condition_expression, depth)? {
                     conditional.then_expression
                 } else {
                     conditional.else_expression
@@ -552,7 +548,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 operand_expression,
             } => match operator {
                 | UnaryOperator::LogicalNot => {
-                    let truth = self.evaluate_value(operand_expression, depth)?.truth()?;
+                    let truth = self.truth_value(operand_expression, depth)?;
                     Some(Value::Integer(Integer::int(i128::from(!truth))))
                 },
                 | UnaryOperator::AddressOf => self.address_of_value(operand_expression),
@@ -560,6 +556,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     self.object_value(expression, depth).or_else(|| {
                         if self.volatile_lvalue(expression) {
                             return None;
+                        }
+                        if let Some(target) = self.const_pointer_target(operand_expression) {
+                            let value = self.evaluate_value(target, depth)?;
+                            return self.cast_value(value, expression);
                         }
                         match self.evaluate_value(operand_expression, depth)? {
                             | Value::String(literal, offset) =>
@@ -595,9 +595,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             | ExpressionType::Cast {
                 operand_expression, ..
-            } => {
-                let value = self.evaluate_value(operand_expression, depth)?;
-                self.cast_value(value, expression)
+            } => match self.evaluate_value(operand_expression, depth) {
+                | Some(value) => self.cast_value(value, expression),
+                // A binary128 operand converted to `_Bool` needs only its
+                // truth (C99 §6.3.1.2p1, p. 43; PDF p. 55).
+                | None if self.is_bool_type(info.ty) => self
+                    .binary128_truth_value(operand_expression)
+                    .map(|truth| Value::Integer(Integer::int(i128::from(truth)))),
+                | None => None,
             },
             | ExpressionType::Identifier(_) => self.identifier_value(expression, depth),
             | ExpressionType::DirectMember { .. } | ExpressionType::CompoundLiteral { .. } =>
@@ -634,6 +639,30 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     | _ => None,
                 }
             },
+            // The warnings' evaluation answers `__builtin_constant_p` as
+            // Clang's evaluator does outside a constant context.
+            | ExpressionType::Call { .. }
+                if self.functions.emission.ignore_side_effects
+                    && self.context.configuration.compiler_identity().rules()
+                        == crate::configuration::RuleSet::Clang
+                    && self.constant_query_call(expression) =>
+                self.clang_query_answer(expression)
+                    .map(|answer| Value::Integer(Integer::int(i128::from(answer)))),
+            // The warnings' evaluation sizes the object an address designates,
+            // as Clang's does. GNU extension: GCC manual, "Object Size
+            // Checking".
+            | ExpressionType::Call {
+                function_expression,
+                arguments,
+            } if self.functions.emission.ignore_side_effects
+                && self.context.configuration.compiler_identity().rules()
+                    == crate::configuration::RuleSet::Clang
+                && matches!(
+                    self.builtin_callee(function_expression),
+                    Some(BuiltinId::ObjectSize | BuiltinId::DynamicObjectSize)
+                ) =>
+                self.object_size_value(expression, arguments.as_slice())
+                    .map(Value::Integer),
             | ExpressionType::Call {
                 function_expression,
                 arguments,
@@ -648,6 +677,75 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | Value::Integer(integer) => self.converted_value(Value::Integer(integer), expression),
             | other => other,
         })
+    }
+
+    /// The truth of `expression` as a condition: its value's, or, for a
+    /// binary128 constant the evaluator does not compute with, whether the
+    /// value semantic analysis folded is not zero (a NaN included).
+    /// C99: §6.8.4.1 paragraph 2, p. 133; PDF p. 145.
+    fn truth_value(&mut self, expression: &'tu Expression<'tu>, depth: u32) -> Option<bool> {
+        match self.evaluate_value(expression, depth) {
+            | Some(value) => value.truth(),
+            | None => self.binary128_truth_value(expression),
+        }
+    }
+
+    /// Whether the binary128 constant `expression` is not zero, from the
+    /// value semantic analysis folded.
+    fn binary128_truth_value(&self, expression: &'tu Expression<'tu>) -> Option<bool> {
+        let value = self.expression_info(unparenthesized(expression)).binary128()?;
+        Some(!value.real.is_zero() || !value.imag.is_zero())
+    }
+
+    /// The object a `const` pointer object `pointer` points to, read through
+    /// `*pointer` as Clang's evaluator reads it: a pointer that is neither
+    /// `volatile` nor weak, initialized with `&object`. Under GCC's rules
+    /// the folder reads no pointer's initializer.
+    /// C99: §6.5.3.2 paragraph 4, p. 79; PDF p. 91.
+    fn const_pointer_target(&mut self, pointer: &'tu Expression<'tu>) -> Option<&'tu Expression<'tu>> {
+        // Only the warnings' evaluation: semantic analysis and code
+        // generation keep their own folds (a static initializer folds no
+        // such read).
+        if !self.functions.emission.ignore_side_effects {
+            return None;
+        }
+        self.const_pointer_initializer(pointer)
+    }
+
+    /// The object `&object` initializes the `const` pointer object
+    /// `pointer` with, under Clang's rules: see
+    /// [`Self::const_pointer_target`], whatever the evaluation.
+    pub(in crate::translation_phases::semantic_analysis) fn const_pointer_initializer(
+        &mut self,
+        pointer: &'tu Expression<'tu>,
+    ) -> Option<&'tu Expression<'tu>> {
+        if self.context.configuration.compiler_identity().rules()
+            != crate::configuration::RuleSet::Clang
+        {
+            return None;
+        }
+        let pointer = unparenthesized(pointer);
+        let ExpressionType::Identifier(_) = pointer.kind else {
+            return None;
+        };
+        let binding = self.expression_info(pointer).binding?;
+        let data = self.bindings[binding];
+        if data.kind != BindingKind::Object
+            || !matches!(self.types.nodes[data.ty.index], TypeKind::Pointer(_))
+            || !data.ty.qualifiers.contains(TypeQualifiers::CONST)
+            || data.ty.qualifiers.contains(TypeQualifiers::VOLATILE)
+            || self.value_may_be_weak(binding)
+        {
+            return None;
+        }
+        let initializer = *self.functions.emission.constant_initializers.get(&binding)?;
+        match unparenthesized(initializer).kind {
+            | ExpressionType::Unary {
+                operator: UnaryOperator::AddressOf,
+                operand_expression,
+            } => Some(operand_expression),
+            | _ => None,
+        }
     }
 
     /// Clang's `EvaluateStmt`, under `EM_IgnoreSideEffects`, for a statement
@@ -1638,6 +1736,31 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         Integer::int(swapped as i128).cast(bits, false),
                     ))
                 },
+                // The warnings' evaluation classifies a value computed at
+                // translation (`0.0 / 0.0`), as Clang's evaluator does; the
+                // answer needs no format.
+                // C99: §7.12.3, pp. 216-217; PDF pp. 228-229.
+                | BuiltinOperation::Float(
+                    operation @ (crate::builtins::FloatOperation::Isnan
+                    | crate::builtins::FloatOperation::Isinf
+                    | crate::builtins::FloatOperation::Isfinite),
+                    _,
+                ) if self.functions.emission.ignore_side_effects => {
+                    let Value::Floating(value) = self.evaluate_value(*arguments.first()?, depth)?
+                    else {
+                        return None;
+                    };
+                    if !value.imag.is_zero() {
+                        return None;
+                    }
+                    let (nan, infinite) = (value.real.is_nan(), value.real.is_infinite());
+                    let answer = match operation {
+                        | crate::builtins::FloatOperation::Isnan => nan,
+                        | crate::builtins::FloatOperation::Isinf => infinite,
+                        | _ => !nan && !infinite,
+                    };
+                    Some(Value::Integer(Integer::int(i128::from(answer))))
+                },
                 | _ => None,
             },
         }
@@ -1790,9 +1913,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         // arithmetic, casts and selected wrappers. Their semantic value is
         // available here even when control evaluation deliberately stays
         // unknown. Do not use this shortcut in the control evaluator.
+        // Clang's fold (`EvaluateBuiltinConstantP` under `FoldConstant`)
+        // goes on past a signed overflow or an oversized shift, and takes an
+        // integer constant converted to a pointer.
+        let clang = self.context.configuration.compiler_identity().rules()
+            == crate::configuration::RuleSet::Clang;
         (context != QueryContext::Control
             && self.expression_info(operand).ice
             && self.expression_info(operand).integer.is_some())
+            || (clang
+                && self.expression_info(operand).integer.is_some()
+                && self.expression_info(operand).folding.exceptional())
+            || (clang && self.integer_constant_as_pointer(operand))
             || self.constant_query_string_address(operand)
             || (context == QueryContext::Runtime && self.discarded_comma_constant(operand, depth))
             || (match self.evaluate_value(operand, depth) {
@@ -1801,6 +1933,21 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | Some(_) =>
                     context != QueryContext::Constant || !self.reads_array_literal(operand),
             })
+    }
+
+    /// Whether `operand` is an integer constant converted to a pointer type,
+    /// which `__builtin_constant_p` takes for a constant.
+    /// C99: §6.3.2.3 paragraph 5, p. 47; PDF p. 59.
+    fn integer_constant_as_pointer(&self, operand: &'tu Expression<'tu>) -> bool {
+        let ExpressionType::Cast {
+            operand_expression, ..
+        } = unparenthesized(operand).kind
+        else {
+            return false;
+        };
+        let target = self.types.non_atomic(self.expression_info(operand).ty);
+        matches!(self.types.nodes[target.index], TypeKind::Pointer(_))
+            && self.expression_info(operand_expression).integer.is_some()
     }
 
     /// A comma whose left operand is an ordinary nonvolatile read, before an

@@ -23,6 +23,19 @@ The probe goes to `tests/fixtures/semantic/clang-constants.c` and Clang's
 answers to `clang-constants.expected` beside it, one per row; `--check`
 compares them with the pinned Clang's instead of writing. x86-64 Linux,
 `-std=gnu23 -pedantic`.
+
+`__builtin_constant_p` is measured in both of Clang's evaluation modes. In
+the table above (a constant context) it is 1 for an operand that folds and
+0 otherwise. Outside a constant context, where the conversion warnings
+evaluate, it is 1 for an operand that folds, 0 at once for one with a side
+effect (`Expr::HasSideEffects`: an assignment, an increment, a `volatile`
+read, a call of a function not declared `const`), and unanswered for any
+other. The second probe, the golden diagnostics fixture
+`tests/fixtures/diagnostics/sema-clang-constant-queries-clang.c`, writes
+each query form and operand as `c = 300 + (E);` into a `signed char`:
+Clang's `-Wconstant-conversion` names the folded value, and no warning means
+no value. Its `.stderr` is bcc's (`diagnostics_golden`); `--check` compares
+Clang's `-Wconstant-conversion` lines with it.
 """
 
 import argparse
@@ -47,6 +60,12 @@ extern char buffer[16];
 struct S { int a; char b[3]; };
 static const struct S agg = { 5, { 1, 2, 3 } };
 static const int arr[3] = { 4, 5, 6 };
+volatile int vo;
+static const int kv = 40000;
+const int *const kp = &kv;
+int fn(void);
+__attribute__((const)) int cfn(void);
+extern int ga[4];
 """
 
 HEADER = """\
@@ -104,6 +123,74 @@ OTHER = (
     "(int)__builtin_expect(cl, 0)", "__builtin_abs(cl) + __builtin_abs(5)",
 )
 
+# `__builtin_constant_p` of each kind of operand: constants of every type,
+# string literals and addresses, objects (`const` ones read through a
+# `const` pointer too), `volatile` reads and side effects, calls, and
+# operations whose evaluation fails or overflows.
+QUERY_OPERANDS = (
+    "5", "1.5", "1.0L", "\"abc\"", "&\"abc\"[0]", "&\"abc\"[1]", "(char *)0", "(int *)100",
+    "&g", "g", "p", "cl", "cs", "*kp", "kp", "agg.a", "arr[1]", "ga[1]", "vo", "vc",
+    "g = 1", "g++", "x++", "fn()", "cfn()", "(g, 5)", "(5, g)", "sizeof(g++)",
+    "__builtin_abs(-2147483647 - 1)", "1 / 0", "2147483647 + 1", "__builtin_clz(0)",
+)
+
+# As an operand, as a `?:` condition, and nested.
+QUERY_FORMS = (
+    "__builtin_constant_p({})", "(__builtin_constant_p({}) ? 7 : 9)",
+    "__builtin_constant_p(__builtin_constant_p({}))",
+)
+
+QUERY_FIXTURE = ROOT / "tests" / "fixtures" / "diagnostics" / "sema-clang-constant-queries-clang"
+
+QUERY_ARGS = ("--compiler-extensions --compiler-identity=clang --diagnostic-format=clang "
+              "--target=x86_64-unknown-linux-gnu -std=gnu23\n")
+
+
+def queries():
+    """Every `__builtin_constant_p` row."""
+    for form in QUERY_FORMS:
+        for operand in QUERY_OPERANDS:
+            yield form.format(operand)
+
+
+def query_source():
+    """The folding probe: each query added to 300 and stored in a `signed
+    char`, one per line."""
+    lines = [PRELUDE.replace("constexpr int ce = 5;\n", ""),
+             "signed char c;\n",
+             HEADER.replace("void probe(", "void queries(")]
+    for e in queries():
+        lines.append(f"  c = 300 + ({e});\n")
+    lines.append("}\n")
+    return "".join(lines)
+
+
+CONSTANT_CONVERSION = re.compile(r"^[^:]*:(\d+):(\d+): warning: (.*) \[-Wconstant-conversion\]$")
+
+
+def constant_conversions(text):
+    """The `-Wconstant-conversion` warnings of a diagnostic stream, by line,
+    column and text."""
+    found = set()
+    for line in text.splitlines():
+        match = CONSTANT_CONVERSION.match(line)
+        if match:
+            found.add((int(match.group(1)), int(match.group(2)), match.group(3)))
+    return found
+
+
+def clang_query_warnings(clang, source):
+    """Clang's `-Wconstant-conversion` warnings on the folding probe."""
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch) / (QUERY_FIXTURE.name + ".c")
+        path.write_text(source, encoding="utf-8")
+        result = subprocess.run(
+            [str(clang), "--target=x86_64-unknown-linux-gnu", "-std=gnu23", "-fsyntax-only",
+             "-ferror-limit=0", str(path)],
+            capture_output=True, text=True, check=False)
+    return constant_conversions(result.stderr)
+
+
 # The rows bcc answers as unknown: none since bcc folds what Clang's
 # evaluator does; a row added for a value bcc cannot establish goes here.
 UNKNOWN = set()
@@ -115,6 +202,7 @@ def rows():
         for kind in KINDS:
             yield form.format(kind)
     yield from OTHER
+    yield from queries()
 
 
 def probe_source(expressions):
@@ -187,9 +275,12 @@ def main(argv=None):
     expressions = list(rows())
     source = probe_source(expressions)
     expected = expected_text(expressions, clang_answers(args.clang, source, len(expressions)))
+    queries_source = query_source()
     outputs = {
         FIXTURES / "clang-constants.c": source,
         FIXTURES / "clang-constants.expected": expected,
+        QUERY_FIXTURE.with_suffix(".c"): queries_source,
+        QUERY_FIXTURE.with_suffix(".args"): QUERY_ARGS,
     }
     if args.check:
         stale = [path for path, text in outputs.items()
@@ -197,6 +288,18 @@ def main(argv=None):
         for path in stale:
             print(f"{path.relative_to(ROOT)} differs from the pinned Clang's table",
                   file=sys.stderr)
+        # bcc's warnings, pinned by the golden test, against Clang's.
+        golden = QUERY_FIXTURE.with_suffix(".stderr")
+        clang = clang_query_warnings(args.clang, queries_source)
+        bcc = constant_conversions(golden.read_text(encoding="utf-8")) if golden.exists() else None
+        if bcc != clang:
+            stale.append(golden)
+            print(f"{golden.relative_to(ROOT)}: bcc's -Wconstant-conversion differs from the "
+                  f"pinned Clang's: only bcc {sorted((bcc or set()) - clang)}, only Clang "
+                  f"{sorted(clang - (bcc or set()))}", file=sys.stderr)
+        print(f"{len(expressions)} constant-context rows and {len(list(queries()))} folding "
+              f"rows ({len(clang)} folded) match the pinned Clang" if not stale else
+              f"{len(stale)} file(s) differ")
         return 1 if stale else 0
     for path, text in outputs.items():
         path.write_text(text, encoding="utf-8")

@@ -43,6 +43,7 @@ use crate::{
         },
         preprocessing::KeywordTokenType,
     },
+    util::bump::ArenaVec,
 };
 
 /// What Clang's evaluation finds for an integer expression.
@@ -407,13 +408,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if let E::Conditional(c) = e.kind
             && self.constant_query_condition(c.condition_expression)
         {
-            let Some(taken) = self.expression_info(c.condition_expression).integer else {
+            let Some(taken) = self.constant_context_truth(c.condition_expression) else {
                 return Ice::Unknown;
             };
-            let arm = if taken.is_zero() {
-                c.else_expression
-            } else {
+            let arm = if taken {
                 c.then_expression
+            } else {
+                c.else_expression
             };
             return if self.constant_context_value(arm).is_some() {
                 Ice::Constant
@@ -468,6 +469,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if let super::ObjectSize::Constant(_) = self.infer_object_size(pointer, mode, false) {
             return Ice::Constant;
         }
+        if self.element_address_size(pointer).is_some() {
+            return Ice::Constant;
+        }
         if self.clang_has_side_effects(pointer, false) {
             return Ice::Constant;
         }
@@ -485,11 +489,54 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         Ice::Unknown
     }
 
+    /// The bytes from `&array[index]` to the end of `array`, a declared
+    /// array of known size, when the index folds (a `const` object's
+    /// included) but bcc's object sizes do not read it: Clang's evaluator
+    /// sizes it as for a constant index, whatever the mode, the array being
+    /// the closest subobject.
+    /// GNU extension: GCC manual, "Object Size Checking".
+    fn element_address_size(&mut self, pointer: &'tu Expression<'tu>) -> Option<i128> {
+        let E::Unary {
+            operator: U::AddressOf,
+            operand_expression,
+        } = Self::without_parentheses(pointer).kind
+        else {
+            return None;
+        };
+        let E::Binary {
+            operator: B::Subscript,
+            left_expression,
+            right_expression,
+        } = Self::without_parentheses(operand_expression).kind
+        else {
+            return None;
+        };
+        let array = Self::without_parentheses(left_expression);
+        let E::Identifier(_) = array.kind else {
+            return None;
+        };
+        let binding = self.expression_info(array).binding?;
+        if !matches!(self.bindings[binding].kind, BindingKind::Object) {
+            return None;
+        }
+        let ty = self.expression_info(array).ty;
+        let super::types::TypeKind::Array(element, super::ArrayBound::Constant(_)) =
+            self.types.nodes[ty.index]
+        else {
+            return None;
+        };
+        let size = i128::from(self.types.layout(ty)?.size);
+        let element = i128::from(self.types.layout(element)?.size);
+        let index = self.folded_integer(right_expression)?.to_i128()?;
+        let offset = index.checked_mul(element)?;
+        (0..=size).contains(&offset).then_some(size - offset)
+    }
+
     /// The value of `__builtin_object_size(arguments)` in a constant
     /// context, where [`Self::object_size_in_ice`] finds one: the size bcc
     /// finds, or the answer for an object Clang does not evaluate (-1 for
     /// modes 0 and 1, 0 for 2 and 3).
-    fn object_size_value(
+    pub(super) fn object_size_value(
         &mut self,
         e: &'tu Expression<'tu>,
         arguments: &[&'tu Expression<'tu>],
@@ -500,6 +547,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let mode = u8::try_from(self.expression_info(mode).integer?.to_i128()?).ok()?;
         let size = match self.infer_object_size(pointer, mode, false) {
             | super::ObjectSize::Constant(size) => i128::from(size),
+            | _ if let Some(size) = self.element_address_size(pointer) => size,
             | _ if self.clang_has_side_effects(pointer, false) =>
                 if mode & 2 == 0 {
                     -1
@@ -518,24 +566,29 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// evaluation; a `?:` on such a query takes the arm its answer selects.
     fn constant_context_value(&mut self, e: &'tu Expression<'tu>) -> Option<Integer> {
         let e = self.selected_operand(e);
-        if let Some(value) = self.expression_info(e).integer {
-            return Some(value);
+        // A query's answer as Clang folds it, which may differ from
+        // typing's ([`Self::clang_query_folds`]).
+        if self.constant_query_call(e) {
+            let (bits, signed) = self.integer_type(self.expression_info(e).ty)?;
+            let answer = Integer::int(i128::from(self.clang_query_folds(e)));
+            return Some(self.wide.convert(answer, bits, signed));
         }
         if let E::Conditional(c) = e.kind
             && self.constant_query_condition(c.condition_expression)
         {
-            let arm = if self
-                .expression_info(c.condition_expression)
-                .integer?
-                .is_zero()
-            {
-                c.else_expression
-            } else {
+            let arm = if self.constant_context_truth(c.condition_expression)? {
                 c.then_expression
+            } else {
+                c.else_expression
             };
             let value = self.constant_context_value(arm)?;
             let (bits, signed) = self.integer_type(self.expression_info(e).ty)?;
             return Some(self.wide.convert(value, bits, signed));
+        }
+        if let Some(value) = self.expression_info(e).integer
+            && !self.query_answers_differ(e)
+        {
+            return Some(value);
         }
         if let E::Call {
             function_expression,
@@ -723,6 +776,215 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             id.descriptor().operation,
             O::Bit(..) | O::GenericBit(_) | O::Bswap(_)
         )
+    }
+
+    /// Clang's answer for the `__builtin_constant_p` call `call` outside a
+    /// constant context, where the conversion warnings evaluate: 1 for an
+    /// operand that folds, which is its answer in a constant context unless
+    /// a query in it is itself unanswered here; else 0 at once for an
+    /// operand with a side effect (`Expr::HasSideEffects`: an assignment, an
+    /// increment, a `volatile` read, a call of a function not declared
+    /// `const`); else none (the evaluation fails), which leaves a check to
+    /// the ranges.
+    /// GNU extension: GCC manual, "Other Builtins".
+    pub(super) fn clang_query_answer(&mut self, call: &'tu Expression<'tu>) -> Option<bool> {
+        let E::Call { arguments, .. } = call.kind else {
+            return None;
+        };
+        let [operand] = arguments.as_slice() else {
+            return None;
+        };
+        if self.clang_query_folds(call) && !self.holds_deferred_query(operand) {
+            return Some(true);
+        }
+        if self.clang_has_side_effects(operand, false) {
+            return Some(false);
+        }
+        None
+    }
+
+    /// Whether the operand of the `__builtin_constant_p` call `call` folds
+    /// as Clang's evaluator folds it for the query (`FoldConstant`): its
+    /// answer in a constant context, which typing computed, or a read
+    /// through a `const` pointer the warnings' evaluation folds and typing
+    /// does not (bcc's static initializers fold no such read, so typing
+    /// keeps its own answer).
+    /// GNU extension: GCC manual, "Other Builtins".
+    pub(super) fn clang_query_folds(&mut self, call: &'tu Expression<'tu>) -> bool {
+        if self
+            .expression_info(call)
+            .integer
+            .is_some_and(|answer| !answer.is_zero())
+        {
+            return true;
+        }
+        let E::Call { arguments, .. } = call.kind else {
+            return false;
+        };
+        let [operand] = arguments.as_slice() else {
+            return false;
+        };
+        self.reads_through_const_pointer(operand)
+            && matches!(
+                self.evaluate_ignoring_side_effects(operand),
+                Some(Value::Integer(_) | Value::Floating(_))
+            )
+    }
+
+    /// Whether `e` reads an object through a `const` pointer's initializer
+    /// and holds no comma or logical operator, whose operands the warnings'
+    /// evaluation, which ignores side effects, may skip where the query's
+    /// fold does not.
+    fn reads_through_const_pointer(&mut self, e: &'tu Expression<'tu>) -> bool {
+        let mut work = ArenaVec::new_in(self.scratch);
+        work.push(e);
+        let mut reads = false;
+        while let Some(e) = work.pop() {
+            match e.kind {
+                | E::Parenthesized { expression } => work.push(expression),
+                | E::Unary {
+                    operator: U::Indirection,
+                    operand_expression,
+                } =>
+                    if self.const_pointer_initializer(operand_expression).is_some() {
+                        reads = true;
+                    } else {
+                        work.push(operand_expression);
+                    },
+                | E::Unary {
+                    operand_expression, ..
+                }
+                | E::Cast {
+                    operand_expression, ..
+                } => work.push(operand_expression),
+                | E::Binary {
+                    operator: B::Comma | B::LogicalAnd | B::LogicalOr,
+                    ..
+                } => return false,
+                | E::Binary {
+                    left_expression,
+                    right_expression,
+                    ..
+                } => {
+                    work.push(left_expression);
+                    work.push(right_expression);
+                },
+                | E::Conditional(c) => {
+                    work.push(c.condition_expression);
+                    work.push(c.then_expression);
+                    work.push(c.else_expression);
+                },
+                | E::Call { arguments, .. } => work.extend(arguments.iter().copied()),
+                | _ => {},
+            }
+        }
+        reads
+    }
+
+    /// The truth of the condition `condition` of a `?:` in a constant
+    /// context: a `__builtin_constant_p` query's answer as Clang folds it
+    /// ([`Self::clang_query_folds`]), else bcc's value.
+    fn constant_context_truth(&mut self, condition: &'tu Expression<'tu>) -> Option<bool> {
+        let mut e = condition;
+        loop {
+            e = match e.kind {
+                | E::Parenthesized { expression } => expression,
+                | E::Cast {
+                    operand_expression, ..
+                } => operand_expression,
+                | _ => break,
+            };
+        }
+        if self.constant_query_call(e) {
+            return Some(self.clang_query_folds(e));
+        }
+        self.expression_info(condition)
+            .integer
+            .map(|value| !value.is_zero())
+    }
+
+    /// Whether `e` holds a `__builtin_constant_p` Clang's evaluator leaves
+    /// unanswered outside a constant context ([`Self::clang_query_answer`]),
+    /// through parentheses and the operand a selection selects.
+    fn holds_deferred_query(&mut self, e: &'tu Expression<'tu>) -> bool {
+        let mut work = ArenaVec::new_in(self.scratch);
+        work.push(e);
+        while let Some(e) = work.pop() {
+            let e = self.selected_operand(e);
+            if self.constant_query_call(e) {
+                if self.clang_query_answer(e).is_none() {
+                    return true;
+                }
+                continue;
+            }
+            match e.kind {
+                | E::Parenthesized { expression } => work.push(expression),
+                | E::Unary {
+                    operand_expression, ..
+                }
+                | E::Cast {
+                    operand_expression, ..
+                } => work.push(operand_expression),
+                | E::Binary {
+                    left_expression,
+                    right_expression,
+                    ..
+                } => {
+                    work.push(left_expression);
+                    work.push(right_expression);
+                },
+                | E::Conditional(c) | E::OmittedConditional(c) => {
+                    work.push(c.condition_expression);
+                    work.push(c.then_expression);
+                    work.push(c.else_expression);
+                },
+                | E::Call { arguments, .. } => work.extend(arguments.iter().copied()),
+                | _ => {},
+            }
+        }
+        false
+    }
+
+    /// Whether a `__builtin_constant_p` in `e` folds for Clang where typing
+    /// answered 0, so that typing's value of `e` is not Clang's.
+    pub(super) fn query_answers_differ(&mut self, e: &'tu Expression<'tu>) -> bool {
+        let mut work = ArenaVec::new_in(self.scratch);
+        work.push(e);
+        while let Some(e) = work.pop() {
+            if self.constant_query_call(e) {
+                if self.expression_info(e).integer.is_some_and(Integer::is_zero)
+                    && self.clang_query_folds(e)
+                {
+                    return true;
+                }
+                continue;
+            }
+            match e.kind {
+                | E::Parenthesized { expression } => work.push(expression),
+                | E::Unary {
+                    operand_expression, ..
+                }
+                | E::Cast {
+                    operand_expression, ..
+                } => work.push(operand_expression),
+                | E::Binary {
+                    left_expression,
+                    right_expression,
+                    ..
+                } => {
+                    work.push(left_expression);
+                    work.push(right_expression);
+                },
+                | E::Conditional(c) | E::OmittedConditional(c) => {
+                    work.push(c.condition_expression);
+                    work.push(c.then_expression);
+                    work.push(c.else_expression);
+                },
+                | E::Call { arguments, .. } => work.extend(arguments.iter().copied()),
+                | _ => {},
+            }
+        }
+        false
     }
 
     /// The builtin `callee` names, through parentheses: Clang's

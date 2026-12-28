@@ -627,6 +627,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if source_bits <= bits && source_signed == signed {
             return;
         }
+        // A `__builtin_constant_p` Clang answers 1 where typing answered 0
+        // (a read through a `const` pointer) gives Clang's value instead.
+        let differs = self.query_answers_differ(e);
+        let value = if differs {
+            match self.clang_folded(info) {
+                | super::clang_constants::ClangConstant::Value(value) if value.wide.is_none() =>
+                    value,
+                | _ => return,
+            }
+        } else {
+            value
+        };
         let negative = value.signed && value.value < 0;
         let needed = if negative {
             129 - (!value.value).leading_zeros()
@@ -645,7 +657,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // evaluator leaves unanswered outside a constant context is none to
         // check; a `?:` whose condition asks one is split into its arms
         // before this. Asked only of a value that would warn.
-        if self.unfolded_query(e) {
+        if !differs && self.unfolded_query(e) {
             return;
         }
         if same_width

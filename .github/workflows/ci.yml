@@ -231,6 +231,11 @@ jobs:
       # its Clang record the pinned Clang's warnings.
       - name: Check Clang's conversion warnings on the probe corpus
         run: python3 scripts/conversion_probes.py record --check --require-clang
+      # Clang's integer constant expressions and `__builtin_constant_p`
+      # answers, which the unit test `clang_integer_constants_match_the_recorded_table`
+      # and the golden `sema-clang-constant-queries-clang` hold bcc to.
+      - name: Check Clang's constant evaluation table
+        run: python3 scripts/clang_constant_table.py --check --clang target/llvm/bin/clang
       # What Clang's `-march=`, `-mtune=` and wasm32 `-mcpu=` take and
       # define, and the fixture tests/integration/x86_processors.rs reads;
       # GCC's half is checked where GCC 14.2's cc1 is (`--cc1`).
