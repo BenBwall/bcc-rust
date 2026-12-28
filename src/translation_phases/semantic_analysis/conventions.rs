@@ -481,10 +481,23 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         at: crate::translation_phases::SourceVectors,
     ) {
         let gcc = self.context.configuration.compiler_identity() == CompilerIdentity::Gcc;
-        let (text, at) = if gcc {
+        // Nothing is spelled or kept for a warning that will not be given
+        // (`-w`, `-Wno-ignored-attributes`, a pragma): the type's spelling
+        // grows with its depth, at every declarator that writes it.
+        let site = if gcc {
             let Some(site) = self.attributes.gcc_site else {
                 return;
             };
+            site
+        } else {
+            at
+        };
+        if let Some(group) = super::SemanticErrorKind::ConventionOnObject.attribute_group()
+            && self.context.group_severity(group, site).is_none()
+        {
+            return;
+        }
+        let (text, at) = if gcc {
             (
                 crate::diagnostics::format_in!(
                     self.scratch,
@@ -1124,6 +1137,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// | Clang | through its pointers and arrays: there | the function a function declarator nearer the name derives, the nearest; else nowhere |
     /// | GCC | as a function, or one pointer to one: there | with the declaration's own, where a function declarator follows the place directly; else nowhere |
     ///
+    /// The function restates the measured table as this two-row rule rather
+    /// than reading it; `tests/integration/convention_landing.rs` checks the
+    /// rule against every one of the table's rows (x86-64 Linux and Windows;
+    /// the table has no WebAssembly rows).
     /// Clang: `distributeFunctionTypeAttr` and `FunctionTypeUnwrapper` in
     /// `clang/lib/Sema/SemaType.cpp`. GCC: `grokdeclarator`'s
     /// `ATTR_FLAG_FUNCTION_NEXT` in `gcc/c/c-decl.cc`, and `decl_attributes`
@@ -1719,6 +1736,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if self.bindings[binding].kind != super::BindingKind::Function {
             return;
         }
+        let at = crate::translation_phases::Context::first_token_vector(e.source_vectors);
+        // Nothing is worded or kept for a warning that will not be given.
+        if self
+            .context
+            .group_severity(
+                crate::configuration::DiagnosticGroup::CastCallingConvention,
+                at,
+            )
+            .is_none()
+        {
+            return;
+        }
         let function = self.bindings[binding].name;
         let spelled = self.context.string_cache.at(function.name);
         let text = crate::diagnostics::format_in!(
@@ -1738,7 +1767,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.context.file_location(function.source_vectors),
             self.context.string_cache.intern(note),
         ));
-        let at = crate::translation_phases::Context::first_token_vector(e.source_vectors);
         self.with_related_notes(related, |analyzer| {
             analyzer.error_with_notes(
                 super::SemanticErrorKind::CastCallingConvention,
