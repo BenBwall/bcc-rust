@@ -194,9 +194,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return;
         }
         // GCC's report of a negative operand is
-        // [`Self::report_gcc_negative_shift`], whatever the count.
+        // [`Self::report_gcc_negative_shift`], whatever the count. Clang's
+        // evaluation of a left operand whose value an undefined operation
+        // gave fails, and it says nothing of it.
+        let left_undefined = matches!(
+            e.kind,
+            ExpressionType::Binary { left_expression, .. }
+                if self.expression_info(left_expression).folding.exceptional()
+                    || self.expression_info(left_expression).folding.overflowed()
+        );
         if self.negative_integer(left) {
-            if !gcc && self.constant_contexts == 0 && !self.dead_outside_function() {
+            if !gcc
+                && !left_undefined
+                && self.constant_contexts == 0
+                && !self.dead_outside_function()
+            {
                 let text = self
                     .context
                     .string_cache
@@ -505,6 +517,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let Some(count) = right.integer else {
             return;
         };
+        // Clang's evaluation of an operand converted from a floating value
+        // out of its range fails, and nothing is reported of it.
+        // C99: §6.3.1.4 paragraph 1, p. 43; PDF p. 55.
+        if !gcc && right.folding.overflowed() {
+            return;
+        }
         // Clang's `DiagRuntimeBehavior`: only code that may run.
         if !gcc && (self.constant_contexts != 0 || self.dead_outside_function()) {
             return;
