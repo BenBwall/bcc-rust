@@ -4695,21 +4695,39 @@ attribute anywhere in its type, at every level, through typedefs (each
 typedef's own attributes and its type's), the structure, union or
 enumeration it names (its attributes, however written), pointers, arrays,
 function results and parameters, qualifiers, `_Atomic` and `typeof`. GCC
-reads the attributes of one type of the source's: a variable's own type or
-the type it points to, and a function's own function type; never a
-parameter's or the result's type, an array's element, or what a pointer to
-a pointer, to an array or to a function reaches. The generator measures
-each of these levels for each kind of source (its `level.` probes: a packed
-structure there, copied onto a pointer member, packs it only where GCC
-reads it; a function's own type through a `format` typedef), and
-`catalog/copy_types.rs` records them; what a level GCC does not read
-carries is dropped. bcc carries a `copy` only when each attribute at a
-level GCC reads is, where it is written, a class the effect generator
-measured onto that kind of destination and the replay test covers;
-`catalog/copy_types.rs` lists them, written by
-`scripts/gcc_copy_effects.py` from its kept cases: a structure's `aligned`
-or `packed`, an enumeration's `packed` and a union's `aligned` on the
-source's own type, a structure's `aligned` through one pointer or as an
+reads the attributes of one type of the source's: a variable's own type or,
+for a pointer, the type it points to (never the pointer type itself), and a
+function's own function type; never a parameter's or the result's type, an
+array's element, or what a pointer to a pointer, to an array or to a
+function reaches. GCC also gives a function the declaration attributes of
+the typedef its declaration specifiers name, at any declarator depth (not
+through a typedef chain, `typeof` or a type-position list), and its copy
+carries them: the typedef's `aligned` gives a member that alignment and a
+function its code alignment, which bcc carries; what changes nothing there
+is dropped; `noreturn` (a pointer-to-function typedef, which makes the
+destination not return), `warn_if_not_aligned` and `used`, which change
+GCC's diagnostics, are refused. A GNU list after the `*` of a function's
+result appertains as GCC's `ATTR_FLAG_FUNCTION_NEXT` gives it: the
+attributes the `pointer.` cases measure to reach the function are among its
+own, and a copy from a function with one GCC keeps on the pointer
+(`aligned`, `cold`, `hot`, `format`, `deprecated`, `visibility`,
+`warn_unused_result`, `sentinel`, `alloc_size`, `alloc_align`,
+`assume_aligned`) is refused, as is a GNU list after another `*` or after a
+variable's `*`, and a source declared with `__auto_type` or `typeof` of an
+expression. The generator measures each of these levels for each kind of
+source with a detector GCC takes there and whose copy shows (its `level.`
+probes: a packed structure there, copied onto a pointer member, packs it
+only where GCC reads it; `unused` written on the type there silences
+`-Wunused` only where GCC reads it; the specifier typedef's `aligned`; a
+function's own type through a `format` typedef), fails when a level has no
+such probe or GCC ignores a detector, and `catalog/copy_types.rs` records
+them; what a level GCC does not read carries is dropped. bcc carries a
+`copy` only when each attribute at a level GCC reads is, where it is
+written, a class the effect generator measured onto that kind of
+destination and the replay test covers; `catalog/copy_types.rs` lists them,
+written by `scripts/gcc_copy_effects.py` from its kept cases: a structure's
+`aligned` or `packed`, an enumeration's `packed` and a union's `aligned` on
+the source's own type, a structure's `aligned` through one pointer or as an
 array's element, and a typedef's `aligned` or `vector_size`, each onto a
 variable, a member, a typedef or a type position, and onto a bit-field
 where the source carries nothing else. Any other source carrying an
@@ -4737,6 +4755,20 @@ code is the same. bcc acts on none of `nonnull` on a function pointer,
 when they are written. A copy of them onto a function is the written
 attribute's (nothing more); from a function pointer or onto a member it is
 refused under the closed-world rule.
+
+Written attributes under GCC's identity, without `copy`, change in two
+ways, as GCC 14 measures: a GNU `noreturn` after the `*` nearest a
+function declarator makes that function not return (Clang's rule gave
+it to a function type the pointer points to, and dropped it otherwise),
+and a GNU `noreturn` written after `alloc_align`, `alloc_size`, `const`,
+`malloc`, `pure`, `returns_twice` or `warn_unused_result` in the same
+declaration is ignored (GCC's `attr_noreturn_exclusions`; bcc gives no
+warning for it). The other attributes GCC keeps on the pointer after a
+result's `*` bcc still gives the function when written (an open item:
+their code differs from GCC's where they act, `aligned`, `cold`, `hot`,
+`visibility`, `deprecated`); a copy carrying them is refused. The Clang
+identity is unchanged. A parameter as a `copy` source is refused at any
+level, also where GCC reads nothing (`X s[2][3]`, `X *s(void)`).
 
 The rule under GCC's identity: `copy` gives GCC 14's effect, or behaves
 exactly as the same attribute written on the destination does in bcc (for
