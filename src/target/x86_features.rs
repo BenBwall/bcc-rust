@@ -185,6 +185,27 @@ const COMMAND_LINE: [u128; 45] = [
     EVEX512,
 ];
 
+/// The features beyond [`COMMAND_LINE`] whose macros bcc defines where the
+/// identity's compiler has them on, as GCC and Clang do: none promises an
+/// intrinsic bcc's headers lack. GCC's ABM brings LZCNT's and POPCNT's;
+/// PRFCHW's and UINTR's are in `prfchwintrin.h` and `uintrintrin.h`; the APX
+/// features have none, LLVM generating their code. The feature macros bcc
+/// leaves out, and why, are `tests/fixtures/x86_processors/macro-gaps.list`.
+const MACRO_ONLY: [u128; 12] = [
+    table::ABM,
+    table::PRFCHW,
+    table::UINTR,
+    table::APXF,
+    table::EGPR,
+    table::NDD,
+    table::CCMP,
+    table::NF,
+    table::PPX,
+    table::PUSH2POP2,
+    table::ZU,
+    table::JMPABS,
+];
+
 const COMMAND_LINE_MASK: u128 = {
     let mut mask = 0;
     let mut at = 0;
@@ -833,14 +854,22 @@ impl X86Features {
         base.iter().copied().chain(added)
     }
 
-    /// The macros of the features in effect that the command line implements,
-    /// and GCC's `__EVEX256__`, which it defines with AVX512VL's 256-bit EVEX
-    /// forms (`ix86_target_macros_internal`).
+    /// The macros of the features in effect that the command line implements
+    /// and of [`MACRO_ONLY`]'s, and GCC's `__EVEX256__`, which it defines with
+    /// AVX512VL's 256-bit EVEX forms (`ix86_target_macros_internal`). Clang
+    /// defines `__APX_F__` where every feature its `apxf` stands for is on
+    /// (`X86TargetInfo::getTargetDefines`), which a processor's features
+    /// never name themselves.
     pub(crate) fn macros(self) -> impl Iterator<Item = &'static str> {
-        let enabled = self.enabled();
+        let mut enabled = self.enabled();
+        let apx = FEATURES[index(table::APXF)].needs[1];
+        if self.clang && enabled & apx == apx {
+            enabled |= table::APXF;
+        }
         let evex256 = !self.clang && enabled & AVX512VL != 0;
         COMMAND_LINE
             .into_iter()
+            .chain(MACRO_ONLY)
             .filter(move |&bit| enabled & bit != 0)
             .map(|bit| FEATURES[index(bit)].macro_name)
             .chain(evex256.then_some("__EVEX256__"))
