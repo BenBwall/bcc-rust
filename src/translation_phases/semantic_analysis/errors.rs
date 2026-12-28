@@ -944,6 +944,10 @@ pub(crate) enum SemanticErrorKind {
     InvalidBitFieldWidth,
     /// C99: §6.7.2.1p3, p. 101; PDF p. 113.
     NamedZeroWidthBitField,
+    /// `typeof` of an expression that designates a bit-field member, which
+    /// Clang and GCC refuse in every language mode.
+    /// C23 (N3220): §6.7.3.6 paragraph 3, p. 117; PDF p. 130.
+    TypeofBitField,
     /// GCC: a `_BitInt` width that is zero or negative; Clang: an
     /// `unsigned _BitInt` width below 1.
     /// C23: §6.7.3.1 paragraph 4, p. 104; PDF p. 117.
@@ -1807,6 +1811,7 @@ impl SemanticErrorKind {
             | Self::SignedBitIntWidth
             | Self::BitIntWidthTooLarge => "invalid _BitInt width",
             | Self::NamedZeroWidthBitField => "named zero-width bit-field",
+            | Self::TypeofBitField => "a bit-field",
             | Self::InvalidParameter => "invalid parameter declaration",
             | Self::IncompleteObject => "incomplete type",
             | Self::InvalidFunctionDefinition => "not a function declarator",
@@ -3689,6 +3694,11 @@ impl SemanticErrorKind {
             | Self::NamedZeroWidthBitField => (
                 "named bit-field has zero width",
                 "C99 §6.7.2.1p3: a zero-width bit-field has no declarator",
+            ),
+            | Self::TypeofBitField => (
+                "`typeof` applied to a bit-field",
+                "C23 §6.7.3.6p3: the typeof operators shall not be applied to an expression that \
+                 designates a bit-field member; GCC and Clang refuse it in every mode",
             ),
             | Self::InvalidParameter => (
                 "invalid function parameter declaration",
