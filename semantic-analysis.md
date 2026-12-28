@@ -1524,6 +1524,14 @@ one, `ConversionState::unknown`, kept with each memoized range), a missed
 warning rather than a false one; one that needs a value to stay quiet asks
 `known_value`, where only a value bcc established counts and the ranges decide
 otherwise, as a failed evaluation leaves `-Wsign-compare` to Clang's.
+`__builtin_constant_p(E)` has three answers outside a constant context
+(`clang_query_answer`): 1 when `E` folds (its constant-context answer, unless a
+query nested in it is itself unanswered), 0 at once when `E` has a side
+effect as `Expr::HasSideEffects` counts them (an assignment, an increment, a
+`volatile` read, a call of a function not declared `const`), and none
+otherwise, which leaves a check to the ranges; a constant context answers 0
+for every `E` that does not fold. Clang's fold takes a signed overflow, an
+oversized shift and an integer constant converted to a pointer.
 `semantic_analysis/tests/clang_constants.rs` checks `clang_integer_constant`
 against the pinned Clang's answers for each builtin with each kind of argument
 and for each operator form (`scripts/clang_constant_table.py`, `--check`).
