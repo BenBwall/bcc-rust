@@ -8,9 +8,11 @@ alias macros and the kernel's `__copy` alias. For each unit, GCC 14 must
 accept it (else it is skipped); bcc's GCC identity must accept it with no
 refusal, and its object must equal its object for the same unit with the copy
 macro emptied: GCC's `copy` reads no parameter or result type, and the
-functions carry no attribute of their own. GCC's assembly with and without
-the copy is compared too. A manual gate (it needs a GCC 14 driver and the
-host's headers), not part of CI:
+functions carry no attribute of their own. The exception is a function
+returning a `noreturn` handler pointer typedef, which bcc must refuse
+(`EXPECTED_REFUSALS`); it exits 1 on any other outcome. GCC's assembly
+with and without the copy is compared too. A manual gate (it needs a GCC 14
+driver and the host's headers), not part of CI:
 
     python3 scripts/gcc_copy_function_sweep.py --bcc target/.../bcc-rust --gcc gcc-14
 """
@@ -57,6 +59,10 @@ TYPES = [
     ('FILE *', 1), ('struct sockaddr_in6 *', 1), ('size_t', 1),
 ]
 SHAPES = ['param', 'param2', 'return']
+# A function returning a `noreturn` handler pointer typedef: GCC's copy
+# makes the destination not return (the typedef's declaration attribute,
+# shown by a caller), which bcc refuses naming `copy`.
+EXPECTED_REFUSALS = {('nr_handler', 'return'), ('nr_handler *', 'return')}
 MACROS = ['weak', 'strong', 'kernel']
 
 
@@ -132,7 +138,8 @@ def main():
     print(len(results), 'units;', Counter(v for _, v, _ in results))
     failed = False
     for job, verdict, detail in results:
-        if verdict not in ('same', 'gcc-rejects'):
+        expected = 'REFUSED' if (job[0], job[1]) in EXPECTED_REFUSALS else 'same'
+        if verdict not in (expected, 'gcc-rejects'):
             failed = True
             print(verdict, job, detail.replace('\n', ' | ')[:300])
     return 1 if failed else 0
