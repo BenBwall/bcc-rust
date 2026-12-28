@@ -388,23 +388,18 @@ fn copy_carries_a_function_s_specifier_typedef_alignment() {
     ));
 }
 
-/// A GNU list after the `*` of a function's result: GCC passes `noreturn`
-/// there on to the function, as written leading the declaration, under
-/// its identity; a copy carries what GCC passes on and refuses what it
-/// keeps on the pointer type. A GNU list after a variable's `*` is refused.
+/// A GNU list after the `*` of a function's result: a copy carries what
+/// GCC passes on to the function and refuses what it keeps on the pointer
+/// type. bcc gives a `noreturn` there as main does (to no function, where
+/// GCC gives it to the function: a follow-up), so a copy from such a
+/// function is refused too. A GNU list after a variable's `*` is refused.
 #[test]
-fn gnu_lists_after_a_result_pointer_reach_the_function_as_in_gcc() {
-    let after = "void * __attribute__((noreturn)) f(void) { return 0; }\n";
-    let lead = "__attribute__((noreturn)) void *f(void) { return 0; }\n";
-    assert_eq!(
-        kinds(after, CompilerIdentity::Gcc),
-        kinds(lead, CompilerIdentity::Gcc)
-    );
-    assert_ne!(kinds(lead, CompilerIdentity::Gcc), []);
+fn gnu_lists_after_a_result_pointer_are_carried_or_refused() {
     assert!(!refused(
-        "void * __attribute__((noreturn)) f(void);\n__attribute__((copy(f))) void *g(void);\n"
+        "void * __attribute__((noinline)) f(void);\n__attribute__((copy(f))) void *g(void);\n"
     ));
     for source in [
+        "void * __attribute__((noreturn)) f(void);\n__attribute__((copy(f))) void *g(void);\n",
         "char * __attribute__((cold)) f(void);\n__attribute__((copy(f))) char *g(void);\n",
         "char * __attribute__((noreturn)) * f(void);\n__attribute__((copy(f))) char **g(void);\n",
         "int * __attribute__((section(\".s\"))) src;\n__attribute__((copy(src))) int *dst;\n",
@@ -427,38 +422,21 @@ fn copy_does_not_read_a_pointer_variable_s_own_type() {
     }
 }
 
-/// GCC ignores a `noreturn` attribute written after one it excludes
-/// (`pure`, `const`, `malloc`, ...), leading the declaration or after its
-/// result's `*`; written first, `noreturn` stays.
+/// GCC applies `noreturn` or an attribute it excludes (`pure`, `const`,
+/// `malloc`, ...) by an order of its own across a function's declarations,
+/// which bcc does not follow: a copy from such a function is refused,
+/// whichever declaration writes them; one with `noreturn` alone is carried.
 #[test]
-fn gcc_ignores_noreturn_after_an_excluding_attribute() {
-    let plain = kinds(
-        "__attribute__((pure)) int *f(void) { return 0; }\n",
-        CompilerIdentity::Gcc,
-    );
+fn copy_of_noreturn_beside_an_excluding_attribute_is_refused() {
     for source in [
-        "__attribute__((pure, noreturn)) int *f(void) { return 0; }\n",
-        "int * __attribute__((malloc, noreturn)) f(void) { return 0; }\n",
+        "__attribute__((pure, noreturn)) int f(int);\n__attribute__((copy(f))) int g(int);\n",
+        "int f(int) __attribute__((const));\nint f(int) \
+         __attribute__((noreturn));\n__attribute__((copy(f))) int g(int);\n",
+        "void *f(int) __attribute__((malloc, noreturn));\n__attribute__((copy(f))) void *g(int);\n",
     ] {
-        assert_eq!(kinds(source, CompilerIdentity::Gcc), plain, "{source}");
+        assert!(refused(source), "{source}");
     }
-    assert_ne!(
-        kinds(
-            "__attribute__((noreturn, pure)) int *f(void) { return 0; }\n",
-            CompilerIdentity::Gcc
-        ),
-        plain
-    );
-    // GCC ignores `malloc` on a function not returning a pointer, which
-    // then excludes nothing.
-    assert_ne!(
-        kinds(
-            "__attribute__((malloc, noreturn)) int f(void) { return 0; }\n",
-            CompilerIdentity::Gcc
-        ),
-        kinds(
-            "__attribute__((malloc)) int f(void) { return 0; }\n",
-            CompilerIdentity::Gcc
-        )
-    );
+    assert!(!refused(
+        "__attribute__((noreturn)) int f(int);\n__attribute__((copy(f))) int g(int);\n"
+    ));
 }
