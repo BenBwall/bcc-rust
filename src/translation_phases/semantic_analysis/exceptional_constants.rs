@@ -531,7 +531,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | B::Division | B::Modulo if count.is_zero() =>
                 if gcc {
                     (DiagnosticGroup::DivByZero, "division by zero")
-                } else if self.integer_type(left.ty).is_none() {
+                } else if self.integer_type(left.ty).is_none() || right.folding.exceptional() {
+                    // Clang's evaluation of a divisor stops at an undefined
+                    // operation (an overflow, an oversized shift), so a zero
+                    // from one is no value it can report.
+                    // C99: §6.5p5, p. 67; PDF p. 79.
                     return;
                 } else if op == B::Division {
                     (

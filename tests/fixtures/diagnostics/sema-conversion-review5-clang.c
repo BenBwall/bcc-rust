@@ -21,3 +21,7 @@ void queries(void) {
   c = __builtin_constant_p(g++) + 400;
   c = __builtin_constant_p(g) + 400;
 }
+// A zero divisor from an undefined operation is no value Clang reports.
+int divided(int x) {
+  return x / (256 >> 64) + x % (65536 * 65536) + x / (0 << 40) + x / 0;
+}

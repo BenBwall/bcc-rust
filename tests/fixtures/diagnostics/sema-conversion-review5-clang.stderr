@@ -16,4 +16,13 @@ sema-conversion-review5-clang.c:20:35: warning: implicit conversion from 'int' t
 sema-conversion-review5-clang.c:21:33: warning: implicit conversion from 'int' to 'char' changes value from 400 to -112 [-Wconstant-conversion]
    21 |   c = __builtin_constant_p(g++) + 400;
       |                                 ^
-6 warnings generated.
+sema-conversion-review5-clang.c:26:19: warning: shift count >= width of type [-Wshift-count-overflow]
+   26 |   return x / (256 >> 64) + x % (65536 * 65536) + x / (0 << 40) + x / 0;
+      |                   ^  ~~
+sema-conversion-review5-clang.c:26:57: warning: shift count >= width of type [-Wshift-count-overflow]
+   26 |   return x / (256 >> 64) + x % (65536 * 65536) + x / (0 << 40) + x / 0;
+      |                                                         ^  ~~
+sema-conversion-review5-clang.c:26:68: warning: division by zero is undefined [-Wdivision-by-zero]
+   26 |   return x / (256 >> 64) + x % (65536 * 65536) + x / (0 << 40) + x / 0;
+      |                                                                    ^ ~
+9 warnings generated.
