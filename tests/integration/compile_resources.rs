@@ -697,15 +697,15 @@ mod tests {
     }
 
     /// A typedef'd chain of `depth` pointers to `end` (a function type or
-    /// `int`), then 500 objects of its deepest type, each with a calling
+    /// `int`), then `uses` objects of its deepest type, each with a calling
     /// convention written `spelling` (`{}` stands for the convention).
-    fn convention_chain_uses(depth: usize, end: &str, spelling: &str) -> String {
+    fn convention_chain_uses(depth: usize, uses: usize, end: &str, spelling: &str) -> String {
         let mut source = format!("typedef {end};\n");
         for level in 1..depth {
             writeln!(source, "typedef p{} *p{level};", level - 1).unwrap();
         }
         let written = spelling.replace("{}", "preserve_all");
-        for object in 0..500 {
+        for object in 0..uses {
             writeln!(source, "p{} {written} a{object};", depth - 1).unwrap();
         }
         source
@@ -719,7 +719,12 @@ mod tests {
     /// types" a pointer at a time (1 GB for a 1,000-level chain). The chain
     /// is now rebuilt once per type and what is written on it, and the type
     /// spelled once, so both grow with the depth alone at a fixed number of
-    /// uses, under both identities and in each spelling.
+    /// uses, under both identities and in each spelling. A warning that is
+    /// not given spelled the type all the same (12,000 levels and uses under
+    /// `-w`: 10.5 s and 799 MB against main's 59 MB); it is now spelled only
+    /// when given, so with the warning suppressed the cost grows with the
+    /// input as the depth and the number of uses grow together. Printed, the
+    /// warnings themselves grow with both, as Clang's do.
     #[test]
     fn conventions_on_typedef_pointer_chains_stay_linear() {
         for end in ["void p0(void)", "int p0"] {
@@ -727,8 +732,21 @@ mod tests {
                 for identity in ["--compiler-identity=clang", "--compiler-identity=gcc"] {
                     let (_status, _messages) = assert_growth_linear(
                         32_000,
-                        |depth| convention_chain_uses(depth, end, spelling),
+                        |depth| convention_chain_uses(depth, 500, end, spelling),
                         &[identity, "-std=gnu23"],
+                        Budget {
+                            megabytes: 2000,
+                            seconds:   HANG_GUARD,
+                        },
+                    );
+                }
+            }
+            for identity in ["--compiler-identity=clang", "--compiler-identity=gcc"] {
+                for quiet in ["-w", "-Wno-ignored-attributes"] {
+                    let (_status, _messages) = assert_growth_linear(
+                        16_000,
+                        |size| convention_chain_uses(size, size, end, "__attribute__(({}))"),
+                        &[identity, quiet, "-std=gnu23"],
                         Budget {
                             megabytes: 2000,
                             seconds:   HANG_GUARD,
