@@ -357,3 +357,96 @@ fn copy_reads_only_the_levels_gcc_reads() {
          dst(const char *, ...) __attribute__((copy(src)));\n"
     ));
 }
+
+/// GCC gives a function the declaration attributes of the typedef its
+/// declaration specifiers name, and its `copy` carries them: the
+/// typedef's alignment onto a member, at any declarator depth. Its
+/// `warn_if_not_aligned` changes GCC's diagnostics there and is refused.
+#[test]
+fn copy_carries_a_function_s_specifier_typedef_alignment() {
+    for declarator in ["*src(void)", "src(void)", "**src(void)"] {
+        let unit = format!(
+            "typedef int AI __attribute__((aligned(64)));\nAI {declarator};\nstruct T {{ char c; \
+             __attribute__((copy(src))) int m; }};\n_Static_assert(__builtin_offsetof(struct T, \
+             m) == 64, \"\");\n"
+        );
+        assert_eq!(kinds(&unit, CompilerIdentity::Gcc), [], "{unit}");
+    }
+    // A variable's own type's typedef alignment GCC's copy does not carry.
+    assert_eq!(
+        kinds(
+            "typedef int AI __attribute__((aligned(64)));\nAI src;\nstruct T { char c; \
+             __attribute__((copy(src))) int m; };\n_Static_assert(__builtin_offsetof(struct T, m) \
+             == 4, \"\");\n",
+            CompilerIdentity::Gcc
+        ),
+        []
+    );
+    assert!(refused(
+        "typedef int W __attribute__((warn_if_not_aligned(16)));\nW *src(void);\nstruct T { char \
+         c; __attribute__((copy(src))) int m; };\n"
+    ));
+}
+
+/// A GNU list after the `*` of a function's result: GCC passes `noreturn`
+/// there on to the function, as written leading the declaration, under
+/// its identity; a copy carries what GCC passes on and refuses what it
+/// keeps on the pointer type. A GNU list after a variable's `*` is refused.
+#[test]
+fn gnu_lists_after_a_result_pointer_reach_the_function_as_in_gcc() {
+    let after = "void * __attribute__((noreturn)) f(void) { return 0; }\n";
+    let lead = "__attribute__((noreturn)) void *f(void) { return 0; }\n";
+    assert_eq!(
+        kinds(after, CompilerIdentity::Gcc),
+        kinds(lead, CompilerIdentity::Gcc)
+    );
+    assert_ne!(kinds(lead, CompilerIdentity::Gcc), []);
+    assert!(!refused(
+        "void * __attribute__((noreturn)) f(void);\n__attribute__((copy(f))) void *g(void);\n"
+    ));
+    for source in [
+        "char * __attribute__((cold)) f(void);\n__attribute__((copy(f))) char *g(void);\n",
+        "char * __attribute__((noreturn)) * f(void);\n__attribute__((copy(f))) char **g(void);\n",
+        "int * __attribute__((section(\".s\"))) src;\n__attribute__((copy(src))) int *dst;\n",
+    ] {
+        assert!(refused(source), "{source}");
+    }
+}
+
+/// GCC reads what a pointer variable points to, not its own pointer type:
+/// a pointer typedef's attributes change nothing and refuse nothing.
+#[test]
+fn copy_does_not_read_a_pointer_variable_s_own_type() {
+    for source in [
+        "typedef int *P __attribute__((may_alias));\nP src;\n__attribute__((copy(src))) int \
+         *dst;\n",
+        "typedef int *P __attribute__((deprecated));\nP src;\n__attribute__((copy(src))) int \
+         *dst;\n",
+    ] {
+        assert!(!refused(source), "{source}");
+    }
+}
+
+/// GCC ignores a `noreturn` attribute written after one it excludes
+/// (`pure`, `const`, `malloc`, ...), leading the declaration or after its
+/// result's `*`; written first, `noreturn` stays.
+#[test]
+fn gcc_ignores_noreturn_after_an_excluding_attribute() {
+    let plain = kinds(
+        "__attribute__((pure)) int *f(void) { return 0; }\n",
+        CompilerIdentity::Gcc,
+    );
+    for source in [
+        "__attribute__((pure, noreturn)) int *f(void) { return 0; }\n",
+        "int * __attribute__((malloc, noreturn)) f(void) { return 0; }\n",
+    ] {
+        assert_eq!(kinds(source, CompilerIdentity::Gcc), plain, "{source}");
+    }
+    assert_ne!(
+        kinds(
+            "__attribute__((noreturn, pure)) int *f(void) { return 0; }\n",
+            CompilerIdentity::Gcc
+        ),
+        plain
+    );
+}
