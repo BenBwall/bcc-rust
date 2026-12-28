@@ -4760,10 +4760,11 @@ Written attributes under GCC's identity, without `copy`, change in two
 ways, as GCC 14 measures: a GNU `noreturn` after the `*` nearest a
 function declarator makes that function not return (Clang's rule gave
 it to a function type the pointer points to, and dropped it otherwise),
-and a GNU `noreturn` written after `alloc_align`, `alloc_size`, `const`,
-`malloc`, `pure`, `returns_twice` or `warn_unused_result` in the same
-declaration is ignored (GCC's `attr_noreturn_exclusions`; bcc gives no
-warning for it). The other attributes GCC keeps on the pointer after a
+and a GNU `noreturn` written after an attribute GCC excludes it with and
+applies is ignored (GCC's `attr_noreturn_exclusions`: `const`, `pure`
+and `returns_twice`; `malloc`, `alloc_size` and `alloc_align` on a
+function returning a pointer; `warn_unused_result` on one not returning
+`void`; bcc gives no warning for it). The other attributes GCC keeps on the pointer after a
 result's `*` bcc still gives the function when written (an open item:
 their code differs from GCC's where they act, `aligned`, `cold`, `hot`,
 `visibility`, `deprecated`); a copy carrying them is refused. The Clang
