@@ -1224,8 +1224,7 @@ fn llvm_features_stay_within_each_compilers_features() {
                 }
                 let change = gcc
                     .get(&(processor, key, spec))
-                    .map(|words| Change::read(words))
-                    .unwrap_or_default();
+                    .map_or_else(Change::default, |words| Change::read(words));
                 let reference = reference_bits(base.iter().copied())
                     & !reference_bits(change.removed.into_iter())
                     | reference_bits(change.added.into_iter());
