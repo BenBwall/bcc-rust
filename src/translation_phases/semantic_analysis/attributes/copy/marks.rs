@@ -691,6 +691,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let last = declarator.pointer.levels.len().saturating_sub(1);
         for (index, level) in declarator.pointer.levels.iter().enumerate() {
             for item in std::iter::successors(level.attributes, |item| item.next) {
+                // A calling convention keyword after a `*` lands where each
+                // compiler lands it (`Analyzer::convention_landing`): none
+                // is measured as a copy source's.
+                if let SpecifierExtensionKind::MsModifier(_) = item.kind {
+                    marks.push(TypeMark::Attribute("ms_modifier", MarkCarrier::Other, path));
+                    self.declared_type_list(prefix, marks);
+                }
                 if let SpecifierExtensionKind::Attributes(list) = item.kind {
                     if own_function && list.syntax == AttributeSyntax::Gnu {
                         for written in self.written_attributes(list) {
