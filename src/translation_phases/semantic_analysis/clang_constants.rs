@@ -962,7 +962,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         work.push(e);
         while let Some(e) = work.pop() {
             if self.constant_query_call(e) {
-                if self.expression_info(e).integer.is_some_and(Integer::is_zero)
+                if self
+                    .expression_info(e)
+                    .integer
+                    .is_some_and(Integer::is_zero)
                     && self.clang_query_folds(e)
                 {
                     return true;

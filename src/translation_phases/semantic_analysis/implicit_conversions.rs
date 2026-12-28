@@ -1403,7 +1403,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             if self.constant_query_call(e) {
                 // Unanswered here, or answered 1 where typing answered 0.
                 if self.deferred_query(e)
-                    || self.expression_info(e).integer.is_some_and(super::Integer::is_zero)
+                    || self
+                        .expression_info(e)
+                        .integer
+                        .is_some_and(super::Integer::is_zero)
                         && self.clang_query_folds(e)
                 {
                     return true;

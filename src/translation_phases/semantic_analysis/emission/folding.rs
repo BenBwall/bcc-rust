@@ -693,7 +693,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Whether the binary128 constant `expression` is not zero, from the
     /// value semantic analysis folded.
     fn binary128_truth_value(&self, expression: &'tu Expression<'tu>) -> Option<bool> {
-        let value = self.expression_info(unparenthesized(expression)).binary128()?;
+        let value = self
+            .expression_info(unparenthesized(expression))
+            .binary128()?;
         Some(!value.real.is_zero() || !value.imag.is_zero())
     }
 
@@ -702,7 +704,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// `volatile` nor weak, initialized with `&object`. Under GCC's rules
     /// the folder reads no pointer's initializer.
     /// C99: §6.5.3.2 paragraph 4, p. 79; PDF p. 91.
-    fn const_pointer_target(&mut self, pointer: &'tu Expression<'tu>) -> Option<&'tu Expression<'tu>> {
+    fn const_pointer_target(
+        &mut self,
+        pointer: &'tu Expression<'tu>,
+    ) -> Option<&'tu Expression<'tu>> {
         // Only the warnings' evaluation: semantic analysis and code
         // generation keep their own folds (a static initializer folds no
         // such read).
@@ -738,7 +743,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         {
             return None;
         }
-        let initializer = *self.functions.emission.constant_initializers.get(&binding)?;
+        let initializer = *self
+            .functions
+            .emission
+            .constant_initializers
+            .get(&binding)?;
         match unparenthesized(initializer).kind {
             | ExpressionType::Unary {
                 operator: UnaryOperator::AddressOf,
