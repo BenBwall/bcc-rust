@@ -1,0 +1,89 @@
+# The feature macros GCC 14 or Clang 23 define for some processor that bcc
+# leaves undefined, each with the header whose intrinsics the macro promises
+# and bcc's headers lack (Clang's name, or GCC's where Clang has none). Code
+# tests these macros to include that header or call its intrinsics, so bcc
+# defines none of them until its headers give the intrinsics. Every other
+# feature macro of `{gcc,clang}.list`, `{gcc,clang}-without.list` and
+# `gcc-pragma.list` is compared with the reference exactly; the tests fail
+# when this list names a macro bcc defines or a macro no fixture leaves out,
+# and when a fixture leaves out a macro it does not name.
+#
+# `only IDENTITY PROCESSOR MACRO` lines name a macro bcc defines elsewhere
+# but leaves out under one identity's `-march=PROCESSOR`, because bcc gives
+# LLVM that processor's baseline (`x86-64`) there and so not the feature:
+# Clang's `k8`, `opteron` and `athlon64` have PRFCHW (which their 3DNow!
+# brings in Clang), and bcc, which takes them as the baseline processor as
+# GCC's macros allow, hands LLVM no `prfchw`. The tests fail when such a
+# line goes stale.
+only clang k8 __PRFCHW__
+only clang opteron __PRFCHW__
+only clang athlon64 __PRFCHW__
+#
+# `option MACRO` lines name a macro no processor brings, which only a `-m`
+# option or a `target` name turns on in the reference (`-mrtm`,
+# `target("rtm")`): bcc's command line refuses the option, and in a `target`
+# region it leaves the macro undefined.
+option __AVX10_2_512__ avx10_2*intrin.h: Clang 23 defines it for `diamondrapids` and `novalake` once a `-mno-` option (`-mno-adx`) rebuilds their features, not for `-march=` alone
+option __AVX10_1_256__ avx10.1 (GCC): avx512fp16intrin.h and avx512bf16intrin.h, which AVX10.1 brings
+option __CF__ apx-features=cf (Clang): APX conditional faulting, whose `-mapx-features=` bcc does not take
+option __RAOINT__ raoint: raointintrin.h
+option __RTM__ rtm: rtmintrin.h
+__3dNOW__ mm3dnow.h: 3DNow!, which LLVM no longer generates
+__3dNOW_A__ mm3dnow.h: the 3DNow! extensions, which LLVM no longer generates
+__AMX_AVX512__ amxavx512intrin.h
+__AMX_BF16__ amxintrin.h
+__AMX_COMPLEX__ amxcomplexintrin.h
+__AMX_FP16__ amxfp16intrin.h
+__AMX_FP8__ amxfp8intrin.h
+__AMX_INT8__ amxintrin.h
+__AMX_MOVRS__ amxmovrsintrin.h
+__AMX_TILE__ amxintrin.h
+__AVX10_1__ avx512fp16intrin.h and avx512bf16intrin.h, which AVX10.1 brings
+__AVX10_1_512__ avx512fp16intrin.h and avx512bf16intrin.h, which AVX10.1 brings
+__AVX10_2__ avx10_2*intrin.h
+__AVX5124FMAPS__ GCC's avx5124fmapsintrin.h
+__AVX5124VNNIW__ GCC's avx5124vnniwintrin.h
+__AVX512BF16__ avx512bf16intrin.h
+__AVX512BMM__ avx512bmmintrin.h
+__AVX512ER__ GCC's avx512erintrin.h
+__AVX512FP16__ avx512fp16intrin.h, with _Float16 vectors
+__AVX512PF__ GCC's avx512pfintrin.h
+__AVX512VP2INTERSECT__ avx512vp2intersectintrin.h
+__AVXIFMA__ avxifmaintrin.h
+__AVXNECONVERT__ avxneconvertintrin.h
+__AVXVNNIINT16__ avxvnniint16intrin.h
+__AVXVNNIINT8__ avxvnniint8intrin.h
+__CLDEMOTE__ cldemoteintrin.h
+__CLZERO__ clzerointrin.h
+__CMPCCXADD__ cmpccxaddintrin.h
+__ENQCMD__ enqcmdintrin.h
+__FMA4__ fma4intrin.h
+__HRESET__ hresetintrin.h
+__INVPCID__ invpcidintrin.h
+__KL__ keylockerintrin.h
+__LWP__ lwpintrin.h
+__MOVDIR64B__ movdirintrin.h
+__MOVDIRI__ movdirintrin.h
+__MOVRS__ movrs_avx10_2intrin.h
+__MWAITX__ mwaitxintrin.h
+__PCONFIG__ pconfigintrin.h
+__PKU__ pkuintrin.h
+__PREFETCHI__ prfchiintrin.h
+__PREFETCHWT1__ GCC's prfchwintrin.h `_m_prefetchwt1`
+__PTWRITE__ ptwriteintrin.h
+__RDPRU__ rdpruintrin.h
+__SERIALIZE__ serializeintrin.h
+__SGX__ sgxintrin.h
+__SHA512__ sha512intrin.h
+__SHSTK__ cetintrin.h
+__SM3__ sm3intrin.h
+__SM4__ sm4intrin.h
+__SSE4A__ ammintrin.h
+__TBM__ tbmintrin.h
+__TSXLDTRK__ tsxldtrkintrin.h
+__USERMSR__ usermsrintrin.h (Clang's spelling)
+__USER_MSR__ usermsrintrin.h (GCC's spelling)
+__WAITPKG__ waitpkgintrin.h
+__WBNOINVD__ wbnoinvdintrin.h
+__WIDEKL__ keylockerintrin.h
+__XOP__ xopintrin.h

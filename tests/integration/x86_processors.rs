@@ -3,7 +3,8 @@
 //! features it implements equal the reference compiler's, as recorded in
 //! `tests/fixtures/x86_processors/{clang,gcc}.list` by
 //! `scripts/measure_x86_processors.py`, and the feature macros of what bcc
-//! has no intrinsics for stay undefined. Also each compiler's refusals,
+//! has no intrinsics for, the recorded gaps of `macro-gaps.list`, stay
+//! undefined. Also each compiler's refusals,
 //! warnings and notes, and `-mcpu=` for WebAssembly.
 
 #[cfg(test)]
@@ -58,8 +59,29 @@ mod tests {
             })
     }
 
-    /// Compares bcc with one compiler's fixture under its identity.
+    /// Compares bcc with one compiler's fixture under its identity: every
+    /// feature macro equal, but the recorded gaps
+    /// (`tests/fixtures/x86_processors/macro-gaps.list`), which bcc leaves
+    /// undefined.
     fn compare(fixture: &str, identity: &str) {
+        let list = include_str!("../fixtures/x86_processors/macro-gaps.list");
+        let gaps: BTreeSet<&str> = list
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.starts_with("only "))
+            .map(|line| line.strip_prefix("option ").unwrap_or(line))
+            .filter_map(|line| line.split(' ').next())
+            .collect();
+        // The macros bcc leaves out under this identity's `-march=` of one
+        // processor alone, which the reference must define there.
+        let mut only: BTreeSet<(&str, &str)> = list
+            .lines()
+            .filter_map(|line| line.strip_prefix("only "))
+            .filter_map(|rest| {
+                let mut words = rest.split(' ');
+                (words.next() == Some(identity))
+                    .then(|| (words.next().unwrap(), words.next().unwrap()))
+            })
+            .collect();
         let mut scope = BTreeSet::new();
         let mut always = BTreeSet::new();
         let mut checked = 0;
@@ -99,12 +121,28 @@ mod tests {
                     // default `__tune_k8__` (`macro-exclusions.tsv`); a
                     // `-march=` that names it defines it.
                     let mut expected = expected;
+                    if option == "march" {
+                        for gap in only.iter().filter(|(processor, _)| *processor == name) {
+                            assert!(
+                                expected.remove(gap.1),
+                                "{identity} {flag}: the recorded gap {} is no longer defined",
+                                gap.1
+                            );
+                            assert!(
+                                !found.contains(gap.1),
+                                "{identity} {flag} defines {}",
+                                gap.1
+                            );
+                        }
+                        only.retain(|(processor, _)| *processor != name);
+                    }
                     if identity == "clang" && option == "mtune" {
                         _ = expected.remove("__tune_k8__");
                         _ = actual.remove("__tune_k8__");
                     }
                     assert_eq!(actual, expected, "{identity} {flag}");
                     for name in left {
+                        assert!(gaps.contains(name), "{identity} {flag}: {name} is no gap");
                         assert!(!found.contains(name), "{identity} {flag} defines {name}");
                     }
                     checked += 1;
@@ -113,6 +151,10 @@ mod tests {
             }
         }
         assert!(checked > 100, "{identity}: only {checked} options");
+        assert!(
+            only.is_empty(),
+            "{identity}: recorded gaps for no processor: {only:?}"
+        );
     }
 
     #[test]

@@ -122,10 +122,13 @@ def ascii_quotes(text):
 
 
 def implemented_macros():
-    """The macros of the features bcc implements: its COMMAND_LINE list
-    mapped through table.rs's FEATURES, and the ones features bring."""
+    """The macros of the features bcc implements: its COMMAND_LINE and
+    MACRO_ONLY lists mapped through table.rs's FEATURES, and the ones
+    features bring."""
     source = (ROOT / "src/target/x86_features.rs").read_text()
-    body = re.search(r"const COMMAND_LINE: \[u128; \d+\] = \[(.*?)\];", source, re.S)[1]
+    body = "".join(re.search(r"const %s: \[u128; \d+\] = \[(.*?)\];" % name, source, re.S)[1]
+                   for name in ("COMMAND_LINE", "MACRO_ONLY"))
+    body = body.replace("table::", "")
     constants = re.findall(r"\b([A-Z][A-Z0-9_]*)\b", body)
     table = (ROOT / "src/target/x86_features/table.rs").read_text()
     bits = dict(re.findall(r"pub\(super\) const (\w+): u128 = 1 << (\d+);", table))
@@ -291,7 +294,7 @@ class Subtarget:
         config = bin_dir / "llvm-config"
         flags = lambda *args: subprocess.run([str(config), *args], capture_output=True, text=True,
                                              check=True).stdout.split()
-        self.dir = Path(tempfile.mkdtemp(prefix="bcc-llvm-subtarget-"))
+        self.dir = scratch("bcc-llvm-subtarget-")
         self.program = self.dir / "subtarget"
         subprocess.run([str(bin_dir / "clang"), "-x", "c++", "-std=c++17", *flags("--cxxflags"),
                         str(ROOT / "scripts/x86_llvm_subtarget.cpp"), "-o", str(self.program),
@@ -359,58 +362,90 @@ def llvm_table(clang, version):
     return "\n".join(lines) + "\n"
 
 
+def gcc_target_specs(cc1):
+    """Every way GCC 14's `target` names something besides a processor, as
+    the pragma measures it: `no-NAME` for each name its own `-m` options give
+    (`--help=target`) that a `target` takes, `sse4`, `abm` and `3dnow` among
+    them, and for each that takes a value (`fpmath=`, `prefer-vector-width=`)
+    every value GCC lists for it. `arch=` and `tune=` are the processors'."""
+    text = subprocess.run([cc1, "--help=target", "-quiet"], input="", capture_output=True, text=True).stdout
+    stems = sorted(set(re.findall(r"^  -m(?:no-)?([a-z0-9][a-z0-9._-]*=?)", text, re.M)) - {"arch=", "tune="})
+    values = {}
+    for option, block in re.findall(r"-m([a-z0-9-]+=)[^\n]*:\n((?:    \S.*\n)+)", text):
+        values.setdefault(option, block.split())
+    source = scratch("bcc-gcc-target-") / "names.c"
+
+    def taken(specs):
+        source.write_text("".join(
+            '__attribute__((target("%s"))) void f%d(void) {}\n' % (spec, index)
+            for index, spec in enumerate(specs)))
+        out = subprocess.run([cc1, "-quiet", "-fdiagnostics-plain-output", str(source), "-o", "/dev/null"],
+                             capture_output=True, text=True)
+        bad = {int(line) - 1 for line in re.findall(r"names\.c:(\d+):\d+: error:", out.stderr)}
+        return [spec for index, spec in enumerate(specs) if index not in bad]
+    plain = taken([stem for stem in stems if not stem.endswith("=")])
+    valued = taken([stem + value for stem in stems if stem.endswith("=") for value in values.get(stem, [])
+                   # A comma ends a `target` part: `387,sse` is `387+sse`.
+                   if "," not in value])
+    return plain, valued
+
+
 def gcc_pragma(compiler, cc1, names, version):
-    """GCC 14's `#pragma GCC target` over a processor, for every feature GCC's
-    `target` takes and every feature macro: per processor and feature, the
-    macros of `scope` the pragma's `no-FEATURE` takes away under
-    `-march=NAME`, and those `arch=NAME,no-FEATURE` alone takes away from
-    `arch=NAME` alone (the `target` attribute's reading)."""
+    """GCC 14's `#pragma GCC target` over a processor, for every name GCC's
+    `target` takes (`gcc_target_specs`) and every feature macro: per
+    processor and spec (`no-NAME`, or a value form as written), the macros of
+    `scope` the pragma takes away and adds under `-march=NAME`, and those
+    `arch=NAME,SPEC` alone takes away and adds against `arch=NAME` alone (the
+    `target` attribute's reading)."""
     # GCC sets `__FP_FAST_FMA*` and `__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16` once,
     # from the command line; a pragma changes neither.
     scope = {name for name in all_feature_macros()
              if not name.startswith(("__FP_FAST_FMA", "__GCC_HAVE_SYNC"))}
-    table = (ROOT / "src/target/x86_features/table.rs").read_text()
-    features = [name for name, gcc in re.findall(
-        r'Feature \{ name: "([^"]+)", llvm: [^,]+, macro_name: "[^"]+", gcc: (\w+)', table) if gcc == "true"]
+    plain, valued = gcc_target_specs(cc1)
+    specs = ["no-" + name for name in plain] + valued
     jobs = []
     for name in names:
         jobs.append((name, None, "base"))
         jobs.append((name, None, "arch"))
-        for feature in features:
-            jobs.append((name, feature, "pragma"))
-            jobs.append((name, feature, "arch"))
+        for spec in specs:
+            jobs.append((name, spec, "pragma"))
+            jobs.append((name, spec, "arch"))
 
     # The pragma changes the macros in the compiler proper, not under `-E`:
     # each macro of `scope` is probed with `#warning`.
     probes = "".join("#ifdef %s\n#warning HAVE %s\n#endif\n" % (name, name) for name in sorted(scope))
 
     def defined(options, pragma):
-        out = subprocess.run([cc1, "-quiet", "-fsyntax-only", *options, "-", "-o", "/dev/null"],
-                             input=pragma + probes, capture_output=True, text=True)
+        out = subprocess.run([cc1, "-quiet", "-fsyntax-only", "-fdiagnostics-plain-output", *options, "-",
+                              "-o", "/dev/null"], input=pragma + probes, capture_output=True, text=True)
         status = 1 if re.search(r"error:", out.stderr) else 0
         return status, set(re.findall(r"warning: #warning HAVE (\S+)", out.stderr))
 
     def run(job):
-        name, feature, form = job
-        off = ",no-" + feature if feature else ""
+        name, spec, form = job
         if form == "base":
             return job, defined(["-march=" + name], "")
         if form == "pragma":
-            return job, defined(["-march=" + name], '#pragma GCC target("no-%s")\n' % feature)
-        return job, defined([], '#pragma GCC target("arch=%s%s")\n' % (name, off))
+            return job, defined(["-march=" + name], '#pragma GCC target("%s")\n' % spec)
+        after = "," + spec if spec else ""
+        return job, defined([], '#pragma GCC target("arch=%s%s")\n' % (name, after))
     with ThreadPoolExecutor(os.cpu_count()) as pool:
         results = dict(pool.map(run, jobs))
+
+    def change(before, after):
+        return [*("-" + macro for macro in sorted(before - after)), *("+" + macro for macro in sorted(after - before))]
     lines = [
         "# Generated by scripts/measure_x86_processors.py from %s; do not edit." % version,
-        "# For each processor `-march=` takes and each feature GCC's `target` takes:",
-        "# `pragma FEATURE` lists the macros of `scope` that `#pragma GCC",
-        "# target(\"no-FEATURE\")` takes away under `-march=NAME`, and `arch FEATURE`",
-        "# those that `#pragma GCC target(\"arch=NAME,no-FEATURE\")` alone takes away",
-        "# from `arch=NAME` alone, where they take any; `refused` where GCC refuses",
-        "# the pragma. `base` and `arch-base` list what `-march=NAME` and `arch=NAME`",
-        "# alone define; `arch-refused` marks a processor `arch=` refuses.",
+        "# For each processor `-march=` takes and each spec of every name GCC's `target`",
+        "# takes (`no-NAME`, or a value form as written): `pragma SPEC` lists the macros",
+        "# of `scope` that `#pragma GCC target(\"SPEC\")` takes away (`-`) and adds (`+`)",
+        "# under `-march=NAME`, and `arch SPEC` those `#pragma GCC target(\"arch=NAME,SPEC\")`",
+        "# alone takes away and adds against `arch=NAME` alone, where it changes any;",
+        "# `refused` where GCC refuses the pragma. `base` and `arch-base` list what",
+        "# `-march=NAME` and `arch=NAME` alone define; `arch-refused` marks a processor",
+        "# `arch=` refuses.",
         "scope " + " ".join(sorted(scope)),
-        "features " + " ".join(features),
+        "specs " + " ".join(specs),
     ]
     for name in names:
         status, base = results[(name, None, "base")]
@@ -419,28 +454,24 @@ def gcc_pragma(compiler, cc1, names, version):
         lines.append("march " + name)
         kept = base & scope
         lines.append(" ".join(["base", *sorted(kept)]))
-        for feature in features:
-            status, found = results[(name, feature, "pragma")]
-            removed = sorted(kept - found)
+        for spec in specs:
+            status, found = results[(name, spec, "pragma")]
             if status != 0:
-                lines.append(" ".join(["pragma", feature, "refused"]))
-            elif removed:
-                lines.append(" ".join(["pragma", feature, *removed]))
-            assert status != 0 or not (found & scope) - kept, (name, feature, (found & scope) - kept)
+                lines.append(" ".join(["pragma", spec, "refused"]))
+            elif change(kept, found & scope):
+                lines.append(" ".join(["pragma", spec, *change(kept, found & scope)]))
         status, alone = results[(name, None, "arch")]
         if status != 0:
             lines.append("arch-refused")
             continue
         alone &= scope
         lines.append(" ".join(["arch-base", *sorted(alone)]))
-        for feature in features:
-            status, found = results[(name, feature, "arch")]
-            removed = sorted(alone - found)
+        for spec in specs:
+            status, found = results[(name, spec, "arch")]
             if status != 0:
-                lines.append(" ".join(["arch", feature, "refused"]))
-            elif removed:
-                lines.append(" ".join(["arch", feature, *removed]))
-            assert status != 0 or not (found & scope) - alone, (name, feature, (found & scope) - alone)
+                lines.append(" ".join(["arch", spec, "refused"]))
+            elif change(alone, found & scope):
+                lines.append(" ".join(["arch", spec, *change(alone, found & scope)]))
     return "\n".join(lines) + "\n"
 
 
@@ -459,7 +490,7 @@ def clang_attribute(clang, names, version):
     known = {llvm for _, llvm, _ in rows if llvm}
     processors = [name for name in names if name in table_arch("clang")]
     subtarget = Subtarget(clang)
-    work = Path(tempfile.mkdtemp(prefix="bcc-clang-attribute-"))
+    work = scratch("bcc-clang-attribute-")
 
     def functions(name, options, parts):
         source = work / ("%s-%d.c" % (name, len(options)))
@@ -704,11 +735,23 @@ def table(compiler, version, names, wasm=None, clang=None, clang_cl=None):
     return text, "\n".join(fixture) + "\n"
 
 
+# The temporary directory of a run: the helper program and the measured
+# sources go under it, and `main` removes it on exit.
+WORK = None
+
+
+def scratch(prefix):
+    """A fresh directory under the run's temporary directory."""
+    return Path(tempfile.mkdtemp(prefix=prefix, dir=WORK))
+
+
 def write_or_check(path, text, check):
     if check:
         if not path.exists() or path.read_text() != text:
             print("%s is out of date; run scripts/measure_x86_processors.py" % path.relative_to(ROOT))
             return False
+        rows = sum(1 for line in text.splitlines() if line and not line.startswith(("#", "//")))
+        print("checked %d rows of %s" % (rows, path.relative_to(ROOT)))
         return True
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
@@ -723,6 +766,13 @@ def main():
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--require-clang", action="store_true")
     args = parser.parse_args()
+    global WORK
+    with tempfile.TemporaryDirectory(prefix="bcc-x86-measure-") as WORK:
+        sys.exit(0 if run(args) else 1)
+
+
+def run(args):
+    """Measures, and writes or checks, what `args` selects."""
     # `-march=native` is the host's processor, which bcc reads at run time.
     names = sorted((set(processor_names()) | {"x86-64", "x86-64-v2", "x86-64-v3", "x86-64-v4"})
                    - {"native"})
@@ -758,7 +808,7 @@ def main():
                                  gcc_pragma(gcc_compiler(args.cc1), args.cc1, names, version), args.check)
             ok &= write_or_check(FIXTURES / "gcc-without.list",
                                  without(gcc_compiler(args.cc1), names, version), args.check)
-    sys.exit(0 if ok else 1)
+    return ok
 
 
 if __name__ == "__main__":

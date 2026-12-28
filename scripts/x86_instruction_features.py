@@ -72,6 +72,8 @@ MATRIX = [
     ("haswell", "popcnt"), ("haswell", "fma"), ("alderlake", "avx2"), ("alderlake", "xsave"),
     ("skylake-avx512", "avx512f"), ("skylake-avx512", "fma"), ("znver4", "f16c"),
     ("x86-64-v3", "sse4.2"), ("x86-64-v4", "avx512f"), ("icelake-server", "aes"),
+    # GCC reads a `target`'s `no-sse4` as `sse4`: SSE4.2 on.
+    ("k8", "sse4"), ("haswell", "sse4"),
 ]
 
 
@@ -108,10 +110,14 @@ def references():
     for processor, feature in MATRIX:
         for form, key in (("pragma", "base"), ("attribute", "arch-base"), ("command-line", "base")):
             found[("gcc", form, processor, feature)] = set(base.get((processor, key), set()))
+    # A `pragma` or `arch` line names its spec (`no-FEATURE`) and the macros
+    # it takes away (`-`) and adds (`+`).
     for processor, words in lines("gcc-pragma.list"):
-        if words[0] in ("pragma", "arch") and (processor, words[1]) in MATRIX:
-            form = "pragma" if words[0] == "pragma" else "attribute"
-            found[("gcc", form, processor, words[1])] -= {by_macro[m] for m in words[2:] if m in by_macro}
+        feature = words[1].removeprefix("no-") if words[0] in ("pragma", "arch") else None
+        if feature and words[1].startswith("no-") and (processor, feature) in MATRIX:
+            cell = found[("gcc", "pragma" if words[0] == "pragma" else "attribute", processor, feature)]
+            cell -= {by_macro[m[1:]] for m in words[2:] if m[:1] == "-" and m[1:] in by_macro}
+            cell |= {by_macro[m[1:]] for m in words[2:] if m[:1] == "+" and m[1:] in by_macro}
     for processor, words in lines("gcc-without.list"):
         if words[0] == "-" and (processor, words[1]) in MATRIX:
             found[("gcc", "command-line", processor, words[1])] -= {by_macro[m] for m in words[2:] if m in by_macro}
@@ -169,38 +175,39 @@ def main():
     args = parser.parse_args()
     bcc = str(Path(args.bcc).resolve())
     reference = references()
-    work = Path(tempfile.mkdtemp(prefix="bcc-instruction-features-"))
-    checked = failures = 0
-    for (identity, form, processor, feature), allowed in sorted(reference.items()):
-        if form == "command-line":
-            options, text = ["-march=" + processor, "-mno-" + feature], PROGRAM
-        elif form == "pragma":
-            options = ["-march=" + processor]
-            text = '#pragma GCC target("no-%s")\n%s' % (feature, PROGRAM)
-        else:
-            # Each function definition gets `target("arch=NAME,no-FEATURE")`.
-            options = []
-            target = '__attribute__((target("arch=%s,no-%s"))) ' % (processor, feature)
-            text = re.sub(r"^(?=\w[^\n]*\) \{)", target, PROGRAM, flags=re.M)
-        source = work / "program.c"
-        source.write_text(text)
-        for backend in ("llvm", "native"):
-            obj = work / ("%s-%s-%s-%s-%s.o" % (identity, form, processor, feature, backend))
-            out = subprocess.run([bcc, "--compiler-identity=" + identity, "--backend=" + backend, "-O2", "-c",
-                                  *options, str(source), "-o", str(obj)], capture_output=True, text=True)
-            if out.returncode != 0:
-                # bcc refuses what it does not compile (`no-evex512`, the
-                # native back end's unsupported features): nothing to check.
-                continue
-            checked += 1
-            bad = outside(obj, allowed)
-            if bad:
-                failures += 1
-                print("%s %s %s no-%s %s:" % (identity, form, processor, feature, backend))
-                for line in bad[:10]:
-                    print("    " + line)
-    print("checked %d objects of %d cells; %d with instructions beyond the reference" %
-          (checked, len(reference), failures))
+    with tempfile.TemporaryDirectory(prefix="bcc-instruction-features-") as name:
+        work = Path(name)
+        checked = failures = 0
+        for (identity, form, processor, feature), allowed in sorted(reference.items()):
+            if form == "command-line":
+                options, text = ["-march=" + processor, "-mno-" + feature], PROGRAM
+            elif form == "pragma":
+                options = ["-march=" + processor]
+                text = '#pragma GCC target("no-%s")\n%s' % (feature, PROGRAM)
+            else:
+                # Each function definition gets `target("arch=NAME,no-FEATURE")`.
+                options = []
+                target = '__attribute__((target("arch=%s,no-%s"))) ' % (processor, feature)
+                text = re.sub(r"^(?=\w[^\n]*\) \{)", target, PROGRAM, flags=re.M)
+            source = work / "program.c"
+            source.write_text(text)
+            for backend in ("llvm", "native"):
+                obj = work / ("%s-%s-%s-%s-%s.o" % (identity, form, processor, feature, backend))
+                out = subprocess.run([bcc, "--compiler-identity=" + identity, "--backend=" + backend, "-O2", "-c",
+                                      *options, str(source), "-o", str(obj)], capture_output=True, text=True)
+                if out.returncode != 0:
+                    # bcc refuses what it does not compile (`no-evex512`, the
+                    # native back end's unsupported features): nothing to check.
+                    continue
+                checked += 1
+                bad = outside(obj, allowed)
+                if bad:
+                    failures += 1
+                    print("%s %s %s no-%s %s:" % (identity, form, processor, feature, backend))
+                    for line in bad[:10]:
+                        print("    " + line)
+        print("checked %d objects of %d cells; %d with instructions beyond the reference" %
+              (checked, len(reference), failures))
     return 1 if failures or not checked else 0
 
 
