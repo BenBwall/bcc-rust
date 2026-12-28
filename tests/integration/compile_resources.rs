@@ -696,6 +696,49 @@ mod tests {
         }
     }
 
+    /// A typedef'd chain of `depth` pointers to `end` (a function type or
+    /// `int`), then 500 objects of its deepest type, each with a calling
+    /// convention written `spelling` (`{}` stands for the convention).
+    fn convention_chain_uses(depth: usize, end: &str, spelling: &str) -> String {
+        let mut source = format!("typedef {end};\n");
+        for level in 1..depth {
+            writeln!(source, "typedef p{} *p{level};", level - 1).unwrap();
+        }
+        let written = spelling.replace("{}", "preserve_all");
+        for object in 0..500 {
+            writeln!(source, "p{} {written} a{object};", depth - 1).unwrap();
+        }
+        source
+    }
+
+    /// A convention written on an object of a deep typedef'd pointer chain
+    /// cost each use time in the chain's depth where it reached a function
+    /// at the end, rebuilding the chain (2,000 uses of a 16,000-level chain
+    /// took 4.5 s against main's 0.36 s), and memory in its square where it
+    /// reached none, spelling the type for Clang's "only applies to function
+    /// types" a pointer at a time (1 GB for a 1,000-level chain). The chain
+    /// is now rebuilt once per type and what is written on it, and the type
+    /// spelled once, so both grow with the depth alone at a fixed number of
+    /// uses, under both identities and in each spelling.
+    #[test]
+    fn conventions_on_typedef_pointer_chains_stay_linear() {
+        for end in ["void p0(void)", "int p0"] {
+            for spelling in ["__attribute__(({}))", "[[clang::{}]]"] {
+                for identity in ["--compiler-identity=clang", "--compiler-identity=gcc"] {
+                    let (_status, _messages) = assert_growth_linear(
+                        32_000,
+                        |depth| convention_chain_uses(depth, end, spelling),
+                        &[identity, "-std=gnu23"],
+                        Budget {
+                            megabytes: 2000,
+                            seconds:   HANG_GUARD,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
     /// GCC's check of each `fallthrough` statement looked for the end of
     /// the scope around it from the start of the `switch` body, so a
     /// `switch` of annotated cases cost the square of their number: 8 s for
