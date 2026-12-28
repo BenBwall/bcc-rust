@@ -4740,6 +4740,8 @@ fn gcc_attributes(context: &Context<'_>, kind: SemanticErrorKind) -> bool {
             SemanticErrorKind::IgnoredAttribute
                 | SemanticErrorKind::UnknownAttribute
                 | SemanticErrorKind::UnknownStatementAttribute
+                | SemanticErrorKind::ConventionOnObject
+                | SemanticErrorKind::IgnoredConvention
         )
 }
 
