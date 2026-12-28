@@ -32,6 +32,7 @@ use crate::{
             Parser,
             declaration_syntax::{
                 DeclarationSpecifiers,
+                StructOrUnion,
                 TypeQualifiers,
                 TypeSpecifiers,
             },
@@ -588,6 +589,26 @@ impl<'tu> SpecifierList<'tu> {
         if let TokenType::Keyword(keyword) = token.kind
             && calling_convention(keyword)
         {
+            // Clang ends a declaration at `__pascal` or `__regcall` straight
+            // after a structure or union body ("expected ';' after
+            // struct"), as it takes neither as valid after a type specifier.
+            if matches!(
+                keyword,
+                KeywordTokenType::Pascal | KeywordTokenType::Regcall
+            ) && parser.context.configuration.compiler_identity().rules() == RuleSet::Clang
+                && let TypeSpecifiers::StructOrUnion(record) = self.specifiers.type_specifiers
+                && record.struct_declaration_list.is_some()
+                && record.body_end_position == parser.cursor.consumed
+            {
+                let tag = match record.struct_or_union {
+                    | StructOrUnion::Struct => "struct",
+                    | StructOrUnion::Union => "union",
+                };
+                parser.report(
+                    ParserErrorType::ExpectedSemicolonAfterRecord(tag),
+                    Some(token),
+                );
+            }
             self.add_extension(
                 parser,
                 SpecifierExtensionKind::MsModifier(keyword),

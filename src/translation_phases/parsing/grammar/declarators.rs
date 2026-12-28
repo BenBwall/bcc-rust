@@ -205,7 +205,25 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
         }
         loop {
             let token = self.cursor.current();
-            if self.parse_ms_modifier(parts, token, false) {
+            // A convention keyword after a `*` belongs to that pointer, as
+            // an attribute list there does: both compilers take what it
+            // writes from that place (Clang's `ParseTypeQualifierListOpt`
+            // reads it with the pointer's qualifiers).
+            if let Some(keyword_token) = token
+                && let TokenType::Keyword(keyword) = keyword_token.kind
+                && msvc::calling_convention(keyword)
+            {
+                let level = parts
+                    .pointer_levels
+                    .last_mut()
+                    .expect("pointer level exists");
+                level.attributes = Some(self.alloc_syntax(SpecifierExtension {
+                    kind:           SpecifierExtensionKind::MsModifier(keyword),
+                    next:           level.attributes,
+                    source_vectors: keyword_token.source_vectors,
+                }));
+                self.merge_source(&mut parts.source_vectors, keyword_token);
+                self.consume_token();
                 continue;
             }
             if self.attribute_starter(token) {
@@ -397,6 +415,29 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
             );
             return Some(());
         };
+        // Neither compiler takes a GNU attribute list after the name or a
+        // suffix inside the parentheses: GCC's "expected ')' before
+        // '__attribute__'", Clang's "expected ')'". The list is kept.
+        let mut after_base = false;
+        for direct in declarator.kind {
+            match *direct {
+                | DirectDeclarator::Identifier(_) | DirectDeclarator::Parenthesized(_) =>
+                    after_base = true,
+                | DirectDeclarator::Attributes(attributes)
+                    if after_base && attributes.syntax == AttributeSyntax::Gnu =>
+                {
+                    let first = attributes.tokens.first().copied();
+                    self.report(
+                        ParserErrorType::ExpectedClosingParenthesisAfterParenthesizedDeclarator(
+                            first.map(|token| token.kind),
+                        ),
+                        first,
+                    );
+                    break;
+                },
+                | _ => {},
+            }
+        }
         self.context
             .merge_into(&mut parts.source_vectors, declarator.source_vectors);
         parts.has_direct_declarator = true;
