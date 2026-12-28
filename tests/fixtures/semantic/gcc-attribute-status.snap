@@ -18,7 +18,7 @@ cold | 1 | 1 | accepted: a placement hint
 common | 1 | 1 | Common(true)
 const | 1 | 1 | accepted: kept for Clang's purity rules (`attributes/entities.rs`); a promise
 constructor | 1 | 1 | Constructor
-copy | 1 | 0 | Ignored
+copy | 1 | 1 | Copy
 deprecated | 202311 | 202311 | accepted: -Wdeprecated-declarations at each use (`attributes/availability.rs`)
 designated_init | 1 | 0 | not implemented: no -Wdesignated-init diagnostic
 destructor | 1 | 1 | Destructor
