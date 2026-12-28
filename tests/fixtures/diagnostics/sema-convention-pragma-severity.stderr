@@ -1,0 +1,10 @@
+sema-convention-pragma-severity.c:4:20: error: 'preserve_most' only applies to function types; type here is 'int' [-Werror,-Wignored-attributes]
+    4 | int __attribute__((preserve_most)) a;
+      |                    ^
+sema-convention-pragma-severity.c:6:20: warning: 'preserve_most' only applies to function types; type here is 'int' [-Wignored-attributes]
+    6 | int __attribute__((preserve_most)) b;
+      |                    ^
+sema-convention-pragma-severity.c:8:20: error: 'preserve_most' only applies to function types; type here is 'int' [-Werror,-Wignored-attributes]
+    8 | int __attribute__((preserve_most)) c;
+      |                    ^
+1 warning and 2 errors generated.

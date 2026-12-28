@@ -1,0 +1,10 @@
+sema-cast-calling-convention-unused.c:5:32: warning: cast between incompatible calling conventions 'cdecl' and 'preserve_most'; calls through this pointer may abort at runtime [-Wcast-calling-convention]
+    5 | P p(void) { int unused; return (P)f; }
+      |                                ^
+sema-cast-calling-convention-unused.c:3:6: note: consider defining 'f' with the 'preserve_most' calling convention
+    3 | void f(void);
+      |      ^
+sema-cast-calling-convention-unused.c:5:17: warning: unused variable 'unused' [-Wunused-variable]
+    5 | P p(void) { int unused; return (P)f; }
+      |                 ^~~~~~
+2 warnings generated.
