@@ -830,6 +830,13 @@ pub(crate) enum ParserErrorType<'tu> {
     /// p. 97; PDF p. 110), but after a `*` only before its qualifiers
     /// (§6.7.7.1 paragraph 1, pp. 126-127; PDF pp. 139-140).
     AttributeListNotAllowedHere,
+    /// A Microsoft convention keyword Clang does not take straight after a
+    /// structure or union definition (`__pascal`, `__regcall`), where it
+    /// ends the declaration ("expected ';' after struct"); the keyword is
+    /// read as a specifier all the same. The payload is the tag keyword.
+    /// Clang: `Parser::isValidAfterTypeSpecifier` in
+    /// `clang/lib/Parse/ParseDeclCXX.cpp`.
+    ExpectedSemicolonAfterRecord(&'static str),
     /// `const` occurred more than once in one qualifier sequence.
     /// C99: §6.7.3 paragraph 4, p. 108; PDF p. 120 says repetition has the
     /// same behavior as one occurrence; this diagnostic is therefore a warning.
@@ -1268,7 +1275,8 @@ impl ParserErrorType<'_> {
             | Self::UnsupportedImaginaryTypeSpecifier
             | Self::UnsupportedHasAttribute
             | Self::DeclarationSpecifierNotAllowedHere(..)
-            | Self::AttributeListNotAllowedHere => ParserDiagnosticCode::Syntax,
+            | Self::AttributeListNotAllowedHere
+            | Self::ExpectedSemicolonAfterRecord(_) => ParserDiagnosticCode::Syntax,
         }
     }
 
@@ -1291,6 +1299,7 @@ impl ParserErrorType<'_> {
             self,
             Self::PragmaInRecord(_)
                 | Self::AttributeListNotAllowedHere
+                | Self::ExpectedSemicolonAfterRecord(_)
                 | Self::StorageClassRedefinition(..)
                 | Self::ThreadStorageConflict { .. }
                 | Self::ConstexprStorageConflict { .. }
@@ -1387,6 +1396,7 @@ impl ParserErrorType<'_> {
             | Self::ThreadLocalSpecifiedTwice(_)
             | Self::DeclarationSpecifierNotAllowedHere(..)
             | Self::AttributeListNotAllowedHere
+            | Self::ExpectedSemicolonAfterRecord(_)
             | Self::ConstSpecifiedTwice
             | Self::VolatileSpecifiedTwice
             | Self::RestrictSpecifiedTwice
@@ -1724,6 +1734,13 @@ impl ParserErrorType<'_> {
             .note("C99 §6.7.1p2: a declaration has at most one storage-class specifier"),
             // An alternate keyword spelling, such as `__thread`, is named as
             // written.
+            | Self::ExpectedSemicolonAfterRecord(tag) =>
+                new(format_in!(arena, "expected `;` after the {tag} definition"))
+                    .label("Clang ends the declaration before this keyword")
+                    .note(
+                        "Clang takes `__pascal` and `__regcall` among declaration specifiers, but \
+                         not straight after a structure or union body",
+                    ),
             | Self::AttributeListNotAllowedHere => new("an attribute list cannot appear here")
                 .label("Clang takes no attribute list here")
                 .note(
@@ -1992,6 +2009,7 @@ impl ParserError<'_> {
                 format_in!(arena, "expected ':' after '{}'", keyword(position)?),
             | E::ExpectedWhileAfterDoBody(_) => "expected 'while' in do/while loop",
             | E::AttributeListNotAllowedHere => "an attribute list cannot appear here",
+            | E::ExpectedSemicolonAfterRecord(tag) => format_in!(arena, "expected ';' after {tag}"),
             | E::ConstSpecifiedTwice => self.duplicate_specifier(context, arena, "const"),
             | E::VolatileSpecifiedTwice => self.duplicate_specifier(context, arena, "volatile"),
             | E::RestrictSpecifiedTwice => self.duplicate_specifier(context, arena, "restrict"),

@@ -468,6 +468,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             parameters,
             prototype,
             variadic,
+            ..
         } = self.types.nodes[ty.index]
         else {
             return;

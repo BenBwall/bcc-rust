@@ -1,0 +1,17 @@
+sema-gcc-convention-implicit-int.c:5:1: warning: 'swiftasynccall' attribute directive ignored [-Wattributes]
+    5 | *__attribute__((swiftasynccall)) p;
+      | ^
+sema-gcc-convention-implicit-int.c: In function 'f':
+sema-gcc-convention-implicit-int.c:6:1: warning: 'swiftasynccall' attribute directive ignored [-Wattributes]
+    6 | f(__attribute__((swiftasynccall)) int a) { return a; }
+      | ^
+sema-gcc-convention-implicit-int.c: At top level:
+sema-gcc-convention-implicit-int.c:8:4: warning: 'preserve_none' attribute directive ignored [-Wattributes]
+    8 | KR(*__attribute__((preserve_none)) q;)
+      |    ^
+sema-gcc-convention-implicit-int.c:9:1: warning: 'preserve_most' attribute directive ignored [-Wattributes]
+    9 | __attribute__((preserve_most)) g(b) int b; { return b; }
+      | ^~~~~~~~~~~~~
+sema-gcc-convention-implicit-int.c:10:36: error: expected `,`, `=`, `;`, or a function body after the declarator, found end of file
+   10 | **__attribute__((swiftasynccall)) r
+      |                                    ^

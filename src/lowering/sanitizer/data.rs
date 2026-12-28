@@ -433,6 +433,7 @@ impl<'s> FunctionLowerer<'_, '_, '_, '_, 's> {
                     parameters,
                     variadic,
                     prototype,
+                    ..
                 } => {
                     if last == Last::Pointer {
                         declarator = parenthesized(self.scratch, &declarator);

@@ -121,6 +121,7 @@ mod assembly;
 mod attributes;
 mod bound_sites;
 mod builtins;
+mod conventions;
 mod generic;
 mod object_sizes;
 mod packing;
@@ -490,6 +491,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.values.push(ty);
             },
             | Work::Declaration(d) => {
+                self.attributes.gcc_site = Some(gcc_declaration_start(
+                    d.declaration_specifiers.source_vectors,
+                    d.source_vectors,
+                ));
+                self.attributes.gcc_ms_abi =
+                    self.gcc_ms_abi_order(d.declaration_specifiers.extensions);
+                self.attributes.device_kernel_taken = false;
+                self.attributes.no_function_declarator = Self::no_function_declarator(d);
                 _ = self.declaration_sites.insert(
                     std::ptr::from_ref(d).addr(),
                     BoundSiteFacts {
@@ -545,7 +554,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 if d.init_declarators.is_empty() {
                     self.bare_enum_declaration(d.declaration_specifiers);
                 }
+                self.attributes.objects_only = self.convention_target_warnings_withheld(d);
                 self.spec(d.declaration_specifiers, d.init_declarators.is_empty());
+                self.attributes.objects_only = false;
             },
             | Work::DeclarationBase(d, bound_start) => {
                 let base = self.take_type();
@@ -714,6 +725,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | Work::DeclarationEnd(declarator) => self.open_cleanup(declarator),
             | Work::Availability(work) => self.availability_work(work),
             | Work::Function(f) => {
+                self.attributes.gcc_site = Some(gcc_declaration_start(
+                    f.declaration_specifiers.source_vectors,
+                    f.source_vectors,
+                ));
+                self.attributes.gcc_ms_abi =
+                    self.gcc_ms_abi_order(f.declaration_specifiers.extensions);
+                self.attributes.device_kernel_taken = false;
+                self.attributes.no_function_declarator = false;
                 if self.refuse_definition_in_signature(f) {
                     return;
                 }
@@ -761,6 +780,19 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             | Work::FunctionBody(f, bound_start) => {
                 let ty = self.take_type();
+                // A definition's conventions are part of its type, as a
+                // declaration's are (`Self::declared_convention`).
+                let ty = self.declared_convention(
+                    ty,
+                    DeclaredAlignment {
+                        extensions:       f.declaration_specifiers.extensions,
+                        attributes:       None,
+                        declarator:       Some(f.declarator),
+                        base:             ty,
+                        can_weaken:       false,
+                        microsoft_object: false,
+                    },
+                );
                 self.end_definition_layouts();
                 // GNU: a nested function's own type may be variably
                 // modified; its definer evaluates the bounds written in its
@@ -1061,6 +1093,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | Work::DeclaredAlignment(alignment) => {
                 let ty = self.take_type();
                 let ty = self.hardbool_declaration(ty, alignment);
+                let ty = self.declared_convention(ty, alignment);
+                self.unprototyped_convention(ty, alignment.declarator);
                 let ty = self.declared_alignment(ty, alignment);
                 self.values.push(ty);
             },
@@ -1108,7 +1142,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 if self.unused.missing_fields {
                     self.note_tag_specifier(s);
                 }
+                self.attributes.tag_lists = true;
                 self.check_extension_chain(attributes);
+                self.attributes.tag_lists = false;
                 self.attribute_chain_operands(attributes);
             },
             | Work::SpecDone(s, q, source, force) => self.resolve_spec(s, q, source, force),
@@ -1267,7 +1303,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
             },
             | Work::Declarator(d, base, parameter, fold_bounds) => {
-                self.check_declarator_attributes(d);
+                self.check_declarator_attributes(d, base);
                 self.work
                     .push(Work::DeclaratorDone(d, base, parameter, fold_bounds));
                 for level in d.pointer.levels {
@@ -1281,7 +1317,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             | Work::DeclaratorDone(d, mut base, parameter, fold_bounds) => {
                 self.record_symbol_requests(d);
-                for level in d.pointer.levels {
+                // A convention written before this declarator's `*` applies
+                // to the function the pointer points to (`int (__vectorcall
+                // *g(void))(int)`), not to what the declarator declares.
+                if !d.pointer.levels.is_empty() {
+                    base = self.pointee_conventions(d, base);
+                }
+                self.device_kernel_after_name(d);
+                for (index, level) in d.pointer.levels.iter().enumerate() {
                     if !(level.qualifiers
                         - (TypeQualifiers::CONST
                             | TypeQualifiers::VOLATILE
@@ -1296,6 +1339,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         base = self.types.unmodeled(reason);
                         continue;
                     }
+                    // A convention after the `*` lands where each compiler
+                    // lands it (`Self::convention_landing`).
+                    base = self.pointer_level_conventions(d, index, base);
                     base = self.types.intern(TypeKind::Pointer(base));
                     if level.qualifiers.contains(TypeQualifiers::ATOMIC) {
                         base = self.atomic_type(base, d.source_vectors, false);
@@ -1475,12 +1521,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         !list.is_empty() || self.context.configuration.standard() >= CStandard::C23;
                     let parameters = self.types.tu.alloc_slice_copy(&parameters);
                     _ = self.parameters.insert(identity, (params, scope));
-                    self.values.push(self.types.intern(TypeKind::Function {
+                    let ty = self.types.intern(TypeKind::Function {
                         result,
                         parameters,
                         prototype,
                         variadic,
-                    }));
+                        abi: types::FunctionAbi::DEFAULT,
+                    });
+                    let ty = self.with_inward_conventions(identity, ty);
+                    self.values.push(ty);
                 },
             | Work::ParameterBase(p, params, identity, member_start) => {
                 let base = self.take_type();
@@ -2475,6 +2524,44 @@ struct Analyzer<'a, 'tu, 's> {
     /// The direct declarators (by address) of structure and union members,
     /// whose alignment-only attributes align the member's storage.
     member_declarators:       ArenaSet<'s, usize>,
+    /// Whether the declaration typed last wrote a calling convention for
+    /// the function it declares ([`Self::declared_convention`]), which its
+    /// binding reads.
+    convention_written:       bool,
+    /// How the declaration being bound spelled Clang's
+    /// `no_caller_saved_registers`, which its redeclaration error names.
+    no_caller_saved_spelling: Option<&'static str>,
+    /// The function bindings whose declaration wrote a calling convention,
+    /// which Clang compares with a redeclaration's
+    /// ([`Self::merge_redeclared_convention`]).
+    written_conventions:      ArenaSet<'s, usize>,
+    /// The direct declarators (by address) whose convention applied to a
+    /// pointee before the pointer was built
+    /// ([`Self::pointee_conventions`]).
+    pointee_conventions:      ArenaSet<'s, usize>,
+    /// The conventions Clang moves from a place outside to the function
+    /// type a function declarator (by address) derives
+    /// ([`Self::convention_landing`]).
+    inward_conventions:       ArenaMap<'s, usize, conventions::WrittenConvention>,
+    /// The conventions GCC passes on from a pointer level's list (by
+    /// address) to the declaration ([`Self::convention_landing`]).
+    returned_conventions:     ArenaMap<'s, usize, conventions::WrittenConvention>,
+    /// What [`Self::with_written_convention`] built for a type and what was
+    /// written on it, and the convention Clang refused there on a variadic
+    /// function.
+    /// The function declarators (by address) whose `device_kernel` after
+    /// the name Clang also gives the function their result points to
+    /// ([`Self::device_kernel_after_name`]).
+    device_kernel_results:    ArenaSet<'s, usize>,
+    /// The declarators (by their direct declarators' address) inside
+    /// parentheses ([`Self::suffix_conventions`]).
+    nested_declarators:       ArenaSet<'s, usize>,
+    /// Clang's refusals of a convention on the target, by where it was
+    /// written, given where it lands on a function type
+    /// ([`Self::with_written_convention`]).
+    deferred_refusals:        ArenaVec<'s, (SourceVectors, StringCacheId)>,
+    written_convention_types:
+        ArenaMap<'s, conventions::WrittenConventionKey, (TypeId, Option<types::Convention>)>,
     work:                     ArenaVec<'s, Work<'tu, 's>>,
     values:                   ArenaVec<'s, TypeId>,
     integers:                 ArenaVec<'s, Option<Integer>>,
@@ -2761,3 +2848,16 @@ struct Analyzer<'a, 'tu, 's> {
     reason = "Tests own generated inputs and expected values outside compilation."
 )]
 mod tests;
+
+/// Where GCC reports what it says of a declaration as a whole (an attribute
+/// it ignores there): the declaration's first token, its first specifier's,
+/// or with none (an implicit `int`, a K&R definition) its declarator's,
+/// never an empty range. GCC: `decl_attributes` in `gcc/attribs.cc`.
+fn gcc_declaration_start(specifiers: SourceVectors, whole: SourceVectors) -> SourceVectors {
+    let site = if specifiers.length() == 0 {
+        whole
+    } else {
+        specifiers
+    };
+    Context::first_token_vector(site)
+}

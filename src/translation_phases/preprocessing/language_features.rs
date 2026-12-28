@@ -1555,6 +1555,19 @@ pub(super) fn with_identity_macros<'a>(
     {
         out.push_str("#undef __declspec\n#define __declspec __declspec\n");
     }
+    // Clang defines MinGW's convention macros (`__cdecl` as
+    // `__attribute__((__cdecl__))`, ...) only without Microsoft extensions,
+    // which make them keywords (`addCygMingDefines` in Clang's
+    // `Targets.cpp`). The single-underscore ones (`_cdecl`) stay macros:
+    // bcc has no such keywords.
+    if configuration.target() == crate::target::Target::WindowsGnu
+        && configuration.accepts(Feature::MsCallingConventions)
+    {
+        out.push_str(
+            "#undef __cdecl\n#undef __stdcall\n#undef __fastcall\n#undef __thiscall\n#undef \
+             __pascal\n",
+        );
+    }
     out.into_str()
 }
 
