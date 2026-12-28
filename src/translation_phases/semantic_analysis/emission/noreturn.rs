@@ -37,6 +37,7 @@ use super::super::{
     BindingOrigin,
     ExtendedType,
     Linkage,
+    Scalar,
     ScopeKind,
     SpecifierExtension,
     SpecifierExtensionKind,
@@ -425,7 +426,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // GCC ignores a `noreturn` attribute written after one it excludes.
         let excluded = data.kind == BindingKind::Function
             && self.gcc_identity()
-            && self.noreturn_excluded(spec, declarator);
+            && self.noreturn_excluded(spec, declarator, data.ty);
         let own = levels.own && !excluded && self.holds_function_type(data.ty);
         let result = levels.result && !excluded && self.result_holds_function_type(data.ty);
         let builtin = data.kind == BindingKind::Function
@@ -657,17 +658,30 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         levels
     }
 
-    /// Whether the declaration with specifiers `spec` and `declarator`
-    /// writes a GNU `noreturn` attribute after one GCC 14 excludes it with
-    /// (`attr_noreturn_exclusions`: `alloc_align`, `alloc_size`, `const`,
-    /// `malloc`, `pure`, `returns_twice`, `warn_unused_result`), which GCC
-    /// then ignores; the attributes are read in source order.
+    /// Whether the declaration of a function of type `ty` with specifiers
+    /// `spec` and `declarator` writes a GNU `noreturn` attribute after one
+    /// GCC 14 excludes it with and applies (`attr_noreturn_exclusions`:
+    /// `const`, `pure` and `returns_twice` always; `malloc`, `alloc_size`
+    /// and `alloc_align` on a function returning a pointer, as GCC ignores
+    /// them on any other; `warn_unused_result` on one not returning
+    /// `void`), which GCC then ignores; the attributes are read in source
+    /// order.
     /// GNU extension: GCC manual, "Common Function Attributes", `noreturn`.
     fn noreturn_excluded(
         &self,
         spec: DeclarationSpecifiers<'tu>,
         declarator: Declarator<'tu>,
+        ty: TypeId,
     ) -> bool {
+        let result = match self.types.nodes[ty.index] {
+            | TypeKind::Function { result, .. } => {
+                let result = self.types.non_atomic(result).unqualified();
+                Some(self.types.nodes[result.index])
+            },
+            | _ => None,
+        };
+        let pointer = matches!(result, Some(TypeKind::Pointer(_)));
+        let void = matches!(result, Some(TypeKind::Scalar(Scalar::Void)));
         let mut excluding = false;
         for list in self.declaration_attribute_lists(spec.extensions, Some(declarator)) {
             if list.recovered || list.syntax == AttributeSyntax::Msvc {
@@ -675,8 +689,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
             for (_, name) in super::super::attributes::known_names(list, self.context) {
                 match name {
-                    | "alloc_align" | "alloc_size" | "const" | "malloc" | "pure"
-                    | "returns_twice" | "warn_unused_result" => excluding = true,
+                    | "const" | "pure" | "returns_twice" => excluding = true,
+                    | "alloc_align" | "alloc_size" | "malloc" if pointer => excluding = true,
+                    | "warn_unused_result" if !void => excluding = true,
                     | "noreturn" if self.noreturn_specifier(list).0 => return excluding,
                     | _ => {},
                 }
