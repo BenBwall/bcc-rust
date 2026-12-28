@@ -823,6 +823,83 @@ sqlite); they now return when no constant group may warn. The linearity test
 evaluation asked even of operands without a value; it now asks only of a value
 bcc folded.
 
+## Sixth review round (2026-12-28)
+
+The fifth review found seven shapes where bcc's answer for
+`__builtin_constant_p` or a builtin's value differed from Clang's evaluator.
+`clang_constants.rs` now measures Clang's whole rule for the query and keeps
+its three answers apart: in a constant context (an array bound, a `case`, a
+`?:` that `CheckEvalInICE` folds) the query is 1 exactly when its operand
+folds; outside one, Clang's folding answers 1 when the operand folds (a nested
+query only once the inner one is answered), 0 at once when the operand has a
+side effect (an assignment, `++`, a `volatile` read, a call of a function not
+declared `const`), and otherwise leaves the query unanswered, so the check
+falls back to the operand's type range. A read through a `const` pointer to an
+initialized object folds only in the warnings' evaluation, as in Clang; bcc's
+own semantic value stays 0 there so that no static initializer changes meaning.
+`scripts/clang_constant_table.py` records the answers for 32 operands in 3
+forms (96 rows) beside the 349 constant-context rows, and CI's
+`--check` step prints both counts.
+
+| finding | shape | now |
+| --- | --- | --- |
+| f1 | `bf.b3 = __builtin_constant_p(__builtin_abs(INT_MIN)) ? ... : 40` | equals Clang (Clang's `-Winteger-overflow` on line 8 is missed by main too) |
+| f2 | `-Wsign-compare` for a query of `g = 1`, `g++`, a `volatile` | equals Clang |
+| f3 | a lost `-Wsign-compare` through `__builtin_constant_p(*kp)` | given; one `-Winteger-overflow` main misses too |
+| f4 | `-Wconversion` on `static char c = __builtin_isnan(...)`, `__builtin_object_size(&a[k], 0)`, a query of `*fcp` | equals Clang but for the `__size_t` sugar |
+| f5 | `__typeof__` of a bit-field | an error in every mode (C23 §6.7.3.6p3); Clang's column is the parenthesis |
+| f6 | a binary128 truth value in `\|\|`, `&&`, `!`, `?:`, `_Bool` on wasm32 | equals Clang |
+| f7 | lost `-Wconstant-conversion` for `__builtin_constant_p(vo) + 400` | equals Clang |
+
+A `_Generic` with an association that fails to parse (a nested selection with
+no match, a statement expression at file scope) now reports nothing of its
+other associations, as Clang's invalid selection does. After the `typeof`
+error, three more differences showed in the gate and are fixed: a comma's
+left operand that begins in a macro expansion gives no `-Wunused-value` (Clang
+locates a conditional where it begins); an oversized shift count or a
+negative shift of a value from an out-of-range floating conversion is not
+reported (Clang's evaluation of it fails); and a zero divisor from an overflow
+or an oversized shift gives no `-Wdivision-by-zero` (main reported
+`x / (256 >> 64)` too).
+
+Gate (final code against main `f2744ca`, after #575): the fifth review's
+146-row A list is exact on 130 rows, the same rows as the reviewer's. Its B
+table (`genB.py`, five configurations of x86-64 gnu17/c23 and wasm32 c23)
+gives no line bcc adds that Clang and main lack and none lost; 184 bcc-only
+`-Wconversion` lines remain on lines where Clang reports an error (a `case`
+label Clang does not take as constant), against the reviewer's 224. Error
+verdicts: none new or gone; 50,639 differ from Clang as main's do (see below).
+The C corpora and soak, every earlier reviewer and own seed and the 60-seed
+soak give nothing new and nothing lost at default and `-Wall -Wextra` beyond
+the two recorded lines (t303 1186 and t30015 825). Real code (2,706 units, four
+option sets): nothing lost, exit codes equal main's; the GCC identity's
+output is byte-identical to main's for all units; the crossed corpus gives 0
+extra; generated code equals main's for 2,400 of 2,400 outputs. Fuzz under a
+2 GB memory limit: the reviewer's 400 files (20,000 statements, 9,600
+compilations, slowest 1.49 s, largest 83 MB) and the fourth review's 400 files
+(14,400 compilations) gave no panic and no timeout.
+
+Instructions (Cachegrind, as before), main `f2744ca` against this round's
+code:
+
+| unit | `-w` | default | `-Wconversion` |
+| --- | ---: | ---: | ---: |
+| sqlite3.c | +0.10% | +0.68% | +8.23% |
+| zstd_compress.c | +0.09% | +0.88% | +4.50% |
+| Redis module.c | +0.07% | +0.31% | +3.38% |
+| mbedtls ecp_curves.c | +0.09% | +0.66% | +3.74% |
+| mbedtls ssl_tls.c | +0.06% | +0.35% | +2.72% |
+
+Open, not fixed here:
+
+- Nested `__builtin_expect` is quadratic on main and here alike: 0.4 s at
+  2,000 levels, 28 s at 16,000.
+- Clang folds a read of a `const` object in an array size or a static
+  initializer as an extension where bcc reports an error; these are the 50,639
+  error verdicts both main and this branch give differently from Clang.
+- Clang's `-Winteger-overflow` inside a `__builtin_constant_p` operand (f1, f3
+  residues), missed by main too.
+
 ## Reproduce
 
 ```sh
