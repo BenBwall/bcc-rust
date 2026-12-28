@@ -194,6 +194,7 @@ pub(super) fn spell(
             parameters,
             prototype,
             variadic,
+            ..
         } => {
             let parameters: Vec<_> = parameters
                 .iter()

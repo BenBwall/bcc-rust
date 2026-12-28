@@ -4,7 +4,8 @@ bcc target, from the code it emits.
 `tests/fixtures/semantic/convention-probe.c` holds functions with aggregate,
 complex, `__int128`, `long double` and vector parameters and results, `ATTR`
 standing for the attribute, and a call of each. Each convention is written
-there in each spelling (`__attribute__`, `[[gnu::]]`, `[[clang::]]`, which the
+there in each spelling (`__attribute__`, `[[gnu::]]`, `[[clang::]]`, and for
+Clang with Microsoft's extensions the keyword (`__vectorcall`), which the
 compilers treat differently: Clang knows `no_callee_saved_registers` in none
 and GCC applies it in the first two only) and compiled with the pinned Clang 23 (`-S
 -emit-llvm -O0`, every bcc target) and with GCC 14 (`-S -O0`, x86-64 Linux,
@@ -75,6 +76,15 @@ def emitted(command, source, directory):
 
 # Each spelling, as the table names it, and how it is written.
 SPELLINGS = (("GNU", "__attribute__(({}))"), ("GNU_SCOPE", "[[gnu::{}]]"), ("CLANG_SCOPE", "[[clang::{}]]"))
+# The conventions Clang also takes as a keyword (`__vectorcall`), with
+# Microsoft's extensions, measured in that spelling too. GCC knows none of
+# them: its column stays empty, and bcc's GCC identity keeps its own rule.
+KEYWORDS = ("cdecl", "fastcall", "pascal", "regcall", "stdcall", "thiscall", "vectorcall")
+
+
+def spellings(name):
+    """The spellings of the convention `name` the table measures."""
+    return SPELLINGS + ((("KEYWORD", "__" + name),) if name in KEYWORDS else ())
 
 
 def measure(command):
@@ -85,8 +95,16 @@ def measure(command):
         plain = emitted(command, probe.replace("ATTR", ""), directory)
         if plain is None:
             raise SystemExit(f"{' '.join(command)} cannot compile the probe")
-        return {(name, spelling): emitted(command, probe.replace("ATTR", form.format(written)), directory) != plain
-                for name, written in CONVENTIONS for spelling, form in SPELLINGS}
+        found = {}
+        for name, written in CONVENTIONS:
+            for spelling, form in spellings(name):
+                if spelling == "KEYWORD":
+                    found[name, spelling] = emitted([*command, "-fms-extensions"], probe.replace("ATTR", form),
+                                                    directory) != plain
+                else:
+                    found[name, spelling] = emitted(command, probe.replace("ATTR", form.format(written)),
+                                                    directory) != plain
+        return found
 
 
 def table(only):
@@ -95,13 +113,15 @@ def table(only):
     gcc = measure([ARGS.gcc, "-std=gnu23", "-w", "-S", "-O0", "-o", "-"]) if only in (None, "gcc") else None
     rows = []
     for name, _ in sorted(CONVENTIONS):
-        for spelling, _ in SPELLINGS:
+        for spelling, _ in spellings(name):
             columns = []
             for compiler in (clang, gcc):
                 if compiler is None:
                     columns.append("?")
                     continue
-                if compiler is gcc:
+                if compiler is gcc and spelling == "KEYWORD":
+                    columns.append("0")
+                elif compiler is gcc:
                     flags = [flag for flag in GCC_TARGETS if gcc[name, spelling]]
                 else:
                     flags = [flag for flag, _ in TARGETS if clang[flag][name, spelling]]
@@ -112,7 +132,7 @@ def table(only):
 
 def entries(block):
     """The table's rows: name, spelling, Clang's targets and GCC's."""
-    return re.findall(r'\(\s*"(\w+)",\s*(GNU|GNU_SCOPE|CLANG_SCOPE),\s*([A-Z0-9_| ?]+?),\s*([A-Z0-9_| ?]+?),?\s*\)',
+    return re.findall(r'\(\s*"(\w+)",\s*(GNU|GNU_SCOPE|CLANG_SCOPE|KEYWORD),\s*([A-Z0-9_| ?]+?),\s*([A-Z0-9_| ?]+?),?\s*\)',
                       block)
 
 

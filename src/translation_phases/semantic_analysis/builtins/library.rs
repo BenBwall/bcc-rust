@@ -177,6 +177,7 @@ impl Analyzer<'_, '_, '_> {
             parameters,
             prototype: true,
             variadic: false,
+            abi: crate::translation_phases::semantic_analysis::types::FunctionAbi::DEFAULT,
         }))
     }
 

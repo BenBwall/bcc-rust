@@ -5,18 +5,18 @@
 //! return's operand is analyzed (`Sema::checkMustTailAttr` in
 //! `SemaStmt.cpp`): the attribute takes no arguments and applies to a
 //! `return` alone, whose value must be a call (through parentheses); the
-//! callee must have a prototype, neither function may be variadic, and the
-//! two must have the same result type and parameter types, each compared
-//! as Clang's `hasSimilarType` does, qualifiers ignored at every pointer
-//! level. A checked call is recorded for lowering, which marks it
+//! callee must have a prototype, neither function may be variadic, the two
+//! must have the same calling convention as their types keep it
+//! (`conventions.rs`), and the same result type and parameter types, each
+//! compared as Clang's `hasSimilarType` does, qualifiers ignored at every
+//! pointer level. A checked call is recorded for lowering, which marks it
 //! `musttail` ([`crate::ir::TailCall::MustTail`]); whether the target can
 //! then make the call a sibling call is the back end's to say.
 //!
-//! What bcc does not check: Clang's calling-convention comparison
-//! (`ms_abi` against `sysv_abi`, which ABI lowering and the back ends
-//! refuse by name instead) and `not_tail_called`, which bcc accepts and
+//! What bcc does not check: `not_tail_called`, which bcc accepts and
 //! ignores. Clang's notes about the callee point at the start of its
-//! declaration; bcc's point at its name.
+//! declaration; bcc's point at the start of the specifiers on the line of
+//! its name.
 //! Clang extension: Clang Attributes Reference, `musttail`.
 //! <https://clang.llvm.org/docs/AttributeReference.html#musttail>
 //!
@@ -186,6 +186,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             parameters: callee_parameters,
             prototype,
             variadic: callee_variadic,
+            ..
         } = self.types.nodes[callee_type.index]
         else {
             return;
@@ -220,6 +221,50 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 "'{spelling}' attribute may not be used with variadic functions"
             );
             self.musttail_error(source, text, &[]);
+            return;
+        }
+        // Clang compares the conventions next, by identity (a `vectorcall`
+        // function tail-calls a `vectorcall` one), naming the default
+        // `cdecl`; its first note is at the start of the callee's
+        // declaration specifiers, past leading `[[...]]` lists
+        // (`Sema::checkMustTailAttr`).
+        let own_convention = own_type.map_or(
+            crate::translation_phases::semantic_analysis::types::Convention::Default,
+            |kind| super::super::conventions::function_abi(kind).convention(),
+        );
+        let callee_convention =
+            super::super::conventions::function_abi(self.types.nodes[callee_type.index])
+                .convention();
+        if own_convention != callee_convention {
+            let text = match callee_binding {
+                | Some(binding) => format_in!(
+                    self.scratch,
+                    "cannot perform a tail call to function '{}' because it uses an incompatible \
+                     calling convention",
+                    self.context
+                        .string_cache
+                        .at(self.bindings[binding].name.name)
+                ),
+                | None =>
+                    "cannot perform a tail call to function because it uses an incompatible \
+                     calling convention",
+            };
+            let note = format_in!(
+                self.scratch,
+                "target function has calling convention {} (expected {})",
+                callee_convention.name(),
+                own_convention.name()
+            );
+            let required = format_in!(
+                self.scratch,
+                "tail call required by '{spelling}' attribute here"
+            );
+            let declared = self.context.specifiers_on_line(callee_place);
+            self.musttail_error(
+                source,
+                text,
+                &[(declared, note), (pending.form.start, required)],
+            );
             return;
         }
         // A definition with an identifier list compares the parameters it

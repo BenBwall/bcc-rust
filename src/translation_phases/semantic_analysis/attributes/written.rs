@@ -31,21 +31,21 @@ use crate::{
 
 /// One attribute of a specifier list.
 #[derive(Clone, Copy)]
-pub(super) struct WrittenAttribute<'a> {
+pub(in crate::translation_phases::semantic_analysis) struct WrittenAttribute<'a> {
     /// `gnu` in `[[gnu::weak]]`, without surrounding underscores.
-    pub(super) namespace:    Option<&'a str>,
+    pub(in crate::translation_phases::semantic_analysis) namespace: Option<&'a str>,
     /// The name without surrounding underscores: `weak` for `__weak__`.
     /// A `__declspec` name keeps its spelling, as Clang matches it.
-    pub(super) name:         &'a str,
+    pub(in crate::translation_phases::semantic_analysis) name: &'a str,
     /// The name's position in the specifier's tokens, which keys parsed
     /// argument expressions.
-    pub(super) index:        usize,
+    pub(super) index: usize,
     /// The tokens between the argument parentheses, if there are any.
-    pub(super) arguments:    Option<&'a [Token]>,
-    pub(super) source:       SourceVectors,
+    pub(in crate::translation_phases::semantic_analysis) arguments: Option<&'a [Token]>,
+    pub(super) source: SourceVectors,
     /// Where the attribute begins: its namespace, if written, else its
     /// name, where Clang reports some of its faults.
-    pub(super) scope_source: SourceVectors,
+    pub(in crate::translation_phases::semantic_analysis) scope_source: SourceVectors,
 }
 
 impl WrittenAttribute<'_> {
@@ -239,7 +239,7 @@ impl MustTailForm {
 /// C23: §6.7.1 paragraph 9, p. 98; PDF p. 111; §6.7.7.2 paragraph 1,
 /// p. 127; PDF p. 140.
 /// Clang: `processTypeAttrs` in `clang/lib/Sema/SemaType.cpp`.
-pub(super) fn written<'a>(
+pub(in crate::translation_phases::semantic_analysis) fn written<'a>(
     specifier: &'a AttributeSpecifier<'_>,
     context: &'a Context<'_>,
 ) -> impl Iterator<Item = WrittenAttribute<'a>> {

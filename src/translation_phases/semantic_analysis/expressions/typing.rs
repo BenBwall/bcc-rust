@@ -1239,6 +1239,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             parameters,
             prototype,
             variadic,
+            ..
         } = self.types.nodes[target.index]
         else {
             return self.invalid_expression(e, SemanticErrorKind::InvalidCall);
@@ -1766,6 +1767,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         self.pointer_integer_cast_warning(target, from, operand, e.source_vectors);
         self.cast_qual_warning(target, from, e, operand.expression);
         self.function_object_cast(e, target, from, operand);
+        self.cast_calling_convention(e, target, from, operand.expression);
         self.convert(operand.expression, target, ConversionKind::Assignment);
         let mut info = Self::expression_result(e, self.rvalue_type(target));
         self.fold_conversion(&mut info, target, operand);
@@ -3318,6 +3320,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     parameters: &[],
                     prototype: false,
                     variadic: false,
+                    abi: crate::translation_phases::semantic_analysis::types::FunctionAbi::DEFAULT,
                 })
             };
             let index = self.bindings.len();
@@ -3371,6 +3374,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         parameters: &[],
                         prototype: false,
                         variadic: false,
+                        abi: crate::translation_phases::semantic_analysis::types::FunctionAbi::DEFAULT,
                     })
                 },
             };

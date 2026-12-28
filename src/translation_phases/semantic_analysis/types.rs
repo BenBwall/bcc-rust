@@ -44,6 +44,15 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
             | TypeKind::Function { result, .. } => self.variably_modified[result.index],
             | _ => false,
         };
+        // Whether a function stands at the end of the type's pointers and
+        // arrays, decided once from the immediate child, as the calling
+        // conventions ask it of every declarator.
+        let reaches_function = match kind {
+            | TypeKind::Function { .. } => true,
+            | TypeKind::Array(next, _) | TypeKind::Pointer(next) =>
+                self.reaches_function[next.index],
+            | _ => false,
+        };
         // C99 §6.2.5p20,22: inherit the immutable tail from the immediate
         // element, so shared array derivations are never rescanned.
         #[cfg(test)]
@@ -68,6 +77,7 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
         };
         self.array_tails.push(tail);
         self.variably_modified.push(variably_modified);
+        self.reaches_function.push(reaches_function);
         self.nodes.push(kind);
         _ = self.keys.insert(kind, ty);
         ty
@@ -406,14 +416,20 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
                         parameters: p,
                         prototype: pp,
                         variadic: pv,
+                        abi: pa,
                     },
                     TypeKind::Function {
                         result: y,
                         parameters: q,
                         prototype: qp,
                         variadic: qv,
+                        abi: qa,
                     },
-                ) if pp == qp && pv == qv && p.len() == q.len() => {
+                ) if pp == qp
+                    && pv == qv
+                    && p.len() == q.len()
+                    && pa.identity() == qa.identity() =>
+                {
                     work.push((x, y));
                     work.extend(p.iter().copied().zip(q.iter().copied()));
                 },
@@ -465,7 +481,7 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
             Alignment(u32),
             Pointer(TypeQualifiers),
             Array(ArrayBound, TypeQualifiers),
-            Function(&'a [TypeId], bool, bool, TypeQualifiers),
+            Function(&'a [TypeId], bool, bool, FunctionAbi, TypeQualifiers),
             Atomic(TypeQualifiers),
         }
         let mut work = ArenaVec::new_in(self.scratch);
@@ -565,14 +581,22 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
                                 parameters: ap,
                                 prototype: aproto,
                                 variadic: av,
+                                abi: aabi,
                             },
                             TypeKind::Function {
                                 result: y,
                                 parameters: bp,
                                 prototype: bproto,
                                 variadic: bv,
+                                abi: babi,
                             },
                         ) => {
+                            // Two conventions, or two `regparm` counts,
+                            // make incompatible function types, as in Clang
+                            // and GCC (`FunctionAbi`).
+                            if aabi.identity() != babi.identity() {
+                                return None;
+                            }
                             if aproto && bproto && (ap.len() != bp.len() || av != bv) {
                                 return None;
                             }
@@ -597,6 +621,7 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
                                 params,
                                 aproto || bproto,
                                 av || bv,
+                                aabi,
                                 a.qualifiers,
                             ));
                             if (aproto && bproto) || (aproto != bproto && !old_params.is_empty()) {
@@ -636,7 +661,7 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
                     let x = values.pop()?;
                     values.push(self.intern(TypeKind::Array(x, b)).qualified(q));
                 },
-                | Work::Function(p, prototype, variadic, q) => {
+                | Work::Function(p, prototype, variadic, abi, q) => {
                     let start = values.len().checked_sub(p.len() + 1)?;
                     let result = values[start];
                     let parameters = self.tu.alloc_slice_copy(&values[start + 1..]);
@@ -647,6 +672,7 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
                             parameters,
                             prototype,
                             variadic,
+                            abi,
                         })
                         .qualified(q),
                     );
@@ -797,6 +823,7 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
             tags: ArenaVec::new_in(tu),
             keys: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             variably_modified: ArenaVec::new_in(scratch),
+            reaches_function: ArenaVec::new_in(scratch),
             array_tails: ArenaVec::new_in(scratch),
             target: *target,
             tu,
@@ -864,6 +891,11 @@ impl<'tu, 's> TypeInterner<'tu, 's> {
         self.variably_modified[ty.index]
     }
 
+    /// Whether `ty` is a function type, or pointers and arrays lead to one.
+    pub(crate) fn reaches_function(&self, ty: TypeId) -> bool {
+        self.reaches_function[ty.index]
+    }
+
     /// Unmodeled extension layout suppresses dependent constraints.
     /// C99: array derivations §6.2.5p20, pp. 35-36; PDF pp. 47-48.
     pub(crate) fn unanalyzed(&self, ty: TypeId) -> bool {
@@ -927,6 +959,9 @@ pub(crate) struct TypeInterner<'tu, 's> {
     keys: ArenaMap<'s, TypeKind<'tu>, TypeId>,
     /// Variably modified nodes, decided once from immediate children.
     variably_modified: ArenaVec<'s, bool>,
+    /// Nodes a function ends through pointers and arrays, decided once from
+    /// immediate children ([`Self::reaches_function`]).
+    reaches_function: ArenaVec<'s, bool>,
     array_tails: ArenaVec<'s, ArrayTail>,
     pub(crate) target: TargetLayout,
     pub(crate) tu: &'tu Bump,
@@ -1012,6 +1047,11 @@ pub(crate) enum TypeKind<'tu> {
         parameters: &'tu [TypeId],
         prototype:  bool,
         variadic:   bool,
+        /// The calling convention and `regparm` where the identity's
+        /// compiler makes them part of the type on the target; the default
+        /// otherwise. One byte in the padding beside the two flags, so
+        /// `TypeKind` keeps its size.
+        abi:        FunctionAbi,
     },
     Tag(usize),
     /// An atomic type is distinct from its corresponding non-atomic type.
@@ -1042,6 +1082,170 @@ pub(crate) enum TypeKind<'tu> {
         count:   u64,
         align:   u64,
     },
+}
+
+/// A function type's calling convention and GNU `regparm`, as far as the
+/// identity's compiler makes them part of the type on the target (Clang's
+/// `FunctionType::ExtInfo`; GCC's type attributes `ms_abi`,
+/// `no_callee_saved_registers`), packed in two bytes: the convention in the
+/// low four bits, `regparm` in the next three (zero for none, else the count
+/// plus one: Clang takes 0 to 6), whether GCC's `[[gnu::]]` spelling wrote
+/// it, which GCC prints differently and compatibility ignores
+/// ([`Self::identity`]), and Clang's `no_caller_saved_registers`, which its
+/// function types keep beside the convention. The two bytes fit the padding
+/// of the function type node, which stays 40 bytes. Two function types with
+/// different conventions or `regparm` are not compatible, as in both
+/// compilers: C99 §6.2.7 paragraph 1, p. 46; PDF p. 58, extended by the
+/// calling conventions of Clang's Attributes Reference and GCC's "x86
+/// Function Attributes".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub(crate) struct FunctionAbi(u16);
+
+impl FunctionAbi {
+    const CONVENTION: u16 = 0x0F;
+    pub(crate) const DEFAULT: Self = Self(0);
+    /// The largest `regparm` count Clang takes on x86-64.
+    pub(crate) const MAX_REGPARM: u8 = 6;
+    const NO_CALLER_SAVED: u16 = 0x100;
+    const REGPARM: u16 = 0x70;
+    const REGPARM_SHIFT: u16 = 4;
+    const STANDARD_SPELLING: u16 = 0x80;
+
+    pub(crate) const fn convention(self) -> Convention {
+        Convention::ALL[(self.0 & Self::CONVENTION) as usize]
+    }
+
+    /// The `regparm` count, if the type has one.
+    pub(crate) const fn regparm(self) -> Option<u8> {
+        match (self.0 & Self::REGPARM) >> Self::REGPARM_SHIFT {
+            | 0 => None,
+            #[expect(clippy::cast_possible_truncation, reason = "Three bits.")]
+            | stored => Some(stored as u8 - 1),
+        }
+    }
+
+    /// This with `convention`, written in GCC's `[[gnu::]]` spelling if
+    /// `standard`.
+    pub(crate) const fn with_convention(self, convention: Convention, standard: bool) -> Self {
+        let kept = self.0 & !(Self::CONVENTION | Self::STANDARD_SPELLING);
+        Self(kept | convention as u16 | if standard { Self::STANDARD_SPELLING } else { 0 })
+    }
+
+    /// This with `regparm(count)`, `count` at most [`Self::MAX_REGPARM`].
+    pub(crate) const fn with_regparm(self, count: u8) -> Self {
+        let count = if count > Self::MAX_REGPARM {
+            Self::MAX_REGPARM
+        } else {
+            count
+        };
+        Self(self.0 & !Self::REGPARM | (count as u16 + 1) << Self::REGPARM_SHIFT)
+    }
+
+    /// Whether the type is Clang's `no_caller_saved_registers`.
+    pub(crate) const fn no_caller_saved(self) -> bool {
+        self.0 & Self::NO_CALLER_SAVED != 0
+    }
+
+    /// This with Clang's `no_caller_saved_registers`.
+    pub(crate) const fn with_no_caller_saved(self) -> Self {
+        Self(self.0 | Self::NO_CALLER_SAVED)
+    }
+
+    /// What compatibility compares: the convention and `regparm`, not how
+    /// they were spelled.
+    pub(crate) const fn identity(self) -> u16 {
+        self.0 & !Self::STANDARD_SPELLING
+    }
+
+    /// Whether GCC's `[[gnu::]]` spelling wrote the convention.
+    pub(crate) const fn standard_spelling(self) -> bool {
+        self.0 & Self::STANDARD_SPELLING != 0
+    }
+
+    pub(crate) const fn is_default(self) -> bool {
+        self.identity() == 0
+    }
+}
+
+/// A calling convention that can make a function type distinct.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub(crate) enum Convention {
+    /// The target's own: what a function without a convention has.
+    Default,
+    Vectorcall,
+    Regcall,
+    MsAbi,
+    SysvAbi,
+    IntelOclBicc,
+    Swiftcall,
+    Swiftasynccall,
+    PreserveMost,
+    PreserveAll,
+    PreserveNone,
+    DeviceKernel,
+    NoCalleeSavedRegisters,
+}
+
+impl Convention {
+    const ALL: [Self; 16] = [
+        Self::Default,
+        Self::Vectorcall,
+        Self::Regcall,
+        Self::MsAbi,
+        Self::SysvAbi,
+        Self::IntelOclBicc,
+        Self::Swiftcall,
+        Self::Swiftasynccall,
+        Self::PreserveMost,
+        Self::PreserveAll,
+        Self::PreserveNone,
+        Self::DeviceKernel,
+        Self::NoCalleeSavedRegisters,
+        Self::Default,
+        Self::Default,
+        Self::Default,
+    ];
+
+    /// The convention an attribute named `name` writes, if it is one that
+    /// can make a type distinct.
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            | "vectorcall" => Self::Vectorcall,
+            | "regcall" => Self::Regcall,
+            | "ms_abi" => Self::MsAbi,
+            | "sysv_abi" => Self::SysvAbi,
+            | "intel_ocl_bicc" => Self::IntelOclBicc,
+            | "swiftcall" => Self::Swiftcall,
+            | "swiftasynccall" => Self::Swiftasynccall,
+            | "preserve_most" => Self::PreserveMost,
+            | "preserve_all" => Self::PreserveAll,
+            | "preserve_none" => Self::PreserveNone,
+            | "device_kernel" => Self::DeviceKernel,
+            | "no_callee_saved_registers" => Self::NoCalleeSavedRegisters,
+            | _ => return None,
+        })
+    }
+
+    /// The name Clang's diagnostics give the convention
+    /// (`FunctionType::getNameForCallConv`): `cdecl` for the default.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            | Self::Default => "cdecl",
+            | Self::Vectorcall => "vectorcall",
+            | Self::Regcall => "regcall",
+            | Self::MsAbi => "ms_abi",
+            | Self::SysvAbi => "sysv_abi",
+            | Self::IntelOclBicc => "intel_ocl_bicc",
+            | Self::Swiftcall => "swiftcall",
+            | Self::Swiftasynccall => "swiftasynccall",
+            | Self::PreserveMost => "preserve_most",
+            | Self::PreserveAll => "preserve_all",
+            | Self::PreserveNone => "preserve_none",
+            | Self::DeviceKernel => "device_kernel",
+            | Self::NoCalleeSavedRegisters => "no_callee_saved_registers",
+        }
+    }
 }
 
 /// Durable type graph, retained after semantic working storage is released.

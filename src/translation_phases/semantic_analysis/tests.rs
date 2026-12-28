@@ -28,6 +28,7 @@ mod compound_literal_statics;
 mod compound_literal_storage;
 mod constexpr_objects;
 mod control_facts;
+mod conventions;
 mod correspondence;
 mod decimal_float;
 mod diagnostic_parity;

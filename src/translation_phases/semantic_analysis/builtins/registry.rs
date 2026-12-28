@@ -48,6 +48,7 @@ impl Analyzer<'_, '_, '_> {
             parameters: parameters.leak(),
             prototype: signature.prototype,
             variadic: signature.variadic,
+            abi: crate::translation_phases::semantic_analysis::types::FunctionAbi::DEFAULT,
         })
     }
 
@@ -103,6 +104,7 @@ impl Analyzer<'_, '_, '_> {
                     parameters: &[],
                     prototype: false,
                     variadic: false,
+                    abi: crate::translation_phases::semantic_analysis::types::FunctionAbi::DEFAULT,
                 });
                 self.types.intern(TypeKind::Pointer(function))
             },
