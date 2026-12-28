@@ -17,6 +17,56 @@ use crate::{
 };
 
 impl<'tu> Analyzer<'_, 'tu, '_> {
+    /// Whether Clang's parse of `e` fails, which makes every expression
+    /// around it fail too: `e` holds a generic selection that matches
+    /// nothing (or whose association failed so), or a statement expression
+    /// outside a function, which Clang refuses there. A statement
+    /// expression's body is parsed apart.
+    /// C11: §6.5.1.1 paragraph 2, p. 78; PDF p. 96.
+    fn parse_failed(&self, e: &'tu Expression<'tu>) -> bool {
+        use crate::translation_phases::parsing::syntax::ExpressionType as E;
+        let mut work = ArenaVec::new_in(self.scratch);
+        work.push(e);
+        while let Some(e) = work.pop() {
+            match e.kind {
+                | E::Generic(_) if self.types.unanalyzed(self.expression_info(e).ty) =>
+                    return true,
+                | E::Generic(generic) =>
+                    work.extend(generic.associations.iter().map(|a| a.expression)),
+                | E::StatementExpression(_) if self.functions.current.is_none() => return true,
+                | E::Parenthesized { expression } => work.push(expression),
+                | E::Unary {
+                    operand_expression, ..
+                }
+                | E::Cast {
+                    operand_expression, ..
+                } => work.push(operand_expression),
+                | E::Binary {
+                    left_expression,
+                    right_expression,
+                    ..
+                } => {
+                    work.push(left_expression);
+                    work.push(right_expression);
+                },
+                | E::Conditional(c) | E::OmittedConditional(c) => {
+                    work.push(c.condition_expression);
+                    work.push(c.then_expression);
+                    work.push(c.else_expression);
+                },
+                | E::Call {
+                    function_expression,
+                    arguments,
+                } => {
+                    work.push(function_expression);
+                    work.extend(arguments.iter().copied());
+                },
+                | _ => {},
+            }
+        }
+        false
+    }
+
     /// Checks generic associations and preserves the selected expression.
     /// C11: §6.5.1.1 paragraphs 2-4, p. 79; PDF p. 97.
     pub(super) fn type_generic(
@@ -129,6 +179,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
         }
         let selected = selected.or(default);
+        // An association whose parse failed (a nested selection that
+        // matches nothing, a statement expression outside a function) makes
+        // Clang's whole selection invalid, with no further report from it:
+        // the warnings held in the selected association go with it. An
+        // error Clang recovers from (an operand that is not assignable)
+        // leaves the selection valid.
+        if self.context.configuration.compiler_identity().rules()
+            == crate::configuration::RuleSet::Clang
+            && generic
+                .associations
+                .iter()
+                .any(|association| self.parse_failed(association.expression))
+        {
+            return Self::expression_result(e, self.types.unknown());
+        }
         self.note_selected_association(generic, selected);
         self.skip_unselected_generic(generic, selected);
         if invalid || selected.is_none() {
