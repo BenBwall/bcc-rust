@@ -237,6 +237,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 f.declaration_specifiers.extensions,
                 Some(f.declarator),
             );
+            self.record_copy_type_marks(binding, f.declaration_specifiers, Some(f.declarator));
             self.declaration_dll(subject, f.declaration_specifiers, false);
         }
         // GCC reports a definition's specifiers whatever it says

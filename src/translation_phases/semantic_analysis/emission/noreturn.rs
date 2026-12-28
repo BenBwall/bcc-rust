@@ -684,7 +684,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     /// Whether `ty` is a function type, or a pointer to or array of one.
-    pub(super) fn holds_function_type(&self, ty: TypeId) -> bool {
+    pub(in crate::translation_phases::semantic_analysis) fn holds_function_type(
+        &self,
+        ty: TypeId,
+    ) -> bool {
         let mut ty = ty;
         loop {
             match self.types.nodes[self.types.non_atomic(ty).index] {
