@@ -5073,6 +5073,9 @@ impl ToDiagnostic for SemanticError {
                 | SemanticErrorKind::FlexibleArrayDesignator =>
                     "initialized flexible array member is here",
                 | SemanticErrorKind::AttributeAfterDefinition => "previous definition is here",
+                // GCC's note after a conflict with an earlier declaration's
+                // attributes (`diag_attr_exclusions` in `attribs.cc`).
+                | SemanticErrorKind::AttributeWarning(_) => "previous declaration here",
                 | SemanticErrorKind::Multiversion(VersionNote::Caused) =>
                     "function multiversioning caused by this declaration",
                 | SemanticErrorKind::DeprecatedNonPrototype => "conflicting prototype is here",

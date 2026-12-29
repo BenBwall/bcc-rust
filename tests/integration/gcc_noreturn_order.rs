@@ -1,0 +1,131 @@
+//! GCC's `noreturn` beside the attributes it excludes, under GCC's
+//! identity, against GCC 14 case by case
+//! (`tests/fixtures/semantic/gcc-noreturn-order.list`, which
+//! `scripts/gcc_noreturn_order.py` records from GCC 14's assembly and
+//! warnings): for each case bcc keeps or drops the code after a call of the
+//! function as GCC does, and gives GCC's "ignoring attribute ... because it
+//! conflicts with attribute ..." warnings, with their lines, columns and
+//! "previous declaration here" notes, in GCC's order.
+
+#[cfg(test)]
+#[expect(
+    clippy::disallowed_types,
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "Tests own command inputs and captured output."
+)]
+mod tests {
+    use std::process::Command;
+
+    const CASES: &str = include_str!("../fixtures/semantic/gcc-noreturn-order.list");
+
+    #[test]
+    fn noreturn_and_its_exclusions_apply_as_in_gcc_14() {
+        let blocks: Vec<&str> = CASES.split("=== ").skip(1).collect();
+        let failures: Vec<String> = std::thread::scope(|scope| {
+            let workers: Vec<_> = blocks
+                .chunks(blocks.len().div_ceil(8))
+                .map(|chunk| {
+                    scope.spawn(move || {
+                        chunk
+                            .iter()
+                            .filter_map(|block| case(block))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .flat_map(|worker| worker.join().unwrap())
+                .collect()
+        });
+        println!(
+            "{} cases, {} differ from GCC 14",
+            blocks.len(),
+            failures.len()
+        );
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+        // The table covers each verdict and the warnings.
+        assert!(blocks.len() > 2500, "{} cases", blocks.len());
+        assert!(CASES.contains("verdict noreturn") && CASES.contains("verdict returns"));
+        assert!(CASES.contains("\nnote "));
+    }
+
+    /// One case: `None` when bcc gives GCC's verdict and conflict warnings.
+    fn case(block: &str) -> Option<String> {
+        let (name, rest) = block.split_once('\n').unwrap();
+        let (source, expected) = rest.split_once("--- gcc\n").unwrap();
+        let mut rows = expected.lines();
+        let verdict = rows.next().unwrap();
+        let expected: Vec<&str> = rows
+            .filter(|row| row.starts_with("note ") || row.contains("because it conflicts with"))
+            .collect();
+        let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+            .args([
+                "--target=x86_64-unknown-linux-gnu",
+                "--compiler-identity=gcc",
+                "-std=gnu2x",
+                "-O2",
+                "-S",
+                "--backend=native",
+                "--diagnostic-format=gcc",
+                "-fdiagnostics-plain-output",
+                "-o",
+                "-",
+                "--input",
+                source,
+            ])
+            .env("NO_COLOR", "1")
+            .env_remove("CLICOLOR_FORCE")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if !output.status.success() {
+            return Some(format!("{name}: bcc refuses it: {stderr}"));
+        }
+        let assembly = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
+        let body = assembly
+            .split("\nh:\n")
+            .nth(1)
+            .and_then(|rest| rest.split(".size\th,").next())
+            .unwrap_or("");
+        let found = if body.contains("$42") {
+            "verdict returns"
+        } else {
+            "verdict noreturn"
+        };
+        let mut warnings = Vec::new();
+        let mut after_conflict = false;
+        for line in stderr.lines() {
+            let Some((place, text)) = diagnostic(line) else {
+                continue;
+            };
+            if let Some(text) = text.strip_prefix("warning: ") {
+                after_conflict = text.contains("because it conflicts with");
+                if after_conflict {
+                    warnings.push(format!(
+                        "warning {place} {}",
+                        text.trim_end_matches(" [-Wattributes]")
+                    ));
+                }
+            } else if let Some(text) = text.strip_prefix("note: ")
+                && after_conflict
+            {
+                warnings.push(format!("note {place} {text}"));
+            }
+        }
+        (found != verdict || warnings != expected).then(|| {
+            format!("{name}: GCC {verdict} {expected:?}, bcc {found} {warnings:?}\n{source}")
+        })
+    }
+
+    /// The `LINE:COLUMN` and the text of a diagnostic line
+    /// (`<input>:LINE:COLUMN: warning: ...`).
+    fn diagnostic(line: &str) -> Option<(String, &str)> {
+        let mut parts = line.splitn(4, ':');
+        let _file = parts.next()?;
+        let row: u32 = parts.next()?.parse().ok()?;
+        let column: u32 = parts.next()?.parse().ok()?;
+        Some((format!("{row}:{column}"), parts.next()?.trim_start()))
+    }
+}
