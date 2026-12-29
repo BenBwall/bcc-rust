@@ -929,33 +929,9 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                         };
                         api.runtime_call(name, Type::BF16, &[Type::I128], &[arg])
                     },
-                    // GCC 14 calls libgcc where AVX-512 Foundation lacks the
-                    // narrow conversions and F16C is off; LLVM would use
-                    // F16C, which it keeps under AVX512F.
-                    | Opcode::Fpext
-                        if self.half_libcalls
-                            && from == Type::F16
-                            && matches!(ty, Type::F32 | Type::F64) =>
-                    {
-                        let name = if ty == Type::F32 {
-                            c"__extendhfsf2"
-                        } else {
-                            c"__extendhfdf2"
-                        };
-                        api.runtime_call(name, ty, &[from], &[arg])
-                    },
-                    | Opcode::Fptrunc
-                        if self.half_libcalls
-                            && ty == Type::F16
-                            && matches!(from, Type::F32 | Type::F64) =>
-                    {
-                        let name = if from == Type::F32 {
-                            c"__truncsfhf2"
-                        } else {
-                            c"__truncdfhf2"
-                        };
-                        api.runtime_call(name, ty, &[from], &[arg])
-                    },
+                    | Opcode::Fpext | Opcode::Fptrunc
+                        if let Some(name) = self.half_libcall(opcode, ty, from) =>
+                        api.runtime_call(name, ty, &[from], &[arg]),
                     | Opcode::Fptrunc if ty == Type::BF16 && from != Type::F32 => {
                         let name = match from {
                             | Type::F64 => c"__truncdfbf2",
@@ -1537,6 +1513,28 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
             )
         } else {
             compare("llvm.experimental.constrained.fcmps", cond, strict)
+        })
+    }
+
+    /// The libgcc routine a conversion between `_Float16` and `float` or
+    /// `double` calls where AVX-512 Foundation lacks the narrow conversions and
+    /// F16C is off, as GCC 14 calls it (`api::half_libcalls`); LLVM would use
+    /// the F16C it keeps under AVX512F.
+    fn half_libcall(
+        &self,
+        opcode: Opcode,
+        ty: Type,
+        from: Type,
+    ) -> Option<&'static std::ffi::CStr> {
+        if !self.half_libcalls {
+            return None;
+        }
+        Some(match (opcode, from, ty) {
+            | (Opcode::Fpext, Type::F16, Type::F32) => c"__extendhfsf2",
+            | (Opcode::Fpext, Type::F16, Type::F64) => c"__extendhfdf2",
+            | (Opcode::Fptrunc, Type::F32, Type::F16) => c"__truncsfhf2",
+            | (Opcode::Fptrunc, Type::F64, Type::F16) => c"__truncdfhf2",
+            | _ => return None,
         })
     }
 
