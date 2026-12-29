@@ -1,0 +1,7 @@
+sema-cast-calling-convention-werror.c:4:20: error: cast between incompatible calling conventions 'cdecl' and 'preserve_most'; calls through this pointer may abort at runtime [-Werror,-Wcast-calling-convention]
+    4 | P p(void) { return (P)f; }
+      |                    ^
+sema-cast-calling-convention-werror.c:2:6: note: consider defining 'f' with the 'preserve_most' calling convention
+    2 | void f(void);
+      |      ^
+1 error generated.
