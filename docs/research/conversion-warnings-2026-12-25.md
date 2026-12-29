@@ -910,6 +910,68 @@ Open, not fixed here:
   holds for its graph) in the operand a constant `&&`, `||` or `?:` skips;
   bcc's walk never reaches that operand and drops them, as main does.
 
+## Confirmation round (2026-12-29)
+
+The confirmation check of `2de1a40` found one verdict change: the selection
+rule of this round (a `_Generic` whose association fails to parse reports
+nothing more) took a statement expression outside a function as such a
+failure, but bcc reported no error for it, so `int fs = _Generic(1, int: ({
+1; }), default: 0);` was accepted where Clang and main reject it. bcc now
+gives each compiler's error for a statement expression outside a function
+body, at the statement expression, without reading its body, as both parsers
+do: Clang's "statement expression not allowed at file scope" and GCC 14's
+"braced-group within expression allowed only inside a function" in their
+formats. It applies at file scope and in a function definition's parameters,
+old-style declarations included, under the Clang, clang-cl and GCC identities
+(TCC and `cl` are unmeasured and keep bcc's reading). The selection's silent
+path now asserts, in debug builds, that an error was reported. The `typeof`
+bit-field error takes Clang's and GCC's words in their formats.
+
+A sweep of 42 positions (initializers, array bounds, enumerators, bit-field
+widths, `_Static_assert`, `sizeof`, `_Alignof`, `typeof`, `_Generic`
+controlling operand and associations, `aligned`, `vector_size`, `_Alignas`,
+prototype and definition parameters, old-style declarations, compound
+literals, designators, nested and repeated statement expressions, and
+in-function controls), plus the reviewer's B1 and B2 files, both identities ×
+gnu17/c23 (200 cells): head's exit status equals the reference's wherever it
+differs from main's (46 cells, all now rejected as the reference rejects),
+and nothing main rejected is accepted. The ten cells where head and the
+reference differ are main's too: Clang and GCC fold a constant statement
+expression in a `static` local's initializer or an enumerator inside a
+function, where bcc reports an error. In Clang's format the diagnostics equal
+Clang 23.1.5's but in five positions: after the error, bcc still reports an
+invalid `aligned`, `vector_size` or `_Alignas` argument (as main does), gives
+no `-Wgnu-alignof-expression` for `_Alignof`, and reports both a nested
+no-match selection and a later statement expression where Clang stops at the
+first. GCC 14 adds a second error for a bit-field width, a `_Static_assert`,
+a designator index and a comma initializer, which bcc does not.
+
+Gate (head against main `2b26d03`): error verdicts new or gone against Clang
+0 in every corpus; 582 cells where head now agrees with Clang's error and main
+did not, every one a Clang error main missed: 324 statement expressions at
+file scope and 258 `typeof` of a bit-field, on 139 corpus lines. Everything
+else equals the previous gate: A 130/146, B table no new and no lost line,
+the generated matrix and soak nothing bcc-only at default and `-Wall
+-Wextra`, real code exit codes equal main's, the GCC identity byte-identical
+on 2,706 units, codegen 2,400/2,400, crossed corpus 0 extra. Fuzz on a
+debug build (so with the new assertion): 9,600 and 14,400 compilations, no
+panic and no timeout, slowest 1.25 s, largest 82 MB.
+The change adds a guard on statement expressions only; the instruction counts
+above stand.
+
+Open, not fixed here, besides those above:
+
+- A nested `_Generic` that matches nothing in an earlier association, and a
+  `?:` on a literal condition in a later selected one: Clang's parse stops at
+  the first, so it never warns of the second; bcc gives that
+  `-Wliteral-conversion` before the selection is known to fail (main does
+  not; a `default:` written first warns in both).
+- `uc = 300 - (k || 1);`, `uc = (k || 1) + 299;`: Clang's default
+  `-Wconstant-conversion`, missed by main and head at default flags.
+- The `typeof` bit-field error's column is the operand's; Clang's is the
+  parenthesis before it.
+- `double d = 1.0 / 0;`: Clang's `-Wdivision-by-zero`, missed by main too.
+
 ## Reproduce
 
 ```sh
