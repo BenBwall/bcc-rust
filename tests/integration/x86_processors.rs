@@ -67,20 +67,9 @@ mod tests {
         let list = include_str!("../fixtures/x86_processors/macro-gaps.list");
         let gaps: BTreeSet<&str> = list
             .lines()
-            .filter(|line| !line.starts_with('#') && !line.starts_with("only "))
+            .filter(|line| !line.starts_with('#'))
             .map(|line| line.strip_prefix("option ").unwrap_or(line))
             .filter_map(|line| line.split(' ').next())
-            .collect();
-        // The macros bcc leaves out under this identity's `-march=` of one
-        // processor alone, which the reference must define there.
-        let mut only: BTreeSet<(&str, &str)> = list
-            .lines()
-            .filter_map(|line| line.strip_prefix("only "))
-            .filter_map(|rest| {
-                let mut words = rest.split(' ');
-                (words.next() == Some(identity))
-                    .then(|| (words.next().unwrap(), words.next().unwrap()))
-            })
             .collect();
         let mut scope = BTreeSet::new();
         let mut always = BTreeSet::new();
@@ -94,7 +83,7 @@ mod tests {
                     let name = words.next().unwrap();
                     let rest: Vec<&str> = words.collect();
                     let split = rest.iter().position(|&word| word == "|").unwrap();
-                    let expected: BTreeSet<String> =
+                    let mut expected: BTreeSet<String> =
                         rest[..split].iter().map(|&word| word.to_owned()).collect();
                     let left: Vec<&str> = rest[split + 1..]
                         .iter()
@@ -120,22 +109,6 @@ mod tests {
                     // bcc has no tuning model and leaves out Clang's
                     // default `__tune_k8__` (`macro-exclusions.tsv`); a
                     // `-march=` that names it defines it.
-                    let mut expected = expected;
-                    if option == "march" {
-                        for gap in only.iter().filter(|(processor, _)| *processor == name) {
-                            assert!(
-                                expected.remove(gap.1),
-                                "{identity} {flag}: the recorded gap {} is no longer defined",
-                                gap.1
-                            );
-                            assert!(
-                                !found.contains(gap.1),
-                                "{identity} {flag} defines {}",
-                                gap.1
-                            );
-                        }
-                        only.retain(|(processor, _)| *processor != name);
-                    }
                     if identity == "clang" && option == "mtune" {
                         _ = expected.remove("__tune_k8__");
                         _ = actual.remove("__tune_k8__");
@@ -151,10 +124,27 @@ mod tests {
             }
         }
         assert!(checked > 100, "{identity}: only {checked} options");
-        assert!(
-            only.is_empty(),
-            "{identity}: recorded gaps for no processor: {only:?}"
-        );
+        // A gap no processor brings: bcc refuses the options the reference
+        // defines it with, or leaves it undefined with them.
+        for line in list.lines().filter_map(|line| line.strip_prefix("option ")) {
+            let (gap, _) = line.split_once(": ").unwrap();
+            let mut words = gap.split(' ');
+            let name = words.next().unwrap();
+            if words.next() != Some(identity) {
+                continue;
+            }
+            let options: Vec<&str> = words.collect();
+            let output = bcc(&[
+                &["--target=x86_64-unknown-linux-gnu"],
+                &[&*format!("--compiler-identity={identity}")],
+                &options[..],
+            ]
+            .concat());
+            assert!(
+                !output.status.success() || !defined(&output).contains(name),
+                "{identity} {options:?} defines {name}"
+            );
+        }
     }
 
     #[test]

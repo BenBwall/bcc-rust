@@ -61,6 +61,7 @@ mod zig;
 // Shared tables and text
 mod inlining;
 mod known;
+pub(in crate::cli) use known::takes_feature_option;
 mod unimplemented;
 mod unwind_tables;
 mod version;

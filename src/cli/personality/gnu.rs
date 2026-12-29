@@ -2577,7 +2577,10 @@ impl State<'_> {
                 || text.starts_with("-O")
                 || text.starts_with("-Wl,")
                 || text.starts_with("-fdiagnostics-format=")
-                || implements_language_option(text))
+                || (implements_language_option(text)
+                    && known::takes_feature_option(self.compiler == Compiler::Clang, text)
+                    // `machine_options` reads it with `-muintr`.
+                    && text != "-mno-uintr"))
         {
             self.out.push(text.into());
             return;
@@ -2753,6 +2756,7 @@ impl State<'_> {
             user_interrupts:   false,
         };
         self.incompatible_sanitizers();
+        let mut no_user_interrupts = false;
         for option in std::mem::take(&mut self.machine) {
             if option == "-mwindows" && target == Target::WindowsGnu {
                 self.out.push("-Wl,--subsystem,windows".into());
@@ -2763,9 +2767,13 @@ impl State<'_> {
                 self.treat(&option, target);
             } else if linux && is_hardening_option(&option) {
                 // `Cli::code_options` gives Linux these.
-            } else if linux && let "-muintr" | "-mno-uintr" = option.as_str() {
+            } else if let "-muintr" | "-mno-uintr" = option.as_str()
+                && (linux || option == "-mno-uintr")
+            {
                 machine.user_interrupts = option == "-muintr";
+                no_user_interrupts = option == "-mno-uintr";
             } else {
+                no_user_interrupts &= option != "-muintr";
                 if let "-mmmx" | "-mno-mmx" = option.as_str() {
                     machine.mmx = option == "-mmmx";
                 }
@@ -2776,6 +2784,10 @@ impl State<'_> {
                 }
                 self.treat(&option, target);
             }
+        }
+        // A processor's UINTR goes, as in both compilers.
+        if no_user_interrupts {
+            self.out.push("-mno-uintr".into());
         }
         if self.exceptions {
             self.out.push("-fexceptions".into());

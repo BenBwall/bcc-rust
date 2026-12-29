@@ -581,7 +581,13 @@ impl Cli {
         };
         let gcc = self.compiler_identity == Identity::Gcc;
         let mut failed = false;
-        for option in &self.unknown_driver_option {
+        // A feature's `-mno-` option the identity's compiler lacks
+        // (`-mno-egpr`) is as unknown as any other.
+        let not_taken = self
+            .language_option
+            .iter()
+            .filter(|option| !super::personality::takes_feature_option(!gcc, option));
+        for option in self.unknown_driver_option.iter().chain(not_taken) {
             failed = true;
             if gcc {
                 report(

@@ -788,7 +788,8 @@ fn front_end_option(text: &str) -> Option<OsString> {
     } else if !warning_options::clang_takes(text) {
         Some(format!("--unknown-warning-option={text}").into())
     } else {
-        implements_language_option(text).then(|| text.into())
+        (implements_language_option(text) && known::takes_feature_option(true, text))
+            .then(|| text.into())
     }
 }
 
@@ -2274,7 +2275,7 @@ impl State {
         }
         let flag = words.len() == 1 && (text.starts_with("-f") || text.starts_with("-m"));
         let reading = if flag && !given {
-            if implements_language_option(text) {
+            if implements_language_option(text) && known::takes_feature_option(true, text) {
                 BccReading::Read
             } else {
                 BccReading::Refused
@@ -2525,7 +2526,7 @@ fn bcc_reading(words: &[&str], step: ClangStep) -> BccReading {
         }
         if text.starts_with("-f") || text.starts_with("-m") {
             return valid(
-                implements_language_option(text)
+                (implements_language_option(text) && known::takes_feature_option(true, text))
                     || matches!(text, "-fintegrated-as" | "-fno-integrated-as"),
             );
         }

@@ -26,6 +26,9 @@
 //! The command line implements 45 of the features ([`COMMAND_LINE`]): those
 //! whose intrinsics bcc's headers give, AVX-512's among them
 //! (`docs/design/avx512.md`); the others are options bcc only warns about.
+//! It turns any feature off, though, with the `-mno-` option the identity's
+//! compiler takes ([`is_feature_option`]), so that `-march=diamondrapids
+//! -mno-apxf` leaves LLVM without APX, as in Clang.
 //!
 //! A `target` attribute (`"avx2,no-bmi,arch=haswell,tune=znver3"`) reads
 //! like those options, from the command line's features, over every feature
@@ -185,27 +188,6 @@ const COMMAND_LINE: [u128; 45] = [
     EVEX512,
 ];
 
-/// The features beyond [`COMMAND_LINE`] whose macros bcc defines where the
-/// identity's compiler has them on, as GCC and Clang do: none promises an
-/// intrinsic bcc's headers lack. GCC's ABM brings LZCNT's and POPCNT's;
-/// PRFCHW's and UINTR's are in `prfchwintrin.h` and `uintrintrin.h`; the APX
-/// features have none, LLVM generating their code. The feature macros bcc
-/// leaves out, and why, are `tests/fixtures/x86_processors/macro-gaps.list`.
-const MACRO_ONLY: [u128; 12] = [
-    table::ABM,
-    table::PRFCHW,
-    table::UINTR,
-    table::APXF,
-    table::EGPR,
-    table::NDD,
-    table::CCMP,
-    table::NF,
-    table::PPX,
-    table::PUSH2POP2,
-    table::ZU,
-    table::JMPABS,
-];
-
 const COMMAND_LINE_MASK: u128 = {
     let mut mask = 0;
     let mut at = 0;
@@ -217,6 +199,13 @@ const COMMAND_LINE_MASK: u128 = {
 };
 
 const ALL_FEATURES: u128 = u128::MAX >> (128 - FEATURES.len());
+
+/// The features a command line's `-mno-` option turns off: every one, so
+/// that no feature a processor brings stays on against the option, but
+/// GCC's EVEX512, which bcc keeps with AVX-512. Which of the options the
+/// identity's compiler takes is the drivers' and command line's check
+/// (`known::takes_feature_option`).
+const DISABLED: u128 = ALL_FEATURES & !EVEX512;
 
 /// The features a function may borrow: those before AVX whose intrinsics
 /// bcc's headers give, which change nothing about how vectors travel.
@@ -513,7 +502,7 @@ impl X86Features {
                 .filter_map(|name| find(name, LENDABLE))
                 .fold(0, |lent, bit| lent | bit);
         } else if let Some(name) = option.strip_prefix("-m")
-            && self.machine(name, COMMAND_LINE_MASK).is_none()
+            && self.machine(name, COMMAND_LINE_MASK, DISABLED).is_none()
             && turns_on_avx(name)
         {
             self.unknown_avx = true;
@@ -613,7 +602,7 @@ impl X86Features {
 
     /// Reads `name`, what follows `-m` or a part of a `target` attribute, if it
     /// names a feature of `allowed`: the feature, and whether it is on.
-    fn machine(&mut self, name: &str, allowed: u128) -> Option<(u128, bool)> {
+    fn machine(&mut self, name: &str, allowed: u128, off_allowed: u128) -> Option<(u128, bool)> {
         let compiler = usize::from(self.clang);
         if let Some(bit) = find(name, allowed) {
             let on = bit | FEATURES[index(bit)].needs[compiler];
@@ -622,7 +611,7 @@ impl X86Features {
             Some((bit, true))
         } else if let Some(bit) = name
             .strip_prefix("no-")
-            .and_then(|name| find_off(name, allowed))
+            .and_then(|name| find_off(name, off_allowed))
         {
             let mut off = bit | what_needs(bit, compiler);
             // A feature LLVM does not know is, in Clang, an alias for those
@@ -854,22 +843,15 @@ impl X86Features {
         base.iter().copied().chain(added)
     }
 
-    /// The macros of the features in effect that the command line implements
-    /// and of [`MACRO_ONLY`]'s, and GCC's `__EVEX256__`, which it defines with
-    /// AVX512VL's 256-bit EVEX forms (`ix86_target_macros_internal`). Clang
-    /// defines `__APX_F__` where every feature its `apxf` stands for is on
-    /// (`X86TargetInfo::getTargetDefines`), which a processor's features
-    /// never name themselves.
+    /// The macros of the features in effect that the command line implements,
+    /// and GCC's `__EVEX256__`, which it defines with AVX512VL's 256-bit EVEX
+    /// forms (`ix86_target_macros_internal`). The feature macros bcc leaves
+    /// out, and why, are `tests/fixtures/x86_processors/macro-gaps.list`.
     pub(crate) fn macros(self) -> impl Iterator<Item = &'static str> {
-        let mut enabled = self.enabled();
-        let apx = FEATURES[index(table::APXF)].needs[1];
-        if self.clang && enabled & apx == apx {
-            enabled |= table::APXF;
-        }
+        let enabled = self.enabled();
         let evex256 = !self.clang && enabled & AVX512VL != 0;
         COMMAND_LINE
             .into_iter()
-            .chain(MACRO_ONLY)
             .filter(move |&bit| enabled & bit != 0)
             .map(|bit| FEATURES[index(bit)].macro_name)
             .chain(evex256.then_some("__EVEX256__"))
@@ -1095,11 +1077,11 @@ impl FunctionTarget {
                 // PCLMUL, SHA and the general-register features stay
                 // (`tests/fixtures/preprocessing/gcc-target-pragma.matrix`).
                 if negated && matches!(name, "sse" | "sse2") {
-                    _ = self.features.machine("no-sse3", ALL_FEATURES);
+                    _ = self.features.machine("no-sse3", ALL_FEATURES, ALL_FEATURES);
                     self.named &= self.features.turned_on;
                 }
             } else {
-                match self.features.machine(part, ALL_FEATURES) {
+                match self.features.machine(part, ALL_FEATURES, ALL_FEATURES) {
                     | Some((bit, true)) => {
                         self.named |= bit;
                         let bit = u8::try_from(index(bit)).unwrap_or(NO_FEATURE);
@@ -1856,7 +1838,8 @@ fn find_off(name: &str, allowed: u128) -> Option<u128> {
 }
 
 /// Whether `text` is an option this table implements, rather than the options
-/// [`X86Features::apply`] only notes.
+/// [`X86Features::apply`] only notes: the `-m` options of [`COMMAND_LINE`]'s
+/// features, and the `-mno-` option of every feature ([`DISABLED`]).
 pub(crate) fn is_feature_option(text: &str) -> bool {
     matches!(text, "-mcx16" | "-mno-cx16")
         || is_processor_option(text)
@@ -1867,9 +1850,25 @@ pub(crate) fn is_feature_option(text: &str) -> bool {
             .is_some()
         || text
             .strip_prefix("-mno-")
-            .filter(|&name| name != "evex512")
-            .and_then(|name| find_off(name, COMMAND_LINE_MASK))
+            .and_then(|name| find_off(name, DISABLED))
             .is_some()
+}
+
+/// Whether `text` is a `-mno-` option of a feature beyond [`COMMAND_LINE`],
+/// which only some of the compilers take: GCC has no `-mno-egpr`, nor
+/// Clang `-mno-abm` ([`is_feature_option`]).
+pub(crate) fn is_feature_disable_only(text: &str) -> bool {
+    text.strip_prefix("-mno-").is_some_and(|name| {
+        find_off(name, DISABLED).is_some() && find_off(name, COMMAND_LINE_MASK).is_none()
+    })
+}
+
+/// Whether the compiler of `clang` has the feature of `text`, a
+/// [`is_feature_disable_only`] option, at all: GCC 14 has no AMX-FP8 or
+/// AVX10.2, whose `-mno-` options only GCC 15's driver lists.
+pub(crate) fn has_disabled_feature(text: &str, clang: bool) -> bool {
+    text.strip_prefix("-mno-")
+        .is_some_and(|name| known(name, clang))
 }
 
 /// Whether `text` names a processor: `-march=`, `-mtune=` or `-mcpu=`, which

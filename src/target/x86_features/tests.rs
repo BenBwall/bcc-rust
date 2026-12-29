@@ -614,17 +614,66 @@ fn cx16_options_reach_target_functions() {
 fn macro_gaps() -> impl Iterator<Item = &'static str> {
     include_str!("../../../tests/fixtures/x86_processors/macro-gaps.list")
         .lines()
-        .filter(|line| !line.starts_with('#') && !line.starts_with("only "))
+        .filter(|line| !line.starts_with('#'))
         .map(|line| line.strip_prefix("option ").unwrap_or(line))
         .map(|line| line.split(' ').next().unwrap())
 }
 
-/// The recorded gaps no processor brings ([`macro_gaps`]'s `option` lines).
-fn option_gaps() -> impl Iterator<Item = &'static str> {
+/// The recorded gaps no processor brings ([`macro_gaps`]'s `option` lines):
+/// each macro, the identity whose compiler defines it, and the options it
+/// defines it with.
+fn option_gaps() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
     include_str!("../../../tests/fixtures/x86_processors/macro-gaps.list")
         .lines()
         .filter_map(|line| line.strip_prefix("option "))
-        .map(|line| line.split(' ').next().unwrap())
+        .map(|line| {
+            let (gap, _) = line.split_once(": ").unwrap();
+            let (name, rest) = gap.split_once(' ').unwrap();
+            let (identity, options) = rest.split_once(' ').unwrap();
+            (name, identity, options)
+        })
+}
+
+/// Every option gap is a macro the reference defines with its options, as
+/// `scripts/measure_x86_processors.py` measured
+/// (`tests/fixtures/x86_processors/{gcc,clang}-options.list`), and every
+/// measured row is a recorded gap: a gap no reference defines fails here.
+#[test]
+fn option_gaps_are_what_the_reference_defines() {
+    use std::collections::BTreeSet;
+    let measured: BTreeSet<(&str, &str, &str)> = [
+        (
+            "gcc",
+            include_str!("../../../tests/fixtures/x86_processors/gcc-options.list"),
+        ),
+        (
+            "clang",
+            include_str!("../../../tests/fixtures/x86_processors/clang-options.list"),
+        ),
+    ]
+    .into_iter()
+    .flat_map(|(identity, fixture)| {
+        fixture
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .map(move |line| {
+                let (name, options) = line.split_once(' ').unwrap();
+                (name, identity, options)
+            })
+    })
+    .collect();
+    let recorded: BTreeSet<_> = option_gaps().collect();
+    assert!(!recorded.is_empty());
+    assert_eq!(
+        recorded.difference(&measured).collect::<Vec<_>>(),
+        Vec::<&(&str, &str, &str)>::new(),
+        "option gaps the reference does not define"
+    );
+    assert_eq!(
+        measured.difference(&recorded).collect::<Vec<_>>(),
+        Vec::<&(&str, &str, &str)>::new(),
+        "measured option gaps that are not recorded"
+    );
 }
 
 /// Whether the tests compare the macro `name` with the reference: every
@@ -642,10 +691,9 @@ fn macro_gaps_are_what_bcc_leaves_out() {
     use std::collections::BTreeSet;
     let defines: BTreeSet<&str> = super::COMMAND_LINE
         .into_iter()
-        .chain(super::MACRO_ONLY)
         .map(|bit| super::FEATURES[super::index(bit)].macro_name)
         .collect();
-    let options: BTreeSet<&str> = option_gaps().collect();
+    let options: BTreeSet<&str> = option_gaps().map(|(name, ..)| name).collect();
     let gaps: BTreeSet<&str> = macro_gaps().filter(|gap| !options.contains(gap)).collect();
     assert_eq!(
         gaps.len() + options.len(),
@@ -725,11 +773,11 @@ fn macro_set<'s>(
 }
 
 /// `-march=NAME -mno-FEATURE`, in either order, takes away what GCC 14.2
-/// and Clang 23 take away, for every processor and every feature bcc
-/// implements, as `scripts/measure_x86_processors.py` measured them
-/// (`tests/fixtures/x86_processors/{clang,gcc}-without.list`): what needs
-/// the feature, and under GCC what comes only by default with it (CRC32
-/// with SSE4.2, EVEX512 with AVX512F on `knl`).
+/// and Clang 23 take away, for every processor and every feature whose
+/// `-mno-` option the compiler takes, as `scripts/measure_x86_processors.py`
+/// measured them (`tests/fixtures/x86_processors/{clang,gcc}-without.list`):
+/// what needs the feature, and under GCC what comes only by default with it
+/// (CRC32 with SSE4.2, EVEX512 with AVX512F on `knl`).
 #[test]
 fn turning_a_feature_off_takes_what_each_compiler_takes() {
     use std::collections::{
@@ -778,11 +826,8 @@ fn turning_a_feature_off_takes_what_each_compiler_takes() {
             let base = macro_set(command_line(&[&march], clang), clang, &scope);
             for &feature in &features {
                 let off = format!("-mno-{feature}");
-                // bcc refuses `-mno-abm`, `-mno-prfchw`, `-mno-uintr` and
-                // `-mno-apxf`, as it does every option it does not implement.
-                if !super::is_feature_option(&off) {
-                    continue;
-                }
+                // bcc takes every `-mno-` option the reference takes.
+                assert!(super::is_feature_option(&off), "{off}");
                 let expected = removed
                     .get(&(processor, feature))
                     .cloned()
@@ -1173,9 +1218,7 @@ fn llvm_features_stay_within_each_compilers_features() {
                 let reference = base[processor] & !taken;
                 let allowed = reference | if clang { 0 } else { covered_by(reference) };
                 let off = format!("-mno-{feature}");
-                if !super::is_feature_option(&off) {
-                    continue;
-                }
+                assert!(super::is_feature_option(&off), "{off}");
                 for options in [[&*march, &*off], [&*off, &*march]] {
                     let x = command_line(&options, clang);
                     let effective =

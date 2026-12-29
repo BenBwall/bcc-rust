@@ -86,6 +86,8 @@ pub(crate) use x86_features::{
     WASM_CPUS,
     WASM_VALID,
     X86Features,
+    has_disabled_feature,
+    is_feature_disable_only,
     is_feature_option,
     is_msvc_arch,
     processor_fault,
