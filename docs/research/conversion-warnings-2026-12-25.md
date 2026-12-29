@@ -862,33 +862,40 @@ reported (Clang's evaluation of it fails); and a zero divisor from an overflow
 or an oversized shift gives no `-Wdivision-by-zero` (main reported
 `x / (256 >> 64)` too).
 
-Gate (final code against main `f2744ca`, after #575): the fifth review's
-146-row A list is exact on 130 rows, the same rows as the reviewer's. Its B
-table (`genB.py`, five configurations of x86-64 gnu17/c23 and wasm32 c23)
-gives no line bcc adds that Clang and main lack and none lost; 184 bcc-only
-`-Wconversion` lines remain on lines where Clang reports an error (a `case`
-label Clang does not take as constant), against the reviewer's 224. Error
-verdicts: none new or gone; 50,639 differ from Clang as main's do (see below).
-The C corpora and soak, every earlier reviewer and own seed and the 60-seed
-soak give nothing new and nothing lost at default and `-Wall -Wextra` beyond
-the two recorded lines (t303 1186 and t30015 825). Real code (2,706 units, four
-option sets): nothing lost, exit codes equal main's; the GCC identity's
-output is byte-identical to main's for all units; the crossed corpus gives 0
-extra; generated code equals main's for 2,400 of 2,400 outputs. Fuzz under a
-2 GB memory limit: the reviewer's 400 files (20,000 statements, 9,600
-compilations, slowest 1.49 s, largest 83 MB) and the fourth review's 400 files
-(14,400 compilations) gave no panic and no timeout.
+Gate (final code merged with main `2b26d03`, after #575 and #574, against
+that main): the fifth review's 146-row A list is exact on 130 rows, the same
+rows as the reviewer's. Its B table (`genB.py`, five configurations of x86-64
+gnu17/c23 and wasm32 c23) gives no line bcc adds that Clang and main lack and
+none lost; 184 bcc-only `-Wconversion` lines remain on lines where Clang
+reports an error (a `case` label Clang does not take as constant), against the
+reviewer's 224. Error verdicts: none new or gone; 50,639 differ from Clang as
+main's do (see below). The C corpora and soak, every earlier reviewer and own
+seed and the 60-seed soak give no line bcc adds at default and `-Wall
+-Wextra`. They count 136 lines as lost, and on every one main's warning was at
+another column than Clang's, so main never gave Clang's warning either: 12 are
+the two recorded lines (t303 1186 and t30015 825), and 124 are
+`-Wdivision-by-zero` lines where main's false positive (a divisor from an
+oversized shift or an overflow) is gone and Clang's own warning, a division by
+zero in the operand a constant `&&`, `||` or `?:` skips, is reported by Clang
+only because an error in the file turned its graph off; bcc misses it there,
+as main does. Real code (2,706 units, four option sets): nothing lost, exit
+codes equal main's; the GCC identity's output is byte-identical to main's for
+all units; the crossed corpus gives 0 extra; generated code equals main's for
+2,400 of 2,400 outputs. Fuzz under a 2 GB memory limit: the reviewer's 400
+files (20,000 statements, 9,600 compilations, slowest 1.5 s, largest 81 MB)
+and the fourth review's 400 files (14,400 compilations) gave no panic and no
+timeout.
 
-Instructions (Cachegrind, as before), main `f2744ca` against this round's
-code:
+Instructions (Cachegrind, as before), main `2b26d03` against this round's
+merged code:
 
 | unit | `-w` | default | `-Wconversion` |
 | --- | ---: | ---: | ---: |
-| sqlite3.c | +0.10% | +0.68% | +8.23% |
-| zstd_compress.c | +0.09% | +0.88% | +4.50% |
-| Redis module.c | +0.07% | +0.31% | +3.38% |
-| mbedtls ecp_curves.c | +0.09% | +0.66% | +3.74% |
-| mbedtls ssl_tls.c | +0.06% | +0.35% | +2.72% |
+| sqlite3.c | +0.09% | +0.67% | +8.22% |
+| zstd_compress.c | +0.09% | +0.87% | +4.50% |
+| Redis module.c | +0.08% | +0.31% | +3.38% |
+| mbedtls ecp_curves.c | +0.10% | +0.67% | +3.74% |
+| mbedtls ssl_tls.c | +0.06% | +0.36% | +2.73% |
 
 Open, not fixed here:
 
@@ -899,6 +906,9 @@ Open, not fixed here:
   error verdicts both main and this branch give differently from Clang.
 - Clang's `-Winteger-overflow` inside a `__builtin_constant_p` operand (f1, f3
   residues), missed by main too.
+- After an error, Clang reports a division by zero (and the other warnings it
+  holds for its graph) in the operand a constant `&&`, `||` or `?:` skips;
+  bcc's walk never reaches that operand and drops them, as main does.
 
 ## Reproduce
 
