@@ -215,7 +215,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         };
         let result = self.result_class(self.bindings[binding].ty);
         let mut current = Applied {
-            keyword: spec.function_specifiers.is_noreturn,
+            volatile: spec.function_specifiers.is_noreturn,
             ..Applied::default()
         };
         let mut conflicts: ArenaVec<'_, Conflict> = ArenaVec::new_in(self.scratch);
@@ -301,17 +301,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
             postfix.push(list);
         }
-        let parameters =
-            match self.types.nodes[self.types.non_atomic(self.bindings[binding].ty).index] {
-                | TypeKind::Function { parameters, .. } => parameters,
-                | _ => return None,
-            };
+        let TypeKind::Function { parameters, .. } =
+            self.types.nodes[self.types.non_atomic(self.bindings[binding].ty).index]
+        else {
+            return None;
+        };
         let levels = declarator.pointer.levels.as_slice();
         let mut passed: ArenaVec<'s, Step> = ArenaVec::new_in(self.scratch);
         for (number, level) in levels.iter().enumerate() {
-            let Some(lists) = only_attributes(self.scratch, level.attributes) else {
-                return None;
-            };
+            let lists = only_attributes(self.scratch, level.attributes)?;
             let place = if number + 1 == levels.len() {
                 Place::Passed
             } else {
@@ -852,21 +850,21 @@ impl Tracked {
 /// own and its type's, and whether it has any attribute of its own.
 #[derive(Clone, Copy, Default)]
 pub(in crate::translation_phases::semantic_analysis) struct Applied {
-    own:             u8,
-    typed:           u8,
-    any_own:         bool,
-    /// Whether a `copy` of a function that does not return was applied.
-    copied_noreturn: bool,
-    /// Whether a declaration writes `_Noreturn`.
-    keyword:         bool,
+    own:      u8,
+    typed:    u8,
+    any_own:  bool,
+    /// Whether the function does not return without a `noreturn`
+    /// attribute: a declaration writes `_Noreturn`, or a `copy` of a
+    /// function that does not return was applied (`TREE_THIS_VOLATILE`).
+    volatile: bool,
     /// Whether it has an attribute of its own that GCC's `copy` copies.
-    copied:          bool,
+    copied:   bool,
 }
 
 impl Applied {
     /// Whether GCC's function does not return.
     pub(super) const fn noreturn(self) -> bool {
-        self.own & Tracked::Noreturn.bit() != 0 || self.copied_noreturn || self.keyword
+        self.own & Tracked::Noreturn.bit() != 0 || self.volatile
     }
 
     /// Whether `tracked` was applied.
@@ -877,12 +875,11 @@ impl Applied {
     /// Both declarations' attributes, `later`'s after these.
     const fn merge(self, later: Self) -> Self {
         Self {
-            own:             self.own | later.own,
-            typed:           self.typed | later.typed,
-            any_own:         self.any_own || later.any_own,
-            copied_noreturn: self.copied_noreturn || later.copied_noreturn,
-            keyword:         self.keyword || later.keyword,
-            copied:          self.copied || later.copied,
+            own:      self.own | later.own,
+            typed:    self.typed | later.typed,
+            any_own:  self.any_own || later.any_own,
+            volatile: self.volatile || later.volatile,
+            copied:   self.copied || later.copied,
         }
     }
 
@@ -929,7 +926,7 @@ impl Applied {
                 }
                 self.any_own |= applied.copied;
                 self.copied |= applied.copied;
-                self.copied_noreturn |= volatile;
+                self.volatile |= volatile;
             },
         }
     }
