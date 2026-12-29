@@ -259,18 +259,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     ) -> bool {
         let (kind, marks) = self.source_marks(source);
         let object = kind == CopySource::Object;
-        if kind == CopySource::Function && self.noreturn_with_exclusion(source) {
-            return false;
-        }
         marks.iter().all(|&mark| {
             if let TypeMark::ResultPointer(name) = mark {
                 // One GCC passes on to the function is among the function's
-                // own lists, which carry it; bcc gives a `noreturn` there as
-                // Clang does, to no function (a follow-up), so a copy of it
-                // is refused.
-                return name.is_some_and(|name| {
-                    name != "noreturn" && catalog::gcc_result_pointer_reaches(name)
-                });
+                // own lists, which carry it (a `noreturn` too, which GCC's
+                // order gives the function, `emission/noreturn/gcc_order.rs`).
+                return name.is_some_and(catalog::gcc_result_pointer_reaches);
             }
             let level = self.mark_level(source, mark);
             match catalog::gcc_copy_reads(kind, level) {
@@ -300,29 +294,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 },
             }
         })
-    }
-
-    /// Whether the declarations of the function `source` write `noreturn`
-    /// beside an attribute GCC 14 excludes it with (`const`, `pure`,
-    /// `returns_twice`, `malloc`, `alloc_size`, `alloc_align`,
-    /// `warn_unused_result`): GCC then applies one or the other by an order
-    /// of its own, which bcc does not follow (it applies both), so a copy of
-    /// such a function is refused.
-    fn noreturn_with_exclusion(&mut self, source: usize) -> bool {
-        let mut lists = ArenaVec::new_in(self.scratch);
-        self.copied_lists(source, super::COPY_DEPTH, &mut lists);
-        let (mut noreturn, mut excluding) = (false, false);
-        for list in &lists {
-            for written in self.written_attributes(list) {
-                match written.name {
-                    | "noreturn" => noreturn = true,
-                    | "const" | "pure" | "returns_twice" | "malloc" | "alloc_size"
-                    | "alloc_align" | "warn_unused_result" => excluding = true,
-                    | _ => {},
-                }
-            }
-        }
-        noreturn && excluding
     }
 
     /// The alignment the typedef the declaration specifiers of function
