@@ -976,6 +976,32 @@ Open, not fixed here, besides those above:
   parenthesis before it.
 - `double d = 1.0 / 0;`: Clang's `-Wdivision-by-zero`, missed by main too.
 
+The seventh check found that the selection's debug check failed after parse
+recovery (`int c = (signed _Generic(1, int: ({ 1; }), default: 0));`): the
+refusal fell in a region the parser recovered, which withholds semantic
+errors, so none was counted. Errors such a region withholds are now counted,
+and the check accepts them (`sema-generic-statement-expression-recovery-clang`
+pins the reproducers). The resource-header exemption is now decided by the
+predicate that reads an embedded header (`headers::embedded_path`), not by a
+path prefix, so a user directory literally named `<built-in>` is no longer
+exempt; a user file there with an embedded header's name is still read as
+that header, as on main. `sema-resource-statement-expression-clang` and
+`-gcc` pin the exemption.
+
+Open, recorded from that check:
+
+- A user statement expression passed as an argument of an intrinsic that
+  bcc's header writes as a statement expression is reported twice (the macro
+  expands its argument twice); Clang reports it once.
+- `aligned(({ 8; }))` reports "invalid alignment attribute" after the new
+  error; Clang stops at the first.
+- Shared with main: an old-style parameter declaration holding `sizeof` of
+  such an intrinsic; 17 intrinsics Clang 23 folds in file-scope initializers
+  where bcc's header writes a statement expression; a constant statement
+  expression in a `static` local's array bound inside a function
+  (`static int a[({ 2; })];`), which Clang folds and bcc refuses as a
+  variably modified type.
+
 ## Reproduce
 
 ```sh
