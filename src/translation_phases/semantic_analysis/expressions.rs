@@ -554,31 +554,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 type_name,
                 initializer,
             } => info = self.type_compound_literal(e, type_name, initializer),
-            // Refused, and its body never read
-            // ([`Self::statement_expression_outside_function`]).
-            | E::StatementExpression(_) if self.statement_expression_outside_function(e) => {},
-            | E::StatementExpression(statement) => {
-                if let Some((_, tail)) = self.statement_expression_tail(statement) {
-                    // GNU extension: GCC "Statement Exprs" returns the value
-                    // of the final expression statement. Its ValueExpression
-                    // work already recorded C99 §6.3.2.1p2-4 conversions
-                    // (p. 46; PDF p. 58), even under an enclosing sizeof.
-                    // Reuse their type without recording them twice. The
-                    // result is a value, without the tail's lvalue/bit-field
-                    // identity; block effects prevent constant folding.
-                    // <https://gcc.gnu.org/onlinedocs/gcc/Statement-Exprs.html>
-                    let tail = self.expression_info(tail);
-                    let (ty, _) = self.value_conversion(tail);
-                    info = Self::expression_result(e, ty);
-                    info.unfolded_binary128 = tail.unfolded_binary128;
-                    info.reverse_storage = self.sequence_storage_order(tail);
-                    // GCC keeps a bit-field tail's own type: `({ s.u40; }) +
-                    // 1`.
-                    info.promotion_width = tail.promotion_width.filter(|_| self.gcc_identity());
-                } else {
-                    info = Self::expression_result(e, self.types.scalar(Scalar::Void));
-                }
-            },
+            | E::StatementExpression(statement) =>
+                info = self.type_statement_expression(e, statement),
             // Unmodeled extensions retain unknown results and suppress
             // constraints.
             | _ => {},
@@ -657,6 +634,39 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.flush_negations(None, self.expression_depth);
         }
         self.retain_expression(info);
+    }
+
+    /// The result of the statement expression `e` with body `statement`:
+    /// the value of its final expression statement, or `void`. Outside a
+    /// function it was refused unread, and its type stays unknown
+    /// ([`Self::statement_expression_outside_function`]).
+    /// GNU extension: GCC manual, "Statement Exprs".
+    fn type_statement_expression(
+        &mut self,
+        e: &'tu Expression<'tu>,
+        statement: &'tu crate::translation_phases::parsing::syntax::Statement<'tu>,
+    ) -> ExpressionInfo<'tu> {
+        if self.statement_expression_outside_function(e) {
+            return Self::expression_result(e, self.types.unknown());
+        }
+        let Some((_, tail)) = self.statement_expression_tail(statement) else {
+            return Self::expression_result(e, self.types.scalar(Scalar::Void));
+        };
+        // GNU extension: GCC "Statement Exprs" returns the value of the
+        // final expression statement. Its ValueExpression work already
+        // recorded C99 §6.3.2.1p2-4 conversions (p. 46; PDF p. 58), even
+        // under an enclosing sizeof. Reuse their type without recording them
+        // twice. The result is a value, without the tail's lvalue/bit-field
+        // identity; block effects prevent constant folding.
+        // <https://gcc.gnu.org/onlinedocs/gcc/Statement-Exprs.html>
+        let tail = self.expression_info(tail);
+        let (ty, _) = self.value_conversion(tail);
+        let mut info = Self::expression_result(e, ty);
+        info.unfolded_binary128 = tail.unfolded_binary128;
+        info.reverse_storage = self.sequence_storage_order(tail);
+        // GCC keeps a bit-field tail's own type: `({ s.u40; }) + 1`.
+        info.promotion_width = tail.promotion_width.filter(|_| self.gcc_identity());
+        info
     }
 
     /// The type GNU `__alignof__` and `_Alignof` of an expression query: the
