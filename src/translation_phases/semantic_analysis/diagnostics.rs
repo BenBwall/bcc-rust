@@ -430,7 +430,9 @@ impl Analyzer<'_, '_, '_> {
             self.group_diagnostic(group, kind, source_vectors, name, previous);
             return;
         }
-        if !self.tainted {
+        if self.tainted {
+            self.tainted_errors += 1;
+        } else {
             self.semantic_errors += 1;
             let at = source_vectors;
             let source_vectors = self.context.file_location(source_vectors);
@@ -458,8 +460,6 @@ impl Analyzer<'_, '_, '_> {
                 self.context
                     .classified_error(at, TranslationError::Semantic(error));
             }
-        } else {
-            self.tainted_errors += 1;
         }
     }
 
