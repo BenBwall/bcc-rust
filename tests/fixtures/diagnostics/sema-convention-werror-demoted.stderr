@@ -1,0 +1,10 @@
+sema-convention-werror-demoted.c:6:20: warning: 'preserve_most' only applies to function types; type here is 'int' [-Wignored-attributes]
+    6 | int __attribute__((preserve_most)) value;
+      |                    ^
+sema-convention-werror-demoted.c:7:20: warning: cast between incompatible calling conventions 'cdecl' and 'preserve_most'; calls through this pointer may abort at runtime [-Wcast-calling-convention]
+    7 | P p(void) { return (P)f; }
+      |                    ^
+sema-convention-werror-demoted.c:4:6: note: consider defining 'f' with the 'preserve_most' calling convention
+    4 | void f(void);
+      |      ^
+2 warnings generated.

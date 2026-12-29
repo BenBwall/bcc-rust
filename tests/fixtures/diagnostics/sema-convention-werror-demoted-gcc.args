@@ -1,0 +1,1 @@
+--target=x86_64-unknown-linux-gnu --compiler-identity=gcc --diagnostic-format=gcc -fsyntax-only -Werror -Wno-error=attributes
