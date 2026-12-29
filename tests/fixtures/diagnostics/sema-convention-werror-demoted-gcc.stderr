@@ -1,0 +1,6 @@
+sema-convention-werror-demoted-gcc.c:3:1: warning: 'ms_abi' attribute only applies to function types [-Wattributes]
+    3 | int __attribute__((ms_abi)) value;
+      | ^~~
+sema-convention-werror-demoted-gcc.c:4:1: warning: 'stdcall' attribute ignored [-Wattributes]
+    4 | void __attribute__((stdcall)) g(void);
+      | ^~~~

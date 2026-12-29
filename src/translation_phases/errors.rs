@@ -210,6 +210,13 @@ impl TranslationError<'_> {
                 | semantic_analysis::SemanticErrorKind::Format(..) => error.kind.group(),
                 | semantic_analysis::SemanticErrorKind::CallAttributeWarning =>
                     Some(G::AttributeWarning),
+                // The calling-convention warnings: their group's
+                // `-Wno-error=` holds against global `-Werror`, as in Clang
+                // and GCC, where no pragma state classified them.
+                | semantic_analysis::SemanticErrorKind::ConventionOnObject
+                | semantic_analysis::SemanticErrorKind::IgnoredConvention
+                | semantic_analysis::SemanticErrorKind::CastCallingConvention =>
+                    error.kind.attribute_group(),
                 | semantic_analysis::SemanticErrorKind::PsAbi => Some(G::Psabi),
                 | semantic_analysis::SemanticErrorKind::PredefinedOutsideFunction =>
                     Some(G::PredefinedOutsideFunction),

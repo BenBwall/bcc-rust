@@ -1523,7 +1523,7 @@ pub(crate) enum SemanticErrorKind {
 impl SemanticErrorKind {
     /// Attribute-name policy warnings use Clang's independent suppression
     /// and severity groups. C99: §5.1.1.3p1, p. 11; PDF p. 23.
-    pub(super) const fn attribute_group(self) -> Option<crate::configuration::DiagnosticGroup> {
+    pub(crate) const fn attribute_group(self) -> Option<crate::configuration::DiagnosticGroup> {
         use crate::configuration::DiagnosticGroup;
         match self {
             | Self::FoldedArrayBound | Self::FoldedIntegerConstant =>
@@ -4751,6 +4751,8 @@ fn gcc_attributes(context: &Context<'_>, kind: SemanticErrorKind) -> bool {
             SemanticErrorKind::IgnoredAttribute
                 | SemanticErrorKind::UnknownAttribute
                 | SemanticErrorKind::UnknownStatementAttribute
+                | SemanticErrorKind::ConventionOnObject
+                | SemanticErrorKind::IgnoredConvention
         )
 }
 

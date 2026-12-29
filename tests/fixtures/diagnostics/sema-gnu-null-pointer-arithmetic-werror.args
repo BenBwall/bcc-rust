@@ -1,0 +1,1 @@
+--target=x86_64-unknown-linux-gnu --compiler-identity=clang --diagnostic-format=clang -std=gnu17 -fsyntax-only -Wgnu-null-pointer-arithmetic -Werror -Wno-error=gnu-null-pointer-arithmetic
