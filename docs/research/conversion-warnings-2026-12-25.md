@@ -923,7 +923,11 @@ do: Clang's "statement expression not allowed at file scope" and GCC 14's
 "braced-group within expression allowed only inside a function" in their
 formats. It applies at file scope and in a function definition's parameters,
 old-style declarations included, under the Clang, clang-cl and GCC identities
-(TCC and `cl` are unmeasured and keep bcc's reading). The selection's silent
+(TCC and `cl` are unmeasured and keep bcc's reading). A statement expression
+that a macro of bcc's own resource headers writes is taken: those headers
+write some intrinsics (`_mm512_shuffle_epi32`) as statement expressions where
+the pinned Clang's use a builtin, and `sizeof` of one at file scope is valid
+there. The selection's silent
 path now asserts, in debug builds, that an error was reported. The `typeof`
 bit-field error takes Clang's and GCC's words in their formats.
 
