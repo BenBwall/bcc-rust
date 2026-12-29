@@ -7432,33 +7432,35 @@ which its `arch=` refuses, those its `-march=` macros name.
   `#pragma GCC target("arch=haswell,no-sse4.2")`; GCC's `knl` and `knm` have
   EVEX512 only by default with AVX512F, so `-mno-avx512f` (or anything AVX512F
   needs) drops `__EVEX512__` there, while `skylake-avx512` and later keep it
-  as GCC does. Under Clang, CRC32 is the processor's own and stays. bcc
-  also defines, where the processor has them, the macros of the features
-  it hands LLVM through the processor without a `-m` option of its own,
-  whose intrinsics its headers give or that have none (2026-12-27):
-  `__ABM__` (GCC; LZCNT's and POPCNT's intrinsics), `__PRFCHW__`
-  (`prfchwintrin.h`), `__UINTR__` (`uintrintrin.h`) and Clang's APX
-  macros (`__APX_F__`, `__EGPR__`, `__NDD__`, `__CCMP__`, `__NF__`,
-  `__PPX__`, `__PUSH2POP2__`, `__ZU__`, `__JMPABS__`, for
-  `diamondrapids` and `novalake`). No header of bcc's, GCC 14's, Clang
-  23's or glibc's tests any of them; bcc refuses their `-mno-` options, as
-  it refuses every option it does not implement. Under Clang's identity `-march=k8`, `opteron` and
-  `athlon64` stay without `__PRFCHW__`, which Clang defines (their 3DNow!
-  brings PRFCHW): bcc takes them as the baseline processor and gives LLVM no
-  `prfchw` there, so the gap list records the macro for those three alone. Four more
-  feature macros no processor brings stay undefined, recorded as such:
-  `__RTM__`, `__RAOINT__`, GCC's `__AVX10_1_256__` and Clang's `__CF__`, which
-  only `-mrtm`, `-mraoint`, `-mavx10.1` or `-mapx-features=cf` (or the
-  `target` name) turn on there, options bcc refuses; and Clang's
-  `__AVX10_2_512__`, which Clang 23 defines for `diamondrapids` and
-  `novalake` once a `-mno-` option (`-mno-adx`) rebuilds their features. The 59 feature macros
-  left are the recorded gaps of `x86_processors/macro-gaps.list`, each
-  with the header whose intrinsics it promises and bcc's headers lack
-  (`__SSE4A__` and `ammintrin.h`, `__PKU__` and `pkuintrin.h`,
-  `__AVX512FP16__` and `avx512fp16intrin.h`, the AMX, AVX10, Key Locker
-  and 3DNow! families): they stay undefined, as for `-march=native` since
-  2026-12-04, and the tests compare every other feature macro exactly and
-  fail when the gaps grow or shrink. The other macros among those GCC and
+  as GCC does. Under Clang, CRC32 is the processor's own and stays. A
+  feature macro is defined only where everything it gates works as in the
+  reference (2026-12-29): the intrinsics and builtins its headers give
+  under it, the code it changes, and every `-mno-` and `no-` spelling that
+  clears it. The 71 feature macros that fall short are the recorded gaps
+  of `x86_processors/macro-gaps.list`, each with its reason: the headers
+  whose intrinsics bcc lacks (`__SSE4A__` and `ammintrin.h`, `__PKU__` and
+  `pkuintrin.h`, `__AVX512FP16__` and `avx512fp16intrin.h`, the AMX,
+  AVX10, Key Locker and 3DNow! families), `__PRFCHW__` (bcc lowers
+  `__builtin_prefetch` to nothing and has no `_m_prefetchw`),
+  `__UINTR__` (GCC's handlers return with `uiret` under it, which bcc gives
+  with `-muintr` alone), GCC's `__ABM__` (which GCC keeps after
+  `-mno-lzcnt`, so code it gates calls `_lzcnt_u32` where bcc refuses it)
+  and Clang's APX macros (`__APX_F__`, `__EGPR__` and the rest, whose
+  `-mapx-features=` and `-mno-apx-features=` bcc does not take). They stay
+  undefined, as for `-march=native` (GCC's `__ABM__` and both compilers'
+  `__PRFCHW__` on an AMD host), and the tests compare every other feature
+  macro exactly and fail when the gaps grow or shrink. Five gaps no
+  processor brings are recorded with the options the reference defines
+  them with, which the measurement script checks against the reference:
+  `__RTM__`, `__RAOINT__`, GCC's `__AVX10_1_256__` and Clang's `__CF__`
+  (`-mrtm`, `-mraoint`, `-mavx10.1`, `-mapx-features=cf`, options bcc
+  refuses), and Clang's `__AVX10_2_512__` (`-march=novalake -mno-adx`).
+  Every `-mno-` option the identity's compiler takes turns its feature off
+  for LLVM, the drivers' too (2026-12-29): `-march=diamondrapids
+  -mno-apxf` leaves LLVM without APX, and `-mno-amx-tile`,
+  `-mno-uintr` and their kind no longer leave the processor's feature on;
+  `tests/fixtures/x86_processors/{gcc,clang}-without.list` measure every
+  such option. The other macros among those GCC and
   Clang define with these options and others (`__SEG_FS`, `__SEG_GS`,
   `__code_model_small__`, `__CET__`, `_SOFT_FLOAT`, `__CX16__`,
   `__SAHF__`, `__pentium4__`, `__FP_FAST_FMAL`, `__FP_FAST_FMAF64x`)
