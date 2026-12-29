@@ -2571,6 +2571,29 @@ impl State<'_> {
             self.unrecognized.push(text.into());
             return;
         }
+        let clang = self.compiler == Compiler::Clang;
+        // A feature's `-mno-` option the identity's compiler lacks is
+        // unknown to it, whatever the option lists of GCC 15's driver say
+        // (GCC 14 has no `-mno-avx10.2`).
+        if crate::target::is_feature_disable_only(text) && !known::takes_feature_option(clang, text)
+        {
+            match self.compiler {
+                | Compiler::Gcc => self.unrecognized.push(text.into()),
+                | Compiler::Clang => self.unknown_argument(text),
+            }
+            return;
+        }
+        // A later `-mG` that bcc does not implement gives back what an
+        // earlier `-mno-F` took where G is F or needs it, as both compilers
+        // read their options in order: `-mno-abm -mabm` keeps the
+        // processor's LZCNT.
+        if text.starts_with("-m") {
+            self.out.retain(|earlier| {
+                earlier
+                    .to_str()
+                    .is_none_or(|earlier| !crate::target::restores(text, earlier, clang))
+            });
+        }
         if !clang_only
             && (PLAIN_OPTIONS.contains(&text)
                 || text.starts_with("-std=")
@@ -2578,7 +2601,7 @@ impl State<'_> {
                 || text.starts_with("-Wl,")
                 || text.starts_with("-fdiagnostics-format=")
                 || (implements_language_option(text)
-                    && known::takes_feature_option(self.compiler == Compiler::Clang, text)
+                    && known::takes_feature_option(clang, text)
                     // `machine_options` reads it with `-muintr`.
                     && text != "-mno-uintr"))
         {

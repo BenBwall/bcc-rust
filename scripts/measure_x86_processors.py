@@ -16,6 +16,8 @@ compiler does with a probe:
   and its `-mtune=` none; GCC's `-march=NAME` defines its own and those of
   `-mtune=NAME`, which a later `-mtune=` replaces, so the table keeps
   them apart.
+- The features of `table.rs` whose `-mno-` option each compiler takes,
+  which bcc's command line and every driver accept alike (`DISABLES`).
 - A processor's features are those of `table.rs`, measured by
   scripts/measure_x86_target_attribute.py; the fixture records the
   reference's feature macros for each processor, so the integration test
@@ -696,6 +698,14 @@ def table(compiler, version, names, wasm=None, clang=None, clang_cl=None):
         "#[rustfmt::skip]",
         'pub(in crate::target::x86_features) const VALID_TUNE: &str = "%s";'
         % note_list(results, "mtune", compiler.name),
+    ]
+    disables = sorted(f for f in set(feature_names()) if compiler.probe(["-mno-" + f])[0] == 0)
+    lines += [
+        "",
+        "/// The features of `table.rs` whose `-mno-` option the compiler takes,",
+        "/// which every way into bcc takes alike, `-mno-evex512` but refused.",
+        "#[rustfmt::skip]",
+        "pub(in crate::target::x86_features) const DISABLES: &[&str] = %s;" % rust_list(disables),
     ]
     if arch_valid is not None:
         lines += [

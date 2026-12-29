@@ -292,6 +292,17 @@ const fn covered_by(features: u128) -> u128 {
     }
 }
 
+/// Whether code with `enabled` converts between `_Float16` and `float` or
+/// `double` by calling libgcc (`__extendhfsf2`, `__truncsfhf2`), as GCC 14
+/// does without F16C where AVX-512 Foundation has only its 512-bit
+/// conversions, no AVX512VL (`-march=knl -mno-f16c`, `-mavx512f`): LLVM
+/// keeps F16C on under AVX512F ([`covered_by`]) and would use its VEX
+/// `vcvtps2ph`. Intel SDM Vol. 2, `VCVTPS2PH`: the 128- and 256-bit EVEX
+/// forms need AVX512VL.
+const fn half_libcalls(enabled: u128) -> bool {
+    enabled & AVX512F != 0 && enabled & (F16C | AVX512VL) == 0
+}
+
 /// The features of `enabled` whose closure under LLVM's implications
 /// (`processors::llvm::IMPLIES`) stays within the others kept and what
 /// their own encodings cover ([`covered_by`]), to a fixed point, since one
@@ -791,6 +802,11 @@ impl X86Features {
     /// System V AMD64 psABI §3.2.3, "Classification", rule 1, `__m256`.
     pub(crate) const fn avx(self) -> bool {
         self.enabled() & AVX != 0
+    }
+
+    /// Whether the code converts `_Float16` through libgcc ([`half_libcalls`]).
+    pub(crate) const fn half_libcalls(self) -> bool {
+        half_libcalls(self.enabled())
     }
 
     /// Whether the code may use the FMA instructions.
@@ -1391,6 +1407,11 @@ pub(crate) struct CodeFeatures {
 }
 
 impl CodeFeatures {
+    /// Whether the code converts `_Float16` through libgcc ([`half_libcalls`]).
+    pub(crate) const fn half_libcalls(&self) -> bool {
+        half_libcalls(self.enabled)
+    }
+
     /// Whether the code may use AVX instructions.
     pub(crate) const fn avx(&self) -> bool {
         self.enabled & AVX != 0
@@ -1863,12 +1884,35 @@ pub(crate) fn is_feature_disable_only(text: &str) -> bool {
     })
 }
 
-/// Whether the compiler of `clang` has the feature of `text`, a
-/// [`is_feature_disable_only`] option, at all: GCC 14 has no AMX-FP8 or
-/// AVX10.2, whose `-mno-` options only GCC 15's driver lists.
+/// Whether the compiler of `clang` takes `text`, a [`is_feature_disable_only`]
+/// option, as `scripts/measure_x86_processors.py` measured
+/// (`processors::disables`): GCC 14 takes `-mno-avx512er`, which GCC 15's
+/// driver no longer lists, and not `-mno-avx10.2`, which it does; Clang 23
+/// takes `-mno-3dnow` and not `-mno-egpr`.
 pub(crate) fn has_disabled_feature(text: &str, clang: bool) -> bool {
     text.strip_prefix("-mno-")
-        .is_some_and(|name| known(name, clang))
+        .is_some_and(|name| processors::disables(clang).contains(&name))
+}
+
+/// Whether a later `-mG`, `later`, which bcc does not implement, gives back
+/// what an earlier `-mno-F`, `earlier`, took (G is F or needs it), as both
+/// compilers read their options in order: the driver then drops the
+/// `-mno-F` and leaves F as the processor has it, where `-mno-abm -mabm`
+/// keeps `amdfam10`'s LZCNT.
+pub(crate) fn restores(later: &str, earlier: &str, clang: bool) -> bool {
+    let compiler = usize::from(clang);
+    let Some(on) = later
+        .strip_prefix("-m")
+        .filter(|name| !name.starts_with("no-"))
+        .and_then(|name| find(name, DISABLED & !COMMAND_LINE_MASK))
+    else {
+        return false;
+    };
+    let restored = on | FEATURES[index(on)].needs[compiler];
+    earlier
+        .strip_prefix("-mno-")
+        .and_then(|name| find_off(name, DISABLED))
+        .is_some_and(|off| restored & off != 0)
 }
 
 /// Whether `text` names a processor: `-march=`, `-mtune=` or `-mcpu=`, which

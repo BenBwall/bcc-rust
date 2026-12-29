@@ -53,16 +53,11 @@ pub(super) fn knows_exactly(compiler: Compiler, option: &str) -> bool {
 /// Whether the compiler of `clang` takes `text`, an option bcc implements
 /// ([`crate::cli::arguments::implements_language_option`]): every one but the
 /// `-mno-` options of features beyond the command line's, which bcc takes
-/// where that compiler does (`-mno-apxf`, but not Clang's `-mno-abm`), for a
-/// feature the reference version of that compiler has.
+/// where that compiler does, as measured (`-mno-apxf`, GCC 14's
+/// `-mno-avx512er`; not Clang's `-mno-abm` or GCC 14's `-mno-avx10.2`).
 pub(in crate::cli) fn takes_feature_option(clang: bool, text: &str) -> bool {
-    let compiler = if clang {
-        Compiler::Clang
-    } else {
-        Compiler::Gcc
-    };
     !crate::target::is_feature_disable_only(text)
-        || (knows(compiler, text) && crate::target::has_disabled_feature(text, clang))
+        || crate::target::has_disabled_feature(text, clang)
 }
 
 fn knows_name(compiler: Compiler, option: &str, negative: bool) -> bool {

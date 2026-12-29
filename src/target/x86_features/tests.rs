@@ -634,6 +634,54 @@ fn option_gaps() -> impl Iterator<Item = (&'static str, &'static str, &'static s
         })
 }
 
+/// The `-mno-` options bcc takes are those each compiler takes, as two
+/// measurements agree: the `DISABLES` table and the options the
+/// without-lists cover
+/// (`tests/fixtures/x86_processors/{gcc,clang}-without.list`),
+/// GCC's `-mno-evex512`, which bcc refuses, aside. A later `-mG` gives back
+/// an earlier `-mno-F` where G is F or needs it.
+#[test]
+fn taken_disables_are_the_measured_ones() {
+    use std::collections::BTreeSet;
+    for (fixture, clang) in [
+        (
+            include_str!("../../../tests/fixtures/x86_processors/gcc-without.list"),
+            false,
+        ),
+        (
+            include_str!("../../../tests/fixtures/x86_processors/clang-without.list"),
+            true,
+        ),
+    ] {
+        let measured: BTreeSet<&str> = fixture
+            .lines()
+            .find_map(|line| line.strip_prefix("features "))
+            .unwrap()
+            .split(' ')
+            .collect();
+        let taken: BTreeSet<&str> = super::processors::disables(clang)
+            .iter()
+            .copied()
+            .filter(|&name| name != "evex512")
+            .collect();
+        assert_eq!(measured, taken, "clang: {clang}");
+        for name in taken {
+            assert!(super::is_feature_option(&format!("-mno-{name}")), "{name}");
+        }
+    }
+    assert!(super::has_disabled_feature("-mno-avx512er", false));
+    assert!(!super::has_disabled_feature("-mno-avx10.2", false));
+    assert!(super::has_disabled_feature("-mno-3dnow", true));
+    assert!(!super::has_disabled_feature("-mno-egpr", true));
+    assert!(super::restores("-mabm", "-mno-abm", false));
+    assert!(super::restores("-mapxf", "-mno-apxf", true));
+    // AVX512FP16 needs AVX512F, which bcc implements, and AVX512BW.
+    assert!(super::restores("-mavx512fp16", "-mno-avx512f", false));
+    assert!(!super::restores("-mabm", "-mno-bmi", false));
+    // bcc implements AVX2 itself, and reads the pair in order.
+    assert!(!super::restores("-mavx2", "-mno-avx2", false));
+}
+
 /// Every option gap is a macro the reference defines with its options, as
 /// `scripts/measure_x86_processors.py` measured
 /// (`tests/fixtures/x86_processors/{gcc,clang}-options.list`), and every

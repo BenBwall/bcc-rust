@@ -2273,6 +2273,15 @@ impl State {
                 | _ => {},
             }
         }
+        // A later `-mG` that bcc does not implement gives back what an
+        // earlier `-mno-F` took where G is F or needs it, as in Clang.
+        if words.len() == 1 && text.starts_with("-m") {
+            out.retain(|earlier| {
+                earlier
+                    .to_str()
+                    .is_none_or(|earlier| !crate::target::restores(text, earlier, true))
+            });
+        }
         let flag = words.len() == 1 && (text.starts_with("-f") || text.starts_with("-m"));
         let reading = if flag && !given {
             if implements_language_option(text) && known::takes_feature_option(true, text) {

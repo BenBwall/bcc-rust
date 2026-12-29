@@ -12,9 +12,11 @@ subtarget ends with for Clang 23's own function), plus the x86-64 baseline.
 The unit test `llvm_features_stay_within_each_compilers_features` checks the
 feature list bcc gives LLVM for every cell; this checks the code itself.
 
-Two exceptions are the reference compilers' own: FMA and F16C under AVX512F,
-whose EVEX forms AVX512F has and whose VEX forms GCC 14 and LLVM emit under
-`-mno-fma` and `-mno-f16c` too (`covered_by` in src/target/x86_features.rs),
+Two exceptions are the reference compilers' own: FMA under AVX512F and F16C
+under AVX512VL, whose EVEX forms those have and whose VEX forms GCC 14 and
+LLVM emit under `-mno-fma` and `-mno-f16c` too (`covered_by` in
+src/target/x86_features.rs; without AVX512VL GCC converts `_Float16` by
+calling libgcc, as bcc does, `half_libcalls`),
 and `tzcnt` without BMI, which both compilers emit for `__builtin_ctz` and
 which runs as `bsf` on a processor without it.
 
@@ -71,6 +73,8 @@ MATRIX = [
     ("amdfam10", "abm"), ("bdver4", "abm"), ("btver2", "abm"), ("haswell", "bmi"),
     ("haswell", "popcnt"), ("haswell", "fma"), ("alderlake", "avx2"), ("alderlake", "xsave"),
     ("skylake-avx512", "avx512f"), ("skylake-avx512", "fma"), ("znver4", "f16c"),
+    # AVX-512 Foundation without AVX512VL: GCC converts `_Float16` by calls.
+    ("knl", "f16c"),
     ("x86-64-v3", "sse4.2"), ("x86-64-v4", "avx512f"), ("icelake-server", "aes"),
     # GCC reads a `target`'s `no-sse4` as `sse4`: SSE4.2 on.
     ("k8", "sse4"), ("haswell", "sse4"),
@@ -163,7 +167,9 @@ def outside(path, allowed):
             if instruction.mnemonic == Mnemonic.TZCNT:
                 beyond.discard("bmi")
             if "avx512f" in allowed:
-                beyond -= {"fma", "f16c"}
+                beyond -= {"fma"}
+            if "avx512vl" in allowed:
+                beyond -= {"f16c"}
             if beyond:
                 found.append("%s %s: %s" % (name, formatter.format(instruction), ", ".join(sorted(beyond))))
     return found

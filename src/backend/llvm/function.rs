@@ -291,6 +291,7 @@ impl<'a, 'id, 'm> Emitter<'a, 'id, 'm, '_> {
             naked_frame,
             function: self.functions[id.index()],
             avx: api.avx(function.target),
+            half_libcalls: api.half_libcalls(function.target),
             blocks: &blocks,
             slots: &slots,
             values,
@@ -671,6 +672,8 @@ struct BodyBuilder<'a, 'id, 'm, 'ir> {
     /// Whether the function has AVX, so that an instruction emitted as
     /// assembly takes its VEX form, as LLVM's own do there.
     avx:           bool,
+    /// Whether `_Float16` converts through libgcc (`api::half_libcalls`).
+    half_libcalls: bool,
     blocks:        &'a [Option<api::Block<'id>>],
     slots:         &'a [Val<'id>],
     values:        ArenaVec<'a, Option<Val<'id>>>,
@@ -925,6 +928,33 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                             c"__floatuntibf"
                         };
                         api.runtime_call(name, Type::BF16, &[Type::I128], &[arg])
+                    },
+                    // GCC 14 calls libgcc where AVX-512 Foundation lacks the
+                    // narrow conversions and F16C is off; LLVM would use
+                    // F16C, which it keeps under AVX512F.
+                    | Opcode::Fpext
+                        if self.half_libcalls
+                            && from == Type::F16
+                            && matches!(ty, Type::F32 | Type::F64) =>
+                    {
+                        let name = if ty == Type::F32 {
+                            c"__extendhfsf2"
+                        } else {
+                            c"__extendhfdf2"
+                        };
+                        api.runtime_call(name, ty, &[from], &[arg])
+                    },
+                    | Opcode::Fptrunc
+                        if self.half_libcalls
+                            && ty == Type::F16
+                            && matches!(from, Type::F32 | Type::F64) =>
+                    {
+                        let name = if from == Type::F32 {
+                            c"__truncsfhf2"
+                        } else {
+                            c"__truncdfhf2"
+                        };
+                        api.runtime_call(name, ty, &[from], &[arg])
                     },
                     | Opcode::Fptrunc if ty == Type::BF16 && from != Type::F32 => {
                         let name = match from {

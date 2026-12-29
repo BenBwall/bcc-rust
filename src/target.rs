@@ -92,6 +92,7 @@ pub(crate) use x86_features::{
     is_msvc_arch,
     processor_fault,
     processor_option_fault,
+    restores,
     target_attribute_faults,
 };
 
