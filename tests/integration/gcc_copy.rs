@@ -301,7 +301,11 @@ mod tests {
     /// nothing to compare.
     fn pointer_case(name: &str, source: &str, expected: &[&str]) -> Outcome {
         let attribute = expected[0].strip_prefix("attribute ").unwrap();
-        if expected[1] != "verdict reaches" {
+        // These units define the function, which puts it outside the world
+        // GCC's `noreturn` order was measured in: bcc gives a `noreturn`
+        // after the `*` as Clang does, to no function, and refuses a copy
+        // from such a function (`emission/noreturn/gcc_order.rs`).
+        if expected[1] != "verdict reaches" || attribute == "noreturn" {
             return Outcome::Matched;
         }
         let written = format!("__attribute__(({attribute}))");
