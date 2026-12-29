@@ -227,17 +227,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | E::IndirectMember {
                 base_expression, ..
             } => self.work.push(Work::Expression(base_expression)),
-            // GCC and Clang refuse a statement expression outside a function
-            // and skip its body; its type stays unknown.
-            // GNU extension: GCC manual, "Statement Exprs".
-            | E::StatementExpression(_) if self.statement_expression_outside_function() => {
-                self.error(
-                    super::SemanticErrorKind::FileScopeStatementExpression,
-                    crate::translation_phases::Context::first_token_vector(e.source_vectors),
-                    None,
-                    None,
-                );
-            },
+            | E::StatementExpression(_) if self.statement_expression_outside_function(e) =>
+                self.refuse_statement_expression(e),
             | E::StatementExpression(s) => {
                 self.work.push(Work::EndStatementExpressionLayouts(
                     self.types.runtime_bounds.len(),
@@ -930,17 +921,33 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
-    /// Whether a statement expression here is outside a function body (an
+    /// Whether the statement expression `e` is outside a function body (an
     /// old-style definition's parameter declarations included), which GCC
-    /// and Clang refuse (TCC and `cl` keep bcc's reading).
+    /// and Clang refuse (TCC and `cl` keep bcc's reading). One that a
+    /// macro of bcc's own resource headers writes stands where the pinned
+    /// Clang's header has a builtin or an inline function, and is taken.
     /// GNU extension: GCC manual, "Statement Exprs".
-    pub(super) fn statement_expression_outside_function(&self) -> bool {
+    pub(super) fn statement_expression_outside_function(&self, e: &'tu Expression<'tu>) -> bool {
         use crate::configuration::CompilerIdentity as I;
         (self.functions.current.is_none() || self.old_parameter_mode)
             && matches!(
                 self.context.configuration.compiler_identity(),
                 I::Clang | I::ClangCl | I::Gcc
             )
+            && !self.context.spelled_in_resource_header(e.source_vectors)
+    }
+
+    /// Refuses the statement expression `e` outside a function, at its
+    /// start, and skips its body, as GCC and Clang do; its type stays
+    /// unknown.
+    /// GNU extension: GCC manual, "Statement Exprs".
+    fn refuse_statement_expression(&mut self, e: &'tu Expression<'tu>) {
+        self.error(
+            super::SemanticErrorKind::FileScopeStatementExpression,
+            crate::translation_phases::Context::first_token_vector(e.source_vectors),
+            None,
+            None,
+        );
     }
 
     /// Schedules `expression`, which a context requires to be constant.

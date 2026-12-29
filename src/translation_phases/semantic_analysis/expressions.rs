@@ -556,7 +556,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             } => info = self.type_compound_literal(e, type_name, initializer),
             // Refused, and its body never read
             // ([`Self::statement_expression_outside_function`]).
-            | E::StatementExpression(_) if self.statement_expression_outside_function() => {},
+            | E::StatementExpression(_) if self.statement_expression_outside_function(e) => {},
             | E::StatementExpression(statement) => {
                 if let Some((_, tail)) = self.statement_expression_tail(statement) {
                     // GNU extension: GCC "Statement Exprs" returns the value
