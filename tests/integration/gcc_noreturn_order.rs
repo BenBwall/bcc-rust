@@ -5,7 +5,9 @@
 //! warnings): for each case bcc keeps or drops the code after a call of the
 //! function as GCC does, and gives GCC's "ignoring attribute ... because it
 //! conflicts with attribute ..." warnings, with their lines, columns and
-//! "previous declaration here" notes, in GCC's order.
+//! "previous declaration here" notes, in GCC's order. Its `outside.` cases
+//! lie outside the closed world bcc measured, where bcc keeps its own rule
+//! and must give no conflict warning.
 
 #[cfg(test)]
 #[expect(
@@ -83,11 +85,13 @@ mod tests {
             return Some(format!("{name}: bcc refuses it: {stderr}"));
         }
         let assembly = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
-        let body = assembly
+        let Some(body) = assembly
             .split("\nh:\n")
             .nth(1)
             .and_then(|rest| rest.split(".size\th,").next())
-            .unwrap_or("");
+        else {
+            return Some(format!("{name}: no body of `h` in bcc's assembly"));
+        };
         let found = if body.contains("$42") {
             "verdict returns"
         } else {
@@ -112,6 +116,12 @@ mod tests {
             {
                 warnings.push(format!("note {place} {text}"));
             }
+        }
+        // Outside bcc's closed world bcc keeps its own rule, and gives no
+        // conflict warning.
+        if name.starts_with("outside.") {
+            return (!warnings.is_empty())
+                .then(|| format!("{name}: bcc warns outside its measured world: {warnings:?}"));
         }
         (found != verdict || warnings != expected).then(|| {
             format!("{name}: GCC {verdict} {expected:?}, bcc {found} {warnings:?}\n{source}")

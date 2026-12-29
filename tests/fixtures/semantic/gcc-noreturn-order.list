@@ -20105,12 +20105,12 @@ extern char **f(int) __attribute__((alloc_size(1)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== extra.function_pointer_result
+=== outside.extra.function_pointer_result
 void * const __attribute__((noreturn)) (* f(int))(void);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== extra.function_pointer_result_const
+=== outside.extra.function_pointer_result_const
 __attribute__((const)) void * const __attribute__((noreturn)) (* f(int))(void);
 int h(int n) { f(n); return 42; }
 --- gcc
@@ -20147,7 +20147,7 @@ int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
-=== extra.inline_split
+=== outside.extra.inline_split
 __attribute__((noreturn)) inline __attribute__((pure)) int f(int);
 int f(int);
 int h(int n) { f(n); return 42; }
@@ -20179,43 +20179,43 @@ int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
-=== extra.std_after_specifier
+=== outside.extra.std_after_specifier
 int [[gnu::noreturn]] f(int) __attribute__((const));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 'noreturn' attribute does not apply to types
-=== extra.std_after_name
+=== outside.extra.std_after_name
 int f [[gnu::noreturn]] (int) __attribute__((const));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
-=== extra.std_after_function
+=== outside.extra.std_after_function
 int f(int) [[gnu::noreturn]] __attribute__((const));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 'noreturn' attribute does not apply to types
-=== extra.std_const_after_function
+=== outside.extra.std_const_after_function
 int f(int) [[gnu::const]] __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 1:1 'const' attribute does not apply to types
-=== extra.std_result_after_function
+=== outside.extra.std_result_after_function
 int f(int) [[gnu::warn_unused_result]] __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
-=== extra.std_const_after_specifier
+=== outside.extra.std_const_after_specifier
 int [[gnu::const]] f(int) __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 1:1 'const' attribute does not apply to types
-=== extra.std_result_after_specifier
+=== outside.extra.std_result_after_specifier
 int [[gnu::warn_unused_result]] f(int) __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
@@ -20239,30 +20239,30 @@ int h(int n) { f(n); return 42; }
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
 note 1:5 previous declaration here
-=== extra.array_result_pointer
+=== outside.extra.array_result_pointer
 char (* __attribute__((noreturn)) f(int))[4] __attribute__((pure));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
-=== extra.function_pointer_postfix
+=== outside.extra.function_pointer_postfix
 void (* __attribute__((noreturn)) f(int))(void) __attribute__((const));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
-=== extra.pointee_function_result
+=== outside.extra.pointee_function_result
 int (* __attribute__((warn_unused_result, noreturn)) f(int))(void);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== extra.passed_on_twice
+=== outside.extra.passed_on_twice
 void * __attribute__((alloc_size(1))) (* __attribute__((noreturn)) f(int n))(void);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 1:1 'alloc_size' attribute argument value '1' exceeds the number of function parameters 0
-=== extra.passed_on_kept
+=== outside.extra.passed_on_kept
 void * __attribute__((noreturn)) (* __attribute__((alloc_size(1))) f(int n))(void);
 int h(int n) { f(n); return 42; }
 --- gcc
@@ -20279,12 +20279,19 @@ void * __attribute__((used, alloc_align(1), noreturn)) f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== extra.typedef_function_base
+=== outside.extra.typedef_function_base
 typedef int fn(void);
 fn * __attribute__((warn_unused_result, noreturn)) f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
+=== extra.later_after_use
+extern int f(int) __attribute__((returns_twice,noreturn));
+int h(int n) { f(n); return 42; }
+_Noreturn extern int f(int);
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
 === extra.double_underscore
 __attribute__((__const__)) int f(int) __attribute__((__noreturn__));
 int h(int n) { f(n); return 42; }
@@ -20299,14 +20306,14 @@ int h(int n) { f(n); return 42; }
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'malloc'
 note 1:7 previous declaration here
-=== class.gnu.access_read_only_2
+=== outside.class.gnu.access_read_only_2
 void c(char **);
 extern char **f(int n, char *p) __attribute__((access(read_only, 2))) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
-=== class.gnu.aligned_16
+=== outside.class.gnu.aligned_16
 void c(char **);
 extern char **f(int n, char *p) __attribute__((aligned(16))) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -20336,7 +20343,7 @@ int h(int n) { f(n, 0); return 42; }
 verdict returns
 warning 2:1 'artificial' attribute ignored
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
-=== class.gnu.assume_aligned_16
+=== outside.class.gnu.assume_aligned_16
 void c(char **);
 extern char **f(int n, char *p) __attribute__((assume_aligned(16))) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -20493,7 +20500,7 @@ int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
-=== class.gnu.nonnull_2
+=== outside.class.gnu.nonnull_2
 void c(char **);
 extern char **f(int n, char *p) __attribute__((nonnull(2))) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -20512,13 +20519,13 @@ extern char **f(int n, char *p) __attribute__((nothrow)) __attribute__((warn_unu
 int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict noreturn
-=== class.gnu.optimize_O1
+=== outside.class.gnu.optimize_O1
 void c(char **);
 extern char **f(int n, char *p) __attribute__((optimize("O1"))) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict noreturn
-=== class.gnu.patchable_function_entry_1
+=== outside.class.gnu.patchable_function_entry_1
 void c(char **);
 extern char **f(int n, char *p) __attribute__((patchable_function_entry(1))) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -20551,7 +20558,7 @@ int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
-=== class.gnu.section_s
+=== outside.class.gnu.section_s
 void c(char **);
 extern char **f(int n, char *p) __attribute__((section(".s"))) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -20569,7 +20576,7 @@ extern char **f(int n, char *p) __attribute__((stack_protect)) __attribute__((wa
 int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict noreturn
-=== class.gnu.target_arch_x86_64
+=== outside.class.gnu.target_arch_x86_64
 void c(char **);
 extern char **f(int n, char *p) __attribute__((target("arch=x86-64"))) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -20587,13 +20594,13 @@ extern char **f(int n, char *p) __attribute__((used)) __attribute__((warn_unused
 int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict noreturn
-=== class.gnu.visibility_hidden
+=== outside.class.gnu.visibility_hidden
 void c(char **);
 extern char **f(int n, char *p) __attribute__((visibility("hidden"))) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict noreturn
-=== class.gnu.warning_w
+=== outside.class.gnu.warning_w
 void c(char **);
 extern char **f(int n, char *p) __attribute__((warning("w"))) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -20605,7 +20612,7 @@ extern char **f(int n, char *p) __attribute__((weak)) __attribute__((warn_unused
 int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict noreturn
-=== class.gnu.zero_call_used_regs_skip
+=== outside.class.gnu.zero_call_used_regs_skip
 void c(char **);
 extern char **f(int n, char *p) __attribute__((zero_call_used_regs("skip"))) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -20670,7 +20677,7 @@ int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
-=== class.gnu.vector_size_16
+=== outside.class.gnu.vector_size_16
 void c(char **);
 extern char **f(int n, char *p) __attribute__((vector_size(16))) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -20685,7 +20692,7 @@ int h(int n) { f(n, 0); return 42; }
 verdict returns
 warning 2:1 'transparent_union' attribute ignored
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
-=== class.gnu.cleanup_c
+=== outside.class.gnu.cleanup_c
 void c(char **);
 extern char **f(int n, char *p) __attribute__((cleanup(c))) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -20700,7 +20707,7 @@ int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
-=== class.gnu.unknown_attribute
+=== outside.class.gnu.unknown_attribute
 void c(char **);
 extern char **f(int n, char *p) __attribute__((unknown_attribute)) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -20716,13 +20723,13 @@ int h(int n) { f(n, 0); return 42; }
 verdict returns
 warning 2:1 'sentinel' attribute only applies to variadic functions
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
-=== class.gnu.fentry_name_e
+=== outside.class.gnu.fentry_name_e
 void c(char **);
 extern char **f(int n, char *p) __attribute__((fentry_name("e"))) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict noreturn
-=== class.gnu.fentry_section_s
+=== outside.class.gnu.fentry_section_s
 void c(char **);
 extern char **f(int n, char *p) __attribute__((fentry_section("s"))) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -20734,7 +20741,7 @@ extern char **f(int n, char *p) __attribute__((tainted_args)) __attribute__((war
 int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict noreturn
-=== class.gnu.fd_arg_1
+=== outside.class.gnu.fd_arg_1
 void c(char **);
 extern char **f(int n, char *p) __attribute__((fd_arg(1))) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -20747,7 +20754,7 @@ extern char **f(int n, char *p) __attribute__((expected_throw)) __attribute__((w
 int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict noreturn
-=== class.gnu.counted_by_n
+=== outside.class.gnu.counted_by_n
 void c(char **);
 extern char **f(int n, char *p) __attribute__((counted_by(n))) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -20762,14 +20769,14 @@ int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict noreturn
 warning 2:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
-=== pass.gnu.access_read_only_2
+=== outside.pass.gnu.access_read_only_2
 void c(char **);
 extern char * * __attribute__((access(read_only, 2))) f(int n, char *p) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
-=== pass.gnu.aligned_16
+=== outside.pass.gnu.aligned_16
 void c(char **);
 extern char * * __attribute__((aligned(16))) f(int n, char *p) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -20800,7 +20807,7 @@ int h(int n) { f(n, 0); return 42; }
 verdict returns
 warning 2:1 'artificial' attribute ignored
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
-=== pass.gnu.assume_aligned_16
+=== outside.pass.gnu.assume_aligned_16
 void c(char **);
 extern char * * __attribute__((assume_aligned(16))) f(int n, char *p) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -20959,7 +20966,7 @@ int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
-=== pass.gnu.nonnull_2
+=== outside.pass.gnu.nonnull_2
 void c(char **);
 extern char * * __attribute__((nonnull(2))) f(int n, char *p) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -20978,13 +20985,13 @@ extern char * * __attribute__((nothrow)) f(int n, char *p) __attribute__((warn_u
 int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict noreturn
-=== pass.gnu.optimize_O1
+=== outside.pass.gnu.optimize_O1
 void c(char **);
 extern char * * __attribute__((optimize("O1"))) f(int n, char *p) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict noreturn
-=== pass.gnu.patchable_function_entry_1
+=== outside.pass.gnu.patchable_function_entry_1
 void c(char **);
 extern char * * __attribute__((patchable_function_entry(1))) f(int n, char *p) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -21017,7 +21024,7 @@ int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
-=== pass.gnu.section_s
+=== outside.pass.gnu.section_s
 void c(char **);
 extern char * * __attribute__((section(".s"))) f(int n, char *p) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -21035,7 +21042,7 @@ extern char * * __attribute__((stack_protect)) f(int n, char *p) __attribute__((
 int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict noreturn
-=== pass.gnu.target_arch_x86_64
+=== outside.pass.gnu.target_arch_x86_64
 void c(char **);
 extern char * * __attribute__((target("arch=x86-64"))) f(int n, char *p) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -21054,7 +21061,7 @@ extern char * * __attribute__((used)) f(int n, char *p) __attribute__((warn_unus
 int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict noreturn
-=== pass.gnu.visibility_hidden
+=== outside.pass.gnu.visibility_hidden
 void c(char **);
 extern char * * __attribute__((visibility("hidden"))) f(int n, char *p) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -21062,7 +21069,7 @@ int h(int n) { f(n, 0); return 42; }
 verdict returns
 warning 2:1 'visibility' attribute ignored on non-class types
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
-=== pass.gnu.warning_w
+=== outside.pass.gnu.warning_w
 void c(char **);
 extern char * * __attribute__((warning("w"))) f(int n, char *p) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -21074,7 +21081,7 @@ extern char * * __attribute__((weak)) f(int n, char *p) __attribute__((warn_unus
 int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict noreturn
-=== pass.gnu.zero_call_used_regs_skip
+=== outside.pass.gnu.zero_call_used_regs_skip
 void c(char **);
 extern char * * __attribute__((zero_call_used_regs("skip"))) f(int n, char *p) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -21139,7 +21146,7 @@ int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
-=== pass.gnu.vector_size_16
+=== outside.pass.gnu.vector_size_16
 void c(char **);
 extern char * * __attribute__((vector_size(16))) f(int n, char *p) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -21154,7 +21161,7 @@ int h(int n) { f(n, 0); return 42; }
 verdict returns
 warning 2:1 'transparent_union' attribute ignored
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
-=== pass.gnu.cleanup_c
+=== outside.pass.gnu.cleanup_c
 void c(char **);
 extern char * * __attribute__((cleanup(c))) f(int n, char *p) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -21162,14 +21169,14 @@ int h(int n) { f(n, 0); return 42; }
 verdict returns
 warning 2:1 'cleanup' attribute ignored
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
-=== pass.gnu.copy_c
+=== outside.pass.gnu.copy_c
 void c(char **);
 extern char * * __attribute__((copy(c))) f(int n, char *p) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
-=== pass.gnu.unknown_attribute
+=== outside.pass.gnu.unknown_attribute
 void c(char **);
 extern char * * __attribute__((unknown_attribute)) f(int n, char *p) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -21185,13 +21192,13 @@ int h(int n) { f(n, 0); return 42; }
 verdict returns
 warning 2:1 'sentinel' attribute only applies to variadic functions
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
-=== pass.gnu.fentry_name_e
+=== outside.pass.gnu.fentry_name_e
 void c(char **);
 extern char * * __attribute__((fentry_name("e"))) f(int n, char *p) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict noreturn
-=== pass.gnu.fentry_section_s
+=== outside.pass.gnu.fentry_section_s
 void c(char **);
 extern char * * __attribute__((fentry_section("s"))) f(int n, char *p) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -21203,7 +21210,7 @@ extern char * * __attribute__((tainted_args)) f(int n, char *p) __attribute__((w
 int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict noreturn
-=== pass.gnu.fd_arg_1
+=== outside.pass.gnu.fd_arg_1
 void c(char **);
 extern char * * __attribute__((fd_arg(1))) f(int n, char *p) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -21216,7 +21223,7 @@ extern char * * __attribute__((expected_throw)) f(int n, char *p) __attribute__(
 int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict noreturn
-=== pass.gnu.counted_by_n
+=== outside.pass.gnu.counted_by_n
 void c(char **);
 extern char * * __attribute__((counted_by(n))) f(int n, char *p) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -21231,20 +21238,20 @@ int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict noreturn
 warning 2:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
-=== class.std.deprecated
+=== outside.class.std.deprecated
 void c(char **);
 [[deprecated]] [[gnu::warn_unused_result]] [[gnu::noreturn]] extern char **f(int n, char *p);
 int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
-=== class.std.maybe_unused
+=== outside.class.std.maybe_unused
 void c(char **);
 [[maybe_unused]] [[gnu::warn_unused_result]] [[gnu::noreturn]] extern char **f(int n, char *p);
 int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict noreturn
-=== class.std.nodiscard
+=== outside.class.std.nodiscard
 void c(char **);
 [[nodiscard]] [[gnu::warn_unused_result]] [[gnu::noreturn]] extern char **f(int n, char *p);
 int h(int n) { f(n, 0); return 42; }
@@ -21257,7 +21264,7 @@ int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict noreturn
 warning 2:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
-=== class.std.reproducible
+=== outside.class.std.reproducible
 void c(char **);
 [[reproducible]] [[gnu::warn_unused_result]] [[gnu::noreturn]] extern char **f(int n, char *p);
 int h(int n) { f(n, 0); return 42; }
@@ -21265,7 +21272,7 @@ int h(int n) { f(n, 0); return 42; }
 verdict returns
 warning 2:1 'reproducible' attribute ignored
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
-=== class.std.unsequenced
+=== outside.class.std.unsequenced
 void c(char **);
 [[unsequenced]] [[gnu::warn_unused_result]] [[gnu::noreturn]] extern char **f(int n, char *p);
 int h(int n) { f(n, 0); return 42; }
@@ -21273,7 +21280,7 @@ int h(int n) { f(n, 0); return 42; }
 verdict returns
 warning 2:1 'unsequenced' attribute ignored
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
-=== class.std.gnu_cold
+=== outside.class.std.gnu_cold
 void c(char **);
 [[gnu::cold]] [[gnu::warn_unused_result]] [[gnu::noreturn]] extern char **f(int n, char *p);
 int h(int n) { f(n, 0); return 42; }
@@ -23045,3 +23052,97 @@ __attribute__((copy(s))) char **f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
+=== outside.paren
+extern int (__attribute__((noreturn)) f)(int) __attribute__((pure));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== outside.paren_result
+extern char *__attribute__((noreturn)) (__attribute__((warn_unused_result)) f)(int);
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== outside.std_name_after_pointer
+extern char * __attribute__((__noreturn__)) f [[gnu::alloc_size(1)]](int n);
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_size'
+=== outside.std_after_parameters
+extern char * __attribute__((noreturn)) f (int n) [[gnu::pure]];
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'noreturn' attribute does not apply to types
+warning 1:1 'pure' attribute does not apply to types
+=== outside.std_noreturn_after_parameters
+extern int f(int n) [[noreturn]];
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'noreturn' attribute ignored
+=== outside.typeof_result_pointer
+extern int *__attribute__((noreturn)) source(int);
+extern __typeof__(source) f;
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+=== outside.typeof_noreturn
+extern void source(int) __attribute__((noreturn));
+extern __typeof__(source) f;
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+=== outside.typedef_result
+typedef int I;
+extern I f(int) __attribute__((const, noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.static_leaf
+static int f(int) __attribute__((leaf, warn_unused_result, noreturn));
+static int f(int n) { return n; }
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'leaf' attribute has no effect on unit local functions
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== outside.alloc_size_invalid
+extern char *f(int) __attribute__((alloc_size(2),noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_size' attribute argument value '2' exceeds the number of function parameters 1
+=== outside.alloc_align_pointer
+extern char *f(char *) __attribute__((alloc_align(1),noreturn));
+int h(char *p) { f(p); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_align' attribute argument value '1' refers to parameter type 'char *'
+=== outside.definition
+extern int f(int) __attribute__((const));
+__attribute__((noreturn)) int f(int n) { for (;;) (void)n; }
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+note 1:12 previous declaration here
+=== outside.werror
+extern int (__attribute__((warn_unused_result)) f [[noreturn]])(int);
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+=== outside.with_arguments
+extern int f(int) __attribute__((section(".s"), warn_unused_result, noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+=== outside.asm_label
+extern int f(int) __asm__("g") __attribute__((const, noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'

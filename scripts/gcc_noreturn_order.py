@@ -195,6 +195,10 @@ def extra_cases():
     yield "extra.passing_after_star", "void * __attribute__((used, alloc_align(1), noreturn)) f(int);\n" + USE
     yield "extra.typedef_function_base", (
         "typedef int fn(void);\nfn * __attribute__((warn_unused_result, noreturn)) f(int);\n" + USE)
+    # A declaration after the call: GCC gives the call the function's final
+    # attributes, bcc its own rule where it reads the call.
+    yield "extra.later_after_use", (
+        "extern int f(int) __attribute__((returns_twice,noreturn));\n" + USE + "_Noreturn extern int f(int);\n")
     yield "extra.double_underscore", "__attribute__((__const__)) int f(int) __attribute__((__noreturn__));\n" + USE
     yield "extra.malloc_void_pointer", (
         "void *f(int) __attribute__((malloc));\nvoid * __attribute__((noreturn)) f(int);\n" + USE)
@@ -226,12 +230,23 @@ CLASSIFIED_STANDARD = ["deprecated", "maybe_unused", "nodiscard", "noreturn", "r
                        "unsequenced", "gnu::cold", "gnu::warn_unused_result"]
 
 
+def outside(attribute, family):
+    """`outside.` for an attribute bcc's closed world does not hold there:
+    one with arguments (but the allocation attributes naming an integer
+    parameter), one GCC does not know, or `copy` after a `*`."""
+    if attribute in ("alloc_size(1)", "alloc_align(1)"):
+        return ""
+    if "(" in attribute and not (family == "class" and attribute.startswith("copy(")):
+        return "outside."
+    return "outside." if attribute == "unknown_attribute" else ""
+
+
 def class_cases():
     prelude = "void c(char **);\n"
     signature = "extern char **f(int n, char *p)"
     use = "int h(int n) { f(n, 0); return 42; }\n"
     for attribute in CLASSIFIED:
-        key = "class.gnu." + re.sub(r"\W+", "_", attribute).strip("_")
+        key = outside(attribute, "class") + "class.gnu." + re.sub(r"\W+", "_", attribute).strip("_")
         yield key, (f"{prelude}{signature} __attribute__(({attribute})) __attribute__((warn_unused_result))"
                     f" __attribute__((noreturn));\n{use}")
     # The same after the `*` of the result: the call does not return
@@ -239,11 +254,14 @@ def class_cases():
     # own (an attribute that needs a declaration), not when it stays on
     # the pointer type.
     for attribute in CLASSIFIED:
-        key = "pass.gnu." + re.sub(r"\W+", "_", attribute).strip("_")
+        key = outside(attribute, "pass") + "pass.gnu." + re.sub(r"\W+", "_", attribute).strip("_")
         yield key, (f"{prelude}extern char * * __attribute__(({attribute})) f(int n, char *p)"
                     f" __attribute__((warn_unused_result)) __attribute__((noreturn));\n{use}")
     for attribute in CLASSIFIED_STANDARD:
-        key = "class.std." + re.sub(r"\W+", "_", attribute).strip("_")
+        # Only tracked attributes and `[[noreturn]]` lead a declaration
+        # inside bcc's closed world.
+        inside = attribute in ("noreturn", "gnu::warn_unused_result")
+        key = ("" if inside else "outside.") + "class.std." + re.sub(r"\W+", "_", attribute).strip("_")
         yield key, f"{prelude}[[{attribute}]] [[gnu::warn_unused_result]] [[gnu::noreturn]] {signature};\n{use}"
 
 
@@ -290,9 +308,57 @@ def copy_cases():
                        source_text.format(r=written) + "\n" + destination_text.format(r=written) + "\n" + USE)
 
 
+# The `extra.` shapes bcc's closed world leaves to its own rule (a
+# parenthesized declarator, an array, a standard list after a specifier, the
+# name or the parameters, `inline`, a typedef of a function type).
+OUTSIDE_EXTRAS = {
+    "function_pointer_result", "function_pointer_result_const", "inline_split", "std_after_specifier",
+    "std_after_name", "std_after_function", "std_const_after_function", "std_result_after_function",
+    "std_const_after_specifier", "std_result_after_specifier", "array_result_pointer",
+    "function_pointer_postfix", "pointee_function_result", "passed_on_twice", "passed_on_kept",
+    "typedef_function_base",
+}
+
+
+def outside_cases():
+    """Shapes outside bcc's closed world, where bcc keeps its own rule and
+    gives no conflict warning: the reviewer's reproducers and their kin."""
+    yield "paren", "extern int (__attribute__((noreturn)) f)(int) __attribute__((pure));\n" + USE
+    yield "paren_result", "extern char *__attribute__((noreturn)) (__attribute__((warn_unused_result)) f)(int);\n" + USE
+    yield "std_name_after_pointer", (
+        "extern char * __attribute__((__noreturn__)) f [[gnu::alloc_size(1)]](int n);\n" + USE)
+    yield "std_after_parameters", "extern char * __attribute__((noreturn)) f (int n) [[gnu::pure]];\n" + USE
+    yield "std_noreturn_after_parameters", "extern int f(int n) [[noreturn]];\n" + USE
+    yield "typeof_result_pointer", (
+        "extern int *__attribute__((noreturn)) source(int);\nextern __typeof__(source) f;\n" + USE)
+    yield "typeof_noreturn", "extern void source(int) __attribute__((noreturn));\nextern __typeof__(source) f;\n" + USE
+    yield "typedef_result", (
+        "typedef int I;\nextern I f(int) __attribute__((const, noreturn));\n" + USE)
+    yield "static_leaf", (
+        "static int f(int) __attribute__((leaf, warn_unused_result, noreturn));\n"
+        "static int f(int n) { return n; }\n" + USE)
+    yield "alloc_size_invalid", "extern char *f(int) __attribute__((alloc_size(2),noreturn));\n" + USE
+    yield "alloc_align_pointer", (
+        "extern char *f(char *) __attribute__((alloc_align(1),noreturn));\n"
+        "int h(char *p) { f(p); return 42; }\n")
+    yield "definition", (
+        "extern int f(int) __attribute__((const));\n__attribute__((noreturn)) int f(int n) { for (;;) (void)n; }\n"
+        + USE)
+    yield "werror", "extern int (__attribute__((warn_unused_result)) f [[noreturn]])(int);\n" + USE
+    yield "with_arguments", "extern int f(int) __attribute__((section(\".s\"), warn_unused_result, noreturn));\n" + USE
+    yield "asm_label", "extern int f(int) __asm__(\"g\") __attribute__((const, noreturn));\n" + USE
+
+
 def cases():
-    return (list(pair_cases()) + list(triple_cases()) + list(extra_cases()) + list(class_cases())
-            + list(copy_cases()))
+    every = (list(pair_cases()) + list(triple_cases()) + list(extra_cases()) + list(class_cases())
+             + list(copy_cases()))
+    renamed = []
+    for key, text in every:
+        family, _, name = key.partition(".")
+        if family == "extra" and name in OUTSIDE_EXTRAS:
+            key = "outside." + key
+        renamed.append((key, text))
+    return renamed + [("outside." + key, text) for key, text in outside_cases()]
 
 
 def measure(item):
@@ -327,7 +393,8 @@ def check(key, text, verdict, warnings):
     it applies a GNU `noreturn` written, which it warns it ignores
     otherwise. A `copy`, `_Noreturn` or `[[noreturn]]` decides without a
     warning, and the `class.` cases decide by the attribute they probe."""
-    if "_Noreturn" in text or "[[noreturn]]" in text or "copy(" in text or key.startswith(("class.", "pass.")):
+    if ("_Noreturn" in text or "[[noreturn]]" in text or "copy(" in text
+            or key.startswith(("class.", "pass.", "outside."))):
         return
     written = len(re.findall(r"\b(?:__)?noreturn(?:__)?\b", text))
     ignored = sum(1 for w in warnings if " note: " not in w and IGNORED_NORETURN.search(w))
