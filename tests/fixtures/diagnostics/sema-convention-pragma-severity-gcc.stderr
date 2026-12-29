@@ -1,0 +1,10 @@
+sema-convention-pragma-severity-gcc.c:4:1: error: 'ms_abi' attribute only applies to function types [-Werror=attributes]
+    4 | int __attribute__((ms_abi)) a;
+      | ^~~
+sema-convention-pragma-severity-gcc.c:6:1: warning: 'ms_abi' attribute only applies to function types [-Wattributes]
+    6 | int __attribute__((ms_abi)) b;
+      | ^~~
+sema-convention-pragma-severity-gcc.c:8:1: error: 'ms_abi' attribute only applies to function types [-Werror=attributes]
+    8 | int __attribute__((ms_abi)) c;
+      | ^~~
+cc1: some warnings being treated as errors

@@ -432,37 +432,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             && !self.context.configuration.target().is_wasm()
             && !self.function_within_one_pointer(ty)
         {
-            let at = self.context.retain_source_start(at);
+            let retained = self.context.retain_source_start(at);
             let text = self.context.string_cache.intern(if standard {
                 "'clang::preserve_none' attribute only applies to functions and function pointers"
             } else {
                 "'preserve_none' attribute only applies to functions and function pointers"
             });
             if reached {
-                self.error(
-                    super::SemanticErrorKind::ConventionOnObject,
-                    at,
-                    Some(text),
-                    None,
-                );
+                self.convention_object_report(retained, at, text);
                 if !standard {
-                    self.error(
-                        super::SemanticErrorKind::ConventionOnObject,
-                        at,
-                        Some(text),
-                        None,
-                    );
+                    self.convention_object_report(retained, at, text);
                 }
                 return;
             }
             self.convention_object_warning(name, ty, at);
             if !standard {
-                self.error(
-                    super::SemanticErrorKind::ConventionOnObject,
-                    at,
-                    Some(text),
-                    None,
-                );
+                self.convention_object_report(retained, at, text);
             }
             return;
         }
@@ -541,12 +526,27 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             )
         };
         let text = self.context.string_cache.intern(text);
-        self.error(
-            super::SemanticErrorKind::ConventionOnObject,
-            at,
-            Some(text),
-            None,
-        );
+        self.convention_object_report(at, site, text);
+    }
+
+    /// Reports `text` as each compiler's "only applies to function types"
+    /// at `at` under the warning settings in force at `settings_at`, the
+    /// attribute's or the declaration's own place: Clang classifies the
+    /// warning there, so a later `#pragma clang diagnostic` does not change
+    /// it (`at` may be a retained copy, which has no place among the
+    /// pragmas).
+    fn convention_object_report(
+        &mut self,
+        at: crate::translation_phases::SourceVectors,
+        settings_at: crate::translation_phases::SourceVectors,
+        text: crate::util::string_cache::StringCacheId,
+    ) {
+        let kind = super::SemanticErrorKind::ConventionOnObject;
+        match kind.attribute_group() {
+            | Some(group) =>
+                self.group_diagnostic_read_at(group, kind, at, Some(text), None, settings_at),
+            | None => self.error(kind, at, Some(text), None),
+        }
     }
 
     /// Whether no declarator of `declaration` declares a function or what
@@ -1764,14 +1764,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let text = self.context.string_cache.intern(text);
         let mut related = super::RelatedNotes::default();
         related.notes[0] = Some((
-            self.context.file_location(function.source_vectors),
+            function.source_vectors,
             self.context.string_cache.intern(note),
         ));
+        // A warning in its group (`-Wcast-calling-convention`): `-Werror=`
+        // makes it an error, and as a warning it stops no later warning
+        // (Clang's `-Wunused-variable` in the same function).
         self.with_related_notes(related, |analyzer| {
-            analyzer.error_with_notes(
+            analyzer.error(
                 super::SemanticErrorKind::CastCallingConvention,
                 at,
                 Some(text),
+                None,
             );
         });
     }
