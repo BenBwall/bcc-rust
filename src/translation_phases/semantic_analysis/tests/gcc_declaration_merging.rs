@@ -390,16 +390,17 @@ fn copy_carries_a_function_s_specifier_typedef_alignment() {
 
 /// A GNU list after the `*` of a function's result: a copy carries what
 /// GCC passes on to the function and refuses what it keeps on the pointer
-/// type. bcc gives a `noreturn` there as main does (to no function, where
-/// GCC gives it to the function: a follow-up), so a copy from such a
-/// function is refused too. A GNU list after a variable's `*` is refused.
+/// type, a `noreturn` too, which GCC's order gives the function. A list
+/// after another `*`, or after a variable's `*`, is refused.
 #[test]
 fn gnu_lists_after_a_result_pointer_are_carried_or_refused() {
-    assert!(!refused(
-        "void * __attribute__((noinline)) f(void);\n__attribute__((copy(f))) void *g(void);\n"
-    ));
     for source in [
+        "void * __attribute__((noinline)) f(void);\n__attribute__((copy(f))) void *g(void);\n",
         "void * __attribute__((noreturn)) f(void);\n__attribute__((copy(f))) void *g(void);\n",
+    ] {
+        assert!(!refused(source), "{source}");
+    }
+    for source in [
         "char * __attribute__((cold)) f(void);\n__attribute__((copy(f))) char *g(void);\n",
         "char * __attribute__((noreturn)) * f(void);\n__attribute__((copy(f))) char **g(void);\n",
         "int * __attribute__((section(\".s\"))) src;\n__attribute__((copy(src))) int *dst;\n",
@@ -424,17 +425,17 @@ fn copy_does_not_read_a_pointer_variable_s_own_type() {
 
 /// GCC applies `noreturn` or an attribute it excludes (`pure`, `const`,
 /// `malloc`, ...) by an order of its own across a function's declarations,
-/// which bcc does not follow: a copy from such a function is refused,
-/// whichever declaration writes them; one with `noreturn` alone is carried.
+/// which bcc follows (`emission/noreturn/gcc_order.rs`): a copy from such a
+/// function carries what GCC applied, whichever declaration wrote it.
 #[test]
-fn copy_of_noreturn_beside_an_excluding_attribute_is_refused() {
+fn copy_of_noreturn_beside_an_excluding_attribute_is_carried() {
     for source in [
         "__attribute__((pure, noreturn)) int f(int);\n__attribute__((copy(f))) int g(int);\n",
         "int f(int) __attribute__((const));\nint f(int) \
          __attribute__((noreturn));\n__attribute__((copy(f))) int g(int);\n",
         "void *f(int) __attribute__((malloc, noreturn));\n__attribute__((copy(f))) void *g(int);\n",
     ] {
-        assert!(refused(source), "{source}");
+        assert!(!refused(source), "{source}");
     }
     assert!(!refused(
         "__attribute__((noreturn)) int f(int);\n__attribute__((copy(f))) int g(int);\n"

@@ -15,15 +15,14 @@
 //! 1. lists in a function type's position (a standard list after the parameter
 //!    list), whose function type attributes go to the declared function's type
 //!    while GCC reads the declarator;
-//! 2. what the GNU lists after a `*` pass on to the declaration, then
-//!    standard lists after the declared name. A list after a `*` applies to
-//!    that pointer type: an attribute that needs a declaration passes on
-//!    when a function, an array or the name follows the pointer
-//!    (`ATTR_FLAG_FUNCTION_NEXT` and its siblings), and a function type
-//!    attribute when a function follows, unless the pointer points to a
-//!    function, whose type takes it; the others stay. What passed on is
-//!    tried again at each later pointer with a list, from the derivation
-//!    GCC applies first (`grokdeclarator`);
+//! 2. what the GNU lists after a `*` pass on to the declaration, then standard
+//!    lists after the declared name. A list after a `*` applies to that pointer
+//!    type: an attribute that needs a declaration passes on when a function, an
+//!    array or the name follows the pointer (`ATTR_FLAG_FUNCTION_NEXT` and its
+//!    siblings), and a function type attribute when a function follows, unless
+//!    the pointer points to a function, whose type takes it; the others stay.
+//!    What passed on is tried again at each later pointer with a list, from the
+//!    derivation GCC applies first (`grokdeclarator`);
 //! 3. GNU lists after the declarator;
 //! 4. the lists among the declaration specifiers, a run of lists that no other
 //!    token separates forming one group, later groups first and each in order
@@ -217,7 +216,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             let points_to_function = index == 0 && before_function;
             // Standard lists pass nothing on.
             let next = if index + 1 < levels.len()
-                || !written.iter().any(|list| list.syntax == AttributeSyntax::Gnu)
+                || !written
+                    .iter()
+                    .any(|list| list.syntax == AttributeSyntax::Gnu)
             {
                 Next::Pointer
             } else {
@@ -239,7 +240,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let mut inner = None;
         for direct in declarator.kind {
             match *direct {
-                | DirectDeclarator::Function { .. } | DirectDeclarator::KAndRStyleFunction { .. } => {
+                | DirectDeclarator::Function { .. }
+                | DirectDeclarator::KAndRStyleFunction { .. } => {
                     first_suffix_function |= suffixes == 0;
                     suffixes += 1;
                 },
