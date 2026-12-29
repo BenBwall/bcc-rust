@@ -7664,7 +7664,19 @@ which its `arch=` refuses, those its `-march=` macros name.
   -mno-apxf` leaves LLVM without APX, and `-mno-amx-tile`,
   `-mno-uintr` and their kind no longer leave the processor's feature on;
   `tests/fixtures/x86_processors/{gcc,clang}-without.list` measure every
-  such option. The other macros among those GCC and
+  such option. Which `-mno-` options each compiler takes is measured
+  (`DISABLES` in `processors/{gcc,clang}.rs`), and bcc's command line and
+  every driver take exactly those: GCC 14's `-mno-avx512er` and its other
+  Xeon Phi options, Clang's `-mno-3dnow`, and not GCC 15's `-mno-avx10.2`
+  under GCC's identity. bcc refuses GCC's `-mno-evex512`, having no AVX-512
+  without 512-bit vectors, and Clang's value form `-mno-apx-features=`. A
+  later `-mG` that bcc does not implement (`-mabm`, `-mapxf`) gives back
+  what an earlier `-mno-F` took where G is F or needs it, as in both
+  compilers: the `-mno-F` no longer counts and F stays as the processor
+  has it, so `-march=amdfam10 -mno-abm -mabm` keeps LZCNT. Under GCC's
+  rules AVX-512 Foundation without AVX512VL (`-march=knl -mno-f16c`,
+  `-mavx512f`) converts `_Float16` by calling libgcc (`__truncsfhf2`,
+  `__extendhfsf2`) as GCC 14 does, though LLVM keeps F16C there. The other macros among those GCC and
   Clang define with these options and others (`__SEG_FS`, `__SEG_GS`,
   `__code_model_small__`, `__CET__`, `_SOFT_FLOAT`, `__CX16__`,
   `__SAHF__`, `__pentium4__`, `__FP_FAST_FMAL`, `__FP_FAST_FMAF64x`)
