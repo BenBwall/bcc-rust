@@ -608,7 +608,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         } else {
             CopyDestination::Variable
         };
-        if self.function_variable_carries(source) || !self.copy_type_measured(source, onto) {
+        let ordered = kind == CopyKind::Function && self.gcc_copy_ordered(destination, source);
+        if self.function_variable_carries(source)
+            || !self.copy_type_measured_ordered(source, onto, ordered)
+        {
             return;
         }
         let mut lists = ArenaVec::new_in(self.scratch);

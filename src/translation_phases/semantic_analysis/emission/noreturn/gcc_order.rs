@@ -1,6 +1,8 @@
 //! Whether GCC applies a function declaration's `noreturn`, which depends on
 //! the order GCC applies the declaration's attributes in and on the
-//! attributes `noreturn` excludes.
+//! attributes `noreturn` excludes, for the declarations whose every part
+//! GCC 14's behaviour was measured for (the closed world below); every other
+//! declaration keeps bcc's own rule (`noreturn.rs`) and gets no warning.
 //!
 //! GCC (`decl_attributes`, through `c_decl_attributes` in `c-decl.cc`)
 //! applies a declaration's attributes one at a time and ignores one that
@@ -12,28 +14,21 @@
 //! and `pure` do, and each of those two and the allocation attributes (GCC
 //! manual, "Common Function Attributes"). The order is not the source's:
 //!
-//! 1. lists in a function type's position (a standard list after the parameter
-//!    list), whose function type attributes go to the declared function's type
-//!    while GCC reads the declarator;
-//! 2. what the GNU lists after a `*` pass on to the declaration, then standard
-//!    lists after the declared name. A list after a `*` applies to that pointer
-//!    type: an attribute that needs a declaration passes on when a function, an
-//!    array or the name follows the pointer (`ATTR_FLAG_FUNCTION_NEXT` and its
-//!    siblings), and a function type attribute when a function follows, unless
-//!    the pointer points to a function, whose type takes it; the others stay.
-//!    What passed on is tried again at each later pointer with a list, from the
-//!    derivation GCC applies first (`grokdeclarator`);
-//! 3. GNU lists after the declarator;
-//! 4. the lists among the declaration specifiers, a run of lists that no other
+//! 1. the GNU list after the `*` nearest the function declarator, which GCC
+//!    passes on to the declaration (`ATTR_FLAG_FUNCTION_NEXT`) but for the
+//!    attributes that stay on the pointer type; a list after another `*`
+//!    applies to that pointer type and to nothing here;
+//! 2. GNU lists after the declarator;
+//! 3. the lists among the declaration specifiers, a run of lists that no other
 //!    token separates forming one group, later groups first and each in order
-//!    (`declspecs_add_attrs` prepends a group).
+//!    (`declspecs_add_attrs` prepends a group), a leading standard list being
+//!    a group of its own.
 //!
-//! An attribute
-//! GCC's handler rejects is not applied and excludes nothing: `malloc`,
-//! `alloc_size` and `alloc_align` on a function that does not return a
-//! pointer, `warn_unused_result` on one that returns `void`. A standard
-//! `[[noreturn]]` is applied whatever came before, and excludes what comes
-//! after; `_Noreturn` is no attribute.
+//! An attribute GCC's handler rejects is not applied and excludes nothing:
+//! `malloc`, `alloc_size` and `alloc_align` on a function that does not
+//! return a pointer, `warn_unused_result` on one that returns `void`. A
+//! leading standard `[[noreturn]]` is applied whatever came before, and
+//! excludes what comes after; `_Noreturn` is no attribute.
 //!
 //! GCC checks a new attribute against the declaration's own attributes
 //! (`DECL_ATTRIBUTES`), and against its type's only while it has none of its
@@ -45,20 +40,39 @@
 //! has no attribute of its own. Each warning names the conflicting
 //! attributes in GCC's table order (alphabetical) and, after an earlier
 //! declaration, points to its name ("previous declaration here"); it stands
-//! at the first token of the line of the token after the declarator.
+//! at the first token of the line of the token after the declarator. A
+//! `copy` applies what GCC applied to its source at its place, checked
+//! against the source, and carries the source's not returning
+//! (`handle_copy_attribute`).
+//!
+//! The closed world: a function declaration whose storage class is none or
+//! `extern`, not `inline`, whose type specifier is a basic type, whose
+//! declarator is pointers, the name and a parameter list (no parentheses or
+//! arrays), with GNU lists among the specifiers, after a `*` and after the
+//! declarator, and a leading standard list, whose attributes are the tracked
+//! ones (`alloc_size` and `alloc_align` naming one integer parameter), the
+//! measured ones without arguments ([`OWN_ATTRIBUTES`],
+//! [`OTHER_ATTRIBUTES`]) or a `copy` of a function the world holds; a
+//! block-scope declaration writes tracked attributes after its declarator
+//! only. A function every declaration of which the world holds, and which
+//! the unit does not define (GCC learns more from a body), takes GCC's rule
+//! at its last declaration in the unit: GCC gives every call the
+//! function's final attributes, a later declaration included, while bcc
+//! decides a call where it reads it, so a declaration that another follows
+//! keeps bcc's rule.
 //!
 //! `scripts/gcc_noreturn_order.py` measures all of this against GCC 14
-//! (`tests/fixtures/semantic/gcc-noreturn-order.list`), which the `class.`
-//! cases do for the attributes GCC keeps as the declaration's own
-//! ([`OWN_ATTRIBUTES`]).
+//! (`tests/fixtures/semantic/gcc-noreturn-order.list`); its `outside.` cases
+//! are shapes outside the world, where bcc must stay silent.
 //! GNU extension: GCC manual, "Common Function Attributes", `noreturn`,
-//! `const`, `pure`; "Attribute Syntax".
+//! `const`, `pure`, `copy`; "Attribute Syntax".
 
 use super::super::super::{
     Analyzer,
     AttributeSpecifier,
     BindingKind,
     Scalar,
+    ScopeKind,
     SpecifierExtension,
     SpecifierExtensionKind,
     TypeId,
@@ -68,7 +82,6 @@ use super::super::super::{
         written_attributes,
     },
     errors::SemanticErrorKind,
-    scopes::Namespace,
 };
 use crate::{
     configuration::DiagnosticGroup,
@@ -85,44 +98,160 @@ use crate::{
                 DirectDeclarator,
                 TypeSpecifiers,
             },
+            syntax::{
+                ExternalDeclaration,
+                StorageClass,
+            },
         },
+        preprocessing::TokenType,
     },
-    util::bump::ArenaVec,
+    util::{
+        bump::{
+            ArenaMap,
+            ArenaVec,
+        },
+        string_cache::StringCacheId,
+    },
 };
 
-impl<'tu> Analyzer<'_, 'tu, '_> {
+impl<'tu, 's> Analyzer<'_, 'tu, 's> {
+    /// Indexes the unit's declarations for GCC's order: where each name is
+    /// last declared, at file or block scope, and which names a function
+    /// definition defines. Only GCC's identity reads it, and only a unit
+    /// that spells `noreturn` can differ from bcc's own rule, so any other
+    /// unit costs nothing.
+    pub(in crate::translation_phases::semantic_analysis) fn record_gcc_order_names(
+        &mut self,
+        roots: &[ExternalDeclaration<'tu>],
+    ) {
+        if !self.gcc_identity()
+            || !["noreturn", "__noreturn__", "Noreturn", "_Noreturn"]
+                .iter()
+                .any(|name| self.context.string_cache.get_id_from_string(name).is_some())
+        {
+            return;
+        }
+        let mut index = GccIndex {
+            last:    ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, self.scratch),
+            defined: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, self.scratch),
+        };
+        let mut blocks = ArenaVec::new_in(self.scratch);
+        for &root in roots {
+            match root {
+                | ExternalDeclaration::Declaration(declaration)
+                | ExternalDeclaration::RecoveredDeclaration(declaration) =>
+                    for init in declaration.init_declarators.as_slice() {
+                        index.declares(init.declarator);
+                    },
+                | ExternalDeclaration::FunctionDefinition(definition)
+                | ExternalDeclaration::RecoveredFunctionDefinition(definition) => {
+                    index.declares(definition.declarator);
+                    if let Some(name) = definition.declarator.identifier() {
+                        _ = index.defined.insert(name.name, ());
+                    }
+                    super::super::labels::block_declarations(
+                        self.scratch,
+                        definition.body,
+                        |declaration| blocks.push(declaration),
+                    );
+                    for declaration in blocks.drain(..) {
+                        for init in declaration.init_declarators.as_slice() {
+                            index.declares(init.declarator);
+                        }
+                    }
+                },
+                | _ => {},
+            }
+        }
+        self.functions.emission.gcc_index = Some(index);
+    }
+
     /// Applies the attributes of a declaration of the function `binding`
     /// (specifiers `spec`, `declarator`) as GCC does after its earlier
-    /// declaration `previous`, records what it applied, reports the
-    /// attributes it ignores for a conflict, and returns what the
-    /// declaration gives the function.
+    /// declaration `previous`, records what it applied, and reports the
+    /// attributes it ignores for a conflict. Returns what the function's
+    /// declarations so far give it and whether this is its last
+    /// declaration, or `None` when the closed world does not hold the
+    /// function.
     pub(super) fn gcc_function_attributes(
         &mut self,
         binding: usize,
         spec: DeclarationSpecifiers<'tu>,
         declarator: Declarator<'tu>,
         previous: Option<usize>,
-    ) -> Applied {
-        let earlier = previous.map(|previous| {
-            self.functions
+    ) -> Option<(Applied, bool)> {
+        let index = self.functions.emission.gcc_index.as_ref()?;
+        let name = declarator.identifier()?;
+        let last = index.last.get(&name.name).copied()
+            == Some((
+                name.source_vectors.arena_tag(),
+                name.source_vectors.start_index(),
+            ));
+        let defined = index.defined.contains_key(&name.name);
+        let earlier = match previous {
+            | None => None,
+            | Some(previous) => match self.functions.emission.gcc_applied.get(&previous) {
+                | Some(&GccEntity::Inside { applied, .. }) => Some(applied),
+                | _ => {
+                    _ = self
+                        .functions
+                        .emission
+                        .gcc_applied
+                        .insert(binding, GccEntity::Outside);
+                    return None;
+                },
+            },
+        };
+        let steps = (!defined)
+            .then(|| self.gcc_steps(binding, spec, declarator))
+            .flatten();
+        let Some(steps) = steps else {
+            _ = self
+                .functions
                 .emission
                 .gcc_applied
-                .get(&previous)
-                .copied()
-                .unwrap_or_default()
-        });
+                .insert(binding, GccEntity::Outside);
+            return None;
+        };
         let result = self.result_class(self.bindings[binding].ty);
-        let mut current = Applied::default();
+        let mut current = Applied {
+            keyword: spec.function_specifiers.is_noreturn,
+            ..Applied::default()
+        };
         let mut conflicts: ArenaVec<'_, Conflict> = ArenaVec::new_in(self.scratch);
-        for step in self.gcc_steps(spec, declarator) {
+        for &step in &steps {
             current.apply(step, earlier, result, &mut conflicts);
         }
         if !conflicts.is_empty() {
             self.report_conflicts(declarator, previous, &conflicts);
         }
         let merged = earlier.map_or(current, |earlier| earlier.merge(current));
-        _ = self.functions.emission.gcc_applied.insert(binding, merged);
-        merged
+        _ = self.functions.emission.gcc_applied.insert(
+            binding,
+            GccEntity::Inside {
+                applied: merged,
+                last,
+            },
+        );
+        Some((merged, last))
+    }
+
+    /// Whether GCC's order decides a `copy` of the function `source` onto
+    /// the function `destination`, declared just before: both lie in the
+    /// closed world, each at its last declaration, so that what bcc gives
+    /// the destination is what GCC does.
+    pub(in crate::translation_phases::semantic_analysis) fn gcc_copy_ordered(
+        &self,
+        destination: usize,
+        source: usize,
+    ) -> bool {
+        let complete = |binding| {
+            matches!(
+                self.functions.emission.gcc_applied.get(&binding),
+                Some(GccEntity::Inside { last: true, .. })
+            )
+        };
+        complete(destination) && complete(source)
     }
 
     /// What a function of type `ty` returns, as GCC's handlers ask.
@@ -138,32 +267,82 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
-    /// The attributes of a declaration in the order GCC applies them (see
-    /// the module documentation).
+    /// The attributes of a declaration of the function `binding` in the
+    /// order GCC applies them (see the module documentation), or `None`
+    /// when the closed world does not hold the declaration.
     fn gcc_steps(
         &self,
+        binding: usize,
         spec: DeclarationSpecifiers<'tu>,
         declarator: Declarator<'tu>,
-    ) -> ArenaVec<'_, Step> {
-        let mut lists = DeclaratorSteps {
-            typed:   ArenaVec::new_in(self.scratch),
-            passed:  ArenaVec::new_in(self.scratch),
-            named:   ArenaVec::new_in(self.scratch),
-            postfix: ArenaVec::new_in(self.scratch),
+    ) -> Option<ArenaVec<'s, Step>> {
+        let block = self.scopes[self.bindings[binding].scope].kind != ScopeKind::File;
+        if !matches!(spec.storage_class, None | Some(StorageClass::Extern))
+            || spec.implicit_int
+            || spec.function_specifiers.is_inline
+            || !basic_type(spec.type_specifiers)
+        {
+            return None;
+        }
+        // Pointers, the name, a parameter list and GNU lists after it.
+        let mut kind = declarator.kind.iter();
+        if !matches!(kind.next(), Some(DirectDeclarator::Identifier(_)))
+            || !matches!(kind.next(), Some(DirectDeclarator::Function { .. }))
+        {
+            return None;
+        }
+        let mut postfix = ArenaVec::new_in(self.scratch);
+        for direct in kind {
+            let DirectDeclarator::Attributes(list) = *direct else {
+                return None;
+            };
+            if list.syntax != AttributeSyntax::Gnu {
+                return None;
+            }
+            postfix.push(list);
+        }
+        let parameters = match self.types.nodes[self.types.non_atomic(self.bindings[binding].ty).index]
+        {
+            | TypeKind::Function { parameters, .. } => parameters,
+            | _ => return None,
         };
-        let base_function = match spec.type_specifiers {
-            | TypeSpecifiers::TypedefName(name) => self
-                .lookup(Namespace::Ordinary, name.name)
-                .is_some_and(|entry| {
-                    let ty = self.types.non_atomic(self.bindings[entry.binding].ty);
-                    matches!(self.types.nodes[ty.index], TypeKind::Function { .. })
-                }),
-            | _ => false,
-        };
-        self.declarator_steps(declarator, base_function, &mut lists);
-        let specifiers = chain_lists(self.scratch, spec.extensions);
+        let levels = declarator.pointer.levels.as_slice();
+        let mut passed: ArenaVec<'s, Step> = ArenaVec::new_in(self.scratch);
+        for (number, level) in levels.iter().enumerate() {
+            let Some(lists) = only_attributes(self.scratch, level.attributes) else {
+                return None;
+            };
+            let place = if number + 1 == levels.len() {
+                Place::Passed
+            } else {
+                Place::Inner
+            };
+            for list in lists {
+                if block || list.syntax != AttributeSyntax::Gnu {
+                    return None;
+                }
+                self.push_steps(&mut passed, list, place, parameters)?;
+            }
+        }
+        let specifiers = only_attributes(self.scratch, spec.extensions)?;
+        if block && !specifiers.is_empty() {
+            return None;
+        }
+        let mut steps = passed;
+        for &list in &postfix {
+            let place = if block { Place::Block } else { Place::Own };
+            self.push_steps(&mut steps, list, place, parameters)?;
+        }
         let mut groups: ArenaVec<'_, (usize, usize)> = ArenaVec::new_in(self.scratch);
         for (index, list) in specifiers.iter().enumerate() {
+            // A standard list leads the declaration.
+            if list.syntax == AttributeSyntax::Standard
+                && specifiers[..index]
+                    .iter()
+                    .any(|before| before.syntax != AttributeSyntax::Standard)
+            {
+                return None;
+            }
             let joins = index > 0 && {
                 let before = specifiers[index - 1];
                 before.syntax == list.syntax && adjacent(before.source_vectors, list.source_vectors)
@@ -173,195 +352,138 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | _ => groups.push((index, index + 1)),
             }
         }
-        let mut steps = lists.typed;
-        steps.extend(lists.passed.iter().map(|&(step, _)| step));
-        steps.extend(lists.named);
-        steps.extend(lists.postfix);
         for &(start, end) in groups.iter().rev() {
             for &list in &specifiers[start..end] {
-                // A standard list after a specifier belongs to the type.
-                if list.syntax == AttributeSyntax::Standard
-                    && list.position != AttributePosition::Entity
-                {
-                    continue;
-                }
-                self.push_steps(&mut steps, list, Place::Own);
+                let place = if list.syntax == AttributeSyntax::Standard {
+                    if list.position != AttributePosition::Entity {
+                        return None;
+                    }
+                    Place::Leading
+                } else {
+                    Place::Specifier
+                };
+                self.push_steps(&mut steps, list, place, parameters)?;
             }
         }
-        steps
+        Some(steps)
     }
 
-    /// Collects the steps of `declarator` into `lists` as GCC reads its
-    /// derivations, from the one applied to the specifiers' type first
-    /// (`grokdeclarator`): a list after a `*` applies to that pointer type,
-    /// and passes on what needs the next derivation (a declaration
-    /// attribute when a function, an array or the name follows, a function
-    /// type attribute when a function follows and the pointer does not
-    /// point to one); what an earlier pointer passed on is tried again at
-    /// each later pointer with a list. `before_function` says whether the
-    /// derivation before the declarator's first is a function type.
-    fn declarator_steps(
-        &self,
-        declarator: Declarator<'tu>,
-        before_function: bool,
-        lists: &mut DeclaratorSteps<'_>,
-    ) {
-        let levels = declarator.pointer.levels.as_slice();
-        let after_levels = direct_next(declarator);
-        for (index, level) in levels.iter().enumerate() {
-            let written = chain_lists(self.scratch, level.attributes);
-            if written.is_empty() {
-                continue;
-            }
-            let points_to_function = index == 0 && before_function;
-            // Standard lists pass nothing on.
-            let next = if index + 1 < levels.len()
-                || !written
-                    .iter()
-                    .any(|list| list.syntax == AttributeSyntax::Gnu)
-            {
-                Next::Pointer
-            } else {
-                after_levels
-            };
-            for &list in &written {
-                if list.syntax == AttributeSyntax::Gnu {
-                    self.push_pointer_steps(&mut lists.passed, list);
-                }
-            }
-            lists.passed.retain(|&(_, pass)| match pass {
-                | Pass::Declaration => next != Next::Pointer,
-                | Pass::FunctionType => !points_to_function && next == Next::Function,
-                | Pass::Stays => false,
-            });
-        }
-        let mut suffixes = 0;
-        let mut first_suffix_function = false;
-        let mut inner = None;
-        for direct in declarator.kind {
-            match *direct {
-                | DirectDeclarator::Function { .. }
-                | DirectDeclarator::KAndRStyleFunction { .. } => {
-                    first_suffix_function |= suffixes == 0;
-                    suffixes += 1;
-                },
-                | DirectDeclarator::Array { .. } => suffixes += 1,
-                | DirectDeclarator::Parenthesized(group) => inner = Some(group.declarator),
-                | DirectDeclarator::Attributes(list) => match list.syntax {
-                    | AttributeSyntax::Gnu => self.push_steps(&mut lists.postfix, list, Place::Own),
-                    // A standard list after the function's own parameter
-                    // list gives its type a function type attribute.
-                    | AttributeSyntax::Standard if suffixes == 1 && inner.is_none() =>
-                        self.push_steps(&mut lists.typed, list, Place::FunctionType),
-                    | AttributeSyntax::Standard if suffixes == 0 =>
-                        self.push_steps(&mut lists.named, list, Place::Own),
-                    | AttributeSyntax::Standard | AttributeSyntax::Msvc => {},
-                },
-                | _ => {},
-            }
-        }
-        if let Some(inner) = inner {
-            let before = if suffixes > 0 {
-                first_suffix_function
-            } else {
-                levels.is_empty() && before_function
-            };
-            self.declarator_steps(inner, before, lists);
-        }
-    }
-
-    /// Appends the steps of the attributes of `list`, written at `place`.
+    /// Appends the steps of the attributes of `list`, written at `place`
+    /// in a declaration of a function with `parameters`, or returns `None`
+    /// when one of them lies outside the closed world.
     fn push_steps(
         &self,
         steps: &mut ArenaVec<'_, Step>,
         list: &'tu AttributeSpecifier<'tu>,
         place: Place,
-    ) {
+        parameters: &[TypeId],
+    ) -> Option<()> {
         if list.recovered || list.syntax == AttributeSyntax::Msvc {
-            return;
+            return None;
         }
         for attribute in written_attributes(list, self.context) {
-            let Some(step) = self.attribute_step(list, attribute) else {
-                continue;
-            };
-            // Only a function type attribute applies to a function type.
-            if place == Place::FunctionType
-                && !matches!(step, Step::Tracked(tracked) if tracked.on_type())
-            {
-                continue;
-            }
-            steps.push(step);
-        }
-    }
-
-    /// Appends the steps of the GNU attributes of `list`, written after a
-    /// `*`, with how each fares there.
-    fn push_pointer_steps(
-        &self,
-        steps: &mut ArenaVec<'_, (Step, Pass)>,
-        list: &'tu AttributeSpecifier<'tu>,
-    ) {
-        if list.recovered {
-            return;
-        }
-        for attribute in written_attributes(list, self.context) {
-            let pass = match self.attribute_step(list, attribute) {
-                | Some(Step::Tracked(tracked)) if tracked.on_type() => Pass::FunctionType,
-                | Some(Step::Tracked(_)) => Pass::Declaration,
-                | Some(Step::Other { own: true, .. })
-                    if !STAYING_ATTRIBUTES.contains(&attribute.name) =>
-                    Pass::Declaration,
-                | _ => Pass::Stays,
-            };
-            if let Some(step) = self.attribute_step(list, attribute) {
-                steps.push((step, pass));
+            let step = self.attribute_step(list, attribute, place, parameters)?;
+            // A list after a `*` before another `*` applies to that
+            // pointer type, and so to nothing here.
+            if place != Place::Inner {
+                steps.push(step);
             }
         }
+        Some(())
     }
 
-    /// The step of `attribute`, written in `list`. GCC ignores an attribute
-    /// it does not know, or in a namespace other than `gnu`.
+    /// The step of `attribute`, written in `list` at `place` in a
+    /// declaration of a function with `parameters`, or `None` when it lies
+    /// outside the closed world. After the `*` nearest the declarator, GCC
+    /// passes the tracked attributes on, and the declaration attributes
+    /// but those that stay on the pointer type ([`STAYING_ATTRIBUTES`]).
     fn attribute_step(
         &self,
         list: &'tu AttributeSpecifier<'tu>,
         attribute: WrittenAttribute<'_>,
+        place: Place,
+        parameters: &[TypeId],
     ) -> Option<Step> {
-        Some(match attribute.namespace {
-            | None if list.syntax == AttributeSyntax::Standard => match attribute.name {
-                | "noreturn" | "Noreturn" => Step::StandardNoreturn,
-                | "maybe_unused" | "nodiscard" => Step::Other {
-                    own:    true,
-                    copied: true,
-                },
-                | _ => Step::Other {
-                    own:    false,
-                    copied: false,
-                },
-            },
-            | None | Some("gnu") => match attribute.name {
-                | "copy" => {
-                    let source = self
-                        .copy_binding(attribute)
-                        .filter(|&source| self.bindings[source].kind == BindingKind::Function)?;
-                    Step::Copy {
-                        source,
-                        applied: self.functions.emission.gcc_applied.get(&source).copied(),
-                        volatile: self.functions.emission.noreturn.contains_key(&source),
-                    }
-                },
-                | name => Tracked::named(name).map_or_else(
-                    || {
-                        let own = OWN_ATTRIBUTES.contains(&name);
-                        Step::Other {
-                            own,
-                            copied: own && !NOT_COPIED.contains(&name),
-                        }
-                    },
-                    Step::Tracked,
-                ),
-            },
-            | Some(_) => return None,
+        let bare = attribute.arguments.is_none();
+        if list.syntax == AttributeSyntax::Standard && attribute.namespace.is_none() {
+            return match attribute.name {
+                | "noreturn" | "Noreturn" if bare => Some(Step::StandardNoreturn),
+                | _ => None,
+            };
+        }
+        if !matches!(attribute.namespace, None | Some("gnu")) {
+            return None;
+        }
+        if let Some(tracked) = Tracked::named(attribute.name) {
+            let valid = match tracked {
+                | Tracked::AllocSize | Tracked::AllocAlign =>
+                    self.parameter_index(attribute, parameters),
+                | _ => bare,
+            };
+            return valid.then_some(Step::Tracked(tracked));
+        }
+        if attribute.name == "copy" {
+            if !matches!(place, Place::Own | Place::Specifier) {
+                return None;
+            }
+            let source = self
+                .copy_binding(attribute)
+                .filter(|&source| self.bindings[source].kind == BindingKind::Function)?;
+            let Some(&GccEntity::Inside {
+                applied,
+                last: true,
+            }) = self.functions.emission.gcc_applied.get(&source)
+            else {
+                return None;
+            };
+            return Some(Step::Copy {
+                source,
+                applied,
+                volatile: self.functions.emission.noreturn.contains_key(&source),
+            });
+        }
+        // The other attributes were measured after the declarator and
+        // after the `*` nearest it.
+        match place {
+            | Place::Own | Place::Passed => {},
+            | Place::Specifier | Place::Leading | Place::Inner | Place::Block => return None,
+        }
+        if !bare {
+            return None;
+        }
+        let own = OWN_ATTRIBUTES.contains(&attribute.name);
+        if !own && !OTHER_ATTRIBUTES.contains(&attribute.name) {
+            return None;
+        }
+        let kept = place != Place::Passed || !STAYING_ATTRIBUTES.contains(&attribute.name);
+        Some(Step::Other {
+            own:    own && kept,
+            copied: own && kept && !NOT_COPIED.contains(&attribute.name),
         })
+    }
+
+    /// Whether `attribute` (`alloc_size` or `alloc_align`) names one
+    /// integer parameter of `parameters`, from one, as GCC requires.
+    fn parameter_index(&self, attribute: WrittenAttribute<'_>, parameters: &[TypeId]) -> bool {
+        let Some(&[token]) = attribute.arguments else {
+            return false;
+        };
+        if !matches!(token.kind, TokenType::Integer(_)) {
+            return false;
+        }
+        let Some(number) = self
+            .index_expression(&[token], &mut 0, 0)
+            .and_then(|value| usize::try_from(value).ok())
+        else {
+            return false;
+        };
+        number
+            .checked_sub(1)
+            .and_then(|index| parameters.get(index))
+            .is_some_and(|&parameter| {
+                self.integer_type(parameter).is_some()
+                    && !self.converts_as_bool(self.types.non_atomic(parameter))
+            })
     }
 
     /// Reports the attributes GCC ignores for `conflicts`, at the line
@@ -375,7 +497,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         conflicts: &[Conflict],
     ) {
         let last = Context::last_source_vector(declarator.source_vectors);
-        let after = self.context.following_token_vector(last).unwrap_or(last);
+        let after = self
+            .context
+            .following_token_vector(last)
+            .unwrap_or(last);
         let at = self.context.first_token_on_line(after);
         for &Conflict {
             ignored,
@@ -404,21 +529,74 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 }
 
-/// The attribute specifiers of the chain `chain`, in source order.
-fn chain_lists<'a, 'tu>(
+/// Where each name is last declared and which names a function definition
+/// defines ([`Analyzer::record_gcc_order_names`]).
+pub(in crate::translation_phases::semantic_analysis) struct GccIndex<'s> {
+    /// The arena tag and start of the last declarator name token of each
+    /// name.
+    last:    ArenaMap<'s, StringCacheId, (u32, u32)>,
+    defined: ArenaMap<'s, StringCacheId, ()>,
+}
+
+impl GccIndex<'_> {
+    /// Records the name `declarator` declares, as declared there.
+    fn declares(&mut self, declarator: Declarator<'_>) {
+        let Some(name) = declarator.identifier() else {
+            return;
+        };
+        let at = (
+            name.source_vectors.arena_tag(),
+            name.source_vectors.start_index(),
+        );
+        let entry = self.last.entry(name.name).or_insert(at);
+        if at.0 != entry.0 {
+            // Positions in different arenas do not compare: no declaration
+            // of the name counts as its last.
+            *entry = (u32::MAX, u32::MAX);
+        } else if at.1 > entry.1 {
+            *entry = at;
+        }
+    }
+}
+
+/// What GCC's order knows of a function's declarations so far: nothing, as
+/// one lies outside the closed world, or what GCC applied and whether its
+/// last declaration in the unit has been read.
+#[derive(Clone, Copy)]
+pub(in crate::translation_phases::semantic_analysis) enum GccEntity {
+    Outside,
+    Inside { applied: Applied, last: bool },
+}
+
+/// Whether `specifiers` names a basic type, which the measurements cover.
+const fn basic_type(specifiers: TypeSpecifiers<'_>) -> bool {
+    !matches!(
+        specifiers,
+        TypeSpecifiers::Empty
+            | TypeSpecifiers::Extended(_)
+            | TypeSpecifiers::StructOrUnion(_)
+            | TypeSpecifiers::Enum(_)
+            | TypeSpecifiers::TypedefName(_)
+    )
+}
+
+/// The attribute specifiers of the chain `chain`, in source order, or
+/// `None` when it holds anything else.
+fn only_attributes<'a, 'tu>(
     scratch: &'a crate::util::bump::Bump,
     chain: Option<&'tu SpecifierExtension<'tu>>,
-) -> ArenaVec<'a, &'tu AttributeSpecifier<'tu>> {
+) -> Option<ArenaVec<'a, &'tu AttributeSpecifier<'tu>>> {
     let mut lists = ArenaVec::new_in(scratch);
     let mut chain = chain;
     while let Some(item) = chain {
-        if let SpecifierExtensionKind::Attributes(list) = item.kind {
-            lists.push(list);
-        }
+        let SpecifierExtensionKind::Attributes(list) = item.kind else {
+            return None;
+        };
+        lists.push(list);
         chain = item.next;
     }
     lists.reverse();
-    lists
+    Some(lists)
 }
 
 /// Whether the parser tokens of `second` follow those of `first` with no
@@ -431,21 +609,18 @@ fn adjacent(first: SourceVectors, second: SourceVectors) -> bool {
 }
 
 /// The declaration attributes GCC keeps on the pointer type after a `*`
-/// (`pass.` cases): they do not need a declaration.
-const STAYING_ATTRIBUTES: &[&str] = &["aligned", "cold", "hot", "unused", "visibility"];
+/// (`pass.` cases).
+const STAYING_ATTRIBUTES: &[&str] = &["cold", "hot", "unused"];
 
-/// The declaration attributes, other than the tracked ones, that GCC 14
-/// keeps among a function declaration's own attributes, as the `class.`
-/// cases measure them; any other attribute it keeps on the type or drops.
+/// The attributes without arguments, other than the tracked ones, that GCC
+/// 14 keeps among a function declaration's own attributes (`class.`
+/// cases).
 const OWN_ATTRIBUTES: &[&str] = &[
-    "aligned",
     "cold",
     "constructor",
     "destructor",
     "expected_throw",
     "externally_visible",
-    "fentry_name",
-    "fentry_section",
     "flatten",
     "hot",
     "leaf",
@@ -464,20 +639,32 @@ const OWN_ATTRIBUTES: &[&str] = &[
     "noipa",
     "noplt",
     "nothrow",
-    "optimize",
-    "patchable_function_entry",
     "retain",
-    "section",
     "simd",
     "stack_protect",
     "tainted_args",
-    "target",
     "unused",
     "used",
-    "visibility",
-    "warning",
     "weak",
-    "zero_call_used_regs",
+];
+
+/// The attributes without arguments the `class.` cases measure GCC 14 to
+/// keep on the function type or drop.
+const OTHER_ATTRIBUTES: &[&str] = &[
+    "artificial",
+    "deprecated",
+    "gnu_inline",
+    "indirect_return",
+    "may_alias",
+    "nocf_check",
+    "noinit",
+    "nonnull",
+    "nonstring",
+    "packed",
+    "returns_nonnull",
+    "sentinel",
+    "sysv_abi",
+    "transparent_union",
 ];
 
 /// The declaration attributes GCC's `copy` leaves behind, which name the
@@ -503,68 +690,21 @@ struct Conflict {
     copied:  Option<usize>,
 }
 
-/// Where an attribute list stands, for what of it applies.
+/// Where an attribute list stands.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Place {
-    /// Among the specifiers, after the declarator, or after the name.
+    /// After the declarator.
     Own,
-    /// A standard list after the function's parameter list.
-    FunctionType,
-}
-
-/// The steps of a declarator's lists, by when GCC applies them.
-struct DeclaratorSteps<'a> {
-    typed:   ArenaVec<'a, Step>,
-    /// What the lists after a `*` pass on, with how each fares at a later
-    /// pointer.
-    passed:  ArenaVec<'a, (Step, Pass)>,
-    named:   ArenaVec<'a, Step>,
-    postfix: ArenaVec<'a, Step>,
-}
-
-/// What follows a pointer among GCC's derivations, which decides what its
-/// list passes on (`ATTR_FLAG_FUNCTION_NEXT`, `ATTR_FLAG_ARRAY_NEXT`,
-/// `ATTR_FLAG_DECL_NEXT`, or none).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Next {
-    Pointer,
-    Function,
-    Array,
-    Name,
-}
-
-/// How an attribute after a `*` fares: passed on as one that needs a
-/// declaration (`decl_required`), passed on as a function type attribute
-/// unless the pointer points to a function (whose type takes it), or kept
-/// on the pointer type.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Pass {
-    Declaration,
-    FunctionType,
-    Stays,
-}
-
-/// What follows the pointers of `declarator`: its last suffix (the
-/// derivation GCC applies first), else its name, else what the
-/// parenthesized declarator inside it starts with.
-fn direct_next(declarator: Declarator<'_>) -> Next {
-    let mut last_suffix = None;
-    let mut inner = None;
-    for direct in declarator.kind {
-        match *direct {
-            | DirectDeclarator::Function { .. } | DirectDeclarator::KAndRStyleFunction { .. } =>
-                last_suffix = Some(Next::Function),
-            | DirectDeclarator::Array { .. } => last_suffix = Some(Next::Array),
-            | DirectDeclarator::Parenthesized(group) => inner = Some(group.declarator),
-            | _ => {},
-        }
-    }
-    match (last_suffix, inner) {
-        | (Some(next), _) => next,
-        | (None, Some(inner)) if !inner.pointer.levels.is_empty() => Next::Pointer,
-        | (None, Some(inner)) => direct_next(inner),
-        | (None, None) => Next::Name,
-    }
+    /// Among the specifiers.
+    Specifier,
+    /// A leading standard list.
+    Leading,
+    /// After the `*` nearest the declarator.
+    Passed,
+    /// After another `*`.
+    Inner,
+    /// After the declarator of a block-scope declaration.
+    Block,
 }
 
 /// One attribute, as GCC applies it.
@@ -588,7 +728,7 @@ enum Step {
     /// in `handle_copy_attribute`).
     Copy {
         source:   usize,
-        applied:  Option<Applied>,
+        applied:  Applied,
         volatile: bool,
     },
 }
@@ -699,8 +839,9 @@ impl Tracked {
         )
     }
 
-    /// Whether GCC's handler applies the attribute to a function returning
-    /// `result`.
+    /// Whether GCC's handler applies the attribute, with valid arguments,
+    /// to a function returning `result` (measured over `void`, `int` and
+    /// pointer results).
     fn applies(self, result: Result) -> bool {
         match self {
             | Self::Malloc | Self::AllocSize | Self::AllocAlign => result == Result::Pointer,
@@ -717,18 +858,18 @@ pub(in crate::translation_phases::semantic_analysis) struct Applied {
     own:     u8,
     typed:   u8,
     any_own: bool,
-    /// Whether a GNU `noreturn` was applied, or a `copy` of a function
-    /// that does not return, which makes the function type `noreturn` (a
-    /// standard one only the declaration).
-    gnu:     bool,
+    /// Whether a `copy` of a function that does not return was applied.
+    copied_noreturn: bool,
+    /// Whether a declaration writes `_Noreturn`.
+    keyword: bool,
     /// Whether it has an attribute of its own that GCC's `copy` copies.
     copied:  bool,
 }
 
 impl Applied {
-    /// Whether a GNU `noreturn` was applied.
-    pub(super) const fn typed_noreturn(self) -> bool {
-        self.gnu
+    /// Whether GCC's function does not return.
+    pub(super) const fn noreturn(self) -> bool {
+        self.own & Tracked::Noreturn.bit() != 0 || self.copied_noreturn || self.keyword
     }
 
     /// Whether `tracked` was applied.
@@ -739,11 +880,12 @@ impl Applied {
     /// Both declarations' attributes, `later`'s after these.
     const fn merge(self, later: Self) -> Self {
         Self {
-            own:     self.own | later.own,
-            typed:   self.typed | later.typed,
-            any_own: self.any_own || later.any_own,
-            gnu:     self.gnu || later.gnu,
-            copied:  self.copied || later.copied,
+            own:             self.own | later.own,
+            typed:           self.typed | later.typed,
+            any_own:         self.any_own || later.any_own,
+            copied_noreturn: self.copied_noreturn || later.copied_noreturn,
+            keyword:         self.keyword || later.keyword,
+            copied:          self.copied || later.copied,
         }
     }
 
@@ -775,24 +917,22 @@ impl Applied {
                 volatile,
             } => {
                 // GCC checks what it copies against the source alone.
-                if let Some(applied) = applied {
-                    for bits in [applied.own, applied.typed] {
-                        for tracked in TRACKED {
-                            if bits & tracked.bit() != 0 {
-                                self.apply_tracked(
-                                    tracked,
-                                    Some(applied),
-                                    result,
-                                    conflicts,
-                                    Some(source),
-                                );
-                            }
+                for bits in [applied.own, applied.typed] {
+                    for tracked in TRACKED {
+                        if bits & tracked.bit() != 0 {
+                            self.apply_tracked(
+                                tracked,
+                                Some(applied),
+                                result,
+                                conflicts,
+                                Some(source),
+                            );
                         }
                     }
-                    self.any_own |= applied.copied;
-                    self.copied |= applied.copied;
                 }
-                self.gnu |= volatile;
+                self.any_own |= applied.copied;
+                self.copied |= applied.copied;
+                self.copied_noreturn |= volatile;
             },
         }
     }
@@ -839,6 +979,5 @@ impl Applied {
             self.any_own = true;
             self.copied = true;
         }
-        self.gnu |= tracked == Tracked::Noreturn;
     }
 }

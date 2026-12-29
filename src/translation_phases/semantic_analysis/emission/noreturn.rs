@@ -30,14 +30,16 @@
 //! PDF p. 256.
 //! GNU extension: GCC manual, "Common Function Attributes", `noreturn`.
 //!
-//! Under GCC's rules a function's written GNU and standard attributes count
-//! only as far as GCC applies them, in its order and beside the attributes
-//! `noreturn` excludes (`gcc_order.rs`).
+//! Under GCC's rules, where GCC's order of applying a function's attributes
+//! was measured, the attributes GCC applies decide instead (`gcc_order.rs`).
 
 mod gcc_order;
 
-pub(super) use gcc_order::Applied as GccApplied;
 use gcc_order::Tracked;
+pub(super) use gcc_order::{
+    GccEntity,
+    GccIndex,
+};
 
 use super::super::{
     Analyzer,
@@ -371,22 +373,25 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         previous: Option<usize>,
     ) {
         let data = self.bindings[binding];
-        // Under GCC's rules the attributes GCC applies decide.
-        let applied = (data.kind == BindingKind::Function && self.gcc_identity())
-            .then(|| self.gcc_function_attributes(binding, spec, declarator, previous));
+        // GCC's order decides a function's last declaration where the
+        // measurements cover all of its declarations.
+        let ordered = (data.kind == BindingKind::Function && self.gcc_identity())
+            .then(|| self.gcc_function_attributes(binding, spec, declarator, previous))
+            .flatten()
+            .and_then(|(applied, last)| last.then_some(applied));
         if data.kind == BindingKind::Function {
-            let pure = if let Some(applied) = applied {
+            let pure = previous
+                .is_some_and(|b| self.functions.emission.pure_functions.contains_key(&b))
+                || self
+                    .declaration_attribute_lists(spec.extensions, Some(declarator))
+                    .iter()
+                    .any(|list| {
+                        super::super::attributes::known_names(list, self.context)
+                            .any(|(_, name)| matches!(name, "pure" | "const"))
+                    });
+            let pure = ordered.map_or(pure, |applied| {
                 applied.has(Tracked::Const) || applied.has(Tracked::Pure)
-            } else {
-                previous.is_some_and(|b| self.functions.emission.pure_functions.contains_key(&b))
-                    || self
-                        .declaration_attribute_lists(spec.extensions, Some(declarator))
-                        .iter()
-                        .any(|list| {
-                            super::super::attributes::known_names(list, self.context)
-                                .any(|(_, name)| matches!(name, "pure" | "const"))
-                        })
-            };
+            });
             if pure {
                 _ = self.functions.emission.pure_functions.insert(binding, ());
             }
@@ -434,14 +439,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         });
         // The type walks run only when the declaration names the fact, so
         // deep pointer chains cost nothing elsewhere.
-        let lists = if applied.is_some() {
-            Lists::Msvc
-        } else {
-            Lists::All
-        };
-        let levels = self.noreturn_levels_of(spec, spec.extensions, Some(declarator), 0, lists);
-        let own = (levels.own || applied.is_some_and(GccApplied::typed_noreturn))
-            && self.holds_function_type(data.ty);
+        let levels = self.noreturn_levels(spec, spec.extensions, Some(declarator), 0);
+        let own = levels.own && self.holds_function_type(data.ty);
         let result = levels.result && self.result_holds_function_type(data.ty);
         let builtin = data.kind == BindingKind::Function
             && previous.is_none()
@@ -451,7 +450,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             || (data.kind == BindingKind::Function
                 && (spec.function_specifiers.is_noreturn
                     || self.noreturn_declared(spec.extensions, Some(declarator))));
-        if typed || declared {
+        if let Some(applied) = ordered {
+            // The function type carries a `noreturn` where bcc's own rule
+            // gives it one, and GCC applies one.
+            let noreturn = applied.noreturn() || builtin;
+            if noreturn {
+                _ = self.functions.emission.noreturn.insert(binding, typed);
+            }
+        } else if typed || declared {
             _ = self.functions.emission.noreturn.insert(binding, typed);
         }
         if result_inherited || result {
@@ -577,20 +583,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         declarator: Option<Declarator<'tu>>,
         depth: u32,
     ) -> Levels {
-        self.noreturn_levels_of(spec, extensions, declarator, depth, Lists::All)
-    }
-
-    /// [`Self::noreturn_levels`] with the attribute lists of `lists` only.
-    fn noreturn_levels_of(
-        &mut self,
-        spec: DeclarationSpecifiers<'tu>,
-        extensions: Option<&'tu SpecifierExtension<'tu>>,
-        declarator: Option<Declarator<'tu>>,
-        depth: u32,
-        lists: Lists,
-    ) -> Levels {
         let mut levels = Levels::default();
-        if self.noreturn_written_in(extensions, lists) {
+        if self.noreturn_written(extensions) {
             levels.add(0);
         }
         // From the outermost declarator in.
@@ -612,13 +606,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     | DirectDeclarator::Function { .. }
                     | DirectDeclarator::KAndRStyleFunction { .. } => functions += 1,
                     | DirectDeclarator::Attributes(specifier)
-                        if lists.holds(specifier) && self.noreturn_specifier(specifier).0 =>
+                        if self.noreturn_specifier(specifier).0 =>
                         levels.add(0),
                     | _ => {},
                 }
             }
             for level in current.pointer.levels {
-                if self.noreturn_written_in(level.attributes, lists) {
+                if self.noreturn_written(level.attributes) {
                     levels.add(functions);
                 }
             }
@@ -667,20 +661,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// Whether a `noreturn` type attribute (GNU, `gnu::` or `__declspec`)
     /// is written in the attribute specifiers of `extensions`.
     fn noreturn_written(&self, extensions: Option<&'tu SpecifierExtension<'tu>>) -> bool {
-        self.noreturn_written_in(extensions, Lists::All)
-    }
-
-    /// [`Self::noreturn_written`] in the attribute specifiers of `lists`.
-    fn noreturn_written_in(
-        &self,
-        extensions: Option<&'tu SpecifierExtension<'tu>>,
-        lists: Lists,
-    ) -> bool {
         extensions.is_some()
             && self
                 .declaration_attribute_lists(extensions, None)
                 .iter()
-                .any(|&list| lists.holds(list) && self.noreturn_specifier(list).0)
+                .any(|list| self.noreturn_specifier(list).0)
     }
 
     /// The `noreturn` attributes `specifier` writes: whether a type
@@ -760,20 +745,5 @@ impl Levels {
             | 1 => self.result = true,
             | _ => {},
         }
-    }
-}
-
-/// Which attribute specifiers [`Analyzer::noreturn_levels_of`] reads: all,
-/// or the `__declspec` ones alone, where GCC's order decides the others.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Lists {
-    All,
-    Msvc,
-}
-
-impl Lists {
-    fn holds(self, specifier: &AttributeSpecifier<'_>) -> bool {
-        self == Self::All
-            || specifier.syntax == crate::translation_phases::parsing::AttributeSyntax::Msvc
     }
 }
