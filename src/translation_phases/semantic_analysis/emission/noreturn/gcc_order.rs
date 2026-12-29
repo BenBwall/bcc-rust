@@ -21,8 +21,8 @@
 //! 2. GNU lists after the declarator;
 //! 3. the lists among the declaration specifiers, a run of lists that no other
 //!    token separates forming one group, later groups first and each in order
-//!    (`declspecs_add_attrs` prepends a group), a leading standard list being
-//!    a group of its own.
+//!    (`declspecs_add_attrs` prepends a group), a leading standard list being a
+//!    group of its own.
 //!
 //! An attribute GCC's handler rejects is not applied and excludes nothing:
 //! `malloc`, `alloc_size` and `alloc_align` on a function that does not
@@ -301,11 +301,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
             postfix.push(list);
         }
-        let parameters = match self.types.nodes[self.types.non_atomic(self.bindings[binding].ty).index]
-        {
-            | TypeKind::Function { parameters, .. } => parameters,
-            | _ => return None,
-        };
+        let parameters =
+            match self.types.nodes[self.types.non_atomic(self.bindings[binding].ty).index] {
+                | TypeKind::Function { parameters, .. } => parameters,
+                | _ => return None,
+            };
         let levels = declarator.pointer.levels.as_slice();
         let mut passed: ArenaVec<'s, Step> = ArenaVec::new_in(self.scratch);
         for (number, level) in levels.iter().enumerate() {
@@ -497,10 +497,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         conflicts: &[Conflict],
     ) {
         let last = Context::last_source_vector(declarator.source_vectors);
-        let after = self
-            .context
-            .following_token_vector(last)
-            .unwrap_or(last);
+        let after = self.context.following_token_vector(last).unwrap_or(last);
         let at = self.context.first_token_on_line(after);
         for &Conflict {
             ignored,
@@ -855,15 +852,15 @@ impl Tracked {
 /// own and its type's, and whether it has any attribute of its own.
 #[derive(Clone, Copy, Default)]
 pub(in crate::translation_phases::semantic_analysis) struct Applied {
-    own:     u8,
-    typed:   u8,
-    any_own: bool,
+    own:             u8,
+    typed:           u8,
+    any_own:         bool,
     /// Whether a `copy` of a function that does not return was applied.
     copied_noreturn: bool,
     /// Whether a declaration writes `_Noreturn`.
-    keyword: bool,
+    keyword:         bool,
     /// Whether it has an attribute of its own that GCC's `copy` copies.
-    copied:  bool,
+    copied:          bool,
 }
 
 impl Applied {

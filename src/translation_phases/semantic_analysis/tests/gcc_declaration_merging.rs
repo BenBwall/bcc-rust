@@ -459,8 +459,7 @@ fn gcc_order_costs_linear_time() {
                 "void g(void) __attribute__((noreturn));\nextern int {nested}(int);\nextern int \
                  {nested}(int);\n"
             );
-            let (kinds, time) =
-                processor_time("nested", || kinds(&source, CompilerIdentity::Gcc));
+            let (kinds, time) = processor_time("nested", || kinds(&source, CompilerIdentity::Gcc));
             assert_eq!(kinds, []);
             time
         });
