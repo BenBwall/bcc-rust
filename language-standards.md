@@ -7670,10 +7670,12 @@ which its `arch=` refuses, those its `-march=` macros name.
   Xeon Phi options, Clang's `-mno-3dnow`, and not GCC 15's `-mno-avx10.2`
   under GCC's identity. bcc refuses GCC's `-mno-evex512`, having no AVX-512
   without 512-bit vectors, and Clang's value form `-mno-apx-features=`. A
-  later `-mG` that bcc does not implement (`-mabm`, `-mapxf`) gives back
-  what an earlier `-mno-F` took where G is F or needs it, as in both
-  compilers: the `-mno-F` no longer counts and F stays as the processor
-  has it, so `-march=amdfam10 -mno-abm -mabm` keeps LZCNT. Under GCC's
+  `-mG` that bcc does not implement (`-mabm`, `-mapxf`) gives back what G,
+  what it needs and what it brings by default an earlier `-mno-F` took,
+  from the processor, as both compilers turn them on again: `-march=amdfam10
+  -mno-abm -mabm` keeps LZCNT and POPCNT, and `-march=znver4 -mno-avx
+  -mavx512fp16` gets AVX-512 Foundation back but not VAES. bcc turns on
+  nothing the processor lacks there. Under GCC's
   rules AVX-512 Foundation without AVX512VL (`-march=knl -mno-f16c`,
   `-mavx512f`) converts `_Float16` by calling libgcc (`__truncsfhf2`,
   `__extendhfsf2`) as GCC 14 does, though LLVM keeps F16C there. The other macros among those GCC and

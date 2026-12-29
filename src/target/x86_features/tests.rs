@@ -638,8 +638,9 @@ fn option_gaps() -> impl Iterator<Item = (&'static str, &'static str, &'static s
 /// measurements agree: the `DISABLES` table and the options the
 /// without-lists cover
 /// (`tests/fixtures/x86_processors/{gcc,clang}-without.list`),
-/// GCC's `-mno-evex512`, which bcc refuses, aside. A later `-mG` gives back
-/// an earlier `-mno-F` where G is F or needs it.
+/// GCC's `-mno-evex512`, which bcc refuses, aside. A later `-mG` of a
+/// feature bcc does not implement gives back what it and what it needs an
+/// earlier `-mno-F` took, from the processor, and no more.
 #[test]
 fn taken_disables_are_the_measured_ones() {
     use std::collections::BTreeSet;
@@ -673,13 +674,27 @@ fn taken_disables_are_the_measured_ones() {
     assert!(!super::has_disabled_feature("-mno-avx10.2", false));
     assert!(super::has_disabled_feature("-mno-3dnow", true));
     assert!(!super::has_disabled_feature("-mno-egpr", true));
-    assert!(super::restores("-mabm", "-mno-abm", false));
-    assert!(super::restores("-mapxf", "-mno-apxf", true));
-    // AVX512FP16 needs AVX512F, which bcc implements, and AVX512BW.
-    assert!(super::restores("-mavx512fp16", "-mno-avx512f", false));
-    assert!(!super::restores("-mabm", "-mno-bmi", false));
-    // bcc implements AVX2 itself, and reads the pair in order.
-    assert!(!super::restores("-mavx2", "-mno-avx2", false));
+    let has = |options: &[&str], clang: bool, name: &str| {
+        command_line(options, clang).macros().any(|found| found == name)
+    };
+    // `-mabm` gives back the processor's LZCNT and POPCNT after `-mno-abm`,
+    // and not before it.
+    assert!(has(&["-march=amdfam10", "-mno-abm", "-mabm"], false, "__LZCNT__"));
+    assert!(has(&["-march=amdfam10", "-mno-abm", "-mabm"], false, "__POPCNT__"));
+    assert!(!has(&["-march=amdfam10", "-mabm", "-mno-abm"], false, "__LZCNT__"));
+    // AVX512FP16 needs AVX-512 Foundation, which comes back; VAES, which
+    // `-mno-avx` took too, does not.
+    let back = ["-march=znver4", "-mno-avx", "-mavx512fp16"];
+    assert!(has(&back, false, "__AVX512F__") && has(&back, false, "__AVX2__"));
+    assert!(!has(&back, false, "__VAES__") && !has(&back, false, "__AVX512BITALG__"));
+    // Nothing the processor lacks comes on.
+    assert!(!has(&["-march=x86-64", "-mno-avx", "-mavx512fp16"], false, "__AVX__"));
+    assert_eq!(
+        super::restored_feature_option("-mabm"),
+        Some("abm")
+    );
+    assert_eq!(super::restored_feature_option("-mavx2"), None);
+    assert_eq!(super::restored_feature_option("-mno-abm"), None);
 }
 
 /// Every option gap is a macro the reference defines with its options, as

@@ -2224,7 +2224,8 @@ impl LanguageFlag {
             | "-m32" => return Some(Self::BaselineOff),
             | _ if crate::target::is_feature_option(text)
                 || text == crate::target::UNKNOWN_VECTOR_ABI
-                || text.starts_with(crate::target::LENT_FEATURES) =>
+                || text.starts_with(crate::target::LENT_FEATURES)
+                || text.starts_with(crate::target::RESTORED_FEATURE) =>
                 return Some(Self::Code),
             | "-fbuiltin" | "-fno-builtin" => return Some(Self::Builtins),
             | "-fpermissive" => return Some(Self::Permissive(true)),

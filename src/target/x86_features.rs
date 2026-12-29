@@ -390,6 +390,11 @@ pub(crate) const UNKNOWN_VECTOR_ABI: &str = "--unknown-vector-abi";
 /// features of [`LENDABLE`] its processor has, by name, parted by commas.
 pub(crate) const LENT_FEATURES: &str = "--lent-x86-features=";
 
+/// The option by which the drivers tell bcc where a `-mG` it does not
+/// implement stood among the others, which [`X86Features::restore`] reads
+/// (`--restored-x86-feature=abm`).
+pub(crate) const RESTORED_FEATURE: &str = "--restored-x86-feature=";
+
 /// The option the clang-cl and `cl` personalities give for the last `/arch:`
 /// value clang-cl takes, when no `-march=` replaces it: its features and
 /// processor macros, as a `-march=` would give them, from Clang's table.
@@ -512,11 +517,31 @@ impl X86Features {
                 .split(',')
                 .filter_map(|name| find(name, LENDABLE))
                 .fold(0, |lent, bit| lent | bit);
+        } else if let Some(name) = option.strip_prefix(RESTORED_FEATURE) {
+            self.restore(name);
         } else if let Some(name) = option.strip_prefix("-m")
             && self.machine(name, COMMAND_LINE_MASK, DISABLED).is_none()
-            && turns_on_avx(name)
         {
-            self.unknown_avx = true;
+            self.restore(name);
+            if turns_on_avx(name) {
+                self.unknown_avx = true;
+            }
+        }
+    }
+
+    /// Reads `-mG`, a feature bcc does not implement (`-mabm`, `-mapxf`):
+    /// what G, what it needs and what it brings by default, any earlier
+    /// `-mno-` option turned off goes back to the processor's state, as both
+    /// compilers turn them on again, while what else that option took stays
+    /// off. So `-march=amdfam10 -mno-abm -mabm` keeps LZCNT and POPCNT, and
+    /// `-march=znver4 -mno-avx -mavx512fp16` gets AVX-512 Foundation back but
+    /// not VAES. bcc turns on nothing the processor lacks, having no macros
+    /// for G.
+    fn restore(&mut self, name: &str) {
+        let compiler = usize::from(self.clang);
+        if let Some(bit) = find(name, DISABLED & !COMMAND_LINE_MASK) {
+            let feature = &FEATURES[index(bit)];
+            self.decided &= !(bit | feature.needs[compiler] | feature.defaults[compiler]);
         }
     }
 
@@ -1894,25 +1919,14 @@ pub(crate) fn has_disabled_feature(text: &str, clang: bool) -> bool {
         .is_some_and(|name| processors::disables(clang).contains(&name))
 }
 
-/// Whether a later `-mG`, `later`, which bcc does not implement, gives back
-/// what an earlier `-mno-F`, `earlier`, took (G is F or needs it), as both
-/// compilers read their options in order: the driver then drops the
-/// `-mno-F` and leaves F as the processor has it, where `-mno-abm -mabm`
-/// keeps `amdfam10`'s LZCNT.
-pub(crate) fn restores(later: &str, earlier: &str, clang: bool) -> bool {
-    let compiler = usize::from(clang);
-    let Some(on) = later
-        .strip_prefix("-m")
+/// The [`RESTORED_FEATURE`] option a driver gives bcc in the place of
+/// `text`, a `-mG` of a feature that bcc does not implement and its compiler
+/// takes, so that bcc reads G's place among the `-mno-` options
+/// ([`X86Features::restore`]).
+pub(crate) fn restored_feature_option(text: &str) -> Option<&str> {
+    text.strip_prefix("-m")
         .filter(|name| !name.starts_with("no-"))
-        .and_then(|name| find(name, DISABLED & !COMMAND_LINE_MASK))
-    else {
-        return false;
-    };
-    let restored = on | FEATURES[index(on)].needs[compiler];
-    earlier
-        .strip_prefix("-mno-")
-        .and_then(|name| find_off(name, DISABLED))
-        .is_some_and(|off| restored & off != 0)
+        .filter(|name| find(name, DISABLED & !COMMAND_LINE_MASK).is_some())
 }
 
 /// Whether `text` names a processor: `-march=`, `-mtune=` or `-mcpu=`, which

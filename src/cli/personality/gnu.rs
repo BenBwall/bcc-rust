@@ -2583,16 +2583,15 @@ impl State<'_> {
             }
             return;
         }
-        // A later `-mG` that bcc does not implement gives back what an
-        // earlier `-mno-F` took where G is F or needs it, as both compilers
-        // read their options in order: `-mno-abm -mabm` keeps the
-        // processor's LZCNT.
-        if text.starts_with("-m") {
-            self.out.retain(|earlier| {
-                earlier
-                    .to_str()
-                    .is_none_or(|earlier| !crate::target::restores(text, earlier, clang))
-            });
+        // A `-mG` that bcc does not implement gives back, in its place among
+        // the `-mno-` options bcc reads, what G and what it needs an earlier
+        // one took, as both compilers read their options in order:
+        // `-mno-abm -mabm` keeps the processor's LZCNT.
+        if let Some(name) = crate::target::restored_feature_option(text)
+            && knows(self.compiler, text)
+        {
+            self.out
+                .push(format!("{}{name}", crate::target::RESTORED_FEATURE).into());
         }
         if !clang_only
             && (PLAIN_OPTIONS.contains(&text)

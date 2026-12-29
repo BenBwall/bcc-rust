@@ -77,6 +77,7 @@ pub(crate) use x86_features::{
     DeclaredIsa,
     FunctionTarget,
     LENT_FEATURES,
+    RESTORED_FEATURE,
     LLVM_FEATURES_BYTES,
     LentFeatures,
     MSVC_ARCH,
@@ -92,7 +93,7 @@ pub(crate) use x86_features::{
     is_msvc_arch,
     processor_fault,
     processor_option_fault,
-    restores,
+    restored_feature_option,
     target_attribute_faults,
 };
 

@@ -2273,14 +2273,13 @@ impl State {
                 | _ => {},
             }
         }
-        // A later `-mG` that bcc does not implement gives back what an
-        // earlier `-mno-F` took where G is F or needs it, as in Clang.
-        if words.len() == 1 && text.starts_with("-m") {
-            out.retain(|earlier| {
-                earlier
-                    .to_str()
-                    .is_none_or(|earlier| !crate::target::restores(text, earlier, true))
-            });
+        // A `-mG` that bcc does not implement gives back, in its place among
+        // the `-mno-` options bcc reads, what G and what it needs an earlier
+        // one took, as in Clang.
+        if words.len() == 1
+            && let Some(name) = crate::target::restored_feature_option(text)
+        {
+            out.push(format!("{}{name}", crate::target::RESTORED_FEATURE).into());
         }
         let flag = words.len() == 1 && (text.starts_with("-f") || text.starts_with("-m"));
         let reading = if flag && !given {
