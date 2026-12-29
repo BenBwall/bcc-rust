@@ -530,33 +530,23 @@ impl X86Features {
     }
 
     /// Reads `-mG`, a feature bcc does not implement (`-mabm`, `-mapxf`):
-    /// what G, what it needs and what it brings by default, any earlier
-    /// `-mno-` option turned off goes back to the processor's state, as both
-    /// compilers turn them on again, while what else that option took stays
-    /// off. So `-march=amdfam10 -mno-abm -mabm` keeps LZCNT and POPCNT, and
-    /// `-march=znver4 -mno-avx -mavx512fp16` gets AVX-512 Foundation back but
-    /// not VAES. bcc turns on nothing the processor lacks, having no macros
-    /// for G.
-    ///
-    /// GCC's AVX10.1 of 256 bits (`-mavx10.1-256`, and GCC 14's `-mavx10.1`)
-    /// gives AVX-512 Foundation back without the EVEX512 that only comes by
-    /// default with it (`knl`), where an earlier option took AVX-512
-    /// Foundation: `-march=knl -mno-avx -mavx10.1-256` has no `__EVEX512__`.
+    /// what G and what it needs (the features GCC's `-mG` sets, and those
+    /// LLVM implies from Clang's `+G`) any earlier `-mno-` option turned off
+    /// go back to the processor's state, as both compilers turn them on
+    /// again, while what else that option took stays off, and so does what
+    /// G brings only by default where an option decided it: GCC's
+    /// `-march=icelake-server -mno-lzcnt -mabm` has no LZCNT, and
+    /// `-march=amdfam10 -mno-abm -mabm` keeps it, ABM's default. A `-mG` and
+    /// a `-mno-G` on either side cancel the earlier one ([`opposite_family`]),
+    /// as GCC prunes them and Clang keeps a name's last option. bcc turns on
+    /// nothing the processor lacks, having no macros for G: GCC's AVX10.1 of
+    /// 256 bits needs AVX2 and brings AVX-512 only by default, so
+    /// `-march=knl -mno-avx -mavx10.1-256` gets AVX2 back and no AVX-512,
+    /// whose 256-bit-only form bcc cannot give LLVM.
     fn restore(&mut self, name: &str) {
         let compiler = usize::from(self.clang);
         if let Some(bit) = find(name, DISABLED & !COMMAND_LINE_MASK) {
-            let feature = &FEATURES[index(bit)];
-            let back = bit | feature.needs[compiler] | feature.defaults[compiler];
-            let taken = self.decided & !self.turned_on & AVX512F != 0;
-            self.decided &= !back;
-            if !self.clang
-                && taken
-                && back & AVX512F != 0
-                && back & EVEX512 == 0
-                && self.architecture & EVEX512 == 0
-            {
-                self.decided |= EVEX512;
-            }
+            self.decided &= !(bit | FEATURES[index(bit)].needs[compiler]);
         }
     }
 
@@ -1814,13 +1804,18 @@ impl fmt::Display for TargetFault<'_> {
 /// later one overrides the earlier. `-msse4` and `-mno-sse4` aren't opposites
 /// in GCC; in Clang they are `-msse4.2` and `-mno-sse4.1`.
 fn opposite_family(option: &str, clang: bool) -> Option<(&str, bool)> {
+    // The place a driver gave a `-mG` that bcc does not implement.
+    if let Some(feature) = option.strip_prefix(RESTORED_FEATURE) {
+        return Some((feature, false));
+    }
     let name = option.strip_prefix("-m")?;
     let (negative, feature) = match name.strip_prefix("no-") {
         | Some(feature) => (true, feature),
         | None => (false, name),
     };
     if find(feature, COMMAND_LINE_MASK).is_none() && !turns_on_avx(feature) {
-        return None;
+        // Any other feature's `-mG` and `-mno-G` are opposites too.
+        return find_off(feature, DISABLED).map(|_| (feature, false));
     }
     Some(match (feature, clang, negative) {
         | ("sse4", true, true) => ("sse4.1", false),

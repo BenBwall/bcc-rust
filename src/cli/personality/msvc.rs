@@ -2149,7 +2149,12 @@ impl State {
                 }
                 continue;
             }
-            if known::clang_option(text, ClangVisibility::All).is_none() {
+            // A feature's `-mno-` option Clang takes, as measured, though
+            // its option table names it otherwise (`-mno-3dnow`, `-mno-sse4`).
+            if known::clang_option(text, ClangVisibility::All).is_none()
+                && !(crate::target::is_feature_option(text)
+                    && known::takes_feature_option(true, text))
+            {
                 // Clang's option table suggests a near option as clang-cl's
                 // does (`-fbuiltin-`; did you mean `-fbuiltin`?).
                 let unknown = known::cl_unknown_option(text, false)

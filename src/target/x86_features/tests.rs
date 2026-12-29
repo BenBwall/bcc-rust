@@ -701,18 +701,27 @@ fn taken_disables_are_the_measured_ones() {
     let back = ["-march=znver4", "-mno-avx", "-mavx512fp16"];
     assert!(has(&back, false, "__AVX512F__") && has(&back, false, "__AVX2__"));
     assert!(!has(&back, false, "__VAES__") && !has(&back, false, "__AVX512BITALG__"));
-    // GCC's AVX10.1 of 256 bits gives `knl`'s AVX-512 Foundation back
-    // without the EVEX512 that came only by default with it.
+    // An explicit `-mno-lzcnt` outlasts `-mabm`, which brings LZCNT only by
+    // default.
     assert!(!has(
-        &["-march=knl", "-mno-avx", "-mavx10.1-256"],
+        &["-march=icelake-server", "-mno-lzcnt", "-mabm"],
         false,
-        "__EVEX512__"
+        "__LZCNT__"
     ));
-    assert!(has(
-        &["-march=knl", "-mno-avx", "-mavx10.1-256"],
-        false,
-        "__AVX512F__"
-    ));
+    // A later `-mno-G` cancels `-mG`, which then gives nothing back.
+    for clang in [false, true] {
+        let cancelled = [
+            "-march=skylake-avx512",
+            "-mno-avx",
+            "-mavx512fp16",
+            "-mno-avx512fp16",
+        ];
+        assert!(!has(&cancelled, clang, "__AVX__"), "clang: {clang}");
+    }
+    // GCC's AVX10.1 of 256 bits gives AVX2 back but not `knl`'s AVX-512,
+    // which it brings only by default.
+    let avx10 = ["-march=knl", "-mno-avx", "-mavx10.1-256"];
+    assert!(has(&avx10, false, "__AVX2__") && !has(&avx10, false, "__AVX512F__"));
     assert!(has(&["-march=knl", "-mavx10.1-256"], false, "__EVEX512__"));
     // Nothing the processor lacks comes on.
     assert!(!has(
