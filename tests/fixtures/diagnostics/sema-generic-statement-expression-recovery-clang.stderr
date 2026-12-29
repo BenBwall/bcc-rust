@@ -1,0 +1,76 @@
+sema-generic-statement-expression-recovery-clang.c:4:17: error: expected ')'
+    4 | int c = (signed _Generic(1, int: ({ 1; }), default: 0));
+      |                 ^
+sema-generic-statement-expression-recovery-clang.c:4:55: error: expected `,` or `;` after the declarator, found `)`
+    4 | int c = (signed _Generic(1, int: ({ 1; }), default: 0));
+      |                                                       ^
+sema-generic-statement-expression-recovery-clang.c:5:19: error: expected ')'
+    5 | int u = (unsigned _Generic(1, int: ({ 1; }), default: 0));
+      |                   ^
+sema-generic-statement-expression-recovery-clang.c:5:57: error: expected `,` or `;` after the declarator, found `)`
+    5 | int u = (unsigned _Generic(1, int: ({ 1; }), default: 0));
+      |                                                         ^
+sema-generic-statement-expression-recovery-clang.c:6:14: error: expected ')'
+    6 | int i = (int _Generic(1, int: ({ 1; }), default: 0));
+      |              ^
+sema-generic-statement-expression-recovery-clang.c:6:52: error: expected `,` or `;` after the declarator, found `)`
+    6 | int i = (int _Generic(1, int: ({ 1; }), default: 0));
+      |                                                    ^
+sema-generic-statement-expression-recovery-clang.c:7:15: error: expected ')'
+    7 | int a[(signed _Generic(1, int: ({ 1; }), default: 0))];
+      |               ^
+sema-generic-statement-expression-recovery-clang.c:7:53: error: expected `]` to close the array declarator, found `)`
+    7 | int a[(signed _Generic(1, int: ({ 1; }), default: 0))];
+      |                                                     ^
+sema-generic-statement-expression-recovery-clang.c:7:54: note: skipped to recover
+    7 | int a[(signed _Generic(1, int: ({ 1; }), default: 0))];
+      |                                                      ^
+sema-generic-statement-expression-recovery-clang.c:8:22: error: expected ')'
+    8 | void p(int q[(signed _Generic(1, int: ({ 1; }), default: 0))]);
+      |                      ^
+sema-generic-statement-expression-recovery-clang.c:8:60: error: expected `]` to close the array declarator, found `)`
+    8 | void p(int q[(signed _Generic(1, int: ({ 1; }), default: 0))]);
+      |                                                            ^
+sema-generic-statement-expression-recovery-clang.c:8:61: error: expected `,`, `=`, `;`, or a function body after the declarator, found `]`
+    8 | void p(int q[(signed _Generic(1, int: ({ 1; }), default: 0))]);
+      |                                                             ^
+sema-generic-statement-expression-recovery-clang.c:8:62: note: skipped to recover
+    8 | void p(int q[(signed _Generic(1, int: ({ 1; }), default: 0))]);
+      |                                                              ^
+sema-generic-statement-expression-recovery-clang.c:9:25: error: expected ')'
+    9 | signed char s = (signed _Generic(1, int: ({ char; }), default: ({ ({ 0; }); }))) 0xffffffff;
+      |                         ^
+sema-generic-statement-expression-recovery-clang.c:9:80: error: expected `,` or `;` after the declarator, found `)`
+    9 | signed char s = (signed _Generic(1, int: ({ char; }), default: ({ ({ 0; }); }))) 0xffffffff;
+      |                                                                                ^
+sema-generic-statement-expression-recovery-clang.c:9:82: note: skipped to recover
+    9 | signed char s = (signed _Generic(1, int: ({ char; }), default: ({ ({ 0; }); }))) 0xffffffff;
+      |                                                                                  ^~~~~~~~~~
+sema-generic-statement-expression-recovery-clang.c:10:90: error: expected `;` after expression statement, found `}`
+   10 | struct S { int a, b; } t[2] = { { _Generic(1, int: ({ 6; }), default: 0), 8 }, { ({ 0, 2 } };
+      |                                                                                          ^
+sema-generic-statement-expression-recovery-clang.c:10:92: error: expected `)` after statement expression, found `}`
+   10 | struct S { int a, b; } t[2] = { { _Generic(1, int: ({ 6; }), default: 0), 8 }, { ({ 0, 2 } };
+      |                                                                                            ^
+sema-generic-statement-expression-recovery-clang.c:10:93: error: expected '}'
+   10 | struct S { int a, b; } t[2] = { { _Generic(1, int: ({ 6; }), default: 0), 8 }, { ({ 0, 2 } };
+      |                                                                                             ^
+sema-generic-statement-expression-recovery-clang.c:13:7: error: expected ']'
+   13 |   x[0 })] = 1;
+      |       ^
+sema-generic-statement-expression-recovery-clang.c:13:8: error: expected a declaration, found `)`
+   13 |   x[0 })] = 1;
+      |        ^
+sema-generic-statement-expression-recovery-clang.c:13:9: note: skipped to recover
+   13 |   x[0 })] = 1;
+      |         ^~~~~
+sema-generic-statement-expression-recovery-clang.c:14:3: error: type specifier missing, defaults to 'int'; ISO C99 and later do not support implicit int [-Wimplicit-int]
+   14 |   x[_Generic(1, int: ({ 0; }), default: 0)] = 2;
+      |   ^
+sema-generic-statement-expression-recovery-clang.c:14:22: error: statement expression not allowed at file scope
+   14 |   x[_Generic(1, int: ({ 0; }), default: 0)] = 2;
+      |                      ^
+sema-generic-statement-expression-recovery-clang.c:15:1: error: expected a declaration, found `}`
+   15 | }
+      | ^
+21 errors generated.

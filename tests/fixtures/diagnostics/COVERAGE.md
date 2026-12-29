@@ -36,6 +36,14 @@ position and in a definition's parameters (old-style ones included), at the
 statement expression in each compiler's words, with nothing read from its
 body; the Clang golden equals Clang 23.1.5, and the GCC one lacks GCC 14's
 second error for a bit-field width and a `_Static_assert`.
+`sema-resource-statement-expression-clang` and `-gcc` pin that a statement
+expression a macro of bcc's own headers writes (`_mm512_shuffle_epi32`, a
+builtin in the reference's header) is taken at file scope under `sizeof`,
+`typeof` and `_Static_assert`, while the user's own there is refused.
+`sema-generic-statement-expression-recovery-clang` pins a file-scope
+selection holding a statement expression in syntax the parser recovered:
+the parser's errors only, and no failure of the debug build's check that the
+selection's failure was reported.
 `sema-clang-constant-queries-clang` writes each `__builtin_constant_p`
 form and operand of `scripts/clang_constant_table.py` as `c = 300 + (E);`,
 so that `-Wconstant-conversion` names the value Clang's evaluator folds it to
