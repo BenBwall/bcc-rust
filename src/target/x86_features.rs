@@ -537,11 +537,26 @@ impl X86Features {
     /// `-march=znver4 -mno-avx -mavx512fp16` gets AVX-512 Foundation back but
     /// not VAES. bcc turns on nothing the processor lacks, having no macros
     /// for G.
+    ///
+    /// GCC's AVX10.1 of 256 bits (`-mavx10.1-256`, and GCC 14's `-mavx10.1`)
+    /// gives AVX-512 Foundation back without the EVEX512 that only comes by
+    /// default with it (`knl`), where an earlier option took AVX-512
+    /// Foundation: `-march=knl -mno-avx -mavx10.1-256` has no `__EVEX512__`.
     fn restore(&mut self, name: &str) {
         let compiler = usize::from(self.clang);
         if let Some(bit) = find(name, DISABLED & !COMMAND_LINE_MASK) {
             let feature = &FEATURES[index(bit)];
-            self.decided &= !(bit | feature.needs[compiler] | feature.defaults[compiler]);
+            let back = bit | feature.needs[compiler] | feature.defaults[compiler];
+            let taken = self.decided & !self.turned_on & AVX512F != 0;
+            self.decided &= !back;
+            if !self.clang
+                && taken
+                && back & AVX512F != 0
+                && back & EVEX512 == 0
+                && self.architecture & EVEX512 == 0
+            {
+                self.decided |= EVEX512;
+            }
         }
     }
 

@@ -675,24 +675,52 @@ fn taken_disables_are_the_measured_ones() {
     assert!(super::has_disabled_feature("-mno-3dnow", true));
     assert!(!super::has_disabled_feature("-mno-egpr", true));
     let has = |options: &[&str], clang: bool, name: &str| {
-        command_line(options, clang).macros().any(|found| found == name)
+        command_line(options, clang)
+            .macros()
+            .any(|found| found == name)
     };
     // `-mabm` gives back the processor's LZCNT and POPCNT after `-mno-abm`,
     // and not before it.
-    assert!(has(&["-march=amdfam10", "-mno-abm", "-mabm"], false, "__LZCNT__"));
-    assert!(has(&["-march=amdfam10", "-mno-abm", "-mabm"], false, "__POPCNT__"));
-    assert!(!has(&["-march=amdfam10", "-mabm", "-mno-abm"], false, "__LZCNT__"));
+    assert!(has(
+        &["-march=amdfam10", "-mno-abm", "-mabm"],
+        false,
+        "__LZCNT__"
+    ));
+    assert!(has(
+        &["-march=amdfam10", "-mno-abm", "-mabm"],
+        false,
+        "__POPCNT__"
+    ));
+    assert!(!has(
+        &["-march=amdfam10", "-mabm", "-mno-abm"],
+        false,
+        "__LZCNT__"
+    ));
     // AVX512FP16 needs AVX-512 Foundation, which comes back; VAES, which
     // `-mno-avx` took too, does not.
     let back = ["-march=znver4", "-mno-avx", "-mavx512fp16"];
     assert!(has(&back, false, "__AVX512F__") && has(&back, false, "__AVX2__"));
     assert!(!has(&back, false, "__VAES__") && !has(&back, false, "__AVX512BITALG__"));
+    // GCC's AVX10.1 of 256 bits gives `knl`'s AVX-512 Foundation back
+    // without the EVEX512 that came only by default with it.
+    assert!(!has(
+        &["-march=knl", "-mno-avx", "-mavx10.1-256"],
+        false,
+        "__EVEX512__"
+    ));
+    assert!(has(
+        &["-march=knl", "-mno-avx", "-mavx10.1-256"],
+        false,
+        "__AVX512F__"
+    ));
+    assert!(has(&["-march=knl", "-mavx10.1-256"], false, "__EVEX512__"));
     // Nothing the processor lacks comes on.
-    assert!(!has(&["-march=x86-64", "-mno-avx", "-mavx512fp16"], false, "__AVX__"));
-    assert_eq!(
-        super::restored_feature_option("-mabm"),
-        Some("abm")
-    );
+    assert!(!has(
+        &["-march=x86-64", "-mno-avx", "-mavx512fp16"],
+        false,
+        "__AVX__"
+    ));
+    assert_eq!(super::restored_feature_option("-mabm"), Some("abm"));
     assert_eq!(super::restored_feature_option("-mavx2"), None);
     assert_eq!(super::restored_feature_option("-mno-abm"), None);
 }
