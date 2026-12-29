@@ -1,0 +1,62 @@
+sema-file-scope-statement-expression-gcc.c:3:27: error: braced-group within expression allowed only inside a function
+    3 | int fs = _Generic(1, int: ({ 1; }), default: 0);
+      |                           ^
+sema-file-scope-statement-expression-gcc.c:4:24: error: braced-group within expression allowed only inside a function
+    4 | int a[_Generic(1, int: ({ 1; }), default: 0) + 1];
+      |                        ^
+sema-file-scope-statement-expression-gcc.c:5:34: error: braced-group within expression allowed only inside a function
+    5 | char fc = _Generic(1, int: 300 + ({ 1; }), default: 0);
+      |                                  ^
+sema-file-scope-statement-expression-gcc.c:6:47: error: braced-group within expression allowed only inside a function
+    6 | int unselected = _Generic(1, int: 1, default: ({ 1; }));
+      |                                               ^
+sema-file-scope-statement-expression-gcc.c:7:22: error: braced-group within expression allowed only inside a function
+    7 | char wrapped = 300 + ({ 1; });
+      |                      ^
+sema-file-scope-statement-expression-gcc.c:8:14: error: braced-group within expression allowed only inside a function
+    8 | int nested = ({ ({ 1; }); });
+      |              ^
+sema-file-scope-statement-expression-gcc.c:9:13: error: braced-group within expression allowed only inside a function
+    9 | int twice = ({ 1; }) + ({ 2; });
+      |             ^
+sema-file-scope-statement-expression-gcc.c:9:24: error: braced-group within expression allowed only inside a function
+    9 | int twice = ({ 1; }) + ({ 2; });
+      |                        ^
+sema-file-scope-statement-expression-gcc.c:10:11: error: braced-group within expression allowed only inside a function
+   10 | int bound[({ 2; })];
+      |           ^
+sema-file-scope-statement-expression-gcc.c:11:12: error: braced-group within expression allowed only inside a function
+   11 | enum { E = ({ 1; }) };
+      |            ^
+sema-file-scope-statement-expression-gcc.c:12:20: error: braced-group within expression allowed only inside a function
+   12 | struct S { int b : ({ 3; }); int m[({ 2; })]; };
+      |                    ^
+sema-file-scope-statement-expression-gcc.c:12:36: error: braced-group within expression allowed only inside a function
+   12 | struct S { int b : ({ 3; }); int m[({ 2; })]; };
+      |                                    ^
+sema-file-scope-statement-expression-gcc.c:13:16: error: braced-group within expression allowed only inside a function
+   13 | _Static_assert(({ 1; }), "x");
+      |                ^
+sema-file-scope-statement-expression-gcc.c:14:19: error: braced-group within expression allowed only inside a function
+   14 | int size = sizeof(({ 1; }));
+      |                   ^
+sema-file-scope-statement-expression-gcc.c:15:12: error: braced-group within expression allowed only inside a function
+   15 | __typeof__(({ 1; })) typed;
+      |            ^
+sema-file-scope-statement-expression-gcc.c:16:28: error: braced-group within expression allowed only inside a function
+   16 | int controlling = _Generic(({ 1; }), int: 1, default: 0);
+      |                            ^
+sema-file-scope-statement-expression-gcc.c:17:23: error: braced-group within expression allowed only inside a function
+   17 | static int dead = 0 ? ({ 1; }) : 1;
+      |                       ^
+sema-file-scope-statement-expression-gcc.c:18:22: error: braced-group within expression allowed only inside a function
+   18 | void prototype(int p[({ 1; })]);
+      |                      ^
+sema-file-scope-statement-expression-gcc.c: In function 'definition':
+sema-file-scope-statement-expression-gcc.c:19:23: error: braced-group within expression allowed only inside a function
+   19 | void definition(int p[({ 1; })]) { (void)p; }
+      |                       ^
+sema-file-scope-statement-expression-gcc.c: In function 'old_style':
+sema-file-scope-statement-expression-gcc.c:20:24: error: braced-group within expression allowed only inside a function
+   20 | int old_style(q) int q[({ 2; })]; { return q[0]; }
+      |                        ^

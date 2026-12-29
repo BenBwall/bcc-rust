@@ -33,7 +33,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     return true,
                 | E::Generic(generic) =>
                     work.extend(generic.associations.iter().map(|a| a.expression)),
-                | E::StatementExpression(_) if self.functions.current.is_none() => return true,
+                | E::StatementExpression(_) if self.statement_expression_outside_function() =>
+                    return true,
                 | E::Parenthesized { expression } => work.push(expression),
                 | E::Unary {
                     operand_expression, ..
@@ -192,6 +193,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 .iter()
                 .any(|association| self.parse_failed(association.expression))
         {
+            // The failing piece has reported its own error.
+            debug_assert!(self.hard_errors != 0, "a selection's association failed silently");
             return Self::expression_result(e, self.types.unknown());
         }
         self.note_selected_association(generic, selected);

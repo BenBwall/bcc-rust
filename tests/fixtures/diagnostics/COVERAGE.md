@@ -29,7 +29,13 @@ read, a `const` object through a `const` pointer and a failing evaluation;
 builtin values in static initializers; object sizes with a `const` index; a
 binary128 constant's truth), equal likewise. `sema-typeof-bit-field-clang`
 pins the error for `typeof` of a bit-field, at GCC's column (Clang's is the
-parenthesis before it), and the dead code warnings Clang then gives.
+parenthesis before it), in Clang's words, and the dead code warnings Clang
+then gives. `sema-file-scope-statement-expression-clang` and `-gcc` pin the
+error for a statement expression outside a function body, in each file-scope
+position and in a definition's parameters (old-style ones included), at the
+statement expression in each compiler's words, with nothing read from its
+body; the Clang golden equals Clang 23.1.5, and the GCC one lacks GCC 14's
+second error for a bit-field width and a `_Static_assert`.
 `sema-clang-constant-queries-clang` writes each `__builtin_constant_p`
 form and operand of `scripts/clang_constant_table.py` as `c = 300 + (E);`,
 so that `-Wconstant-conversion` names the value Clang's evaluator folds it to

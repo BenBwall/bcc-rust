@@ -1,7 +1,7 @@
-sema-typeof-bit-field-clang.c:7:14: error: `typeof` applied to a bit-field
+sema-typeof-bit-field-clang.c:7:14: error: invalid application of 'typeof' to bit-field
     7 |   __typeof__(bf.u3) x = 0;
       |              ^~~~~
-sema-typeof-bit-field-clang.c:8:14: error: `typeof` applied to a bit-field
+sema-typeof-bit-field-clang.c:8:14: error: invalid application of 'typeof' to bit-field
     8 |   __typeof__((bf.s)) y = 0;
       |              ^~~~~~
 sema-typeof-bit-field-clang.c:13:16: warning: left operand of comma operator has no effect [-Wunused-value]
@@ -10,7 +10,7 @@ sema-typeof-bit-field-clang.c:13:16: warning: left operand of comma operator has
 sema-typeof-bit-field-clang.c:14:15: warning: left operand of comma operator has no effect [-Wunused-value]
    14 |   r = 1.0 || (g_f, g_auc);
       |               ^~~
-sema-typeof-bit-field-clang.c:19:14: error: `typeof` applied to a bit-field
+sema-typeof-bit-field-clang.c:19:14: error: invalid application of 'typeof' to bit-field
    19 |   __typeof__(bf.u3) w = 0;
       |              ^~~~~
 sema-typeof-bit-field-clang.c:22:13: warning: left operand of comma operator has no effect [-Wunused-value]
