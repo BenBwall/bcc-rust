@@ -7670,12 +7670,28 @@ which its `arch=` refuses, those its `-march=` macros name.
   Xeon Phi options, Clang's `-mno-3dnow`, and not GCC 15's `-mno-avx10.2`
   under GCC's identity. bcc refuses GCC's `-mno-evex512`, having no AVX-512
   without 512-bit vectors, and Clang's value form `-mno-apx-features=`. A
-  `-mG` that bcc does not implement (`-mabm`, `-mapxf`) gives back what G,
-  what it needs and what it brings by default an earlier `-mno-F` took,
-  from the processor, as both compilers turn them on again: `-march=amdfam10
-  -mno-abm -mabm` keeps LZCNT and POPCNT, and `-march=znver4 -mno-avx
-  -mavx512fp16` gets AVX-512 Foundation back but not VAES. bcc turns on
-  nothing the processor lacks there. Under GCC's
+  `-mG` that bcc does not implement (`-mabm`, `-mapxf`) gives back what G
+  and what it needs (what GCC's `-mG` sets, what LLVM implies from Clang's
+  `+G`) an earlier `-mno-` option took, from the processor, while what G
+  brings only by default stays as an option decided it, and a later `-mG`
+  or `-mno-G` cancels the earlier one of the pair, as GCC prunes them and
+  Clang keeps a name's last option (2026-12-30): `-march=amdfam10 -mno-abm
+  -mabm` keeps LZCNT and POPCNT, `-march=icelake-server -mno-lzcnt -mabm`
+  has no LZCNT, `-march=znver4 -mno-avx -mavx512fp16` gets AVX-512
+  Foundation back but not VAES, and `-mno-avx -mavx512fp16 -mno-avx512fp16`
+  has no AVX. bcc turns on nothing the processor lacks there, so GCC's
+  AVX10.1 of 256 bits after `-mno-avx` gives back AVX2 and not AVX-512,
+  whose 256-bit-only form bcc cannot give LLVM. Open items, as on main:
+  clang-cl leaves `__MMX__` defined after `-mno-mmx` (`/clang:-mno-mmx`
+  under `/arch:AVX512`), where clang-cl removes it, and the GNU drivers give
+  LLVM MMX after it; bcc refuses `-mno-sse`, `-mno-sse2`, `-mno-fxsr` and
+  `-mno-80387`, whose baseline its code uses; Clang's driver warns of and
+  accepts `-m3dnowa`, which bcc's Clang personality refuses; bcc accepts
+  GCC 15's positive `-mavx10.2` and `-mamx-fp8` under GCC's identity and
+  Clang's `-mevex512` under Clang's, which GCC 14 and Clang 23 refuse; and
+  GCC converts `_Float16` to `double` through `__extendhfdf2` where bcc,
+  with F16C or without AVX-512, widens through `float`, which gives the
+  same value. Under GCC's
   rules AVX-512 Foundation without AVX512VL (`-march=knl -mno-f16c`,
   `-mavx512f`) converts `_Float16` by calling libgcc (`__truncsfhf2`,
   `__extendhfsf2`) as GCC 14 does, though LLVM keeps F16C there. The other macros among those GCC and
