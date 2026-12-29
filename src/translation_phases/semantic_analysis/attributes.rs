@@ -56,6 +56,7 @@ mod alloc_size;
 mod availability;
 mod call_diagnostics;
 mod catalog;
+mod copy;
 mod counted_by;
 mod discard;
 mod dll;
@@ -355,6 +356,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 },
                 | catalog::Rule::Unsupported(capability) => Some(capability),
                 | catalog::Rule::Naked if !self.gcc_identity() => Some(UnsupportedAttribute::Naked),
+                | catalog::Rule::Copy => {
+                    self.note_copy(specifier, attribute);
+                    None
+                },
                 | catalog::Rule::Ignored => {
                     let name = self.context.string_cache.intern(attribute.name);
                     self.error(
@@ -593,6 +598,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         declarator: Declarator<'tu>,
         base: super::TypeId,
     ) {
+        if self.gcc_identity() {
+            self.note_copy_type_lists(declarator);
+        }
         for level in declarator.pointer.levels {
             self.check_extension_chain(level.attributes);
         }
@@ -1269,6 +1277,21 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
         }
         self.attributes.type_position = None;
+        // A list in a type position gives its attributes to that type,
+        // which a `copy` reads only where GCC reads that type
+        // (`copy/marks.rs`), not to the declaration.
+        if self.gcc_identity()
+            && let Subject::Function { binding, .. } | Subject::Object { binding, .. } = subject
+        {
+            let mut declared = ArenaVec::new_in(self.scratch);
+            declared.extend(
+                lists
+                    .iter()
+                    .copied()
+                    .filter(|&list| !typed.iter().any(|&(typed, _)| std::ptr::eq(typed, list))),
+            );
+            self.record_written_lists(binding, &declared);
+        }
         self.attributes.pointer_level = false;
         self.finish_optimize(subject);
         self.pragma_target_attribute(subject, false);

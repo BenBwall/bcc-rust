@@ -356,7 +356,6 @@ mod tests {
     /// `language-standards.md` lists.
     const REFUSED_OR_UNKNOWN: &[&str] = &[
         "callee_pop_aggregate_return",
-        "copy",
         "expected_throw",
         "fd_arg",
         "fd_arg_read",
