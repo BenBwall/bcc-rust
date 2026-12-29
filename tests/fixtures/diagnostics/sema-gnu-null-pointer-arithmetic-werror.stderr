@@ -1,0 +1,4 @@
+sema-gnu-null-pointer-arithmetic-werror.c:5:32: error: arithmetic on a null pointer treated as a cast from integer to pointer is a GNU extension [-Wgnu-null-pointer-arithmetic]
+    5 | int *f(void) { return (int *)0 + 1; }
+      |                                ^
+1 error generated.
