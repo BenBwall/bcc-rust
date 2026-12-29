@@ -137,6 +137,7 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             semantic_errors: 0,
             error_diagnostics: 0,
             hard_errors: 0,
+            tainted_errors: 0,
             scope_hard_errors: ArenaVec::new_in(scratch),
             member_indices: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             member_names: ArenaMap::with_hasher_in(FxBuildHasher, scratch),

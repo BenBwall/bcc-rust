@@ -193,9 +193,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 .iter()
                 .any(|association| self.parse_failed(association.expression))
         {
-            // The failing piece has reported its own error.
+            // The failing piece has reported its own error, or found one
+            // that a recovered region withheld beside the parser's.
             debug_assert!(
-                self.hard_errors != 0,
+                self.hard_errors != 0 || self.tainted_errors != 0,
                 "a selection's association failed silently"
             );
             return Self::expression_result(e, self.types.unknown());

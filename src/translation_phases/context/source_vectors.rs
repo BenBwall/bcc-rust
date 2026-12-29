@@ -476,16 +476,16 @@ impl Context<'_> {
 
     /// Whether the first token of `source` is spelled in one of bcc's
     /// embedded resource headers, whose macros may stand where the pinned
-    /// Clang's headers use a builtin or an inline function. An empty range
-    /// is in none.
+    /// Clang's headers use a builtin or an inline function: a file whose
+    /// text [`Self::read_source_file`] takes from the embedded headers. An
+    /// empty range is in none.
     pub(crate) fn spelled_in_resource_header(&self, source: SourceVectors) -> bool {
         if source.length() == 0 {
             return false;
         }
         let vector = self.first_source_vector(source);
-        let path = self.get_source_file(self.physical_source_file(vector.source_file_index));
-        path.starts_with(crate::headers::DIRECTORY)
-            || path.starts_with(crate::headers::WASI_DIRECTORY)
+        let file = self.physical_source_file(vector.source_file_index);
+        crate::headers::embedded_path(self.get_source_file(file)).is_some()
     }
 
     /// Whether a macro expansion produced the first token of `source` and a

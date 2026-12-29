@@ -356,6 +356,7 @@ impl Analyzer<'_, '_, '_> {
         name: Option<StringCacheId>,
     ) {
         if self.tainted {
+            self.tainted_errors += 1;
             return;
         }
         self.semantic_errors += 1;
@@ -457,6 +458,8 @@ impl Analyzer<'_, '_, '_> {
                 self.context
                     .classified_error(at, TranslationError::Semantic(error));
             }
+        } else {
+            self.tainted_errors += 1;
         }
     }
 

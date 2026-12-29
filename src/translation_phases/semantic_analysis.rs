@@ -2727,6 +2727,9 @@ struct Analyzer<'a, 'tu, 's> {
     /// Errors outside any warning group, which Clang's
     /// `DiagnosticErrorTrap` counts as unrecoverable.
     hard_errors:              usize,
+    /// The errors a recovered region withheld ([`Self::taint`]): each was
+    /// found, though the parser's error stands for it.
+    tainted_errors:           usize,
     /// [`Self::hard_errors`] when each scope began, by scope.
     scope_hard_errors:        ArenaVec<'s, usize>,
     member_indices:           ArenaMap<'s, (usize, StringCacheId), usize>,
