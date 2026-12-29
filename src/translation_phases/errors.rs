@@ -113,6 +113,13 @@ impl TranslationError<'_> {
             && error.severity_is_final
         {
             error.severity
+        } else if let Self::Semantic(error) = self
+            && let Some(severity) = error.extension_severity
+            && error.kind.attribute_group().is_some()
+        {
+            // Read in its group where it was written (`group_diagnostic`),
+            // so `-Wno-error=ignored-attributes` keeps global `-Werror` off.
+            severity
         } else if let Some(group) = self.group() {
             context
                 .configuration
