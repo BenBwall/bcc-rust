@@ -101,7 +101,9 @@ mod tests {
         // (or main's refusal), and no conflict diagnostic.
         if name.starts_with("outside.") {
             if stderr.contains("because it conflicts with") {
-                return Some(format!("{name}: bcc warns outside its measured world: {stderr}"));
+                return Some(format!(
+                    "{name}: bcc warns outside its measured world: {stderr}"
+                ));
             }
             let found = if output.status.success() {
                 let assembly = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
@@ -133,7 +135,10 @@ mod tests {
                 .filter_map(|(place, text)| {
                     let text = text.strip_prefix("error: ")?;
                     text.contains("because it conflicts with").then(|| {
-                        format!("error {place} {}", text.trim_end_matches(" [-Werror=attributes]"))
+                        format!(
+                            "error {place} {}",
+                            text.trim_end_matches(" [-Werror=attributes]")
+                        )
                     })
                 })
                 .collect();

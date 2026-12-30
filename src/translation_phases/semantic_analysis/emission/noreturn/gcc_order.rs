@@ -251,10 +251,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             self.report_conflicts(declarator, previous, &conflicts);
         }
         let merged = earlier.map_or(current, |earlier| earlier.merge(current));
-        _ = self.functions.emission.gcc_applied.insert(
-            binding,
-            GccEntity::Inside(merged),
-        );
+        _ = self
+            .functions
+            .emission
+            .gcc_applied
+            .insert(binding, GccEntity::Inside(merged));
         Some((merged, last))
     }
 
@@ -616,7 +617,9 @@ impl<'tu> GccIndex<'_> {
                                         type_expressions(
                                             scratch,
                                             Typed::Specifiers(declaration.declaration_specifiers),
-                                            &mut |expression| work.push(Walk::Expression(expression)),
+                                            &mut |expression| {
+                                                work.push(Walk::Expression(expression))
+                                            },
                                         );
                                     },
                                     | BlockItem::FunctionDefinition(definition) => {
@@ -718,10 +721,11 @@ fn type_expressions<'tu>(
                 }
             },
             | Typed::Specifiers(specifiers) => match specifiers.type_specifiers {
-                | TypeSpecifiers::Extended(&ExtendedType::Typeof { operand, .. }) => match operand {
-                    | SyntaxOperand::Expression(expression) => push(expression),
-                    | SyntaxOperand::Type(name) => work.push(Typed::Name(name)),
-                },
+                | TypeSpecifiers::Extended(&ExtendedType::Typeof { operand, .. }) =>
+                    match operand {
+                        | SyntaxOperand::Expression(expression) => push(expression),
+                        | SyntaxOperand::Type(name) => work.push(Typed::Name(name)),
+                    },
                 | TypeSpecifiers::StructOrUnion(specifier) =>
                     for member in specifier.struct_declaration_list.iter().flatten() {
                         work.push(Typed::Specifiers(DeclarationSpecifiers {
