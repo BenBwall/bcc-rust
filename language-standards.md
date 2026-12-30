@@ -7671,14 +7671,19 @@ which its `arch=` refuses, those its `-march=` macros name.
   refuses), and Clang's `__AVX10_2_512__` (`-march=novalake -mno-adx`).
   Open items in the option handling, as on main (2026-12-30): bcc's
   command line and drivers implement `-mno-F` only for the 45 features of
-  the command line, and the GNU drivers drop the `-mno-` options of the
-  others silently, so `-march=diamondrapids -mno-apxf` is taken without
-  effect (a plain function gets LLVM's generic x86-64 target machine with
-  no APX in its feature string either way), and `-mno-amx-tile`, `-mno-uintr` and their kind leave the
-  processor's feature on; bcc's own command line refuses those options and
-  GCC 14's Xeon Phi ones (`-mno-avx512er`), and Clang's personality
-  `-mno-3dnow`, which the references take; a `-mG` bcc does not implement
-  (`-mabm`) is ignored with a warning wherever it stands; clang-cl leaves
+  the command line. The GNU drivers take the `-mno-` options of the
+  others without a warning, and such an option cancels only an earlier
+  `-mF` on the same command line (`-muintr -mno-uintr` defines no
+  `__UINTR__`, as in both references): it takes nothing from the
+  processor, so `-march=diamondrapids -mno-apxf` is taken without effect
+  (a plain function gets LLVM's generic x86-64 target machine with no APX
+  in its feature string either way), and `-mno-amx-tile`, `-mno-uintr`
+  and their kind leave the processor's feature on. bcc's own command
+  line refuses those options and GCC 14's Xeon Phi ones
+  (`-mno-avx512er`), and Clang's personality `-mno-3dnow`, which the
+  references take; `--gcc-mode` ignores a `-mG` bcc does not
+  implement (`-mabm`) with a warning wherever it stands, where
+  `--compiler-identity=gcc` refuses it and GCC 14 takes it; clang-cl leaves
   `__MMX__` defined after `-mno-mmx`, where clang-cl removes it, and the
   GNU drivers give LLVM MMX after it; bcc refuses `-mno-sse`, `-mno-sse2`,
   `-mno-fxsr` and `-mno-80387`, whose baseline its code uses; `--gcc-mode`
@@ -7774,8 +7779,9 @@ which its `arch=` refuses, those its `-march=` macros name.
   the names come from GCC's own `--help=target` (2026-12-27), so `no-abm`,
   `no-sse4a`, `no-3dnow` and the options that choose code
   (`no-align-stringops`) are measured too, and bcc reports GCC's error
-  where GCC refuses (`no-default`, `no-general-regs-only`); the measured
-  lists skip GCC's `no-sse4`, a recorded gap: GCC 14 reads it in a
+  where GCC refuses (`no-default`, `no-general-regs-only`); the unit test
+  that compares bcc with `gcc-pragma.list` skips GCC's `no-sse4` cells,
+  which the fixture keeps, a recorded gap: GCC 14 reads it in a
   `target` or pragma as `sse4` (its `OPT_msse4` handler ignores the
   negation) and emits `popcnt` and `crc32` there, while bcc turns SSE4.1
   off as `-mno-sse4` does on GCC's command line and `no-sse4` under Clang

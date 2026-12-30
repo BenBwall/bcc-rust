@@ -1,8 +1,11 @@
 # The feature macros GCC 14 or Clang 23 define for some processor that bcc
-# leaves undefined, each with the header whose intrinsics the macro promises
-# and bcc's headers lack (Clang's name, or GCC's where Clang has none). Code
-# tests these macros to include that header or call its intrinsics, so bcc
-# defines none of them until its headers give the intrinsics. Every other
+# leaves undefined for it, each with the header whose intrinsics the macro
+# promises and bcc's headers lack (Clang's name, or GCC's where Clang has
+# none). Code tests these macros to include that header or call its
+# intrinsics, so no processor (`-march=` or `arch=`) brings them in bcc
+# until its headers give the intrinsics. This is about processor defaults:
+# an explicit option the GNU drivers pass on still defines its macro, as the
+# references do (`-muintr` defines `__UINTR__`). Every other
 # feature macro of `{gcc,clang}.list`, `{gcc,clang}-without.list` and
 # `gcc-pragma.list` is compared with the reference exactly; the tests fail
 # when this list names a macro bcc defines or a macro no fixture leaves out,
