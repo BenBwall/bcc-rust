@@ -33,6 +33,7 @@
 //! Under GCC's rules, where GCC's order of applying a function's attributes
 //! was measured, the attributes GCC applies decide instead (`gcc_order.rs`).
 
+mod gcc_builtins;
 mod gcc_order;
 
 use gcc_order::Tracked;

@@ -67,6 +67,11 @@
 //! GNU extension: GCC manual, "Common Function Attributes", `noreturn`,
 //! `const`, `pure`, `copy`; "Attribute Syntax".
 
+use super::super::labels::{
+    Step as Walk,
+    expression_children,
+    statement_children,
+};
 use super::super::super::{
     Analyzer,
     AttributeSpecifier,
@@ -96,10 +101,16 @@ use crate::{
                 DeclarationSpecifiers,
                 Declarator,
                 DirectDeclarator,
+                TypeQualifiers,
                 TypeSpecifiers,
             },
             syntax::{
+                BlockItem,
+                ExpressionType,
                 ExternalDeclaration,
+                ForInitializer,
+                Statement,
+                StatementType,
                 StorageClass,
             },
         },
@@ -134,31 +145,22 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let mut index = GccIndex {
             last:    ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, self.scratch),
             defined: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, self.scratch),
+            block:   ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, self.scratch),
         };
-        let mut blocks = ArenaVec::new_in(self.scratch);
         for &root in roots {
             match root {
                 | ExternalDeclaration::Declaration(declaration)
                 | ExternalDeclaration::RecoveredDeclaration(declaration) =>
                     for init in declaration.init_declarators.as_slice() {
-                        index.declares(init.declarator);
+                        index.declares(init.declarator, false);
                     },
                 | ExternalDeclaration::FunctionDefinition(definition)
                 | ExternalDeclaration::RecoveredFunctionDefinition(definition) => {
-                    index.declares(definition.declarator);
+                    index.declares(definition.declarator, false);
                     if let Some(name) = definition.declarator.identifier() {
                         _ = index.defined.insert(name.name, ());
                     }
-                    super::super::labels::block_declarations(
-                        self.scratch,
-                        definition.body,
-                        |declaration| blocks.push(declaration),
-                    );
-                    for declaration in blocks.drain(..) {
-                        for init in declaration.init_declarators.as_slice() {
-                            index.declares(init.declarator);
-                        }
-                    }
+                    index.blocks(self.scratch, definition.body);
                 },
                 | _ => {},
             }
@@ -187,7 +189,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 name.source_vectors.arena_tag(),
                 name.source_vectors.start_index(),
             ));
-        let defined = index.defined.contains_key(&name.name);
+        // A function the unit defines (GCC learns from its body), declares
+        // at block scope (GCC links block-scope declarations its own way),
+        // or GCC declares itself as a builtin (with attributes no
+        // declaration shows), and any declaration in a unit with an error.
+        let defined = index.defined.contains_key(&name.name)
+            || index.block.contains_key(&name.name)
+            || self.semantic_errors != 0
+            || super::gcc_builtins::GCC_BUILTINS
+                .binary_search(&self.context.string_cache.at(name.name))
+                .is_ok();
         let earlier = match previous {
             | None => None,
             | Some(previous) => match self.functions.emission.gcc_applied.get(&previous) {
@@ -277,9 +288,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         declarator: Declarator<'tu>,
     ) -> Option<ArenaVec<'s, Step>> {
         let block = self.scopes[self.bindings[binding].scope].kind != ScopeKind::File;
+        // Measured: no storage class or `extern`, a `const` qualifier at
+        // most, `_Noreturn` but not `inline`.
         if !matches!(spec.storage_class, None | Some(StorageClass::Extern))
+            || spec.auto_with_storage_class
             || spec.implicit_int
             || spec.function_specifiers.is_inline
+            || !(spec.type_qualifiers.is_empty() || spec.type_qualifiers == TypeQualifiers::CONST)
             || !basic_type(spec.type_specifiers)
         {
             return None;
@@ -309,6 +324,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let levels = declarator.pointer.levels.as_slice();
         let mut passed: ArenaVec<'s, Step> = ArenaVec::new_in(self.scratch);
         for (number, level) in levels.iter().enumerate() {
+            // Measured: a `const` qualifier at most after a `*`.
+            if !(level.qualifiers.is_empty() || level.qualifiers == TypeQualifiers::CONST) {
+                return None;
+            }
             let lists = only_attributes(self.scratch, level.attributes)?;
             let place = if number + 1 == levels.len() {
                 Place::Passed
@@ -403,14 +422,37 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         parameters: &[TypeId],
     ) -> Option<Step> {
         let bare = attribute.arguments.is_none();
-        if list.syntax == AttributeSyntax::Standard && attribute.namespace.is_none() {
-            return match attribute.name {
-                | "noreturn" | "Noreturn" if bare => Some(Step::StandardNoreturn),
-                | _ => None,
-            };
-        }
-        if !matches!(attribute.namespace, None | Some("gnu")) {
-            return None;
+        // Only the spellings the table measures: `[[noreturn]]`, `[[gnu::x]]`
+        // and GNU `x` or `__x__`.
+        let spelled = |index: usize| {
+            list.tokens
+                .get(index)
+                .map(|token| self.context.string_cache.at(token.contents))
+        };
+        let raw = spelled(attribute.index)?;
+        match (list.syntax, attribute.namespace) {
+            | (AttributeSyntax::Standard, None) =>
+                return (raw == "noreturn" && bare).then_some(Step::StandardNoreturn),
+            | (AttributeSyntax::Standard, Some("gnu")) => {
+                // `gnu` before `::`, which may stand as two `:` tokens.
+                let scope = match attribute.index.checked_sub(1).and_then(spelled) {
+                    | Some("::") => attribute.index.checked_sub(2),
+                    | Some(":") if attribute.index.checked_sub(2).and_then(spelled) == Some(":") =>
+                        attribute.index.checked_sub(3),
+                    | _ => None,
+                };
+                let namespace = scope.and_then(spelled);
+                if namespace != Some("gnu") || raw != attribute.name {
+                    return None;
+                }
+            },
+            | (AttributeSyntax::Gnu, None) => {
+                let reserved = raw.strip_prefix("__").and_then(|raw| raw.strip_suffix("__"));
+                if raw != attribute.name && reserved != Some(attribute.name) {
+                    return None;
+                }
+            },
+            | _ => return None,
         }
         if let Some(tracked) = Tracked::named(attribute.name) {
             let valid = match tracked {
@@ -531,14 +573,21 @@ pub(in crate::translation_phases::semantic_analysis) struct GccIndex<'s> {
     /// name.
     last:    ArenaMap<'s, StringCacheId, (u32, u32)>,
     defined: ArenaMap<'s, StringCacheId, ()>,
+    /// The names some block-scope declaration or nested function
+    /// definition declares.
+    block:   ArenaMap<'s, StringCacheId, ()>,
 }
 
 impl GccIndex<'_> {
-    /// Records the name `declarator` declares, as declared there.
-    fn declares(&mut self, declarator: Declarator<'_>) {
+    /// Records the name `declarator` declares, as declared there, at block
+    /// scope or not.
+    fn declares(&mut self, declarator: Declarator<'_>, block: bool) {
         let Some(name) = declarator.identifier() else {
             return;
         };
+        if block {
+            _ = self.block.insert(name.name, ());
+        }
         let at = (
             name.source_vectors.arena_tag(),
             name.source_vectors.start_index(),
@@ -554,6 +603,62 @@ impl GccIndex<'_> {
     }
 }
 
+impl<'tu> GccIndex<'_> {
+    /// Records the declarations in function body `body`: in its blocks,
+    /// `for` initializers and statement expressions, and nested function
+    /// definitions and their bodies.
+    fn blocks(&mut self, scratch: &crate::util::bump::Bump, body: &'tu Statement<'tu>) {
+        let mut work: ArenaVec<'_, Walk<'tu>> = ArenaVec::new_in(scratch);
+        work.push(Walk::Enter(body));
+        while let Some(step) = work.pop() {
+            match step {
+                | Walk::Enter(statement) => {
+                    match statement.kind {
+                        | StatementType::Compound { items } =>
+                            for item in items {
+                                match *item {
+                                    | BlockItem::Declaration(declaration) =>
+                                        for init in declaration.init_declarators.as_slice() {
+                                            self.declares(init.declarator, true);
+                                        },
+                                    | BlockItem::FunctionDefinition(definition) => {
+                                        self.declares(definition.declarator, true);
+                                        work.push(Walk::Enter(definition.body));
+                                    },
+                                    | BlockItem::Statement(_) => {},
+                                }
+                            },
+                        | StatementType::Declaration(declaration) =>
+                            for init in declaration.init_declarators.as_slice() {
+                                self.declares(init.declarator, true);
+                            },
+                        | StatementType::For(for_loop) => {
+                            if let Some(ForInitializer::Declaration(declaration)) =
+                                for_loop.initializer
+                            {
+                                for init in declaration.init_declarators.as_slice() {
+                                    self.declares(init.declarator, true);
+                                }
+                            }
+                        },
+                        | _ => {},
+                    }
+                    statement_children(scratch, statement, |child| work.push(child));
+                },
+                | Walk::Expression(expression) =>
+                    if let ExpressionType::StatementExpression(statement) = expression.kind {
+                        work.push(Walk::Enter(statement));
+                    } else {
+                        expression_children(scratch, expression, |child| {
+                            work.push(Walk::Expression(child));
+                        });
+                    },
+                | Walk::EnterSwitch(_) | Walk::Exit(_) => {},
+            }
+        }
+    }
+}
+
 /// What GCC's order knows of a function's declarations so far: nothing, as
 /// one lies outside the closed world, or what GCC applied and whether its
 /// last declaration in the unit has been read.
@@ -563,15 +668,41 @@ pub(in crate::translation_phases::semantic_analysis) enum GccEntity {
     Inside { applied: Applied, last: bool },
 }
 
-/// Whether `specifiers` names a basic type, which the measurements cover.
+/// Whether `specifiers` names a basic type the `result.` cases measured.
 const fn basic_type(specifiers: TypeSpecifiers<'_>) -> bool {
-    !matches!(
+    matches!(
         specifiers,
-        TypeSpecifiers::Empty
-            | TypeSpecifiers::Extended(_)
-            | TypeSpecifiers::StructOrUnion(_)
-            | TypeSpecifiers::Enum(_)
-            | TypeSpecifiers::TypedefName(_)
+        TypeSpecifiers::Void
+            | TypeSpecifiers::Char
+            | TypeSpecifiers::SignedChar
+            | TypeSpecifiers::UnsignedChar
+            | TypeSpecifiers::Short
+            | TypeSpecifiers::SignedShort
+            | TypeSpecifiers::UnsignedShort
+            | TypeSpecifiers::ShortInt
+            | TypeSpecifiers::SignedShortInt
+            | TypeSpecifiers::UnsignedShortInt
+            | TypeSpecifiers::Int
+            | TypeSpecifiers::SignedInt
+            | TypeSpecifiers::UnsignedInt
+            | TypeSpecifiers::Signed
+            | TypeSpecifiers::Unsigned
+            | TypeSpecifiers::Long
+            | TypeSpecifiers::SignedLong
+            | TypeSpecifiers::UnsignedLong
+            | TypeSpecifiers::LongInt
+            | TypeSpecifiers::SignedLongInt
+            | TypeSpecifiers::UnsignedLongInt
+            | TypeSpecifiers::LongLong
+            | TypeSpecifiers::SignedLongLong
+            | TypeSpecifiers::UnsignedLongLong
+            | TypeSpecifiers::LongLongInt
+            | TypeSpecifiers::SignedLongLongInt
+            | TypeSpecifiers::UnsignedLongLongInt
+            | TypeSpecifiers::Float
+            | TypeSpecifiers::Double
+            | TypeSpecifiers::LongDouble
+            | TypeSpecifiers::Bool
     )
 }
 

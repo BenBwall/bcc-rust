@@ -39,7 +39,7 @@ pub(in crate::translation_phases::semantic_analysis) struct WrittenAttribute<'a>
     pub(in crate::translation_phases::semantic_analysis) name: &'a str,
     /// The name's position in the specifier's tokens, which keys parsed
     /// argument expressions.
-    pub(super) index: usize,
+    pub(in crate::translation_phases::semantic_analysis) index: usize,
     /// The tokens between the argument parentheses, if there are any.
     pub(in crate::translation_phases::semantic_analysis) arguments: Option<&'a [Token]>,
     pub(super) source: SourceVectors,
