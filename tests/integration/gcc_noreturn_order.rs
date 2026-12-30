@@ -72,6 +72,11 @@ mod tests {
         let expected: Vec<&str> = rows
             .filter(|row| row.starts_with("note ") || row.contains("because it conflicts with"))
             .collect();
+        let errors: Vec<&str> = expected
+            .iter()
+            .copied()
+            .filter(|row| row.starts_with("error "))
+            .collect();
         let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
             .args([
                 "--target=x86_64-unknown-linux-gnu",
@@ -92,6 +97,49 @@ mod tests {
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
+        // Outside bcc's closed world bcc keeps its own rule: main's verdict
+        // (or main's refusal), and no conflict diagnostic.
+        if name.starts_with("outside.") {
+            if stderr.contains("because it conflicts with") {
+                return Some(format!("{name}: bcc warns outside its measured world: {stderr}"));
+            }
+            let found = if output.status.success() {
+                let assembly = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
+                let body = assembly
+                    .split("\nh:\n")
+                    .nth(1)
+                    .and_then(|rest| rest.split(".size\th,").next());
+                match body {
+                    | Some(body) if body.contains("$42") => "returns",
+                    | Some(_) => "noreturn",
+                    | None => return Some(format!("{name}: no body of `h` in bcc's assembly")),
+                }
+            } else {
+                "rejected"
+            };
+            let own = OUTSIDE
+                .lines()
+                .find_map(|line| line.strip_prefix(name)?.strip_prefix(' '));
+            return (own != Some(found)).then(|| {
+                format!("{name}: bcc {found} outside its measured world, its own rule {own:?}")
+            });
+        }
+        // A conflict GCC makes an error (`#pragma GCC diagnostic error`):
+        // bcc refuses the unit with the same errors.
+        if verdict == "verdict rejected" {
+            let found: Vec<String> = stderr
+                .lines()
+                .filter_map(diagnostic)
+                .filter_map(|(place, text)| {
+                    let text = text.strip_prefix("error: ")?;
+                    text.contains("because it conflicts with").then(|| {
+                        format!("error {place} {}", text.trim_end_matches(" [-Werror=attributes]"))
+                    })
+                })
+                .collect();
+            return (output.status.success() || found != errors)
+                .then(|| format!("{name}: GCC rejects it {errors:?}, bcc {found:?}\n{stderr}"));
+        }
         if !output.status.success() {
             return Some(format!("{name}: bcc refuses it: {stderr}"));
         }
@@ -127,22 +175,6 @@ mod tests {
             {
                 warnings.push(format!("note {place} {text}"));
             }
-        }
-        // Outside bcc's closed world bcc keeps its own rule: main's verdict,
-        // and no conflict warning.
-        if name.starts_with("outside.") {
-            if !warnings.is_empty() {
-                return Some(format!(
-                    "{name}: bcc warns outside its measured world: {warnings:?}"
-                ));
-            }
-            let own = OUTSIDE
-                .lines()
-                .find_map(|line| line.strip_prefix(name)?.strip_prefix(' '));
-            let found = found.trim_start_matches("verdict ");
-            return (own != Some(found)).then(|| {
-                format!("{name}: bcc {found} outside its measured world, its own rule {own:?}")
-            });
         }
         (found != verdict || warnings != expected).then(|| {
             format!("{name}: GCC {verdict} {expected:?}, bcc {found} {warnings:?}\n{source}")

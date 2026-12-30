@@ -373,6 +373,22 @@ def outside_cases():
     yield "volatile_result", "__attribute__((noreturn)) extern volatile int f(int) __attribute__((const));\n" + USE
     yield "restrict_pointer", "__attribute__((noreturn)) extern char * restrict f(int) __attribute__((malloc));\n" + USE
     yield "complex_result", "__attribute__((noreturn)) extern _Complex double f(int) __attribute__((const));\n" + USE
+    yield "enum_parameter", (
+        "enum E { E0 };\nint f(enum E) __attribute__((pure, noreturn));\nint h(void) { f(E0); return 42; }\n")
+    yield "copy_rejected_own", (
+        "extern void *g(int) __attribute__((const, noreturn));\n"
+        "void *f(int n) __attribute__((alloc_size(1), copy(g), noreturn));\nint h(void) { f(1); return 42; }\n")
+    yield "copy_source_order", (
+        "extern void *g(int n) __attribute__((const, cold, noreturn));\n"
+        "void * __attribute__((alloc_align(1))) f(int n) __attribute__((copy(g), noreturn));\n"
+        "int h(void) { f(1); return 42; }\n")
+    yield "copy_order_warning", (
+        "extern void * __attribute__((const)) g(int n) __attribute__((returns_twice));\n"
+        "void * __attribute__((alloc_align(1))) f(int n) __attribute__((copy(g)));\n"
+        "int h(void) { f(1); return 42; }\n")
+    yield "longjmp", (
+        "typedef long jmp_buf[8];\nvoid longjmp(jmp_buf, int);\njmp_buf b;\n"
+        "int h(void) { longjmp(b, 1); return 42; }\n")
     yield "asm_label", "extern int f(int) __asm__(\"g\") __attribute__((const, noreturn));\n" + USE
 
 
@@ -426,11 +442,44 @@ def cases():
         family, _, name = key.partition(".")
         if family == "extra" and name in OUTSIDE_EXTRAS:
             key = "outside." + key
-        # A function declared at block scope lies outside bcc's world.
-        elif "@block" in key:
+        # A function declared at block scope, or a unit that spells `copy`,
+        # lies outside bcc's world.
+        elif "@block" in key or "copy(" in text:
             key = "outside." + key
         renamed.append((key, text))
-    return renamed + [("outside." + key, text) for key, text in outside_cases()]
+    return renamed + list(pragma_cases()) + [("outside." + key, text) for key, text in outside_cases()]
+
+
+# Declarations GCC warns about, for the `pragma.` cases.
+PRAGMA_DECLARATIONS = {
+    "pure": "int f(int) __attribute__((noreturn, pure));",
+    "earlier": "extern int f(int) __attribute__((const));\nextern int f(int) __attribute__((noreturn));",
+    "pointer": "extern char * __attribute__((noreturn)) f(int) __attribute__((malloc));",
+}
+PRAGMAS = {
+    "ignored": ("#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored \"-Wattributes\"\n",
+                "#pragma GCC diagnostic pop\n"),
+    "error": ("#pragma GCC diagnostic push\n#pragma GCC diagnostic error \"-Wattributes\"\n",
+              "#pragma GCC diagnostic pop\n"),
+    "warning": ("#pragma GCC diagnostic error \"-Wattributes\"\n#pragma GCC diagnostic warning \"-Wattributes\"\n",
+                ""),
+    "popped": ("#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored \"-Wattributes\"\n"
+               "#pragma GCC diagnostic pop\n", ""),
+    "after": ("", "#pragma GCC diagnostic ignored \"-Wattributes\"\n"),
+}
+
+
+def pragma_cases():
+    """`#pragma GCC diagnostic` around declarations GCC warns about: GCC's
+    state where the declaration stands decides silence, warning or error."""
+    # Review 4's reproducer: the pragma pops after the use.
+    yield "pragma.review", (
+        "#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored \"-Wattributes\"\n"
+        "int f(void) __attribute__((noreturn, pure));\nint h(void) { f(); return 42; }\n"
+        "#pragma GCC diagnostic pop\n")
+    for declaration, text in PRAGMA_DECLARATIONS.items():
+        for pragma, (before, after) in PRAGMAS.items():
+            yield f"pragma.{declaration}.{pragma}", before + text + "\n" + after + USE
 
 
 def measure(item):
@@ -438,7 +487,10 @@ def measure(item):
     out = subprocess.run([ARGS.gcc, *OPTIONS], input=text, capture_output=True, text=True,
                          env={**os.environ, "LC_ALL": "C"})
     if out.returncode != 0:
-        return key, text, "rejected", []
+        # GCC's errors from `-Werror=attributes` (a pragma's `error`).
+        errors = [f"{m.group(1)}:{m.group(2)} {m.group(3)}" for m in
+                  re.finditer(r"<stdin>:(\d+):(\d+): error: (.*) \[-Werror=attributes\]$", out.stderr, re.M)]
+        return key, text, "rejected", ["error " + error for error in errors]
     body = re.search(r"^h:\n(.*?)^\s*\.size\s+h,", out.stdout, re.S | re.M)
     if not body:
         FAILURES.append(f"{key}: no h in GCC's assembly")
@@ -466,7 +518,7 @@ def check(key, text, verdict, warnings):
     otherwise. A `copy`, `_Noreturn` or `[[noreturn]]` decides without a
     warning, and the `class.` cases decide by the attribute they probe."""
     if ("_Noreturn" in text or "[[noreturn]]" in text or "copy(" in text
-            or key.startswith(("class.", "pass.", "outside."))):
+            or key.startswith(("class.", "pass.", "outside.", "pragma."))):
         return
     written = len(re.findall(r"\b(?:__)?noreturn(?:__)?\b", text))
     ignored = sum(1 for w in warnings if " note: " not in w and IGNORED_NORETURN.search(w))
@@ -480,7 +532,8 @@ def render():
         results = list(pool.map(measure, cases()))
     blocks = []
     for key, text, verdict, warnings in results:
-        lines = "".join(f"note {w.replace(' note: ', ' ', 1)}\n" if " note: " in w else f"warning {w}\n"
+        lines = "".join(f"{w}\n" if w.startswith("error ") else
+                        f"note {w.replace(' note: ', ' ', 1)}\n" if " note: " in w else f"warning {w}\n"
                         for w in warnings)
         blocks.append(f"=== {key}\n{text}--- gcc\nverdict {verdict}\n{lines}")
     return "".join(blocks)

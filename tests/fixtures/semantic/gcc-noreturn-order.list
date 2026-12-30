@@ -25616,7 +25616,7 @@ int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
-=== extra.copy_follow_up
+=== outside.extra.copy_follow_up
 __attribute__((const)) int s(int);
 int f(int) __attribute__((copy(s), noreturn));
 int h(int n) { f(n); return 42; }
@@ -26162,7 +26162,7 @@ int h(int n) { f(n, 0); return 42; }
 verdict returns
 warning 2:1 'cleanup' attribute ignored
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
-=== class.gnu.copy_c
+=== outside.class.gnu.copy_c
 void c(char **);
 extern char **f(int n, char *p) __attribute__((copy(c))) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -26631,7 +26631,7 @@ int h(int n) { f(n, 0); return 42; }
 verdict returns
 warning 2:1 'cleanup' attribute ignored
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
-=== outside.pass.gnu.copy_c
+=== outside.outside.pass.gnu.copy_c
 void c(char **);
 extern char * * __attribute__((copy(c))) f(int n, char *p) __attribute__((warn_unused_result)) __attribute__((noreturn));
 int h(int n) { f(n, 0); return 42; }
@@ -26755,25 +26755,25 @@ int h(int n) { f(n, 0); return 42; }
 --- gcc
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
-=== copy.int.noreturn.plain
+=== outside.copy.int.noreturn.plain
 __attribute__((noreturn)) int s(int);
 int f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.int.noreturn.then_noreturn
+=== outside.copy.int.noreturn.then_noreturn
 __attribute__((noreturn)) int s(int);
 int f(int) __attribute__((copy(s), noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.int.noreturn.noreturn_then
+=== outside.copy.int.noreturn.noreturn_then
 __attribute__((noreturn)) int s(int);
 int f(int) __attribute__((noreturn, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.int.noreturn.const_then
+=== outside.copy.int.noreturn.const_then
 __attribute__((noreturn)) int s(int);
 int f(int) __attribute__((const, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -26781,27 +26781,27 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 note 1:31 previous declaration here
-=== copy.int.noreturn.then_const
+=== outside.copy.int.noreturn.then_const
 __attribute__((noreturn)) int s(int);
 int f(int) __attribute__((copy(s), const));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 2:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
-=== copy.int.noreturn.leading
+=== outside.copy.int.noreturn.leading
 __attribute__((noreturn)) int s(int);
 __attribute__((copy(s))) int f(int) __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.int.noreturn.earlier_const
+=== outside.copy.int.noreturn.earlier_const
 __attribute__((noreturn)) int s(int);
 int f(int) __attribute__((const));
 int f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.int.noreturn.result_then
+=== outside.copy.int.noreturn.result_then
 __attribute__((noreturn)) int s(int);
 int f(int) __attribute__((warn_unused_result, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -26809,99 +26809,99 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
 note 1:31 previous declaration here
-=== copy.int.noreturn.then_result
+=== outside.copy.int.noreturn.then_result
 __attribute__((noreturn)) int s(int);
 int f(int) __attribute__((copy(s), warn_unused_result));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 2:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
-=== copy.int.noreturn.leading_alone
+=== outside.copy.int.noreturn.leading_alone
 __attribute__((noreturn)) int s(int);
 __attribute__((copy(s))) int f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.int.keyword.plain
+=== outside.copy.int.keyword.plain
 _Noreturn int s(int);
 int f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.int.keyword.then_noreturn
+=== outside.copy.int.keyword.then_noreturn
 _Noreturn int s(int);
 int f(int) __attribute__((copy(s), noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.int.keyword.noreturn_then
+=== outside.copy.int.keyword.noreturn_then
 _Noreturn int s(int);
 int f(int) __attribute__((noreturn, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.int.keyword.const_then
+=== outside.copy.int.keyword.const_then
 _Noreturn int s(int);
 int f(int) __attribute__((const, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.int.keyword.then_const
+=== outside.copy.int.keyword.then_const
 _Noreturn int s(int);
 int f(int) __attribute__((copy(s), const));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.int.keyword.leading
+=== outside.copy.int.keyword.leading
 _Noreturn int s(int);
 __attribute__((copy(s))) int f(int) __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.int.keyword.earlier_const
+=== outside.copy.int.keyword.earlier_const
 _Noreturn int s(int);
 int f(int) __attribute__((const));
 int f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.int.keyword.result_then
+=== outside.copy.int.keyword.result_then
 _Noreturn int s(int);
 int f(int) __attribute__((warn_unused_result, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.int.keyword.then_result
+=== outside.copy.int.keyword.then_result
 _Noreturn int s(int);
 int f(int) __attribute__((copy(s), warn_unused_result));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.int.keyword.leading_alone
+=== outside.copy.int.keyword.leading_alone
 _Noreturn int s(int);
 __attribute__((copy(s))) int f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.int.std.plain
+=== outside.copy.int.std.plain
 [[noreturn]] int s(int);
 int f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.int.std.then_noreturn
+=== outside.copy.int.std.then_noreturn
 [[noreturn]] int s(int);
 int f(int) __attribute__((copy(s), noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.int.std.noreturn_then
+=== outside.copy.int.std.noreturn_then
 [[noreturn]] int s(int);
 int f(int) __attribute__((noreturn, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.int.std.const_then
+=== outside.copy.int.std.const_then
 [[noreturn]] int s(int);
 int f(int) __attribute__((const, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -26909,27 +26909,27 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 note 1:18 previous declaration here
-=== copy.int.std.then_const
+=== outside.copy.int.std.then_const
 [[noreturn]] int s(int);
 int f(int) __attribute__((copy(s), const));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 2:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
-=== copy.int.std.leading
+=== outside.copy.int.std.leading
 [[noreturn]] int s(int);
 __attribute__((copy(s))) int f(int) __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.int.std.earlier_const
+=== outside.copy.int.std.earlier_const
 [[noreturn]] int s(int);
 int f(int) __attribute__((const));
 int f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.int.std.result_then
+=== outside.copy.int.std.result_then
 [[noreturn]] int s(int);
 int f(int) __attribute__((warn_unused_result, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -26937,33 +26937,33 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
 note 1:18 previous declaration here
-=== copy.int.std.then_result
+=== outside.copy.int.std.then_result
 [[noreturn]] int s(int);
 int f(int) __attribute__((copy(s), warn_unused_result));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 2:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
-=== copy.int.std.leading_alone
+=== outside.copy.int.std.leading_alone
 [[noreturn]] int s(int);
 __attribute__((copy(s))) int f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.int.const.plain
+=== outside.copy.int.const.plain
 __attribute__((const)) int s(int);
 int f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.const.then_noreturn
+=== outside.copy.int.const.then_noreturn
 __attribute__((const)) int s(int);
 int f(int) __attribute__((copy(s), noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
-=== copy.int.const.noreturn_then
+=== outside.copy.int.const.noreturn_then
 __attribute__((const)) int s(int);
 int f(int) __attribute__((noreturn, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -26971,19 +26971,19 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
 note 1:28 previous declaration here
-=== copy.int.const.const_then
+=== outside.copy.int.const.const_then
 __attribute__((const)) int s(int);
 int f(int) __attribute__((const, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.const.then_const
+=== outside.copy.int.const.then_const
 __attribute__((const)) int s(int);
 int f(int) __attribute__((copy(s), const));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.const.leading
+=== outside.copy.int.const.leading
 __attribute__((const)) int s(int);
 __attribute__((copy(s))) int f(int) __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
@@ -26991,53 +26991,53 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
 note 1:28 previous declaration here
-=== copy.int.const.earlier_const
+=== outside.copy.int.const.earlier_const
 __attribute__((const)) int s(int);
 int f(int) __attribute__((const));
 int f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.const.result_then
+=== outside.copy.int.const.result_then
 __attribute__((const)) int s(int);
 int f(int) __attribute__((warn_unused_result, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.const.then_result
+=== outside.copy.int.const.then_result
 __attribute__((const)) int s(int);
 int f(int) __attribute__((copy(s), warn_unused_result));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.const.leading_alone
+=== outside.copy.int.const.leading_alone
 __attribute__((const)) int s(int);
 __attribute__((copy(s))) int f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.noreturn_const.plain
+=== outside.copy.int.noreturn_const.plain
 __attribute__((noreturn, const)) int s(int);
 int f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
-=== copy.int.noreturn_const.then_noreturn
+=== outside.copy.int.noreturn_const.then_noreturn
 __attribute__((noreturn, const)) int s(int);
 int f(int) __attribute__((copy(s), noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
-=== copy.int.noreturn_const.noreturn_then
+=== outside.copy.int.noreturn_const.noreturn_then
 __attribute__((noreturn, const)) int s(int);
 int f(int) __attribute__((noreturn, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
-=== copy.int.noreturn_const.const_then
+=== outside.copy.int.noreturn_const.const_then
 __attribute__((noreturn, const)) int s(int);
 int f(int) __attribute__((const, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -27046,7 +27046,7 @@ verdict noreturn
 warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 note 1:38 previous declaration here
-=== copy.int.noreturn_const.then_const
+=== outside.copy.int.noreturn_const.then_const
 __attribute__((noreturn, const)) int s(int);
 int f(int) __attribute__((copy(s), const));
 int h(int n) { f(n); return 42; }
@@ -27054,14 +27054,14 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
 warning 2:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
-=== copy.int.noreturn_const.leading
+=== outside.copy.int.noreturn_const.leading
 __attribute__((noreturn, const)) int s(int);
 __attribute__((copy(s))) int f(int) __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
-=== copy.int.noreturn_const.earlier_const
+=== outside.copy.int.noreturn_const.earlier_const
 __attribute__((noreturn, const)) int s(int);
 int f(int) __attribute__((const));
 int f(int) __attribute__((copy(s)));
@@ -27069,7 +27069,7 @@ int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
-=== copy.int.noreturn_const.result_then
+=== outside.copy.int.noreturn_const.result_then
 __attribute__((noreturn, const)) int s(int);
 int f(int) __attribute__((warn_unused_result, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -27078,7 +27078,7 @@ verdict noreturn
 warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
 note 1:38 previous declaration here
-=== copy.int.noreturn_const.then_result
+=== outside.copy.int.noreturn_const.then_result
 __attribute__((noreturn, const)) int s(int);
 int f(int) __attribute__((copy(s), warn_unused_result));
 int h(int n) { f(n); return 42; }
@@ -27086,21 +27086,21 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
 warning 2:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
-=== copy.int.noreturn_const.leading_alone
+=== outside.copy.int.noreturn_const.leading_alone
 __attribute__((noreturn, const)) int s(int);
 __attribute__((copy(s))) int f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
-=== copy.int.const_noreturn.plain
+=== outside.copy.int.const_noreturn.plain
 __attribute__((const, noreturn)) int s(int);
 int f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
-=== copy.int.const_noreturn.then_noreturn
+=== outside.copy.int.const_noreturn.then_noreturn
 __attribute__((const, noreturn)) int s(int);
 int f(int) __attribute__((copy(s), noreturn));
 int h(int n) { f(n); return 42; }
@@ -27108,7 +27108,7 @@ int h(int n) { f(n); return 42; }
 verdict returns
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
-=== copy.int.const_noreturn.noreturn_then
+=== outside.copy.int.const_noreturn.noreturn_then
 __attribute__((const, noreturn)) int s(int);
 int f(int) __attribute__((noreturn, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -27117,21 +27117,21 @@ verdict noreturn
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 warning 2:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
 note 1:38 previous declaration here
-=== copy.int.const_noreturn.const_then
+=== outside.copy.int.const_noreturn.const_then
 __attribute__((const, noreturn)) int s(int);
 int f(int) __attribute__((const, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
-=== copy.int.const_noreturn.then_const
+=== outside.copy.int.const_noreturn.then_const
 __attribute__((const, noreturn)) int s(int);
 int f(int) __attribute__((copy(s), const));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
-=== copy.int.const_noreturn.leading
+=== outside.copy.int.const_noreturn.leading
 __attribute__((const, noreturn)) int s(int);
 __attribute__((copy(s))) int f(int) __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
@@ -27140,7 +27140,7 @@ verdict noreturn
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 warning 2:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
 note 1:38 previous declaration here
-=== copy.int.const_noreturn.earlier_const
+=== outside.copy.int.const_noreturn.earlier_const
 __attribute__((const, noreturn)) int s(int);
 int f(int) __attribute__((const));
 int f(int) __attribute__((copy(s)));
@@ -27148,41 +27148,41 @@ int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
-=== copy.int.const_noreturn.result_then
+=== outside.copy.int.const_noreturn.result_then
 __attribute__((const, noreturn)) int s(int);
 int f(int) __attribute__((warn_unused_result, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
-=== copy.int.const_noreturn.then_result
+=== outside.copy.int.const_noreturn.then_result
 __attribute__((const, noreturn)) int s(int);
 int f(int) __attribute__((copy(s), warn_unused_result));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
-=== copy.int.const_noreturn.leading_alone
+=== outside.copy.int.const_noreturn.leading_alone
 __attribute__((const, noreturn)) int s(int);
 __attribute__((copy(s))) int f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
-=== copy.int.result.plain
+=== outside.copy.int.result.plain
 __attribute__((warn_unused_result)) int s(int);
 int f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.result.then_noreturn
+=== outside.copy.int.result.then_noreturn
 __attribute__((warn_unused_result)) int s(int);
 int f(int) __attribute__((copy(s), noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
-=== copy.int.result.noreturn_then
+=== outside.copy.int.result.noreturn_then
 __attribute__((warn_unused_result)) int s(int);
 int f(int) __attribute__((noreturn, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -27190,19 +27190,19 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
 note 1:41 previous declaration here
-=== copy.int.result.const_then
+=== outside.copy.int.result.const_then
 __attribute__((warn_unused_result)) int s(int);
 int f(int) __attribute__((const, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.result.then_const
+=== outside.copy.int.result.then_const
 __attribute__((warn_unused_result)) int s(int);
 int f(int) __attribute__((copy(s), const));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.result.leading
+=== outside.copy.int.result.leading
 __attribute__((warn_unused_result)) int s(int);
 __attribute__((copy(s))) int f(int) __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
@@ -27210,45 +27210,45 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
 note 1:41 previous declaration here
-=== copy.int.result.earlier_const
+=== outside.copy.int.result.earlier_const
 __attribute__((warn_unused_result)) int s(int);
 int f(int) __attribute__((const));
 int f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.result.result_then
+=== outside.copy.int.result.result_then
 __attribute__((warn_unused_result)) int s(int);
 int f(int) __attribute__((warn_unused_result, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.result.then_result
+=== outside.copy.int.result.then_result
 __attribute__((warn_unused_result)) int s(int);
 int f(int) __attribute__((copy(s), warn_unused_result));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.result.leading_alone
+=== outside.copy.int.result.leading_alone
 __attribute__((warn_unused_result)) int s(int);
 __attribute__((copy(s))) int f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.pure.plain
+=== outside.copy.int.pure.plain
 __attribute__((pure)) int s(int);
 int f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.pure.then_noreturn
+=== outside.copy.int.pure.then_noreturn
 __attribute__((pure)) int s(int);
 int f(int) __attribute__((copy(s), noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
-=== copy.int.pure.noreturn_then
+=== outside.copy.int.pure.noreturn_then
 __attribute__((pure)) int s(int);
 int f(int) __attribute__((noreturn, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -27256,7 +27256,7 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
 note 1:27 previous declaration here
-=== copy.int.pure.const_then
+=== outside.copy.int.pure.const_then
 __attribute__((pure)) int s(int);
 int f(int) __attribute__((const, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -27264,14 +27264,14 @@ int h(int n) { f(n); return 42; }
 verdict returns
 warning 2:1 ignoring attribute 'pure' because it conflicts with attribute 'const'
 note 1:27 previous declaration here
-=== copy.int.pure.then_const
+=== outside.copy.int.pure.then_const
 __attribute__((pure)) int s(int);
 int f(int) __attribute__((copy(s), const));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 2:1 ignoring attribute 'const' because it conflicts with attribute 'pure'
-=== copy.int.pure.leading
+=== outside.copy.int.pure.leading
 __attribute__((pure)) int s(int);
 __attribute__((copy(s))) int f(int) __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
@@ -27279,74 +27279,74 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
 note 1:27 previous declaration here
-=== copy.int.pure.earlier_const
+=== outside.copy.int.pure.earlier_const
 __attribute__((pure)) int s(int);
 int f(int) __attribute__((const));
 int f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.pure.result_then
+=== outside.copy.int.pure.result_then
 __attribute__((pure)) int s(int);
 int f(int) __attribute__((warn_unused_result, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.pure.then_result
+=== outside.copy.int.pure.then_result
 __attribute__((pure)) int s(int);
 int f(int) __attribute__((copy(s), warn_unused_result));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.pure.leading_alone
+=== outside.copy.int.pure.leading_alone
 __attribute__((pure)) int s(int);
 __attribute__((copy(s))) int f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.malloc.plain
+=== outside.copy.int.malloc.plain
 __attribute__((malloc)) int s(int);
 int f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
-=== copy.int.malloc.then_noreturn
+=== outside.copy.int.malloc.then_noreturn
 __attribute__((malloc)) int s(int);
 int f(int) __attribute__((copy(s), noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
-=== copy.int.malloc.noreturn_then
+=== outside.copy.int.malloc.noreturn_then
 __attribute__((malloc)) int s(int);
 int f(int) __attribute__((noreturn, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
-=== copy.int.malloc.const_then
+=== outside.copy.int.malloc.const_then
 __attribute__((malloc)) int s(int);
 int f(int) __attribute__((const, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
-=== copy.int.malloc.then_const
+=== outside.copy.int.malloc.then_const
 __attribute__((malloc)) int s(int);
 int f(int) __attribute__((copy(s), const));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
-=== copy.int.malloc.leading
+=== outside.copy.int.malloc.leading
 __attribute__((malloc)) int s(int);
 __attribute__((copy(s))) int f(int) __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
-=== copy.int.malloc.earlier_const
+=== outside.copy.int.malloc.earlier_const
 __attribute__((malloc)) int s(int);
 int f(int) __attribute__((const));
 int f(int) __attribute__((copy(s)));
@@ -27354,28 +27354,28 @@ int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
-=== copy.int.malloc.result_then
+=== outside.copy.int.malloc.result_then
 __attribute__((malloc)) int s(int);
 int f(int) __attribute__((warn_unused_result, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
-=== copy.int.malloc.then_result
+=== outside.copy.int.malloc.then_result
 __attribute__((malloc)) int s(int);
 int f(int) __attribute__((copy(s), warn_unused_result));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
-=== copy.int.malloc.leading_alone
+=== outside.copy.int.malloc.leading_alone
 __attribute__((malloc)) int s(int);
 __attribute__((copy(s))) int f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
-=== copy.int.redeclared.plain
+=== outside.copy.int.redeclared.plain
 int s(int) __attribute__((const));
 int s(int) __attribute__((noreturn));
 int f(int) __attribute__((copy(s)));
@@ -27384,7 +27384,7 @@ int h(int n) { f(n); return 42; }
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 note 1:5 previous declaration here
-=== copy.int.redeclared.then_noreturn
+=== outside.copy.int.redeclared.then_noreturn
 int s(int) __attribute__((const));
 int s(int) __attribute__((noreturn));
 int f(int) __attribute__((copy(s), noreturn));
@@ -27394,7 +27394,7 @@ verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 note 1:5 previous declaration here
 warning 3:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
-=== copy.int.redeclared.noreturn_then
+=== outside.copy.int.redeclared.noreturn_then
 int s(int) __attribute__((const));
 int s(int) __attribute__((noreturn));
 int f(int) __attribute__((noreturn, copy(s)));
@@ -27405,7 +27405,7 @@ warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'c
 note 1:5 previous declaration here
 warning 3:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
 note 2:5 previous declaration here
-=== copy.int.redeclared.const_then
+=== outside.copy.int.redeclared.const_then
 int s(int) __attribute__((const));
 int s(int) __attribute__((noreturn));
 int f(int) __attribute__((const, copy(s)));
@@ -27414,7 +27414,7 @@ int h(int n) { f(n); return 42; }
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 note 1:5 previous declaration here
-=== copy.int.redeclared.then_const
+=== outside.copy.int.redeclared.then_const
 int s(int) __attribute__((const));
 int s(int) __attribute__((noreturn));
 int f(int) __attribute__((copy(s), const));
@@ -27423,7 +27423,7 @@ int h(int n) { f(n); return 42; }
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 note 1:5 previous declaration here
-=== copy.int.redeclared.leading
+=== outside.copy.int.redeclared.leading
 int s(int) __attribute__((const));
 int s(int) __attribute__((noreturn));
 __attribute__((copy(s))) int f(int) __attribute__((noreturn));
@@ -27434,7 +27434,7 @@ warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'c
 note 1:5 previous declaration here
 warning 3:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
 note 2:5 previous declaration here
-=== copy.int.redeclared.earlier_const
+=== outside.copy.int.redeclared.earlier_const
 int s(int) __attribute__((const));
 int s(int) __attribute__((noreturn));
 int f(int) __attribute__((const));
@@ -27444,7 +27444,7 @@ int h(int n) { f(n); return 42; }
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 note 1:5 previous declaration here
-=== copy.int.redeclared.result_then
+=== outside.copy.int.redeclared.result_then
 int s(int) __attribute__((const));
 int s(int) __attribute__((noreturn));
 int f(int) __attribute__((warn_unused_result, copy(s)));
@@ -27453,7 +27453,7 @@ int h(int n) { f(n); return 42; }
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 note 1:5 previous declaration here
-=== copy.int.redeclared.then_result
+=== outside.copy.int.redeclared.then_result
 int s(int) __attribute__((const));
 int s(int) __attribute__((noreturn));
 int f(int) __attribute__((copy(s), warn_unused_result));
@@ -27462,7 +27462,7 @@ int h(int n) { f(n); return 42; }
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 note 1:5 previous declaration here
-=== copy.int.redeclared.leading_alone
+=== outside.copy.int.redeclared.leading_alone
 int s(int) __attribute__((const));
 int s(int) __attribute__((noreturn));
 __attribute__((copy(s))) int f(int);
@@ -27471,110 +27471,110 @@ int h(int n) { f(n); return 42; }
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 note 1:5 previous declaration here
-=== copy.int.cold.plain
+=== outside.copy.int.cold.plain
 __attribute__((cold)) int s(int);
 int f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.cold.then_noreturn
+=== outside.copy.int.cold.then_noreturn
 __attribute__((cold)) int s(int);
 int f(int) __attribute__((copy(s), noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.int.cold.noreturn_then
+=== outside.copy.int.cold.noreturn_then
 __attribute__((cold)) int s(int);
 int f(int) __attribute__((noreturn, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.int.cold.const_then
+=== outside.copy.int.cold.const_then
 __attribute__((cold)) int s(int);
 int f(int) __attribute__((const, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.cold.then_const
+=== outside.copy.int.cold.then_const
 __attribute__((cold)) int s(int);
 int f(int) __attribute__((copy(s), const));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.cold.leading
+=== outside.copy.int.cold.leading
 __attribute__((cold)) int s(int);
 __attribute__((copy(s))) int f(int) __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.int.cold.earlier_const
+=== outside.copy.int.cold.earlier_const
 __attribute__((cold)) int s(int);
 int f(int) __attribute__((const));
 int f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.cold.result_then
+=== outside.copy.int.cold.result_then
 __attribute__((cold)) int s(int);
 int f(int) __attribute__((warn_unused_result, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.cold.then_result
+=== outside.copy.int.cold.then_result
 __attribute__((cold)) int s(int);
 int f(int) __attribute__((copy(s), warn_unused_result));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.cold.leading_alone
+=== outside.copy.int.cold.leading_alone
 __attribute__((cold)) int s(int);
 __attribute__((copy(s))) int f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.int.alloc_size.plain
+=== outside.copy.int.alloc_size.plain
 __attribute__((alloc_size(1))) int s(int);
 int f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 'alloc_size' attribute ignored on a function returning 'int'
-=== copy.int.alloc_size.then_noreturn
+=== outside.copy.int.alloc_size.then_noreturn
 __attribute__((alloc_size(1))) int s(int);
 int f(int) __attribute__((copy(s), noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 1:1 'alloc_size' attribute ignored on a function returning 'int'
-=== copy.int.alloc_size.noreturn_then
+=== outside.copy.int.alloc_size.noreturn_then
 __attribute__((alloc_size(1))) int s(int);
 int f(int) __attribute__((noreturn, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 1:1 'alloc_size' attribute ignored on a function returning 'int'
-=== copy.int.alloc_size.const_then
+=== outside.copy.int.alloc_size.const_then
 __attribute__((alloc_size(1))) int s(int);
 int f(int) __attribute__((const, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 'alloc_size' attribute ignored on a function returning 'int'
-=== copy.int.alloc_size.then_const
+=== outside.copy.int.alloc_size.then_const
 __attribute__((alloc_size(1))) int s(int);
 int f(int) __attribute__((copy(s), const));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 'alloc_size' attribute ignored on a function returning 'int'
-=== copy.int.alloc_size.leading
+=== outside.copy.int.alloc_size.leading
 __attribute__((alloc_size(1))) int s(int);
 __attribute__((copy(s))) int f(int) __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 1:1 'alloc_size' attribute ignored on a function returning 'int'
-=== copy.int.alloc_size.earlier_const
+=== outside.copy.int.alloc_size.earlier_const
 __attribute__((alloc_size(1))) int s(int);
 int f(int) __attribute__((const));
 int f(int) __attribute__((copy(s)));
@@ -27582,46 +27582,46 @@ int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 'alloc_size' attribute ignored on a function returning 'int'
-=== copy.int.alloc_size.result_then
+=== outside.copy.int.alloc_size.result_then
 __attribute__((alloc_size(1))) int s(int);
 int f(int) __attribute__((warn_unused_result, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 'alloc_size' attribute ignored on a function returning 'int'
-=== copy.int.alloc_size.then_result
+=== outside.copy.int.alloc_size.then_result
 __attribute__((alloc_size(1))) int s(int);
 int f(int) __attribute__((copy(s), warn_unused_result));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 'alloc_size' attribute ignored on a function returning 'int'
-=== copy.int.alloc_size.leading_alone
+=== outside.copy.int.alloc_size.leading_alone
 __attribute__((alloc_size(1))) int s(int);
 __attribute__((copy(s))) int f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 'alloc_size' attribute ignored on a function returning 'int'
-=== copy.pointer.noreturn.plain
+=== outside.copy.pointer.noreturn.plain
 __attribute__((noreturn)) char **s(int);
 char **f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.noreturn.then_noreturn
+=== outside.copy.pointer.noreturn.then_noreturn
 __attribute__((noreturn)) char **s(int);
 char **f(int) __attribute__((copy(s), noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.noreturn.noreturn_then
+=== outside.copy.pointer.noreturn.noreturn_then
 __attribute__((noreturn)) char **s(int);
 char **f(int) __attribute__((noreturn, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.noreturn.const_then
+=== outside.copy.pointer.noreturn.const_then
 __attribute__((noreturn)) char **s(int);
 char **f(int) __attribute__((const, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -27629,27 +27629,27 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 note 1:34 previous declaration here
-=== copy.pointer.noreturn.then_const
+=== outside.copy.pointer.noreturn.then_const
 __attribute__((noreturn)) char **s(int);
 char **f(int) __attribute__((copy(s), const));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 2:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
-=== copy.pointer.noreturn.leading
+=== outside.copy.pointer.noreturn.leading
 __attribute__((noreturn)) char **s(int);
 __attribute__((copy(s))) char **f(int) __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.noreturn.earlier_const
+=== outside.copy.pointer.noreturn.earlier_const
 __attribute__((noreturn)) char **s(int);
 char **f(int) __attribute__((const));
 char **f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.noreturn.result_then
+=== outside.copy.pointer.noreturn.result_then
 __attribute__((noreturn)) char **s(int);
 char **f(int) __attribute__((warn_unused_result, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -27657,99 +27657,99 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
 note 1:34 previous declaration here
-=== copy.pointer.noreturn.then_result
+=== outside.copy.pointer.noreturn.then_result
 __attribute__((noreturn)) char **s(int);
 char **f(int) __attribute__((copy(s), warn_unused_result));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 2:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
-=== copy.pointer.noreturn.leading_alone
+=== outside.copy.pointer.noreturn.leading_alone
 __attribute__((noreturn)) char **s(int);
 __attribute__((copy(s))) char **f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.keyword.plain
+=== outside.copy.pointer.keyword.plain
 _Noreturn char **s(int);
 char **f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.keyword.then_noreturn
+=== outside.copy.pointer.keyword.then_noreturn
 _Noreturn char **s(int);
 char **f(int) __attribute__((copy(s), noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.keyword.noreturn_then
+=== outside.copy.pointer.keyword.noreturn_then
 _Noreturn char **s(int);
 char **f(int) __attribute__((noreturn, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.keyword.const_then
+=== outside.copy.pointer.keyword.const_then
 _Noreturn char **s(int);
 char **f(int) __attribute__((const, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.keyword.then_const
+=== outside.copy.pointer.keyword.then_const
 _Noreturn char **s(int);
 char **f(int) __attribute__((copy(s), const));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.keyword.leading
+=== outside.copy.pointer.keyword.leading
 _Noreturn char **s(int);
 __attribute__((copy(s))) char **f(int) __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.keyword.earlier_const
+=== outside.copy.pointer.keyword.earlier_const
 _Noreturn char **s(int);
 char **f(int) __attribute__((const));
 char **f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.keyword.result_then
+=== outside.copy.pointer.keyword.result_then
 _Noreturn char **s(int);
 char **f(int) __attribute__((warn_unused_result, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.keyword.then_result
+=== outside.copy.pointer.keyword.then_result
 _Noreturn char **s(int);
 char **f(int) __attribute__((copy(s), warn_unused_result));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.keyword.leading_alone
+=== outside.copy.pointer.keyword.leading_alone
 _Noreturn char **s(int);
 __attribute__((copy(s))) char **f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.std.plain
+=== outside.copy.pointer.std.plain
 [[noreturn]] char **s(int);
 char **f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.std.then_noreturn
+=== outside.copy.pointer.std.then_noreturn
 [[noreturn]] char **s(int);
 char **f(int) __attribute__((copy(s), noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.std.noreturn_then
+=== outside.copy.pointer.std.noreturn_then
 [[noreturn]] char **s(int);
 char **f(int) __attribute__((noreturn, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.std.const_then
+=== outside.copy.pointer.std.const_then
 [[noreturn]] char **s(int);
 char **f(int) __attribute__((const, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -27757,27 +27757,27 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 note 1:21 previous declaration here
-=== copy.pointer.std.then_const
+=== outside.copy.pointer.std.then_const
 [[noreturn]] char **s(int);
 char **f(int) __attribute__((copy(s), const));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 2:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
-=== copy.pointer.std.leading
+=== outside.copy.pointer.std.leading
 [[noreturn]] char **s(int);
 __attribute__((copy(s))) char **f(int) __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.std.earlier_const
+=== outside.copy.pointer.std.earlier_const
 [[noreturn]] char **s(int);
 char **f(int) __attribute__((const));
 char **f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.std.result_then
+=== outside.copy.pointer.std.result_then
 [[noreturn]] char **s(int);
 char **f(int) __attribute__((warn_unused_result, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -27785,33 +27785,33 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
 note 1:21 previous declaration here
-=== copy.pointer.std.then_result
+=== outside.copy.pointer.std.then_result
 [[noreturn]] char **s(int);
 char **f(int) __attribute__((copy(s), warn_unused_result));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 2:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
-=== copy.pointer.std.leading_alone
+=== outside.copy.pointer.std.leading_alone
 [[noreturn]] char **s(int);
 __attribute__((copy(s))) char **f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.const.plain
+=== outside.copy.pointer.const.plain
 __attribute__((const)) char **s(int);
 char **f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.const.then_noreturn
+=== outside.copy.pointer.const.then_noreturn
 __attribute__((const)) char **s(int);
 char **f(int) __attribute__((copy(s), noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
-=== copy.pointer.const.noreturn_then
+=== outside.copy.pointer.const.noreturn_then
 __attribute__((const)) char **s(int);
 char **f(int) __attribute__((noreturn, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -27819,19 +27819,19 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
 note 1:31 previous declaration here
-=== copy.pointer.const.const_then
+=== outside.copy.pointer.const.const_then
 __attribute__((const)) char **s(int);
 char **f(int) __attribute__((const, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.const.then_const
+=== outside.copy.pointer.const.then_const
 __attribute__((const)) char **s(int);
 char **f(int) __attribute__((copy(s), const));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.const.leading
+=== outside.copy.pointer.const.leading
 __attribute__((const)) char **s(int);
 __attribute__((copy(s))) char **f(int) __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
@@ -27839,53 +27839,53 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
 note 1:31 previous declaration here
-=== copy.pointer.const.earlier_const
+=== outside.copy.pointer.const.earlier_const
 __attribute__((const)) char **s(int);
 char **f(int) __attribute__((const));
 char **f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.const.result_then
+=== outside.copy.pointer.const.result_then
 __attribute__((const)) char **s(int);
 char **f(int) __attribute__((warn_unused_result, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.const.then_result
+=== outside.copy.pointer.const.then_result
 __attribute__((const)) char **s(int);
 char **f(int) __attribute__((copy(s), warn_unused_result));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.const.leading_alone
+=== outside.copy.pointer.const.leading_alone
 __attribute__((const)) char **s(int);
 __attribute__((copy(s))) char **f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.noreturn_const.plain
+=== outside.copy.pointer.noreturn_const.plain
 __attribute__((noreturn, const)) char **s(int);
 char **f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
-=== copy.pointer.noreturn_const.then_noreturn
+=== outside.copy.pointer.noreturn_const.then_noreturn
 __attribute__((noreturn, const)) char **s(int);
 char **f(int) __attribute__((copy(s), noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
-=== copy.pointer.noreturn_const.noreturn_then
+=== outside.copy.pointer.noreturn_const.noreturn_then
 __attribute__((noreturn, const)) char **s(int);
 char **f(int) __attribute__((noreturn, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
-=== copy.pointer.noreturn_const.const_then
+=== outside.copy.pointer.noreturn_const.const_then
 __attribute__((noreturn, const)) char **s(int);
 char **f(int) __attribute__((const, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -27894,7 +27894,7 @@ verdict noreturn
 warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 note 1:41 previous declaration here
-=== copy.pointer.noreturn_const.then_const
+=== outside.copy.pointer.noreturn_const.then_const
 __attribute__((noreturn, const)) char **s(int);
 char **f(int) __attribute__((copy(s), const));
 int h(int n) { f(n); return 42; }
@@ -27902,14 +27902,14 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
 warning 2:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
-=== copy.pointer.noreturn_const.leading
+=== outside.copy.pointer.noreturn_const.leading
 __attribute__((noreturn, const)) char **s(int);
 __attribute__((copy(s))) char **f(int) __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
-=== copy.pointer.noreturn_const.earlier_const
+=== outside.copy.pointer.noreturn_const.earlier_const
 __attribute__((noreturn, const)) char **s(int);
 char **f(int) __attribute__((const));
 char **f(int) __attribute__((copy(s)));
@@ -27917,7 +27917,7 @@ int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
-=== copy.pointer.noreturn_const.result_then
+=== outside.copy.pointer.noreturn_const.result_then
 __attribute__((noreturn, const)) char **s(int);
 char **f(int) __attribute__((warn_unused_result, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -27926,7 +27926,7 @@ verdict noreturn
 warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
 note 1:41 previous declaration here
-=== copy.pointer.noreturn_const.then_result
+=== outside.copy.pointer.noreturn_const.then_result
 __attribute__((noreturn, const)) char **s(int);
 char **f(int) __attribute__((copy(s), warn_unused_result));
 int h(int n) { f(n); return 42; }
@@ -27934,21 +27934,21 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
 warning 2:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
-=== copy.pointer.noreturn_const.leading_alone
+=== outside.copy.pointer.noreturn_const.leading_alone
 __attribute__((noreturn, const)) char **s(int);
 __attribute__((copy(s))) char **f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
-=== copy.pointer.const_noreturn.plain
+=== outside.copy.pointer.const_noreturn.plain
 __attribute__((const, noreturn)) char **s(int);
 char **f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
-=== copy.pointer.const_noreturn.then_noreturn
+=== outside.copy.pointer.const_noreturn.then_noreturn
 __attribute__((const, noreturn)) char **s(int);
 char **f(int) __attribute__((copy(s), noreturn));
 int h(int n) { f(n); return 42; }
@@ -27956,7 +27956,7 @@ int h(int n) { f(n); return 42; }
 verdict returns
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
-=== copy.pointer.const_noreturn.noreturn_then
+=== outside.copy.pointer.const_noreturn.noreturn_then
 __attribute__((const, noreturn)) char **s(int);
 char **f(int) __attribute__((noreturn, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -27965,21 +27965,21 @@ verdict noreturn
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 warning 2:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
 note 1:41 previous declaration here
-=== copy.pointer.const_noreturn.const_then
+=== outside.copy.pointer.const_noreturn.const_then
 __attribute__((const, noreturn)) char **s(int);
 char **f(int) __attribute__((const, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
-=== copy.pointer.const_noreturn.then_const
+=== outside.copy.pointer.const_noreturn.then_const
 __attribute__((const, noreturn)) char **s(int);
 char **f(int) __attribute__((copy(s), const));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
-=== copy.pointer.const_noreturn.leading
+=== outside.copy.pointer.const_noreturn.leading
 __attribute__((const, noreturn)) char **s(int);
 __attribute__((copy(s))) char **f(int) __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
@@ -27988,7 +27988,7 @@ verdict noreturn
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 warning 2:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
 note 1:41 previous declaration here
-=== copy.pointer.const_noreturn.earlier_const
+=== outside.copy.pointer.const_noreturn.earlier_const
 __attribute__((const, noreturn)) char **s(int);
 char **f(int) __attribute__((const));
 char **f(int) __attribute__((copy(s)));
@@ -27996,41 +27996,41 @@ int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
-=== copy.pointer.const_noreturn.result_then
+=== outside.copy.pointer.const_noreturn.result_then
 __attribute__((const, noreturn)) char **s(int);
 char **f(int) __attribute__((warn_unused_result, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
-=== copy.pointer.const_noreturn.then_result
+=== outside.copy.pointer.const_noreturn.then_result
 __attribute__((const, noreturn)) char **s(int);
 char **f(int) __attribute__((copy(s), warn_unused_result));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
-=== copy.pointer.const_noreturn.leading_alone
+=== outside.copy.pointer.const_noreturn.leading_alone
 __attribute__((const, noreturn)) char **s(int);
 __attribute__((copy(s))) char **f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
-=== copy.pointer.result.plain
+=== outside.copy.pointer.result.plain
 __attribute__((warn_unused_result)) char **s(int);
 char **f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.result.then_noreturn
+=== outside.copy.pointer.result.then_noreturn
 __attribute__((warn_unused_result)) char **s(int);
 char **f(int) __attribute__((copy(s), noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
-=== copy.pointer.result.noreturn_then
+=== outside.copy.pointer.result.noreturn_then
 __attribute__((warn_unused_result)) char **s(int);
 char **f(int) __attribute__((noreturn, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -28038,19 +28038,19 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
 note 1:44 previous declaration here
-=== copy.pointer.result.const_then
+=== outside.copy.pointer.result.const_then
 __attribute__((warn_unused_result)) char **s(int);
 char **f(int) __attribute__((const, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.result.then_const
+=== outside.copy.pointer.result.then_const
 __attribute__((warn_unused_result)) char **s(int);
 char **f(int) __attribute__((copy(s), const));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.result.leading
+=== outside.copy.pointer.result.leading
 __attribute__((warn_unused_result)) char **s(int);
 __attribute__((copy(s))) char **f(int) __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
@@ -28058,45 +28058,45 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
 note 1:44 previous declaration here
-=== copy.pointer.result.earlier_const
+=== outside.copy.pointer.result.earlier_const
 __attribute__((warn_unused_result)) char **s(int);
 char **f(int) __attribute__((const));
 char **f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.result.result_then
+=== outside.copy.pointer.result.result_then
 __attribute__((warn_unused_result)) char **s(int);
 char **f(int) __attribute__((warn_unused_result, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.result.then_result
+=== outside.copy.pointer.result.then_result
 __attribute__((warn_unused_result)) char **s(int);
 char **f(int) __attribute__((copy(s), warn_unused_result));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.result.leading_alone
+=== outside.copy.pointer.result.leading_alone
 __attribute__((warn_unused_result)) char **s(int);
 __attribute__((copy(s))) char **f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.pure.plain
+=== outside.copy.pointer.pure.plain
 __attribute__((pure)) char **s(int);
 char **f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.pure.then_noreturn
+=== outside.copy.pointer.pure.then_noreturn
 __attribute__((pure)) char **s(int);
 char **f(int) __attribute__((copy(s), noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
-=== copy.pointer.pure.noreturn_then
+=== outside.copy.pointer.pure.noreturn_then
 __attribute__((pure)) char **s(int);
 char **f(int) __attribute__((noreturn, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -28104,7 +28104,7 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
 note 1:30 previous declaration here
-=== copy.pointer.pure.const_then
+=== outside.copy.pointer.pure.const_then
 __attribute__((pure)) char **s(int);
 char **f(int) __attribute__((const, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -28112,14 +28112,14 @@ int h(int n) { f(n); return 42; }
 verdict returns
 warning 2:1 ignoring attribute 'pure' because it conflicts with attribute 'const'
 note 1:30 previous declaration here
-=== copy.pointer.pure.then_const
+=== outside.copy.pointer.pure.then_const
 __attribute__((pure)) char **s(int);
 char **f(int) __attribute__((copy(s), const));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 2:1 ignoring attribute 'const' because it conflicts with attribute 'pure'
-=== copy.pointer.pure.leading
+=== outside.copy.pointer.pure.leading
 __attribute__((pure)) char **s(int);
 __attribute__((copy(s))) char **f(int) __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
@@ -28127,45 +28127,45 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
 note 1:30 previous declaration here
-=== copy.pointer.pure.earlier_const
+=== outside.copy.pointer.pure.earlier_const
 __attribute__((pure)) char **s(int);
 char **f(int) __attribute__((const));
 char **f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.pure.result_then
+=== outside.copy.pointer.pure.result_then
 __attribute__((pure)) char **s(int);
 char **f(int) __attribute__((warn_unused_result, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.pure.then_result
+=== outside.copy.pointer.pure.then_result
 __attribute__((pure)) char **s(int);
 char **f(int) __attribute__((copy(s), warn_unused_result));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.pure.leading_alone
+=== outside.copy.pointer.pure.leading_alone
 __attribute__((pure)) char **s(int);
 __attribute__((copy(s))) char **f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.malloc.plain
+=== outside.copy.pointer.malloc.plain
 __attribute__((malloc)) char **s(int);
 char **f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.malloc.then_noreturn
+=== outside.copy.pointer.malloc.then_noreturn
 __attribute__((malloc)) char **s(int);
 char **f(int) __attribute__((copy(s), noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'malloc'
-=== copy.pointer.malloc.noreturn_then
+=== outside.copy.pointer.malloc.noreturn_then
 __attribute__((malloc)) char **s(int);
 char **f(int) __attribute__((noreturn, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -28173,7 +28173,7 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
 note 1:32 previous declaration here
-=== copy.pointer.malloc.const_then
+=== outside.copy.pointer.malloc.const_then
 __attribute__((malloc)) char **s(int);
 char **f(int) __attribute__((const, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -28181,14 +28181,14 @@ int h(int n) { f(n); return 42; }
 verdict returns
 warning 2:1 ignoring attribute 'malloc' because it conflicts with attribute 'const'
 note 1:32 previous declaration here
-=== copy.pointer.malloc.then_const
+=== outside.copy.pointer.malloc.then_const
 __attribute__((malloc)) char **s(int);
 char **f(int) __attribute__((copy(s), const));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 2:1 ignoring attribute 'const' because it conflicts with attribute 'malloc'
-=== copy.pointer.malloc.leading
+=== outside.copy.pointer.malloc.leading
 __attribute__((malloc)) char **s(int);
 __attribute__((copy(s))) char **f(int) __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
@@ -28196,32 +28196,32 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
 note 1:32 previous declaration here
-=== copy.pointer.malloc.earlier_const
+=== outside.copy.pointer.malloc.earlier_const
 __attribute__((malloc)) char **s(int);
 char **f(int) __attribute__((const));
 char **f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.malloc.result_then
+=== outside.copy.pointer.malloc.result_then
 __attribute__((malloc)) char **s(int);
 char **f(int) __attribute__((warn_unused_result, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.malloc.then_result
+=== outside.copy.pointer.malloc.then_result
 __attribute__((malloc)) char **s(int);
 char **f(int) __attribute__((copy(s), warn_unused_result));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.malloc.leading_alone
+=== outside.copy.pointer.malloc.leading_alone
 __attribute__((malloc)) char **s(int);
 __attribute__((copy(s))) char **f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.redeclared.plain
+=== outside.copy.pointer.redeclared.plain
 char **s(int) __attribute__((const));
 char **s(int) __attribute__((noreturn));
 char **f(int) __attribute__((copy(s)));
@@ -28230,7 +28230,7 @@ int h(int n) { f(n); return 42; }
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 note 1:8 previous declaration here
-=== copy.pointer.redeclared.then_noreturn
+=== outside.copy.pointer.redeclared.then_noreturn
 char **s(int) __attribute__((const));
 char **s(int) __attribute__((noreturn));
 char **f(int) __attribute__((copy(s), noreturn));
@@ -28240,7 +28240,7 @@ verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 note 1:8 previous declaration here
 warning 3:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
-=== copy.pointer.redeclared.noreturn_then
+=== outside.copy.pointer.redeclared.noreturn_then
 char **s(int) __attribute__((const));
 char **s(int) __attribute__((noreturn));
 char **f(int) __attribute__((noreturn, copy(s)));
@@ -28251,7 +28251,7 @@ warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'c
 note 1:8 previous declaration here
 warning 3:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
 note 2:8 previous declaration here
-=== copy.pointer.redeclared.const_then
+=== outside.copy.pointer.redeclared.const_then
 char **s(int) __attribute__((const));
 char **s(int) __attribute__((noreturn));
 char **f(int) __attribute__((const, copy(s)));
@@ -28260,7 +28260,7 @@ int h(int n) { f(n); return 42; }
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 note 1:8 previous declaration here
-=== copy.pointer.redeclared.then_const
+=== outside.copy.pointer.redeclared.then_const
 char **s(int) __attribute__((const));
 char **s(int) __attribute__((noreturn));
 char **f(int) __attribute__((copy(s), const));
@@ -28269,7 +28269,7 @@ int h(int n) { f(n); return 42; }
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 note 1:8 previous declaration here
-=== copy.pointer.redeclared.leading
+=== outside.copy.pointer.redeclared.leading
 char **s(int) __attribute__((const));
 char **s(int) __attribute__((noreturn));
 __attribute__((copy(s))) char **f(int) __attribute__((noreturn));
@@ -28280,7 +28280,7 @@ warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'c
 note 1:8 previous declaration here
 warning 3:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
 note 2:8 previous declaration here
-=== copy.pointer.redeclared.earlier_const
+=== outside.copy.pointer.redeclared.earlier_const
 char **s(int) __attribute__((const));
 char **s(int) __attribute__((noreturn));
 char **f(int) __attribute__((const));
@@ -28290,7 +28290,7 @@ int h(int n) { f(n); return 42; }
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 note 1:8 previous declaration here
-=== copy.pointer.redeclared.result_then
+=== outside.copy.pointer.redeclared.result_then
 char **s(int) __attribute__((const));
 char **s(int) __attribute__((noreturn));
 char **f(int) __attribute__((warn_unused_result, copy(s)));
@@ -28299,7 +28299,7 @@ int h(int n) { f(n); return 42; }
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 note 1:8 previous declaration here
-=== copy.pointer.redeclared.then_result
+=== outside.copy.pointer.redeclared.then_result
 char **s(int) __attribute__((const));
 char **s(int) __attribute__((noreturn));
 char **f(int) __attribute__((copy(s), warn_unused_result));
@@ -28308,7 +28308,7 @@ int h(int n) { f(n); return 42; }
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 note 1:8 previous declaration here
-=== copy.pointer.redeclared.leading_alone
+=== outside.copy.pointer.redeclared.leading_alone
 char **s(int) __attribute__((const));
 char **s(int) __attribute__((noreturn));
 __attribute__((copy(s))) char **f(int);
@@ -28317,81 +28317,81 @@ int h(int n) { f(n); return 42; }
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 note 1:8 previous declaration here
-=== copy.pointer.cold.plain
+=== outside.copy.pointer.cold.plain
 __attribute__((cold)) char **s(int);
 char **f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.cold.then_noreturn
+=== outside.copy.pointer.cold.then_noreturn
 __attribute__((cold)) char **s(int);
 char **f(int) __attribute__((copy(s), noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.cold.noreturn_then
+=== outside.copy.pointer.cold.noreturn_then
 __attribute__((cold)) char **s(int);
 char **f(int) __attribute__((noreturn, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.cold.const_then
+=== outside.copy.pointer.cold.const_then
 __attribute__((cold)) char **s(int);
 char **f(int) __attribute__((const, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.cold.then_const
+=== outside.copy.pointer.cold.then_const
 __attribute__((cold)) char **s(int);
 char **f(int) __attribute__((copy(s), const));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.cold.leading
+=== outside.copy.pointer.cold.leading
 __attribute__((cold)) char **s(int);
 __attribute__((copy(s))) char **f(int) __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.cold.earlier_const
+=== outside.copy.pointer.cold.earlier_const
 __attribute__((cold)) char **s(int);
 char **f(int) __attribute__((const));
 char **f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.cold.result_then
+=== outside.copy.pointer.cold.result_then
 __attribute__((cold)) char **s(int);
 char **f(int) __attribute__((warn_unused_result, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.cold.then_result
+=== outside.copy.pointer.cold.then_result
 __attribute__((cold)) char **s(int);
 char **f(int) __attribute__((copy(s), warn_unused_result));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.cold.leading_alone
+=== outside.copy.pointer.cold.leading_alone
 __attribute__((cold)) char **s(int);
 __attribute__((copy(s))) char **f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.alloc_size.plain
+=== outside.copy.pointer.alloc_size.plain
 __attribute__((alloc_size(1))) char **s(int);
 char **f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.alloc_size.then_noreturn
+=== outside.copy.pointer.alloc_size.then_noreturn
 __attribute__((alloc_size(1))) char **s(int);
 char **f(int) __attribute__((copy(s), noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_size'
-=== copy.pointer.alloc_size.noreturn_then
+=== outside.copy.pointer.alloc_size.noreturn_then
 __attribute__((alloc_size(1))) char **s(int);
 char **f(int) __attribute__((noreturn, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -28399,7 +28399,7 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
 note 1:39 previous declaration here
-=== copy.pointer.alloc_size.const_then
+=== outside.copy.pointer.alloc_size.const_then
 __attribute__((alloc_size(1))) char **s(int);
 char **f(int) __attribute__((const, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -28407,14 +28407,14 @@ int h(int n) { f(n); return 42; }
 verdict returns
 warning 2:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'const'
 note 1:39 previous declaration here
-=== copy.pointer.alloc_size.then_const
+=== outside.copy.pointer.alloc_size.then_const
 __attribute__((alloc_size(1))) char **s(int);
 char **f(int) __attribute__((copy(s), const));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 2:1 ignoring attribute 'const' because it conflicts with attribute 'alloc_size'
-=== copy.pointer.alloc_size.leading
+=== outside.copy.pointer.alloc_size.leading
 __attribute__((alloc_size(1))) char **s(int);
 __attribute__((copy(s))) char **f(int) __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
@@ -28422,50 +28422,50 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
 note 1:39 previous declaration here
-=== copy.pointer.alloc_size.earlier_const
+=== outside.copy.pointer.alloc_size.earlier_const
 __attribute__((alloc_size(1))) char **s(int);
 char **f(int) __attribute__((const));
 char **f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.alloc_size.result_then
+=== outside.copy.pointer.alloc_size.result_then
 __attribute__((alloc_size(1))) char **s(int);
 char **f(int) __attribute__((warn_unused_result, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.alloc_size.then_result
+=== outside.copy.pointer.alloc_size.then_result
 __attribute__((alloc_size(1))) char **s(int);
 char **f(int) __attribute__((copy(s), warn_unused_result));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.alloc_size.leading_alone
+=== outside.copy.pointer.alloc_size.leading_alone
 __attribute__((alloc_size(1))) char **s(int);
 __attribute__((copy(s))) char **f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
-=== copy.pointer.result_pointer.plain
+=== outside.copy.pointer.result_pointer.plain
 char * * __attribute__((noreturn)) s(int);
 char **f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.result_pointer.then_noreturn
+=== outside.copy.pointer.result_pointer.then_noreturn
 char * * __attribute__((noreturn)) s(int);
 char **f(int) __attribute__((copy(s), noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.result_pointer.noreturn_then
+=== outside.copy.pointer.result_pointer.noreturn_then
 char * * __attribute__((noreturn)) s(int);
 char **f(int) __attribute__((noreturn, copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.result_pointer.const_then
+=== outside.copy.pointer.result_pointer.const_then
 char * * __attribute__((noreturn)) s(int);
 char **f(int) __attribute__((const, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -28473,27 +28473,27 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 note 1:36 previous declaration here
-=== copy.pointer.result_pointer.then_const
+=== outside.copy.pointer.result_pointer.then_const
 char * * __attribute__((noreturn)) s(int);
 char **f(int) __attribute__((copy(s), const));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 2:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
-=== copy.pointer.result_pointer.leading
+=== outside.copy.pointer.result_pointer.leading
 char * * __attribute__((noreturn)) s(int);
 __attribute__((copy(s))) char **f(int) __attribute__((noreturn));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.result_pointer.earlier_const
+=== outside.copy.pointer.result_pointer.earlier_const
 char * * __attribute__((noreturn)) s(int);
 char **f(int) __attribute__((const));
 char **f(int) __attribute__((copy(s)));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
-=== copy.pointer.result_pointer.result_then
+=== outside.copy.pointer.result_pointer.result_then
 char * * __attribute__((noreturn)) s(int);
 char **f(int) __attribute__((warn_unused_result, copy(s)));
 int h(int n) { f(n); return 42; }
@@ -28501,19 +28501,158 @@ int h(int n) { f(n); return 42; }
 verdict noreturn
 warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
 note 1:36 previous declaration here
-=== copy.pointer.result_pointer.then_result
+=== outside.copy.pointer.result_pointer.then_result
 char * * __attribute__((noreturn)) s(int);
 char **f(int) __attribute__((copy(s), warn_unused_result));
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
 warning 2:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
-=== copy.pointer.result_pointer.leading_alone
+=== outside.copy.pointer.result_pointer.leading_alone
 char * * __attribute__((noreturn)) s(int);
 __attribute__((copy(s))) char **f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
+=== pragma.review
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wattributes"
+int f(void) __attribute__((noreturn, pure));
+int h(void) { f(); return 42; }
+#pragma GCC diagnostic pop
+--- gcc
+verdict noreturn
+=== pragma.pure.ignored
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wattributes"
+int f(int) __attribute__((noreturn, pure));
+#pragma GCC diagnostic pop
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+=== pragma.pure.error
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Wattributes"
+int f(int) __attribute__((noreturn, pure));
+#pragma GCC diagnostic pop
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict rejected
+error 3:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== pragma.pure.warning
+#pragma GCC diagnostic error "-Wattributes"
+#pragma GCC diagnostic warning "-Wattributes"
+int f(int) __attribute__((noreturn, pure));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 3:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== pragma.pure.popped
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wattributes"
+#pragma GCC diagnostic pop
+int f(int) __attribute__((noreturn, pure));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 4:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== pragma.pure.after
+int f(int) __attribute__((noreturn, pure));
+#pragma GCC diagnostic ignored "-Wattributes"
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== pragma.earlier.ignored
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wattributes"
+extern int f(int) __attribute__((const));
+extern int f(int) __attribute__((noreturn));
+#pragma GCC diagnostic pop
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+=== pragma.earlier.error
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Wattributes"
+extern int f(int) __attribute__((const));
+extern int f(int) __attribute__((noreturn));
+#pragma GCC diagnostic pop
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict rejected
+error 4:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== pragma.earlier.warning
+#pragma GCC diagnostic error "-Wattributes"
+#pragma GCC diagnostic warning "-Wattributes"
+extern int f(int) __attribute__((const));
+extern int f(int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 4:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+note 3:12 previous declaration here
+=== pragma.earlier.popped
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wattributes"
+#pragma GCC diagnostic pop
+extern int f(int) __attribute__((const));
+extern int f(int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 5:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+note 4:12 previous declaration here
+=== pragma.earlier.after
+extern int f(int) __attribute__((const));
+extern int f(int) __attribute__((noreturn));
+#pragma GCC diagnostic ignored "-Wattributes"
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+note 1:12 previous declaration here
+=== pragma.pointer.ignored
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wattributes"
+extern char * __attribute__((noreturn)) f(int) __attribute__((malloc));
+#pragma GCC diagnostic pop
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+=== pragma.pointer.error
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Wattributes"
+extern char * __attribute__((noreturn)) f(int) __attribute__((malloc));
+#pragma GCC diagnostic pop
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict rejected
+error 3:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== pragma.pointer.warning
+#pragma GCC diagnostic error "-Wattributes"
+#pragma GCC diagnostic warning "-Wattributes"
+extern char * __attribute__((noreturn)) f(int) __attribute__((malloc));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 3:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== pragma.pointer.popped
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wattributes"
+#pragma GCC diagnostic pop
+extern char * __attribute__((noreturn)) f(int) __attribute__((malloc));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 4:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== pragma.pointer.after
+extern char * __attribute__((noreturn)) f(int) __attribute__((malloc));
+#pragma GCC diagnostic ignored "-Wattributes"
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
 === outside.paren
 extern int (__attribute__((noreturn)) f)(int) __attribute__((pure));
 int h(int n) { f(n); return 42; }
@@ -28677,6 +28816,44 @@ int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.enum_parameter
+enum E { E0 };
+int f(enum E) __attribute__((pure, noreturn));
+int h(void) { f(E0); return 42; }
+--- gcc
+verdict returns
+warning 2:12 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== outside.copy_rejected_own
+extern void *g(int) __attribute__((const, noreturn));
+void *f(int n) __attribute__((alloc_size(1), copy(g), noreturn));
+int h(void) { f(1); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+warning 2:1 ignoring attribute 'const' because it conflicts with attribute 'alloc_size'
+note 1:14 previous declaration here
+warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_size'
+=== outside.copy_source_order
+extern void *g(int n) __attribute__((const, cold, noreturn));
+void * __attribute__((alloc_align(1))) f(int n) __attribute__((copy(g), noreturn));
+int h(void) { f(1); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+warning 2:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.copy_order_warning
+extern void * __attribute__((const)) g(int n) __attribute__((returns_twice));
+void * __attribute__((alloc_align(1))) f(int n) __attribute__((copy(g)));
+int h(void) { f(1); return 42; }
+--- gcc
+verdict returns
+=== outside.longjmp
+typedef long jmp_buf[8];
+void longjmp(jmp_buf, int);
+jmp_buf b;
+int h(void) { longjmp(b, 1); return 42; }
+--- gcc
+verdict returns
 === outside.asm_label
 extern int f(int) __asm__("g") __attribute__((const, noreturn));
 int h(int n) { f(n); return 42; }
