@@ -89,6 +89,7 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             no_caller_saved_spelling: None,
             written_conventions: ArenaSet::with_hasher_in(FxBuildHasher, scratch),
             clang_folded_bounds: ArenaSet::with_hasher_in(FxBuildHasher, scratch),
+            compound_literal_sites: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             pointee_conventions: ArenaSet::with_hasher_in(FxBuildHasher, scratch),
             inward_conventions: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             returned_conventions: ArenaMap::with_hasher_in(FxBuildHasher, scratch),

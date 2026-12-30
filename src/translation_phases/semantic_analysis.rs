@@ -653,11 +653,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     // Clang recovers bounds only where the type could not
                     // be variably modified: a block-scope static pointer to
                     // an array keeps its bounds, an extern one does not.
+                    // Clang also folds the bound of an array an initializer
+                    // initializes (`int a[n] = { 0 };`), which a variable
+                    // length array may not have (C99 §6.7.8p3, p. 125; PDF
+                    // p. 137).
                     functions::function_derivation(d, self.scratch).is_none()
                         && (self.scope == 0
                             || spec.storage_class == Some(StorageClass::Extern)
                             || (spec.storage_class == Some(StorageClass::Static)
-                                && !self.declares_pointer(d))),
+                                && !self.declares_pointer(d))
+                            || (initialized
+                                && self.context.configuration.compiler_identity().rules()
+                                    == crate::configuration::RuleSet::Clang)),
                 ));
             },
             | Work::Bind(d, s, initialized, bound_start) => {
@@ -1377,7 +1384,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
                 let name = d
                     .identifier()
-                    .map_or(d.source_vectors, |identifier| identifier.source_vectors);
+                    .map(|identifier| identifier.source_vectors)
+                    .or_else(|| {
+                        self.compound_literal_sites
+                            .get(&d.kind.as_slice().as_ptr().addr())
+                            .copied()
+                    })
+                    .unwrap_or(d.source_vectors);
                 for direct in d.kind {
                     if vector && matches!(direct, DirectDeclarator::Attributes(_)) {
                         continue;
@@ -2607,6 +2620,9 @@ struct Analyzer<'a, 'tu, 's> {
     /// ([`Self::clang_constant_fold`]): a file-scope or static array's is
     /// a constant, with a warning, and any other's is variable length.
     clang_folded_bounds:      ArenaSet<'s, usize>,
+    /// Where each compound literal begins, by its type name's abstract
+    /// declarator: Clang reports a bound it folds there.
+    compound_literal_sites:   ArenaMap<'s, usize, SourceVectors>,
     /// The direct declarators (by address) whose convention applied to a
     /// pointee before the pointer was built
     /// ([`Self::pointee_conventions`]).
