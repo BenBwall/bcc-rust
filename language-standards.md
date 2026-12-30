@@ -4716,8 +4716,10 @@ destination not return), `warn_if_not_aligned` and `used`, which change
 GCC's diagnostics, are refused. A GNU list after the `*` of a function's
 result appertains as GCC's `ATTR_FLAG_FUNCTION_NEXT` gives it: the
 attributes the `pointer.` cases measure to reach the function are among its
-own (`noreturn` too: [GCC's order](#gccs-order-for-noreturn-2026-12-28)),
-and a copy from a function with one GCC keeps on the pointer (`aligned`, `cold`, `hot`, `format`, `deprecated`, `visibility`,
+own (but `noreturn`, which bcc gives as Clang does), and a copy from a
+function with `noreturn` there, with `noreturn` beside an attribute GCC
+excludes it with on any of its declarations, or with one GCC keeps on the
+pointer (`aligned`, `cold`, `hot`, `format`, `deprecated`, `visibility`,
 `warn_unused_result`, `sentinel`, `alloc_size`, `alloc_align`,
 `assume_aligned`) is refused, as is a GNU list after another `*` or after a
 variable's `*`, and a source declared with `__auto_type` or `typeof` of an
@@ -4763,12 +4765,20 @@ when they are written. A copy of them onto a function is the written
 attribute's (nothing more); from a function pointer or onto a member it is
 refused under the closed-world rule.
 
-A copy of a function that does not return, or with an attribute
-`noreturn` excludes, follows [GCC's order](#gccs-order-for-noreturn-2026-12-28).
-Follow-up, refused when copied: the other attributes GCC keeps on the
-pointer after a result's `*` bcc gives the function (their code differs
-from GCC's where they act: `aligned`, `cold`, `hot`, `visibility`,
-`deprecated`). A parameter
+In a unit that spells `copy` written attributes behave as on main under
+both identities ([GCC's order](#gccs-order-for-noreturn-2026-12-28) leaves
+such a unit alone). Follow-ups, each refused when copied: GCC gives a GNU
+`noreturn` after the `*` nearest a function declarator to that function
+(also `void * const __attribute__((noreturn)) (* f(int))(void)`), where
+bcc gives it, as Clang does, to a function type the pointer points to;
+GCC applies `noreturn` or an attribute it excludes (`const`, `pure`,
+`returns_twice`; `malloc`, `alloc_size` and `alloc_align` on a function
+returning a pointer; `warn_unused_result` on one not returning `void`)
+in an order of its own across the declaration's lists and earlier
+declarations, with an "ignoring attribute" warning, where bcc applies
+both; and the other attributes GCC keeps on the pointer after a result's
+`*` bcc gives the function (their code differs from GCC's where they
+act: `aligned`, `cold`, `hot`, `visibility`, `deprecated`). A parameter
 as a `copy` source is refused at any level, also where GCC reads nothing
 (`X s[2][3]`, `X *s(void)`).
 
@@ -5165,15 +5175,16 @@ GNU `__declspec(weak)`, warn as Clang's unsupported `__declspec` attributes.
 Under GCC's identity a function's `noreturn` and the attributes it excludes
 apply as GCC 14 applies them (`emission/noreturn/gcc_order.rs`) wherever
 every part of the function's declarations lies in the world GCC was measured
-in; everywhere else bcc keeps its own rule and gives no new warning. The
-Clang and other identities are unchanged.
+in; everywhere else bcc keeps its own rule and gives no conflict warning of
+this kind. The Clang and other identities are unchanged.
 
 GCC applies a declaration's attributes one at a time and ignores one that
 conflicts with one already applied to the declaration or to the function's
 earlier file-scope declarations, with GCC's "ignoring
 attribute 'X' because it conflicts with attribute 'Y'" (`-Wattributes`) at
 the first token of the line of the token after the declarator, and a
-"previous declaration here" note at the latest earlier declaration's name.
+"previous declaration here" note at the latest earlier declaration's name,
+under the `#pragma GCC diagnostic` state in force there.
 `noreturn` excludes and is excluded by `const`, `pure`, `returns_twice`,
 `malloc`, `alloc_size`, `alloc_align` and `warn_unused_result`; `const` and
 `pure` exclude each other and the three allocation attributes. An attribute
@@ -5193,23 +5204,22 @@ against its type's (`warn_unused_result`, `alloc_size`, `alloc_align`) only
 while it has no attribute of its own, so `__attribute__((cold,
 warn_unused_result, noreturn))` does not return; against an earlier
 declaration with none of its own, it reports a conflict with its type's
-attributes twice. A `copy` applies what GCC applied to its source at its
-place, checked against the source (its note names the source), and always
-carries the source's not returning: `__attribute__((const)) int s(int); int
-g(int) __attribute__((copy(s), noreturn));` returns, as in GCC. `const` and
-`pure` that GCC ignores no longer make bcc treat the call as free of side
-effects.
+attributes twice. `const` and `pure` that GCC ignores no longer make bcc
+treat the call as free of side effects.
 
 The measured world, which bcc checks declaration by declaration:
 
+- the unit spells no `copy` (GCC's `copy` applies the source's attributes in
+  an order of its own, which the table does not measure: in such a unit,
+  `copy` included, bcc behaves exactly as before);
 - the storage class is none or `extern`, without `inline`, the type
   specifier is one of the basic types the `result.` cases measure (not a
   typedef name, `__typeof__`, `_Complex`, structure, union or
   enumeration), and the only qualifier, among the specifiers or after a
   `*`, is `const`;
-- the declarator is pointers, the name and a parameter list: no
-  parentheses, arrays, standard lists after the name or the parameters, or
-  assembler label;
+- the declarator is pointers, the name and a parameter list of basic types or
+  pointers to them without attributes: no parentheses, arrays, standard
+  lists after the name or the parameters, or assembler label;
 - GNU lists among the specifiers, after a `*` and after the declarator, and a
   leading standard list, each attribute in a spelling the table measures:
   GNU `x` or `__x__`, `[[gnu::x]]`, and `[[noreturn]]` (not
@@ -5217,25 +5227,22 @@ The measured world, which bcc checks declaration by declaration:
 - the attributes are the tracked ones (`alloc_size` and `alloc_align` naming
   one integer parameter), `[[noreturn]]`, and after the declarator or the
   result's `*` the attributes without arguments whose class the `class.` and
-  `pass.` cases measure, or a `copy` (among the specifiers or after the
-  declarator) of a function the world holds at its last declaration;
+  `pass.` cases measure;
 - the unit does not define the function (GCC learns from a body), declares it
-  at no block scope (GCC does not check a block-scope declaration against
+  at no block scope, anywhere in a function body, statement expressions and
+  type operands included (GCC does not check a block-scope declaration against
   one in a sibling or closed scope once a file-scope one exists), and GCC 14
   does not declare it as a builtin (a library function such as `malloc` or
   `strchr`, or a `__builtin_` name, carries attributes no declaration
   shows: `scripts/gcc_noreturn_order.py` generates the names from GCC into
   `emission/noreturn/gcc_builtins.rs`, and they stay outside under every
-  option); the unit has no error; and the declaration is the function's last
+  option); no error was reported before the declaration's attributes are
+  applied (in the unit so far, the declaration itself included: GCC stops
+  checking a redeclaration it rejects); and the declaration is the function's last
   in the unit: GCC gives every call the
   function's final attributes, a later declaration included, while bcc
   decides a call where it reads it, so an earlier declaration keeps bcc's
   rule for the calls before the last.
-
-A `copy` from a function with `noreturn` after its result's `*`, or beside an
-attribute `noreturn` excludes, is carried only where the world holds both
-functions at their last declarations; elsewhere it is refused naming `copy`
-as before.
 
 `scripts/gcc_noreturn_order.py` measures this against GCC 14 by the code
 after a call (`int h(int n) { f(n); return 42; }` at `-O2`) and checks the
@@ -5246,10 +5253,11 @@ around `extern`, one after the type, a leading `[[gnu::]]` list,
 declaration) for `noreturn` and each excluded attribute over a `void`, `int`
 and pointer result; a sample of three attributes; which other attributes
 GCC keeps as the declaration's own (`class.` cases) or passes on from the
-result's `*` (`pass.` cases); `copy` from and onto each shape (`copy.`
-cases); every basic result type (`result.` cases) and the reserved
-spellings (`spelling.` cases); and shapes outside the world (`outside.`
-cases, the reviewers' reproducers among them). CI checks the table
+result's `*` (`pass.` cases); `#pragma GCC diagnostic` around conflicting
+declarations (`pragma.` cases, silence, warning or error as GCC's state
+says); every basic result type (`result.` cases) and the reserved spellings
+(`spelling.` cases); and shapes outside the world (`outside.` cases, `copy`
+from and onto each shape and the reviewers' reproducers among them). CI checks the table
 (`tests/fixtures/semantic/gcc-noreturn-order.list`) and the builtin names,
 and `tests/integration/gcc_noreturn_order.rs` holds bcc to every row inside
 the world (the code, the conflict warnings with their lines and columns, and
@@ -5266,8 +5274,15 @@ or `__typeof__`'s `warn_unused_result` excludes a written `noreturn`;
 arguments; parenthesized declarators; GCC's builtins (a redeclaration of
 `malloc` with `noreturn` after its `*`, which GCC ignores beside the
 builtin's own `malloc`); `[[_Noreturn]]` and the other standard spellings,
-which GCC gives `_Noreturn`'s meaning; block-scope declarations; neutral attributes in a leading
-standard list or among the specifiers (`[[gnu::noipa]]` there changes which
+which GCC gives `_Noreturn`'s meaning; block-scope declarations; `copy`,
+whose order GCC applies its own way (it applies the source's attributes
+most recently applied first, and an attribute it rejects there does not
+count as the destination's own), to be measured separately; a declaration
+of `longjmp` without attributes after a `jmp_buf` typedef, which bcc treats
+as not returning (Clang's builtin) where GCC keeps the code after the call;
+`enum`, typedef or attributed parameters (beside an `enum` parameter GCC
+places its warning elsewhere); neutral attributes in a leading standard
+list or among the specifiers (`[[gnu::noipa]]` there changes which
 earlier attributes GCC checks); and GCC's other warnings in these positions
 ("attribute does not apply to types", "'const' attribute on function
 returning 'void'"), and the effects of an excluded attribute other than
