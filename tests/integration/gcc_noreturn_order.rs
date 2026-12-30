@@ -7,6 +7,7 @@
 //! conflicts with attribute ..." warnings, with their lines, columns and
 //! "previous declaration here" notes, in GCC's order. Its `outside.` cases
 //! lie outside the closed world bcc measured, where bcc keeps its own rule
+//! (the verdict `gcc-noreturn-order.outside` records from a build of main)
 //! and must give no conflict warning.
 
 #[cfg(test)]
@@ -19,6 +20,9 @@ mod tests {
     use std::process::Command;
 
     const CASES: &str = include_str!("../fixtures/semantic/gcc-noreturn-order.list");
+    /// bcc's own verdict on each `outside.` case, recorded with a build of
+    /// main (`scripts/gcc_noreturn_order.py --main-verdicts`).
+    const OUTSIDE: &str = include_str!("../fixtures/semantic/gcc-noreturn-order.outside");
 
     #[test]
     fn noreturn_and_its_exclusions_apply_as_in_gcc_14() {
@@ -117,11 +121,21 @@ mod tests {
                 warnings.push(format!("note {place} {text}"));
             }
         }
-        // Outside bcc's closed world bcc keeps its own rule, and gives no
-        // conflict warning.
+        // Outside bcc's closed world bcc keeps its own rule: main's verdict,
+        // and no conflict warning.
         if name.starts_with("outside.") {
-            return (!warnings.is_empty())
-                .then(|| format!("{name}: bcc warns outside its measured world: {warnings:?}"));
+            if !warnings.is_empty() {
+                return Some(format!(
+                    "{name}: bcc warns outside its measured world: {warnings:?}"
+                ));
+            }
+            let own = OUTSIDE
+                .lines()
+                .find_map(|line| line.strip_prefix(name)?.strip_prefix(' '));
+            let found = found.trim_start_matches("verdict ");
+            return (own != Some(found)).then(|| {
+                format!("{name}: bcc {found} outside its measured world, its own rule {own:?}")
+            });
         }
         (found != verdict || warnings != expected).then(|| {
             format!("{name}: GCC {verdict} {expected:?}, bcc {found} {warnings:?}\n{source}")

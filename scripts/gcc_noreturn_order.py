@@ -58,6 +58,11 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = ROOT / "tests" / "fixtures" / "semantic" / "gcc-noreturn-order.list"
+# bcc's own verdict for each `outside.` case (`--main-verdicts`), which the
+# replay test holds bcc to there.
+MAIN_VERDICTS = ROOT / "tests" / "fixtures" / "semantic" / "gcc-noreturn-order.outside"
+BUILTIN_TABLE = (ROOT / "src" / "translation_phases" / "semantic_analysis" / "emission" / "noreturn"
+                 / "gcc_builtins.rs")
 OPTIONS = ["-std=gnu2x", "-O2", "-fcf-protection=none", "-fdiagnostics-plain-output", "-S", "-o", "-",
            "-x", "c", "-"]
 
@@ -346,16 +351,83 @@ def outside_cases():
         + USE)
     yield "werror", "extern int (__attribute__((warn_unused_result)) f [[noreturn]])(int);\n" + USE
     yield "with_arguments", "extern int f(int) __attribute__((section(\".s\"), warn_unused_result, noreturn));\n" + USE
+    yield "builtin_malloc", "extern void * __attribute__((noreturn)) malloc(unsigned long);\n" + (
+        "int h(int n) { malloc(n); return 42; }\n")
+    yield "builtin_strchr", "extern char * __attribute__((noreturn)) strchr(const char *, int);\n" + (
+        "int h(int n) { strchr(\"ab\", n); return 42; }\n")
+    yield "builtin_abs", "extern int abs(int) __attribute__((const, noreturn));\n" + (
+        "int h(int n) { abs(n); return 42; }\n")
+    yield "builtin_prefixed", "extern void * __attribute__((noreturn)) __builtin_malloc(unsigned long);\n" + (
+        "int h(int n) { __builtin_malloc(n); return 42; }\n")
+    yield "std_reserved_noreturn", (
+        "[[_Noreturn]] extern int f(int);\nextern int f(int) __attribute__((returns_twice));\n" + USE)
+    yield "std_reserved_noreturn_result", (
+        "[[___Noreturn__]] extern int f(int);\nextern int f(int) __attribute__((warn_unused_result));\n" + USE)
+    yield "std_underscored_noreturn", "[[__noreturn__]] extern int f(int) __attribute__((const));\n" + USE
+    yield "sibling_blocks", (
+        "extern int *f(int);\nint h(int n) { { extern int *f(int) __attribute__((alloc_size(1))); } "
+        "{ extern int *f(int) __attribute__((noreturn)); f(n); } return 42; }\n")
+    yield "closed_block", (
+        "extern int *f(int);\nvoid b(void) { extern int *f(int) __attribute__((alloc_size(1))); }\n"
+        "int h(int n) { extern int *f(int) __attribute__((noreturn)); f(n); return 42; }\n")
+    yield "volatile_result", "__attribute__((noreturn)) extern volatile int f(int) __attribute__((const));\n" + USE
+    yield "restrict_pointer", "__attribute__((noreturn)) extern char * restrict f(int) __attribute__((malloc));\n" + USE
+    yield "complex_result", "__attribute__((noreturn)) extern _Complex double f(int) __attribute__((const));\n" + USE
     yield "asm_label", "extern int f(int) __asm__(\"g\") __attribute__((const, noreturn));\n" + USE
 
 
+# Every basic type specifier spelling bcc's closed world admits, each of
+# `result.` cases measured with `noreturn` and each excluded attribute.
+BASIC_TYPES = [
+    "void", "char", "signed char", "unsigned char", "short", "signed short", "unsigned short", "short int",
+    "signed short int", "unsigned short int", "int", "signed int", "unsigned int", "signed", "unsigned", "long",
+    "signed long", "unsigned long", "long int", "signed long int", "unsigned long int", "long long",
+    "signed long long", "unsigned long long", "long long int", "signed long long int",
+    "unsigned long long int", "float", "double", "long double", "_Bool",
+]
+
+
+def result_cases():
+    """`noreturn` and each excluded attribute before and after each other,
+    over every basic type and a pointer to it."""
+    for base in BASIC_TYPES:
+        name = base.replace(" ", "_")
+        for pointer in (False, True):
+            result = base + (" *" if pointer else " ")
+            for excluder in EXCLUDERS:
+                short = excluder.split("(")[0]
+                yield (f"result.{name}{'.pointer' if pointer else ''}.noreturn_{short}",
+                       f"__attribute__((noreturn)) extern {result}f(int) __attribute__(({excluder}));\n" + USE)
+                yield (f"result.{name}{'.pointer' if pointer else ''}.{short}_noreturn",
+                       f"__attribute__(({excluder})) extern {result}f(int) __attribute__((noreturn));\n" + USE)
+
+
+def spelling_cases():
+    """The reserved `__X__` spellings of the tracked attributes, beside the
+    plain ones, which bcc's closed world admits."""
+    for excluder in EXCLUDERS:
+        short = excluder.split("(")[0]
+        reserved = "__" + short + "__" + excluder[len(short):]
+        for result in ("int ", "char *"):
+            tag = "pointer" if "*" in result else "int"
+            yield (f"spelling.{tag}.{short}.reserved_after",
+                   f"__attribute__((noreturn)) extern {result}f(int) __attribute__(({reserved}));\n" + USE)
+            yield (f"spelling.{tag}.{short}.reserved_noreturn",
+                   f"__attribute__(({excluder})) extern {result}f(int) __attribute__((__noreturn__));\n" + USE)
+            yield (f"spelling.{tag}.{short}.reserved_both",
+                   f"__attribute__((__noreturn__)) extern {result}f(int) __attribute__(({reserved}));\n" + USE)
+
+
 def cases():
-    every = (list(pair_cases()) + list(triple_cases()) + list(extra_cases()) + list(class_cases())
-             + list(copy_cases()))
+    every = (list(result_cases()) + list(spelling_cases()) + list(pair_cases()) + list(triple_cases())
+             + list(extra_cases()) + list(class_cases()) + list(copy_cases()))
     renamed = []
     for key, text in every:
         family, _, name = key.partition(".")
         if family == "extra" and name in OUTSIDE_EXTRAS:
+            key = "outside." + key
+        # A function declared at block scope lies outside bcc's world.
+        elif "@block" in key:
             key = "outside." + key
         renamed.append((key, text))
     return renamed + [("outside." + key, text) for key, text in outside_cases()]
@@ -414,6 +486,69 @@ def render():
     return "".join(blocks)
 
 
+def gcc_builtins(gcc):
+    """The names GCC 14 declares as built-in functions: candidates are the
+    `__builtin_` names in its `cc1`, their plain forms and its `__sync_` and
+    `__atomic_` names; GCC confirms each one by its "built-in function 'X'
+    declared as non-function" warning for `int X;`."""
+    cc1 = subprocess.run([gcc, "-print-prog-name=cc1"], capture_output=True, text=True, check=True).stdout.strip()
+    data = Path(cc1).read_bytes()
+    found = set(m.decode() for m in re.findall(rb"(?<![A-Za-z0-9_])(__builtin_[A-Za-z0-9_]+|__sync_[A-Za-z0-9_]+"
+                                              rb"|__atomic_[A-Za-z0-9_]+)(?=\x00)", data))
+    candidates = sorted(found | {name[len("__builtin_"):] for name in found if name.startswith("__builtin_")
+                                 and len(name) > len("__builtin_")})
+    batches = [candidates[i:i + 200] for i in range(0, len(candidates), 200)]
+
+    def probe(batch):
+        text = "".join(f"int {name};\n" for name in batch)
+        out = subprocess.run([gcc, "-std=gnu2x", "-fsyntax-only", "-fdiagnostics-plain-output", "-x", "c", "-"],
+                             input=text, capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"})
+        return re.findall(r"warning: built-in function '([A-Za-z0-9_]+)' declared as non-function", out.stderr)
+
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        names = sorted(set(name for batch in pool.map(probe, batches) for name in batch))
+    if not {"malloc", "strchr", "__builtin_malloc", "abs"} <= set(names):
+        FAILURES.append("the builtin probe missed malloc, strchr, __builtin_malloc or abs")
+    return names
+
+
+def render_builtins(names):
+    lines = ["//! The names GCC 14 declares as built-in functions, which carry attributes no",
+             "//! declaration in the unit shows; generated by `scripts/gcc_noreturn_order.py`",
+             "//! (`--write`), which takes the candidates from GCC's `cc1` and keeps those GCC",
+             "//! reports as built-in.", "",
+             "/// GCC 14's built-in function names, sorted.",
+             "pub(super) const GCC_BUILTINS: &[&str] = &["]
+    lines += [f'    "{name}",' for name in names]
+    lines += ["];", ""]
+    return "\n".join(lines)
+
+
+def write_main_verdicts(bcc):
+    """Records bcc's verdict on each `outside.` case of the table, as the
+    replay test reads it."""
+    blocks = [b for b in FIXTURE.read_text().split("=== ")[1:] if b.startswith("outside.")]
+
+    def verdict(block):
+        key, rest = block.split("\n", 1)
+        source = rest.split("--- gcc\n")[0]
+        out = subprocess.run([bcc, "--target=x86_64-unknown-linux-gnu", "--compiler-identity=gcc", "-std=gnu2x",
+                              "-O2", "-S", "--backend=native", "-o", "-", "--input", source],
+                             capture_output=True, text=True, env={**os.environ, "NO_COLOR": "1"})
+        body = out.stdout.split("\nh:\n")[1].split(".size\th,")[0] if "\nh:\n" in out.stdout else None
+        if out.returncode or body is None:
+            return f"{key} rejected"
+        return f"{key} {'returns' if '$42' in body else 'noreturn'}"
+
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        rows = list(pool.map(verdict, blocks))
+    MAIN_VERDICTS.write_text("# bcc's own verdict on each outside. case of gcc-noreturn-order.list, from\n"
+                             "# scripts/gcc_noreturn_order.py --main-verdicts with a build of main.\n"
+                             + "".join(row + "\n" for row in rows))
+    print(f"wrote {len(rows)} verdicts")
+    return 0
+
+
 FAILURES = []
 ARGS = None
 
@@ -424,8 +559,15 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--write", action="store_true")
     mode.add_argument("--check", action="store_true")
-    parser.add_argument("--gcc", required=True, help="a GCC 14 driver for x86-64 Linux")
+    mode.add_argument("--main-verdicts", metavar="BCC",
+                      help="record bcc's own verdict on each `outside.` case with this bcc (a build of main)")
+    parser.add_argument("--gcc", help="a GCC 14 driver for x86-64 Linux")
     ARGS = parser.parse_args()
+    if ARGS.main_verdicts:
+        return write_main_verdicts(ARGS.main_verdicts)
+    if not ARGS.gcc:
+        parser.error("--write and --check need --gcc")
+    builtins = render_builtins(gcc_builtins(ARGS.gcc))
     header = ("# Whether GCC 14 makes `f` noreturn beside the attributes noreturn excludes, case by case,\n"
               "# from scripts/gcc_noreturn_order.py (--write regenerates it);\n"
               "# tests/integration/gcc_noreturn_order.rs checks bcc against it.\n")
@@ -438,10 +580,14 @@ def main():
         if FIXTURE.read_text() != text:
             print(f"{FIXTURE.relative_to(ROOT)} differs from GCC 14's verdicts", file=sys.stderr)
             return 1
+        if BUILTIN_TABLE.read_text() != builtins:
+            print(f"{BUILTIN_TABLE.relative_to(ROOT)} differs from GCC 14's builtins", file=sys.stderr)
+            return 1
         print(f"checked {text.count('=== ')} noreturn cases against GCC 14")
         return 0
     FIXTURE.write_text(text)
-    print(f"wrote {text.count('=== ')} noreturn cases")
+    BUILTIN_TABLE.write_text(builtins)
+    print(f"wrote {text.count('=== ')} noreturn cases and {builtins.count(chr(10) + '    \"')} builtin names")
     return 0
 
 
