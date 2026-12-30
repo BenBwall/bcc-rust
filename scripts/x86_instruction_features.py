@@ -72,8 +72,6 @@ MATRIX = [
     ("haswell", "popcnt"), ("haswell", "fma"), ("alderlake", "avx2"), ("alderlake", "xsave"),
     ("skylake-avx512", "avx512f"), ("skylake-avx512", "fma"), ("znver4", "f16c"),
     ("x86-64-v3", "sse4.2"), ("x86-64-v4", "avx512f"), ("icelake-server", "aes"),
-    # GCC reads a `target`'s `no-sse4` as `sse4`: SSE4.2 on.
-    ("k8", "sse4"), ("haswell", "sse4"),
 ]
 
 
