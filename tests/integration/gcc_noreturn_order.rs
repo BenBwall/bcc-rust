@@ -14,19 +14,26 @@
 #[expect(
     clippy::disallowed_types,
     clippy::disallowed_macros,
+    clippy::disallowed_methods,
     reason = "Tests own command inputs and captured output."
 )]
 mod tests {
     use std::process::Command;
 
-    const CASES: &str = include_str!("../fixtures/semantic/gcc-noreturn-order.list");
+    /// The table, read when the test runs: at over a megabyte it is too
+    /// large to include in the test binary.
+    const CASES: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/semantic/gcc-noreturn-order.list"
+    );
     /// bcc's own verdict on each `outside.` case, recorded with a build of
     /// main (`scripts/gcc_noreturn_order.py --main-verdicts`).
     const OUTSIDE: &str = include_str!("../fixtures/semantic/gcc-noreturn-order.outside");
 
     #[test]
     fn noreturn_and_its_exclusions_apply_as_in_gcc_14() {
-        let blocks: Vec<&str> = CASES.split("=== ").skip(1).collect();
+        let cases = std::fs::read_to_string(CASES).unwrap();
+        let blocks: Vec<&str> = cases.split("=== ").skip(1).collect();
         let failures: Vec<String> = std::thread::scope(|scope| {
             let workers: Vec<_> = blocks
                 .chunks(blocks.len().div_ceil(8))
@@ -52,8 +59,8 @@ mod tests {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
         // The table covers each verdict and the warnings.
         assert!(blocks.len() > 2500, "{} cases", blocks.len());
-        assert!(CASES.contains("verdict noreturn") && CASES.contains("verdict returns"));
-        assert!(CASES.contains("\nnote "));
+        assert!(cases.contains("verdict noreturn") && cases.contains("verdict returns"));
+        assert!(cases.contains("\nnote "));
     }
 
     /// One case: `None` when bcc gives GCC's verdict and conflict warnings.
