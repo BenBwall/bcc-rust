@@ -788,8 +788,7 @@ fn front_end_option(text: &str) -> Option<OsString> {
     } else if !warning_options::clang_takes(text) {
         Some(format!("--unknown-warning-option={text}").into())
     } else {
-        (implements_language_option(text) && known::takes_feature_option(true, text))
-            .then(|| text.into())
+        implements_language_option(text).then(|| text.into())
     }
 }
 
@@ -2149,12 +2148,7 @@ impl State {
                 }
                 continue;
             }
-            // A feature's `-mno-` option Clang takes, as measured, though
-            // its option table names it otherwise (`-mno-3dnow`, `-mno-sse4`).
-            if known::clang_option(text, ClangVisibility::All).is_none()
-                && !(crate::target::is_feature_option(text)
-                    && known::takes_feature_option(true, text))
-            {
+            if known::clang_option(text, ClangVisibility::All).is_none() {
                 // Clang's option table suggests a near option as clang-cl's
                 // does (`-fbuiltin-`; did you mean `-fbuiltin`?).
                 let unknown = known::cl_unknown_option(text, false)
@@ -2278,17 +2272,9 @@ impl State {
                 | _ => {},
             }
         }
-        // A `-mG` that bcc does not implement gives back, in its place among
-        // the `-mno-` options bcc reads, what G and what it needs an earlier
-        // one took, as in Clang.
-        if words.len() == 1
-            && let Some(name) = crate::target::restored_feature_option(text)
-        {
-            out.push(format!("{}{name}", crate::target::RESTORED_FEATURE).into());
-        }
         let flag = words.len() == 1 && (text.starts_with("-f") || text.starts_with("-m"));
         let reading = if flag && !given {
-            if implements_language_option(text) && known::takes_feature_option(true, text) {
+            if implements_language_option(text) {
                 BccReading::Read
             } else {
                 BccReading::Refused
@@ -2539,7 +2525,7 @@ fn bcc_reading(words: &[&str], step: ClangStep) -> BccReading {
         }
         if text.starts_with("-f") || text.starts_with("-m") {
             return valid(
-                (implements_language_option(text) && known::takes_feature_option(true, text))
+                implements_language_option(text)
                     || matches!(text, "-fintegrated-as" | "-fno-integrated-as"),
             );
         }

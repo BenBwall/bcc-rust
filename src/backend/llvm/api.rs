@@ -2575,19 +2575,6 @@ impl Session<'_> {
         }
     }
 
-    /// Whether a function with the `target` features `features`, else the
-    /// command line's, converts `_Float16` through libgcc
-    /// (`X86Features::half_libcalls`).
-    pub(super) const fn half_libcalls(
-        &self,
-        features: Option<crate::target::CodeFeatures>,
-    ) -> bool {
-        match features {
-            | Some(features) => features.half_libcalls(),
-            | None => self.code.x86_features.half_libcalls(),
-        }
-    }
-
     pub(super) fn append_module_asm(&self, text: &str) {
         // LLVM reads module assembly as AT&T unless told otherwise, whatever
         // syntax it writes, as `-masm=intel` promises for all of `asm`.

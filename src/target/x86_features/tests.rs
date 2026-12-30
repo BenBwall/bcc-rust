@@ -634,119 +634,6 @@ fn option_gaps() -> impl Iterator<Item = (&'static str, &'static str, &'static s
         })
 }
 
-/// The `-mno-` options bcc takes are those each compiler takes, as two
-/// measurements agree: the `DISABLES` table and the options the
-/// without-lists cover
-/// (`tests/fixtures/x86_processors/{gcc,clang}-without.list`),
-/// GCC's `-mno-evex512`, which bcc refuses, aside. A later `-mG` of a
-/// feature bcc does not implement gives back what it and what it needs an
-/// earlier `-mno-F` took, from the processor, and no more.
-#[test]
-fn taken_disables_are_the_measured_ones() {
-    use std::collections::BTreeSet;
-    for (fixture, clang) in [
-        (
-            include_str!("../../../tests/fixtures/x86_processors/gcc-without.list"),
-            false,
-        ),
-        (
-            include_str!("../../../tests/fixtures/x86_processors/clang-without.list"),
-            true,
-        ),
-    ] {
-        let measured: BTreeSet<&str> = fixture
-            .lines()
-            .find_map(|line| line.strip_prefix("features "))
-            .unwrap()
-            .split(' ')
-            .collect();
-        let taken: BTreeSet<&str> = super::processors::disables(clang)
-            .iter()
-            .copied()
-            .filter(|&name| name != "evex512")
-            .collect();
-        assert_eq!(measured, taken, "clang: {clang}");
-        for name in taken {
-            assert!(super::is_feature_option(&format!("-mno-{name}")), "{name}");
-        }
-    }
-    assert!(super::has_disabled_feature("-mno-avx512er", false));
-    assert!(!super::has_disabled_feature("-mno-avx10.2", false));
-    assert!(super::has_disabled_feature("-mno-3dnow", true));
-    assert!(!super::has_disabled_feature("-mno-egpr", true));
-    let has = |options: &[&str], clang: bool, name: &str| {
-        command_line(options, clang)
-            .macros()
-            .any(|found| found == name)
-    };
-    // `-mabm` gives back the processor's LZCNT and POPCNT after `-mno-abm`,
-    // and not before it.
-    assert!(has(
-        &["-march=amdfam10", "-mno-abm", "-mabm"],
-        false,
-        "__LZCNT__"
-    ));
-    assert!(has(
-        &["-march=amdfam10", "-mno-abm", "-mabm"],
-        false,
-        "__POPCNT__"
-    ));
-    assert!(!has(
-        &["-march=amdfam10", "-mabm", "-mno-abm"],
-        false,
-        "__LZCNT__"
-    ));
-    // AVX512FP16 needs AVX-512 Foundation, which comes back; VAES, which
-    // `-mno-avx` took too, does not.
-    let back = ["-march=znver4", "-mno-avx", "-mavx512fp16"];
-    assert!(has(&back, false, "__AVX512F__") && has(&back, false, "__AVX2__"));
-    assert!(!has(&back, false, "__VAES__") && !has(&back, false, "__AVX512BITALG__"));
-    // An explicit `-mno-lzcnt` outlasts `-mabm`, which brings LZCNT only by
-    // default.
-    assert!(!has(
-        &["-march=icelake-server", "-mno-lzcnt", "-mabm"],
-        false,
-        "__LZCNT__"
-    ));
-    // A later `-mno-G` cancels `-mG`, which then gives nothing back.
-    for clang in [false, true] {
-        let cancelled = [
-            "-march=skylake-avx512",
-            "-mno-avx",
-            "-mavx512fp16",
-            "-mno-avx512fp16",
-        ];
-        assert!(!has(&cancelled, clang, "__AVX__"), "clang: {clang}");
-    }
-    // GCC's AVX10.1 of 256 bits gives AVX2 back but not `knl`'s AVX-512,
-    // which it brings only by default.
-    let avx10 = ["-march=knl", "-mno-avx", "-mavx10.1-256"];
-    assert!(has(&avx10, false, "__AVX2__") && !has(&avx10, false, "__AVX512F__"));
-    assert!(has(&["-march=knl", "-mavx10.1-256"], false, "__EVEX512__"));
-    // GCC's `-mno-avx10.1` takes the AVX-512 features no `-mavx512*`
-    // option turned on, once one is given.
-    let mixed = [
-        "-march=sapphirerapids",
-        "-mno-avx10.1-256",
-        "-mavx512bitalg",
-    ];
-    assert!(has(&mixed, false, "__AVX512BITALG__") && !has(&mixed, false, "__AVX512CD__"));
-    assert!(has(
-        &["-march=sapphirerapids", "-mno-avx10.1-256"],
-        false,
-        "__AVX512CD__"
-    ));
-    // Nothing the processor lacks comes on.
-    assert!(!has(
-        &["-march=x86-64", "-mno-avx", "-mavx512fp16"],
-        false,
-        "__AVX__"
-    ));
-    assert_eq!(super::restored_feature_option("-mabm"), Some("abm"));
-    assert_eq!(super::restored_feature_option("-mavx2"), None);
-    assert_eq!(super::restored_feature_option("-mno-abm"), None);
-}
-
 /// Every option gap is a macro the reference defines with its options, as
 /// `scripts/measure_x86_processors.py` measured
 /// (`tests/fixtures/x86_processors/{gcc,clang}-options.list`), and every
@@ -886,8 +773,8 @@ fn macro_set<'s>(
 }
 
 /// `-march=NAME -mno-FEATURE`, in either order, takes away what GCC 14.2
-/// and Clang 23 take away, for every processor and every feature whose
-/// `-mno-` option the compiler takes, as `scripts/measure_x86_processors.py`
+/// and Clang 23 take away, for every processor and every feature bcc
+/// implements, as `scripts/measure_x86_processors.py`
 /// measured them (`tests/fixtures/x86_processors/{clang,gcc}-without.list`):
 /// what needs the feature, and under GCC what comes only by default with it
 /// (CRC32 with SSE4.2, EVEX512 with AVX512F on `knl`).
@@ -939,8 +826,11 @@ fn turning_a_feature_off_takes_what_each_compiler_takes() {
             let base = macro_set(command_line(&[&march], clang), clang, &scope);
             for &feature in &features {
                 let off = format!("-mno-{feature}");
-                // bcc takes every `-mno-` option the reference takes.
-                assert!(super::is_feature_option(&off), "{off}");
+                // bcc's command line refuses the `-mno-` options of the
+                // features it does not implement (`-mno-abm`, `-mno-apxf`).
+                if !super::is_feature_option(&off) {
+                    continue;
+                }
                 let expected = removed
                     .get(&(processor, feature))
                     .cloned()
@@ -1331,7 +1221,9 @@ fn llvm_features_stay_within_each_compilers_features() {
                 let reference = base[processor] & !taken;
                 let allowed = reference | if clang { 0 } else { covered_by(reference) };
                 let off = format!("-mno-{feature}");
-                assert!(super::is_feature_option(&off), "{off}");
+                if !super::is_feature_option(&off) {
+                    continue;
+                }
                 for options in [[&*march, &*off], [&*off, &*march]] {
                     let x = command_line(&options, clang);
                     let effective =

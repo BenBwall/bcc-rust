@@ -124,15 +124,6 @@ pub(super) const fn base(clang: bool) -> &'static [&'static str] {
     if clang { clang::BASE } else { gcc::BASE }
 }
 
-/// The features whose `-mno-` option the compiler of `clang` takes.
-pub(super) const fn disables(clang: bool) -> &'static [&'static str] {
-    if clang {
-        clang::DISABLES
-    } else {
-        gcc::DISABLES
-    }
-}
-
 /// The valid names the compiler's note lists after a refused `-march=`
 /// (`tune` false) or `-mtune=`.
 pub(super) const fn valid(clang: bool, tune: bool) -> &'static str {

@@ -291,7 +291,6 @@ impl<'a, 'id, 'm> Emitter<'a, 'id, 'm, '_> {
             naked_frame,
             function: self.functions[id.index()],
             avx: api.avx(function.target),
-            half_libcalls: api.half_libcalls(function.target),
             blocks: &blocks,
             slots: &slots,
             values,
@@ -672,8 +671,6 @@ struct BodyBuilder<'a, 'id, 'm, 'ir> {
     /// Whether the function has AVX, so that an instruction emitted as
     /// assembly takes its VEX form, as LLVM's own do there.
     avx:           bool,
-    /// Whether `_Float16` converts through libgcc (`api::half_libcalls`).
-    half_libcalls: bool,
     blocks:        &'a [Option<api::Block<'id>>],
     slots:         &'a [Val<'id>],
     values:        ArenaVec<'a, Option<Val<'id>>>,
@@ -929,9 +926,6 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
                         };
                         api.runtime_call(name, Type::BF16, &[Type::I128], &[arg])
                     },
-                    | Opcode::Fpext | Opcode::Fptrunc
-                        if let Some(name) = self.half_libcall(opcode, ty, from) =>
-                        api.runtime_call(name, ty, &[from], &[arg]),
                     | Opcode::Fptrunc if ty == Type::BF16 && from != Type::F32 => {
                         let name = match from {
                             | Type::F64 => c"__truncdfbf2",
@@ -1513,28 +1507,6 @@ impl<'id, 'm> BodyBuilder<'_, 'id, 'm, '_> {
             )
         } else {
             compare("llvm.experimental.constrained.fcmps", cond, strict)
-        })
-    }
-
-    /// The libgcc routine a conversion between `_Float16` and `float` or
-    /// `double` calls where AVX-512 Foundation lacks the narrow conversions and
-    /// F16C is off, as GCC 14 calls it (`api::half_libcalls`); LLVM would use
-    /// the F16C it keeps under AVX512F.
-    fn half_libcall(
-        &self,
-        opcode: Opcode,
-        ty: Type,
-        from: Type,
-    ) -> Option<&'static std::ffi::CStr> {
-        if !self.half_libcalls {
-            return None;
-        }
-        Some(match (opcode, from, ty) {
-            | (Opcode::Fpext, Type::F16, Type::F32) => c"__extendhfsf2",
-            | (Opcode::Fpext, Type::F16, Type::F64) => c"__extendhfdf2",
-            | (Opcode::Fptrunc, Type::F32, Type::F16) => c"__truncsfhf2",
-            | (Opcode::Fptrunc, Type::F64, Type::F16) => c"__truncdfhf2",
-            | _ => return None,
         })
     }
 

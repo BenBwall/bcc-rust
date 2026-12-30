@@ -82,18 +82,14 @@ pub(crate) use x86_features::{
     MSVC_ARCH,
     MSVC_ARCH_VALID,
     ProcessorFault,
-    RESTORED_FEATURE,
     UNKNOWN_VECTOR_ABI,
     WASM_CPUS,
     WASM_VALID,
     X86Features,
-    has_disabled_feature,
-    is_feature_disable_only,
     is_feature_option,
     is_msvc_arch,
     processor_fault,
     processor_option_fault,
-    restored_feature_option,
     target_attribute_faults,
 };
 

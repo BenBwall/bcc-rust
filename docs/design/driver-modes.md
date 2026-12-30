@@ -465,10 +465,6 @@ in either compiler, so `-mavx -mno-avx` turns nothing on while `-mavx2 -mno-avx`
 SSE4.2. The last `-march=` names defaults, which replace the
 previous `-march=`'s, and an explicit option outranks them wherever it stands:
 `-mno-avx -march=x86-64-v3` has no AVX, and `-mavx2 -march=x86-64` keeps AVX2.
-The `-mno-` option of every other feature the identity's compiler takes
-(`-mno-apxf`, `-mno-amx-tile`, `-mno-uintr`, GCC's `-mno-abm`) turns that feature off
-for LLVM as well, so a processor's feature never stays on against it; its macro is
-one of the recorded gaps (`language-standards.md`), which no option defines.
 Random combinations of these options defined the same feature macros as GCC 13, GCC
 14's cc1 and Clang 23.
 

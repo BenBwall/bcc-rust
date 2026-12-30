@@ -26,9 +26,6 @@
 //! The command line implements 45 of the features ([`COMMAND_LINE`]): those
 //! whose intrinsics bcc's headers give, AVX-512's among them
 //! (`docs/design/avx512.md`); the others are options bcc only warns about.
-//! It turns any feature off, though, with the `-mno-` option the identity's
-//! compiler takes ([`is_feature_option`]), so that `-march=diamondrapids
-//! -mno-apxf` leaves LLVM without APX, as in Clang.
 //!
 //! A `target` attribute (`"avx2,no-bmi,arch=haswell,tune=znver3"`) reads
 //! like those options, from the command line's features, over every feature
@@ -200,13 +197,6 @@ const COMMAND_LINE_MASK: u128 = {
 
 const ALL_FEATURES: u128 = u128::MAX >> (128 - FEATURES.len());
 
-/// The features a command line's `-mno-` option turns off: every one, so
-/// that no feature a processor brings stays on against the option, but
-/// GCC's EVEX512, which bcc keeps with AVX-512. Which of the options the
-/// identity's compiler takes is the drivers' and command line's check
-/// (`known::takes_feature_option`).
-const DISABLED: u128 = ALL_FEATURES & !EVEX512;
-
 /// The features a function may borrow: those before AVX whose intrinsics
 /// bcc's headers give, which change nothing about how vectors travel.
 const LENDABLE: u128 = SSE3 | SSSE3 | SSE4_1 | SSE4_2 | POPCNT | CRC32;
@@ -290,17 +280,6 @@ const fn covered_by(features: u128) -> u128 {
     } else {
         0
     }
-}
-
-/// Whether code with `enabled` converts between `_Float16` and `float` or
-/// `double` by calling libgcc (`__extendhfsf2`, `__truncsfhf2`), as GCC 14
-/// does without F16C where AVX-512 Foundation has only its 512-bit
-/// conversions, no AVX512VL (`-march=knl -mno-f16c`, `-mavx512f`): LLVM
-/// keeps F16C on under AVX512F ([`covered_by`]) and would use its VEX
-/// `vcvtps2ph`. Intel SDM Vol. 2, `VCVTPS2PH`: the 128- and 256-bit EVEX
-/// forms need AVX512VL.
-const fn half_libcalls(enabled: u128) -> bool {
-    enabled & AVX512F != 0 && enabled & (F16C | AVX512VL) == 0
 }
 
 /// The features of `enabled` whose closure under LLVM's implications
@@ -390,11 +369,6 @@ pub(crate) const UNKNOWN_VECTOR_ABI: &str = "--unknown-vector-abi";
 /// features of [`LENDABLE`] its processor has, by name, parted by commas.
 pub(crate) const LENT_FEATURES: &str = "--lent-x86-features=";
 
-/// The option by which the drivers tell bcc where a `-mG` it does not
-/// implement stood among the others, which [`X86Features::restore`] reads
-/// (`--restored-x86-feature=abm`).
-pub(crate) const RESTORED_FEATURE: &str = "--restored-x86-feature=";
-
 /// The option the clang-cl and `cl` personalities give for the last `/arch:`
 /// value clang-cl takes, when no `-march=` replaces it: its features and
 /// processor macros, as a `-march=` would give them, from Clang's table.
@@ -458,7 +432,6 @@ impl X86Features {
         clang: bool,
     ) -> Self {
         let mut features = Self::for_compiler(clang);
-        let (mut avx10_off, mut avx512_on, mut restored) = (false, false, 0);
         for (index, option) in options.clone().enumerate() {
             let overridden = opposite_family(option, clang).is_some_and(|family| {
                 options
@@ -468,26 +441,7 @@ impl X86Features {
             });
             if !overridden {
                 features.apply(option);
-                avx10_off |= matches!(option, "-mno-avx10.1" | "-mno-avx10.1-256");
-                let positive = option.strip_prefix(RESTORED_FEATURE).or_else(|| {
-                    option
-                        .strip_prefix("-m")
-                        .filter(|name| !name.starts_with("no-"))
-                });
-                avx512_on |= positive.is_some_and(|name| name.starts_with("avx512"));
-                restored |= positive.map_or(0, |name| restored_bits(name, clang));
             }
-        }
-        // GCC 14 lets `-mno-avx10.1` (and its `-256` form) take every AVX-512
-        // feature that no `-mavx512*` option turned on, once one such option
-        // is given ("cannot disable AVX512 instructions when '-mavx512XXX'"),
-        // whatever the processor has.
-        if !clang && avx10_off && avx512_on {
-            let off = FEATURES[index(table::AVX10_1_256)].defaults[0]
-                & !(CRC32 | POPCNT)
-                & !features.turned_on
-                & !restored;
-            features.decided |= off;
         }
         if features.decided & AVX != 0 && features.turned_on & AVX == 0 {
             features.unknown_cpu = false;
@@ -537,34 +491,12 @@ impl X86Features {
                 .split(',')
                 .filter_map(|name| find(name, LENDABLE))
                 .fold(0, |lent, bit| lent | bit);
-        } else if let Some(name) = option.strip_prefix(RESTORED_FEATURE) {
-            self.restore(name);
         } else if let Some(name) = option.strip_prefix("-m")
-            && self.machine(name, COMMAND_LINE_MASK, DISABLED).is_none()
+            && self.machine(name, COMMAND_LINE_MASK).is_none()
+            && turns_on_avx(name)
         {
-            self.restore(name);
-            if turns_on_avx(name) {
-                self.unknown_avx = true;
-            }
+            self.unknown_avx = true;
         }
-    }
-
-    /// Reads `-mG`, a feature bcc does not implement (`-mabm`, `-mapxf`):
-    /// what G and what it needs (the features GCC's `-mG` sets, and those
-    /// LLVM implies from Clang's `+G`) any earlier `-mno-` option turned off
-    /// go back to the processor's state, as both compilers turn them on
-    /// again, while what else that option took stays off, and so does what
-    /// G brings only by default where an option decided it: GCC's
-    /// `-march=icelake-server -mno-lzcnt -mabm` has no LZCNT, and
-    /// `-march=amdfam10 -mno-abm -mabm` keeps it, ABM's default. A `-mG` and
-    /// a `-mno-G` on either side cancel the earlier one ([`opposite_family`]),
-    /// as GCC prunes them and Clang keeps a name's last option. bcc turns on
-    /// nothing the processor lacks, having no macros for G: GCC's AVX10.1 of
-    /// 256 bits needs AVX2 and brings AVX-512 only by default, so
-    /// `-march=knl -mno-avx -mavx10.1-256` gets AVX2 back and no AVX-512,
-    /// whose 256-bit-only form bcc cannot give LLVM.
-    fn restore(&mut self, name: &str) {
-        self.decided &= !restored_bits(name, self.clang);
     }
 
     /// Reads a `target` attribute's `text`, which [`target_attribute_faults`]
@@ -660,7 +592,7 @@ impl X86Features {
 
     /// Reads `name`, what follows `-m` or a part of a `target` attribute, if it
     /// names a feature of `allowed`: the feature, and whether it is on.
-    fn machine(&mut self, name: &str, allowed: u128, off_allowed: u128) -> Option<(u128, bool)> {
+    fn machine(&mut self, name: &str, allowed: u128) -> Option<(u128, bool)> {
         let compiler = usize::from(self.clang);
         if let Some(bit) = find(name, allowed) {
             let on = bit | FEATURES[index(bit)].needs[compiler];
@@ -669,7 +601,7 @@ impl X86Features {
             Some((bit, true))
         } else if let Some(bit) = name
             .strip_prefix("no-")
-            .and_then(|name| find_off(name, off_allowed))
+            .and_then(|name| find_off(name, allowed))
         {
             let mut off = bit | what_needs(bit, compiler);
             // A feature LLVM does not know is, in Clang, an alias for those
@@ -851,11 +783,6 @@ impl X86Features {
         self.enabled() & AVX != 0
     }
 
-    /// Whether the code converts `_Float16` through libgcc ([`half_libcalls`]).
-    pub(crate) const fn half_libcalls(self) -> bool {
-        half_libcalls(self.enabled())
-    }
-
     /// Whether the code may use the FMA instructions.
     pub(crate) const fn fma(self) -> bool {
         self.enabled() & FMA != 0
@@ -908,8 +835,7 @@ impl X86Features {
 
     /// The macros of the features in effect that the command line implements,
     /// and GCC's `__EVEX256__`, which it defines with AVX512VL's 256-bit EVEX
-    /// forms (`ix86_target_macros_internal`). The feature macros bcc leaves
-    /// out, and why, are `tests/fixtures/x86_processors/macro-gaps.list`.
+    /// forms (`ix86_target_macros_internal`).
     pub(crate) fn macros(self) -> impl Iterator<Item = &'static str> {
         let enabled = self.enabled();
         let evex256 = !self.clang && enabled & AVX512VL != 0;
@@ -1140,11 +1066,11 @@ impl FunctionTarget {
                 // PCLMUL, SHA and the general-register features stay
                 // (`tests/fixtures/preprocessing/gcc-target-pragma.matrix`).
                 if negated && matches!(name, "sse" | "sse2") {
-                    _ = self.features.machine("no-sse3", ALL_FEATURES, ALL_FEATURES);
+                    _ = self.features.machine("no-sse3", ALL_FEATURES);
                     self.named &= self.features.turned_on;
                 }
             } else {
-                match self.features.machine(part, ALL_FEATURES, ALL_FEATURES) {
+                match self.features.machine(part, ALL_FEATURES) {
                     | Some((bit, true)) => {
                         self.named |= bit;
                         let bit = u8::try_from(index(bit)).unwrap_or(NO_FEATURE);
@@ -1454,11 +1380,6 @@ pub(crate) struct CodeFeatures {
 }
 
 impl CodeFeatures {
-    /// Whether the code converts `_Float16` through libgcc ([`half_libcalls`]).
-    pub(crate) const fn half_libcalls(&self) -> bool {
-        half_libcalls(self.enabled)
-    }
-
     /// Whether the code may use AVX instructions.
     pub(crate) const fn avx(&self) -> bool {
         self.enabled & AVX != 0
@@ -1821,18 +1742,13 @@ impl fmt::Display for TargetFault<'_> {
 /// later one overrides the earlier. `-msse4` and `-mno-sse4` aren't opposites
 /// in GCC; in Clang they are `-msse4.2` and `-mno-sse4.1`.
 fn opposite_family(option: &str, clang: bool) -> Option<(&str, bool)> {
-    // The place a driver gave a `-mG` that bcc does not implement.
-    if let Some(feature) = option.strip_prefix(RESTORED_FEATURE) {
-        return Some((feature, false));
-    }
     let name = option.strip_prefix("-m")?;
     let (negative, feature) = match name.strip_prefix("no-") {
         | Some(feature) => (true, feature),
         | None => (false, name),
     };
     if find(feature, COMMAND_LINE_MASK).is_none() && !turns_on_avx(feature) {
-        // Any other feature's `-mG` and `-mno-G` are opposites too.
-        return find_off(feature, DISABLED).map(|_| (feature, false));
+        return None;
     }
     Some(match (feature, clang, negative) {
         | ("sse4", true, true) => ("sse4.1", false),
@@ -1911,8 +1827,7 @@ fn find_off(name: &str, allowed: u128) -> Option<u128> {
 }
 
 /// Whether `text` is an option this table implements, rather than the options
-/// [`X86Features::apply`] only notes: the `-m` options of [`COMMAND_LINE`]'s
-/// features, and the `-mno-` option of every feature ([`DISABLED`]).
+/// [`X86Features::apply`] only notes.
 pub(crate) fn is_feature_option(text: &str) -> bool {
     matches!(text, "-mcx16" | "-mno-cx16")
         || is_processor_option(text)
@@ -1923,45 +1838,9 @@ pub(crate) fn is_feature_option(text: &str) -> bool {
             .is_some()
         || text
             .strip_prefix("-mno-")
-            .and_then(|name| find_off(name, DISABLED))
+            .filter(|&name| name != "evex512")
+            .and_then(|name| find_off(name, COMMAND_LINE_MASK))
             .is_some()
-}
-
-/// Whether `text` is a `-mno-` option of a feature beyond [`COMMAND_LINE`],
-/// which only some of the compilers take: GCC has no `-mno-egpr`, nor
-/// Clang `-mno-abm` ([`is_feature_option`]).
-pub(crate) fn is_feature_disable_only(text: &str) -> bool {
-    text.strip_prefix("-mno-").is_some_and(|name| {
-        find_off(name, DISABLED).is_some() && find_off(name, COMMAND_LINE_MASK).is_none()
-    })
-}
-
-/// Whether the compiler of `clang` takes `text`, a [`is_feature_disable_only`]
-/// option, as `scripts/measure_x86_processors.py` measured
-/// (`processors::disables`): GCC 14 takes `-mno-avx512er`, which GCC 15's
-/// driver no longer lists, and not `-mno-avx10.2`, which it does; Clang 23
-/// takes `-mno-3dnow` and not `-mno-egpr`.
-pub(crate) fn has_disabled_feature(text: &str, clang: bool) -> bool {
-    text.strip_prefix("-mno-")
-        .is_some_and(|name| processors::disables(clang).contains(&name))
-}
-
-/// What `-mG` gives back ([`X86Features::restore`]): G and what it needs,
-/// for a feature bcc does not implement.
-fn restored_bits(name: &str, clang: bool) -> u128 {
-    find(name, DISABLED & !COMMAND_LINE_MASK).map_or(0, |bit| {
-        bit | FEATURES[index(bit)].needs[usize::from(clang)]
-    })
-}
-
-/// The [`RESTORED_FEATURE`] option a driver gives bcc in the place of
-/// `text`, a `-mG` of a feature that bcc does not implement and its compiler
-/// takes, so that bcc reads G's place among the `-mno-` options
-/// ([`X86Features::restore`]).
-pub(crate) fn restored_feature_option(text: &str) -> Option<&str> {
-    text.strip_prefix("-m")
-        .filter(|name| !name.starts_with("no-"))
-        .filter(|name| find(name, DISABLED & !COMMAND_LINE_MASK).is_some())
 }
 
 /// Whether `text` names a processor: `-march=`, `-mtune=` or `-mcpu=`, which

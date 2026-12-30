@@ -2571,38 +2571,13 @@ impl State<'_> {
             self.unrecognized.push(text.into());
             return;
         }
-        let clang = self.compiler == Compiler::Clang;
-        // A feature's `-mno-` option the identity's compiler lacks is
-        // unknown to it, whatever the option lists of GCC 15's driver say
-        // (GCC 14 has no `-mno-avx10.2`).
-        if crate::target::is_feature_disable_only(text) && !known::takes_feature_option(clang, text)
-        {
-            match self.compiler {
-                | Compiler::Gcc => self.unrecognized.push(text.into()),
-                | Compiler::Clang => self.unknown_argument(text),
-            }
-            return;
-        }
-        // A `-mG` that bcc does not implement gives back, in its place among
-        // the `-mno-` options bcc reads, what G and what it needs an earlier
-        // one took, as both compilers read their options in order:
-        // `-mno-abm -mabm` keeps the processor's LZCNT.
-        if let Some(name) = crate::target::restored_feature_option(text)
-            && knows(self.compiler, text)
-        {
-            self.out
-                .push(format!("{}{name}", crate::target::RESTORED_FEATURE).into());
-        }
         if !clang_only
             && (PLAIN_OPTIONS.contains(&text)
                 || text.starts_with("-std=")
                 || text.starts_with("-O")
                 || text.starts_with("-Wl,")
                 || text.starts_with("-fdiagnostics-format=")
-                || (implements_language_option(text)
-                    && known::takes_feature_option(clang, text)
-                    // `machine_options` reads it with `-muintr`.
-                    && text != "-mno-uintr"))
+                || implements_language_option(text))
         {
             self.out.push(text.into());
             return;
@@ -2778,7 +2753,6 @@ impl State<'_> {
             user_interrupts:   false,
         };
         self.incompatible_sanitizers();
-        let mut no_user_interrupts = false;
         for option in std::mem::take(&mut self.machine) {
             if option == "-mwindows" && target == Target::WindowsGnu {
                 self.out.push("-Wl,--subsystem,windows".into());
@@ -2789,13 +2763,9 @@ impl State<'_> {
                 self.treat(&option, target);
             } else if linux && is_hardening_option(&option) {
                 // `Cli::code_options` gives Linux these.
-            } else if let "-muintr" | "-mno-uintr" = option.as_str()
-                && (linux || option == "-mno-uintr")
-            {
+            } else if linux && let "-muintr" | "-mno-uintr" = option.as_str() {
                 machine.user_interrupts = option == "-muintr";
-                no_user_interrupts = option == "-mno-uintr";
             } else {
-                no_user_interrupts &= option != "-muintr";
                 if let "-mmmx" | "-mno-mmx" = option.as_str() {
                     machine.mmx = option == "-mmmx";
                 }
@@ -2806,10 +2776,6 @@ impl State<'_> {
                 }
                 self.treat(&option, target);
             }
-        }
-        // A processor's UINTR goes, as in both compilers.
-        if no_user_interrupts {
-            self.out.push("-mno-uintr".into());
         }
         if self.exceptions {
             self.out.push("-fexceptions".into());
