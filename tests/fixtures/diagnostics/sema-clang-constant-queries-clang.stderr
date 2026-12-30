@@ -1,0 +1,190 @@
+sema-clang-constant-queries-clang.c:25:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+   25 |   c = 300 + (__builtin_constant_p(5));
+      |           ^
+sema-clang-constant-queries-clang.c:26:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+   26 |   c = 300 + (__builtin_constant_p(1.5));
+      |           ^
+sema-clang-constant-queries-clang.c:27:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+   27 |   c = 300 + (__builtin_constant_p(1.0L));
+      |           ^
+sema-clang-constant-queries-clang.c:28:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+   28 |   c = 300 + (__builtin_constant_p("abc"));
+      |           ^
+sema-clang-constant-queries-clang.c:29:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+   29 |   c = 300 + (__builtin_constant_p(&"abc"[0]));
+      |           ^
+sema-clang-constant-queries-clang.c:31:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+   31 |   c = 300 + (__builtin_constant_p((char *)0));
+      |           ^
+sema-clang-constant-queries-clang.c:32:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+   32 |   c = 300 + (__builtin_constant_p((int *)100));
+      |           ^
+sema-clang-constant-queries-clang.c:36:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+   36 |   c = 300 + (__builtin_constant_p(cl));
+      |           ^
+sema-clang-constant-queries-clang.c:37:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+   37 |   c = 300 + (__builtin_constant_p(cs));
+      |           ^
+sema-clang-constant-queries-clang.c:38:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+   38 |   c = 300 + (__builtin_constant_p(*kp));
+      |           ^
+sema-clang-constant-queries-clang.c:40:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+   40 |   c = 300 + (__builtin_constant_p(agg.a));
+      |           ^
+sema-clang-constant-queries-clang.c:41:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+   41 |   c = 300 + (__builtin_constant_p(arr[1]));
+      |           ^
+sema-clang-constant-queries-clang.c:43:11: warning: implicit conversion from 'int' to 'signed char' changes value from 300 to 44 [-Wconstant-conversion]
+   43 |   c = 300 + (__builtin_constant_p(vo));
+      |           ^
+sema-clang-constant-queries-clang.c:44:11: warning: implicit conversion from 'int' to 'signed char' changes value from 300 to 44 [-Wconstant-conversion]
+   44 |   c = 300 + (__builtin_constant_p(vc));
+      |           ^
+sema-clang-constant-queries-clang.c:45:11: warning: implicit conversion from 'int' to 'signed char' changes value from 300 to 44 [-Wconstant-conversion]
+   45 |   c = 300 + (__builtin_constant_p(g = 1));
+      |           ^
+sema-clang-constant-queries-clang.c:46:11: warning: implicit conversion from 'int' to 'signed char' changes value from 300 to 44 [-Wconstant-conversion]
+   46 |   c = 300 + (__builtin_constant_p(g++));
+      |           ^
+sema-clang-constant-queries-clang.c:47:11: warning: implicit conversion from 'int' to 'signed char' changes value from 300 to 44 [-Wconstant-conversion]
+   47 |   c = 300 + (__builtin_constant_p(x++));
+      |           ^
+sema-clang-constant-queries-clang.c:48:11: warning: implicit conversion from 'int' to 'signed char' changes value from 300 to 44 [-Wconstant-conversion]
+   48 |   c = 300 + (__builtin_constant_p(fn()));
+      |           ^
+sema-clang-constant-queries-clang.c:52:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+   52 |   c = 300 + (__builtin_constant_p(sizeof(g++)));
+      |           ^
+sema-clang-constant-queries-clang.c:54:37: warning: division by zero is undefined [-Wdivision-by-zero]
+   54 |   c = 300 + (__builtin_constant_p(1 / 0));
+      |                                     ^ ~
+sema-clang-constant-queries-clang.c:55:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+   55 |   c = 300 + (__builtin_constant_p(2147483647 + 1));
+      |           ^
+sema-clang-constant-queries-clang.c:57:11: warning: implicit conversion from 'int' to 'signed char' changes value from 307 to 51 [-Wconstant-conversion]
+   57 |   c = 300 + ((__builtin_constant_p(5) ? 7 : 9));
+      |           ^
+sema-clang-constant-queries-clang.c:58:11: warning: implicit conversion from 'int' to 'signed char' changes value from 307 to 51 [-Wconstant-conversion]
+   58 |   c = 300 + ((__builtin_constant_p(1.5) ? 7 : 9));
+      |           ^
+sema-clang-constant-queries-clang.c:59:11: warning: implicit conversion from 'int' to 'signed char' changes value from 307 to 51 [-Wconstant-conversion]
+   59 |   c = 300 + ((__builtin_constant_p(1.0L) ? 7 : 9));
+      |           ^
+sema-clang-constant-queries-clang.c:60:11: warning: implicit conversion from 'int' to 'signed char' changes value from 307 to 51 [-Wconstant-conversion]
+   60 |   c = 300 + ((__builtin_constant_p("abc") ? 7 : 9));
+      |           ^
+sema-clang-constant-queries-clang.c:61:11: warning: implicit conversion from 'int' to 'signed char' changes value from 307 to 51 [-Wconstant-conversion]
+   61 |   c = 300 + ((__builtin_constant_p(&"abc"[0]) ? 7 : 9));
+      |           ^
+sema-clang-constant-queries-clang.c:63:11: warning: implicit conversion from 'int' to 'signed char' changes value from 307 to 51 [-Wconstant-conversion]
+   63 |   c = 300 + ((__builtin_constant_p((char *)0) ? 7 : 9));
+      |           ^
+sema-clang-constant-queries-clang.c:64:11: warning: implicit conversion from 'int' to 'signed char' changes value from 307 to 51 [-Wconstant-conversion]
+   64 |   c = 300 + ((__builtin_constant_p((int *)100) ? 7 : 9));
+      |           ^
+sema-clang-constant-queries-clang.c:68:11: warning: implicit conversion from 'int' to 'signed char' changes value from 307 to 51 [-Wconstant-conversion]
+   68 |   c = 300 + ((__builtin_constant_p(cl) ? 7 : 9));
+      |           ^
+sema-clang-constant-queries-clang.c:69:11: warning: implicit conversion from 'int' to 'signed char' changes value from 307 to 51 [-Wconstant-conversion]
+   69 |   c = 300 + ((__builtin_constant_p(cs) ? 7 : 9));
+      |           ^
+sema-clang-constant-queries-clang.c:70:11: warning: implicit conversion from 'int' to 'signed char' changes value from 307 to 51 [-Wconstant-conversion]
+   70 |   c = 300 + ((__builtin_constant_p(*kp) ? 7 : 9));
+      |           ^
+sema-clang-constant-queries-clang.c:72:11: warning: implicit conversion from 'int' to 'signed char' changes value from 307 to 51 [-Wconstant-conversion]
+   72 |   c = 300 + ((__builtin_constant_p(agg.a) ? 7 : 9));
+      |           ^
+sema-clang-constant-queries-clang.c:73:11: warning: implicit conversion from 'int' to 'signed char' changes value from 307 to 51 [-Wconstant-conversion]
+   73 |   c = 300 + ((__builtin_constant_p(arr[1]) ? 7 : 9));
+      |           ^
+sema-clang-constant-queries-clang.c:75:11: warning: implicit conversion from 'int' to 'signed char' changes value from 309 to 53 [-Wconstant-conversion]
+   75 |   c = 300 + ((__builtin_constant_p(vo) ? 7 : 9));
+      |           ^
+sema-clang-constant-queries-clang.c:76:11: warning: implicit conversion from 'int' to 'signed char' changes value from 309 to 53 [-Wconstant-conversion]
+   76 |   c = 300 + ((__builtin_constant_p(vc) ? 7 : 9));
+      |           ^
+sema-clang-constant-queries-clang.c:77:11: warning: implicit conversion from 'int' to 'signed char' changes value from 309 to 53 [-Wconstant-conversion]
+   77 |   c = 300 + ((__builtin_constant_p(g = 1) ? 7 : 9));
+      |           ^
+sema-clang-constant-queries-clang.c:78:11: warning: implicit conversion from 'int' to 'signed char' changes value from 309 to 53 [-Wconstant-conversion]
+   78 |   c = 300 + ((__builtin_constant_p(g++) ? 7 : 9));
+      |           ^
+sema-clang-constant-queries-clang.c:79:11: warning: implicit conversion from 'int' to 'signed char' changes value from 309 to 53 [-Wconstant-conversion]
+   79 |   c = 300 + ((__builtin_constant_p(x++) ? 7 : 9));
+      |           ^
+sema-clang-constant-queries-clang.c:80:11: warning: implicit conversion from 'int' to 'signed char' changes value from 309 to 53 [-Wconstant-conversion]
+   80 |   c = 300 + ((__builtin_constant_p(fn()) ? 7 : 9));
+      |           ^
+sema-clang-constant-queries-clang.c:84:11: warning: implicit conversion from 'int' to 'signed char' changes value from 307 to 51 [-Wconstant-conversion]
+   84 |   c = 300 + ((__builtin_constant_p(sizeof(g++)) ? 7 : 9));
+      |           ^
+sema-clang-constant-queries-clang.c:86:38: warning: division by zero is undefined [-Wdivision-by-zero]
+   86 |   c = 300 + ((__builtin_constant_p(1 / 0) ? 7 : 9));
+      |                                      ^ ~
+sema-clang-constant-queries-clang.c:87:11: warning: implicit conversion from 'int' to 'signed char' changes value from 307 to 51 [-Wconstant-conversion]
+   87 |   c = 300 + ((__builtin_constant_p(2147483647 + 1) ? 7 : 9));
+      |           ^
+sema-clang-constant-queries-clang.c:89:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+   89 |   c = 300 + (__builtin_constant_p(__builtin_constant_p(5)));
+      |           ^
+sema-clang-constant-queries-clang.c:90:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+   90 |   c = 300 + (__builtin_constant_p(__builtin_constant_p(1.5)));
+      |           ^
+sema-clang-constant-queries-clang.c:91:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+   91 |   c = 300 + (__builtin_constant_p(__builtin_constant_p(1.0L)));
+      |           ^
+sema-clang-constant-queries-clang.c:92:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+   92 |   c = 300 + (__builtin_constant_p(__builtin_constant_p("abc")));
+      |           ^
+sema-clang-constant-queries-clang.c:93:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+   93 |   c = 300 + (__builtin_constant_p(__builtin_constant_p(&"abc"[0])));
+      |           ^
+sema-clang-constant-queries-clang.c:95:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+   95 |   c = 300 + (__builtin_constant_p(__builtin_constant_p((char *)0)));
+      |           ^
+sema-clang-constant-queries-clang.c:96:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+   96 |   c = 300 + (__builtin_constant_p(__builtin_constant_p((int *)100)));
+      |           ^
+sema-clang-constant-queries-clang.c:100:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+  100 |   c = 300 + (__builtin_constant_p(__builtin_constant_p(cl)));
+      |           ^
+sema-clang-constant-queries-clang.c:101:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+  101 |   c = 300 + (__builtin_constant_p(__builtin_constant_p(cs)));
+      |           ^
+sema-clang-constant-queries-clang.c:102:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+  102 |   c = 300 + (__builtin_constant_p(__builtin_constant_p(*kp)));
+      |           ^
+sema-clang-constant-queries-clang.c:104:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+  104 |   c = 300 + (__builtin_constant_p(__builtin_constant_p(agg.a)));
+      |           ^
+sema-clang-constant-queries-clang.c:105:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+  105 |   c = 300 + (__builtin_constant_p(__builtin_constant_p(arr[1])));
+      |           ^
+sema-clang-constant-queries-clang.c:107:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+  107 |   c = 300 + (__builtin_constant_p(__builtin_constant_p(vo)));
+      |           ^
+sema-clang-constant-queries-clang.c:108:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+  108 |   c = 300 + (__builtin_constant_p(__builtin_constant_p(vc)));
+      |           ^
+sema-clang-constant-queries-clang.c:109:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+  109 |   c = 300 + (__builtin_constant_p(__builtin_constant_p(g = 1)));
+      |           ^
+sema-clang-constant-queries-clang.c:110:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+  110 |   c = 300 + (__builtin_constant_p(__builtin_constant_p(g++)));
+      |           ^
+sema-clang-constant-queries-clang.c:111:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+  111 |   c = 300 + (__builtin_constant_p(__builtin_constant_p(x++)));
+      |           ^
+sema-clang-constant-queries-clang.c:112:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+  112 |   c = 300 + (__builtin_constant_p(__builtin_constant_p(fn())));
+      |           ^
+sema-clang-constant-queries-clang.c:116:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+  116 |   c = 300 + (__builtin_constant_p(__builtin_constant_p(sizeof(g++))));
+      |           ^
+sema-clang-constant-queries-clang.c:118:58: warning: division by zero is undefined [-Wdivision-by-zero]
+  118 |   c = 300 + (__builtin_constant_p(__builtin_constant_p(1 / 0)));
+      |                                                          ^ ~
+sema-clang-constant-queries-clang.c:119:11: warning: implicit conversion from 'int' to 'signed char' changes value from 301 to 45 [-Wconstant-conversion]
+  119 |   c = 300 + (__builtin_constant_p(__builtin_constant_p(2147483647 + 1)));
+      |           ^
+63 warnings generated.

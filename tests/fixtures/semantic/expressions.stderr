@@ -1,3 +1,11 @@
+warning: implicit conversion from 'double' to '_Bool' changes value from 0.5 to true [-Wliteral-conversion]
+ --> expressions.c:3:40
+  |
+3 | int g(double d, int *q) { return !d + !0.5 + !q; }
+  |                                        ^^^ the value is not the integer's
+  |
+  = note: C99 §6.3.1.4p1: a floating value converts to an integer by truncation toward zero; an integral part out of range is undefined, and GCC and Clang store the nearest bound, or 0 for a NaN
+
 target x86_64-sysv-lp64 size_t="unsigned long" ptrdiff_t=long wchar_t=int char=signed
 scope 0 file
   object a type="int [3]" linkage=external duration=static size=12 align=4
@@ -63,3 +71,4 @@ convert expression 20 kind=arithmetic type=int
 convert expression 21 kind=lvalue type="int *"
 convert expression 22 kind=arithmetic type=int
 convert expression 23 kind=assignment type=int
+1 warning generated.

@@ -100,6 +100,20 @@ fn each_identity_reports_its_own_conversions() {
             0,
         ),
         ("void g(int); void f(void) { g(1e10); }", &[], &[Literal], 0),
+        // Clang looks through a generic selection to the association it
+        // selects, as through parentheses.
+        (
+            "void f(int *p) { *p = _Generic(0, int: 2.5, default: 0); }",
+            &[],
+            &[Literal],
+            0,
+        ),
+        (
+            "void f(int *p) { *p = _Generic(0.0, int: 2.5, default: 0); }",
+            &[],
+            &[],
+            0,
+        ),
         ("int f(void) { return 2.5; }", &[], &[Literal], 0),
         // Clang checks builtin integer types only.
         ("enum E { A } x = 1.5;", &[], &[], 0),
@@ -140,13 +154,18 @@ fn each_identity_reports_its_own_conversions() {
 #[test]
 fn clang_rejects_an_overflowing_bit_field_value() {
     use SemanticErrorKind::NonConstantInitializer;
+    // Clang also truncates the cast's saturated value into the bit-field
+    // (`-Wbitfield-constant-conversion`, on by default).
+    let truncated = Kind::Other(SemanticErrorKind::ValueWarning(
+        DiagnosticGroup::BitFieldConstantConversion,
+    ));
     for source in [
         "struct { unsigned a : 4; } x = { (unsigned)1e10 };",
         "struct { int b : 3; } x = { (int)-1e10 };",
     ] {
         assert_eq!(
             diagnostics(source, CompilerIdentity::Clang, ExtensionPolicy::Allow).0,
-            [Kind::Other(NonConstantInitializer)],
+            [truncated, Kind::Other(NonConstantInitializer)],
             "{source}"
         );
         assert_eq!(
@@ -208,6 +227,29 @@ fn conversion_groups_follow_their_options() {
     ] {
         assert_eq!(count(identity, group, WarningOption::Enable(false)), 0);
         assert_eq!(count(identity, group, WarningOption::Error(true)), 11);
+    }
+}
+
+/// Under `-Wconversion` Clang's evaluator folds floating arithmetic that is
+/// no constant expression, a negation of it included, and finds the NaN
+/// out of `unsigned long`'s range (`-Wfloat-overflow-conversion`).
+#[test]
+fn clang_negates_a_computed_floating_value() {
+    for source in [
+        "unsigned long g; void f(void) { g = __builtin_nan(\"\") / 2.0; }",
+        "unsigned long g; void f(void) { g = -(__builtin_nan(\"\") / 2.0); }",
+        "unsigned long g; void f(void) { g = +(__builtin_nan(\"\") / 2.0); }",
+    ] {
+        let mut count = 0;
+        with_configuration(
+            source,
+            CompilerConfiguration::new(CStandard::C17, ExtensionPolicy::Allow)
+                .with_gnu_extensions(true)
+                .with_compiler_identity(CompilerIdentity::Clang)
+                .with_warning_option(DiagnosticGroup::Conversion, WarningOption::Enable(true)),
+            |context, _| count = context.take_pending_errors().len(),
+        );
+        assert_eq!(count, 1, "{source}");
     }
 }
 

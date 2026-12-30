@@ -227,6 +227,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | E::IndirectMember {
                 base_expression, ..
             } => self.work.push(Work::Expression(base_expression)),
+            | E::StatementExpression(_) if self.statement_expression_outside_function(e) =>
+                self.refuse_statement_expression(e),
             | E::StatementExpression(s) => {
                 self.work.push(Work::EndStatementExpressionLayouts(
                     self.types.runtime_bounds.len(),
@@ -716,6 +718,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 if let Some(ExpressionSlot::Parsed(e)) = slot {
                     // Assignment compatibility performs the value conversion.
                     self.return_value = Some(std::ptr::from_ref(e).addr());
+                    self.implicit_conversions.returned = Some((
+                        std::ptr::from_ref(e).addr(),
+                        crate::translation_phases::Context::first_token_vector(s.source_vectors),
+                    ));
                     self.work.push(Work::Expression(e));
                 } else if let Some(slot) = slot {
                     self.expression_slot(slot);
@@ -827,6 +833,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     fn enter_expression(&mut self, e: &'tu Expression<'tu>) {
         if self.expression_depth == 0 {
             self.full_expression_start = self.pending_overflows.len();
+            self.implicit_conversions.start = (self.conversions.len(), false);
         }
         self.expression_depth += 1;
         if self.silences_evaluation_warnings(e) {
@@ -897,6 +904,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.flush_negations(converted.then_some(e), 0);
             }
             self.finish_full_expression(e, self.full_expression_start);
+            self.note_finished_full_expression(e);
             if self.full_expression_completes() {
                 self.finish_completed_checks(super::reachability::Completed::Expression(e));
             }
@@ -911,6 +919,35 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     == crate::configuration::RuleSet::Gcc,
             | _ => false,
         }
+    }
+
+    /// Whether the statement expression `e` is outside a function body (an
+    /// old-style definition's parameter declarations included), which GCC
+    /// and Clang refuse (TCC and `cl` keep bcc's reading). One that a
+    /// macro of bcc's own resource headers writes stands where the pinned
+    /// Clang's header has a builtin or an inline function, and is taken.
+    /// GNU extension: GCC manual, "Statement Exprs".
+    pub(super) fn statement_expression_outside_function(&self, e: &'tu Expression<'tu>) -> bool {
+        use crate::configuration::CompilerIdentity as I;
+        (self.functions.current.is_none() || self.old_parameter_mode)
+            && matches!(
+                self.context.configuration.compiler_identity(),
+                I::Clang | I::ClangCl | I::Gcc
+            )
+            && !self.context.spelled_in_resource_header(e.source_vectors)
+    }
+
+    /// Refuses the statement expression `e` outside a function, at its
+    /// start, and skips its body, as GCC and Clang do; its type stays
+    /// unknown.
+    /// GNU extension: GCC manual, "Statement Exprs".
+    fn refuse_statement_expression(&mut self, e: &'tu Expression<'tu>) {
+        self.error(
+            super::SemanticErrorKind::FileScopeStatementExpression,
+            crate::translation_phases::Context::first_token_vector(e.source_vectors),
+            None,
+            None,
+        );
     }
 
     /// Schedules `expression`, which a context requires to be constant.
@@ -962,6 +999,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         nested: super::reachability::Nested<'tu>,
     ) {
         let completion = self.begin_completed_checks(nested);
+        self.implicit_conversions
+            .nested
+            .push(self.implicit_conversions.start);
         self.work.push(Work::RestoreFullExpression(
             self.expression_depth,
             self.full_expression_start,

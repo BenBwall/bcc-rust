@@ -143,6 +143,12 @@ pub(super) struct State<'tu, 's> {
     depth_cut: bool,
     /// [`Analyzer::evaluate_ignoring_side_effects`] is evaluating.
     ignore_side_effects: bool,
+    /// The values [`Analyzer::evaluate_ignoring_side_effects`] found while
+    /// [`Self::memoize_ignoring`] holds: the implicit conversion walk asks
+    /// of every operand, so each is computed once.
+    folded_ignoring: ArenaMap<'s, usize, folding::Memo<Option<Value>>>,
+    /// Whether [`Self::folded_ignoring`] is kept: only within one walk.
+    pub(super) memoize_ignoring: bool,
     /// Whether an expression holds a label, by address.
     labeled_expressions: ArenaMap<'s, usize, bool>,
     /// Whether Clang's evaluator may fold an expression differently from
@@ -271,6 +277,8 @@ impl<'s> State<'_, 's> {
             conditional_marks: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             depth_cut: false,
             ignore_side_effects: false,
+            folded_ignoring: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            memoize_ignoring: false,
             refolds: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             discarded_results: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             aggregate_initializer_arms: ArenaMap::with_hasher_in(FxBuildHasher, scratch),

@@ -1,0 +1,19 @@
+sema-conversion-enum-enum-conversion-clang.c:26:43: warning: arithmetic between different enumeration types ('enum G' and 'enum E') [-Wenum-enum-conversion]
+   26 | void p4665(enum G s, enum E t) { (void)(s + t); }
+      |                                           ^
+sema-conversion-enum-enum-conversion-clang.c:27:43: warning: bitwise operation between different enumeration types ('enum G' and 'enum E') [-Wenum-enum-conversion]
+   27 | void p4666(enum G s, enum E t) { (void)(s & t); }
+      |                                           ^
+sema-conversion-enum-enum-conversion-clang.c:28:43: warning: arithmetic between different enumeration types ('enum G' and 'enum E') [-Wenum-enum-conversion]
+   28 | void p4667(enum G s, enum E t) { (void)(s - t); }
+      |                                           ^
+sema-conversion-enum-enum-conversion-clang.c:29:43: warning: arithmetic between different enumeration types ('enum E' and 'enum G') [-Wenum-enum-conversion]
+   29 | void p4970(enum E s, enum G t) { (void)(s + t); }
+      |                                           ^
+sema-conversion-enum-enum-conversion-clang.c:30:43: warning: bitwise operation between different enumeration types ('enum E' and 'enum G') [-Wenum-enum-conversion]
+   30 | void p4971(enum E s, enum G t) { (void)(s & t); }
+      |                                           ^
+sema-conversion-enum-enum-conversion-clang.c:31:43: warning: arithmetic between different enumeration types ('enum E' and 'enum G') [-Wenum-enum-conversion]
+   31 | void p4972(enum E s, enum G t) { (void)(s - t); }
+      |                                           ^
+6 warnings generated.

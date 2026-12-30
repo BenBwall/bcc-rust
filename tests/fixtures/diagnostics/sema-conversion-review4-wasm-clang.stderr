@@ -1,0 +1,7 @@
+sema-conversion-review4-wasm-clang.c:6:17: warning: implicit conversion from 'long double' to 'bool' changes value from 1.0E+20 to true [-Wfloat-overflow-conversion]
+    6 |   do {} while (((long double)1e20));
+      |                 ^
+sema-conversion-review4-wasm-clang.c:13:37: warning: implicit conversion from 'long double' to 'unsigned int' changes value from 1.25 to 1 [-Wliteral-conversion]
+   13 | char store(void) { return (bf.u31 = 1.25L); }
+      |                                     ^~~~~
+2 warnings generated.

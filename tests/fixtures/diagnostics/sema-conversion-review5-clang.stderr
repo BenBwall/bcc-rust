@@ -1,0 +1,28 @@
+sema-conversion-review5-clang.c:12:9: warning: implicit truncation from 'int' to bit-field changes value from 40 to 0 [-Wbitfield-constant-conversion]
+   12 |   bf.b3 = __builtin_constant_p(-300) ? 40 : 1;
+      |         ^
+sema-conversion-review5-clang.c:15:31: warning: comparison of integers of different signs: 'int' and 'unsigned int' [-Wsign-compare]
+   15 |   if (__builtin_constant_p(g) < u) s++;
+      |       ~~~~~~~~~~~~~~~~~~~~~~~ ^ ~
+sema-conversion-review5-clang.c:17:55: warning: comparison of integers of different signs: 'int' and 'unsigned int' [-Wsign-compare]
+   17 |   if ((__builtin_constant_p(*kp) ? (*kp) * 65536 : 1) < u) s++;
+      |        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~  ^ ~
+sema-conversion-review5-clang.c:19:32: warning: implicit conversion from 'int' to 'char' changes value from 400 to -112 [-Wconstant-conversion]
+   19 |   c = __builtin_constant_p(vo) + 400;
+      |                                ^
+sema-conversion-review5-clang.c:20:35: warning: implicit conversion from 'int' to 'char' changes value from 400 to -112 [-Wconstant-conversion]
+   20 |   c = __builtin_constant_p(g = 1) + 400;
+      |                                   ^
+sema-conversion-review5-clang.c:21:33: warning: implicit conversion from 'int' to 'char' changes value from 400 to -112 [-Wconstant-conversion]
+   21 |   c = __builtin_constant_p(g++) + 400;
+      |                                 ^
+sema-conversion-review5-clang.c:26:19: warning: shift count >= width of type [-Wshift-count-overflow]
+   26 |   return x / (256 >> 64) + x % (65536 * 65536) + x / (0 << 40) + x / 0;
+      |                   ^  ~~
+sema-conversion-review5-clang.c:26:57: warning: shift count >= width of type [-Wshift-count-overflow]
+   26 |   return x / (256 >> 64) + x % (65536 * 65536) + x / (0 << 40) + x / 0;
+      |                                                         ^  ~~
+sema-conversion-review5-clang.c:26:68: warning: division by zero is undefined [-Wdivision-by-zero]
+   26 |   return x / (256 >> 64) + x % (65536 * 65536) + x / (0 << 40) + x / 0;
+      |                                                                    ^ ~
+9 warnings generated.

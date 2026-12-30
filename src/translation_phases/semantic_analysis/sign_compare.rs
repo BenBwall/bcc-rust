@@ -15,6 +15,7 @@ use super::{
     ExpressionInfo,
     Integer,
     SemanticErrorKind,
+    clang_constants::ClangConstant,
     types::{
         Scalar,
         TypeId,
@@ -59,7 +60,15 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     | B::Equal
                     | B::NotEqual
             )
-            && !self.evaluation_inhibited()
+            // Clang's warning is about what runs, which its graph finds in
+            // the association a `_Generic` selects.
+            && !if self.context.configuration.compiler_identity().rules()
+                == crate::configuration::RuleSet::Clang
+            {
+                self.selected_evaluation_inhibited()
+            } else {
+                self.evaluation_inhibited()
+            }
         {
             self.check_sign_compare(
                 e,
@@ -339,15 +348,29 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             unsigned,
             bits,
         } = *comparison;
-        if left.ice && right.ice {
+        let (left_ice, right_ice) = (self.clang_ice_operand(left), self.clang_ice_operand(right));
+        if left_ice && right_ice {
             return true;
         }
-        if left.ice != right.ice
+        // The signed operand's range starts from its value, which Clang's
+        // evaluator finds ignoring side effects (a comma's left operand):
+        // bcc's folded value, else its evaluation. Clang suppresses the
+        // warning only once it has proved the operand non-negative, so a
+        // value bcc cannot establish (an undefined operation, as
+        // `__builtin_abs(INT_MIN)`) proves nothing and the ranges below
+        // decide, as Clang's do when its evaluation fails.
+        // A `__builtin_constant_p` answer bcc folds is no value to Clang's
+        // evaluator here.
+        let value = self.known_value(signed);
+        if value.is_some_and(|value| value >= 0) {
+            return true;
+        }
+        if left_ice != right_ice
             && self.clang_tautology(
                 operator,
-                if left.ice { left } else { right },
-                left.ice,
-                if left.ice { right } else { left },
+                if left_ice { left } else { right },
+                left_ice,
+                if left_ice { right } else { left },
                 bits,
             )
         {
@@ -369,7 +392,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// Clang's `CheckTautologicalComparison`: whether every value of `other`
     /// compares the same way with `constant`, which another option reports.
     /// An in-range constant from a macro or an enumerator does not count.
-    fn clang_tautology(
+    pub(super) fn clang_tautology(
         &mut self,
         operator: B,
         constant: ExpressionInfo<'tu>,
@@ -377,50 +400,194 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         other: ExpressionInfo<'tu>,
         bits: u32,
     ) -> bool {
-        let Some(value) = constant
-            .integer
+        // The value `getIntegerConstantExpr` finds; without one bcc can
+        // establish (an object's size bcc does not find, arithmetic on an
+        // undefined shift's value), the ranges decide.
+        let Some(value) = self
+            .clang_integer_constant(constant.expression)
+            .value()
             .and_then(Integer::to_i128)
-            .filter(|_| bits <= MAX_MODELED_BITS)
         else {
             return false;
         };
-        let value = truncated(value, bits);
+        // `CheckTautologicalComparison` ranges the other operand exactly.
+        let approximate = std::mem::replace(&mut self.implicit_conversions.exact, true);
         let range = self.clang_range(other.expression, u32::MAX);
+        self.implicit_conversions.exact = approximate;
+        // Above 128 bits the order of a constant `i128` holds against an
+        // operand narrower than 128 bits is the one its low 128 bits give.
+        let wide = bits > MAX_MODELED_BITS;
+        let mut range = range;
+        if wide && range.width >= MAX_MODELED_BITS {
+            // A negative constant made unsigned lies above every value of a
+            // non-negative operand narrower than the comparison: the order
+            // its low 128 bits give against a narrower range.
+            if value >= 0 || !range.non_negative || range.width >= bits - 1 {
+                return false;
+            }
+            range.width = MAX_MODELED_BITS - 2;
+        }
+        let bits = bits.min(MAX_MODELED_BITS);
+        let value = truncated(value, bits);
         let order = range.compare(value, bits);
         if order.constant_result(operator, constant_on_left).is_none() {
             return false;
         }
-        let type_range = self.clang_type_range(other.ty);
-        let by_type = type_range
-            .compare(value, bits)
-            .constant_result(operator, constant_on_left)
-            .is_some();
+        let type_order = self.clang_type_range(other.ty).compare(value, bits);
+        let by_type = !wide
+            && type_order
+                .constant_result(operator, constant_on_left)
+                .is_some();
         if !by_type && range.width == 0 {
             return false;
         }
-        !(order.in_range
-            && (matches!(
-                Self::without_parentheses(constant.expression).kind,
-                E::Identifier(_)
-            ) || self
-                .context
-                .written_by_macro_body(constant.expression.source_vectors)))
+        // The comparison by type, when it decides, is the one Clang reads
+        // whether the constant is in range from.
+        let in_range = if by_type {
+            type_order.in_range
+        } else {
+            order.in_range
+        };
+        // `IsEnumConstOrFromMacro` asks of the constant past its
+        // parentheses and the operand a selection selects
+        // (`IgnoreParenImpCasts`): `(INT_MIN >> 32)` starts in a macro.
+        // An enumerator counts, not another named constant.
+        let constant = self.selected_operand(constant.expression);
+        let enumerator = matches!(constant.kind, E::Identifier(_))
+            && self
+                .expression_info(constant)
+                .binding
+                .is_some_and(|binding| {
+                    matches!(self.bindings[binding].kind, super::BindingKind::Enumerator)
+                });
+        !(in_range && (enumerator || self.written_by_macro(constant.source_vectors)))
+    }
+
+    /// Clang's `IsEnumConstOrFromMacro` of a constant's place: a macro's
+    /// expansion produced its first token, from the replacement list or an
+    /// argument, and the macro is not `true` or `false`.
+    fn written_by_macro(&self, source: crate::translation_phases::SourceVectors) -> bool {
+        if source.length() == 0 || !self.context.produced_by_macro_expansion(source) {
+            return false;
+        }
+        let name = if self.context.written_by_macro_body(source) {
+            self.context.immediate_macro_name(source)
+        } else {
+            self.context.outermost_macro_name(source)
+        };
+        !matches!(name, Some("true" | "false"))
     }
 
     /// Clang's `TryGetExprRange`, with its approximation of sums: the fewest
     /// bits that hold `e`'s value, at most `limit`, and whether it can be
     /// negative. An implicit conversion narrows nothing but passes on a
     /// narrower operand; an explicit one is as wide as its type.
-    fn clang_range(&mut self, e: &'tu Expression<'tu>, limit: u32) -> IntRange {
-        let e = Self::without_parentheses(e);
-        if let Some(value) = self.folded_integer(e).and_then(Integer::to_i128) {
+    pub(super) fn clang_range(&mut self, e: &'tu Expression<'tu>, limit: u32) -> IntRange {
+        // `IgnoreParens` also steps into the operand a `_Generic` or
+        // `__builtin_choose_expr` selects.
+        let e = self.selected_operand(e);
+        // The implicit conversion walk asks of every operand: each range is
+        // computed once there.
+        // A range that rests on a value bcc cannot establish as Clang does is
+        // unknown, which taints every range computed from it
+        // ([`Self::range_unknown`]).
+        if self.implicit_conversions.walking {
+            let key = (
+                std::ptr::from_ref(e).addr(),
+                limit,
+                self.implicit_conversions.exact,
+            );
+            if let Some(&(range, unknown)) = self.implicit_conversions.ranges.get(&key) {
+                self.implicit_conversions.unknown |= unknown;
+                return range;
+            }
+            let outer = std::mem::take(&mut self.implicit_conversions.unknown);
+            let range = self.computed_clang_range(e, limit);
+            let unknown = self.implicit_conversions.unknown;
+            self.implicit_conversions.unknown = outer || unknown;
+            _ = self
+                .implicit_conversions
+                .ranges
+                .insert(key, (range, unknown));
+            return range;
+        }
+        self.computed_clang_range(e, limit)
+    }
+
+    /// [`Self::clang_range`] of `e`, parentheses and selections stepped
+    /// through, computed.
+    fn computed_clang_range(&mut self, e: &'tu Expression<'tu>, limit: u32) -> IntRange {
+        #[cfg(test)]
+        self.review_step(7);
+        // `TryGetExprRange` first tries `EvaluateAsRValue`, which ignores
+        // side effects; the walk asks so, and `-Wsign-compare` as before.
+        // A `case` value is evaluated in a constant context, where
+        // `__builtin_constant_p` of an operand that does not fold is 0, as
+        // bcc's semantic value has it.
+        let constant_context =
+            self.implicit_conversions.in_case && self.expression_info(e).integer.is_some();
+        // An out-of-range floating conversion's value is the bound (or 0 for
+        // a NaN) that Clang's evaluator gives it too, going on past the
+        // undefined conversion.
+        // C99: §6.3.1.4 paragraph 1, p. 43; PDF p. 55.
+        let overflowed = self.expression_info(e).folding.overflowed();
+        let from_walk = !(constant_context || overflowed) && self.implicit_conversions.walking;
+        let value = if constant_context || overflowed {
+            self.expression_info(e).integer
+        } else if from_walk {
+            match self.evaluate_ignoring_side_effects(e) {
+                | Some(super::emission::Value::Integer(value))
+                    if self.integer_type(self.expression_info(e).ty).is_some() =>
+                    Some(value),
+                | _ => None,
+            }
+        } else {
+            self.folded_integer(e)
+        };
+        // Clang's evaluator goes on past an undefined operation on constants
+        // (a signed overflow wraps), where bcc's stops. The walk reports no
+        // constant conversion of such a value, so a range from it is unknown
+        // there.
+        let value = match value {
+            | Some(value) => Some(value),
+            | None => match self.wrapped_value(e) {
+                | Some(_) if self.implicit_conversions.walking => {
+                    self.implicit_conversions.unknown = true;
+                    None
+                },
+                | wrapped => wrapped,
+            },
+        };
+        // The walk's evaluation answers a query as Clang does, so a query
+        // that typing answered otherwise leaves its value Clang's.
+        if let Some(value) = value.and_then(Integer::to_i128)
+            && (constant_context
+                || !self.unfolded_query(e)
+                || from_walk && self.query_answers_differ(e))
+        {
             return IntRange::of_value(value, limit);
+        }
+        if let Some(range) = value.and_then(|value| self.wide_value_range(value, limit)) {
+            return range;
+        }
+        if self.implicit_conversions.walking && self.value_unknown(e) {
+            self.implicit_conversions.unknown = true;
         }
         let info = self.expression_info(e);
         let whole = self.clang_type_range(info.ty);
         match e.kind {
             | E::Conditional(c) => {
-                if let Some(taken) = self.folded_condition(c.condition_expression) {
+                // `EvaluateAsBooleanCondition` ignores side effects, as the
+                // walk's evaluation does.
+                let condition = c.condition_expression;
+                let taken = self.folded_condition(condition).or_else(|| {
+                    let taken = self.walk_condition_truth(condition);
+                    if taken.is_none() && self.value_unknown(condition) {
+                        self.implicit_conversions.unknown = true;
+                    }
+                    taken
+                });
+                if let Some(taken) = taken {
                     let arm = if taken {
                         c.then_expression
                     } else {
@@ -475,6 +642,61 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
+    /// The range of a non-negative value wider than `i128` holds (a
+    /// bit-precise constant of more than 128 bits): its active bits, as
+    /// `GetValueRange` counts them. A negative one keeps its type's range.
+    fn wide_value_range(&self, value: Integer, limit: u32) -> Option<IntRange> {
+        _ = value.wide?;
+        let zero = Integer {
+            value: 0,
+            wide: None,
+            ..value
+        };
+        if value.signed && self.wide.compare(value, zero) == std::cmp::Ordering::Less {
+            return None;
+        }
+        // The least width whose unsigned maximum holds the value, by binary
+        // search: a bit-precise type may be a million bits wide.
+        let fits = |bits: u32| {
+            self.wide
+                .compare(value, self.wide.bound(bits, false, false))
+                != std::cmp::Ordering::Greater
+        };
+        let (mut low, mut high) = (129, value.bits.max(129));
+        if !fits(high) {
+            low = high;
+        }
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if fits(middle) {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        let width = low;
+        Some(IntRange {
+            width:        width.min(limit),
+            non_negative: true,
+        })
+    }
+
+    /// The value of a shift count or divisor as Clang's
+    /// `getIntegerConstantExpr` finds it ([`Self::clang_integer_constant`]),
+    /// which folds a call of a builtin on a constant
+    /// (`__builtin_ctz(0xf00u)`) too; an operand that is such a constant
+    /// bcc cannot fold makes the range computed from it unknown.
+    fn clang_constant_operand(&mut self, e: &'tu Expression<'tu>) -> Option<i128> {
+        match self.clang_integer_constant(e) {
+            | ClangConstant::Value(value) => value.to_i128(),
+            | ClangConstant::Unknown => {
+                self.implicit_conversions.unknown = true;
+                None
+            },
+            | ClangConstant::None => None,
+        }
+    }
+
     /// The binary half of [`Self::clang_range`], in a type of range `whole`.
     fn clang_binary_range(
         &mut self,
@@ -486,6 +708,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         limit: u32,
     ) -> IntRange {
         let width = whole.width;
+        // A compound assignment to a bit-field gives a value Clang promotes
+        // as the bit-field's (`isPromotableBitField`), which bcc's types do
+        // not say: its range is unknown.
+        if super::implicit_conversions::is_compound_assignment(operator)
+            && self.expression_info(left).bit_field.is_some()
+        {
+            self.implicit_conversions.unknown = true;
+        }
         let combine: fn(IntRange, IntRange) -> IntRange = match operator {
             | B::LogicalAnd
             | B::LogicalOr
@@ -499,11 +729,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | B::Comma => return self.clang_range(right, limit),
             | B::RightShift | B::RightShiftAssignment => {
                 let mut range = self.clang_converted_range(left, ty, limit);
-                let shift = self.expression_info(right);
-                if let Some(shift) = shift
-                    .integer
-                    .filter(|_| shift.ice)
-                    .and_then(Integer::to_i128)
+                if let Some(shift) = self.clang_constant_operand(right)
                     && shift >= 0
                 {
                     range.narrow_by(shift);
@@ -522,16 +748,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     non_negative: one || whole.non_negative,
                 };
             },
-            | B::Division | B::DivisionAssignment => {
+            | B::Division => {
                 let mut range = self.clang_converted_range(left, ty, width);
-                let divisor = self.expression_info(right);
-                if let Some(divisor) = divisor
-                    .integer
-                    .filter(|_| divisor.ice)
-                    .and_then(Integer::to_i128)
-                    .filter(|&divisor| divisor > 0)
-                {
-                    range.narrow_by(i128::from(divisor.ilog2()));
+                if let Some(divisor) = self.clang_constant_operand(right) {
+                    // `APSInt::logBase2` of the divisor converted to the
+                    // operation's type: one past every width for zero, the
+                    // sign bit for a negative one.
+                    let log2 = match divisor {
+                        | value if value > 0 => i128::from(value.ilog2()),
+                        | value if value < 0 => i128::from(width) - 1,
+                        | _ => i128::MAX,
+                    };
+                    range.narrow_by(log2);
                     range.width = range.width.min(limit);
                     return range;
                 }
@@ -543,17 +771,37 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             },
             | B::BitwiseAnd | B::BitwiseAndAssignment => IntRange::bit_and,
             | B::Modulo => IntRange::rem,
+            // Clang approximates a sum, difference or product by the wider
+            // operand except where it asks for exact ranges.
+            | B::Addition if self.implicit_conversions.exact => IntRange::sum,
+            | B::Multiplication if self.implicit_conversions.exact => IntRange::product,
             | B::Addition | B::Multiplication | B::BitwiseOr | B::BitwiseXor => IntRange::join,
             | B::Subtraction
                 if !matches!(
                     self.types.nodes[self.expression_info(left).ty.index],
                     TypeKind::Pointer(_) | TypeKind::Array(..)
                 ) =>
-                IntRange::join,
+                if self.implicit_conversions.exact {
+                    IntRange::difference
+                } else {
+                    IntRange::join
+                },
             | _ => return whole,
         };
-        let left = self.clang_converted_range(left, ty, width);
-        let right = self.clang_converted_range(right, ty, width);
+        // A compound assignment's left operand is the object itself, and
+        // its right one converts to the operation's type, not the result's.
+        let (left, right) = if operator == B::BitwiseAndAssignment {
+            let operation = self.converted_or_own(right);
+            (
+                self.clang_range(left, width),
+                self.clang_converted_range(right, operation, width),
+            )
+        } else {
+            (
+                self.clang_converted_range(left, ty, width),
+                self.clang_converted_range(right, ty, width),
+            )
+        };
         let combined = combine(left, right);
         IntRange {
             width:        combined.width.min(limit),
@@ -562,13 +810,65 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     /// [`Self::clang_range`] of `e` converted implicitly to `ty`, as the
-    /// usual arithmetic conversions leave an operand.
+    /// usual arithmetic conversions leave an operand. An operand already
+    /// of type `ty` has no conversion in Clang's tree, so keeps its range.
     fn clang_converted_range(
         &mut self,
         e: &'tu Expression<'tu>,
         ty: TypeId,
         limit: u32,
     ) -> IntRange {
+        if self.expression_info(e).ty.unqualified() == ty.unqualified() {
+            return self.clang_range(e, limit);
+        }
+        // Clang evaluates the conversion itself first: a constant has the
+        // range of its converted value, a floating one's toward zero.
+        // C99: §6.3.1.3p2-p3, p. 43; PDF p. 55; §6.3.1.4p1, p. 43; PDF p. 55.
+        // A binary128 constant's value is exact too.
+        let converted_floating = if self.implicit_conversions.walking
+            && let Some((bits, signed)) = self.integer_type(ty)
+            && self.float_semantics(self.expression_info(e).ty).is_some()
+            && let Some(converted) = self.floating_constant_to_integer(e, bits, signed)
+        {
+            match converted {
+                | super::implicit_conversions::ConvertedConstant::Fits(value) => Some(Integer {
+                    value,
+                    bits: 128,
+                    signed: true,
+                    wide: None,
+                }),
+                // Out of range, the conversion is undefined; Clang's
+                // evaluator goes on with a value of its own
+                // (`APFloat::convertToInteger`), which the walk does not
+                // establish.
+                // C99: §6.3.1.4 paragraph 1, p. 43; PDF p. 55.
+                | super::implicit_conversions::ConvertedConstant::OutOfRange => {
+                    self.implicit_conversions.unknown = true;
+                    return self.clang_type_range(ty);
+                },
+            }
+        } else {
+            None
+        };
+        if let Some((bits, signed)) = self.integer_type(ty)
+            && let Some(value) = converted_floating
+                .or_else(|| self.folded_integer(e))
+                .and_then(Integer::to_i128)
+        {
+            let wrapped = truncated(value, bits);
+            if !signed {
+                return IntRange {
+                    width:        128 - truncated(wrapped.cast_signed(), limit).leading_zeros(),
+                    non_negative: true,
+                };
+            }
+            let converted = if bits < MAX_MODELED_BITS && wrapped >> (bits - 1) != 0 {
+                (wrapped | !((1_u128 << bits) - 1)).cast_signed()
+            } else {
+                wrapped.cast_signed()
+            };
+            return IntRange::of_value(converted, limit);
+        }
         let output = self.clang_type_range(ty);
         let operand = self.clang_range(e, limit.min(output.width));
         if operand.width >= output.width {
@@ -582,7 +882,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     }
 
     /// Clang's `IntRange::forValueOfType`; any other type has no useful range.
-    fn clang_type_range(&self, ty: TypeId) -> IntRange {
+    pub(super) fn clang_type_range(&self, ty: TypeId) -> IntRange {
+        // A complex integer ranges as its element type.
+        if let TypeKind::Scalar(scalar) = self.types.nodes[ty.unqualified().index]
+            && scalar.real_type() != scalar
+        {
+            return self.types.target.integer(scalar.real_type()).map_or(
+                IntRange::UNKNOWN,
+                |(width, signed)| IntRange {
+                    width,
+                    non_negative: !signed,
+                },
+            );
+        }
         self.integer_type(ty)
             .map_or(IntRange::UNKNOWN, |(width, signed)| IntRange {
                 width,
@@ -630,7 +942,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if self.cannot_be_negative(signed.expression) {
             return;
         }
-        let unsigned_type = self.promoted(unsigned).unqualified();
+        // GCC names the unsigned operand's own type, which differs from its
+        // promoted one only for an enumeration.
+        let unsigned_type = if self.enum_tag(unsigned.ty).is_some() {
+            unsigned.ty.unqualified()
+        } else {
+            self.promoted(unsigned).unqualified()
+        };
         let from = self.type_spelling(signed.ty.unqualified(), true);
         let to = self.type_spelling(unsigned_type, true);
         if let (Some(from), Some(to)) = (from, to) {
@@ -1506,9 +1824,9 @@ struct Comparison<'tu> {
 /// Clang's `IntRange`: a value fits `width` bits, a sign bit among them unless
 /// it is `non_negative`.
 #[derive(Clone, Copy)]
-struct IntRange {
-    width:        u32,
-    non_negative: bool,
+pub(super) struct IntRange {
+    pub(super) width:        u32,
+    pub(super) non_negative: bool,
 }
 
 impl IntRange {
@@ -1548,6 +1866,44 @@ impl IntRange {
         let non_negative = left.non_negative && right.non_negative;
         Self {
             width: left.value_bits().max(right.value_bits()) + u32::from(!non_negative),
+            non_negative,
+        }
+    }
+
+    /// Clang's `IntRange::sum`.
+    fn sum(left: Self, right: Self) -> Self {
+        let non_negative = left.non_negative && right.non_negative;
+        Self {
+            width: left
+                .value_bits()
+                .max(right.value_bits())
+                .saturating_add(1 + u32::from(!non_negative)),
+            non_negative,
+        }
+    }
+
+    /// Clang's `IntRange::difference`.
+    fn difference(left: Self, right: Self) -> Self {
+        let widen = !left.non_negative || !right.non_negative;
+        let non_negative = left.non_negative && right.width == 0;
+        Self {
+            width: left
+                .value_bits()
+                .max(right.value_bits())
+                .saturating_add(u32::from(widen) + u32::from(!non_negative)),
+            non_negative,
+        }
+    }
+
+    /// Clang's `IntRange::product`.
+    fn product(left: Self, right: Self) -> Self {
+        let widen = !left.non_negative && !right.non_negative;
+        let non_negative = left.non_negative && right.non_negative;
+        Self {
+            width: left
+                .value_bits()
+                .saturating_add(right.value_bits())
+                .saturating_add(u32::from(widen) + u32::from(!non_negative)),
             non_negative,
         }
     }
@@ -1593,10 +1949,10 @@ impl IntRange {
                 if self.width >= bits {
                     top
                 } else {
-                    (1 << self.width) - 1
+                    truncated(-1, self.width)
                 },
             )
-        } else if self.width > bits {
+        } else if self.width > bits || self.width > MAX_MODELED_BITS {
             (0, top)
         } else {
             let half = 1u128 << (self.width - 1);

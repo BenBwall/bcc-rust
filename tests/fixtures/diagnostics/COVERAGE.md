@@ -1,5 +1,57 @@
 # Diagnostic golden corpus
 
+Implicit conversions (2026-12-25): `sema-conversion-<group>-clang` and
+`-gcc` pin one group of the `-Wconversion` family each under its flag
+alone, with probes `scripts/conversion_probes.py fixtures` picked from the
+generated corpus and kept only where bcc's warnings equal Clang 23.1.5's or
+GCC 14.2's by line, column, group and text (typedef names aside: the probes
+use none). `sema-conversion-controls-clang` pins `-Wno-sign-conversion`,
+`-Werror=shorten-64-to-32`, a `#pragma clang diagnostic` region and a
+system header's macro inside a `return`, an initializer and an assignment,
+which Clang still reports because its context is the `return` keyword, the
+declarator or the operator; `sema-conversion-controls-gcc` pins
+`-Werror=overflow` and GCC's pragmas; `sema-conversion-string-clang` the
+groups on by default. `sema-conversion-review3-clang` and
+`sema-conversion-review3-sign-clang` pin the third review's reproducers
+(overflow under assignments of each type, a comma's conditional,
+`-Wsign-compare` against undefined constants, `case` values from system
+macros, `const` aggregates, wide bit-precise constants), whose warnings
+equal Clang 23.1.5's by line, column and group; `sema-conversion-review4-clang`,
+`-review4-conv-clang` and `-review4-wasm-clang` pin the fourth's (builtin calls
+reading `const` objects, `__builtin_constant_p` in a `?:` condition,
+`__builtin_object_size`, a statement expression in a dead arm's `_Generic`,
+`-Wsign-compare` in a selected association, a `case` value and shift count
+evaluated in a constant context, out-of-range floating constants in static
+initializers, and wasm32's binary128 loop conditions and literals), equal
+likewise. `sema-conversion-review5-clang`, `-review5-conv-clang` and `-review5-wasm-clang`
+pin the fifth review's (`__builtin_constant_p` of a side effect, a `volatile`
+read, a `const` object through a `const` pointer and a failing evaluation;
+builtin values in static initializers; object sizes with a `const` index; a
+binary128 constant's truth), equal likewise. `sema-typeof-bit-field-clang`
+pins the error for `typeof` of a bit-field, at GCC's column (Clang's is the
+parenthesis before it), in Clang's words, and the dead code warnings Clang
+then gives. `sema-file-scope-statement-expression-clang` and `-gcc` pin the
+error for a statement expression outside a function body, in each file-scope
+position and in a definition's parameters (old-style ones included), at the
+statement expression in each compiler's words, with nothing read from its
+body; the Clang golden equals Clang 23.1.5, and the GCC one lacks GCC 14's
+second error for a bit-field width and a `_Static_assert`.
+`sema-resource-statement-expression-clang` and `-gcc` pin that a statement
+expression a macro of bcc's own headers writes (`_mm512_shuffle_epi32`, a
+builtin in the reference's header) is taken at file scope under `sizeof`,
+`typeof` and `_Static_assert`, while the user's own there is refused.
+`sema-generic-statement-expression-recovery-clang` pins a file-scope
+selection holding a statement expression in syntax the parser recovered:
+the parser's errors only, and no failure of the debug build's check that the
+selection's failure was reported.
+`sema-clang-constant-queries-clang` writes each `__builtin_constant_p`
+form and operand of `scripts/clang_constant_table.py` as `c = 300 + (E);`,
+so that `-Wconstant-conversion` names the value Clang's evaluator folds it to
+outside a constant context (or none); `clang_constant_table.py --check`
+compares Clang 23.1.5's warnings with this golden. `tests/fixtures/conversion` holds the corpus and both
+compilers' records (`tests/integration/conversion_matrix.rs`), and
+`docs/research/conversion-warnings-2026-12-25.md` the measurements.
+
 Diagnostic parity (2026-12-18): `scripts/diagnostic_parity.py` compares this
 corpus with Clang 23.1.5 and GCC 14.2 by diagnostic (file, line, severity
 and group) under each fixture's recorded arguments, and

@@ -39,6 +39,7 @@
 )]
 mod tests {
     use std::{
+        collections::BTreeMap,
         path::{
             Path,
             PathBuf,
@@ -414,28 +415,51 @@ mod tests {
     /// bound of a cast type, where Clang 23 and bcc compile it, the pinned
     /// Clang's results on an AVX-512 host, recorded in
     /// `avx512_out_of_range_immediates.expected`. On every host the
-    /// fixture's cases must name exactly the marked immediates, so a newly
-    /// marked one needs its recorded cases; the interpreter checks the
-    /// record everywhere, and the LLVM and native arms and Clang itself
-    /// where the processor has AVX512F, VL and DQ.
+    /// fixture's cases must name exactly the marked immediates, each at
+    /// exactly the generated values, so a newly marked one needs its
+    /// recorded cases. The arms that run the record sit behind an x86-64
+    /// Linux GNU compile-time check: there the interpreter checks it, and
+    /// the LLVM and native arms and Clang itself where the processor has
+    /// AVX512F, VL and DQ; a skipped arm's note shows only with
+    /// `--nocapture`.
     #[test]
     fn exact_out_of_range_immediates_match_clang() {
         let source = fixture("avx512_out_of_range_immediates.c");
         let text = std::fs::read_to_string(&source).unwrap();
-        let mut cases: Vec<(String, String)> = text
-            .lines()
-            .filter_map(|line| {
-                let mut arguments = line.trim_start().strip_prefix("CASE(")?.split(", ");
-                Some((arguments.next()?.to_owned(), arguments.next()?.to_owned()))
-            })
-            .collect();
-        cases.sort();
-        cases.dedup();
+        let mut values: BTreeMap<(String, String), Vec<i64>> = BTreeMap::new();
+        for line in text.lines() {
+            let Some(case) = line.trim_start().strip_prefix("CASE(") else {
+                continue;
+            };
+            let mut arguments = case.split(", ");
+            let (Some(name), Some(parameter), Some(value)) =
+                (arguments.next(), arguments.next(), arguments.next())
+            else {
+                continue;
+            };
+            let value = if value == "(-2147483647 - 1)" {
+                i64::from(i32::MIN)
+            } else {
+                value.parse().unwrap()
+            };
+            values
+                .entry((name.to_owned(), parameter.to_owned()))
+                .or_default()
+                .push(value);
+        }
         assert_eq!(
-            cases,
+            values.keys().cloned().collect::<Vec<_>>(),
             exact_header_immediates(),
             "the fixture's cases and the immediates the headers mark exact"
         );
+        for ((name, parameter), mut found) in values {
+            found.sort_unstable();
+            assert_eq!(
+                found,
+                out_of_range_values(&found),
+                "the values of {name}'s {parameter}"
+            );
+        }
         if !cfg!(all(
             target_arch = "x86_64",
             target_os = "linux",
@@ -468,6 +492,36 @@ mod tests {
             let stdout = run_arm(identity, &source, &features, flags, &context);
             assert_lines(&stdout, &expected, &context);
         }
+    }
+
+    /// The values the fixture gives an immediate of `w` bits, sorted:
+    /// `2^w` to `2^w + 2`, 255 to 257, 300, 511, 1000, -1, `INT_MAX` and
+    /// `INT_MIN`. `w` is read from the smallest positive value `found`
+    /// holds, which is `2^w` below 8 bits and 255 at 8.
+    fn out_of_range_values(found: &[i64]) -> Vec<i64> {
+        let smallest = found.iter().copied().filter(|&value| value > 0).min();
+        let limit = match smallest {
+            | Some(255) => 256,
+            | Some(value) if value.count_ones() == 1 && value < 256 => value,
+            | _ => panic!("no out-of-range bound in {found:?}"),
+        };
+        let mut values = vec![
+            limit,
+            limit + 1,
+            limit + 2,
+            255,
+            256,
+            257,
+            300,
+            511,
+            1000,
+            -1,
+            i64::from(i32::MAX),
+            i64::from(i32::MIN),
+        ];
+        values.sort_unstable();
+        values.dedup();
+        values
     }
 
     /// The (macro, parameter) pairs whose immediate check bcc's headers

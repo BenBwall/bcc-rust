@@ -1,0 +1,37 @@
+sema-conversion-sign-conversion-clang.c:26:28: warning: implicit conversion changes signedness: 'int' to 'unsigned char' [-Wsign-conversion]
+   26 | void p18101(void) { g_uc = -1; }
+      |                            ^
+sema-conversion-sign-conversion-clang.c:27:39: warning: implicit conversion changes signedness: 'int' to 'unsigned char' [-Wsign-conversion]
+   27 | void p18102(void) { unsigned char t = -1; take_uc(t); }
+      |                                       ^
+sema-conversion-sign-conversion-clang.c:28:28: warning: implicit conversion changes signedness: 'int' to 'unsigned short' [-Wsign-conversion]
+   28 | void p18425(void) { g_us = -1; }
+      |                            ^
+sema-conversion-sign-conversion-clang.c:29:40: warning: implicit conversion changes signedness: 'int' to 'unsigned short' [-Wsign-conversion]
+   29 | void p18426(void) { unsigned short t = -1; take_us(t); }
+      |                                        ^
+sema-conversion-sign-conversion-clang.c:30:27: warning: implicit conversion changes signedness: 'unsigned int' to 'int' [-Wsign-conversion]
+   30 | void p18641(void) { g_i = 4294967295u; }
+      |                           ^~~~~~~~~~~
+sema-conversion-sign-conversion-clang.c:31:29: warning: implicit conversion changes signedness: 'unsigned int' to 'int' [-Wsign-conversion]
+   31 | void p18642(void) { int t = 4294967295u; take_i(t); }
+      |                             ^~~~~~~~~~~
+sema-conversion-sign-conversion-clang.c:32:27: warning: implicit conversion changes signedness: 'int' to 'unsigned int' [-Wsign-conversion]
+   32 | void p18749(void) { g_u = -1; }
+      |                           ^
+sema-conversion-sign-conversion-clang.c:33:34: warning: implicit conversion changes signedness: 'int' to 'unsigned int' [-Wsign-conversion]
+   33 | void p18750(void) { unsigned t = -1; take_u(t); }
+      |                                  ^
+sema-conversion-sign-conversion-clang.c:34:27: warning: implicit conversion changes signedness: 'long' to 'unsigned int' [-Wsign-conversion]
+   34 | void p18815(void) { g_u = -2147483648; }
+      |                           ^
+sema-conversion-sign-conversion-clang.c:35:34: warning: implicit conversion changes signedness: 'long' to 'unsigned int' [-Wsign-conversion]
+   35 | void p18816(void) { unsigned t = -2147483648; take_u(t); }
+      |                                  ^
+sema-conversion-sign-conversion-clang.c:36:28: warning: implicit conversion changes signedness: 'int' to 'unsigned long' [-Wsign-conversion]
+   36 | void p19073(void) { g_ul = -1; }
+      |                            ^
+sema-conversion-sign-conversion-clang.c:37:39: warning: implicit conversion changes signedness: 'int' to 'unsigned long' [-Wsign-conversion]
+   37 | void p19074(void) { unsigned long t = -1; take_ul(t); }
+      |                                       ^
+12 warnings generated.

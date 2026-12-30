@@ -789,6 +789,18 @@ impl<'tu, 's> ResolvedBuilder<'tu, 's> {
         summary.ty = ty;
     }
 
+    /// The type `expression` is last converted to, as an implicit
+    /// conversion leaves it, if analysis converted it.
+    /// C99: §6.3, pp. 42-48; PDF pp. 54-60.
+    pub(in crate::translation_phases::semantic_analysis) fn converted_type(
+        &self,
+        expression: &Expression<'tu>,
+    ) -> Option<TypeId> {
+        self.conversions
+            .get(&identity(expression))
+            .map(|summary| summary.ty)
+    }
+
     pub(in crate::translation_phases::semantic_analysis) fn retain(self) -> ResolvedFacts<'tu> {
         ResolvedFacts {
             designations:          self.designations.leak(),

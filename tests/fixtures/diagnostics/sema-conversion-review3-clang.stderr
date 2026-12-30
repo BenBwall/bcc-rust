@@ -1,0 +1,37 @@
+sema-conversion-review3-clang.c:12:12: warning: overflow in expression; result is -8 with type 'long long' [-Winteger-overflow]
+   12 |   i = (8LL * 9223372036854775807) ? 1 : 2;
+      |            ^
+sema-conversion-review3-clang.c:14:11: warning: overflow in expression; result is -8 with type 'long long' [-Winteger-overflow]
+   14 |   b = 8LL * 9223372036854775807;
+      |           ^
+sema-conversion-review3-clang.c:18:12: warning: overflow in expression; result is -8 with type 'long long' [-Winteger-overflow]
+   18 |   en = 8LL * 9223372036854775807;
+      |            ^
+sema-conversion-review3-clang.c:20:12: warning: overflow in expression; result is -8 with type 'long long' [-Winteger-overflow]
+   20 |   d * (8LL * 9223372036854775807);
+      |            ^
+sema-conversion-review3-clang.c:26:13: warning: implicit conversion from 'int' to 'float' changes value from 16777217 to 16777216 [-Wimplicit-const-int-float-conversion]
+   26 |   f = (g_s, 16777217);
+      |             ^~~~~~~~
+sema-conversion-review3-clang.c:28:16: warning: implicit conversion from 'int' to 'unsigned char' changes value from 300 to 44 [-Wconstant-conversion]
+   28 |   g_uc = (g_s, 300);
+      |                ^~~
+sema-conversion-review3-clang.c:31:30: warning: comparison of integers of different signs: 'int' and 'unsigned long' [-Wsign-compare]
+   31 |   i = __builtin_abs(INT_MIN) != g_ul;
+      |       ~~~~~~~~~~~~~~~~~~~~~~ ^  ~~~~
+sema-conversion-review3-clang.c:32:24: warning: comparison of integers of different signs: 'int' and 'unsigned int' [-Wsign-compare]
+   32 |   i = __builtin_clz(0) != cup;
+      |       ~~~~~~~~~~~~~~~~ ^  ~~~
+sema-conversion-review3-clang.c:33:16: warning: shift count >= width of type [-Wshift-count-overflow]
+   33 |   i = (INT_MIN >> 32) >= g_sz;
+      |                ^  ~~
+sema-conversion-review3-clang.c:33:23: warning: comparison of integers of different signs: 'int' and 'unsigned long' [-Wsign-compare]
+   33 |   i = (INT_MIN >> 32) >= g_sz;
+      |        ~~~~~~~~~~~~~  ^  ~~~~
+sema-conversion-review3-clang.c:34:34: warning: comparison of integers of different signs: 'long long' and 'unsigned long long' [-Wsign-compare]
+   34 |   i = __builtin_llabs(LLONG_MIN) == g_ull;
+      |       ~~~~~~~~~~~~~~~~~~~~~~~~~~ ^  ~~~~~
+sema-conversion-review3-clang.c:35:24: warning: comparison of integers of different signs: 'int' and 'unsigned long' [-Wsign-compare]
+   35 |   i = __builtin_abs(i) != g_ul;
+      |       ~~~~~~~~~~~~~~~~ ^  ~~~~
+12 warnings generated.

@@ -19,10 +19,7 @@ use super::super::{
 use crate::{
     configuration::DiagnosticGroup as G,
     diagnostics::format_in,
-    translation_phases::parsing::syntax::{
-        Expression,
-        ExpressionType as E,
-    },
+    translation_phases::parsing::syntax::ExpressionType as E,
 };
 
 impl<'tu> Analyzer<'_, 'tu, '_> {
@@ -44,7 +41,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 
     /// Checks the value `source` converts to `target`. Clang checks the arms
     /// of a `?:` against the type its value converts to, not the `?:`'s own
-    /// type, and leaves out an arm a constant condition does not take; it
+    /// type, and outside a function leaves out an arm a constant condition
+    /// does not take; it
     /// finds them through the forms `IgnoreParens` passes: parentheses,
     /// `__extension__`, and the operand `_Generic` or
     /// `__builtin_choose_expr` selects.
@@ -54,18 +52,38 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         target: TypeId,
         source: ExpressionInfo<'tu>,
     ) {
-        if self.target_format(target).is_none() {
+        // Nothing to report where no constant check may warn, as under `-w`.
+        if !self.implicit_conversions.constant || self.target_format(target).is_none() {
             return;
+        }
+        // A converted comma's value is its right operand's, checked as a
+        // whole (`CheckCommaOperand` calls `CheckImplicitConversion`, which
+        // does not split a `?:` into its arms); a `?:` arm's comma is not.
+        let mut source = source;
+        let mut through_comma = false;
+        loop {
+            match source.expression.kind {
+                | E::Parenthesized { expression } => source = self.expression_info(expression),
+                | E::Binary {
+                    operator: crate::translation_phases::parsing::syntax::BinaryOperator::Comma,
+                    right_expression,
+                    ..
+                } => {
+                    through_comma = true;
+                    source = self.expression_info(right_expression);
+                },
+                | _ => break,
+            }
         }
         let mut pending = crate::util::bump::ArenaVec::new_in(self.scratch);
         pending.push(source);
         while let Some(source) = pending.pop() {
             let e = self.selected_operand(source.expression);
             let (c, then_expression) = match e.kind {
-                | E::Conditional(c) => (c, c.then_expression),
+                | E::Conditional(c) if !through_comma => (c, c.then_expression),
                 // The omitted operand is the condition's value.
                 // GNU extension: GCC manual, "Conditionals".
-                | E::OmittedConditional(c) => (c, c.condition_expression),
+                | E::OmittedConditional(c) if !through_comma => (c, c.condition_expression),
                 | _ => {
                     let source = if std::ptr::eq(e, source.expression) {
                         source
@@ -76,7 +94,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     continue;
                 },
             };
-            let taken = Self::constant_truth(self.expression_info(c.condition_expression));
+            // In a function the arm a constant condition does not take is
+            // checked too, and the reachability walk drops its warning as
+            // Clang's graph does (`DiagRuntimeBehavior`), unless an error
+            // keeps Clang from asking its graph.
+            let taken = Self::constant_truth(self.expression_info(c.condition_expression))
+                .filter(|_| self.functions.current.is_none());
             if taken != Some(true) {
                 pending.push(self.expression_info(c.else_expression));
             }
@@ -106,19 +129,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         {
             return;
         }
-        if self.integer_type(source.ty).is_none() {
+        // A builtin integer type: Clang checks no enumeration nor `_BitInt`
+        // here (`BuiltinType::isInteger`).
+        if !self.builtin_integer(source.ty) || self.enum_tag(source.ty).is_some() {
             return;
         }
         let target = self.types.non_atomic(target).unqualified();
         let Some(format) = self.target_format(target) else {
             return;
         };
-        let integer = match source.integer {
-            | Some(value) => Some(value),
-            | None if self.constant_with_builtin_calls(source.expression) =>
-                self.folded_integer(source.expression),
-            | None => None,
-        };
+        // An integer constant expression Clang evaluates
+        // (`getIntegerConstantExpr`), a signed overflow included (folded
+        // with a note, and warned about), a builtin's call reading a `const`
+        // object included (`CheckEvalInICE`).
+        // C99: §6.6 paragraphs 3 and 6, p. 95; PDF p. 107.
+        let integer = self.clang_integer_constant(source.expression).value();
         let Some(value) = integer.filter(|value| value.wide.is_none()) else {
             return;
         };
@@ -167,71 +192,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             site,
             Some(text),
         );
-    }
-
-    /// Whether `e`, which has no integer constant value, is an integer
-    /// constant expression to Clang all the same: one whose operands are
-    /// constants or calls of builtins, which Clang's `CheckICE` takes when
-    /// they evaluate to an integer (`CheckEvalInICE`), as
-    /// `__builtin_expect(16777217, 1)` does.
-    /// C99: §6.6p6, p. 95; PDF p. 107.
-    fn constant_with_builtin_calls(&self, e: &'tu Expression<'tu>) -> bool {
-        use crate::translation_phases::parsing::syntax::{
-            BinaryOperator as B,
-            UnaryOperator as U,
-        };
-        let mut pending = crate::util::bump::ArenaVec::new_in(self.scratch);
-        pending.push(e);
-        let mut call = false;
-        while let Some(e) = pending.pop() {
-            if self.expression_info(e).integer.is_some() {
-                continue;
-            }
-            match e.kind {
-                | E::Parenthesized { expression } => pending.push(expression),
-                | E::Call { .. } => call = true,
-                | E::Unary {
-                    operator: U::Plus | U::Minus | U::BitwiseNot | U::LogicalNot,
-                    operand_expression,
-                } => pending.push(operand_expression),
-                | E::Binary {
-                    operator:
-                        B::Comma
-                        | B::Subscript
-                        | B::Assignment
-                        | B::MultiplicationAssignment
-                        | B::DivisionAssignment
-                        | B::ModuloAssignment
-                        | B::AdditionAssignment
-                        | B::SubtractionAssignment
-                        | B::LeftShiftAssignment
-                        | B::RightShiftAssignment
-                        | B::BitwiseAndAssignment
-                        | B::BitwiseXorAssignment
-                        | B::BitwiseOrAssignment,
-                    ..
-                } => return false,
-                | E::Binary {
-                    left_expression,
-                    right_expression,
-                    ..
-                } => {
-                    pending.push(left_expression);
-                    pending.push(right_expression);
-                },
-                | E::Cast {
-                    operand_expression, ..
-                } if self.integer_type(self.expression_info(e).ty).is_some() =>
-                    pending.push(operand_expression),
-                | E::Conditional(c) => {
-                    pending.push(c.condition_expression);
-                    pending.push(c.then_expression);
-                    pending.push(c.else_expression);
-                },
-                | _ => return false,
-            }
-        }
-        call
     }
 
     /// The format of `target`, when it is a real floating type.

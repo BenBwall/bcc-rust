@@ -194,9 +194,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return;
         }
         // GCC's report of a negative operand is
-        // [`Self::report_gcc_negative_shift`], whatever the count.
+        // [`Self::report_gcc_negative_shift`], whatever the count. Clang's
+        // evaluation of a left operand whose value an undefined operation
+        // gave fails, and it says nothing of it.
+        let left_undefined = matches!(
+            e.kind,
+            ExpressionType::Binary { left_expression, .. }
+                if self.expression_info(left_expression).folding.exceptional()
+                    || self.expression_info(left_expression).folding.overflowed()
+        );
         if self.negative_integer(left) {
-            if !gcc && self.constant_contexts == 0 && !self.dead_outside_function() {
+            if !gcc
+                && !left_undefined
+                && self.constant_contexts == 0
+                && !self.dead_outside_function()
+            {
                 let text = self
                     .context
                     .string_cache
@@ -505,6 +517,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let Some(count) = right.integer else {
             return;
         };
+        // Clang's evaluation of an operand converted from a floating value
+        // out of its range fails, and nothing is reported of it.
+        // C99: §6.3.1.4 paragraph 1, p. 43; PDF p. 55.
+        if !gcc && right.folding.overflowed() {
+            return;
+        }
         // Clang's `DiagRuntimeBehavior`: only code that may run.
         if !gcc && (self.constant_contexts != 0 || self.dead_outside_function()) {
             return;
@@ -513,7 +531,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | B::Division | B::Modulo if count.is_zero() =>
                 if gcc {
                     (DiagnosticGroup::DivByZero, "division by zero")
-                } else if self.integer_type(left.ty).is_none() {
+                } else if self.integer_type(left.ty).is_none() || right.folding.exceptional() {
+                    // Clang's evaluation of a divisor stops at an undefined
+                    // operation (an overflow, an oversized shift), so a zero
+                    // from one is no value it can report.
+                    // C99: §6.5p5, p. 67; PDF p. 79.
                     return;
                 } else if op == B::Division {
                     (
@@ -1098,6 +1120,23 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     work.push((left_expression, true));
                 }
             },
+            // Clang's evaluator gives up on an assignment of any type but an
+            // integer one (an atomic integer is none) before it evaluates
+            // either operand, so nothing
+            // under it is reported (`FloatExprEvaluator` and the base
+            // evaluator's `VisitBinaryOperator`).
+            | E::Binary {
+                operator,
+                left_expression,
+                ..
+            } if Self::is_assignment(operator)
+                && self.exceptional_rules() == RuleSet::Clang
+                && {
+                    // The stored-to object's type: the assignment's own is
+                    // unqualified, an atomic one's too.
+                    let ty = self.expression_info(left_expression).ty;
+                    self.integer_type(ty).is_none() || self.is_atomic(ty)
+                } => {},
             | E::Binary {
                 operator,
                 left_expression,

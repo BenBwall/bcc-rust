@@ -288,7 +288,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.check_bool_operation(e, op, operand);
         }
         let ty = if op == U::LogicalNot {
-            self.boolean_conversion_warning(operand, e.source_vectors);
+            self.truth_value_warning(operand, e.source_vectors, false);
             // C99 §6.5.3.3p5: `!E` compares E with 0, like `&&` and `||`,
             // and converts nothing; an `int` conversion would read `!0.5`
             // as `!0`.
@@ -539,7 +539,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             .invalid_expression(e, SemanticErrorKind::InvalidAdditiveOperands);
                     }
                 }
-            } else if !self.assigned_value_conversion(left.ty, right, e) {
+            } else if !self.assigned_value_conversion_to(left, right, e) {
                 if self.void_value(right.ty) {
                     return self.void_value_used(e, VoidUse::Assignment, left.ty);
                 }
@@ -767,8 +767,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 } else {
                     left.expression.source_vectors
                 };
-                self.boolean_conversion_warning(left, left_site);
-                self.boolean_conversion_warning(right, operator);
+                self.truth_value_warning(left, left_site, false);
+                self.truth_value_warning(right, operator, false);
                 if !self.scalar_type(lt) || !self.scalar_type(rt) {
                     return self.invalid_expression(e, SemanticErrorKind::InvalidLogicalOperands);
                 }
@@ -1047,9 +1047,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             || self.context.configuration.compiler_identity().rules()
                 != crate::configuration::RuleSet::Clang
         {
-            self.boolean_conversion_warning(
+            self.truth_value_warning(
                 condition,
                 e.operator_source_vectors.unwrap_or(e.source_vectors),
+                true,
             );
         }
         let ty = if self.arithmetic(lt) && self.arithmetic(rt) {
@@ -1986,9 +1987,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.types.layout(ty).map(|layout| layout.size)
         };
         if let Some(value) = value.or_else(|| gnu.then_some(1)) {
+            // A value of `size_t`, 32 bits wide on wasm32.
+            // C99: §6.5.3.4 paragraph 4, p. 80; PDF p. 92.
             info.integer = Some(Integer {
                 value:  i128::from(value),
-                bits:   64,
+                bits:   self.integer_type(result).map_or(64, |(bits, _)| bits),
                 signed: false,
                 wide:   None,
             });
@@ -2005,6 +2008,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         self.constrain_constant(&mut info);
         _ = self.expression_indices.insert(key, self.expressions.len());
+        self.implicit_conversions
+            .remember(key, self.expressions.len());
         // Call and builtin-instance facts precede their effect summaries.
         self.retain_designation(info);
         let effects = self.summarize_effects(info);
@@ -3632,7 +3637,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 } else {
                     e.source_vectors
                 };
-                self.boolean_conversion_warning(info, site);
+                self.truth_value_warning(info, site, false);
+                self.note_statement_condition(e, statement);
             }
             if !self.types.unanalyzed(ty)
                 && if integer {

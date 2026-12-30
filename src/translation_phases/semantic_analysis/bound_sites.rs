@@ -265,6 +265,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.values.push(self.types.unknown());
                 return;
             }
+            // Refused, but the declaration keeps the bit-field's declared
+            // type, as Clang's recovery keeps it, and goes on being checked.
+            // C23 (N3220): §6.7.3.6 paragraph 3, p. 117; PDF p. 130.
+            if info.bit_field.is_some() {
+                self.error(
+                    super::SemanticErrorKind::TypeofBitField,
+                    expression.source_vectors,
+                    None,
+                    None,
+                );
+            }
         }
         let mut bounds = &[][..];
         if !self.types.variably_modified(ty) {
