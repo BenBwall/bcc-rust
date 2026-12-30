@@ -618,7 +618,7 @@ impl<'tu> GccIndex<'_> {
                                             scratch,
                                             Typed::Specifiers(declaration.declaration_specifiers),
                                             &mut |expression| {
-                                                work.push(Walk::Expression(expression))
+                                                work.push(Walk::Expression(expression));
                                             },
                                         );
                                     },
@@ -666,7 +666,7 @@ impl<'tu> GccIndex<'_> {
                         }
                         | ExpressionType::CompoundLiteral {
                             type_name: name, ..
-                        } => type_expressions(scratch, Typed::Name(name), &mut push),
+                        }
                         | ExpressionType::Countof(SyntaxOperand::Type(name)) =>
                             type_expressions(scratch, Typed::Name(name), &mut push),
                         | ExpressionType::Generic(generic) => {
