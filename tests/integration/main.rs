@@ -32,6 +32,7 @@ mod cli;
 mod code_generation_cli;
 mod compile_resources;
 mod complex_integers;
+mod constant_folding_matrix;
 mod convention_codegen;
 mod convention_landing;
 mod convention_types;
