@@ -3090,6 +3090,1110 @@ block_array	param	c99-pedantic	clang=ok	gcc=ok	-
 block_array	param	c11	clang=ok	gcc=ok	-
 block_array	param	c23	clang=ok	gcc=ok	-
 block_array	param	c23-pedantic	clang=ok	gcc=ok	-
+initialized_block_array	lit	gnu17	clang=ok	gcc=ok	-
+initialized_block_array	lit	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_block_array	lit	c99-pedantic	clang=ok	gcc=ok	-
+initialized_block_array	lit	c11	clang=ok	gcc=ok	-
+initialized_block_array	lit	c23	clang=ok	gcc=ok	-
+initialized_block_array	lit	c23-pedantic	clang=ok	gcc=ok	-
+initialized_block_array	n	gnu17	clang=ok	gcc=error	114:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	n	gnu17-pedantic	clang=ok	gcc=error	114:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	n	c99-pedantic	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	n	c11	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	n	c23	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	n	c23-pedantic	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	n_mul	gnu17	clang=ok	gcc=error	114:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	n_mul	gnu17-pedantic	clang=ok	gcc=error	114:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	n_mul	c99-pedantic	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	n_mul	c11	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	n_mul	c23	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	n_mul	c23-pedantic	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	n_neg	gnu17	clang=ok	gcc=error	114:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	n_neg	gnu17-pedantic	clang=ok	gcc=error	114:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	n_neg	c99-pedantic	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	n_neg	c11	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	n_neg	c23	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	n_neg	c23-pedantic	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	n_cmp	gnu17	clang=ok	gcc=error	114:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	n_cmp	gnu17-pedantic	clang=ok	gcc=error	114:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	n_cmp	c99-pedantic	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	n_cmp	c11	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	n_cmp	c23	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	n_cmp	c23-pedantic	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	n_cast	gnu17	clang=ok	gcc=error	114:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	n_cast	gnu17-pedantic	clang=ok	gcc=error	114:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	n_cast	c99-pedantic	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	n_cast	c11	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	n_cast	c23	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	n_cast	c23-pedantic	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	cv	gnu17	clang=error	gcc=error	-
+initialized_block_array	cv	gnu17-pedantic	clang=error	gcc=error	-
+initialized_block_array	cv	c99-pedantic	clang=error	gcc=error	-
+initialized_block_array	cv	c11	clang=error	gcc=error	-
+initialized_block_array	cv	c23	clang=error	gcc=error	-
+initialized_block_array	cv	c23-pedantic	clang=error	gcc=error	-
+initialized_block_array	sa	gnu17	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	sa	gnu17-pedantic	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	sa	c99-pedantic	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	sa	c11	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	sa	c23	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	sa	c23-pedantic	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	sb	gnu17	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	sb	gnu17-pedantic	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	sb	c99-pedantic	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	sb	c11	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	sb	c23	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	sb	c23-pedantic	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	arr	gnu17	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	arr	gnu17-pedantic	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	arr	c99-pedantic	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	arr	c11	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	arr	c23	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	arr	c23-pedantic	clang=ok	gcc=error	114:variable length array folded to constant array as an extension
+initialized_block_array	arr_n	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	arr_n	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	arr_n	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	arr_n	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	arr_n	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	arr_n	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	fl	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	fl	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	fl	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	fl	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	fl	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	fl	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	fl_cmp	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	fl_cmp	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	fl_cmp	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	fl_cmp	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	fl_cmp	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	fl_cmp	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	dd	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	dd	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	dd	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	dd	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	dd	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	dd	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	deref	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	deref	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	deref	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	deref	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	deref	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	deref	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	pa	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	pa	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	pa	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	pa	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	pa	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	pa	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	pm	gnu17	clang=error	gcc=error	-
+initialized_block_array	pm	gnu17-pedantic	clang=error	gcc=error	-
+initialized_block_array	pm	c99-pedantic	clang=error	gcc=error	-
+initialized_block_array	pm	c11	clang=error	gcc=error	-
+initialized_block_array	pm	c23	clang=error	gcc=error	-
+initialized_block_array	pm	c23-pedantic	clang=error	gcc=error	-
+initialized_block_array	ex	gnu17	clang=error	gcc=error	-
+initialized_block_array	ex	gnu17-pedantic	clang=error	gcc=error	-
+initialized_block_array	ex	c99-pedantic	clang=error	gcc=error	-
+initialized_block_array	ex	c11	clang=error	gcc=error	-
+initialized_block_array	ex	c23	clang=error	gcc=error	-
+initialized_block_array	ex	c23-pedantic	clang=error	gcc=error	-
+initialized_block_array	tent	gnu17	clang=error	gcc=error	-
+initialized_block_array	tent	gnu17-pedantic	clang=error	gcc=error	-
+initialized_block_array	tent	c99-pedantic	clang=error	gcc=error	-
+initialized_block_array	tent	c11	clang=error	gcc=error	-
+initialized_block_array	tent	c23	clang=error	gcc=error	-
+initialized_block_array	tent	c23-pedantic	clang=error	gcc=error	-
+initialized_block_array	wk	gnu17	clang=error	gcc=error	-	gcc-differs
+initialized_block_array	wk	gnu17-pedantic	clang=error	gcc=error	-	gcc-differs
+initialized_block_array	wk	c99-pedantic	clang=error	gcc=error	-
+initialized_block_array	wk	c11	clang=error	gcc=error	-
+initialized_block_array	wk	c23	clang=error	gcc=error	-
+initialized_block_array	wk	c23-pedantic	clang=error	gcc=error	-
+initialized_block_array	ch	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	ch	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	ch	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	ch	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	ch	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	ch	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	bo	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	bo	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	bo	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	bo	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	bo	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	bo	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	un	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	un	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	un	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	un	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	un	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	un	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	ll	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	ll	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	ll	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	ll	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	ll	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	ll	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	ee	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	ee	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	ee	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	ee	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	ee	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	ee	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	gi	gnu17	clang=error	gcc=error	-
+initialized_block_array	gi	gnu17-pedantic	clang=error	gcc=error	-
+initialized_block_array	gi	c99-pedantic	clang=error	gcc=error	-
+initialized_block_array	gi	c11	clang=error	gcc=error	-
+initialized_block_array	gi	c23	clang=error	gcc=error	-
+initialized_block_array	gi	c23-pedantic	clang=error	gcc=error	-
+initialized_block_array	cl	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	cl	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	cl	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	cl	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	cl	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	cl	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	cl_n	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	cl_n	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	cl_n	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	cl_n	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	cl_n	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	cl_n	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	cla	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	cla	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	cla	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	cla	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	cla	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	cla	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	clna	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	clna	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	clna	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	clna	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	clna	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	clna	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	str	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	str	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	str	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	str	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	str	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	str	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	strd	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	strd	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	strd	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	strd	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	strd	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	strd	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	cond	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	cond	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	cond	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	cond	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	cond	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	cond	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	cond_g	gnu17	clang=error	gcc=error	-
+initialized_block_array	cond_g	gnu17-pedantic	clang=error	gcc=error	-
+initialized_block_array	cond_g	c99-pedantic	clang=error	gcc=error	-
+initialized_block_array	cond_g	c11	clang=error	gcc=error	-
+initialized_block_array	cond_g	c23	clang=error	gcc=error	-
+initialized_block_array	cond_g	c23-pedantic	clang=error	gcc=error	-
+initialized_block_array	comma	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	comma	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	comma	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	comma	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	comma	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	comma	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	comma_n	gnu17	clang=error	gcc=error	-
+initialized_block_array	comma_n	gnu17-pedantic	clang=error	gcc=error	-
+initialized_block_array	comma_n	c99-pedantic	clang=error	gcc=error	-
+initialized_block_array	comma_n	c11	clang=error	gcc=error	-
+initialized_block_array	comma_n	c23	clang=error	gcc=error	-
+initialized_block_array	comma_n	c23-pedantic	clang=error	gcc=error	-
+initialized_block_array	addr	gnu17	clang=error	gcc=error	-
+initialized_block_array	addr	gnu17-pedantic	clang=error	gcc=error	-
+initialized_block_array	addr	c99-pedantic	clang=error	gcc=error	-
+initialized_block_array	addr	c11	clang=error	gcc=error	-
+initialized_block_array	addr	c23	clang=error	gcc=error	-
+initialized_block_array	addr	c23-pedantic	clang=error	gcc=error	-
+initialized_block_array	addr_diff	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	addr_diff	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	addr_diff	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	addr_diff	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	addr_diff	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	addr_diff	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	bcp_n	gnu17	clang=ok	gcc=ok	-
+initialized_block_array	bcp_n	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_block_array	bcp_n	c99-pedantic	clang=ok	gcc=ok	-
+initialized_block_array	bcp_n	c11	clang=ok	gcc=ok	-
+initialized_block_array	bcp_n	c23	clang=ok	gcc=ok	-
+initialized_block_array	bcp_n	c23-pedantic	clang=ok	gcc=ok	-
+initialized_block_array	bcp_g	gnu17	clang=ok	gcc=ok	-
+initialized_block_array	bcp_g	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_block_array	bcp_g	c99-pedantic	clang=ok	gcc=ok	-
+initialized_block_array	bcp_g	c11	clang=ok	gcc=ok	-
+initialized_block_array	bcp_g	c23	clang=ok	gcc=ok	-
+initialized_block_array	bcp_g	c23-pedantic	clang=ok	gcc=ok	-
+initialized_block_array	bcp_sa	gnu17	clang=ok	gcc=ok	-
+initialized_block_array	bcp_sa	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_block_array	bcp_sa	c99-pedantic	clang=ok	gcc=ok	-
+initialized_block_array	bcp_sa	c11	clang=ok	gcc=ok	-
+initialized_block_array	bcp_sa	c23	clang=ok	gcc=ok	-
+initialized_block_array	bcp_sa	c23-pedantic	clang=ok	gcc=ok	-
+initialized_block_array	sizeof_vla	gnu17	clang=error	gcc=error	-	gcc-differs
+initialized_block_array	sizeof_vla	gnu17-pedantic	clang=error	gcc=error	-	gcc-differs
+initialized_block_array	sizeof_vla	c99-pedantic	clang=error	gcc=error	-
+initialized_block_array	sizeof_vla	c11	clang=error	gcc=error	-
+initialized_block_array	sizeof_vla	c23	clang=error	gcc=error	-
+initialized_block_array	sizeof_vla	c23-pedantic	clang=error	gcc=error	-
+initialized_block_array	local	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	local	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	local	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	local	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	local	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	local	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	local_s	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	local_s	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	local_s	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	local_s	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	local_s	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	local_s	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	localv	gnu17	clang=error	gcc=error	-
+initialized_block_array	localv	gnu17-pedantic	clang=error	gcc=error	-
+initialized_block_array	localv	c99-pedantic	clang=error	gcc=error	-
+initialized_block_array	localv	c11	clang=error	gcc=error	-
+initialized_block_array	localv	c23	clang=error	gcc=error	-
+initialized_block_array	localv	c23-pedantic	clang=error	gcc=error	-
+initialized_block_array	param	gnu17	clang=error	gcc=error	-
+initialized_block_array	param	gnu17-pedantic	clang=error	gcc=error	-
+initialized_block_array	param	c99-pedantic	clang=error	gcc=error	-
+initialized_block_array	param	c11	clang=error	gcc=error	-
+initialized_block_array	param	c23	clang=error	gcc=error	-
+initialized_block_array	param	c23-pedantic	clang=error	gcc=error	-
+block_member_array	lit	gnu17	clang=ok	gcc=ok	-
+block_member_array	lit	gnu17-pedantic	clang=ok	gcc=ok	-
+block_member_array	lit	c99-pedantic	clang=ok	gcc=ok	-
+block_member_array	lit	c11	clang=ok	gcc=ok	-
+block_member_array	lit	c23	clang=ok	gcc=ok	-
+block_member_array	lit	c23-pedantic	clang=ok	gcc=ok	-
+block_member_array	n	gnu17	clang=ok	gcc=error	125:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	n	gnu17-pedantic	clang=ok	gcc=error	125:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	n	c99-pedantic	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	n	c11	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	n	c23	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	n	c23-pedantic	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	n_mul	gnu17	clang=ok	gcc=error	125:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	n_mul	gnu17-pedantic	clang=ok	gcc=error	125:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	n_mul	c99-pedantic	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	n_mul	c11	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	n_mul	c23	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	n_mul	c23-pedantic	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	n_neg	gnu17	clang=ok	gcc=error	125:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	n_neg	gnu17-pedantic	clang=ok	gcc=error	125:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	n_neg	c99-pedantic	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	n_neg	c11	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	n_neg	c23	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	n_neg	c23-pedantic	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	n_cmp	gnu17	clang=ok	gcc=error	125:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	n_cmp	gnu17-pedantic	clang=ok	gcc=error	125:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	n_cmp	c99-pedantic	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	n_cmp	c11	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	n_cmp	c23	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	n_cmp	c23-pedantic	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	n_cast	gnu17	clang=ok	gcc=error	125:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	n_cast	gnu17-pedantic	clang=ok	gcc=error	125:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	n_cast	c99-pedantic	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	n_cast	c11	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	n_cast	c23	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	n_cast	c23-pedantic	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	cv	gnu17	clang=error	gcc=error	-
+block_member_array	cv	gnu17-pedantic	clang=error	gcc=error	-
+block_member_array	cv	c99-pedantic	clang=error	gcc=error	-
+block_member_array	cv	c11	clang=error	gcc=error	-
+block_member_array	cv	c23	clang=error	gcc=error	-
+block_member_array	cv	c23-pedantic	clang=error	gcc=error	-
+block_member_array	sa	gnu17	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	sa	gnu17-pedantic	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	sa	c99-pedantic	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	sa	c11	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	sa	c23	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	sa	c23-pedantic	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	sb	gnu17	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	sb	gnu17-pedantic	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	sb	c99-pedantic	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	sb	c11	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	sb	c23	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	sb	c23-pedantic	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	arr	gnu17	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	arr	gnu17-pedantic	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	arr	c99-pedantic	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	arr	c11	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	arr	c23	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	arr	c23-pedantic	clang=ok	gcc=error	125:variable length array folded to constant array as an extension
+block_member_array	arr_n	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	arr_n	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	arr_n	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	arr_n	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	arr_n	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	arr_n	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	fl	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	fl	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	fl	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	fl	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	fl	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	fl	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	fl_cmp	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	fl_cmp	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	fl_cmp	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	fl_cmp	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	fl_cmp	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	fl_cmp	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	dd	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	dd	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	dd	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	dd	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	dd	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	dd	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	deref	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	deref	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	deref	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	deref	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	deref	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	deref	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	pa	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	pa	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	pa	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	pa	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	pa	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	pa	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	pm	gnu17	clang=error	gcc=error	-
+block_member_array	pm	gnu17-pedantic	clang=error	gcc=error	-
+block_member_array	pm	c99-pedantic	clang=error	gcc=error	-
+block_member_array	pm	c11	clang=error	gcc=error	-
+block_member_array	pm	c23	clang=error	gcc=error	-
+block_member_array	pm	c23-pedantic	clang=error	gcc=error	-
+block_member_array	ex	gnu17	clang=error	gcc=error	-
+block_member_array	ex	gnu17-pedantic	clang=error	gcc=error	-
+block_member_array	ex	c99-pedantic	clang=error	gcc=error	-
+block_member_array	ex	c11	clang=error	gcc=error	-
+block_member_array	ex	c23	clang=error	gcc=error	-
+block_member_array	ex	c23-pedantic	clang=error	gcc=error	-
+block_member_array	tent	gnu17	clang=error	gcc=error	-
+block_member_array	tent	gnu17-pedantic	clang=error	gcc=error	-
+block_member_array	tent	c99-pedantic	clang=error	gcc=error	-
+block_member_array	tent	c11	clang=error	gcc=error	-
+block_member_array	tent	c23	clang=error	gcc=error	-
+block_member_array	tent	c23-pedantic	clang=error	gcc=error	-
+block_member_array	wk	gnu17	clang=error	gcc=error	-	gcc-differs
+block_member_array	wk	gnu17-pedantic	clang=error	gcc=error	-	gcc-differs
+block_member_array	wk	c99-pedantic	clang=error	gcc=error	-
+block_member_array	wk	c11	clang=error	gcc=error	-
+block_member_array	wk	c23	clang=error	gcc=error	-
+block_member_array	wk	c23-pedantic	clang=error	gcc=error	-
+block_member_array	ch	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	ch	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	ch	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	ch	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	ch	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	ch	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	bo	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	bo	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	bo	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	bo	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	bo	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	bo	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	un	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	un	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	un	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	un	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	un	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	un	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	ll	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	ll	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	ll	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	ll	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	ll	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	ll	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	ee	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	ee	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	ee	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	ee	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	ee	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	ee	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	gi	gnu17	clang=error	gcc=error	-
+block_member_array	gi	gnu17-pedantic	clang=error	gcc=error	-
+block_member_array	gi	c99-pedantic	clang=error	gcc=error	-
+block_member_array	gi	c11	clang=error	gcc=error	-
+block_member_array	gi	c23	clang=error	gcc=error	-
+block_member_array	gi	c23-pedantic	clang=error	gcc=error	-
+block_member_array	cl	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	cl	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	cl	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	cl	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	cl	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	cl	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	cl_n	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	cl_n	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	cl_n	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	cl_n	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	cl_n	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	cl_n	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	cla	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	cla	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	cla	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	cla	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	cla	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	cla	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	clna	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	clna	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	clna	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	clna	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	clna	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	clna	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	str	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	str	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	str	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	str	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	str	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	str	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	strd	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	strd	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	strd	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	strd	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	strd	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	strd	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	cond	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	cond	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	cond	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	cond	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	cond	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	cond	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	cond_g	gnu17	clang=error	gcc=error	-
+block_member_array	cond_g	gnu17-pedantic	clang=error	gcc=error	-
+block_member_array	cond_g	c99-pedantic	clang=error	gcc=error	-
+block_member_array	cond_g	c11	clang=error	gcc=error	-
+block_member_array	cond_g	c23	clang=error	gcc=error	-
+block_member_array	cond_g	c23-pedantic	clang=error	gcc=error	-
+block_member_array	comma	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	comma	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	comma	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	comma	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	comma	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	comma	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	comma_n	gnu17	clang=error	gcc=error	-
+block_member_array	comma_n	gnu17-pedantic	clang=error	gcc=error	-
+block_member_array	comma_n	c99-pedantic	clang=error	gcc=error	-
+block_member_array	comma_n	c11	clang=error	gcc=error	-
+block_member_array	comma_n	c23	clang=error	gcc=error	-
+block_member_array	comma_n	c23-pedantic	clang=error	gcc=error	-
+block_member_array	addr	gnu17	clang=error	gcc=error	-
+block_member_array	addr	gnu17-pedantic	clang=error	gcc=error	-
+block_member_array	addr	c99-pedantic	clang=error	gcc=error	-
+block_member_array	addr	c11	clang=error	gcc=error	-
+block_member_array	addr	c23	clang=error	gcc=error	-
+block_member_array	addr	c23-pedantic	clang=error	gcc=error	-
+block_member_array	addr_diff	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	addr_diff	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	addr_diff	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	addr_diff	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	addr_diff	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	addr_diff	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	bcp_n	gnu17	clang=ok	gcc=ok	-
+block_member_array	bcp_n	gnu17-pedantic	clang=ok	gcc=ok	-
+block_member_array	bcp_n	c99-pedantic	clang=ok	gcc=ok	-
+block_member_array	bcp_n	c11	clang=ok	gcc=ok	-
+block_member_array	bcp_n	c23	clang=ok	gcc=ok	-
+block_member_array	bcp_n	c23-pedantic	clang=ok	gcc=ok	-
+block_member_array	bcp_g	gnu17	clang=ok	gcc=ok	-
+block_member_array	bcp_g	gnu17-pedantic	clang=ok	gcc=ok	-
+block_member_array	bcp_g	c99-pedantic	clang=ok	gcc=ok	-
+block_member_array	bcp_g	c11	clang=ok	gcc=ok	-
+block_member_array	bcp_g	c23	clang=ok	gcc=ok	-
+block_member_array	bcp_g	c23-pedantic	clang=ok	gcc=ok	-
+block_member_array	bcp_sa	gnu17	clang=ok	gcc=ok	-
+block_member_array	bcp_sa	gnu17-pedantic	clang=ok	gcc=ok	-
+block_member_array	bcp_sa	c99-pedantic	clang=ok	gcc=ok	-
+block_member_array	bcp_sa	c11	clang=ok	gcc=ok	-
+block_member_array	bcp_sa	c23	clang=ok	gcc=ok	-
+block_member_array	bcp_sa	c23-pedantic	clang=ok	gcc=ok	-
+block_member_array	sizeof_vla	gnu17	clang=error	gcc=error	-	gcc-differs
+block_member_array	sizeof_vla	gnu17-pedantic	clang=error	gcc=error	-	gcc-differs
+block_member_array	sizeof_vla	c99-pedantic	clang=error	gcc=error	-
+block_member_array	sizeof_vla	c11	clang=error	gcc=error	-
+block_member_array	sizeof_vla	c23	clang=error	gcc=error	-
+block_member_array	sizeof_vla	c23-pedantic	clang=error	gcc=error	-
+block_member_array	local	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	local	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	local	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	local	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	local	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	local	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	local_s	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	local_s	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	local_s	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	local_s	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	local_s	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	local_s	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	localv	gnu17	clang=error	gcc=error	-
+block_member_array	localv	gnu17-pedantic	clang=error	gcc=error	-
+block_member_array	localv	c99-pedantic	clang=error	gcc=error	-
+block_member_array	localv	c11	clang=error	gcc=error	-
+block_member_array	localv	c23	clang=error	gcc=error	-
+block_member_array	localv	c23-pedantic	clang=error	gcc=error	-
+block_member_array	param	gnu17	clang=error	gcc=error	-
+block_member_array	param	gnu17-pedantic	clang=error	gcc=error	-
+block_member_array	param	c99-pedantic	clang=error	gcc=error	-
+block_member_array	param	c11	clang=error	gcc=error	-
+block_member_array	param	c23	clang=error	gcc=error	-
+block_member_array	param	c23-pedantic	clang=error	gcc=error	-
+block_typedef_array	lit	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	lit	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	lit	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	lit	c11	clang=ok	gcc=ok	-
+block_typedef_array	lit	c23	clang=ok	gcc=ok	-
+block_typedef_array	lit	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	n	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	n	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	n	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	n	c11	clang=ok	gcc=ok	-
+block_typedef_array	n	c23	clang=ok	gcc=ok	-
+block_typedef_array	n	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	n_mul	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	n_mul	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	n_mul	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	n_mul	c11	clang=ok	gcc=ok	-
+block_typedef_array	n_mul	c23	clang=ok	gcc=ok	-
+block_typedef_array	n_mul	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	n_neg	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	n_neg	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	n_neg	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	n_neg	c11	clang=ok	gcc=ok	-
+block_typedef_array	n_neg	c23	clang=ok	gcc=ok	-
+block_typedef_array	n_neg	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	n_cmp	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	n_cmp	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	n_cmp	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	n_cmp	c11	clang=ok	gcc=ok	-
+block_typedef_array	n_cmp	c23	clang=ok	gcc=ok	-
+block_typedef_array	n_cmp	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	n_cast	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	n_cast	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	n_cast	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	n_cast	c11	clang=ok	gcc=ok	-
+block_typedef_array	n_cast	c23	clang=ok	gcc=ok	-
+block_typedef_array	n_cast	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	cv	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	cv	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	cv	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	cv	c11	clang=ok	gcc=ok	-
+block_typedef_array	cv	c23	clang=ok	gcc=ok	-
+block_typedef_array	cv	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	sa	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	sa	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	sa	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	sa	c11	clang=ok	gcc=ok	-
+block_typedef_array	sa	c23	clang=ok	gcc=ok	-
+block_typedef_array	sa	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	sb	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	sb	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	sb	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	sb	c11	clang=ok	gcc=ok	-
+block_typedef_array	sb	c23	clang=ok	gcc=ok	-
+block_typedef_array	sb	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	arr	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	arr	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	arr	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	arr	c11	clang=ok	gcc=ok	-
+block_typedef_array	arr	c23	clang=ok	gcc=ok	-
+block_typedef_array	arr	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	arr_n	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	arr_n	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	arr_n	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	arr_n	c11	clang=ok	gcc=ok	-
+block_typedef_array	arr_n	c23	clang=ok	gcc=ok	-
+block_typedef_array	arr_n	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	fl	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	fl	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	fl	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	fl	c11	clang=ok	gcc=ok	-
+block_typedef_array	fl	c23	clang=ok	gcc=ok	-
+block_typedef_array	fl	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	fl_cmp	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	fl_cmp	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	fl_cmp	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	fl_cmp	c11	clang=ok	gcc=ok	-
+block_typedef_array	fl_cmp	c23	clang=ok	gcc=ok	-
+block_typedef_array	fl_cmp	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	dd	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	dd	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	dd	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	dd	c11	clang=ok	gcc=ok	-
+block_typedef_array	dd	c23	clang=ok	gcc=ok	-
+block_typedef_array	dd	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	deref	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	deref	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	deref	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	deref	c11	clang=ok	gcc=ok	-
+block_typedef_array	deref	c23	clang=ok	gcc=ok	-
+block_typedef_array	deref	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	pa	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	pa	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	pa	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	pa	c11	clang=ok	gcc=ok	-
+block_typedef_array	pa	c23	clang=ok	gcc=ok	-
+block_typedef_array	pa	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	pm	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	pm	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	pm	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	pm	c11	clang=ok	gcc=ok	-
+block_typedef_array	pm	c23	clang=ok	gcc=ok	-
+block_typedef_array	pm	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	ex	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	ex	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	ex	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	ex	c11	clang=ok	gcc=ok	-
+block_typedef_array	ex	c23	clang=ok	gcc=ok	-
+block_typedef_array	ex	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	tent	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	tent	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	tent	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	tent	c11	clang=ok	gcc=ok	-
+block_typedef_array	tent	c23	clang=ok	gcc=ok	-
+block_typedef_array	tent	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	wk	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	wk	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	wk	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	wk	c11	clang=ok	gcc=ok	-
+block_typedef_array	wk	c23	clang=ok	gcc=ok	-
+block_typedef_array	wk	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	ch	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	ch	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	ch	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	ch	c11	clang=ok	gcc=ok	-
+block_typedef_array	ch	c23	clang=ok	gcc=ok	-
+block_typedef_array	ch	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	bo	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	bo	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	bo	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	bo	c11	clang=ok	gcc=ok	-
+block_typedef_array	bo	c23	clang=ok	gcc=ok	-
+block_typedef_array	bo	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	un	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	un	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	un	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	un	c11	clang=ok	gcc=ok	-
+block_typedef_array	un	c23	clang=ok	gcc=ok	-
+block_typedef_array	un	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	ll	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	ll	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	ll	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	ll	c11	clang=ok	gcc=ok	-
+block_typedef_array	ll	c23	clang=ok	gcc=ok	-
+block_typedef_array	ll	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	ee	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	ee	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	ee	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	ee	c11	clang=ok	gcc=ok	-
+block_typedef_array	ee	c23	clang=ok	gcc=ok	-
+block_typedef_array	ee	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	gi	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	gi	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	gi	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	gi	c11	clang=ok	gcc=ok	-
+block_typedef_array	gi	c23	clang=ok	gcc=ok	-
+block_typedef_array	gi	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	cl	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	cl	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	cl	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	cl	c11	clang=ok	gcc=ok	-
+block_typedef_array	cl	c23	clang=ok	gcc=ok	-
+block_typedef_array	cl	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	cl_n	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	cl_n	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	cl_n	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	cl_n	c11	clang=ok	gcc=ok	-
+block_typedef_array	cl_n	c23	clang=ok	gcc=ok	-
+block_typedef_array	cl_n	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	cla	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	cla	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	cla	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	cla	c11	clang=ok	gcc=ok	-
+block_typedef_array	cla	c23	clang=ok	gcc=ok	-
+block_typedef_array	cla	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	clna	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	clna	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	clna	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	clna	c11	clang=ok	gcc=ok	-
+block_typedef_array	clna	c23	clang=ok	gcc=ok	-
+block_typedef_array	clna	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	str	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	str	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	str	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	str	c11	clang=ok	gcc=ok	-
+block_typedef_array	str	c23	clang=ok	gcc=ok	-
+block_typedef_array	str	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	strd	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	strd	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	strd	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	strd	c11	clang=ok	gcc=ok	-
+block_typedef_array	strd	c23	clang=ok	gcc=ok	-
+block_typedef_array	strd	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	cond	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	cond	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	cond	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	cond	c11	clang=ok	gcc=ok	-
+block_typedef_array	cond	c23	clang=ok	gcc=ok	-
+block_typedef_array	cond	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	cond_g	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	cond_g	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	cond_g	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	cond_g	c11	clang=ok	gcc=ok	-
+block_typedef_array	cond_g	c23	clang=ok	gcc=ok	-
+block_typedef_array	cond_g	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	comma	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	comma	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	comma	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	comma	c11	clang=ok	gcc=ok	-
+block_typedef_array	comma	c23	clang=ok	gcc=ok	-
+block_typedef_array	comma	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	comma_n	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	comma_n	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	comma_n	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	comma_n	c11	clang=ok	gcc=ok	-
+block_typedef_array	comma_n	c23	clang=ok	gcc=ok	-
+block_typedef_array	comma_n	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	addr	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	addr	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	addr	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	addr	c11	clang=ok	gcc=ok	-
+block_typedef_array	addr	c23	clang=ok	gcc=ok	-
+block_typedef_array	addr	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	addr_diff	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	addr_diff	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	addr_diff	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	addr_diff	c11	clang=ok	gcc=ok	-
+block_typedef_array	addr_diff	c23	clang=ok	gcc=ok	-
+block_typedef_array	addr_diff	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	bcp_n	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	bcp_n	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	bcp_n	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	bcp_n	c11	clang=ok	gcc=ok	-
+block_typedef_array	bcp_n	c23	clang=ok	gcc=ok	-
+block_typedef_array	bcp_n	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	bcp_g	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	bcp_g	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	bcp_g	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	bcp_g	c11	clang=ok	gcc=ok	-
+block_typedef_array	bcp_g	c23	clang=ok	gcc=ok	-
+block_typedef_array	bcp_g	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	bcp_sa	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	bcp_sa	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	bcp_sa	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	bcp_sa	c11	clang=ok	gcc=ok	-
+block_typedef_array	bcp_sa	c23	clang=ok	gcc=ok	-
+block_typedef_array	bcp_sa	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	sizeof_vla	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	sizeof_vla	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	sizeof_vla	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	sizeof_vla	c11	clang=ok	gcc=ok	-
+block_typedef_array	sizeof_vla	c23	clang=ok	gcc=ok	-
+block_typedef_array	sizeof_vla	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	local	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	local	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	local	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	local	c11	clang=ok	gcc=ok	-
+block_typedef_array	local	c23	clang=ok	gcc=ok	-
+block_typedef_array	local	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	local_s	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	local_s	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	local_s	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	local_s	c11	clang=ok	gcc=ok	-
+block_typedef_array	local_s	c23	clang=ok	gcc=ok	-
+block_typedef_array	local_s	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	localv	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	localv	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	localv	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	localv	c11	clang=ok	gcc=ok	-
+block_typedef_array	localv	c23	clang=ok	gcc=ok	-
+block_typedef_array	localv	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	param	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	param	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	param	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	param	c11	clang=ok	gcc=ok	-
+block_typedef_array	param	c23	clang=ok	gcc=ok	-
+block_typedef_array	param	c23-pedantic	clang=ok	gcc=ok	-
+compound_literal_array	lit	gnu17	clang=ok	gcc=ok	-
+compound_literal_array	lit	gnu17-pedantic	clang=ok	gcc=ok	-
+compound_literal_array	lit	c99-pedantic	clang=ok	gcc=ok	-
+compound_literal_array	lit	c11	clang=ok	gcc=ok	-
+compound_literal_array	lit	c23	clang=ok	gcc=ok	-
+compound_literal_array	lit	c23-pedantic	clang=ok	gcc=ok	-
+compound_literal_array	n	gnu17	clang=ok	gcc=error	119:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	n	gnu17-pedantic	clang=ok	gcc=error	119:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	n	c99-pedantic	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	n	c11	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	n	c23	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	n	c23-pedantic	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	n_mul	gnu17	clang=ok	gcc=error	119:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	n_mul	gnu17-pedantic	clang=ok	gcc=error	119:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	n_mul	c99-pedantic	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	n_mul	c11	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	n_mul	c23	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	n_mul	c23-pedantic	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	n_neg	gnu17	clang=ok	gcc=error	119:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	n_neg	gnu17-pedantic	clang=ok	gcc=error	119:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	n_neg	c99-pedantic	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	n_neg	c11	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	n_neg	c23	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	n_neg	c23-pedantic	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	n_cmp	gnu17	clang=ok	gcc=error	119:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	n_cmp	gnu17-pedantic	clang=ok	gcc=error	119:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	n_cmp	c99-pedantic	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	n_cmp	c11	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	n_cmp	c23	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	n_cmp	c23-pedantic	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	n_cast	gnu17	clang=ok	gcc=error	119:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	n_cast	gnu17-pedantic	clang=ok	gcc=error	119:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	n_cast	c99-pedantic	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	n_cast	c11	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	n_cast	c23	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	n_cast	c23-pedantic	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	cv	gnu17	clang=error	gcc=error	-
+compound_literal_array	cv	gnu17-pedantic	clang=error	gcc=error	-
+compound_literal_array	cv	c99-pedantic	clang=error	gcc=error	-
+compound_literal_array	cv	c11	clang=error	gcc=error	-
+compound_literal_array	cv	c23	clang=error	gcc=error	-
+compound_literal_array	cv	c23-pedantic	clang=error	gcc=error	-
+compound_literal_array	sa	gnu17	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	sa	gnu17-pedantic	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	sa	c99-pedantic	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	sa	c11	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	sa	c23	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	sa	c23-pedantic	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	sb	gnu17	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	sb	gnu17-pedantic	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	sb	c99-pedantic	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	sb	c11	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	sb	c23	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	sb	c23-pedantic	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	arr	gnu17	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	arr	gnu17-pedantic	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	arr	c99-pedantic	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	arr	c11	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	arr	c23	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	arr	c23-pedantic	clang=ok	gcc=error	119:variable length array folded to constant array as an extension
+compound_literal_array	arr_n	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	arr_n	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	arr_n	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	arr_n	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	arr_n	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	arr_n	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	fl	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	fl	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	fl	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	fl	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	fl	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	fl	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	fl_cmp	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	fl_cmp	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	fl_cmp	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	fl_cmp	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	fl_cmp	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	fl_cmp	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	dd	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	dd	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	dd	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	dd	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	dd	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	dd	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	deref	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	deref	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	deref	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	deref	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	deref	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	deref	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	pa	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	pa	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	pa	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	pa	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	pa	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	pa	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	pm	gnu17	clang=error	gcc=error	-
+compound_literal_array	pm	gnu17-pedantic	clang=error	gcc=error	-
+compound_literal_array	pm	c99-pedantic	clang=error	gcc=error	-
+compound_literal_array	pm	c11	clang=error	gcc=error	-
+compound_literal_array	pm	c23	clang=error	gcc=error	-
+compound_literal_array	pm	c23-pedantic	clang=error	gcc=error	-
+compound_literal_array	ex	gnu17	clang=error	gcc=error	-
+compound_literal_array	ex	gnu17-pedantic	clang=error	gcc=error	-
+compound_literal_array	ex	c99-pedantic	clang=error	gcc=error	-
+compound_literal_array	ex	c11	clang=error	gcc=error	-
+compound_literal_array	ex	c23	clang=error	gcc=error	-
+compound_literal_array	ex	c23-pedantic	clang=error	gcc=error	-
+compound_literal_array	tent	gnu17	clang=error	gcc=error	-
+compound_literal_array	tent	gnu17-pedantic	clang=error	gcc=error	-
+compound_literal_array	tent	c99-pedantic	clang=error	gcc=error	-
+compound_literal_array	tent	c11	clang=error	gcc=error	-
+compound_literal_array	tent	c23	clang=error	gcc=error	-
+compound_literal_array	tent	c23-pedantic	clang=error	gcc=error	-
+compound_literal_array	wk	gnu17	clang=error	gcc=error	-	gcc-differs
+compound_literal_array	wk	gnu17-pedantic	clang=error	gcc=error	-	gcc-differs
+compound_literal_array	wk	c99-pedantic	clang=error	gcc=error	-
+compound_literal_array	wk	c11	clang=error	gcc=error	-
+compound_literal_array	wk	c23	clang=error	gcc=error	-
+compound_literal_array	wk	c23-pedantic	clang=error	gcc=error	-
+compound_literal_array	ch	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	ch	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	ch	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	ch	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	ch	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	ch	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	bo	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	bo	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	bo	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	bo	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	bo	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	bo	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	un	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	un	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	un	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	un	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	un	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	un	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	ll	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	ll	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	ll	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	ll	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	ll	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	ll	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	ee	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	ee	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	ee	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	ee	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	ee	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	ee	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	gi	gnu17	clang=error	gcc=error	-
+compound_literal_array	gi	gnu17-pedantic	clang=error	gcc=error	-
+compound_literal_array	gi	c99-pedantic	clang=error	gcc=error	-
+compound_literal_array	gi	c11	clang=error	gcc=error	-
+compound_literal_array	gi	c23	clang=error	gcc=error	-
+compound_literal_array	gi	c23-pedantic	clang=error	gcc=error	-
+compound_literal_array	cl	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	cl	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	cl	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	cl	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	cl	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	cl	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	cl_n	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	cl_n	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	cl_n	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	cl_n	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	cl_n	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	cl_n	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	cla	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	cla	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	cla	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	cla	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	cla	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	cla	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	clna	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	clna	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	clna	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	clna	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	clna	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	clna	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	str	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	str	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	str	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	str	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	str	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	str	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	strd	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	strd	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	strd	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	strd	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	strd	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	strd	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	cond	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	cond	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	cond	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	cond	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	cond	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	cond	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	cond_g	gnu17	clang=error	gcc=error	-
+compound_literal_array	cond_g	gnu17-pedantic	clang=error	gcc=error	-
+compound_literal_array	cond_g	c99-pedantic	clang=error	gcc=error	-
+compound_literal_array	cond_g	c11	clang=error	gcc=error	-
+compound_literal_array	cond_g	c23	clang=error	gcc=error	-
+compound_literal_array	cond_g	c23-pedantic	clang=error	gcc=error	-
+compound_literal_array	comma	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	comma	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	comma	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	comma	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	comma	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	comma	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	comma_n	gnu17	clang=error	gcc=error	-
+compound_literal_array	comma_n	gnu17-pedantic	clang=error	gcc=error	-
+compound_literal_array	comma_n	c99-pedantic	clang=error	gcc=error	-
+compound_literal_array	comma_n	c11	clang=error	gcc=error	-
+compound_literal_array	comma_n	c23	clang=error	gcc=error	-
+compound_literal_array	comma_n	c23-pedantic	clang=error	gcc=error	-
+compound_literal_array	addr	gnu17	clang=error	gcc=error	-
+compound_literal_array	addr	gnu17-pedantic	clang=error	gcc=error	-
+compound_literal_array	addr	c99-pedantic	clang=error	gcc=error	-
+compound_literal_array	addr	c11	clang=error	gcc=error	-
+compound_literal_array	addr	c23	clang=error	gcc=error	-
+compound_literal_array	addr	c23-pedantic	clang=error	gcc=error	-
+compound_literal_array	addr_diff	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	addr_diff	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	addr_diff	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	addr_diff	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	addr_diff	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	addr_diff	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	bcp_n	gnu17	clang=ok	gcc=ok	-
+compound_literal_array	bcp_n	gnu17-pedantic	clang=ok	gcc=ok	-
+compound_literal_array	bcp_n	c99-pedantic	clang=ok	gcc=ok	-
+compound_literal_array	bcp_n	c11	clang=ok	gcc=ok	-
+compound_literal_array	bcp_n	c23	clang=ok	gcc=ok	-
+compound_literal_array	bcp_n	c23-pedantic	clang=ok	gcc=ok	-
+compound_literal_array	bcp_g	gnu17	clang=ok	gcc=ok	-
+compound_literal_array	bcp_g	gnu17-pedantic	clang=ok	gcc=ok	-
+compound_literal_array	bcp_g	c99-pedantic	clang=ok	gcc=ok	-
+compound_literal_array	bcp_g	c11	clang=ok	gcc=ok	-
+compound_literal_array	bcp_g	c23	clang=ok	gcc=ok	-
+compound_literal_array	bcp_g	c23-pedantic	clang=ok	gcc=ok	-
+compound_literal_array	bcp_sa	gnu17	clang=ok	gcc=ok	-
+compound_literal_array	bcp_sa	gnu17-pedantic	clang=ok	gcc=ok	-
+compound_literal_array	bcp_sa	c99-pedantic	clang=ok	gcc=ok	-
+compound_literal_array	bcp_sa	c11	clang=ok	gcc=ok	-
+compound_literal_array	bcp_sa	c23	clang=ok	gcc=ok	-
+compound_literal_array	bcp_sa	c23-pedantic	clang=ok	gcc=ok	-
+compound_literal_array	sizeof_vla	gnu17	clang=error	gcc=error	-	gcc-differs
+compound_literal_array	sizeof_vla	gnu17-pedantic	clang=error	gcc=error	-	gcc-differs
+compound_literal_array	sizeof_vla	c99-pedantic	clang=error	gcc=error	-
+compound_literal_array	sizeof_vla	c11	clang=error	gcc=error	-
+compound_literal_array	sizeof_vla	c23	clang=error	gcc=error	-
+compound_literal_array	sizeof_vla	c23-pedantic	clang=error	gcc=error	-
+compound_literal_array	local	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	local	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	local	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	local	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	local	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	local	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	local_s	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	local_s	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	local_s	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	local_s	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	local_s	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	local_s	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	localv	gnu17	clang=error	gcc=error	-
+compound_literal_array	localv	gnu17-pedantic	clang=error	gcc=error	-
+compound_literal_array	localv	c99-pedantic	clang=error	gcc=error	-
+compound_literal_array	localv	c11	clang=error	gcc=error	-
+compound_literal_array	localv	c23	clang=error	gcc=error	-
+compound_literal_array	localv	c23-pedantic	clang=error	gcc=error	-
+compound_literal_array	param	gnu17	clang=error	gcc=error	-
+compound_literal_array	param	gnu17-pedantic	clang=error	gcc=error	-
+compound_literal_array	param	c99-pedantic	clang=error	gcc=error	-
+compound_literal_array	param	c11	clang=error	gcc=error	-
+compound_literal_array	param	c23	clang=error	gcc=error	-
+compound_literal_array	param	c23-pedantic	clang=error	gcc=error	-
 block_designator	lit	gnu17	clang=ok	gcc=ok	-
 block_designator	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 block_designator	lit	c99-pedantic	clang=ok	gcc=ok	-
