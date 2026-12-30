@@ -4140,8 +4140,10 @@ Clang 23:
   line's features. Each function declared while a list is in force reads
   it as a `target` attribute before its own, as GCC's `decl_attributes`
   does, one pragma at a time: GCC settles the options after each pragma
-  and each attribute, so a feature one brought by default (POPCNT and
-  CRC32 with SSE4.2) stays on after a later `no-sse4.2`. A pragma or a
+  and each attribute, so in bcc a feature one brought by default (POPCNT
+  and CRC32 with SSE4.2) stays on after a later pragma's `no-sse4.2`,
+  where GCC 14 drops POPCNT there and calls `__popcountdi2` (an open
+  item, 2026-12-30). A pragma or a
   redeclaration's `target` whose options come out as the command line's
   changes nothing: `target("rdrnd")` and then `target("no-rdrnd")` leaves
   RDRAND on, and a redeclaration in a `no-rdrnd` region keeps the earlier
@@ -7654,7 +7656,8 @@ which its `arch=` refuses, those its `-march=` macros name.
   AVX10, Key Locker and 3DNow! families), `__PRFCHW__` (bcc lowers
   `__builtin_prefetch` to nothing and has no `_m_prefetchw`),
   `__UINTR__` (GCC's handlers return with `uiret` under it, which bcc gives
-  with `-muintr` alone), GCC's `__ABM__` (which GCC keeps after
+  with `-muintr` alone; an explicit `-muintr` to the GNU drivers still
+  defines it, as both references do), GCC's `__ABM__` (which GCC keeps after
   `-mno-lzcnt`, so code it gates calls `_lzcnt_u32` where bcc refuses it)
   and Clang's APX macros (`__APX_F__`, `__EGPR__` and the rest, whose
   `-mapx-features=` and `-mno-apx-features=` bcc does not take). They stay
@@ -7669,17 +7672,20 @@ which its `arch=` refuses, those its `-march=` macros name.
   Open items in the option handling, as on main (2026-12-30): bcc's
   command line and drivers implement `-mno-F` only for the 45 features of
   the command line, and the GNU drivers drop the `-mno-` options of the
-  others silently, so `-march=diamondrapids -mno-apxf` still gives LLVM
-  APX, and `-mno-amx-tile`, `-mno-uintr` and their kind leave the
+  others silently, so `-march=diamondrapids -mno-apxf` is taken without
+  effect (a plain function gets LLVM's generic x86-64 target machine with
+  no APX in its feature string either way), and `-mno-amx-tile`, `-mno-uintr` and their kind leave the
   processor's feature on; bcc's own command line refuses those options and
   GCC 14's Xeon Phi ones (`-mno-avx512er`), and Clang's personality
   `-mno-3dnow`, which the references take; a `-mG` bcc does not implement
   (`-mabm`) is ignored with a warning wherever it stands; clang-cl leaves
   `__MMX__` defined after `-mno-mmx`, where clang-cl removes it, and the
   GNU drivers give LLVM MMX after it; bcc refuses `-mno-sse`, `-mno-sse2`,
-  `-mno-fxsr` and `-mno-80387`, whose baseline its code uses; bcc accepts
-  GCC 15's `-mavx10.2` and `-mamx-fp8` under GCC's identity and
-  `-mevex512` under Clang's, which GCC 14 and Clang 23 refuse; under GCC's
+  `-mno-fxsr` and `-mno-80387`, whose baseline its code uses; `--gcc-mode`
+  takes GCC 15's `-mavx10.2` and `-mamx-fp8` with a warning that it
+  ignores them, which GCC 14 refuses (as `--compiler-identity=gcc` does),
+  and bcc accepts `-mevex512` under Clang's identity, which Clang 23
+  refuses; under GCC's
   rules `-march=knl -mno-f16c` keeps F16C in LLVM (which AVX-512
   Foundation implies there) and converts `_Float16` with `vcvtps2ph`, where
   GCC 14 calls `__truncsfhf2`; and bcc widens `_Float16` to `double`
@@ -7768,12 +7774,12 @@ which its `arch=` refuses, those its `-march=` macros name.
   the names come from GCC's own `--help=target` (2026-12-27), so `no-abm`,
   `no-sse4a`, `no-3dnow` and the options that choose code
   (`no-align-stringops`) are measured too, and bcc reports GCC's error
-  where GCC refuses (`no-default`, `no-general-regs-only`). GCC 14 reads
-  `no-sse4` in a `target` or pragma as `sse4` (its `OPT_msse4` handler
-  ignores the negation): SSE4.2 comes on with what it brings, and GCC
-  emits `popcnt` and `crc32` there; bcc does the same, under GCC's rules
-  only, while `-mno-sse4` on GCC's command line and `no-sse4` under Clang
-  turn SSE4.1 off. A processor's feature that GCC gives it only as
+  where GCC refuses (`no-default`, `no-general-regs-only`); the measured
+  lists skip GCC's `no-sse4`, a recorded gap: GCC 14 reads it in a
+  `target` or pragma as `sse4` (its `OPT_msse4` handler ignores the
+  negation) and emits `popcnt` and `crc32` there, while bcc turns SSE4.1
+  off as `-mno-sse4` does on GCC's command line and `no-sse4` under Clang
+  (2026-12-30). A processor's feature that GCC gives it only as
   another feature's default goes with that feature (2026-12-27):
   `arch=amdfam10,no-abm` has no LZCNT or POPCNT, `arch=bdver4,no-abm` no
   LZCNT, as in GCC 14, where bcc kept both and handed LLVM `+lzcnt`.

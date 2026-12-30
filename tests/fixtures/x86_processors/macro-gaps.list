@@ -83,7 +83,7 @@ __SM4__ sm4intrin.h
 __SSE4A__ ammintrin.h
 __TBM__ tbmintrin.h
 __TSXLDTRK__ tsxldtrkintrin.h
-__UINTR__ uintrintrin.h, and GCC's `uiret` from an interrupt handler, which bcc gives with `-muintr` alone
+__UINTR__ uintrintrin.h, and GCC's `uiret` from an interrupt handler, which bcc gives with `-muintr` alone; an explicit `-muintr` to the GNU drivers still defines it, as both references do
 __USERMSR__ usermsrintrin.h (Clang's spelling)
 __USER_MSR__ usermsrintrin.h (GCC's spelling)
 __WAITPKG__ waitpkgintrin.h
