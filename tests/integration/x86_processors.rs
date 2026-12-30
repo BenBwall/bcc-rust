@@ -436,6 +436,50 @@ mod tests {
         }
     }
 
+    /// Review 5 of #577: under GCC's identity a `target` or pragma region's
+    /// `no-sse4` reads as on main. `no-sse4,no-evex512` under `-mavx512f`
+    /// compiles, and a later `no-sse4.2` region gives no `popcnt`, where
+    /// GCC 14 calls `__popcountdi2`.
+    #[test]
+    fn no_sse4_regions_compile_as_on_main() {
+        let run = |args: &[&str], source: &str| {
+            Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .args([
+                    "--target=x86_64-unknown-linux-gnu",
+                    "--compiler-identity=gcc",
+                    "-O2",
+                    "-S",
+                ])
+                .args(args)
+                .args(["-o", "-", "--input", source])
+                .env("NO_COLOR", "1")
+                .output()
+                .unwrap()
+        };
+        for source in [
+            "__attribute__((target(\"no-sse4,no-evex512\"))) int f(int x) { return x + 1; }\n",
+            "#pragma GCC target(\"no-sse4,no-evex512\")\nint f(int x) { return x + 1; }\n",
+        ] {
+            let output = run(&["-mavx512f"], source);
+            assert!(
+                output.status.success(),
+                "{source}: {}",
+                text(&output.stderr)
+            );
+        }
+        let output = run(
+            &[],
+            "#pragma GCC target(\"arch=k8,no-sse4\")\n#pragma GCC target(\"no-sse4.2\")\nunsigned \
+             f(unsigned x) { return __builtin_popcount(x); }\n",
+        );
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert!(
+            !text(&output.stdout).contains("popcnt"),
+            "{}",
+            text(&output.stdout)
+        );
+    }
+
     /// wasm32's `-mcpu=`: Clang's processors, each with the macros of the
     /// features bcc's code has; `mvp`, whose code bcc does not generate, is
     /// refused by name; `bleeding-edge` brings tail calls.

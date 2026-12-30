@@ -949,15 +949,33 @@ impl<'f> Change<'f> {
     }
 }
 
+/// Review 5 of #577: bcc reads a `target`'s `no-sse4` as main does (SSE4.1
+/// off), so `no-sse4,no-evex512` under `-mavx512f` is no AVX-512 without
+/// EVEX512, which bcc would refuse, and a later `no-sse4.2` leaves no POPCNT
+/// from an earlier region's `no-sse4`, where GCC calls `__popcountdi2`.
+#[test]
+fn no_sse4_regions_read_as_on_main() {
+    let avx512 = command_line(&["-mavx512f"], false);
+    for text in ["no-sse4,no-evex512", "no-sse4\nno-evex512"] {
+        let target = avx512.target_attribute(text);
+        assert!(!target.refused() && !target.without_evex512(), "{text}");
+    }
+    let stacked = command_line(&[], false).target_attribute("arch=k8,no-sse4\nno-sse4.2");
+    assert!(!stacked.macros().any(|name| name == "__POPCNT__"));
+    assert!(!llvm(&stacked.code()).contains("+popcnt"));
+}
+
 /// GCC 14's `#pragma GCC target` over a processor changes what GCC changes,
 /// for every name GCC's `target` takes in its `no-` form and every value form
 /// GCC lists, over every feature macro but the recorded gaps
 /// ([`macro_gaps`]): a `no-FEATURE` under `-march=NAME` leaves on what the
 /// command line brought by default (CRC32 with SSE4.2, `knl`'s EVEX512),
-/// `no-sse4` turns SSE4.2 on as GCC does, and `arch=NAME,SPEC` alone changes
+/// and `arch=NAME,SPEC` alone changes
 /// from `arch=NAME` what GCC's does, the features the processor has only as
 /// that feature's defaults among them (`no-abm` takes LZCNT from
-/// `amdfam10`); bcc refuses what GCC refuses. As
+/// `amdfam10`); bcc refuses what GCC refuses. GCC reads `no-sse4` as
+/// `sse4`, SSE4.2 on, where bcc turns SSE4.1 off as for `-mno-sse4`: a
+/// recorded gap (`language-standards.md`), whose cells this skips. As
 /// `scripts/measure_x86_processors.py` measured them
 /// (`tests/fixtures/x86_processors/gcc-pragma.list`).
 #[test]
@@ -1009,6 +1027,9 @@ fn gcc_pragmas_take_what_gcc_takes() {
                 .macros(),
         );
         for &spec in &specs {
+            if spec == "no-sse4" {
+                continue;
+            }
             let actual = Change::of(options, spec, &before, &scope);
             let expected = pragma.get(&(processor, spec)).cloned().unwrap_or_default();
             checked += 1;
@@ -1032,7 +1053,7 @@ fn gcc_pragmas_take_what_gcc_takes() {
             }
         }
     }
-    assert!(checked > 20_000, "{checked}");
+    assert!(checked > 19_900, "{checked}");
     assert!(
         wrong.is_empty(),
         "{} of {checked} wrong, as {:#?}",
