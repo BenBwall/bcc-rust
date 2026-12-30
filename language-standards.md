@@ -5170,7 +5170,7 @@ Clang and other identities are unchanged.
 
 GCC applies a declaration's attributes one at a time and ignores one that
 conflicts with one already applied to the declaration or to the function's
-earlier declarations, block-scope ones included, with GCC's "ignoring
+earlier file-scope declarations, with GCC's "ignoring
 attribute 'X' because it conflicts with attribute 'Y'" (`-Wattributes`) at
 the first token of the line of the token after the declarator, and a
 "previous declaration here" note at the latest earlier declaration's name.
@@ -5202,22 +5202,32 @@ effects.
 
 The measured world, which bcc checks declaration by declaration:
 
-- the storage class is none or `extern`, without `inline`, and the type
-  specifier is a basic type (no typedef name, `__typeof__`, structure,
-  union or enumeration);
+- the storage class is none or `extern`, without `inline`, the type
+  specifier is one of the basic types the `result.` cases measure (not a
+  typedef name, `__typeof__`, `_Complex`, structure, union or
+  enumeration), and the only qualifier, among the specifiers or after a
+  `*`, is `const`;
 - the declarator is pointers, the name and a parameter list: no
   parentheses, arrays, standard lists after the name or the parameters, or
   assembler label;
 - GNU lists among the specifiers, after a `*` and after the declarator, and a
-  leading standard list; a block-scope declaration writes lists only after
-  its declarator;
+  leading standard list, each attribute in a spelling the table measures:
+  GNU `x` or `__x__`, `[[gnu::x]]`, and `[[noreturn]]` (not
+  `[[_Noreturn]]`, `[[__noreturn__]]` or `[[__gnu__::x]]`);
 - the attributes are the tracked ones (`alloc_size` and `alloc_align` naming
   one integer parameter), `[[noreturn]]`, and after the declarator or the
   result's `*` the attributes without arguments whose class the `class.` and
   `pass.` cases measure, or a `copy` (among the specifiers or after the
   declarator) of a function the world holds at its last declaration;
-- the unit does not define the function (GCC learns from a body), and the
-  declaration is the function's last in the unit: GCC gives every call the
+- the unit does not define the function (GCC learns from a body), declares it
+  at no block scope (GCC does not check a block-scope declaration against
+  one in a sibling or closed scope once a file-scope one exists), and GCC 14
+  does not declare it as a builtin (a library function such as `malloc` or
+  `strchr`, or a `__builtin_` name, carries attributes no declaration
+  shows: `scripts/gcc_noreturn_order.py` generates the names from GCC into
+  `emission/noreturn/gcc_builtins.rs`, and they stay outside under every
+  option); the unit has no error; and the declaration is the function's last
+  in the unit: GCC gives every call the
   function's final attributes, a later declaration included, while bcc
   decides a call where it reads it, so an earlier declaration keeps bcc's
   rule for the calls before the last.
@@ -5237,12 +5247,14 @@ declaration) for `noreturn` and each excluded attribute over a `void`, `int`
 and pointer result; a sample of three attributes; which other attributes
 GCC keeps as the declaration's own (`class.` cases) or passes on from the
 result's `*` (`pass.` cases); `copy` from and onto each shape (`copy.`
-cases); and shapes outside the world (`outside.` cases, the reviewers'
-reproducers among them). CI checks the table
-(`tests/fixtures/semantic/gcc-noreturn-order.list`), and
-`tests/integration/gcc_noreturn_order.rs` holds bcc to every row inside the
-world (the code, the conflict warnings with their lines and columns, and
-the notes) and to silence outside it.
+cases); every basic result type (`result.` cases) and the reserved
+spellings (`spelling.` cases); and shapes outside the world (`outside.`
+cases, the reviewers' reproducers among them). CI checks the table
+(`tests/fixtures/semantic/gcc-noreturn-order.list`) and the builtin names,
+and `tests/integration/gcc_noreturn_order.rs` holds bcc to every row inside
+the world (the code, the conflict warnings with their lines and columns, and
+the notes) and, outside it, to silence and to bcc's own verdict as a build
+of main gave it (`gcc-noreturn-order.outside`, `--main-verdicts`).
 
 Open, with bcc's own rule unchanged: GCC ignores a standard `[[noreturn]]`
 or `[[gnu::noreturn]]` in a type position (after a type specifier or the
@@ -5251,7 +5263,10 @@ where bcc applies it; GCC does not carry a declaration's `noreturn` through
 a typedef or `__typeof__` of the function where bcc does, and a typedef's
 or `__typeof__`'s `warn_unused_result` excludes a written `noreturn`;
 `leaf` on a static function; invalid `alloc_size` or `alloc_align`
-arguments; parenthesized declarators; neutral attributes in a leading
+arguments; parenthesized declarators; GCC's builtins (a redeclaration of
+`malloc` with `noreturn` after its `*`, which GCC ignores beside the
+builtin's own `malloc`); `[[_Noreturn]]` and the other standard spellings,
+which GCC gives `_Noreturn`'s meaning; block-scope declarations; neutral attributes in a leading
 standard list or among the specifiers (`[[gnu::noipa]]` there changes which
 earlier attributes GCC checks); and GCC's other warnings in these positions
 ("attribute does not apply to types", "'const' attribute on function
