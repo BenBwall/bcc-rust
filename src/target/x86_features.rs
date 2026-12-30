@@ -458,7 +458,7 @@ impl X86Features {
         clang: bool,
     ) -> Self {
         let mut features = Self::for_compiler(clang);
-        let (mut avx10_off, mut avx512_on) = (false, false);
+        let (mut avx10_off, mut avx512_on, mut restored) = (false, false, 0);
         for (index, option) in options.clone().enumerate() {
             let overridden = opposite_family(option, clang).is_some_and(|family| {
                 options
@@ -468,21 +468,25 @@ impl X86Features {
             });
             if !overridden {
                 features.apply(option);
-                avx10_off |= option.starts_with("-mno-avx10.1");
-                avx512_on |= option.starts_with("-mavx512")
-                    || option
-                        .strip_prefix(RESTORED_FEATURE)
-                        .is_some_and(|name| name.starts_with("avx512"));
+                avx10_off |= matches!(option, "-mno-avx10.1" | "-mno-avx10.1-256");
+                let positive = option.strip_prefix(RESTORED_FEATURE).or_else(|| {
+                    option
+                        .strip_prefix("-m")
+                        .filter(|name| !name.starts_with("no-"))
+                });
+                avx512_on |= positive.is_some_and(|name| name.starts_with("avx512"));
+                restored |= positive.map_or(0, |name| restored_bits(name, clang));
             }
         }
-        // GCC 14 lets `-mno-avx10.1` (and its `-256` and `-512` forms) take
-        // every AVX-512 feature that no `-mavx512*` option turned on, once
-        // one such option is given ("cannot disable AVX512 instructions when
-        // '-mavx512XXX'"), whatever the processor has.
+        // GCC 14 lets `-mno-avx10.1` (and its `-256` form) take every AVX-512
+        // feature that no `-mavx512*` option turned on, once one such option
+        // is given ("cannot disable AVX512 instructions when '-mavx512XXX'"),
+        // whatever the processor has.
         if !clang && avx10_off && avx512_on {
             let off = FEATURES[index(table::AVX10_1_256)].defaults[0]
                 & !(CRC32 | POPCNT)
-                & !features.turned_on;
+                & !features.turned_on
+                & !restored;
             features.decided |= off;
         }
         if features.decided & AVX != 0 && features.turned_on & AVX == 0 {
@@ -560,10 +564,7 @@ impl X86Features {
     /// `-march=knl -mno-avx -mavx10.1-256` gets AVX2 back and no AVX-512,
     /// whose 256-bit-only form bcc cannot give LLVM.
     fn restore(&mut self, name: &str) {
-        let compiler = usize::from(self.clang);
-        if let Some(bit) = find(name, DISABLED & !COMMAND_LINE_MASK) {
-            self.decided &= !(bit | FEATURES[index(bit)].needs[compiler]);
-        }
+        self.decided &= !restored_bits(name, self.clang);
     }
 
     /// Reads a `target` attribute's `text`, which [`target_attribute_faults`]
@@ -1943,6 +1944,14 @@ pub(crate) fn is_feature_disable_only(text: &str) -> bool {
 pub(crate) fn has_disabled_feature(text: &str, clang: bool) -> bool {
     text.strip_prefix("-mno-")
         .is_some_and(|name| processors::disables(clang).contains(&name))
+}
+
+/// What `-mG` gives back ([`X86Features::restore`]): G and what it needs,
+/// for a feature bcc does not implement.
+fn restored_bits(name: &str, clang: bool) -> u128 {
+    find(name, DISABLED & !COMMAND_LINE_MASK).map_or(0, |bit| {
+        bit | FEATURES[index(bit)].needs[usize::from(clang)]
+    })
 }
 
 /// The [`RESTORED_FEATURE`] option a driver gives bcc in the place of
