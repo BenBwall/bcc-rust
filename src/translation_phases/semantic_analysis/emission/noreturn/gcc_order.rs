@@ -40,23 +40,25 @@
 //! has no attribute of its own. Each warning names the conflicting
 //! attributes in GCC's table order (alphabetical) and, after an earlier
 //! declaration, points to its name ("previous declaration here"); it stands
-//! at the first token of the line of the token after the declarator. A
-//! `copy` applies what GCC applied to its source at its place, checked
-//! against the source, and carries the source's not returning
-//! (`handle_copy_attribute`).
+//! at the first token of the line of the token after the declarator, under
+//! the `#pragma GCC diagnostic` state in force there.
 //!
 //! The closed world: a function declaration whose storage class is none or
 //! `extern`, not `inline`, whose type specifier is a basic type, whose
 //! declarator is pointers, the name and a parameter list (no parentheses or
 //! arrays), with GNU lists among the specifiers, after a `*` and after the
 //! declarator, and a leading standard list, whose attributes are the tracked
-//! ones (`alloc_size` and `alloc_align` naming one integer parameter), the
-//! measured ones without arguments ([`OWN_ATTRIBUTES`],
-//! [`OTHER_ATTRIBUTES`]) or a `copy` of a function the world holds; a
-//! block-scope declaration writes tracked attributes after its declarator
-//! only. A function every declaration of which the world holds, and which
-//! the unit does not define (GCC learns more from a body), takes GCC's rule
-//! at its last declaration in the unit: GCC gives every call the
+//! ones (`alloc_size` and `alloc_align` naming one integer parameter) or
+//! the measured ones without arguments ([`OWN_ATTRIBUTES`],
+//! [`OTHER_ATTRIBUTES`]), in the spellings the table measures. A function
+//! takes GCC's rule only where every declaration of it in the unit lies in
+//! the world, and the unit neither defines it (GCC learns more from a
+//! body) nor declares it at block scope (GCC links block-scope
+//! declarations its own way), GCC does not declare it as a builtin
+//! ([`super::gcc_builtins`]), no error was reported before the declaration's
+//! attributes are applied, and the unit spells no `copy` (whose order GCC
+//! applies its own way: such a unit keeps bcc's rule throughout). It takes
+//! GCC's rule at its last declaration in the unit: GCC gives every call the
 //! function's final attributes, a later declaration included, while bcc
 //! decides a call where it reads it, so a declaration that another follows
 //! keeps bcc's rule.
@@ -65,13 +67,12 @@
 //! (`tests/fixtures/semantic/gcc-noreturn-order.list`); its `outside.` cases
 //! are shapes outside the world, where bcc must stay silent.
 //! GNU extension: GCC manual, "Common Function Attributes", `noreturn`,
-//! `const`, `pure`, `copy`; "Attribute Syntax".
+//! `const`, `pure`; "Attribute Syntax".
 
 use super::super::{
     super::{
         Analyzer,
         AttributeSpecifier,
-        BindingKind,
         Scalar,
         ScopeKind,
         SpecifierExtension,
@@ -99,18 +100,24 @@ use crate::{
         parsing::{
             AttributePosition,
             AttributeSyntax,
+            ExtendedType,
+            SyntaxOperand,
             declaration_syntax::{
                 DeclarationSpecifiers,
                 Declarator,
                 DirectDeclarator,
+                ParameterDeclaration,
+                TypeName,
                 TypeQualifiers,
                 TypeSpecifiers,
             },
             syntax::{
                 BlockItem,
+                Expression,
                 ExpressionType,
                 ExternalDeclaration,
                 ForInitializer,
+                ForStatement,
                 Statement,
                 StatementType,
                 StorageClass,
@@ -139,6 +146,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     ) {
         if !self.gcc_identity()
             || !["noreturn", "__noreturn__", "Noreturn", "_Noreturn"]
+                .iter()
+                .any(|name| self.context.string_cache.get_id_from_string(name).is_some())
+            // GCC applies a `copy` in an order of its own, which the table
+            // does not measure: a unit that spells one keeps bcc's rule.
+            || ["copy", "__copy__"]
                 .iter()
                 .any(|name| self.context.string_cache.get_id_from_string(name).is_some())
         {
@@ -204,7 +216,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let earlier = match previous {
             | None => None,
             | Some(previous) => match self.functions.emission.gcc_applied.get(&previous) {
-                | Some(&GccEntity::Inside { applied, .. }) => Some(applied),
+                | Some(&GccEntity::Inside(applied)) => Some(applied),
                 | _ => {
                     _ = self
                         .functions
@@ -241,30 +253,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let merged = earlier.map_or(current, |earlier| earlier.merge(current));
         _ = self.functions.emission.gcc_applied.insert(
             binding,
-            GccEntity::Inside {
-                applied: merged,
-                last,
-            },
+            GccEntity::Inside(merged),
         );
         Some((merged, last))
-    }
-
-    /// Whether GCC's order decides a `copy` of the function `source` onto
-    /// the function `destination`, declared just before: both lie in the
-    /// closed world, each at its last declaration, so that what bcc gives
-    /// the destination is what GCC does.
-    pub(in crate::translation_phases::semantic_analysis) fn gcc_copy_ordered(
-        &self,
-        destination: usize,
-        source: usize,
-    ) -> bool {
-        let complete = |binding| {
-            matches!(
-                self.functions.emission.gcc_applied.get(&binding),
-                Some(GccEntity::Inside { last: true, .. })
-            )
-        };
-        complete(destination) && complete(source)
     }
 
     /// What a function of type `ty` returns, as GCC's handlers ask.
@@ -303,9 +294,34 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         // Pointers, the name, a parameter list and GNU lists after it.
         let mut kind = declarator.kind.iter();
-        if !matches!(kind.next(), Some(DirectDeclarator::Identifier(_)))
-            || !matches!(kind.next(), Some(DirectDeclarator::Function { .. }))
-        {
+        if !matches!(kind.next(), Some(DirectDeclarator::Identifier(_))) {
+            return None;
+        }
+        // A parameter list of measured basic types and pointers to them,
+        // without attributes: GCC places its warning elsewhere beside an
+        // `enum` parameter, for one.
+        let Some(DirectDeclarator::Function { parameter_list, .. }) = kind.next() else {
+            return None;
+        };
+        let plain = |parameter: &ParameterDeclaration<'_>| {
+            let spec = parameter.declaration_specifiers;
+            spec.extensions.is_none()
+                && spec.storage_class.is_none()
+                && !spec.implicit_int
+                && basic_type(spec.type_specifiers)
+                && parameter.declarator.is_none_or(|declarator| {
+                    declarator
+                        .pointer
+                        .levels
+                        .iter()
+                        .all(|level| level.attributes.is_none())
+                        && declarator
+                            .kind
+                            .iter()
+                            .all(|direct| matches!(direct, DirectDeclarator::Identifier(_)))
+                })
+        };
+        if !parameter_list.iter().all(plain) {
             return None;
         }
         let mut postfix = ArenaVec::new_in(self.scratch);
@@ -466,26 +482,6 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             };
             return valid.then_some(Step::Tracked(tracked));
         }
-        if attribute.name == "copy" {
-            if !matches!(place, Place::Own | Place::Specifier) {
-                return None;
-            }
-            let source = self
-                .copy_binding(attribute)
-                .filter(|&source| self.bindings[source].kind == BindingKind::Function)?;
-            let Some(&GccEntity::Inside {
-                applied,
-                last: true,
-            }) = self.functions.emission.gcc_applied.get(&source)
-            else {
-                return None;
-            };
-            return Some(Step::Copy {
-                source,
-                applied,
-                volatile: self.functions.emission.noreturn.contains_key(&source),
-            });
-        }
         // The other attributes were measured after the declarator and
         // after the `*` nearest it.
         match place {
@@ -500,10 +496,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             return None;
         }
         let kept = place != Place::Passed || !STAYING_ATTRIBUTES.contains(&attribute.name);
-        Some(Step::Other {
-            own:    own && kept,
-            copied: own && kept && !NOT_COPIED.contains(&attribute.name),
-        })
+        Some(Step::Other { own: own && kept })
     }
 
     /// Whether `attribute` (`alloc_size` or `alloc_align`) names one
@@ -532,8 +525,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
 
     /// Reports the attributes GCC ignores for `conflicts`, at the line
     /// GCC gives (the module documentation), each with a note at the name
-    /// of the declaration GCC checked it against: `previous`, or the source
-    /// of the `copy` that brought it.
+    /// of the earlier declaration `previous` if there is one, under the
+    /// `#pragma GCC diagnostic` state in force at the token after the
+    /// declarator, on that line.
     fn report_conflicts(
         &mut self,
         declarator: Declarator<'tu>,
@@ -543,15 +537,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let last = Context::last_source_vector(declarator.source_vectors);
         let after = self.context.following_token_vector(last).unwrap_or(last);
         let at = self.context.first_token_on_line(after);
-        for &Conflict {
-            ignored,
-            kept,
-            copied,
-        } in conflicts
-        {
-            let note = copied
-                .or(previous)
-                .map(|declaration| self.bindings[declaration].name.source_vectors);
+        let note = previous.map(|declaration| self.bindings[declaration].name.source_vectors);
+        for &Conflict { ignored, kept } in conflicts {
             let text = format_in!(
                 self.scratch,
                 "ignoring attribute '{}' because it conflicts with attribute '{}'",
@@ -559,12 +546,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 kept.name(),
             );
             let text = self.context.string_cache.intern(text);
-            self.group_diagnostic(
+            self.group_diagnostic_read_at(
                 DiagnosticGroup::GccAttributes,
                 SemanticErrorKind::AttributeWarning(DiagnosticGroup::GccAttributes),
                 at,
                 Some(text),
                 note,
+                after,
             );
         }
     }
@@ -621,10 +609,16 @@ impl<'tu> GccIndex<'_> {
                         | StatementType::Compound { items } =>
                             for item in items {
                                 match *item {
-                                    | BlockItem::Declaration(declaration) =>
+                                    | BlockItem::Declaration(declaration) => {
                                         for init in declaration.init_declarators.as_slice() {
                                             self.declares(init.declarator, true);
-                                        },
+                                        }
+                                        type_expressions(
+                                            scratch,
+                                            Typed::Specifiers(declaration.declaration_specifiers),
+                                            &mut |expression| work.push(Walk::Expression(expression)),
+                                        );
+                                    },
                                     | BlockItem::FunctionDefinition(definition) => {
                                         self.declares(definition.declarator, true);
                                         work.push(Walk::Enter(definition.body));
@@ -632,44 +626,145 @@ impl<'tu> GccIndex<'_> {
                                     | BlockItem::Statement(_) => {},
                                 }
                             },
-                        | StatementType::Declaration(declaration) =>
+                        | StatementType::Declaration(declaration)
+                        | StatementType::For(&ForStatement {
+                            initializer: Some(ForInitializer::Declaration(declaration)),
+                            ..
+                        }) => {
                             for init in declaration.init_declarators.as_slice() {
                                 self.declares(init.declarator, true);
-                            },
-                        | StatementType::For(for_loop) => {
-                            if let Some(ForInitializer::Declaration(declaration)) =
-                                for_loop.initializer
-                            {
-                                for init in declaration.init_declarators.as_slice() {
-                                    self.declares(init.declarator, true);
-                                }
                             }
+                            type_expressions(
+                                scratch,
+                                Typed::Specifiers(declaration.declaration_specifiers),
+                                &mut |expression| work.push(Walk::Expression(expression)),
+                            );
                         },
                         | _ => {},
                     }
                     statement_children(scratch, statement, |child| work.push(child));
                 },
-                | Walk::Expression(expression) =>
+                | Walk::Expression(expression) => {
                     if let ExpressionType::StatementExpression(statement) = expression.kind {
                         work.push(Walk::Enter(statement));
-                    } else {
-                        expression_children(scratch, expression, |child| {
-                            work.push(Walk::Expression(child));
-                        });
-                    },
+                        continue;
+                    }
+                    expression_children(scratch, expression, |child| {
+                        work.push(Walk::Expression(child));
+                    });
+                    // The type names an expression holds, whose `__typeof__`
+                    // operands and array bounds may hold a declaration too.
+                    let mut push = |expression| work.push(Walk::Expression(expression));
+                    match expression.kind {
+                        | ExpressionType::SizeofType(name)
+                        | ExpressionType::AlignofType(name)
+                        | ExpressionType::Cast {
+                            target_type: name, ..
+                        }
+                        | ExpressionType::CompoundLiteral {
+                            type_name: name, ..
+                        } => type_expressions(scratch, Typed::Name(name), &mut push),
+                        | ExpressionType::Countof(SyntaxOperand::Type(name)) =>
+                            type_expressions(scratch, Typed::Name(name), &mut push),
+                        | ExpressionType::Generic(generic) => {
+                            if let SyntaxOperand::Type(name) = generic.controlling {
+                                type_expressions(scratch, Typed::Name(name), &mut push);
+                            }
+                            for association in generic.associations {
+                                if let Some(name) = association.type_name {
+                                    type_expressions(scratch, Typed::Name(name), &mut push);
+                                }
+                            }
+                        },
+                        | ExpressionType::Builtin(builtin) =>
+                            for operand in builtin.operands {
+                                if let SyntaxOperand::Type(name) = *operand {
+                                    type_expressions(scratch, Typed::Name(name), &mut push);
+                                }
+                            },
+                        | _ => {},
+                    }
+                },
                 | Walk::EnterSwitch(_) | Walk::Exit(_) => {},
             }
         }
     }
 }
 
+/// A type the walk of [`type_expressions`] reads.
+#[derive(Clone, Copy)]
+enum Typed<'tu> {
+    Name(&'tu TypeName<'tu>),
+    Specifiers(DeclarationSpecifiers<'tu>),
+    Declarator(Declarator<'tu>),
+}
+
+/// Pushes the expressions a type holds: the operands of `__typeof__`, the
+/// array bounds of its declarators and of its parameters' and members'
+/// types, through nested type names.
+fn type_expressions<'tu>(
+    scratch: &crate::util::bump::Bump,
+    start: Typed<'tu>,
+    push: &mut dyn FnMut(&'tu Expression<'tu>),
+) {
+    let mut work = ArenaVec::new_in(scratch);
+    work.push(start);
+    while let Some(item) = work.pop() {
+        match item {
+            | Typed::Name(name) => {
+                work.push(Typed::Specifiers(name.declaration_specifiers));
+                if let Some(declarator) = name.declarator {
+                    work.push(Typed::Declarator(declarator));
+                }
+            },
+            | Typed::Specifiers(specifiers) => match specifiers.type_specifiers {
+                | TypeSpecifiers::Extended(&ExtendedType::Typeof { operand, .. }) => match operand {
+                    | SyntaxOperand::Expression(expression) => push(expression),
+                    | SyntaxOperand::Type(name) => work.push(Typed::Name(name)),
+                },
+                | TypeSpecifiers::StructOrUnion(specifier) =>
+                    for member in specifier.struct_declaration_list.iter().flatten() {
+                        work.push(Typed::Specifiers(DeclarationSpecifiers {
+                            type_specifiers: member.type_specifiers,
+                            ..DeclarationSpecifiers::default()
+                        }));
+                        for declarator in member.struct_declarator_list {
+                            if let Some(declarator) = declarator.declarator {
+                                work.push(Typed::Declarator(declarator));
+                            }
+                        }
+                    },
+                | _ => {},
+            },
+            | Typed::Declarator(declarator) =>
+                for direct in declarator.kind {
+                    match *direct {
+                        | DirectDeclarator::Array {
+                            assignment_expression: Some(bound),
+                            ..
+                        } => push(bound),
+                        | DirectDeclarator::Parenthesized(inner) =>
+                            work.push(Typed::Declarator(inner.declarator)),
+                        | DirectDeclarator::Function { parameter_list, .. } =>
+                            for parameter in parameter_list {
+                                work.push(Typed::Specifiers(parameter.declaration_specifiers));
+                                if let Some(declarator) = parameter.declarator {
+                                    work.push(Typed::Declarator(declarator));
+                                }
+                            },
+                        | _ => {},
+                    }
+                },
+        }
+    }
+}
+
 /// What GCC's order knows of a function's declarations so far: nothing, as
-/// one lies outside the closed world, or what GCC applied and whether its
-/// last declaration in the unit has been read.
+/// one lies outside the closed world, or what GCC applied.
 #[derive(Clone, Copy)]
 pub(in crate::translation_phases::semantic_analysis) enum GccEntity {
     Outside,
-    Inside { applied: Applied, last: bool },
+    Inside(Applied),
 }
 
 /// Whether `specifiers` names a basic type the `result.` cases measured.
@@ -797,27 +892,11 @@ const OTHER_ATTRIBUTES: &[&str] = &[
     "transparent_union",
 ];
 
-/// The declaration attributes GCC's `copy` leaves behind, which name the
-/// source's linkage, inlining or visibility (GCC manual, "Common Function
-/// Attributes", `copy`).
-const NOT_COPIED: &[&str] = &[
-    "alias",
-    "always_inline",
-    "gnu_inline",
-    "ifunc",
-    "noinline",
-    "visibility",
-    "weak",
-    "weakref",
-];
-
-/// An attribute GCC ignored for a conflict with one it had applied, and
-/// the function a `copy` brought it from.
+/// An attribute GCC ignored for a conflict with one it had applied.
 #[derive(Clone, Copy)]
 struct Conflict {
     ignored: Tracked,
     kept:    Tracked,
-    copied:  Option<usize>,
 }
 
 /// Where an attribute list stands.
@@ -839,27 +918,13 @@ enum Place {
 
 /// One attribute, as GCC applies it.
 #[derive(Clone, Copy)]
-#[expect(
-    variant_size_differences,
-    reason = "a declaration's steps are few and live in scratch memory"
-)]
 enum Step {
     Tracked(Tracked),
     StandardNoreturn,
     /// Another attribute, which GCC keeps among the declaration's own
-    /// (`own`) or not, and copies with them (`copied`) or not.
+    /// (`own`) or not.
     Other {
-        own:    bool,
-        copied: bool,
-    },
-    /// `copy` of the function `source`: what GCC applied to it, applied
-    /// again here and checked against it, and whether it does not return,
-    /// which GCC carries whatever the attributes do (`TREE_THIS_VOLATILE`
-    /// in `handle_copy_attribute`).
-    Copy {
-        source:   usize,
-        applied:  Applied,
-        volatile: bool,
+        own: bool,
     },
 }
 
@@ -988,12 +1053,8 @@ pub(in crate::translation_phases::semantic_analysis) struct Applied {
     own:      u8,
     typed:    u8,
     any_own:  bool,
-    /// Whether the function does not return without a `noreturn`
-    /// attribute: a declaration writes `_Noreturn`, or a `copy` of a
-    /// function that does not return was applied (`TREE_THIS_VOLATILE`).
+    /// Whether a declaration writes `_Noreturn`, which is no attribute.
     volatile: bool,
-    /// Whether it has an attribute of its own that GCC's `copy` copies.
-    copied:   bool,
 }
 
 impl Applied {
@@ -1014,7 +1075,6 @@ impl Applied {
             typed:    self.typed | later.typed,
             any_own:  self.any_own || later.any_own,
             volatile: self.volatile || later.volatile,
-            copied:   self.copied || later.copied,
         }
     }
 
@@ -1029,52 +1089,22 @@ impl Applied {
         conflicts: &mut ArenaVec<'_, Conflict>,
     ) {
         match step {
-            | Step::Other { own, copied } => {
-                self.any_own |= own;
-                self.copied |= copied;
-            },
+            | Step::Other { own } => self.any_own |= own,
             | Step::StandardNoreturn => {
                 self.own |= Tracked::Noreturn.bit();
                 self.any_own = true;
-                self.copied = true;
             },
-            | Step::Tracked(tracked) =>
-                self.apply_tracked(tracked, earlier, result, conflicts, None),
-            | Step::Copy {
-                source,
-                applied,
-                volatile,
-            } => {
-                // GCC checks what it copies against the source alone.
-                for bits in [applied.own, applied.typed] {
-                    for tracked in TRACKED {
-                        if bits & tracked.bit() != 0 {
-                            self.apply_tracked(
-                                tracked,
-                                Some(applied),
-                                result,
-                                conflicts,
-                                Some(source),
-                            );
-                        }
-                    }
-                }
-                self.any_own |= applied.copied;
-                self.copied |= applied.copied;
-                self.volatile |= volatile;
-            },
+            | Step::Tracked(tracked) => self.apply_tracked(tracked, earlier, result, conflicts),
         }
     }
 
-    /// Applies the tracked attribute `tracked` ([`Self::apply`]), brought
-    /// by a `copy` of `copied` if it was.
+    /// Applies the tracked attribute `tracked` ([`Self::apply`]).
     fn apply_tracked(
         &mut self,
         tracked: Tracked,
         earlier: Option<Self>,
         result: Result,
         conflicts: &mut ArenaVec<'_, Conflict>,
-        copied: Option<usize>,
     ) {
         let excluded = tracked.excludes();
         let start = conflicts.len();
@@ -1084,7 +1114,6 @@ impl Applied {
                     conflicts.push(Conflict {
                         ignored: tracked,
                         kept,
-                        copied,
                     });
                 }
             }
@@ -1106,7 +1135,6 @@ impl Applied {
         } else {
             self.own |= tracked.bit();
             self.any_own = true;
-            self.copied = true;
         }
     }
 }

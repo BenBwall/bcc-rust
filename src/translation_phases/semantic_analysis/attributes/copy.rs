@@ -7,10 +7,7 @@
 //!   (`catalog/copy.rs`) that the named function was declared with, on any of
 //!   its declarations and through a `copy` of its own, apply as though written:
 //!   through their own handling (`entity_attribute_list`), and its `noreturn`
-//!   through the record a written one leaves (`copy_noreturn`). Where
-//!   `noreturn` and the attributes it excludes meet, GCC's order decides
-//!   (`emission/noreturn/gcc_order.rs`): a `copy` applies what GCC applied to
-//!   its source at its place.
+//!   through the record a written one leaves (`copy_noreturn`).
 //! - On a variable naming a variable, the same, and the variable takes the
 //!   named one's user alignment in place of its own and its typedef's, the
 //!   larger of it and what its declarations ask for staying
@@ -458,10 +455,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
 
     /// The function or object `attribute`'s argument names, written `x` or
     /// `&x`; `None` for any other argument.
-    pub(in crate::translation_phases::semantic_analysis) fn copy_binding(
-        &self,
-        attribute: WrittenAttribute<'_>,
-    ) -> Option<usize> {
+    fn copy_binding(&self, attribute: WrittenAttribute<'_>) -> Option<usize> {
         let token = match attribute.arguments? {
             | &[token] => token,
             | &[ampersand, token]
@@ -608,10 +602,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         } else {
             CopyDestination::Variable
         };
-        let ordered = kind == CopyKind::Function && self.gcc_copy_ordered(destination, source);
-        if self.function_variable_carries(source)
-            || !self.copy_type_measured_ordered(source, onto, ordered)
-        {
+        if self.function_variable_carries(source) || !self.copy_type_measured(source, onto) {
             return;
         }
         let mut lists = ArenaVec::new_in(self.scratch);

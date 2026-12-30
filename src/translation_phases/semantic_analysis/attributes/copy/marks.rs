@@ -257,32 +257,19 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         source: usize,
         destination: CopyDestination,
     ) -> bool {
-        self.copy_type_measured_ordered(source, destination, false)
-    }
-
-    /// [`Self::copy_type_measured`], where `ordered` says that GCC's order
-    /// decides the copy (`emission/noreturn/gcc_order.rs`): a `noreturn`
-    /// after the source's result `*` or beside an attribute it excludes then
-    /// gives the destination what GCC gives it.
-    pub(super) fn copy_type_measured_ordered(
-        &mut self,
-        source: usize,
-        destination: CopyDestination,
-        ordered: bool,
-    ) -> bool {
         let (kind, marks) = self.source_marks(source);
         let object = kind == CopySource::Object;
-        if kind == CopySource::Function && !ordered && self.noreturn_with_exclusion(source) {
+        if kind == CopySource::Function && self.noreturn_with_exclusion(source) {
             return false;
         }
         marks.iter().all(|&mark| {
             if let TypeMark::ResultPointer(name) = mark {
                 // One GCC passes on to the function is among the function's
-                // own lists, which carry it; outside GCC's measured order bcc
-                // gives a `noreturn` there as Clang does, to no function, so
-                // a copy of it is refused.
+                // own lists, which carry it; bcc gives a `noreturn` there as
+                // Clang does, to no function (a follow-up), so a copy of it
+                // is refused.
                 return name.is_some_and(|name| {
-                    (ordered || name != "noreturn") && catalog::gcc_result_pointer_reaches(name)
+                    name != "noreturn" && catalog::gcc_result_pointer_reaches(name)
                 });
             }
             let level = self.mark_level(source, mark);
