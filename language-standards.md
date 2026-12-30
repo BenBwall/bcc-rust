@@ -116,9 +116,10 @@ feature matrix, is implemented through the batch pipeline. These limits remain:
     overlength-string, non-lvalue-array and non-constant aggregate
     initializer reports. bcc warns of a qualified function type without
     `-pedantic` under GCC's rules too, and keeps it a warning under
-    `-pedantic-errors`. In strict ISO modes bcc still refuses the folded
-    constants (`(int)(1.0 + 1)`) that both compilers take with a `-pedantic`
-    report.
+    `-pedantic-errors`. In strict ISO modes bcc's GCC identity still refuses
+    the folded constants (`(int)(1.0 + 1)`) that both compilers take with a
+    `-pedantic` report; its Clang identities fold them as Clang does
+    ([Constant folding](#constant-folding-where-c-asks-for-a-constant-2026-12-30)).
   - Of the option and pragma rows, the unchecked cells are these. Under
     GCC's rules: a pragma naming `-Wpointer-arith`, which bcc does not
     classify by, and a pragma naming `-Wformat`, which GCC's `-Wformat`
@@ -7783,3 +7784,55 @@ which its `arch=` refuses, those its `-march=` macros name.
   begin; bcc's `target` refuses them, as `table.rs` measures `arch=`.
   GCC's `-mno-evex512` (AVX-512 limited to 256 bits) is refused: bcc passes
   64-byte vectors in ZMM registers wherever AVX512F is on.
+
+## Constant folding where C asks for a constant (2026-12-30)
+
+C99 §6.6 paragraph 10 (p. 96; PDF p. 108) lets an implementation accept
+other forms of constant expressions. Clang uses it wherever C asks for a
+constant and gets something else: it evaluates the expression
+(`Expr::EvaluateAsRValue`) and folds it if the evaluation succeeds. Its
+evaluator reads a `const` object that is not `volatile` and whose
+initializer is constant, of any type, with its members and elements, a read
+through a `const` pointer to such an object, a `const` compound literal (and
+any compound literal inside a function), string literal elements, floating
+arithmetic and comparisons. It reads no weak object, no `extern` or
+tentative definition without an initializer, no parameter, no address
+converted to an integer, and no expression with a side effect. Under the
+Clang identities (and clang-cl) bcc folds the same, in every language mode:
+
+| Context | Clang 23 | bcc's Clang identities |
+| --- | --- | --- |
+| enumerator, `case` value or range, bit-field width, `_Static_assert`, designator index | folded; `-pedantic` reports "expression is not an integer constant expression; folding it to a constant is a GNU extension" (`-Wgnu-folding-constant`) at the first read its evaluation notes | the same, at the same column |
+| bound of a file-scope, `static`, `extern`, member, `typedef` or pointed-to array, of an initialized block-scope array, of a compound literal | folded to a constant array with a default warning "variable length array folded to constant array as an extension" (`-Wgnu-folding-constant`) | the same |
+| bound of any other block-scope array, of a type name (`sizeof(int[n])`) | a variable length array | the same: such an array is variable length, so a jump past it, an integer constant expression's `sizeof` of it and an association of `_Generic` naming it are refused |
+| static initializer, file scope or block scope | folded, no report | the same; the object holds the folded value |
+| `__builtin_choose_expr`, `aligned`, `_Alignas`, `vector_size` | integer constant expressions only | the same |
+
+Clang's evaluator goes past an operation C leaves undefined (an overflow,
+a shift count out of range, a minimum over -1) with the wrapped value, so
+an enumerator, a `case` value or a static initializer folds it; an array
+bound refuses such a fold, and a negative one, and stays variable length.
+A builtin call reading a `const` object (`__builtin_abs(k)`) is an integer
+constant expression to Clang when its evaluation succeeds, warned of at the
+read. The constant conversion and bit-field truncation warnings ask the
+same evaluator wherever code may run, and say nothing in an array bound, an
+enumerator or a `case` label. An object is "too large" under the Clang
+identities when its size needs more than 61 bits (or `size_t`'s), and under
+the GCC identity above `PTRDIFF_MAX` bytes.
+
+GCC 14 folds no read of an object in an integer constant expression or an
+array bound (a file-scope one is an error, a block-scope one variable
+length), and in a static initializer folds reads of `const` objects in every
+mode but not through a pointer, a compound literal's array or a comma.
+bcc's GCC identity keeps main's verdicts here, which differ from GCC's on
+982 of the table's cells (marked `gcc-differs`), most of them `const` reads
+GCC refuses in integer constant expressions under GNU modes and accepts in
+static initializers under ISO modes; changing them is follow-up work.
+
+`scripts/clang_constant_table.py` records the table these rules come from:
+46 expression classes in 29 contexts under `-std=gnu17`, `c99`, `c11` and
+`c23`, with and without `-pedantic`, with Clang's and GCC's verdicts,
+Clang's warnings and the data Clang emits for each accepted row. The
+integration test `constant_folding_matrix` holds the Clang identity to every
+row and its data, and the GCC identity to the rows not marked; CI runs
+`--check` against the pinned Clang.
