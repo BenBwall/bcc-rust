@@ -548,6 +548,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if self.constant_contexts != 0 {
             return;
         }
+        // With none of the groups able to warn (`-w`), nothing is asked of
+        // Clang's evaluator.
+        if !self.implicit_conversions.constant
+            && self.context.configuration.compiler_identity().rules()
+                == crate::configuration::RuleSet::Clang
+        {
+            return;
+        }
         let e = self.selected_operand(e);
         if self.context.configuration.compiler_identity().rules()
             == crate::configuration::RuleSet::Clang

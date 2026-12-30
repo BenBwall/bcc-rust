@@ -1382,15 +1382,24 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 if vector {
                     self.work.push(Work::VectorDeclaratorAttributes(d.kind));
                 }
-                let name = d
-                    .identifier()
-                    .map(|identifier| identifier.source_vectors)
-                    .or_else(|| {
-                        self.compound_literal_sites
-                            .get(&d.kind.as_slice().as_ptr().addr())
-                            .copied()
-                    })
-                    .unwrap_or(d.source_vectors);
+                // Where an array bound's fold is reported: the declared name,
+                // or a compound literal's `(`.
+                let name = if d
+                    .kind
+                    .iter()
+                    .any(|direct| matches!(direct, DirectDeclarator::Array { .. }))
+                {
+                    d.identifier()
+                        .map(|identifier| identifier.source_vectors)
+                        .or_else(|| {
+                            self.compound_literal_sites
+                                .get(&d.kind.as_slice().as_ptr().addr())
+                                .copied()
+                        })
+                        .unwrap_or(d.source_vectors)
+                } else {
+                    d.source_vectors
+                };
                 for direct in d.kind {
                     if vector && matches!(direct, DirectDeclarator::Attributes(_)) {
                         continue;
