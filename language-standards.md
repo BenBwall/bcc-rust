@@ -7666,42 +7666,26 @@ which its `arch=` refuses, those its `-march=` macros name.
   `__RTM__`, `__RAOINT__`, GCC's `__AVX10_1_256__` and Clang's `__CF__`
   (`-mrtm`, `-mraoint`, `-mavx10.1`, `-mapx-features=cf`, options bcc
   refuses), and Clang's `__AVX10_2_512__` (`-march=novalake -mno-adx`).
-  Every `-mno-` option the identity's compiler takes turns its feature off
-  for LLVM, the drivers' too (2026-12-29): `-march=diamondrapids
-  -mno-apxf` leaves LLVM without APX, and `-mno-amx-tile`,
-  `-mno-uintr` and their kind no longer leave the processor's feature on;
-  `tests/fixtures/x86_processors/{gcc,clang}-without.list` measure every
-  such option. Which `-mno-` options each compiler takes is measured
-  (`DISABLES` in `processors/{gcc,clang}.rs`), and bcc's command line and
-  every driver take exactly those: GCC 14's `-mno-avx512er` and its other
-  Xeon Phi options, Clang's `-mno-3dnow`, and not GCC 15's `-mno-avx10.2`
-  under GCC's identity. bcc refuses GCC's `-mno-evex512`, having no AVX-512
-  without 512-bit vectors, and Clang's value form `-mno-apx-features=`. A
-  `-mG` that bcc does not implement (`-mabm`, `-mapxf`) gives back what G
-  and what it needs (what GCC's `-mG` sets, what LLVM implies from Clang's
-  `+G`) an earlier `-mno-` option took, from the processor, while what G
-  brings only by default stays as an option decided it, and a later `-mG`
-  or `-mno-G` cancels the earlier one of the pair, as GCC prunes them and
-  Clang keeps a name's last option (2026-12-30): `-march=amdfam10 -mno-abm
-  -mabm` keeps LZCNT and POPCNT, `-march=icelake-server -mno-lzcnt -mabm`
-  has no LZCNT, `-march=znver4 -mno-avx -mavx512fp16` gets AVX-512
-  Foundation back but not VAES, and `-mno-avx -mavx512fp16 -mno-avx512fp16`
-  has no AVX. bcc turns on nothing the processor lacks there, so GCC's
-  AVX10.1 of 256 bits after `-mno-avx` gives back AVX2 and not AVX-512,
-  whose 256-bit-only form bcc cannot give LLVM. Open items, as on main:
-  clang-cl leaves `__MMX__` defined after `-mno-mmx` (`/clang:-mno-mmx`
-  under `/arch:AVX512`), where clang-cl removes it, and the GNU drivers give
-  LLVM MMX after it; bcc refuses `-mno-sse`, `-mno-sse2`, `-mno-fxsr` and
-  `-mno-80387`, whose baseline its code uses; Clang's driver warns of and
-  accepts `-m3dnowa`, which bcc's Clang personality refuses; bcc accepts
-  GCC 15's positive `-mavx10.2` and `-mamx-fp8` under GCC's identity and
-  Clang's `-mevex512` under Clang's, which GCC 14 and Clang 23 refuse; and
-  GCC converts `_Float16` to `double` through `__extendhfdf2` where bcc,
-  with F16C or without AVX-512, widens through `float`, which gives the
-  same value. Under GCC's
-  rules AVX-512 Foundation without AVX512VL (`-march=knl -mno-f16c`,
-  `-mavx512f`) converts `_Float16` by calling libgcc (`__truncsfhf2`,
-  `__extendhfsf2`) as GCC 14 does, though LLVM keeps F16C there. The other macros among those GCC and
+  Open items in the option handling, as on main (2026-12-30): bcc's
+  command line and drivers implement `-mno-F` only for the 45 features of
+  the command line, and the GNU drivers drop the `-mno-` options of the
+  others silently, so `-march=diamondrapids -mno-apxf` still gives LLVM
+  APX, and `-mno-amx-tile`, `-mno-uintr` and their kind leave the
+  processor's feature on; bcc's own command line refuses those options and
+  GCC 14's Xeon Phi ones (`-mno-avx512er`), and Clang's personality
+  `-mno-3dnow`, which the references take; a `-mG` bcc does not implement
+  (`-mabm`) is ignored with a warning wherever it stands; clang-cl leaves
+  `__MMX__` defined after `-mno-mmx`, where clang-cl removes it, and the
+  GNU drivers give LLVM MMX after it; bcc refuses `-mno-sse`, `-mno-sse2`,
+  `-mno-fxsr` and `-mno-80387`, whose baseline its code uses; bcc accepts
+  GCC 15's `-mavx10.2` and `-mamx-fp8` under GCC's identity and
+  `-mevex512` under Clang's, which GCC 14 and Clang 23 refuse; under GCC's
+  rules `-march=knl -mno-f16c` keeps F16C in LLVM (which AVX-512
+  Foundation implies there) and converts `_Float16` with `vcvtps2ph`, where
+  GCC 14 calls `__truncsfhf2`; and bcc widens `_Float16` to `double`
+  through `float` where GCC calls `__extendhfdf2`, which gives the same
+  value. A measured model of each compiler's option processing is to
+  replace these (`agent/x86-option-order`). The other macros among those GCC and
   Clang define with these options and others (`__SEG_FS`, `__SEG_GS`,
   `__code_model_small__`, `__CET__`, `_SOFT_FLOAT`, `__CX16__`,
   `__SAHF__`, `__pentium4__`, `__FP_FAST_FMAL`, `__FP_FAST_FMAF64x`)
