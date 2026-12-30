@@ -1478,6 +1478,88 @@ after a tag's keyword move, so a system header's macro that spells the tag hides
 the warning for the rest of that line, and the initializer's own spelling does
 not matter.
 
+#### Implicit conversions (`-Wconversion` and its family)
+
+`implicit_conversions.rs` ports Clang's `AnalyzeImplicitConversions` and
+`CheckImplicitConversion` for the Clang identity (C99 §6.3.1.1-§6.3.1.8,
+printed pp. 42-45, PDF pp. 54-57): a finished full expression, a statement's
+condition and a `case` value are queued while the function is analyzed, and
+the function's end walks them when a group of the family is on (or a
+`#pragma` could turn one on), so with every group off nothing is queued.
+With only the groups Clang turns on by default, a full expression is queued
+only when a conversion semantic analysis recorded in it may draw one of their
+warnings (an enumeration on either side, a constant that does not fit an
+integer target, a bit-field store: `has_candidate_conversion`), so default
+flags walk the candidates and not the function. The
+walk follows Clang's: each operand with the type the usual arithmetic
+conversions, an assignment, an argument or a return give it
+(`resolved.conversions`), the conditional operator's arms against its
+result, comparisons and compound assignments by their own rules, and enum
+arithmetic (`-Wenum-enum-conversion`, `-Wenum-float-conversion`,
+`-Wenum-compare`). What a value can hold is `clang_range` (`TryGetExprRange`
+with its approximation), shared with `-Wsign-compare`. A constant's change is
+`-Wconstant-conversion` where the code runs (as `DiagRuntimeBehavior` asks),
+and a floating constant's text is APFloat's (`implicit_conversions/float_text.rs`).
+A warning is given only where bcc has established what Clang establishes.
+What Clang's constant evaluation makes of an integer expression is one
+module, `clang_constants.rs`, with one answer (`ClangConstant`: a value bcc
+established, a value Clang finds that bcc cannot, or none) for each of the
+two ways Clang asks. `clang_integer_constant` is `getIntegerConstantExpr`:
+`clang_ice` follows `CheckICE` from the syntax (literals, enumerators, C23
+named constants, `sizeof` of a complete type, integer casts and the explicit
+cast of a floating constant that fits, the operators with Clang's rules for a
+comma, a quotient by zero, `&&`, `||` and `?:`, and the operand a selection
+selects), and evaluates in a constant context what `CheckEvalInICE` takes by
+value: a builtin's call, `offsetof`, and a `?:` on `__builtin_constant_p`,
+where reading a `const` object is allowed and an undefined operation refuses
+the expression. Arithmetic that overflows and a shift by an oversized count
+stay integer constant expressions with the value Clang's evaluator folds (C99
+§6.6p4, printed p. 95, PDF p. 107). The int-to-floating constant check, a
+shift count, a divisor and the constant of a tautological comparison ask it.
+`clang_folded` is `EvaluateAsRValue` outside a constant context, as
+`TryGetExprRange` and the walk evaluate an operand: an operand Clang's
+evaluator may fold (`may_fold`: nothing read or called on the way to its value
+but what the evaluator ignores) and bcc's does not is unknown, unless the
+evaluation fails for Clang too (`evaluation_refused`: an undefined operation, a
+builtin's call bcc folds but that gives no value, as `__builtin_abs(INT_MIN)`).
+Checks ask through two questions: one that needs a value to warn asks
+`value_unknown` and treats unknown as silence (as does a range computed from
+one, `ConversionState::unknown`, kept with each memoized range), a missed
+warning rather than a false one; one that needs a value to stay quiet asks
+`known_value`, where only a value bcc established counts and the ranges decide
+otherwise, as a failed evaluation leaves `-Wsign-compare` to Clang's.
+`__builtin_constant_p(E)` has three answers outside a constant context
+(`clang_query_answer`): 1 when `E` folds (its constant-context answer, unless a
+query nested in it is itself unanswered), 0 at once when `E` has a side
+effect as `Expr::HasSideEffects` counts them (an assignment, an increment, a
+`volatile` read, a call of a function not declared `const`), and none
+otherwise, which leaves a check to the ranges; a constant context answers 0
+for every `E` that does not fold. Clang's fold takes a signed overflow, an
+oversized shift and an integer constant converted to a pointer.
+`semantic_analysis/tests/clang_constants.rs` checks `clang_integer_constant`
+against the pinned Clang's answers for each builtin with each kind of argument
+and for each operator form (`scripts/clang_constant_table.py`, `--check`).
+Clang's overflow check of a finished full expression
+(`CheckForIntOverflow`) evaluates it with the evaluator of its type, which
+gives up on an assignment of any type but a non-atomic integer before it
+evaluates either operand, so no `-Winteger-overflow` is reported under one
+(`overflow_walk_step`). The
+older checks made as an expression is analyzed (constant, literal and
+int-to-float conversions, `-Wsign-compare`) follow the same rule: none in an
+operand Clang never evaluates or a `_Generic` association, nothing converted
+to an atomic type, no constant conversion of a value a bit-field store
+already truncates, and nothing folded through an undefined operation
+(`folds_undefined`).
+Each root's reports are ordered as read at its last token
+(`ReportOrder::ReadAt`), where Clang checks the full expression, so they keep
+reading order under `-ferror-limit` though the walk runs at the function's end
+(`docs/design/diagnostic-order.md`). Clang spells a typedef with its `aka` sugar; bcc's types carry no
+sugar, so its words name the canonical type, as `-Wsign-compare`'s do. GCC's
+`-Wconversion`, `-Wsign-conversion`, `-Wfloat-conversion` and
+`-Warith-conversion` are not modeled: their flags are accepted and warn
+nothing, and `docs/research/conversion-warnings-2026-12-25.md` counts what
+that misses.
+
 #### Implicit fallthrough
 
 `-Wimplicit-fallthrough` reports a `case` or `default` label that the code

@@ -1,0 +1,9 @@
+sema-resource-statement-expression-gcc.c:9:23: error: braced-group within expression allowed only inside a function
+    9 | int own_size = sizeof(({ 1; }));
+      |                       ^
+sema-resource-statement-expression-gcc.c:10:12: error: braced-group within expression allowed only inside a function
+   10 | __typeof__(({ 1; })) own_typed;
+      |            ^
+sema-resource-statement-expression-gcc.c:11:23: error: braced-group within expression allowed only inside a function
+   11 | _Static_assert(sizeof(({ 1; })) == 4, "an int");
+      |                       ^

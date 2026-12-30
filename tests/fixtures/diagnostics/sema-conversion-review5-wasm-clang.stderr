@@ -1,0 +1,10 @@
+sema-conversion-review5-wasm-clang.c:6:12: warning: implicit conversion from 'int' to 'unsigned _BitInt(1)' changes value from 254 to 0 [-Wconstant-conversion]
+    6 |   take(255 - (bf.eb || 1.0L));
+      |            ^
+sema-conversion-review5-wasm-clang.c:7:12: warning: implicit conversion from 'int' to 'unsigned char' changes value from 299 to 43 [-Wconstant-conversion]
+    7 |   uc = 300 - (bf.eb || 1.0L);
+      |            ^
+sema-conversion-review5-wasm-clang.c:8:12: warning: implicit conversion from 'int' to 'unsigned char' changes value from 300 to 44 [-Wconstant-conversion]
+    8 |   uc = 300 - !1.0L;
+      |            ^
+3 warnings generated.

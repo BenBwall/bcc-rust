@@ -435,6 +435,28 @@ fn sign_compare_follows_each_compiler() {
     }
 }
 
+/// Clang suppresses `-Wsign-compare` only for a signed operand it has
+/// proved non-negative: a constant whose evaluation is undefined proves
+/// nothing, and the operand's range decides.
+#[test]
+fn clang_warns_against_an_undefined_signed_constant() {
+    for source in [
+        "int f(unsigned long a) { return __builtin_abs(-2147483647 - 1) != a; }",
+        "int f(unsigned a) { return __builtin_clz(0) != a; }",
+        "int f(unsigned long long a) { return __builtin_llabs(-9223372036854775807LL - 1) == a; }",
+    ] {
+        assert_eq!(
+            reports(
+                source,
+                CompilerIdentity::Clang,
+                SemanticErrorKind::SignCompare
+            ),
+            1,
+            "{source}"
+        );
+    }
+}
+
 #[test]
 fn missing_fields_follow_each_compiler() {
     const S: &str = "struct S { int a, b; }; struct T { struct S s; int c; }; ";

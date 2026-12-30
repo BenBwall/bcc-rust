@@ -141,6 +141,10 @@ impl<'tu, 'pp> Preprocessor<'tu, 'pp> {
         }
         let builtin_index =
             context.add_synthetic_source_file(Path::new("<built-in>/predefined.h"), definitions);
+        // Clang and GCC take the predefined macros for a system header's:
+        // a value one spells (`__INT_MAX__`, so `INT_MAX`) is a system
+        // macro's (`SourceManager::isInSystemMacro`).
+        context.mark_predefined_source_file(builtin_index);
         let tokenizer = lexed_files.open(context, builtin_index, definitions);
         file_frames.push(FileFrame {
             conditional_base:           0,

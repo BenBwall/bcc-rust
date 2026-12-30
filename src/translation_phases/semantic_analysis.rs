@@ -82,6 +82,7 @@ mod facts;
 mod format;
 mod functions;
 mod implicit;
+mod implicit_conversions;
 mod inference;
 mod initializers;
 mod main_function;
@@ -104,6 +105,7 @@ mod value_warnings;
 // Types and constant values
 mod address_truth;
 mod bool_operation;
+mod clang_constants;
 mod comma_initializers;
 mod compiler_parity;
 mod constants;
@@ -889,6 +891,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     }
                 },
             | Work::RestoreFullExpression(depth, start, negations, completion) => {
+                // The holding full expression's conversions resume, and a
+                // nested one's candidates are its own.
+                if let Some((first, bit_field)) = self.implicit_conversions.nested.pop() {
+                    self.implicit_conversions.start = (first, bit_field);
+                }
                 self.expression_depth = depth;
                 self.full_expression_start = start;
                 self.negations_start = negations;
@@ -2519,9 +2526,15 @@ struct Analyzer<'a, 'tu, 's> {
     references:               ArenaVec<'tu, EntityReference>,
     // Deterministic scaling-test counts: VM ancestors, offset members,
     // initializer type nodes, initializer plan steps, expressions read for
-    // a side effect. They are absent from production compilation.
+    // a side effect, implicit conversion roots walked, conversions examined
+    // there, and operand ranges computed. They are absent from production
+    // compilation.
     #[cfg(test)]
-    review_steps:             Cell<[usize; 5]>,
+    review_steps:             Cell<[usize; 8]>,
+    /// [`Analyzer::clang_integer_constant`] of each `case` value, in order,
+    /// for the table test of Clang's integer constant expressions.
+    #[cfg(test)]
+    constant_probes:          ArenaVec<'s, clang_constants::ClangConstant>,
     /// Where the error limit ends analysis ([`Analyzer::past_error_limit`]).
     error_stop:               diagnostics::AnalysisErrorStop,
     context:                  &'a mut Context<'tu>,
@@ -2715,6 +2728,9 @@ struct Analyzer<'a, 'tu, 's> {
     /// Errors outside any warning group, which Clang's
     /// `DiagnosticErrorTrap` counts as unrecoverable.
     hard_errors:              usize,
+    /// The errors a recovered region withheld ([`Self::taint`]): each was
+    /// found, though the parser's error stands for it.
+    tainted_errors:           usize,
     /// [`Self::hard_errors`] when each scope began, by scope.
     scope_hard_errors:        ArenaVec<'s, usize>,
     member_indices:           ArenaMap<'s, (usize, StringCacheId), usize>,
@@ -2819,6 +2835,7 @@ struct Analyzer<'a, 'tu, 's> {
     statements:               statements::State<'tu, 's>,
     unused:                   unused::UnusedState<'s>,
     reachability:             reachability::ReachabilityState<'s>,
+    implicit_conversions:     implicit_conversions::ConversionState<'tu, 's>,
     uninitialized:            uninitialized::UninitializedState<'s>,
     control:                  builder::Builder<'tu, 's>,
     function_extensions:      FunctionExtensions<'tu>,

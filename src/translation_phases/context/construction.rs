@@ -122,6 +122,7 @@ impl<'tu> Context<'tu> {
             system_include_start: 0,
             system_headers: ArenaMap::with_hasher_in(FxBuildHasher, tu),
             system_regions: ArenaVec::new_in(tu),
+            predefined_source_file: None,
             source_texts: ArenaVec::new_in(tu),
         }
     }

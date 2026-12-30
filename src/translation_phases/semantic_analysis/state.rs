@@ -57,7 +57,9 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
         let mut analyzer = Self {
             references: ArenaVec::new_in(tu),
             #[cfg(test)]
-            review_steps: Cell::new([0; 5]),
+            review_steps: Cell::new([0; 8]),
+            #[cfg(test)]
+            constant_probes: ArenaVec::new_in(scratch),
             error_stop: super::diagnostics::AnalysisErrorStop::NONE,
             context,
             scratch,
@@ -135,6 +137,7 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             semantic_errors: 0,
             error_diagnostics: 0,
             hard_errors: 0,
+            tainted_errors: 0,
             scope_hard_errors: ArenaVec::new_in(scratch),
             member_indices: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             member_names: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
@@ -191,6 +194,11 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             statements: statements::State::new(scratch),
             unused: super::unused::UnusedState::new(scratch, configuration, pragmas, prior_error),
             reachability: super::reachability::ReachabilityState::new(scratch),
+            implicit_conversions: super::implicit_conversions::ConversionState::new(
+                scratch,
+                &configuration,
+                pragmas,
+            ),
             uninitialized: super::uninitialized::UninitializedState::new(scratch),
             control: super::facts::builder::Builder::new(scratch),
             function_extensions: super::FunctionExtensions::new(tu),

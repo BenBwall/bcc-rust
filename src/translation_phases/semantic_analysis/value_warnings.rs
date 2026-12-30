@@ -397,8 +397,19 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         target: TypeId,
         source: ExpressionInfo<'tu>,
         braced: bool,
+        site: super::compiler_wording::ConversionSite,
     ) {
         if self.tainted {
+            return;
+        }
+        // Clang's checks come from the walk of a full expression
+        // (`Sema::CheckImplicitConversions`), which never reaches an operand
+        // it does not evaluate and takes nothing converted to an atomic type.
+        if self.implicit_conversions.constant
+            && (matches!(self.types.nodes[target.index], TypeKind::Atomic(_))
+                || self.implicit_conversions.narrowed
+                || self.in_unevaluated_operand())
+        {
             return;
         }
         // Clang's `constexpr` refusal stands alone here too.
@@ -433,7 +444,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         };
         if self.context.configuration.compiler_identity() == CompilerIdentity::Gcc {
             // GCC checks the folded value of the whole operand.
-            self.gcc_constant_conversion(narrowing, source);
+            self.gcc_constant_conversion(narrowing, source, site);
             return;
         }
         // Clang's `constexpr` refusal stands alone, and `cl` reports its own
@@ -446,7 +457,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 
     /// GCC's `warnings_for_convert_and_check`, which reports a value that
     /// neither signedness of the target holds.
-    fn gcc_constant_conversion(&mut self, narrowing: Narrowing, source: ExpressionInfo<'tu>) {
+    fn gcc_constant_conversion(
+        &mut self,
+        narrowing: Narrowing,
+        source: ExpressionInfo<'tu>,
+        site: super::compiler_wording::ConversionSite,
+    ) {
         let Some(value) = source.integer.filter(|value| value.wide.is_none()) else {
             return;
         };
@@ -486,7 +502,26 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.scratch,
             "{kind} from '{from}' to '{to}' changes value from '{value}' to '{kept}'"
         );
-        self.value_warning(G::Overflow, source.expression.source_vectors, text);
+        // GCC places an argument's or a returned value's conversion at the
+        // value's own location: a constant its parser folded has none, so
+        // the value's first token, but an operation it left unfolded, which
+        // no integer constant expression is (`1 << 31`), keeps its
+        // operator (`EXPR_LOCATION`).
+        let mut value = source.expression;
+        while let E::Parenthesized { expression } = value.kind {
+            value = expression;
+        }
+        let place = match (site, value.kind) {
+            | (
+                super::compiler_wording::ConversionSite::Argument { .. }
+                | super::compiler_wording::ConversionSite::Return,
+                E::Binary { .. },
+            ) if !source.ice => value
+                .operator_source_vectors
+                .unwrap_or(value.source_vectors),
+            | _ => source.expression.source_vectors,
+        };
+        self.value_warning(G::Overflow, place, text);
     }
 
     /// Clang's walk: the operands a conditional may yield, through the forms
@@ -592,6 +627,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if source_bits <= bits && source_signed == signed {
             return;
         }
+        // A `__builtin_constant_p` Clang answers 1 where typing answered 0
+        // (a read through a `const` pointer) gives Clang's value instead.
+        let differs = self.query_answers_differ(e);
+        let value = if differs {
+            match self.clang_folded(info) {
+                | super::clang_constants::ClangConstant::Value(value) if value.wide.is_none() =>
+                    value,
+                | _ => return,
+            }
+        } else {
+            value
+        };
         let negative = value.signed && value.value < 0;
         let needed = if negative {
             129 - (!value.value).leading_zeros()
@@ -604,6 +651,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 CompilerIdentity::Clang | CompilerIdentity::ClangCl
             );
         if !(needed > bits || needed == bits && signed && !negative && source_signed) {
+            return;
+        }
+        // A value bcc folds through a `__builtin_constant_p` Clang's
+        // evaluator leaves unanswered outside a constant context is none to
+        // check; a `?:` whose condition asks one is split into its arms
+        // before this. Asked only of a value that would warn.
+        if !differs && self.unfolded_query(e) {
             return;
         }
         if same_width

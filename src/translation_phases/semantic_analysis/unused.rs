@@ -2488,6 +2488,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
+    /// Clang's `getExprLoc` of `e` past its parentheses: an operator's
+    /// place, but where a conditional begins, which has none of its own
+    /// (`ConditionalOperator` keeps `Expr::getExprLoc`).
+    fn clang_expression_location(e: &'tu Expression<'tu>) -> SourceVectors {
+        let e = Self::without_parentheses(e);
+        match e.kind {
+            | E::Conditional(_) | E::OmittedConditional(_) =>
+                Context::first_token_vector(e.source_vectors),
+            | _ => Self::operator_site(e),
+        }
+    }
+
     /// A comma's left operand, whose value no context needs.
     /// C99: §6.5.17p2, p. 94; PDF p. 106.
     pub(super) fn check_comma_left(
@@ -2526,7 +2538,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 && let Some((_, site, anchor)) = self.clang_unused_result(left)
                 && !self
                     .context
-                    .written_by_macro_body(Self::operator_site(Self::without_parentheses(left)))
+                    .written_by_macro_body(Self::clang_expression_location(left))
                 && !self.clang_macro_statement_expression(left, site)
             {
                 let rule = UnusedRule::ClangCommaLeft;

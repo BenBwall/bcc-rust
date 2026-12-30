@@ -1,0 +1,25 @@
+sema-conversion-implicit-int-float-conversion-clang.c:26:28: warning: implicit conversion from 'int' to 'float' may lose precision [-Wimplicit-int-float-conversion]
+   26 | int p18682(int t) { return t == 0.5f; }
+      |                            ^
+sema-conversion-implicit-int-float-conversion-clang.c:28:33: warning: implicit conversion from 'unsigned int' to 'float' may lose precision [-Wimplicit-int-float-conversion]
+   28 | int p18844(unsigned t) { return t == 0.5f; }
+      |                                 ^
+sema-conversion-implicit-int-float-conversion-clang.c:30:29: warning: implicit conversion from 'long' to 'double' may lose precision [-Wimplicit-int-float-conversion]
+   30 | int p18994(long t) { return t == 1e10; }
+      |                             ^
+sema-conversion-implicit-int-float-conversion-clang.c:31:27: warning: implicit conversion from 'double' to 'long' changes value from 1.5 to 1 [-Wliteral-conversion]
+   31 | void p18995(void) { g_l = 1.5; }
+      |                           ^~~
+sema-conversion-implicit-int-float-conversion-clang.c:32:29: warning: implicit conversion from 'long' to 'float' may lose precision [-Wimplicit-int-float-conversion]
+   32 | int p19006(long t) { return t == 0.5f; }
+      |                             ^
+sema-conversion-implicit-int-float-conversion-clang.c:34:38: warning: implicit conversion from 'unsigned long' to 'double' may lose precision [-Wimplicit-int-float-conversion]
+   34 | int p19156(unsigned long t) { return t == 1e10; }
+      |                                      ^
+sema-conversion-implicit-int-float-conversion-clang.c:35:28: warning: implicit conversion from 'double' to 'unsigned long' changes value from 1.5 to 1 [-Wliteral-conversion]
+   35 | void p19157(void) { g_ul = 1.5; }
+      |                            ^~~
+sema-conversion-implicit-int-float-conversion-clang.c:36:38: warning: implicit conversion from 'unsigned long' to 'float' may lose precision [-Wimplicit-int-float-conversion]
+   36 | int p19168(unsigned long t) { return t == 0.5f; }
+      |                                      ^
+8 warnings generated.

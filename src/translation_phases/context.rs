@@ -394,6 +394,10 @@ pub(crate) struct Context<'tu> {
     /// The regions GNU line markers with flag 3 make system headers, as
     /// in preprocessed input, in the order they were opened.
     system_regions: ArenaVec<'tu, SystemRegion>,
+    /// The predefined macros' file, which a macro it spells is a system
+    /// macro's (Clang's `<built-in>` buffer) without making the file a
+    /// system header for the rest ([`Self::in_system_header`]).
+    predefined_source_file: Option<u32>,
     /// Original text of each source file, indexed like `source_files`, kept
     /// so diagnostics can quote the lines they point at.
     source_texts: ArenaVec<'tu, Option<SourceText<'tu>>>,

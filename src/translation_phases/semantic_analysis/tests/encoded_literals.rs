@@ -53,6 +53,27 @@ fn encoded_strings_complete_arrays_of_unknown_size() {
     }
 }
 
+/// An integer constant expression reads a `u` or `U` constant at its own
+/// unsigned type, so the arithmetic on it wraps rather than overflowing as
+/// an `int` would; `u8` is `char8_t` in C23 (`unsigned char`).
+#[test]
+fn encoded_constants_keep_their_type_in_integer_constant_expressions() {
+    let source = r#"
+        _Static_assert((U'a' * 1) * 65536 * 1024 == 0x84000000u, "U");
+        _Static_assert(U'\x10000' * 65536 == 0u, "U wraps");
+        _Static_assert((u'a' + 0) == 97, "u promotes to int");
+        int f(int i) { switch (i) { case (int)(U'\x10000' * 0x7fffffff): return 1; } return 0; }
+        _Static_assert((300 ? -129 : U'\x10000') * 0x7fffffff == 0x80000081u, "U arm");
+    "#;
+    for standard in [CStandard::C11, CStandard::C17, CStandard::C23] {
+        assert_eq!(
+            kinds(source, standard, Target::LinuxGnu),
+            [],
+            "{standard:?}"
+        );
+    }
+}
+
 #[test]
 fn utf8_strings_have_char8_t_elements_in_c23() {
     let source = r#"

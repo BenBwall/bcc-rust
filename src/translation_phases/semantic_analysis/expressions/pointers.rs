@@ -93,6 +93,30 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         })
     }
 
+    /// [`Self::assigned_value_conversion`] into the object `left` names:
+    /// Clang checks no conversion of a constant a bit-field store changes
+    /// (`AnalyzeAssignment`).
+    pub(in crate::translation_phases::semantic_analysis) fn assigned_value_conversion_to(
+        &mut self,
+        left: ExpressionInfo<'tu>,
+        source: ExpressionInfo<'tu>,
+        e: &'tu Expression<'tu>,
+    ) -> bool {
+        // A store in a bit-field is walked under the default groups too.
+        if left.bit_field.is_some() {
+            self.implicit_conversions.start.1 = true;
+        }
+        let truncated = self.implicit_conversions.on
+            && left.bit_field.is_some_and(|width| {
+                self.bit_field_truncation(left.ty, width, source.expression)
+                    .is_some()
+            });
+        let outer = std::mem::replace(&mut self.implicit_conversions.narrowed, truncated);
+        let converted = self.assigned_value_conversion(left.ty, source, e);
+        self.implicit_conversions.narrowed = outer;
+        converted
+    }
+
     /// [`Self::assignment_conversion`] of an initializer, reported at
     /// `diagnostic_site`; `braced` when it is an element of a brace-enclosed
     /// list written for the subobject that holds it, not one brace elision
@@ -173,7 +197,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         if self.assignment_compatible(target, source) {
             self.literal_conversion_warning(target, source);
-            self.check_constant_conversion(target, source, braced);
+            self.check_constant_conversion(target, source, braced, site);
             if self.pointer_target(target).is_some() && self.null_pointer_constant(source) {
                 self.null_conversion_warning(source, false, diagnostic_site);
             }
@@ -866,7 +890,24 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// ([`crate::configuration::CompilerConfiguration::float_conversion_rules`]).
     /// C99: §6.3.1.4 paragraph 1, p. 43; PDF p. 55; §6.3.1.2 paragraph 1,
     /// p. 43; PDF p. 55.
-    fn literal_conversion_warning(&mut self, target: TypeId, source: ExpressionInfo<'tu>) {
+    pub(in crate::translation_phases::semantic_analysis) fn literal_conversion_warning(
+        &mut self,
+        target: TypeId,
+        source: ExpressionInfo<'tu>,
+    ) {
+        self.checked_literal_conversion(target, source, false);
+    }
+
+    /// [`Self::literal_conversion_warning`], `anywhere` for a check Clang
+    /// makes as it builds the expression (a `?:` condition,
+    /// `ActOnConditionalOp`), in an operand it does not evaluate or an
+    /// association a `_Generic` does not select too.
+    fn checked_literal_conversion(
+        &mut self,
+        target: TypeId,
+        source: ExpressionInfo<'tu>,
+        anywhere: bool,
+    ) {
         use crate::translation_phases::{
             parsing::syntax::{
                 Constant,
@@ -876,7 +917,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             preprocessing::FloatTokenType,
         };
         // Clang checks builtin integer targets only, not an enumeration or
-        // an atomic type, and not where a system macro wrote the context.
+        // an atomic type, not where a system macro wrote the context, and
+        // not in an operand it never evaluates, which no full expression's
+        // walk reaches (`Sema::CheckImplicitConversions`); the walk steps
+        // into the association a `_Generic` selects alone, which waits for
+        // the selection ([`Self::warn_if_selected`]).
+        let clang = self.implicit_conversions.clang;
         if self.context.configuration.float_conversion_rules() == crate::configuration::RuleSet::Gcc
             || !matches!(self.types.nodes[target.index], TypeKind::Scalar(_))
             || self.integer_type(target).is_none()
@@ -885,10 +931,22 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             return;
         }
         let mut literal = source.expression;
+        // Where the warning points: the converted operand, or the
+        // association a generic selection selects.
+        let mut place = source.expression.source_vectors;
         let mut signed = false;
         loop {
             match literal.kind {
                 | E::Parenthesized { expression } => literal = expression,
+                // Clang's `IgnoreParens` steps into the association a
+                // generic selection selects.
+                | E::Generic(generic) => match self.selected_association(generic) {
+                    | Some(selected) => {
+                        literal = selected;
+                        place = selected.source_vectors;
+                    },
+                    | None => break,
+                },
                 | E::Unary {
                     operator: UnaryOperator::Plus | UnaryOperator::Minus,
                     operand_expression,
@@ -940,40 +998,72 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         } else {
             integral
         };
-        let (from, to) = (
-            self.conversion_spelling(source.ty),
-            self.conversion_spelling(target),
-        );
+        // Clang names the types as its diagnostics print them, and the
+        // literal's value with as many digits as its type holds
+        // (`DiagnoseFloatingImpCast`).
+        let (Some(from), Some(to)) = (
+            self.type_spelling(source.ty.unqualified(), false),
+            self.type_spelling(target.unqualified(), false),
+        ) else {
+            return;
+        };
+        if exact && !out_of_range {
+            return;
+        }
+        let mut written = crate::util::bump::ArenaString::new_in(self.scratch);
+        let precision = self.clang_float_digits(source.ty);
+        if let Some(value) = source.floating() {
+            super::super::implicit_conversions::append_float_text(
+                &mut written,
+                value.real,
+                precision,
+                self.scratch,
+            );
+        } else if let Some(value) = source.binary128() {
+            // A binary128 literal, as Clang prints its own value.
+            super::super::implicit_conversions::append_binary128_text(
+                &mut written,
+                value.real.to_bits(),
+                precision,
+                self.scratch,
+            );
+        }
         let text = if out_of_range {
             crate::diagnostics::format_in!(
                 self.scratch,
-                "implicit conversion of out of range value from `{from}` to `{to}` is undefined"
+                "implicit conversion of out of range value from '{from}' to '{to}' is undefined"
             )
-        } else if exact {
-            return;
         } else if bool_target {
             crate::diagnostics::format_in!(
                 self.scratch,
-                "implicit conversion from `{from}` to `{to}` changes value to {}",
+                "implicit conversion from '{from}' to '{to}' changes value from {written} to {}",
                 if stored.is_zero() { "false" } else { "true" }
             )
         } else {
             crate::diagnostics::format_in!(
                 self.scratch,
-                "implicit conversion from `{from}` to `{to}` changes value to {}",
+                "implicit conversion from '{from}' to '{to}' changes value from {written} to {}",
                 self.wide.display(stored)
             )
         };
+        if clang && !anywhere && self.in_unevaluated_operand() {
+            return;
+        }
         let text = self.context.string_cache.intern(text);
-        self.group_diagnostic(
-            DiagnosticGroup::LiteralConversion,
+        let kind =
             crate::translation_phases::semantic_analysis::SemanticErrorKind::LiteralConversion(
                 text,
-            ),
-            source.expression.source_vectors,
-            None,
-            None,
-        );
+            );
+        // Clang reports it whether or not its graph reaches the code (no
+        // `DiagRuntimeBehavior`), but only in the association a `_Generic`
+        // selects, which waits for the selection; a statement expression's
+        // statements are full expressions of their own, which the
+        // selections around it do not hold.
+        if clang && !anywhere && self.functions.generic_selections != 0 {
+            self.hold_selected_warning(DiagnosticGroup::LiteralConversion, kind, place);
+        } else {
+            self.group_diagnostic(DiagnosticGroup::LiteralConversion, kind, place, None, None);
+        }
     }
 
     /// Diagnoses suspicious but valid C null pointer constants. Parentheses
@@ -1028,6 +1118,26 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             self.bool_conversion_nonnull(info.expression, site);
         } else {
             self.gcc_address_warning(info.expression, Some(site));
+        }
+    }
+
+    /// [`Self::boolean_conversion_warning`] of an operand taken as a truth
+    /// value (a condition, or an operand of `!`, `&&` or `||`), and Clang's
+    /// `-Wliteral-conversion` of a floating literal there other than 0 or 1,
+    /// which Clang gives whether or not the code runs; a `?:` condition's
+    /// (`conditional`) also in an operand Clang does not evaluate.
+    /// C99: §6.3.1.2 paragraph 1, p. 43; PDF p. 55.
+    pub(in crate::translation_phases::semantic_analysis) fn truth_value_warning(
+        &mut self,
+        info: ExpressionInfo<'tu>,
+        site: SourceVectors,
+        conditional: bool,
+    ) {
+        self.boolean_conversion_warning(info, site);
+        // Only where a constant check may warn, as not under `-w`.
+        if self.implicit_conversions.constant {
+            let bool_type = self.types.scalar(Scalar::Bool);
+            self.checked_literal_conversion(bool_type, info, conditional);
         }
     }
 

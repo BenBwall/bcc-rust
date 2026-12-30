@@ -1,0 +1,28 @@
+sema-conversion-sign-compare-clang.c:26:31: warning: comparison of integers of different signs: 'char' and 'unsigned int' [-Wsign-compare]
+   26 | int p17836(char t) { return t == 4294967295u; }
+      |                             ~ ^  ~~~~~~~~~~~
+sema-conversion-sign-compare-clang.c:27:27: warning: implicit conversion from 'unsigned int' to 'char' changes value from 4294967295 to -1 [-Wconstant-conversion]
+   27 | void p17837(void) { g_c = 0xffffffffu; }
+      |                           ^~~~~~~~~~~
+sema-conversion-sign-compare-clang.c:28:38: warning: comparison of integers of different signs: 'signed char' and 'unsigned int' [-Wsign-compare]
+   28 | int p17998(signed char t) { return t == 4294967295u; }
+      |                                    ~ ^  ~~~~~~~~~~~
+sema-conversion-sign-compare-clang.c:29:28: warning: implicit conversion from 'unsigned int' to 'signed char' changes value from 4294967295 to -1 [-Wconstant-conversion]
+   29 | void p17999(void) { g_sc = 0xffffffffu; }
+      |                            ^~~~~~~~~~~
+sema-conversion-sign-compare-clang.c:30:32: warning: comparison of integers of different signs: 'short' and 'unsigned int' [-Wsign-compare]
+   30 | int p18322(short t) { return t == 4294967295u; }
+      |                              ~ ^  ~~~~~~~~~~~
+sema-conversion-sign-compare-clang.c:31:27: warning: implicit conversion from 'unsigned int' to 'short' changes value from 4294967295 to -1 [-Wconstant-conversion]
+   31 | void p18323(void) { g_s = 0xffffffffu; }
+      |                           ^~~~~~~~~~~
+sema-conversion-sign-compare-clang.c:32:30: warning: comparison of integers of different signs: 'int' and 'unsigned int' [-Wsign-compare]
+   32 | int p18646(int t) { return t == 4294967295u; }
+      |                            ~ ^  ~~~~~~~~~~~
+sema-conversion-sign-compare-clang.c:34:35: warning: comparison of integers of different signs: 'unsigned int' and 'int' [-Wsign-compare]
+   34 | int p18754(unsigned t) { return t == -1; }
+      |                                 ~ ^  ~~
+sema-conversion-sign-compare-clang.c:36:40: warning: comparison of integers of different signs: 'unsigned long' and 'int' [-Wsign-compare]
+   36 | int p19078(unsigned long t) { return t == -1; }
+      |                                      ~ ^  ~~
+9 warnings generated.
