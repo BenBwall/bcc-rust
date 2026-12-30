@@ -963,6 +963,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         expression: &'tu Expression<'tu>,
         site: super::exceptional_constants::ConstantSite,
     ) {
+        _ = self
+            .constant_roots
+            .insert(std::ptr::from_ref(expression).addr());
         self.work.push(Work::ConstantContextEnd(site));
         self.work.push(Work::Expression(expression));
         self.work.push(Work::ConstantContext);

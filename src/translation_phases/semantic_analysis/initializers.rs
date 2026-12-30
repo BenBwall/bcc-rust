@@ -944,13 +944,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         // Clang's `CheckForConstantInitializer` takes what its evaluator
         // folds, a read of a `const` object included, with no report.
         // C99: §6.6 paragraph 10, p. 96; PDF p. 108.
-        if info.constant == ConstantClass::None
+        // The folded value then passes the checks of a constant's.
+        let info = if info.constant == ConstantClass::None
             && self.arithmetic(target)
             && let Some(value) = self.clang_constant_fold_value(e)
             && self.record_folded_value(e, value)
         {
-            return;
-        }
+            self.expression_info(e)
+        } else {
+            info
+        };
         self.report_exceptional_initializer(e, info);
         match self.gcc_comma_initializer(target, info, e, site) {
             | GccComma::Absent => self.check_static_value(target, info, e, bits),

@@ -35,6 +35,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.integers.push(None);
             return;
         }
+        if self.clang_folds_root(expression, info) {
+            return;
+        }
         if info.folding.exceptional() {
             self.evaluate_exceptional(expression, info);
             return;
@@ -111,22 +114,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
             }
             self.integers.push(info.integer);
-            return;
-        }
-        // Clang folds what it can evaluate, reading `const` objects
-        // (C99 §6.6p10); bounds apply their policy in `ArrayDone`.
-        if !info.ice
-            && !expression.recovered
-            && let Some(value) = self.clang_constant_fold(expression)
-        {
-            if self.runtime_bound {
-                _ = self
-                    .clang_folded_bounds
-                    .insert(std::ptr::from_ref(expression).addr());
-            } else if !self.tainted {
-                self.report_folded_constant(expression);
-            }
-            self.integers.push(Some(value));
             return;
         }
         if !self.context.configuration.gnu_extensions() && !self.valid_ice_operands(expression) {
@@ -319,12 +306,75 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
-    /// ICE operand restrictions apply even in an unselected conditional arm.
-    /// Cache by syntax identity and immediate-floating-cast context so deep
-    /// conditionals do not repeatedly validate their descendants.
-    /// C99: §6.6p6, p. 95; PDF p. 107.
-    /// Modeled constant builtin calls are an extension under §6.6p10,
-    /// p. 96; PDF p. 108.
+    /// Clang's value of the root `expression` of a constant context, under
+    /// Clang's rules, when it is no integer constant expression to Clang:
+    /// its evaluator's fold of the whole expression, reading `const`
+    /// objects, or none at all (C99 §6.6p10, p. 96; PDF p. 108). The fold
+    /// draws `-pedantic`'s report where its evaluation notes a read, and,
+    /// for an integer constant expression (a builtin call Clang evaluates),
+    /// only then and never as a `case` value; `ArrayDone` decides a bound's.
+    /// Returns whether it pushed the value. Where bcc cannot tell Clang's
+    /// verdict and its fold fails, the other ways of evaluation stay.
+    fn clang_folds_root(
+        &mut self,
+        expression: &'tu Expression<'tu>,
+        info: super::ExpressionInfo<'tu>,
+    ) -> bool {
+        use super::clang_constants::Ice;
+        if info.ice
+            || expression.recovered
+            || self.context.configuration.compiler_identity().rules()
+                != crate::configuration::RuleSet::Clang
+            || !self.context.configuration.folds_exceptional_constants()
+            || self.integer_type(info.ty).is_none()
+            || self.constant_site == super::exceptional_constants::ConstantSite::StaticAssertion
+                && self.pointer_like(info)
+            || !self
+                .constant_roots
+                .contains(&std::ptr::from_ref(expression).addr())
+        {
+            return false;
+        }
+        let ice = self.clang_ice(expression);
+        // An exceptional integer constant expression keeps its own path.
+        if ice == Ice::Constant && info.folding.exceptional() {
+            return false;
+        }
+        let value = if self.runtime_bound {
+            self.clang_bound_fold(expression)
+        } else {
+            self.clang_constant_fold(expression)
+        };
+        let Some(value) = value else {
+            if ice == Ice::Not {
+                self.integers.push(None);
+                return true;
+            }
+            return false;
+        };
+        // Clang folds no negative bound: the array stays variable length
+        // (`Sema::BuildArrayType` folds only a size `checkArraySize` finds
+        // nonnegative). C99: §6.7.5.2 paragraph 4, p. 116; PDF p. 128.
+        if self.runtime_bound && ice != Ice::Constant && value.to_i128().is_some_and(|v| v < 0) {
+            self.integers.push(None);
+            return true;
+        }
+        if ice == Ice::Constant
+            && (self.runtime_bound
+                || self.constant_site == super::exceptional_constants::ConstantSite::CaseLabel
+                || self.clang_fold_note(expression).is_none())
+        {
+        } else if self.runtime_bound {
+            _ = self
+                .clang_folded_bounds
+                .insert(std::ptr::from_ref(expression).addr());
+        } else if !self.tainted {
+            self.report_folded_constant(expression);
+        }
+        self.integers.push(Some(value));
+        true
+    }
+
     /// Whether `e` converts an address to an integer type: Clang's
     /// evaluator computes nothing with that value (`(long)&g != 0`).
     /// C99: §6.3.2.3 paragraph 6, p. 47; PDF p. 59.
@@ -342,6 +392,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             && self.pointer_like(self.expression_info(operand_expression))
     }
 
+    /// ICE operand restrictions apply even in an unselected conditional arm.
+    /// Cache by syntax identity and immediate-floating-cast context so deep
+    /// conditionals do not repeatedly validate their descendants.
+    /// C99: §6.6p6, p. 95; PDF p. 107.
+    /// Modeled constant builtin calls are an extension under §6.6p10,
+    /// p. 96; PDF p. 108.
     pub(super) fn valid_ice_operands(&mut self, expression: &'tu Expression<'tu>) -> bool {
         let mut work = super::ArenaVec::new_in(self.scratch);
         let mut values = super::ArenaVec::new_in(self.scratch);
@@ -1145,7 +1201,7 @@ impl Integer {
     }
 
     /// C99: §6.3.1.1p2, pp. 42-43; PDF pp. 54-55.
-    fn promote(self) -> Self {
+    pub(super) fn promote(self) -> Self {
         if self.bits < 32 {
             Self::int(self.value)
         } else {

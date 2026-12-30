@@ -541,6 +541,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// Clang walks into it only in its own type.
     /// C99: §6.5.15p4, p. 90; PDF p. 102; §6.5.17p2, p. 94; PDF p. 106.
     fn clang_constant_conversions(&mut self, narrowing: Narrowing, e: &'tu Expression<'tu>) {
+        // Clang reports through `DiagRuntimeBehavior`, which says nothing
+        // where C asks for a constant (`ConstantEvaluated`: an array bound,
+        // an enumerator, a `case` label), as measured on Clang 23.
+        // C99: §6.6 paragraph 2, p. 95; PDF p. 107.
+        if self.constant_contexts != 0 {
+            return;
+        }
         let e = self.selected_operand(e);
         if self.context.configuration.compiler_identity().rules()
             == crate::configuration::RuleSet::Clang
@@ -610,9 +617,69 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// initialization. Only Clang's identities (Clang and clang-cl)
     /// tell the two apart; the others that take this path report both as a
     /// value that loses bits.
+    /// The value an assignment's constant check reads in `e`: its integer
+    /// constant, or under Clang's rules what Clang's evaluator
+    /// (`EvaluateAsInt`) finds where typing folded nothing, reading `const`
+    /// objects, their members and elements (a builtin call reading one is
+    /// an integer constant expression to Clang).
+    /// C99: §6.6 paragraph 10, p. 96; PDF p. 108.
+    fn assignment_constant(&mut self, e: &'tu Expression<'tu>) -> Option<super::Integer> {
+        let value = match self.expression_info(e).integer {
+            | Some(value) => Some(value),
+            | None if self.context.configuration.compiler_identity().rules()
+                == crate::configuration::RuleSet::Clang
+                && self.context.configuration.folds_exceptional_constants()
+                && !e.recovered =>
+                if matches!(e.kind, E::Call { .. }) {
+                    match self.clang_integer_constant(e) {
+                        | super::clang_constants::ClangConstant::Value(value) => Some(value),
+                        | _ => None,
+                    }
+                } else {
+                    self.clang_constant_fold(e)
+                },
+            | None => None,
+        };
+        value.filter(|value| value.wide.is_none())
+    }
+
+    /// [`Self::assignment_constant`] as the assignment's check asks it,
+    /// recording a value only Clang's fold finds for the walk.
+    fn checked_assignment_constant(&mut self, e: &'tu Expression<'tu>) -> Option<super::Integer> {
+        let value = self.assignment_constant(e);
+        if value.is_some() && self.expression_info(e).integer.is_none() {
+            _ = self.assignment_folds.insert(std::ptr::from_ref(e).addr());
+        }
+        value
+    }
+
+    /// Where Clang points at `e` (`getExprLoc`): a binary operator's
+    /// operator, a member's name, and a subscript's array operand.
+    fn clang_conversion_site(&self, mut e: &'tu Expression<'tu>) -> SourceVectors {
+        loop {
+            match e.kind {
+                | E::Binary {
+                    operator: B::Subscript,
+                    left_expression,
+                    right_expression,
+                } => {
+                    e = if self.pointer_like(self.expression_info(right_expression)) {
+                        right_expression
+                    } else {
+                        left_expression
+                    };
+                },
+                | E::DirectMember { member, .. } | E::IndirectMember { member, .. } =>
+                    return member.source_vectors,
+                | E::Binary { .. } => return e.operator_source_vectors.unwrap_or(e.source_vectors),
+                | _ => return e.source_vectors,
+            }
+        }
+    }
+
     fn clang_constant_conversion(&mut self, narrowing: Narrowing, e: &'tu Expression<'tu>) {
         let info = self.expression_info(e);
-        let Some(value) = info.integer.filter(|value| value.wide.is_none()) else {
+        let Some(value) = self.checked_assignment_constant(e) else {
             return;
         };
         let Some((source_bits, source_signed)) = self.integer_type(info.ty) else {
@@ -682,11 +749,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             "implicit conversion from '{from}' to '{to}' changes value from {value} to {kept}"
         );
         let name = self.context.string_cache.intern(text);
-        // Clang points at a binary operator's operator (`getExprLoc`).
-        let site = match e.kind {
-            | E::Binary { .. } => e.operator_source_vectors.unwrap_or(e.source_vectors),
-            | _ => e.source_vectors,
-        };
+        let site = self.clang_conversion_site(e);
         if same_width && self.functions.current.is_some() {
             // A `__builtin_choose_expr` drops its other operand now, and a
             // `_Generic` its others once they are all typed.

@@ -119,7 +119,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// C99: §6.6 paragraphs 3, 4 and 6, p. 95; PDF p. 107.
     pub(super) fn clang_integer_constant(&mut self, e: &'tu Expression<'tu>) -> ClangConstant {
         match self.clang_ice(e) {
-            | Ice::Constant => match self.constant_context_value(e) {
+            | Ice::Constant => match self
+                .constant_context_value(e)
+                .or_else(|| self.clang_constant_fold(e))
+            {
                 | Some(value) => ClangConstant::Value(value),
                 | None => ClangConstant::Unknown,
             },
@@ -172,8 +175,30 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
+    /// Whether Clang takes `e` for an integer constant expression
+    /// ([`Self::clang_ice`]): a builtin call reading `const`
+    /// objects is one (`CheckEvalInICE`), which Clang folds with no report.
+    pub(super) fn clang_ice_value(&mut self, e: &'tu Expression<'tu>) -> bool {
+        self.context.configuration.compiler_identity().rules()
+            == crate::configuration::RuleSet::Clang
+            && self.context.configuration.folds_exceptional_constants()
+            && self.clang_ice(e) == Ice::Constant
+    }
+
     /// [`Self::clang_constant_fold`] of an expression of any type: its
     /// value as Clang's evaluator computes it in a constant context.
+    /// [`Self::clang_constant_fold`] where Clang folds an array bound: an
+    /// evaluation that met an operation C leaves undefined is refused
+    /// (`1 << 32`, a minimum over -1 read from `const` objects), as Clang's
+    /// bound keeps a variable length array, measured on Clang 23.
+    /// C99: §6.5 paragraph 5, p. 67; PDF p. 79.
+    pub(super) fn clang_bound_fold(&mut self, e: &'tu Expression<'tu>) -> Option<Integer> {
+        let outer = std::mem::replace(&mut self.functions.emission.fold_undefined, false);
+        let value = self.clang_constant_fold(e);
+        let undefined = std::mem::replace(&mut self.functions.emission.fold_undefined, outer);
+        value.filter(|_| !undefined)
+    }
+
     pub(super) fn clang_constant_fold_value(&mut self, e: &'tu Expression<'tu>) -> Option<Value> {
         if !self.context.configuration.folds_exceptional_constants()
             || self.context.configuration.compiler_identity().rules()
@@ -192,10 +217,25 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// `note_invalid_subexpr_in_const_expr` as the location).
     /// C99: §6.6 paragraph 10, p. 96; PDF p. 108.
     pub(super) fn clang_fold_site(&self, e: &'tu Expression<'tu>) -> SourceVectors {
+        self.clang_fold_note(e).unwrap_or(e.source_vectors)
+    }
+
+    /// The first read Clang's evaluation of `e` notes, if any: an object
+    /// of a type other than an integer or enumeration, or a member or an
+    /// element ([`Self::clang_fold_site`]). Clang reports a fold where its
+    /// evaluation notes one, even of an integer constant expression.
+    /// C99: §6.6 paragraph 10, p. 96; PDF p. 108.
+    pub(super) fn clang_fold_note(&self, e: &'tu Expression<'tu>) -> Option<SourceVectors> {
         let mut work = ArenaVec::new_in(self.scratch);
         work.push(e);
         while let Some(e) = work.pop() {
+            // A query, and a `?:` on one, is evaluated apart, noting nothing
+            // (`FoldConstant`).
+            if self.constant_query_call(e) {
+                continue;
+            }
             match e.kind {
+                | E::Conditional(c) if self.constant_query_condition(c.condition_expression) => {},
                 | E::Parenthesized { expression } => work.push(expression),
                 | E::Identifier(_) => {
                     let info = self.expression_info(e);
@@ -208,7 +248,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         )
                         && self.integer_type(info.ty).is_none()
                     {
-                        return e.source_vectors;
+                        return Some(e.source_vectors);
                     }
                 },
                 | E::DirectMember { .. }
@@ -216,7 +256,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | E::Binary {
                     operator: B::Subscript,
                     ..
-                } => return e.source_vectors,
+                } => return Some(e.source_vectors),
                 // An address, or an operand not evaluated, reads nothing.
                 | E::Unary {
                     operator: U::AddressOf,
@@ -243,10 +283,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     work.push(c.then_expression);
                     work.push(c.condition_expression);
                 },
+                | E::Call { arguments, .. } => work.extend(arguments.iter().rev().copied()),
                 | _ => {},
             }
         }
-        e.source_vectors
+        None
     }
 
     /// `CheckICE` of `e` in C, kept per expression.
@@ -531,7 +572,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         {
             return self.object_size_in_ice(arguments.as_slice());
         }
-        if self.constant_context_value(e).is_some() {
+        // `CheckEvalInICE` evaluates the call, reading `const` objects.
+        if self.constant_context_value(e).is_some()
+            || (matches!(e.kind, E::Call { .. }) && self.clang_constant_fold(e).is_some())
+        {
             return Ice::Constant;
         }
         if self.may_fold(e) {
@@ -582,13 +626,76 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         Ice::Unknown
     }
 
+    /// Whether `e` reads an object through `*`, `->` or a pointer's
+    /// subscript, outside `sizeof` and `_Alignof`.
+    fn reads_through_pointer(&self, e: &'tu Expression<'tu>) -> bool {
+        let mut work = ArenaVec::new_in(self.scratch);
+        work.push(e);
+        while let Some(e) = work.pop() {
+            match e.kind {
+                | E::Unary {
+                    operator: U::Indirection,
+                    ..
+                }
+                | E::IndirectMember { .. } => return true,
+                | E::Binary {
+                    operator: B::Subscript,
+                    left_expression,
+                    right_expression,
+                } => {
+                    if self.pointer_typed(left_expression) || self.pointer_typed(right_expression) {
+                        return true;
+                    }
+                    work.push(left_expression);
+                    work.push(right_expression);
+                },
+                | E::Parenthesized { expression } => work.push(expression),
+                | E::Unary {
+                    operand_expression, ..
+                }
+                | E::Cast {
+                    operand_expression, ..
+                } => work.push(operand_expression),
+                | E::Binary {
+                    left_expression,
+                    right_expression,
+                    ..
+                } => {
+                    work.push(left_expression);
+                    work.push(right_expression);
+                },
+                | E::DirectMember {
+                    base_expression, ..
+                } => work.push(base_expression),
+                | _ => {},
+            }
+        }
+        false
+    }
+
+    /// Whether `e` has a pointer type, an array's decayed value excluded.
+    fn pointer_typed(&self, e: &'tu Expression<'tu>) -> bool {
+        matches!(
+            self.types.nodes[self.types.non_atomic(self.expression_info(e).ty).index],
+            super::types::TypeKind::Pointer(_)
+        )
+    }
+
+    /// Whether typing gives `__builtin_object_size(&array[i])` the size
+    /// [`Self::element_address_size`] finds: where C asks for a constant, or
+    /// outside a function. In a function's code Clang's control-flow graph
+    /// folds no condition on it, as measured on Clang 23.
+    pub(super) const fn sizes_element_addresses(&self) -> bool {
+        self.constant_contexts != 0 || self.functions.current.is_none()
+    }
+
     /// The bytes from `&array[index]` to the end of `array`, a declared
     /// array of known size, when the index folds (a `const` object's
     /// included) but bcc's object sizes do not read it: Clang's evaluator
     /// sizes it as for a constant index, whatever the mode, the array being
     /// the closest subobject.
     /// GNU extension: GCC manual, "Object Size Checking".
-    fn element_address_size(&mut self, pointer: &'tu Expression<'tu>) -> Option<i128> {
+    pub(super) fn element_address_size(&mut self, pointer: &'tu Expression<'tu>) -> Option<i128> {
         let E::Unary {
             operator: U::AddressOf,
             operand_expression,
@@ -620,7 +727,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         };
         let size = i128::from(self.types.layout(ty)?.size);
         let element = i128::from(self.types.layout(element)?.size);
-        let index = self.folded_integer(right_expression)?.to_i128()?;
+        // In a function's code Clang's evaluator reads no index through a
+        // pointer, as measured on Clang 23.
+        if !self.sizes_element_addresses() && self.reads_through_pointer(right_expression) {
+            return None;
+        }
+        // Clang's evaluator reads a `const` object's element for the index.
+        let index = self
+            .folded_integer(right_expression)
+            .or_else(|| self.clang_constant_fold(right_expression))?
+            .to_i128()?;
         let offset = index.checked_mul(element)?;
         (0..=size).contains(&offset).then_some(size - offset)
     }

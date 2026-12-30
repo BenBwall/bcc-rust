@@ -193,8 +193,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         let outer = self.begin_memo();
         let previous = std::mem::replace(&mut self.functions.emission.ignore_side_effects, false);
         let fold = std::mem::replace(&mut self.functions.emission.constant_fold, true);
+        let undefined = std::mem::replace(&mut self.functions.emission.fold_undefined, false);
         let value = self.evaluate_value(expression, 0);
         self.functions.emission.constant_fold = fold;
+        // A nested fold's note counts toward the fold holding it.
+        self.functions.emission.fold_undefined |= undefined;
         self.functions.emission.ignore_side_effects = previous;
         let emission = &mut self.functions.emission;
         emission.depth_cut = outer.0;
@@ -432,6 +435,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
 
     fn compute_value(&mut self, expression: &'tu Expression<'tu>, depth: u32) -> Option<Value> {
         let info = self.expression_info(expression);
+        // Clang's evaluator notes an operation C leaves undefined and goes
+        // on (`HandleOverflow`); an array bound then refuses the fold.
+        // C99: §6.5 paragraph 5, p. 67; PDF p. 79.
+        if self.functions.emission.constant_fold && info.folding.exceptional() {
+            self.functions.emission.fold_undefined = true;
+        }
         // An unknown constant query emits zero, but Clang's evaluator may
         // leave the control condition unfolded. Recompute around queries.
         if info.constant == ConstantClass::Arithmetic
@@ -612,6 +621,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         | Value::Integer(value) => self
                             .wide
                             .unary(value, operator)
+                            .or_else(|| {
+                                // A signed minimum's negation wraps to itself
+                                // in a constant fold, noted as undefined.
+                                // C99: §6.5 paragraph 5, p. 67; PDF p. 79.
+                                if !self.functions.emission.constant_fold
+                                    || operator != UnaryOperator::Minus
+                                {
+                                    return None;
+                                }
+                                self.functions.emission.fold_undefined = true;
+                                Some(value)
+                            })
                             .map(|value| self.converted_value(Value::Integer(value), expression)),
                         // `EvaluateAsRValue` also negates floating arithmetic
                         // whose operand is no constant expression, as for the
@@ -700,7 +721,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | ExpressionType::Call {
                 function_expression,
                 arguments,
-            } if self.functions.emission.ignore_side_effects
+            } if (self.functions.emission.ignore_side_effects
+                || self.functions.emission.constant_fold)
                 && self.context.configuration.compiler_identity().rules()
                     == crate::configuration::RuleSet::Clang
                 && matches!(
@@ -712,7 +734,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | ExpressionType::Call {
                 function_expression,
                 arguments,
-            } => self.builtin_value(function_expression, arguments.as_slice(), depth),
+            } => self
+                .builtin_value(function_expression, arguments.as_slice(), depth)
+                .or_else(|| {
+                    // A builtin typing folded on constant operands (`strcmp`
+                    // of literals) Clang's fold evaluates too.
+                    self.functions
+                        .emission
+                        .constant_fold
+                        .then_some(info.integer)
+                        .flatten()
+                        .map(Value::Integer)
+                }),
             | ExpressionType::Generic(_) | ExpressionType::Builtin(_) => info
                 .selected_expression
                 .filter(|selected| !std::ptr::eq(*selected, expression))
@@ -937,6 +970,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         .then(|| left.wrapping_shift(operator, right))
                         .flatten()
                         .map(|(value, _)| value)
+                })
+                .or_else(|| {
+                    // A constant fold goes past an undefined operation with
+                    // Clang's value, noting it.
+                    if !self.functions.emission.constant_fold {
+                        return None;
+                    }
+                    let value = self.clang_undefined_binary(operator, left, right)?;
+                    self.functions.emission.fold_undefined = true;
+                    Some(value)
                 })
                 .map(Value::Integer),
             // A constant context's fold compares floating values.

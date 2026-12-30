@@ -1421,28 +1421,48 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 let clang = self.context.configuration.compiler_identity().rules()
                     == crate::configuration::RuleSet::Clang
                     && self.context.configuration.folds_exceptional_constants();
+                // An integer constant expression to Clang (a builtin call it
+                // evaluates) is no variable length array, but a read its
+                // evaluation notes still draws the warning.
+                let clang_ice = clang && !info.ice && self.clang_ice_value(expression);
+                let noted = clang_ice && self.clang_fold_note(expression).is_some();
                 // A value Clang's fold reads from a `const` object (C99
                 // §6.6p10, p. 96; PDF p. 108).
                 let read = clang
+                    && !clang_ice
                     && (self
                         .clang_folded_bounds
                         .contains(&std::ptr::from_ref(expression).addr())
-                        || (info.integer.is_some() && !info.folding.exceptional()));
-                if value.is_some()
+                        || (info.integer.is_some() && !info.folding.exceptional()))
+                    && !info.ice;
+                // Whether a warning says the bound was folded.
+                let mut folded = false;
+                if value.is_some() && (noted || (clang_ice && info.folding.exceptional())) {
+                    folded = true;
+                    // Reported where the evaluation notes the read, else
+                    // at the bound (an overflow's note is another).
+                    let site = self.clang_fold_site(expression);
+                    self.error(SemanticErrorKind::FoldedArrayBound, site, None, None);
+                } else if value.is_some()
                     && !read
+                    && !clang_ice
                     && (info.folding.exceptional()
                         || (info.integer.is_none()
                             && self.context.configuration.folds_exceptional_constants()))
                     && self.context.configuration.compiler_identity().rules()
                         == crate::configuration::RuleSet::Clang
                 {
-                    // Clang folds these in every scope, as a warning says.
-                    self.error(SemanticErrorKind::FoldedArrayBound, name, None, None);
+                    // Clang folds these in every scope, as a warning at the
+                    // bound says.
+                    folded = true;
+                    let site = self.clang_fold_site(expression);
+                    self.error(SemanticErrorKind::FoldedArrayBound, site, None, None);
                 } else if value.is_some()
                     && !info.ice
                     && (info.folded_address() || self.clang_folds_comma(expression) || read)
                 {
                     if fold_bounds {
+                        folded = true;
                         self.error(SemanticErrorKind::FoldedArrayBound, name, None, None);
                     } else {
                         value = None;
@@ -1480,8 +1500,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         while let ExpressionType::Parenthesized { expression, .. } = literal.kind {
                             literal = expression;
                         }
+                        // Clang says nothing of a zero it folded.
                         if !matches!(literal.kind, ExpressionType::Constant(Constant::Integer(_)))
                             && !self.tainted
+                            && (!clang || !folded)
                         {
                             self.report_extension(
                                 crate::configuration::Feature::ZeroLengthArrays,
@@ -2620,6 +2642,14 @@ struct Analyzer<'a, 'tu, 's> {
     /// ([`Self::clang_constant_fold`]): a file-scope or static array's is
     /// a constant, with a warning, and any other's is variable length.
     clang_folded_bounds:      ArenaSet<'s, usize>,
+    /// The expressions constant contexts evaluate whole
+    /// ([`Self::constant_expression`]): Clang folds such a root or none of
+    /// it.
+    constant_roots:           ArenaSet<'s, usize>,
+    /// The operands whose constant an assignment's conversion check found
+    /// only by Clang's fold ([`Self::assignment_constant`]), by address:
+    /// the implicit conversion walk leaves them to it.
+    assignment_folds:         ArenaSet<'s, usize>,
     /// Where each compound literal begins, by its type name's abstract
     /// declarator: Clang reports a bound it folds there.
     compound_literal_sites:   ArenaMap<'s, usize, SourceVectors>,

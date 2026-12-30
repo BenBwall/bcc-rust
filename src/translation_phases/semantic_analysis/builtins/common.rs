@@ -358,6 +358,20 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     },
                     | super::super::ObjectSize::Unknown if pure && gcc_subobject =>
                         self.gcc_subobject_bound(args[0], mode),
+                    // Where C asks for a constant, or outside a function,
+                    // Clang's evaluator sizes `&array[i]` whose index it
+                    // folds from `const` objects (`*p` through a `const`
+                    // pointer included).
+                    | super::super::ObjectSize::Unknown
+                        if pure
+                            && mode <= 3
+                            && self.context.configuration.compiler_identity().rules()
+                                == crate::configuration::RuleSet::Clang
+                            && self.sizes_element_addresses()
+                            && let Some(size) = self
+                                .element_address_size(args[0])
+                                .and_then(|size| u64::try_from(size).ok()) =>
+                        super::super::ObjectSize::Constant(size),
                     | super::super::ObjectSize::Unknown =>
                         super::super::ObjectSize::Constant(if mode >= 2 { 0 } else { u64::MAX }),
                     | size => size,
