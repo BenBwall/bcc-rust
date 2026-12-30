@@ -1275,11 +1275,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let Some((bits, signed)) = self.integer_type(switch.ty) else {
             return;
         };
-        let Some(lower) = lower.and_then(|e| self.case_value(e, bits, signed)) else {
+        let Some(lower) = lower.and_then(|e| self.folded_case_value(e, bits, signed)) else {
             return;
         };
         let range = upper.is_some();
-        let Some(upper) = upper.map_or(Some(lower), |e| self.case_value(e, bits, signed)) else {
+        let Some(upper) = upper.map_or(Some(lower), |e| self.folded_case_value(e, bits, signed))
+        else {
             return;
         };
         if !range {
@@ -1325,6 +1326,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             .then_some(info.integer)
             .flatten()
             .map(|v| self.wide.convert(v, bits, signed))
+    }
+
+    /// [`Self::case_value`], or under Clang's rules the value Clang folds
+    /// where the expression is no integer constant expression.
+    /// C99: §6.6 paragraph 10, p. 96; PDF p. 108.
+    fn folded_case_value(
+        &mut self,
+        e: &'tu Expression<'tu>,
+        bits: u32,
+        signed: bool,
+    ) -> Option<super::Integer> {
+        self.case_value(e, bits, signed).or_else(|| {
+            self.clang_constant_fold(e)
+                .map(|value| self.wide.convert(value, bits, signed))
+        })
     }
 
     /// Sort once at switch exit rather than scanning preceding cases for each

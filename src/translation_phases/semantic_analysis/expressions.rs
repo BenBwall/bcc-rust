@@ -164,6 +164,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     } else if binding.kind == BindingKind::Object
                         && binding.value.is_some()
                         && self.context.configuration.gnu_extensions()
+                        // Clang's evaluator reads no weak object, whose value
+                        // may be another definition's; GCC folds it.
+                        && !(self.context.configuration.compiler_identity().rules()
+                            == RuleSet::Clang
+                            && self.value_may_be_weak(index))
                     {
                         // Not a C99 constant expression (§6.6p6-8); GCC folds
                         // it, as §6.6p10 allows.

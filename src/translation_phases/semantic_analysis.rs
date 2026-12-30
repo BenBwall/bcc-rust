@@ -1375,6 +1375,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 if vector {
                     self.work.push(Work::VectorDeclaratorAttributes(d.kind));
                 }
+                let name = d
+                    .identifier()
+                    .map_or(d.source_vectors, |identifier| identifier.source_vectors);
                 for direct in d.kind {
                     if vector && matches!(direct, DirectDeclarator::Attributes(_)) {
                         continue;
@@ -1384,12 +1387,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         d.source_vectors,
                         parameter,
                         fold_bounds,
+                        name,
                     ));
                 }
             },
-            | Work::Direct(d, source, parameter, fold_bounds) =>
-                self.direct(d, source, parameter, fold_bounds),
-            | Work::ArrayDone(element, q, expression, source, errors_before, fold_bounds) => {
+            | Work::Direct(d, source, parameter, fold_bounds, name) =>
+                self.direct(d, source, parameter, fold_bounds, name),
+            | Work::ArrayDone(element, q, expression, source, errors_before, fold_bounds, name) => {
                 let mut value = self.integers.pop().flatten();
                 let info = self.expression_info(expression);
                 // C99 §6.7.5.2p4, pp. 116-117; PDF pp. 128-129:
@@ -1401,7 +1405,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 if !info.ice && info.assoc_barrier {
                     value = None;
                 }
+                let clang = self.context.configuration.compiler_identity().rules()
+                    == crate::configuration::RuleSet::Clang
+                    && self.context.configuration.folds_exceptional_constants();
+                // A value Clang's fold reads from a `const` object (C99
+                // §6.6p10, p. 96; PDF p. 108).
+                let read = clang
+                    && (self
+                        .clang_folded_bounds
+                        .contains(&std::ptr::from_ref(expression).addr())
+                        || (info.integer.is_some() && !info.folding.exceptional()));
                 if value.is_some()
+                    && !read
                     && (info.folding.exceptional()
                         || (info.integer.is_none()
                             && self.context.configuration.folds_exceptional_constants()))
@@ -1409,13 +1424,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         == crate::configuration::RuleSet::Clang
                 {
                     // Clang folds these in every scope, as a warning says.
-                    self.error(SemanticErrorKind::FoldedArrayBound, source, None, None);
+                    self.error(SemanticErrorKind::FoldedArrayBound, name, None, None);
                 } else if value.is_some()
                     && !info.ice
-                    && (info.folded_address() || self.clang_folds_comma(expression))
+                    && (info.folded_address() || self.clang_folds_comma(expression) || read)
                 {
                     if fold_bounds {
-                        self.error(SemanticErrorKind::FoldedArrayBound, source, None, None);
+                        self.error(SemanticErrorKind::FoldedArrayBound, name, None, None);
                     } else {
                         value = None;
                     }
@@ -2412,7 +2427,15 @@ enum Work<'tu, 's> {
     TypeNameDone(&'tu TypeName<'tu>, usize, usize),
     Declarator(Declarator<'tu>, TypeId, bool, bool),
     DeclaratorDone(Declarator<'tu>, TypeId, bool, bool),
-    Direct(&'tu DirectDeclarator<'tu>, SourceVectors, bool, bool),
+    /// A direct declarator of a declarator at `source`, which declares the
+    /// name at the last field (the declarator itself when abstract).
+    Direct(
+        &'tu DirectDeclarator<'tu>,
+        SourceVectors,
+        bool,
+        bool,
+        SourceVectors,
+    ),
     ArrayDone(
         TypeId,
         TypeQualifiers,
@@ -2420,6 +2443,7 @@ enum Work<'tu, 's> {
         SourceVectors,
         usize,
         bool,
+        SourceVectors,
     ),
     FunctionParameters(
         ArenaList<'tu, ParameterDeclaration<'tu>>,
@@ -2578,6 +2602,11 @@ struct Analyzer<'a, 'tu, 's> {
     /// which Clang compares with a redeclaration's
     /// ([`Self::merge_redeclared_convention`]).
     written_conventions:      ArenaSet<'s, usize>,
+    /// The array bounds Clang's fold of a `const` object's value, not an
+    /// integer constant expression, gave a value
+    /// ([`Self::clang_constant_fold`]): a file-scope or static array's is
+    /// a constant, with a warning, and any other's is variable length.
+    clang_folded_bounds:      ArenaSet<'s, usize>,
     /// The direct declarators (by address) whose convention applied to a
     /// pointee before the pointer was built
     /// ([`Self::pointee_conventions`]).

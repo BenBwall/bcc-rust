@@ -28,9 +28,9 @@ sema-extension-pedantic-clang.c:28:27: warning: 'typedef redefinition' is a C11 
 sema-extension-pedantic-clang.c:30:52: warning: 'structure with a flexible array member nested in a structure' is a GNU extension [-Wpedantic]
    30 | __extension__ struct loud_nested { struct flexible f; int z; };
       |                                                    ^
-sema-extension-pedantic-clang.c:31:37: warning: expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+sema-extension-pedantic-clang.c:31:26: warning: variable length array folded to constant array as an extension [-Wgnu-folding-constant]
    31 | __extension__ static int loud_bound[(int)(1.0 + 1)];
-      |                                     ^~~~~~~~~~~~~~
+      |                          ^~~~~~~~~~
 sema-extension-pedantic-clang.c:34:45: warning: 'flexible array member in a union' is a GNU extension [-Wpedantic]
    34 | union loud_union { int n; __extension__ int a[]; };
       |                                             ^

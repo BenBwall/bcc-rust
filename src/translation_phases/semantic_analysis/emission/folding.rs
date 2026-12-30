@@ -179,6 +179,29 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         value
     }
 
+    /// Clang's `Expr::EvaluateAsRValue` where C asks for a constant and the
+    /// expression is none (`Sema::VerifyIntegerConstantExpression`, a
+    /// folded array bound, a static initializer): side effects count, a
+    /// `const` object is read through a `const` pointer to it, and floating
+    /// arithmetic and comparisons are computed. Nothing found is memoized,
+    /// since code generation folds less.
+    /// C99: §6.6 paragraph 10, p. 96; PDF p. 108.
+    pub(in crate::translation_phases::semantic_analysis) fn evaluate_constant_fold(
+        &mut self,
+        expression: &'tu Expression<'tu>,
+    ) -> Option<Value> {
+        let outer = self.begin_memo();
+        let previous = std::mem::replace(&mut self.functions.emission.ignore_side_effects, false);
+        let fold = std::mem::replace(&mut self.functions.emission.constant_fold, true);
+        let value = self.evaluate_value(expression, 0);
+        self.functions.emission.constant_fold = fold;
+        self.functions.emission.ignore_side_effects = previous;
+        let emission = &mut self.functions.emission;
+        emission.depth_cut = outer.0;
+        emission.weak_read = outer.1;
+        value
+    }
+
     /// Keeps what [`Self::evaluate_ignoring_side_effects`] finds for each
     /// expression until [`Self::forget_ignoring_side_effects`], for a walk
     /// that asks of every operand of an expression.
@@ -336,6 +359,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         expression: &'tu Expression<'tu>,
         depth: u32,
     ) -> Option<Value> {
+        if self.functions.emission.constant_fold {
+            return self.compute_value(expression, depth);
+        }
         if self.functions.emission.ignore_side_effects {
             if !self.functions.emission.memoize_ignoring {
                 return self.compute_value(expression, depth);
@@ -487,12 +513,25 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 left_expression,
                 right_expression,
             } => {
-                let left = self.evaluate_value(left_expression, depth)?;
+                let mut left = self.evaluate_value(left_expression, depth)?;
                 let mut right = self.evaluate_value(right_expression, depth)?;
+                // A constant context's fold converts an integer operand of
+                // a floating one, as the usual arithmetic conversions do.
+                // C99: §6.3.1.8 paragraph 1, pp. 44-45; PDF pp. 56-57.
+                if self.functions.emission.constant_fold {
+                    match (left, right) {
+                        | (Value::Floating(_), Value::Integer(_)) =>
+                            right = self.cast_to(right, self.expression_info(left_expression).ty)?,
+                        | (Value::Integer(_), Value::Floating(_)) =>
+                            left = self.cast_to(left, self.expression_info(right_expression).ty)?,
+                        | _ => {},
+                    }
+                }
                 // `EvaluateAsRValue` computes floating arithmetic whose
                 // operand is no constant expression, as a comma's value.
                 // C99: §6.5.5-§6.5.6, pp. 82-84; PDF pp. 94-96.
-                if self.functions.emission.ignore_side_effects
+                if (self.functions.emission.ignore_side_effects
+                    || self.functions.emission.constant_fold)
                     && (matches!(left, Value::Floating(_)) || matches!(right, Value::Floating(_)))
                     && matches!(
                         operator,
@@ -596,6 +635,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | ExpressionType::Cast {
                 operand_expression, ..
             } => match self.evaluate_value(operand_expression, depth) {
+                // An address converted to an integer is no integer Clang's
+                // fold computes with (`(long)&g != 0`).
+                // C99: §6.3.2.3 paragraph 6, p. 47; PDF p. 59.
+                | Some(Value::Address(..) | Value::String(..) | Value::CastString(..))
+                    if self.functions.emission.constant_fold
+                        && self.integer_type(info.ty).is_some() =>
+                    None,
                 | Some(value) => self.cast_value(value, expression),
                 // A binary128 operand converted to `_Bool` needs only its
                 // truth (C99 §6.3.1.2p1, p. 43; PDF p. 55).
@@ -708,10 +754,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         &mut self,
         pointer: &'tu Expression<'tu>,
     ) -> Option<&'tu Expression<'tu>> {
-        // Only the warnings' evaluation: semantic analysis and code
-        // generation keep their own folds (a static initializer folds no
-        // such read).
-        if !self.functions.emission.ignore_side_effects {
+        // Only the warnings' evaluation and a constant context's fold:
+        // code generation keeps its own folds.
+        if !self.functions.emission.ignore_side_effects && !self.functions.emission.constant_fold {
             return None;
         }
         self.const_pointer_initializer(pointer)
@@ -894,6 +939,21 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         .map(|(value, _)| value)
                 })
                 .map(Value::Integer),
+            // A constant context's fold compares floating values.
+            // C99: §6.5.8 paragraph 6, p. 86; PDF p. 98; §6.5.9 paragraph
+            // 3, p. 86; PDF p. 98.
+            | (Value::Floating(left), Value::Floating(right))
+                if self.functions.emission.constant_fold
+                    && matches!(
+                        operator,
+                        B::Equal
+                            | B::NotEqual
+                            | B::LessThan
+                            | B::LessThanOrEqual
+                            | B::GreaterThan
+                            | B::GreaterThanOrEqual
+                    ) =>
+                Self::floating_comparison(operator, left, right).map(Value::Integer),
             | (Value::Address(a, x), Value::Address(b, y))
                 if a == b && matches!(operator, B::Equal | B::NotEqual) =>
                 Some(Value::Integer(Integer::int(i128::from(
@@ -1320,7 +1380,31 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         // indirection still to apply, innermost last.
         let mut expression = unparenthesized(expression);
         let mut steps = ArenaVec::new_in(self.scratch);
-        let (initializer, ty) = loop {
+        let (initializer, ty, base) = loop {
+            // A `const` pointer that `&object` initializes designates that
+            // object, for the warnings' evaluation and a constant context's
+            // fold ([`Self::const_pointer_target`]).
+            if !self.array_typed(expression)
+                && let Some(&step @ (Step::Index(_) | Step::First)) = steps.last()
+                && let Some(target) = self.const_pointer_target(expression)
+            {
+                if depth > DEPTH {
+                    return None;
+                }
+                let element = self.pointer_target(self.expression_info(expression).ty)?;
+                let (initializer, at, _) = self.object_place(target, depth + 1)?;
+                _ = steps.pop();
+                let index = match step {
+                    | Step::Index(index) => match self.evaluate_value(index, depth)? {
+                        | Value::Integer(index) => index.to_i128()?,
+                        | _ => return None,
+                    },
+                    | _ => 0,
+                };
+                let size = i128::from(self.types.layout(element)?.size);
+                let at = i128::from(at).checked_add(index.checked_mul(size)?)?;
+                break (initializer, element, u64::try_from(at).ok()?);
+            }
             match expression.kind {
                 | ExpressionType::Identifier(_) => {
                     let binding = self.expression_info(expression).binding?;
@@ -1337,20 +1421,27 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         .constant_aggregates
                         .get(&binding)
                         .copied()?;
-                    break (initializer, data.ty);
+                    break (initializer, data.ty, 0);
                 },
-                | ExpressionType::CompoundLiteral { initializer, .. } =>
-                    break (initializer, self.expression_info(expression).ty),
+                | ExpressionType::CompoundLiteral { initializer, .. } => {
+                    let ty = self.expression_info(expression).ty;
+                    // A file-scope compound literal has static storage, which
+                    // a constant context's fold reads only when `const`.
+                    // C99: §6.5.2.5 paragraph 6, p. 75; PDF p. 87.
+                    if self.functions.emission.constant_fold
+                        && self.functions.current.is_none()
+                        && !self.constant_object(ty)
+                    {
+                        return None;
+                    }
+                    break (initializer, ty, 0);
+                },
                 | ExpressionType::Binary {
                     operator: BinaryOperator::Subscript,
                     left_expression,
                     right_expression,
                 } => {
-                    let (array, index) = if self.array_typed(left_expression) {
-                        (left_expression, right_expression)
-                    } else {
-                        (right_expression, left_expression)
-                    };
+                    let (array, index) = self.subscript_base(left_expression, right_expression);
                     steps.push(Step::Index(index));
                     expression = unparenthesized(array);
                 },
@@ -1372,11 +1463,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             left_expression,
                             right_expression,
                         } => {
-                            let (array, index) = if self.array_typed(left_expression) {
-                                (left_expression, right_expression)
-                            } else {
-                                (right_expression, left_expression)
-                            };
+                            let (array, index) =
+                                self.subscript_base(left_expression, right_expression);
                             steps.push(Step::Index(index));
                             expression = unparenthesized(array);
                         },
@@ -1389,7 +1477,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | _ => return None,
             }
         };
-        let mut offset = 0_u64;
+        let mut offset = base;
         let mut ty = ty;
         while let Some(step) = steps.pop() {
             let qualifiers = ty.qualifiers;
@@ -1446,6 +1534,24 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | TypeKind::Array(element, _) => ty = element,
                 | _ => return false,
             }
+        }
+    }
+
+    /// The operand of a subscript, or of an addition under `*`, that the
+    /// other indexes: the array, else the pointer, else the left one.
+    /// C99: §6.5.2.1 paragraph 2, p. 70; PDF p. 82.
+    fn subscript_base(
+        &self,
+        left: &'tu Expression<'tu>,
+        right: &'tu Expression<'tu>,
+    ) -> (&'tu Expression<'tu>, &'tu Expression<'tu>) {
+        let pointer = |e| self.pointer_target(self.expression_info(e).ty).is_some();
+        if self.array_typed(left)
+            || (!self.array_typed(right) && (pointer(left) || !pointer(right)))
+        {
+            (left, right)
+        } else {
+            (right, left)
         }
     }
 
@@ -1608,7 +1714,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
 
     /// A defined `weak_import` object has a readable initializer even when
     /// an earlier declaration still makes its address weak.
-    fn value_may_be_weak(&mut self, binding: usize) -> bool {
+    pub(in crate::translation_phases::semantic_analysis) fn value_may_be_weak(
+        &mut self,
+        binding: usize,
+    ) -> bool {
         self.weak_at_horizon(binding, true)
     }
 

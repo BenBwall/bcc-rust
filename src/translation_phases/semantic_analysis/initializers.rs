@@ -89,6 +89,45 @@ use crate::{
 };
 
 impl<'tu, 's> Analyzer<'_, 'tu, 's> {
+    /// Gives the static initializer `e` the arithmetic `value` Clang's
+    /// evaluator folds it to, which its object stores; returns whether it
+    /// is one. The expression is the initializer's alone, so code
+    /// generation of functions sees no change.
+    fn record_folded_value(
+        &mut self,
+        e: &'tu Expression<'tu>,
+        value: super::emission::Value,
+    ) -> bool {
+        let Some(&index) = self.expression_indices.get(&std::ptr::from_ref(e).addr()) else {
+            return false;
+        };
+        let info = &mut self.expressions[index];
+        match value {
+            | super::emission::Value::Integer(integer) => info.integer = Some(integer),
+            | super::emission::Value::Floating(floating) => info.set_floating(Some(floating)),
+            | _ => return false,
+        }
+        info.constant = ConstantClass::Arithmetic;
+        true
+    }
+
+    /// The index an array designator selects: an integer constant
+    /// expression's value, or under Clang's rules what Clang folds where
+    /// the expression is none, which `-pedantic` reports.
+    /// C99: §6.7.8 paragraph 6, p. 125; PDF p. 137; §6.6 paragraph 10,
+    /// p. 96; PDF p. 108.
+    fn designator_index(&mut self, expression: &'tu Expression<'tu>) -> Option<u64> {
+        let info = self.expression_info(expression);
+        if info.ice {
+            return info.integer.and_then(Integer::to_u64);
+        }
+        let value = self.clang_constant_fold(expression)?;
+        if !self.tainted {
+            self.report_folded_constant(expression);
+        }
+        value.to_u64()
+    }
+
     /// Applies scalar assignment conversion and aggregate current-object rules.
     /// The returned type completes an array of unknown size from its highest
     /// initialized index. C99: §6.7.8p11-22, pp. 126-127; PDF pp. 138-139.
@@ -477,15 +516,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                                 | DesignatorType::Array(expression) => {
                                     let info = self.expression_info(expression.expression());
                                     unknown_designator |= self.types.unanalyzed(info.ty);
-                                    if !info.ice
-                                        || !matches!(
-                                            self.types.nodes[selected.index],
-                                            TypeKind::Array(..)
-                                        )
-                                    {
-                                        None
+                                    if matches!(
+                                        self.types.nodes[selected.index],
+                                        TypeKind::Array(..)
+                                    ) {
+                                        self.designator_index(expression.expression())
                                     } else {
-                                        info.integer.and_then(Integer::to_u64)
+                                        None
                                     }
                                 },
                                 | DesignatorType::Field(name) | DesignatorType::GnuField(name) =>
@@ -511,13 +548,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                                     unknown_designator |= self.types.unanalyzed(lower_info.ty)
                                         || self.types.unanalyzed(upper.ty);
                                     match (
-                                        lower_info.integer.and_then(Integer::to_u64),
-                                        upper.integer.and_then(Integer::to_u64),
+                                        self.designator_index(range.lower.expression()),
+                                        self.designator_index(range.upper.expression()),
                                     ) {
                                         | (Some(lower_index), Some(upper_index))
-                                            if lower_info.ice
-                                                && upper.ice
-                                                && lower_index <= upper_index
+                                            if lower_index <= upper_index
                                                 && matches!(
                                                     self.types.nodes[selected.index],
                                                     TypeKind::Array(..)
@@ -904,6 +939,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             self.function_records[function.id].static_label = true;
         }
         if self.named_constant_initializer(target, info, e) {
+            return;
+        }
+        // Clang's `CheckForConstantInitializer` takes what its evaluator
+        // folds, a read of a `const` object included, with no report.
+        // C99: §6.6 paragraph 10, p. 96; PDF p. 108.
+        if info.constant == ConstantClass::None
+            && self.arithmetic(target)
+            && let Some(value) = self.clang_constant_fold_value(e)
+            && self.record_folded_value(e, value)
+        {
             return;
         }
         self.report_exceptional_initializer(e, info);

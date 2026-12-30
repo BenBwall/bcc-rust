@@ -615,6 +615,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         source: SourceVectors,
         parameter: bool,
         fold_bounds: bool,
+        name: SourceVectors,
     ) {
         let mut base = self.take_type();
         match *direct {
@@ -678,6 +679,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         source,
                         self.semantic_errors,
                         fold_bounds,
+                        name,
                     ));
                     // A bound whose evaluation is exceptional is not an
                     // integer constant expression, so it is a variable length

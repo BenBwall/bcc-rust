@@ -30194,7 +30194,7 @@ gnu17-win-c00.c:80:0: [-Wconstant-conversion]
 gnu17-win-c00.c:88:0: [-Wfloat-overflow-conversion]
 gnu17-win-c00.c:94:0: [-Wfloat-overflow-conversion]
 gnu17-win-c00.c:96:0: error
-missed gnu17-win-c00.c:99:0: [-Wsign-conversion]
+gnu17-win-c00.c:99:0: [-Wsign-conversion]
 gnu17-win-c00.c:101:0: [-Wliteral-conversion]
 missed gnu17-win-c00.c:101:0: [-Wliteral-range]
 gnu17-win-c00.c:102:0: [-Wliteral-conversion]

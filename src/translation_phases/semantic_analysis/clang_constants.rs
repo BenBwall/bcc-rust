@@ -35,6 +35,7 @@ use crate::{
     builtins::BuiltinId,
     configuration::CStandard,
     translation_phases::{
+        SourceVectors,
         parsing::syntax::{
             BinaryOperator as B,
             Expression,
@@ -154,6 +155,98 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             | None if self.evaluation_refused(info.expression, false) => ClangConstant::None,
             | None => ClangConstant::Unknown,
         }
+    }
+
+    /// Clang's fold of `e` where C asks for an integer constant expression
+    /// and `e` is none (`Sema::VerifyIntegerConstantExpression`): its value
+    /// as `EvaluateAsRValue` computes it, which reads a `const` object that
+    /// is not `volatile` and whose initializer is constant, but not one
+    /// whose evaluation has a side effect. Under GCC's rules, and outside
+    /// the compiler identities, nothing is folded.
+    /// C99: §6.6 paragraph 10, p. 96; PDF p. 108.
+    pub(super) fn clang_constant_fold(&mut self, e: &'tu Expression<'tu>) -> Option<Integer> {
+        _ = self.integer_type(self.expression_info(e).ty)?;
+        match self.clang_constant_fold_value(e)? {
+            | Value::Integer(value) => Some(value),
+            | _ => None,
+        }
+    }
+
+    /// [`Self::clang_constant_fold`] of an expression of any type: its
+    /// value as Clang's evaluator computes it in a constant context.
+    pub(super) fn clang_constant_fold_value(&mut self, e: &'tu Expression<'tu>) -> Option<Value> {
+        if !self.context.configuration.folds_exceptional_constants()
+            || self.context.configuration.compiler_identity().rules()
+                != crate::configuration::RuleSet::Clang
+        {
+            return None;
+        }
+        self.evaluate_constant_fold(e)
+    }
+
+    /// Where Clang reports folding `e`, no integer constant expression, to a
+    /// constant: the first read its evaluation notes (an object of a type
+    /// other than an integer or enumeration, or a member or element), in
+    /// evaluation order, else `e` itself
+    /// (`Sema::VerifyIntegerConstantExpression` takes a single
+    /// `note_invalid_subexpr_in_const_expr` as the location).
+    /// C99: §6.6 paragraph 10, p. 96; PDF p. 108.
+    pub(super) fn clang_fold_site(&self, e: &'tu Expression<'tu>) -> SourceVectors {
+        let mut work = ArenaVec::new_in(self.scratch);
+        work.push(e);
+        while let Some(e) = work.pop() {
+            match e.kind {
+                | E::Parenthesized { expression } => work.push(expression),
+                | E::Identifier(_) => {
+                    let info = self.expression_info(e);
+                    if info
+                        .binding
+                        .is_some_and(|binding| self.bindings[binding].kind == BindingKind::Object)
+                        && !matches!(
+                            self.types.nodes[self.types.non_atomic(info.ty).index],
+                            super::types::TypeKind::Array(..)
+                        )
+                        && self.integer_type(info.ty).is_none()
+                    {
+                        return e.source_vectors;
+                    }
+                },
+                | E::DirectMember { .. }
+                | E::IndirectMember { .. }
+                | E::Binary {
+                    operator: B::Subscript,
+                    ..
+                } => return e.source_vectors,
+                // An address, or an operand not evaluated, reads nothing.
+                | E::Unary {
+                    operator: U::AddressOf,
+                    ..
+                }
+                | E::SizeofExpr(_)
+                | E::AlignofExpr(_) => {},
+                | E::Unary {
+                    operand_expression, ..
+                }
+                | E::Cast {
+                    operand_expression, ..
+                } => work.push(operand_expression),
+                | E::Binary {
+                    left_expression,
+                    right_expression,
+                    ..
+                } => {
+                    work.push(right_expression);
+                    work.push(left_expression);
+                },
+                | E::Conditional(c) | E::OmittedConditional(c) => {
+                    work.push(c.else_expression);
+                    work.push(c.then_expression);
+                    work.push(c.condition_expression);
+                },
+                | _ => {},
+            }
+        }
+        e.source_vectors
     }
 
     /// `CheckICE` of `e` in C, kept per expression.

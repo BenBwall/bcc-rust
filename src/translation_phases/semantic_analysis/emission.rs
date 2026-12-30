@@ -143,6 +143,10 @@ pub(super) struct State<'tu, 's> {
     depth_cut: bool,
     /// [`Analyzer::evaluate_ignoring_side_effects`] is evaluating.
     ignore_side_effects: bool,
+    /// [`Analyzer::evaluate_constant_fold`] is evaluating: Clang's fold
+    /// where C asks for a constant, which reads more than code generation
+    /// folds, so nothing it finds is memoized.
+    constant_fold: bool,
     /// The values [`Analyzer::evaluate_ignoring_side_effects`] found while
     /// [`Self::memoize_ignoring`] holds: the implicit conversion walk asks
     /// of every operand, so each is computed once.
@@ -277,6 +281,7 @@ impl<'s> State<'_, 's> {
             conditional_marks: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             depth_cut: false,
             ignore_side_effects: false,
+            constant_fold: false,
             folded_ignoring: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             memoize_ignoring: false,
             refolds: ArenaMap::with_hasher_in(FxBuildHasher, scratch),

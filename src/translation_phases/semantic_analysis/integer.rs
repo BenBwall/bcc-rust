@@ -92,7 +92,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         None,
                     );
                 }
-            } else if !info.ice && !self.tainted {
+            } else if !info.ice
+                && !self.tainted
+                // Under Clang's rules a bound's fold is `ArrayDone`'s to
+                // report.
+                && (!self.runtime_bound
+                    || self.context.configuration.compiler_identity().rules()
+                        != crate::configuration::RuleSet::Clang)
+            {
                 if self.context.configuration.folds_exceptional_constants() {
                     self.report_folded_constant(expression);
                 } else {
@@ -104,6 +111,22 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
             }
             self.integers.push(info.integer);
+            return;
+        }
+        // Clang folds what it can evaluate, reading `const` objects
+        // (C99 §6.6p10); bounds apply their policy in `ArrayDone`.
+        if !info.ice
+            && !expression.recovered
+            && let Some(value) = self.clang_constant_fold(expression)
+        {
+            if self.runtime_bound {
+                _ = self
+                    .clang_folded_bounds
+                    .insert(std::ptr::from_ref(expression).addr());
+            } else if !self.tainted {
+                self.report_folded_constant(expression);
+            }
+            self.integers.push(Some(value));
             return;
         }
         if !self.context.configuration.gnu_extensions() && !self.valid_ice_operands(expression) {
@@ -240,7 +263,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         | BinaryOperator::BitwiseAndAssignment
                         | BinaryOperator::BitwiseXorAssignment
                         | BinaryOperator::BitwiseOrAssignment
-                ) {
+                ) || (self.context.configuration.compiler_identity().rules()
+                    == crate::configuration::RuleSet::Clang
+                    && (self.integer_cast_address(left_expression)
+                        || self.integer_cast_address(right_expression)))
+                {
                     self.integers.push(None);
                 } else {
                     let common = self.narrow_bit_int_common(
@@ -298,6 +325,23 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// C99: §6.6p6, p. 95; PDF p. 107.
     /// Modeled constant builtin calls are an extension under §6.6p10,
     /// p. 96; PDF p. 108.
+    /// Whether `e` converts an address to an integer type: Clang's
+    /// evaluator computes nothing with that value (`(long)&g != 0`).
+    /// C99: §6.3.2.3 paragraph 6, p. 47; PDF p. 59.
+    fn integer_cast_address(&self, mut e: &'tu Expression<'tu>) -> bool {
+        while let ExpressionType::Parenthesized { expression } = e.kind {
+            e = expression;
+        }
+        let ExpressionType::Cast {
+            operand_expression, ..
+        } = e.kind
+        else {
+            return false;
+        };
+        self.integer_type(self.expression_info(e).ty).is_some()
+            && self.pointer_like(self.expression_info(operand_expression))
+    }
+
     pub(super) fn valid_ice_operands(&mut self, expression: &'tu Expression<'tu>) -> bool {
         let mut work = super::ArenaVec::new_in(self.scratch);
         let mut values = super::ArenaVec::new_in(self.scratch);
