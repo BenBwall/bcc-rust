@@ -458,6 +458,7 @@ impl X86Features {
         clang: bool,
     ) -> Self {
         let mut features = Self::for_compiler(clang);
+        let (mut avx10_off, mut avx512_on) = (false, false);
         for (index, option) in options.clone().enumerate() {
             let overridden = opposite_family(option, clang).is_some_and(|family| {
                 options
@@ -467,7 +468,22 @@ impl X86Features {
             });
             if !overridden {
                 features.apply(option);
+                avx10_off |= option.starts_with("-mno-avx10.1");
+                avx512_on |= option.starts_with("-mavx512")
+                    || option
+                        .strip_prefix(RESTORED_FEATURE)
+                        .is_some_and(|name| name.starts_with("avx512"));
             }
+        }
+        // GCC 14 lets `-mno-avx10.1` (and its `-256` and `-512` forms) take
+        // every AVX-512 feature that no `-mavx512*` option turned on, once
+        // one such option is given ("cannot disable AVX512 instructions when
+        // '-mavx512XXX'"), whatever the processor has.
+        if !clang && avx10_off && avx512_on {
+            let off = FEATURES[index(table::AVX10_1_256)].defaults[0]
+                & !(CRC32 | POPCNT)
+                & !features.turned_on;
+            features.decided |= off;
         }
         if features.decided & AVX != 0 && features.turned_on & AVX == 0 {
             features.unknown_cpu = false;

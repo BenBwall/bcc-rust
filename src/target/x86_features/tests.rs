@@ -723,6 +723,19 @@ fn taken_disables_are_the_measured_ones() {
     let avx10 = ["-march=knl", "-mno-avx", "-mavx10.1-256"];
     assert!(has(&avx10, false, "__AVX2__") && !has(&avx10, false, "__AVX512F__"));
     assert!(has(&["-march=knl", "-mavx10.1-256"], false, "__EVEX512__"));
+    // GCC's `-mno-avx10.1` takes the AVX-512 features no `-mavx512*`
+    // option turned on, once one is given.
+    let mixed = [
+        "-march=sapphirerapids",
+        "-mno-avx10.1-256",
+        "-mavx512bitalg",
+    ];
+    assert!(has(&mixed, false, "__AVX512BITALG__") && !has(&mixed, false, "__AVX512CD__"));
+    assert!(has(
+        &["-march=sapphirerapids", "-mno-avx10.1-256"],
+        false,
+        "__AVX512CD__"
+    ));
     // Nothing the processor lacks comes on.
     assert!(!has(
         &["-march=x86-64", "-mno-avx", "-mavx512fp16"],
