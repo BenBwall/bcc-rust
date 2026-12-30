@@ -1,0 +1,40 @@
+sema-conversion-controls-clang.c:4:30: warning: implicit conversion loses integer precision: 'int' to 'short' [-Wimplicit-int-conversion]
+    4 | short narrow(int i) { return i; }
+      |                              ^
+sema-conversion-controls-clang.c:6:30: error: implicit conversion loses integer precision: 'long' to 'int' [-Werror,-Wshorten-64-to-32]
+    6 | int shorten(long l) { return l; }
+      |                              ^
+sema-conversion-controls-clang.c:12:31: warning: implicit conversion changes signedness: 'int' to 'unsigned int' [-Wsign-conversion]
+   12 | unsigned loud(int i) { return i; }
+      |                               ^
+sema-conversion-controls-clang.c:13:29: warning: implicit conversion loses integer precision: 'int' to 'short' [-Wimplicit-int-conversion]
+   13 | short macro(int i) { return NARROW(i); }
+      |                             ^~~~~~
+system-headers/implicit-conversion-macros.h:2:29: note: expanded from macro 'NARROW'
+    2 | #define NARROW(x) ((short)0 + (x))
+      |                             ^
+sema-conversion-controls-clang.c:14:48: warning: implicit conversion loses integer precision: 'long' to 'short' [-Wimplicit-int-conversion]
+   14 | short user_macro_operand(long l) { return SAME(l); }
+      |                                                ^
+sema-conversion-controls-clang.c:15:36: warning: implicit conversion loses floating-point precision: 'double' to 'float' [-Wimplicit-float-conversion]
+   15 | float precision(double d) { return d; }
+      |                                    ^
+sema-conversion-controls-clang.c:18:13: warning: implicit conversion loses integer precision: 'int' to 'short' [-Wimplicit-int-conversion]
+   18 |   short v = NARROW(i);
+      |             ^~~~~~
+system-headers/implicit-conversion-macros.h:2:29: note: expanded from macro 'NARROW'
+    2 | #define NARROW(x) ((short)0 + (x))
+      |                             ^
+sema-conversion-controls-clang.c:19:12: warning: implicit conversion loses integer precision: 'int' to 'short' [-Wimplicit-int-conversion]
+   19 |   global = NARROW(i);
+      |            ^~~~~~
+system-headers/implicit-conversion-macros.h:2:29: note: expanded from macro 'NARROW'
+    2 | #define NARROW(x) ((short)0 + (x))
+      |                             ^
+sema-conversion-controls-clang.c:20:17: warning: implicit conversion loses integer precision: 'long' to 'short' [-Wimplicit-int-conversion]
+   20 |   global = SAME(l);
+      |                 ^
+sema-conversion-controls-clang.c:21:21: warning: implicit conversion loses integer precision: 'long' to 'short' [-Wimplicit-int-conversion]
+   21 |   short w = SAME(l) + 1;
+      |                     ^
+9 warnings and 1 error generated.

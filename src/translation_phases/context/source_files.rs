@@ -297,6 +297,12 @@ impl<'tu> Context<'tu> {
         index
     }
 
+    /// Records `file` as the predefined macros' file, whose macros are
+    /// system macros ([`Self::in_system_header`]).
+    pub(crate) fn mark_predefined_source_file(&mut self, file: u32) {
+        self.predefined_source_file = Some(file);
+    }
+
     /// Makes `file` a system header from byte `from` on. GCC extension
     /// over the implementation-defined header places of C99 §6.10.2p2-3,
     /// pp. 149-150; PDF pp. 161-162.
@@ -353,9 +359,11 @@ impl<'tu> Context<'tu> {
     /// C99: presumed filenames, §6.10.4 paragraph 4, p. 158; PDF p. 170.
     pub(crate) fn in_system_header(&self, vector: &SourceVector) -> bool {
         let physical = self.physical_source_file(vector.source_file_index);
-        self.system_headers
-            .get(&physical)
-            .is_some_and(|&from| vector.index >= from)
+        self.predefined_source_file == Some(physical)
+            || self
+                .system_headers
+                .get(&physical)
+                .is_some_and(|&from| vector.index >= from)
             || self.system_regions.iter().any(|region| {
                 region.physical == physical && (region.start..region.end).contains(&vector.index)
             })
@@ -438,17 +446,22 @@ impl<'tu> Context<'tu> {
         let source = self.source_texts.get(index as usize)?.as_ref()?;
         Some(*source.line_starts.get_or_init(|| {
             let bytes = source.text.as_bytes();
-            self.tu.alloc_slice_fill_iter(
-                std::iter::once(0).chain(
-                    bytes
-                        .iter()
-                        .enumerate()
-                        .filter(|&(index, &byte)| {
-                            byte == b'\n' || (byte == b'\r' && bytes.get(index + 1) != Some(&b'\n'))
-                        })
-                        .map(|(index, _)| index + 1),
-                ),
-            )
+            // A line ends after a line feed, or after a carriage return no
+            // line feed follows; the scan skips to each candidate byte.
+            let mut next = 0;
+            let breaks = std::iter::from_fn(move || {
+                while next < bytes.len() {
+                    let at = next + crate::util::byte_scan::find_line_break(&bytes[next..]);
+                    next = at + 1;
+                    if at < bytes.len() && (bytes[at] == b'\n' || bytes.get(at + 1) != Some(&b'\n'))
+                    {
+                        return Some(at + 1);
+                    }
+                }
+                None
+            });
+            self.tu
+                .alloc_slice_fill_iter(std::iter::once(0).chain(breaks))
         }))
     }
 

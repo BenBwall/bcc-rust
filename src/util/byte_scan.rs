@@ -116,6 +116,12 @@ pub(crate) fn find_line_feed(bytes: &[u8]) -> usize {
     find::<LineFeed, true>(bytes)
 }
 
+/// Index of the first line feed or carriage return.
+#[inline(always)]
+pub(crate) fn find_line_break(bytes: &[u8]) -> usize {
+    find::<LineBreak, true>(bytes)
+}
+
 /// Number of line feeds.
 #[inline(always)]
 pub(crate) fn count_line_feeds(bytes: &[u8]) -> usize {
@@ -276,6 +282,14 @@ byte_class!(
 );
 
 byte_class!(
+    /// Bytes that may end a line: a line feed, or a carriage return alone or
+    /// before one.
+    LineBreak,
+    b'\n' | b'\r',
+    |bytes| bytes.simd_eq(splat(b'\n')) | bytes.simd_eq(splat(b'\r'))
+);
+
+byte_class!(
     /// UTF-8 continuation bytes, which do not start a character.
     Continuation,
     0x80..=0xBF,
@@ -337,6 +351,10 @@ mod tests {
             prop_assert_eq!(
                 block_comment_run(&bytes),
                 scalar_find(&bytes, true, |b| matches!(b, b'*' | b'\n'))
+            );
+            prop_assert_eq!(
+                find_line_break(&bytes),
+                scalar_find(&bytes, true, |b| matches!(b, b'\n' | b'\r'))
             );
             prop_assert_eq!(
                 count_line_feeds(&bytes),

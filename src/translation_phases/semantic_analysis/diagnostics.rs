@@ -356,6 +356,7 @@ impl Analyzer<'_, '_, '_> {
         name: Option<StringCacheId>,
     ) {
         if self.tainted {
+            self.tainted_errors += 1;
             return;
         }
         self.semantic_errors += 1;
@@ -429,7 +430,9 @@ impl Analyzer<'_, '_, '_> {
             self.group_diagnostic(group, kind, source_vectors, name, previous);
             return;
         }
-        if !self.tainted {
+        if self.tainted {
+            self.tainted_errors += 1;
+        } else {
             self.semantic_errors += 1;
             let at = source_vectors;
             let source_vectors = self.context.file_location(source_vectors);

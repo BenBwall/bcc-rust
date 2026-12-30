@@ -1,0 +1,59 @@
+sema-file-scope-statement-expression-clang.c:3:27: error: statement expression not allowed at file scope
+    3 | int fs = _Generic(1, int: ({ 1; }), default: 0);
+      |                           ^
+sema-file-scope-statement-expression-clang.c:4:24: error: statement expression not allowed at file scope
+    4 | int a[_Generic(1, int: ({ 1; }), default: 0) + 1];
+      |                        ^
+sema-file-scope-statement-expression-clang.c:5:34: error: statement expression not allowed at file scope
+    5 | char fc = _Generic(1, int: 300 + ({ 1; }), default: 0);
+      |                                  ^
+sema-file-scope-statement-expression-clang.c:6:47: error: statement expression not allowed at file scope
+    6 | int unselected = _Generic(1, int: 1, default: ({ 1; }));
+      |                                               ^
+sema-file-scope-statement-expression-clang.c:7:22: error: statement expression not allowed at file scope
+    7 | char wrapped = 300 + ({ 1; });
+      |                      ^
+sema-file-scope-statement-expression-clang.c:8:14: error: statement expression not allowed at file scope
+    8 | int nested = ({ ({ 1; }); });
+      |              ^
+sema-file-scope-statement-expression-clang.c:9:13: error: statement expression not allowed at file scope
+    9 | int twice = ({ 1; }) + ({ 2; });
+      |             ^
+sema-file-scope-statement-expression-clang.c:9:24: error: statement expression not allowed at file scope
+    9 | int twice = ({ 1; }) + ({ 2; });
+      |                        ^
+sema-file-scope-statement-expression-clang.c:10:11: error: statement expression not allowed at file scope
+   10 | int bound[({ 2; })];
+      |           ^
+sema-file-scope-statement-expression-clang.c:11:12: error: statement expression not allowed at file scope
+   11 | enum { E = ({ 1; }) };
+      |            ^
+sema-file-scope-statement-expression-clang.c:12:20: error: statement expression not allowed at file scope
+   12 | struct S { int b : ({ 3; }); int m[({ 2; })]; };
+      |                    ^
+sema-file-scope-statement-expression-clang.c:12:36: error: statement expression not allowed at file scope
+   12 | struct S { int b : ({ 3; }); int m[({ 2; })]; };
+      |                                    ^
+sema-file-scope-statement-expression-clang.c:13:16: error: statement expression not allowed at file scope
+   13 | _Static_assert(({ 1; }), "x");
+      |                ^
+sema-file-scope-statement-expression-clang.c:14:19: error: statement expression not allowed at file scope
+   14 | int size = sizeof(({ 1; }));
+      |                   ^
+sema-file-scope-statement-expression-clang.c:15:12: error: statement expression not allowed at file scope
+   15 | __typeof__(({ 1; })) typed;
+      |            ^
+sema-file-scope-statement-expression-clang.c:16:28: error: statement expression not allowed at file scope
+   16 | int controlling = _Generic(({ 1; }), int: 1, default: 0);
+      |                            ^
+sema-file-scope-statement-expression-clang.c:17:23: error: statement expression not allowed at file scope
+   17 | static int dead = 0 ? ({ 1; }) : 1;
+      |                       ^
+sema-file-scope-statement-expression-clang.c:18:22: error: statement expression not allowed at file scope
+   18 | void prototype(int p[({ 1; })]);
+      |                      ^
+sema-file-scope-statement-expression-clang.c:19:23: error: statement expression not allowed at file scope
+   19 | void definition(int p[({ 1; })]) { (void)p; }
+      |                       ^
+fatal error: too many errors emitted, stopping now [-ferror-limit=]
+20 errors generated.

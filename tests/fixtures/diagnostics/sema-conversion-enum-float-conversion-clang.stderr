@@ -1,0 +1,19 @@
+sema-conversion-enum-float-conversion-clang.c:26:33: warning: comparison of enumeration type 'enum E' with floating-point type 'double' [-Wenum-float-conversion]
+   26 | int p19966(enum E t) { return t == 1e10; }
+      |                                 ^~
+sema-conversion-enum-float-conversion-clang.c:28:33: warning: comparison of enumeration type 'enum E' with floating-point type 'float' [-Wenum-float-conversion]
+   28 | int p19978(enum E t) { return t == 0.5f; }
+      |                                 ^~
+sema-conversion-enum-float-conversion-clang.c:30:33: warning: comparison of enumeration type 'enum G' with floating-point type 'double' [-Wenum-float-conversion]
+   30 | int p20128(enum G t) { return t == 1e10; }
+      |                                 ^~
+sema-conversion-enum-float-conversion-clang.c:32:33: warning: comparison of enumeration type 'enum G' with floating-point type 'float' [-Wenum-float-conversion]
+   32 | int p20140(enum G t) { return t == 0.5f; }
+      |                                 ^~
+sema-conversion-enum-float-conversion-clang.c:34:25: warning: compound assignment of floating-point type 'float' from enumeration type 'enum E' [-Wenum-float-conversion]
+   34 | void p20349(void) { g_f += E2; }
+      |                         ^~
+sema-conversion-enum-float-conversion-clang.c:35:32: warning: comparison of floating-point type 'float' with enumeration type 'enum E' [-Wenum-float-conversion]
+   35 | int p20350(float t) { return t == E2; }
+      |                                ^~
+6 warnings generated.

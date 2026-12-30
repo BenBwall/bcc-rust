@@ -1,0 +1,37 @@
+sema-conversion-constant-conversion-clang.c:26:27: warning: implicit conversion from 'int' to 'char' changes value from 255 to -1 [-Wconstant-conversion]
+   26 | void p17783(void) { g_c = 255; }
+      |                           ^~~
+sema-conversion-constant-conversion-clang.c:27:30: warning: implicit conversion from 'int' to 'char' changes value from 255 to -1 [-Wconstant-conversion]
+   27 | void p17784(void) { char t = 255; take_c(t); }
+      |                              ^~~
+sema-conversion-constant-conversion-clang.c:28:27: warning: implicit conversion from 'int' to 'char' changes value from 256 to 0 [-Wconstant-conversion]
+   28 | void p17789(void) { g_c = 256; }
+      |                           ^~~
+sema-conversion-constant-conversion-clang.c:29:30: warning: implicit conversion from 'int' to 'char' changes value from 256 to 0 [-Wconstant-conversion]
+   29 | void p17790(void) { char t = 256; take_c(t); }
+      |                              ^~~
+sema-conversion-constant-conversion-clang.c:30:27: warning: implicit conversion from 'int' to 'char' changes value from -129 to 127 [-Wconstant-conversion]
+   30 | void p17795(void) { g_c = -129; }
+      |                           ^~~~
+sema-conversion-constant-conversion-clang.c:31:30: warning: implicit conversion from 'int' to 'char' changes value from -129 to 127 [-Wconstant-conversion]
+   31 | void p17796(void) { char t = -129; take_c(t); }
+      |                              ^~~~
+sema-conversion-constant-conversion-clang.c:32:27: warning: implicit conversion from 'int' to 'char' changes value from 65535 to -1 [-Wconstant-conversion]
+   32 | void p17801(void) { g_c = 65535; }
+      |                           ^~~~~
+sema-conversion-constant-conversion-clang.c:33:30: warning: implicit conversion from 'int' to 'char' changes value from 65535 to -1 [-Wconstant-conversion]
+   33 | void p17802(void) { char t = 65535; take_c(t); }
+      |                              ^~~~~
+sema-conversion-constant-conversion-clang.c:34:27: warning: implicit conversion from 'int' to 'char' changes value from 65536 to 0 [-Wconstant-conversion]
+   34 | void p17807(void) { g_c = 65536; }
+      |                           ^~~~~
+sema-conversion-constant-conversion-clang.c:35:30: warning: implicit conversion from 'int' to 'char' changes value from 65536 to 0 [-Wconstant-conversion]
+   35 | void p17808(void) { char t = 65536; take_c(t); }
+      |                              ^~~~~
+sema-conversion-constant-conversion-clang.c:36:27: warning: implicit conversion from 'int' to 'char' changes value from 2147483647 to -1 [-Wconstant-conversion]
+   36 | void p17813(void) { g_c = 0x7fffffff; }
+      |                           ^~~~~~~~~~
+sema-conversion-constant-conversion-clang.c:37:30: warning: implicit conversion from 'int' to 'char' changes value from 2147483647 to -1 [-Wconstant-conversion]
+   37 | void p17814(void) { char t = 0x7fffffff; take_c(t); }
+      |                              ^~~~~~~~~~
+12 warnings generated.

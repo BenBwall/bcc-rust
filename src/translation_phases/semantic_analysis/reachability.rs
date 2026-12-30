@@ -141,6 +141,10 @@ struct DeferredWarning {
     /// ([`completion`]): it is reported as the walk alone decides, even
     /// when an error keeps Clang from asking its graph.
     rejected:   bool,
+    /// The full expression whose conversion walk gave it, which runs when
+    /// the function ends: Clang gives it as it finishes that full
+    /// expression, among the others in reading order.
+    root:       Option<SourceVectors>,
 }
 
 /// Whether Clang's graph holds a waiting warning's expression; it takes one
@@ -418,6 +422,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
             unchecked: false,
             rejected: false,
+            root: self
+                .implicit_conversions
+                .walking
+                .then_some(self.implicit_conversions.root)
+                .flatten()
+                .map(|root| root.source_vectors),
         });
     }
 
@@ -447,6 +457,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             held: Held::Required,
             unchecked: false,
             rejected: false,
+            root: None,
         });
     }
 
@@ -512,6 +523,35 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
     }
 
+    /// Reports a warning Clang gives whether or not its graph reaches the
+    /// code, in the association a `_Generic` selects only: held until the
+    /// selection is typed ([`Self::hold_warning`]).
+    /// C11: §6.5.1.1p3, p. 79; PDF p. 97.
+    pub(super) fn hold_selected_warning(
+        &mut self,
+        group: DiagnosticGroup,
+        kind: SemanticErrorKind,
+        site: SourceVectors,
+    ) {
+        if self.tainted || self.functions.current.is_none() && self.functions.dead {
+            return;
+        }
+        let order = if self.functions.current.is_some() {
+            self.report_order
+        } else {
+            self.file_initializer_order()
+        };
+        self.with_report_order(order, |analyzer| {
+            analyzer.hold_warning(super::functions::HeldWarning {
+                group,
+                kind,
+                site,
+                name: None,
+                highlights: analyzer.highlights,
+            });
+        });
+    }
+
     /// Records that the current function has a `__finally` block.
     pub(super) fn note_seh_finally(&mut self) {
         if let Some(function) = self.functions.current
@@ -554,13 +594,35 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             self.reachability.completing.truncate(start);
             self.reachability.deferred.extend_from_slice(waiting);
         }
-        let deferred =
+        let mut deferred =
             std::mem::replace(&mut self.reachability.deferred, ArenaVec::new_in(scratch));
         if !deferred.iter().any(|w| w.function == function.id) {
             self.reachability.deferred = deferred;
             return;
         }
         let clang = self.context.configuration.compiler_identity().rules() == RuleSet::Clang;
+        // Clang queued each as it finished the full expression it is about,
+        // the conversion walk's among the others: they go in reading order
+        // of their full expressions, a walk's first in its own.
+        if clang && deferred.iter().any(|w| w.root.is_some()) {
+            let key = |analyzer: &Self, warning: &DeferredWarning| {
+                analyzer.context.token_position(Context::first_token_vector(
+                    warning.root.unwrap_or(warning.site),
+                ))
+            };
+            let mut keyed = ArenaVec::new_in(scratch);
+            for warning in &deferred {
+                keyed.push((key(self, warning), *warning));
+            }
+            if keyed.iter().all(|(key, _)| key.is_some()) {
+                // A stable sort keeps each full expression's own order.
+                keyed.sort_by_key(|(key, _)| *key);
+                deferred.clear();
+                for (_, warning) in &keyed {
+                    deferred.push(*warning);
+                }
+            }
+        }
         let mut flow = Flow::new(scratch);
         // After an error that is no promoted warning, Clang reports every
         // waiting warning without building the graph
@@ -669,6 +731,23 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 std::ptr::from_ref(selected).addr(),
             );
         }
+    }
+
+    /// The association `generic` selects, once its selection is analyzed.
+    /// C11: §6.5.1.1 paragraphs 2-3, p. 79; PDF p. 97.
+    pub(super) fn selected_association(
+        &self,
+        generic: &'tu GenericSelection<'tu>,
+    ) -> Option<&'tu Expression<'tu>> {
+        let selected = *self
+            .reachability
+            .selected_generic
+            .get(&std::ptr::from_ref(generic).addr())?;
+        generic
+            .associations
+            .iter()
+            .map(|association| association.expression)
+            .find(|&expression| std::ptr::from_ref(expression).addr() == selected)
     }
 
     /// Whether the end of `statement` is reachable, when its start is if

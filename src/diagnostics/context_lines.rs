@@ -375,23 +375,25 @@ pub(crate) fn macro_defined_at<'c>(
     context: &'c Context<'_>,
     vector: &SourceVector,
 ) -> Option<&'c str> {
-    let file = vector.source_file_index;
-    let text = context.source_text(file)?;
-    let starts = context.source_line_starts(file)?;
+    let text = context.source_text(vector.source_file_index)?;
     let offset = (vector.index as usize).min(text.len());
-    let mut line = starts
-        .partition_point(|&start| start <= offset)
-        .checked_sub(1)?;
+    // The line is found by scanning back from the definition rather than
+    // through the file's line table, which a warning that only asks a
+    // macro's name would otherwise build for a whole large file.
+    let mut start = line_start(text.as_bytes(), offset);
     // The lines a backslash continues belong to the line before.
-    while line > 0
-        && text[starts[line - 1]..starts[line]]
+    while start > 0 {
+        let previous = line_start(text.as_bytes(), start - 1);
+        if !text[previous..start]
             .trim_end_matches(['\n', '\r'])
             .ends_with('\\')
-    {
-        line -= 1;
+        {
+            break;
+        }
+        start = previous;
     }
     let identifier = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
-    let rest = skip_blanks(&text[starts[line]..]);
+    let rest = skip_blanks(&text[start..]);
     let rest = skip_blanks(rest.strip_prefix('#').or_else(|| rest.strip_prefix("%:"))?);
     let rest = rest.strip_prefix("define")?;
     if rest.starts_with(identifier) {
@@ -400,6 +402,20 @@ pub(crate) fn macro_defined_at<'c>(
     let rest = skip_blanks(rest);
     let end = rest.find(|c: char| !identifier(c)).unwrap_or(rest.len());
     (end != 0).then(|| &rest[..end])
+}
+
+/// The offset of the line that holds byte `offset` of `bytes`, where a line
+/// ends after a new-line, or a carriage return no new-line follows, as
+/// [`Context::source_line_starts`] counts them.
+fn line_start(bytes: &[u8], offset: usize) -> usize {
+    bytes[..offset]
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|&(index, &byte)| {
+            byte == b'\n' || (byte == b'\r' && bytes.get(index + 1) != Some(&b'\n'))
+        })
+        .map_or(0, |(index, _)| index + 1)
 }
 
 /// `text` after the blanks that may separate a directive's tokens: spaces

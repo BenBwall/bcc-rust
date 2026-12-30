@@ -944,6 +944,15 @@ pub(crate) enum SemanticErrorKind {
     InvalidBitFieldWidth,
     /// C99: §6.7.2.1p3, p. 101; PDF p. 113.
     NamedZeroWidthBitField,
+    /// `typeof` of an expression that designates a bit-field member, which
+    /// Clang and GCC refuse in every language mode.
+    /// C23 (N3220): §6.7.3.6 paragraph 3, p. 117; PDF p. 130.
+    TypeofBitField,
+    /// A statement expression outside a function body (at file scope, or in
+    /// a function definition's parameters), which Clang and GCC refuse
+    /// without reading its body.
+    /// GNU extension: GCC manual, "Statement Exprs".
+    FileScopeStatementExpression,
     /// GCC: a `_BitInt` width that is zero or negative; Clang: an
     /// `unsigned _BitInt` width below 1.
     /// C23: §6.7.3.1 paragraph 4, p. 104; PDF p. 117.
@@ -1825,6 +1834,8 @@ impl SemanticErrorKind {
             | Self::SignedBitIntWidth
             | Self::BitIntWidthTooLarge => "invalid _BitInt width",
             | Self::NamedZeroWidthBitField => "named zero-width bit-field",
+            | Self::TypeofBitField => "a bit-field",
+            | Self::FileScopeStatementExpression => "outside a function",
             | Self::InvalidParameter => "invalid parameter declaration",
             | Self::IncompleteObject => "incomplete type",
             | Self::InvalidFunctionDefinition => "not a function declarator",
@@ -2174,6 +2185,24 @@ impl SemanticErrorKind {
                     | crate::configuration::DiagnosticGroup::PedanticNormalized
                     | crate::configuration::DiagnosticGroup::Assume
                     | crate::configuration::DiagnosticGroup::Conversion
+                    | crate::configuration::DiagnosticGroup::SignConversion
+                    | crate::configuration::DiagnosticGroup::Shorten64To32
+                    | crate::configuration::DiagnosticGroup::ImplicitIntConversion
+                    | crate::configuration::DiagnosticGroup::ImplicitIntConversionOnNegation
+                    | crate::configuration::DiagnosticGroup::ImplicitFloatConversion
+                    | crate::configuration::DiagnosticGroup::FloatConversion
+                    | crate::configuration::DiagnosticGroup::FloatOverflowConversion
+                    | crate::configuration::DiagnosticGroup::FloatZeroConversion
+                    | crate::configuration::DiagnosticGroup::StringConversion
+                    | crate::configuration::DiagnosticGroup::EnumConversion
+                    | crate::configuration::DiagnosticGroup::ImplicitEnumEnumCast
+                    | crate::configuration::DiagnosticGroup::EnumFloatConversion
+                    | crate::configuration::DiagnosticGroup::EnumEnumConversion
+                    | crate::configuration::DiagnosticGroup::AnonEnumEnumConversion
+                    | crate::configuration::DiagnosticGroup::EnumCompareConditional
+                    | crate::configuration::DiagnosticGroup::EnumCompare
+                    | crate::configuration::DiagnosticGroup::BitFieldConstantConversion
+                    | crate::configuration::DiagnosticGroup::SingleBitBitFieldConstantConversion
                     | crate::configuration::DiagnosticGroup::SignCompare
                     | crate::configuration::DiagnosticGroup::SignCompareEquality
                     | crate::configuration::DiagnosticGroup::ClConstantCondition
@@ -3695,6 +3724,16 @@ impl SemanticErrorKind {
                 "named bit-field has zero width",
                 "C99 §6.7.2.1p3: a zero-width bit-field has no declarator",
             ),
+            | Self::TypeofBitField => (
+                "`typeof` applied to a bit-field",
+                "C23 §6.7.3.6p3: the typeof operators shall not be applied to an expression that \
+                 designates a bit-field member; GCC and Clang refuse it in every mode",
+            ),
+            | Self::FileScopeStatementExpression => (
+                "statement expression outside a function",
+                "GNU extension (GCC manual, \"Statement Exprs\"): a statement expression is \
+                 allowed only inside a function body; GCC and Clang refuse it elsewhere",
+            ),
             | Self::InvalidParameter => (
                 "invalid function parameter declaration",
                 "C99 §6.7.5.3p2 and p10: only register storage is allowed; void must be the sole \
@@ -4272,6 +4311,22 @@ impl SemanticError {
                 )),
             // Clang 23 names the attribute as written
             // (`Sema::DiagnoseUnknownAttribute`).
+            // Clang's and GCC's parsers refuse a statement expression
+            // outside a function (`err_stmtexpr_file_scope` in Clang's
+            // `ParseParenExpression`, `c_parser_postfix_expression` in GCC's
+            // `c-parser.cc`); no option controls either.
+            | (F::Clang, SemanticErrorKind::FileScopeStatementExpression) =>
+                return Some(("statement expression not allowed at file scope", None)),
+            | (F::Gcc, SemanticErrorKind::FileScopeStatementExpression) =>
+                return Some((
+                    "braced-group within expression allowed only inside a function",
+                    None,
+                )),
+            // Clang's and GCC's words for `typeof` of a bit-field.
+            | (F::Clang, SemanticErrorKind::TypeofBitField) =>
+                return Some(("invalid application of 'typeof' to bit-field", None)),
+            | (F::Gcc, SemanticErrorKind::TypeofBitField) =>
+                return Some(("'typeof' applied to a bit-field", None)),
             | (F::Clang, SemanticErrorKind::IgnoredParsingType) =>
                 return Some((
                     format_in!(arena, "'{name}' attribute ignored when parsing type"),

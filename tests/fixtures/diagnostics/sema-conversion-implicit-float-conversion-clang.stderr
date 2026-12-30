@@ -1,0 +1,28 @@
+sema-conversion-implicit-float-conversion-clang.c:26:28: warning: implicit conversion when assigning computation result loses floating-point precision: 'double' to 'float' [-Wimplicit-float-conversion]
+   26 | void p20289(void) { g_f += 1e10; }
+      |                            ^~~~
+sema-conversion-implicit-float-conversion-clang.c:28:27: warning: implicit conversion loses floating-point precision: 'double' to '_Float16' [-Wimplicit-float-conversion]
+   28 | void p20771(void) { g_h = 1e10; }
+      |                           ^~~~
+sema-conversion-implicit-float-conversion-clang.c:29:34: warning: implicit conversion loses floating-point precision: 'double' to '_Float16' [-Wimplicit-float-conversion]
+   29 | void p20772(void) { _Float16 t = 1e10; take_h(t); }
+      |                                  ^~~~
+sema-conversion-implicit-float-conversion-clang.c:30:28: warning: implicit conversion when assigning computation result loses floating-point precision: 'double' to '_Float16' [-Wimplicit-float-conversion]
+   30 | void p20775(void) { g_h += 1e10; }
+      |                            ^~~~
+sema-conversion-implicit-float-conversion-clang.c:31:28: warning: implicit conversion when assigning computation result loses floating-point precision: 'float' to '_Float16' [-Wimplicit-float-conversion]
+   31 | void p20787(void) { g_h += 0.5f; }
+      |                            ^~~~
+sema-conversion-implicit-float-conversion-clang.c:33:30: warning: implicit conversion loses floating-point precision: 'double' to 'float' [-Wimplicit-float-conversion]
+   33 | void p5280(double s) { g_f = s; }
+      |                              ^
+sema-conversion-implicit-float-conversion-clang.c:34:34: warning: implicit conversion loses floating-point precision: 'double' to 'float' [-Wimplicit-float-conversion]
+   34 | void p5281(double s) { float t = s; take_f(t); }
+      |                                  ^
+sema-conversion-implicit-float-conversion-clang.c:35:35: warning: implicit conversion loses floating-point precision: 'long double' to 'float' [-Wimplicit-float-conversion]
+   35 | void p5294(long double s) { g_f = s; }
+      |                                   ^
+sema-conversion-implicit-float-conversion-clang.c:36:39: warning: implicit conversion loses floating-point precision: 'long double' to 'float' [-Wimplicit-float-conversion]
+   36 | void p5295(long double s) { float t = s; take_f(t); }
+      |                                       ^
+9 warnings generated.
