@@ -67,26 +67,28 @@
 //! GNU extension: GCC manual, "Common Function Attributes", `noreturn`,
 //! `const`, `pure`, `copy`; "Attribute Syntax".
 
-use super::super::labels::{
-    Step as Walk,
-    expression_children,
-    statement_children,
-};
-use super::super::super::{
-    Analyzer,
-    AttributeSpecifier,
-    BindingKind,
-    Scalar,
-    ScopeKind,
-    SpecifierExtension,
-    SpecifierExtensionKind,
-    TypeId,
-    TypeKind,
-    attributes::{
-        WrittenAttribute,
-        written_attributes,
+use super::super::{
+    super::{
+        Analyzer,
+        AttributeSpecifier,
+        BindingKind,
+        Scalar,
+        ScopeKind,
+        SpecifierExtension,
+        SpecifierExtensionKind,
+        TypeId,
+        TypeKind,
+        attributes::{
+            WrittenAttribute,
+            written_attributes,
+        },
+        errors::SemanticErrorKind,
     },
-    errors::SemanticErrorKind,
+    labels::{
+        Step as Walk,
+        expression_children,
+        statement_children,
+    },
 };
 use crate::{
     configuration::DiagnosticGroup,
@@ -447,7 +449,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
             },
             | (AttributeSyntax::Gnu, None) => {
-                let reserved = raw.strip_prefix("__").and_then(|raw| raw.strip_suffix("__"));
+                let reserved = raw
+                    .strip_prefix("__")
+                    .and_then(|raw| raw.strip_suffix("__"));
                 if raw != attribute.name && reserved != Some(attribute.name) {
                     return None;
                 }
