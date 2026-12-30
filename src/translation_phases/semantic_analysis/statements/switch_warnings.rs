@@ -534,16 +534,20 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 // Clang asks only of a `case` wider than the controlling type:
                 // a negative `case` of an unsigned type of its width keeps an
                 // implementation-defined value.
-                let written = self.integer_type(self.expression_info(expression).ty);
-                if written.is_none_or(|(written, _)| written <= bits) {
+                let Some((width, written_signed)) =
+                    self.integer_type(self.expression_info(expression).ty)
+                else {
+                    continue;
+                };
+                if width <= bits {
                     continue;
                 }
-                // The value the conversion to the controlling type keeps.
-                let kept = value & ((1_i128 << bits) - 1);
-                let kept = if signed && kept > high {
-                    kept - (1_i128 << bits)
-                } else {
-                    kept
+                // `checkCaseValue` truncates the value to the controlling
+                // type, extends it back by that type's signedness, and
+                // compares the bits at the written width.
+                let Some(kept) = Self::case_round_trip(value, width, written_signed, bits, signed)
+                else {
+                    continue;
                 };
                 let text = format_in!(
                     self.scratch,
@@ -552,6 +556,42 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 self.switch_warning(G::Switch, expression.source_vectors, text);
             }
         }
+    }
+
+    /// The value Clang's `checkCaseValue` gives `value`, of a type of
+    /// `width` bits and signedness `written_signed`, after truncating it to
+    /// `bits` bits of signedness `signed` and extending it back; `None`
+    /// when the bits are unchanged, so Clang does not warn.
+    /// C99: §6.3.1.3, p. 43; PDF p. 55.
+    fn case_round_trip(
+        value: i128,
+        width: u32,
+        written_signed: bool,
+        bits: u32,
+        signed: bool,
+    ) -> Option<i128> {
+        let mask = |n: u32| {
+            if n >= 128 {
+                u128::MAX
+            } else {
+                (1_u128 << n) - 1
+            }
+        };
+        let original = (value as u128) & mask(width);
+        let mut kept = original & mask(bits);
+        if signed && kept >> (bits - 1) & 1 == 1 {
+            kept |= mask(width) & !mask(bits);
+        }
+        if kept == original {
+            return None;
+        }
+        Some(
+            if written_signed && width < 128 && kept >> (width - 1) & 1 == 1 {
+                (kept | !mask(width)) as i128
+            } else {
+                kept as i128
+            },
+        )
     }
 
     /// A `case`'s expression, which is not a range.
