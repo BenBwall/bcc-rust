@@ -3592,8 +3592,10 @@ impl SemanticErrorKind {
             ),
             | Self::ObjectTooLarge => (
                 "object type is too large",
-                "C99 §5.2.4.1: this implementation limits an object to PTRDIFF_MAX bytes so that \
-                 pointer differences within it are representable (§6.5.6p9)",
+                "C99 §5.2.4.1: this implementation limits an object to PTRDIFF_MAX bytes under \
+                 GCC's rules, so that pointer differences within it are representable \
+                 (§6.5.6p9), and to a size of at most 61 bits (or `size_t`'s, if narrower) \
+                 under Clang's",
             ),
             | Self::VariableMember => (
                 "fields must have a constant size",

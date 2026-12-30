@@ -350,7 +350,8 @@ fn objects_of_four_gib_or_more_are_refused_rather_than_missing_facts() {
         );
     }
     assert_eq!(
-        refusal("struct s { char a[__PTRDIFF_MAX__ - 3], tail[]; }; struct s object = { { 0 } };"),
+        // Within Clang's limit of 61 bits for an object's size.
+        refusal("struct s { char a[0x1ffffffffffffff0], tail[]; }; struct s object = { { 0 } };"),
         "not yet supported by lowering: this static initializer"
     );
 }
