@@ -7859,17 +7859,22 @@ constant and gets something else: it evaluates the expression
 (`Expr::EvaluateAsRValue`) and folds it if the evaluation succeeds. Its
 evaluator reads a `const` object that is not `volatile` and whose
 initializer is constant, of any type, with its members and elements, a read
-through a `const` pointer to such an object, a `const` compound literal (and
-any compound literal inside a function), string literal elements, floating
-arithmetic and comparisons. It reads no weak object, no `extern` or
-tentative definition without an initializer, no parameter, no address
-converted to an integer, and no expression with a side effect. Under the
-Clang identities (and clang-cl) bcc folds the same, in every language mode:
+through a `const` pointer to such an object within the subobject the
+pointer designates, a union's active member, a `const` compound literal
+(and any compound literal inside a function), string literal elements,
+floating arithmetic and comparisons. It reads no weak object, no `extern`
+or tentative definition without an initializer, no parameter, no address
+converted to an integer, no static pointer whose initializer is no address
+constant, and no expression with a side effect. Under the Clang identities
+(and clang-cl), with compiler extensions on (`--compiler-extensions`, which
+`--clang-mode` implies), bcc folds the same in every language mode; without
+them it folds no read of an object, and only the bound of an initialized
+block-scope array and `__builtin_object_size` change, toward Clang:
 
 | Context | Clang 23 | bcc's Clang identities |
 | --- | --- | --- |
-| enumerator, `case` value or range, bit-field width, `_Static_assert`, designator index | folded; `-pedantic` reports "expression is not an integer constant expression; folding it to a constant is a GNU extension" (`-Wgnu-folding-constant`) at the first read its evaluation notes | the same, at the same column |
-| bound of a file-scope, `static`, `extern`, member, `typedef` or pointed-to array, of an initialized block-scope array, of a compound literal | folded to a constant array with a default warning "variable length array folded to constant array as an extension" (`-Wgnu-folding-constant`) | the same |
+| enumerator, `case` value or range, bit-field width, `_Static_assert`, designator index | folded; `-pedantic` reports "expression is not an integer constant expression; folding it to a constant is a GNU extension" (`-Wgnu-folding-constant`) at the first read its evaluation notes | the same, at Clang's column on every measured row |
+| bound of a file-scope, `static`, `extern`, member, `typedef` or pointed-to array, of an initialized block-scope array's own array derivations (not of the array an initialized pointer points to), of a compound literal | folded to a constant array with a default warning "variable length array folded to constant array as an extension" (`-Wgnu-folding-constant`) | the same |
 | bound of any other block-scope array, of a type name (`sizeof(int[n])`) | a variable length array | the same: such an array is variable length, so a jump past it, an integer constant expression's `sizeof` of it and an association of `_Generic` naming it are refused |
 | static initializer, file scope or block scope | folded, no report | the same; the object holds the folded value |
 | `__builtin_choose_expr`, `aligned`, `_Alignas`, `vector_size` | integer constant expressions only | the same |
@@ -7884,21 +7889,30 @@ read. The constant conversion and bit-field truncation warnings ask the
 same evaluator wherever code may run, and say nothing in an array bound, an
 enumerator or a `case` label. An object is "too large" under the Clang
 identities when its size needs more than 61 bits (or `size_t`'s), and under
-the GCC identity above `PTRDIFF_MAX` bytes.
+the GCC identity above the target's `PTRDIFF_MAX` bytes, as GCC (so
+`char a[2147483648ULL]` is refused on wasm32, where `main` took it).
 
 GCC 14 folds no read of an object in an integer constant expression or an
 array bound (a file-scope one is an error, a block-scope one variable
 length), and in a static initializer folds reads of `const` objects in every
 mode but not through a pointer, a compound literal's array or a comma.
 bcc's GCC identity keeps main's verdicts here, which differ from GCC's on
-982 of the table's cells (marked `gcc-differs`), most of them `const` reads
+1,118 of the table's cells (marked `gcc-differs`), most of them `const` reads
 GCC refuses in integer constant expressions under GNU modes and accepts in
 static initializers under ISO modes; changing them is follow-up work.
 
 `scripts/clang_constant_table.py` records the table these rules come from:
-46 expression classes in 29 contexts under `-std=gnu17`, `c99`, `c11` and
-`c23`, with and without `-pedantic`, with Clang's and GCC's verdicts,
-Clang's warnings and the data Clang emits for each accepted row. The
-integration test `constant_folding_matrix` holds the Clang identity to every
-row and its data, and the GCC identity to the rows not marked; CI runs
-`--check` against the pinned Clang.
+1,896 rows of 56 expression classes in 35 contexts under `-std=gnu17`,
+`c99`, `c11` and `c23`, with and without `-pedantic`, with Clang's and
+GCC's verdicts, Clang's warnings and the data Clang emits for each accepted
+row. The integration test `constant_folding_matrix` holds the Clang
+identity to every row and its data, and the GCC identity to the rows not
+marked; CI runs `--check` against the pinned Clang, which re-measures
+Clang's answers and keeps the committed GCC verdicts (`--gcc` re-measures
+them). Open items, which bcc still refuses where Clang folds: a chain of
+block-scope `const` objects deeper than the evaluator's 64 levels, a static
+pointer initialized from another `const` pointer (`p1 = p0`),
+`__builtin_strcmp` and `__builtin_strlen(&s[1])`, a member of a
+file-scope compound literal, and a union member other than a whole union's
+own; and the `-pedantic` report's column for a parenthesized root that is
+itself an element read.
