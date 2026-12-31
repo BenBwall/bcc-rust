@@ -7858,61 +7858,95 @@ other forms of constant expressions. Clang uses it wherever C asks for a
 constant and gets something else: it evaluates the expression
 (`Expr::EvaluateAsRValue`) and folds it if the evaluation succeeds. Its
 evaluator reads a `const` object that is not `volatile` and whose
-initializer is constant, of any type, with its members and elements, a read
-through a `const` pointer to such an object within the subobject the
-pointer designates, a union's active member, a `const` compound literal
-(and any compound literal inside a function), string literal elements,
-floating arithmetic and comparisons. It reads no weak object, no `extern`
-or tentative definition without an initializer, no parameter, no address
-converted to an integer, no static pointer whose initializer is no address
-constant, and no expression with a side effect. Under the Clang identities
-(and clang-cl), with compiler extensions on (`--compiler-extensions`, which
-`--clang-mode` implies), bcc folds the same in every language mode; without
-them it folds no read of an object, and only the bound of an initialized
-block-scope array and `__builtin_object_size` change, toward Clang:
+initializer is constant, of any type, with its members and elements; a read
+through a `const` pointer to such an object, within the subobject the
+pointer designates, when the pointer's `&` initializer is an address
+constant; a union's active member, of a union named or a compound literal
+(not through a pointer); a `const` compound literal (and any compound
+literal inside a function); string literal elements; floating arithmetic
+and comparisons; the difference of two addresses in one object. It reads no
+weak object, no `extern` or tentative definition without an initializer, no
+parameter, no structure with a flexible array member, no address converted
+to an integer, and no expression with a side effect; an atomic operand has
+no integer type where a `case` value, a bit-field width or a designator
+index needs one. Under the Clang identities (and clang-cl), with compiler
+extensions on (`--compiler-extensions`, which `--clang-mode` implies), bcc
+folds the same in every language mode:
 
 | Context | Clang 23 | bcc's Clang identities |
 | --- | --- | --- |
 | enumerator, `case` value or range, bit-field width, `_Static_assert`, designator index | folded; `-pedantic` reports "expression is not an integer constant expression; folding it to a constant is a GNU extension" (`-Wgnu-folding-constant`) at the first read its evaluation notes | the same, at Clang's column on every measured row |
-| bound of a file-scope, `static`, `extern`, member, `typedef` or pointed-to array, of an initialized block-scope array's own array derivations (not of the array an initialized pointer points to), of a compound literal | folded to a constant array with a default warning "variable length array folded to constant array as an extension" (`-Wgnu-folding-constant`) | the same |
-| bound of any other block-scope array, of a type name (`sizeof(int[n])`) | a variable length array | the same: such an array is variable length, so a jump past it, an integer constant expression's `sizeof` of it and an association of `_Generic` naming it are refused |
 | static initializer, file scope or block scope | folded, no report | the same; the object holds the folded value |
 | `__builtin_choose_expr`, `aligned`, `_Alignas`, `vector_size` | integer constant expressions only | the same |
 
-Clang's evaluator goes past an operation C leaves undefined (an overflow,
-a shift count out of range, a minimum over -1) with the wrapped value, so
-an enumerator, a `case` value or a static initializer folds it; an array
-bound refuses such a fold, and a negative one, and stays variable length.
-A builtin call reading a `const` object (`__builtin_abs(k)`) is an integer
-constant expression to Clang when its evaluation succeeds, warned of at the
-read. The constant conversion and bit-field truncation warnings ask the
-same evaluator wherever code may run, and say nothing in an array bound, an
-enumerator or a `case` label. An object is "too large" under the Clang
-identities when its size needs more than 61 bits (or `size_t`'s), and under
-the GCC identity above the target's `PTRDIFF_MAX` bytes, as GCC (so
-`char a[2147483648ULL]` is refused on wasm32, where `main` took it).
+A bound is folded per declaration, not by itself. The bound Clang's fold
+reads stays a variable length array's until a declaration asks to fold its
+type (`Sema::tryToFixVariablyModifiedVarType`): an object with linkage (at
+file scope, or `extern`); a file-scope, `static` or initialized object, or a
+compound literal, whose type is a variable length array (an array of no
+constant size, an array of one included); a member; a file-scope typedef.
+The whole type folds then, through pointers and through the elements of
+such arrays, with one warning, "variable length array folded to constant
+array as an extension" (`-Wgnu-folding-constant`), at the declared name (a
+compound literal's `(`). Where an array of constant size or a function
+stands between, or a bound is negative or has no value, the type stays
+variable length, and refused where C needs a constant size. Any other
+declaration, parameter or type name keeps a variable length array. A type
+of more than four derivations (pointers, arrays, functions) keeps `main`'s
+folds.
+
+Clang's evaluator goes past an operation C leaves undefined (an overflow, a
+shift count out of range, a minimum over -1) with the wrapped value, so an
+enumerator, a `case` value or a static initializer folds it; an array bound
+refuses such a fold, and a negative one. Where that operation reads an
+automatic object's value, Clang warns of it (`-Winteger-overflow`,
+`-Wshift-count-overflow`, an error under `-Werror`), which bcc does not
+give, so the fold keeps `main`'s refusal; so does a read of an automatic
+`_BitInt` object. A builtin call reading a `const` object
+(`__builtin_abs(k)`) is an integer constant expression to Clang when its
+evaluation succeeds, warned of at the read. The constant conversion and
+bit-field truncation warnings ask the same evaluator wherever code may run,
+and say nothing in an array bound, an enumerator or a `case` label. An
+expression reading an object whose declaration reported an error keeps
+`main`'s evaluation. An object is "too large" under the Clang identities
+when its size needs more than 61 bits (or `size_t`'s), and under the GCC
+identity above the target's `PTRDIFF_MAX` bytes, as GCC (so `char
+a[2147483648ULL]` is refused on wasm32, where `main` took it). Under Clang's
+rules an old-style field designator (`x: 1`) draws Clang's default "use of
+GNU old-style field designator extension" (`-Wgnu-designator`).
+
+Without compiler extensions (the plain default), bcc folds no read of an
+object, as `main`; it differs from `main` only where Clang does: the size
+of `__builtin_object_size(&a[i], 0)` with a constant index, the 61-bit
+object limit, the `-Wgnu-designator` warning, and Clang's bit-wise check of
+a `case` value's overflow (`-Wswitch`).
 
 GCC 14 folds no read of an object in an integer constant expression or an
 array bound (a file-scope one is an error, a block-scope one variable
 length), and in a static initializer folds reads of `const` objects in every
 mode but not through a pointer, a compound literal's array or a comma.
-bcc's GCC identity keeps main's verdicts here, which differ from GCC's on
-1,118 of the table's cells (marked `gcc-differs`), most of them `const` reads
-GCC refuses in integer constant expressions under GNU modes and accepts in
-static initializers under ISO modes; changing them is follow-up work.
+bcc's GCC identity keeps main's verdicts and output here, which differ from
+GCC's on 1,302 of the table's cells (marked `gcc-differs`), most of them
+`const` reads GCC refuses in integer constant expressions under GNU modes
+and accepts in static initializers under ISO modes; changing them is
+follow-up work.
 
-`scripts/clang_constant_table.py` records the table these rules come from:
-1,896 rows of 56 expression classes in 35 contexts under `-std=gnu17`,
+`scripts/clang_constant_table.py` records the tables these rules come from:
+2,211 rows of 65 expression classes in 35 contexts under `-std=gnu17`,
 `c99`, `c11` and `c23`, with and without `-pedantic`, with Clang's and
 GCC's verdicts, Clang's warnings and the data Clang emits for each accepted
-row. The integration test `constant_folding_matrix` holds the Clang
-identity to every row and its data, and the GCC identity to the rows not
-marked; CI runs `--check` against the pinned Clang, which re-measures
-Clang's answers and keeps the committed GCC verdicts (`--gcc` re-measures
-them). Open items, which bcc still refuses where Clang folds: a chain of
-block-scope `const` objects deeper than the evaluator's 64 levels, a static
-pointer initialized from another `const` pointer (`p1 = p0`),
-`__builtin_strcmp` and `__builtin_strlen(&s[1])`, a member of a
-file-scope compound literal, and a union member other than a whole union's
-own; and the `-pedantic` report's column for a parenthesized root that is
-itself an element read.
+row; and 4,577 declarator rows, 199 chains of up to four pointer, array and
+function derivations around a bound that reads a `const` object (or an
+address difference), in 23 contexts (each storage class at file and block
+scope, with and without an initializer, a parameter, a member, and each
+kind of type name). The integration tests `constant_folding_matrix` and
+`declarator_shapes` hold the Clang identity to every row and its data, and
+the GCC identity to the rows not marked; CI runs `--check` against the
+pinned Clang, which re-measures Clang's answers and keeps the committed GCC
+verdicts (`--gcc` re-measures them). Open items, which bcc refuses where
+Clang folds, as `main`: a chain of block-scope `const` objects deeper than
+the evaluator's 64 levels, a static pointer initialized from another
+`const` pointer (`p1 = p0`), `__builtin_strcmp` and
+`__builtin_strlen(&s[1])`, a member of a file-scope compound literal, a
+union member other than a named or literal union's own, and a bit-field,
+vector element or complex part of a `const` object.

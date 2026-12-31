@@ -26,8 +26,8 @@ initializers, initialized block-scope pointers to an array, pointers to
 one, arrays of pointers to one, arrays of pointers whose own bound reads,
 typedefs of a pointer to one and function pointers taking one,
 `__builtin_choose_expr`, `aligned`, `_Alignas` and `vector_size`), one row
-per expression class the context takes (1,896 rows of 56 classes: literals; `const` objects
-of each integer type, read whole, negated, multiplied, cast and compared;
+per expression class the context takes (2,211 rows of 65 classes in 35
+contexts: literals; `const` objects of each integer type, read whole, negated, multiplied, cast and compared;
 members, elements, reads through a `const` pointer, compound literals,
 string elements, floating objects and comparisons, `volatile`, weak,
 `extern` and tentative objects, parameters, addresses converted to integers
@@ -36,7 +36,9 @@ and their differences, `sizeof` of a variable length array, `?:`, comma and
 boundary of the subobject it designates: the member itself and its
 neighbour, a matrix row's last and previous element and the next row, an
 array's last element and one past it, a structure's padding and a union's
-member). Each file compiles under `-std=gnu17`,
+member; a structure with a flexible array member, atomic objects, and
+unions read through the active member and an inactive one of another
+type). Each file compiles under `-std=gnu17`,
 `gnu17 -pedantic`, `c99 -pedantic`, `c11`, `c23` and `c23 -pedantic`; the
 script records each row's verdict for Clang and GCC, Clang's
 `-Wgnu-folding-constant` reports by line, and the data Clang emits for each
@@ -147,6 +149,10 @@ or a comma; `(int){4}` draws "initializer element is not constant
 
 ### The table
 
+The first round's table had 1,896 rows; review 2 grew it to 2,211, and
+head gives Clang's verdict, warnings and data on every one of its 13,266
+cells. The first round's counts:
+
 | Clang identity | cells (1,896 rows × 6 modes) | refused, Clang folds | folded, Clang refuses | folding warnings differ | emitted data differs |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `main` | 11,376 | 3,798 | 122 | 383 | — |
@@ -154,12 +160,17 @@ or a comma; `(int){4}` draws "initializer element is not constant
 
 The emitted data is compared for every row Clang accepts under GNU17.
 
-The GCC identity keeps `main`'s verdicts: 1,118 cells differ from GCC's,
-most of them `const` reads GCC refuses in integer constant expressions and
-bounds under GNU17, which bcc folds, and static initializers under the ISO
-modes, which GCC folds and bcc refuses. Taking GCC's verdicts needs a fold that tracks
-object reads through typing; it is follow-up work, and the table records
-GCC's verdicts for it.
+The GCC identity keeps `main`'s verdicts: 1,302 of the 13,266 cells differ
+from GCC's, most of them `const` reads GCC refuses in integer constant
+expressions and bounds under GNU17, which bcc folds, and static
+initializers under the ISO modes, which GCC folds and bcc refuses. Taking
+GCC's verdicts needs a fold that tracks object reads through typing; it is
+follow-up work, and the table records GCC's verdicts for it.
+
+The declarator table (`declarator-shapes.expected`, 4,577 rows: 199 chains
+of up to four pointer, array and function derivations around a bound that
+reads a `const` object, in 23 contexts) holds the Clang identity to Clang's
+verdict and `-Wgnu-folding-constant` warnings on every row.
 
 ### The gate (head against `main`, by line; first round)
 
@@ -219,6 +230,60 @@ it, and a file-scope `__builtin_object_size` gives Clang's size (20 where
 refused as GCC refuses it (`PTRDIFF_MAX` of the target), where `main` took
 it.
 
+### Review 2: declarator shapes and unusual objects, measured
+
+The second review found the per-bound rule wrong in several declarator
+shapes (a `static` local array of pointers to arrays and a compound literal
+of one were refused under `-Werror` where Clang folds them, and a function
+returning a pointer to an array was folded where Clang refuses it), reads of
+objects of unusual kinds that Clang refuses (a union's member through a
+pointer, a structure with a flexible array member, an atomic `case` value),
+and an extra error on a redefined `const` object. Rather than reasoning
+about each shape, the rule is now read off Clang's own: the whole type of a
+declaration folds where `Sema::tryToFixVariablyModifiedVarType` would fold
+it, and the declarator table records Clang 23's verdict and warning for
+199 chains of up to four pointer, array and function derivations, each with
+the `const` read in each layer, in 23 contexts (4,577 rows). Objects of
+unusual kinds are read only where a row of the constant-folding table
+(now 2,211 rows of 65 classes in 35 contexts) says Clang reads them;
+elsewhere `main`'s verdict stays. Where Clang warns of a value bcc gives no
+warning for (an undefined operation on an automatic object's value, a
+conversion to a bit-precise type), the fold keeps `main`'s refusal, so
+`-Werror` neither accepts nor refuses a program against Clang.
+
+The gate ran over five corpora: review 1's (4,864), review 2's (3,082 and
+599), round 1's focused one (3,112) and a new one on the review's areas
+(4,633: the declarator chains in each storage class, scope, initializer and
+type-name context, and reads of flexible array members, atomic, `_BitInt`
+and bit-field objects, unions with members of different types, vectors and
+complex values), 16,290 programs. Each was compiled by head, `main` and
+Clang under the Clang identity in six modes (default, `-Werror`,
+`-pedantic-errors`, `-pedantic`, `-std=c99`, `-std=c23`), and run; head and
+`main` were also compared in the plain default mode and under the GCC
+identity (exit code, diagnostics and LLVM IR):
+
+| mode | new accepts Clang refuses | new refusals Clang accepts | toward Clang (accepts, refusals) | as `main` away from Clang (accepts, refusals) |
+| --- | ---: | ---: | ---: | ---: |
+| default | 0 | 0 | 3,201, 188 | 33, 1,336 |
+| `-Werror` | 0 | 0 | 1,967, 1,542 | 184, 889 |
+| `-pedantic-errors` | 0 | 0 | 2,221, 84 | 77, 281 |
+| `-pedantic` | 0 | 0 | 3,201, 188 | 33, 1,336 |
+| `-std=c99` | 0 | 0 | 5,794, 2 | 9, 1,343 |
+| `-std=c23` | 0 | 0 | 5,794, 2 | 9, 1,343 |
+
+No warning is new away from Clang or lost toward it (by line and group,
+under the default and `-pedantic`). Three programs, which all three refuse
+(`_Alignof` of a comma expression), draw three of Clang's four
+`-Wunused-value` warnings on their line, where `main` drew none. Of the
+values, 59 programs differ from Clang where `main` did not, and 94 as
+`main`; every one has undefined behaviour (a read out of bounds, past an
+array's end or of an uninitialized `const` object, a shift out of range).
+In the plain default mode 28 programs change, each a documented change
+toward Clang: five `__builtin_object_size(&a[i], 0)` with a constant index
+(Clang's size where `main` gave -1) and 23 old-style field designators
+(`x: 1`), which draw Clang's default `-Wgnu-designator` warning. Under the
+GCC identity no program's exit code, diagnostics or IR changes.
+
 ### Real code
 
 2,757 units (musl, zlib-ng, libsodium, mbedtls, redis, zstd, libuv,
@@ -231,7 +296,8 @@ libdeflate, BLAKE3, xxHash and the GCC torture tests), `-fsyntax-only`:
 | GCC, default | 0 | — |
 
 The one is `torture/991014-1.c`, whose arrays of 2^62 elements Clang
-refuses ("array is too large"), as head now does.
+refuses ("array is too large"), as head now does. The same holds at
+review 2's head.
 
 ### Code generation
 
@@ -240,7 +306,7 @@ The 1,677 GCC torture execute programs, compiled by head and
 assembly at `-O0` and `-O2` (`-w`): 13,412 of 13,416 cells are
 byte-identical. The other four are `991014-1.c` under the Clang identity,
 refused as above. No program `main` accepted changes its code otherwise.
-The same holds after the review's fixes (rerun at their head).
+The same holds after each review's fixes (rerun at their heads).
 
 By design, beyond that corpus: a block-scope array whose bound reads a
 `const` object (`const int n = 4; int a[n];`) is variable length under the
@@ -256,8 +322,9 @@ builtin folding with `const` objects, `__builtin_constant_p` chains, object
 sizes, overflow builtins, deep nesting) over three new seeds, 300 files,
 each under both identities, GNU17 and C23, three option sets and three
 targets, with the debug build: 10,800 runs, no panic, no internal error, no
-exit code above 1, no timeout; rerun after the review's fixes, 10,800 runs
-more, none bad. No run of the gate (B table, random corpora,
+exit code above 1, no timeout; rerun after each review's fixes, 10,800 runs
+more each time, none bad. No run of review 2's gate (16,290 programs, each
+under eight configurations, with the debug build) panicked either. No run of the gate (B table, random corpora,
 real code, debug build) panicked either.
 
 Instructions (cachegrind, `--cache-sim=no`) of the Clang identity's
@@ -266,11 +333,11 @@ mbedtls `ssl_tls.c` and `ecp_curves.c`, zstd `zstd_compress.c`, and one unit
 each of musl, libsodium, zlib-ng, libdeflate and xxHash), head against
 `main`, built alike (static, fat LTO, a 1 GiB compilation stack):
 
-| options | change | after review 1 | bar |
-| --- | ---: | ---: | ---: |
-| `-w` | -0.196% | -0.194% | +0.2% |
-| default | +0.201% | +0.203% | +1% |
-| `-Wall -Wextra` | +0.207% | +0.210% | — |
+| options | change | after review 1 | after review 2 | bar |
+| --- | ---: | ---: | ---: | ---: |
+| `-w` | -0.196% | -0.194% | -0.184% | +0.2% |
+| default | +0.201% | +0.203% | +0.213% | +1% |
+| `-Wall -Wextra` | +0.207% | +0.210% | +0.219% | — |
 
 The cost under the default groups is the constant conversion checks asking
 Clang's fold of each narrowed operand typing found no constant for; under
@@ -281,21 +348,28 @@ Clang's fold of each narrowed operand typing found no constant for; under
 bcc's Clang identities fold what Clang folds on every measured row; these
 remain, each measured:
 
-- The GCC identity's verdicts (1,118 table cells), above.
+- The GCC identity's verdicts (1,302 table cells), above.
 - Refused where Clang folds: a chain of block-scope `const` objects deeper
   than the evaluator's 64 levels (`a1 = a0 + 1`, ...), a static pointer
   initialized from another `const` pointer (`p1 = p0`), `__builtin_strcmp`
   of literals, `__builtin_strlen(&s[1])`, a member of a file-scope compound
-  literal, and a union member past the whole object or inside an aggregate.
-  `main` refuses each as well. Folding long chains in linear time would
-  fold each `const` object's initializer as it is declared, a cost the
-  default groups' instruction budget does not leave.
-- The `-pedantic` folding report's column, on 102 programs of the two
-  corpora: a root that is itself an element read (`(s[1])`, `(1[a])`,
-  `("abc"[1])`, where Clang points at the outer parenthesis and bcc at the
-  element) and an element read through a pointer to an array (`((*p)[1])`,
-  where Clang points at `p`). The table's rows, whose roots carry no
-  parentheses, all agree.
+  literal, a union member other than the active member of a named union or
+  compound literal, and a bit-field, vector element or complex part of a
+  `const` object. `main` refuses each as well. Folding long chains in
+  linear time would fold each `const` object's initializer as it is
+  declared, a cost the default groups' instruction budget does not leave.
+- Refused where Clang folds with a warning bcc does not give: an operation
+  C leaves undefined on an automatic object's value (`-Winteger-overflow`,
+  `-Wshift-count-overflow`) and a read of an automatic `_BitInt` object
+  (Clang's `-Wconstant-conversion` to a bit-precise type). `main` refuses
+  these too; under `-Werror` Clang refuses them, so only the default modes
+  differ. Taking them needs those warnings first.
+- Declarator shapes deeper than four derivations, which no table row
+  covers, keep `main`'s per-bound folds.
+- A file-scope variably modified declaration Clang refuses (`int
+  (*a[2])[n]`, now refused as Clang does) draws bcc's wording at the
+  declarator's start and a second error at a `sizeof` of it, where Clang
+  reports once, at the name.
 - Run-time `__builtin_object_size(&a[k], 0)` with a file-scope, `static` or
   through-pointer `const` index, which Clang's code sizes and bcc's answers
   -1 (as `main`'s).
