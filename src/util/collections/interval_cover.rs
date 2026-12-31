@@ -14,6 +14,11 @@ pub(crate) fn last_writes<'a>(
     ranges: &[(u64, u64)],
     arena: &'a Bump,
 ) -> ArenaVec<'a, (u64, u64, usize)> {
+    // An initializer's plan usually writes each byte once, in order: then
+    // each range is its own last write, found in one pass.
+    if let Some(cover) = ordered_writes(ranges, arena) {
+        return cover;
+    }
     let mut events = ArenaVec::with_capacity_in(2 * ranges.len(), arena);
     for (index, &(start, end)) in ranges.iter().enumerate() {
         if start < end {
@@ -48,6 +53,27 @@ pub(crate) fn last_writes<'a>(
         previous = at;
     }
     cover
+}
+
+/// [`last_writes`] of `ranges` whose nonempty members are sorted and
+/// disjoint, or `None` when two overlap or run backwards.
+fn ordered_writes<'a>(
+    ranges: &[(u64, u64)],
+    arena: &'a Bump,
+) -> Option<ArenaVec<'a, (u64, u64, usize)>> {
+    let mut cover = ArenaVec::with_capacity_in(ranges.len(), arena);
+    let mut previous = 0;
+    for (index, &(start, end)) in ranges.iter().enumerate() {
+        if start >= end {
+            continue;
+        }
+        if start < previous {
+            return None;
+        }
+        cover.push((start, end, index));
+        previous = end;
+    }
+    Some(cover)
 }
 
 /// Current writers indexed by bit position. Uniform nodes answer an overlap
@@ -219,5 +245,20 @@ mod tests {
             assert_eq!(actual, expected, "at {at}");
         }
         assert!(last_writes(&[], &arena).is_empty());
+    }
+
+    #[test]
+    fn ordered_ranges_take_the_sweeps_cover() {
+        let arena = Bump::new();
+        let ordered = [(0, 4), (4, 4), (4, 8), (12, 16), (9, 9), (16, 20)];
+        let cover = last_writes(&ordered, &arena);
+        assert_eq!(
+            cover.as_slice(),
+            [(0, 4, 0), (4, 8, 2), (12, 16, 3), (16, 20, 5)]
+        );
+        // An overlap falls back to the sweep, which gives the later write.
+        let overlapping = [(0, 8), (4, 12)];
+        let cover = last_writes(&overlapping, &arena);
+        assert_eq!(cover.as_slice(), [(0, 4, 0), (4, 12, 1)]);
     }
 }
