@@ -567,6 +567,22 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     let value = self.floating_operation(operator, [l, r], types, ty)?;
                     return self.cast_value(Value::Floating(value), expression);
                 }
+                // A constant context's fold orders two addresses within one
+                // object (`p < &a[3]`).
+                // C99: §6.5.8 paragraph 5, p. 86; PDF p. 98.
+                if self.functions.emission.constant_fold
+                    && let (Value::Address(base, at), Value::Address(other, from)) = (left, right)
+                    && base == other
+                    && let Some(truth) = match operator {
+                        | BinaryOperator::LessThan => Some(at < from),
+                        | BinaryOperator::LessThanOrEqual => Some(at <= from),
+                        | BinaryOperator::GreaterThan => Some(at > from),
+                        | BinaryOperator::GreaterThanOrEqual => Some(at >= from),
+                        | _ => None,
+                    }
+                {
+                    return Some(Value::Integer(Integer::int(i128::from(truth))));
+                }
                 // A constant context's fold counts the elements between two
                 // addresses within one object (`p - a`, `p` reading `&a[3]`).
                 // C99: §6.5.6 paragraph 9, pp. 83-84; PDF pp. 95-96.
@@ -1176,6 +1192,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 if !data.ty.qualifiers.contains(TypeQualifiers::CONST)
                     || data.ty.qualifiers.contains(TypeQualifiers::VOLATILE)
                     || self.value_may_be_weak(binding)
+                {
+                    return None;
+                }
+                // A constant context's fold reads no automatic bit-precise
+                // object, whose conversion warnings bcc does not give
+                // (`main` reads none either).
+                if self.functions.emission.constant_fold
+                    && data.duration == Duration::Automatic
+                    && matches!(self.types.nodes[data.ty.index], TypeKind::BitInt { .. })
                 {
                     return None;
                 }

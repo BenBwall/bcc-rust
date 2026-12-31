@@ -45,6 +45,7 @@ use crate::{
             declaration_syntax::{
                 DeclarationSpecifiers,
                 Declarator,
+                DirectDeclarator,
             },
             syntax::{
                 BinaryOperator as B,
@@ -245,9 +246,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// C99: §6.6 paragraph 10, p. 96; PDF p. 108.
     pub(super) fn clang_fold_note(&self, e: &'tu Expression<'tu>) -> Option<SourceVectors> {
         let mut work = ArenaVec::new_in(self.scratch);
-        // The root's own read of an element or a member notes nothing, as
-        // measured on Clang 23 (`(s[1])` is reported where the root begins,
-        // `(s[1] + s[2])` at the element); the reads inside it may.
+        // The root's own read of an object, an element or a member notes
+        // nothing, as measured on Clang 23 (`(s[1])` is reported where the
+        // root begins, `(s[1] + s[2])` at the element); the reads inside it
+        // may. An atomic object's read notes as a non-integer one's.
         let mut root = e;
         while let E::Parenthesized { expression } = root.kind {
             root = expression;
@@ -264,7 +266,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             let mut parts = ArenaVec::new_in(self.scratch);
             self.place_reads(root, &mut parts);
             work.extend(parts.iter().map(|&part| (part, None)));
-        } else {
+        } else if !matches!(root.kind, E::Identifier(_)) {
             work.push((e, None));
         }
         self.notes_in(work)
@@ -296,7 +298,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             self.types.nodes[self.types.non_atomic(info.ty).index],
                             TypeKind::Array(..)
                         )
-                        && self.integer_type(info.ty).is_none()
+                        && (self.integer_type(info.ty).is_none()
+                            || matches!(self.types.nodes[info.ty.index], TypeKind::Atomic(_)))
                     {
                         return Some(site);
                     }
@@ -455,6 +458,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let site = d
             .identifier()
             .map_or(d.source_vectors, |name| name.source_vectors);
+        let attempt = attempt && self.declarator_writes_bounds(Some(d), ty);
         self.clang_fix_type(ty, attempt, site)
     }
 
@@ -534,6 +538,53 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
     }
 
+    /// Whether `e` reads an object of automatic storage duration.
+    pub(super) fn reads_automatic_object(&self, e: &'tu Expression<'tu>) -> bool {
+        let mut work = ArenaVec::new_in(self.scratch);
+        work.push(e);
+        while let Some(e) = work.pop() {
+            match e.kind {
+                | E::Identifier(_) => {
+                    if self.expression_info(e).binding.is_some_and(|binding| {
+                        self.bindings[binding].kind == BindingKind::Object
+                            && self.bindings[binding].duration == super::Duration::Automatic
+                    }) {
+                        return true;
+                    }
+                },
+                | E::Parenthesized { expression } => work.push(expression),
+                | E::Unary {
+                    operand_expression, ..
+                }
+                | E::Cast {
+                    operand_expression, ..
+                } => work.push(operand_expression),
+                | E::Binary {
+                    left_expression,
+                    right_expression,
+                    ..
+                } => {
+                    work.push(left_expression);
+                    work.push(right_expression);
+                },
+                | E::Conditional(c) | E::OmittedConditional(c) => {
+                    work.push(c.condition_expression);
+                    work.push(c.then_expression);
+                    work.push(c.else_expression);
+                },
+                | E::DirectMember {
+                    base_expression, ..
+                }
+                | E::IndirectMember {
+                    base_expression, ..
+                } => work.push(base_expression),
+                | E::Call { arguments, .. } => work.extend(arguments.iter().copied()),
+                | _ => {},
+            }
+        }
+        false
+    }
+
     /// Whether `e` reads an object whose declaration reported an error
     /// ([`Self::erred_bindings`]).
     pub(super) fn reads_erred_binding(&self, e: &'tu Expression<'tu>) -> bool {
@@ -597,6 +648,39 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 | _ => return false,
             }
         }
+    }
+
+    /// Whether the variably modified part of `ty`, which declarator `d`
+    /// derives from its specifiers' type, is the declarator's own: Clang's
+    /// fold does not look through a typedef name or `typeof` (type sugar),
+    /// so a variable length array they name stays one, as measured on Clang
+    /// 23.
+    /// C99: §6.7.5 paragraphs 4-6, p. 115; PDF p. 127.
+    pub(super) fn declarator_writes_bounds(&self, d: Option<Declarator<'tu>>, ty: TypeId) -> bool {
+        let mut depth = 0;
+        let mut level = d;
+        while let Some(declarator) = level {
+            depth += declarator.pointer.levels.len();
+            level = None;
+            for direct in declarator.kind {
+                match *direct {
+                    | DirectDeclarator::Array { .. }
+                    | DirectDeclarator::Function { .. }
+                    | DirectDeclarator::KAndRStyleFunction { .. } => depth += 1,
+                    | DirectDeclarator::Parenthesized(p) => level = Some(p.declarator),
+                    | _ => {},
+                }
+            }
+        }
+        let mut base = ty;
+        for _ in 0..depth {
+            base = match self.types.nodes[base.index] {
+                | TypeKind::Pointer(next) | TypeKind::Array(next, _) => next,
+                | TypeKind::Function { result, .. } => result,
+                | _ => return false,
+            };
+        }
+        !self.types.variably_modified(base)
     }
 
     /// How many pointer, array and function derivations `ty` has.

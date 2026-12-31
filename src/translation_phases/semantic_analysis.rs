@@ -1276,7 +1276,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     .get(&std::ptr::from_ref(name).addr())
                     && let Some(&ty) = self.values.last()
                 {
-                    let attempt = self.clang_variable_array(ty);
+                    let attempt = self.clang_variable_array(ty)
+                        && self.declarator_writes_bounds(name.declarator, ty);
                     let fixed = self.clang_fix_type(ty, attempt, site);
                     if let Some(top) = self.values.last_mut() {
                         *top = fixed;
@@ -1955,13 +1956,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 // (`ActOnField`). C99: §6.7.2.1 paragraph 8, p. 102; PDF
                 // p. 114.
                 let ty = match d.declarator {
-                    | Some(declarator) => self.clang_fix_type(
-                        ty,
-                        true,
-                        declarator
-                            .identifier()
-                            .map_or(declarator.source_vectors, |name| name.source_vectors),
-                    ),
+                    | Some(declarator) => {
+                        let attempt = self.declarator_writes_bounds(Some(declarator), ty);
+                        self.clang_fix_type(
+                            ty,
+                            attempt,
+                            declarator
+                                .identifier()
+                                .map_or(declarator.source_vectors, |name| name.source_vectors),
+                        )
+                    },
                     | None => ty,
                 };
                 if let Some(name) = d.declarator.and_then(Declarator::identifier) {

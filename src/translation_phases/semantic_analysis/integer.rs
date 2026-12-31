@@ -97,11 +97,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
             } else if !info.ice
                 && !self.tainted
-                // Under Clang's rules a bound's fold is `ArrayDone`'s to
-                // report.
+                // Under Clang's rules with extensions a bound's fold is the
+                // declaration's to report (`ArrayDone`), but for one that
+                // reads an object of a refused declaration, as `main`.
                 && (!self.runtime_bound
                     || self.context.configuration.compiler_identity().rules()
-                        != crate::configuration::RuleSet::Clang)
+                        != crate::configuration::RuleSet::Clang
+                    || !self.context.configuration.folds_exceptional_constants()
+                    || self.reads_erred_binding(expression))
             {
                 if self.context.configuration.folds_exceptional_constants() {
                     self.report_folded_constant(expression);
@@ -362,6 +365,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return false;
         }
         let value = if self.runtime_bound {
+            self.clang_bound_fold(expression)
+        } else if self.reads_automatic_object(expression) {
+            // Clang warns of an undefined operation on an automatic object's
+            // value (`-Winteger-overflow`, `-Wshift-count-overflow`), which
+            // bcc does not give; `main`'s refusal stays.
             self.clang_bound_fold(expression)
         } else {
             self.clang_constant_fold(expression)
