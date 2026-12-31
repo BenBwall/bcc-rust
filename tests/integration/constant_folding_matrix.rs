@@ -276,4 +276,55 @@ mod tests {
             mismatches.join("\n")
         );
     }
+
+    /// A `static` local's initializer that reads an automatic `const`
+    /// object: Clang 23 folds it, and warns of an operation C leaves
+    /// undefined (`-Winteger-overflow`, refused under `-Werror`), which bcc
+    /// does not give; bcc keeps `main`'s refusal of those and folds the
+    /// defined one, so `-Werror` accepts nothing Clang refuses.
+    /// C99: §6.5 paragraph 5, p. 67; PDF p. 79.
+    #[test]
+    fn undefined_folds_of_automatic_reads_stay_refused() {
+        let cases = [
+            ("m + 1", true),
+            ("-(m + 1) - 2", true),
+            ("1 << (m - 2147483600)", true),
+            ("m - 1", false),
+        ];
+        let directory = std::env::temp_dir().join(format!(
+            "bcc-constant-folding-{}-automatic",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).expect("a scratch directory");
+        let mut mismatches = Vec::new();
+        for (index, (expression, refused)) in cases.into_iter().enumerate() {
+            let path = directory.join(format!("case{index}.c"));
+            std::fs::write(
+                &path,
+                format!(
+                    "int f(void) {{\n  const int m = 2147483647;\n  static long long v = \
+                     ({expression}) / 1000000000 + 5;\n  return (int)v;\n}}\n"
+                ),
+            )
+            .expect("the case is written");
+            for flags in [&[][..], &["-Werror"][..]] {
+                let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                    .args(["--clang-mode", "--target=x86_64-unknown-linux-gnu"])
+                    .args(flags)
+                    .arg("-fsyntax-only")
+                    .arg(&path)
+                    .env("NO_COLOR", "1")
+                    .output()
+                    .expect("bcc runs");
+                if output.status.success() == refused {
+                    mismatches.push(format!(
+                        "{expression} {flags:?}: {}",
+                        String::from_utf8_lossy(&output.stderr)
+                    ));
+                }
+            }
+        }
+        std::fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+        assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+    }
 }

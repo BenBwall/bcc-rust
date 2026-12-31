@@ -967,10 +967,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         // Clang's `CheckForConstantInitializer` takes what its evaluator
         // folds, a read of a `const` object included, with no report.
         // C99: §6.6 paragraph 10, p. 96; PDF p. 108.
-        // The folded value then passes the checks of a constant's.
+        // The folded value then passes the checks of a constant's. Clang
+        // warns of an undefined operation on an automatic object's value
+        // (`-Winteger-overflow`), which bcc does not give; `main`'s refusal
+        // stays.
         let info = if info.constant == ConstantClass::None
             && self.arithmetic(target)
-            && let Some(value) = self.clang_constant_fold_value(e)
+            && let Some(value) = self.clang_defined_fold_value(e)
             && self.record_folded_value(e, value)
         {
             self.expression_info(e)

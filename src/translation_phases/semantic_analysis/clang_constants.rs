@@ -218,6 +218,20 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         value.filter(|_| !undefined)
     }
 
+    /// [`Self::clang_constant_fold_value`], refused where the evaluation
+    /// reads an automatic object and meets an operation C leaves undefined,
+    /// which Clang reports (`-Winteger-overflow`) and bcc does not, as
+    /// measured on Clang 23. C99: §6.5 paragraph 5, p. 67; PDF p. 79.
+    pub(super) fn clang_defined_fold_value(&mut self, e: &'tu Expression<'tu>) -> Option<Value> {
+        if !self.reads_automatic_object(e) {
+            return self.clang_constant_fold_value(e);
+        }
+        let outer = std::mem::replace(&mut self.functions.emission.fold_undefined, false);
+        let value = self.clang_constant_fold_value(e);
+        let undefined = std::mem::replace(&mut self.functions.emission.fold_undefined, outer);
+        value.filter(|_| !undefined)
+    }
+
     pub(super) fn clang_constant_fold_value(&mut self, e: &'tu Expression<'tu>) -> Option<Value> {
         if !self.context.configuration.folds_exceptional_constants()
             || self.context.configuration.compiler_identity().rules()
