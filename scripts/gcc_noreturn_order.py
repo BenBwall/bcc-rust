@@ -405,6 +405,9 @@ def outside_cases():
     yield "staying_later", (
         "extern char *f(int) __attribute__((noreturn));\n"
         "char * __attribute__((cold, alloc_align(1))) f(int) __attribute__((pure));\n" + USE)
+    yield "type_attribute_earlier", (
+        "extern int * __attribute__((noreturn, nonnull)) f(int);\n"
+        "int * __attribute__((alloc_align(1), noreturn)) f(int) __attribute__((alloc_align(1)));\n" + USE)
     yield "macro_argument_lines", (
         "#define WRAP(d) d\nWRAP(int f(int)\n  __attribute__((noreturn, const)));\n" + USE)
     yield "macro_name_note", (

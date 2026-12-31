@@ -236,7 +236,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             .flatten()
             .filter(|steps| {
                 (previous.is_none() && last)
-                    || !steps.iter().any(|step| matches!(step, Step::Staying))
+                    || !steps
+                        .iter()
+                        .any(|step| matches!(step, Step::Staying | Step::Other { own: false }))
             });
         let Some(steps) = steps else {
             _ = self
@@ -779,14 +781,15 @@ enum Step {
     Tracked(Tracked),
     StandardNoreturn,
     /// Another attribute, which GCC keeps among the declaration's own
-    /// (`own`) or not.
+    /// (`own`) or on the function's type. One on the type was measured on
+    /// a function's only declaration: beside another declaration GCC
+    /// counts a type attribute's conflicts its own way.
     Other {
         own: bool,
     },
     /// An attribute after the result's `*` that stays on the pointer type
-    /// ([`STAYING_ATTRIBUTES`]): measured on a function's only declaration,
-    /// while beside another declaration GCC counts the type attributes'
-    /// conflicts its own way.
+    /// ([`STAYING_ATTRIBUTES`]), measured on a function's only declaration
+    /// as well.
     Staying,
 }
 

@@ -32991,6 +32991,16 @@ warning 2:1 ignoring attribute 'alloc_align' because it conflicts with attribute
 note 1:14 previous declaration here
 warning 2:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
 note 1:14 previous declaration here
+=== outside.type_attribute_earlier
+extern int * __attribute__((noreturn, nonnull)) f(int);
+int * __attribute__((alloc_align(1), noreturn)) f(int) __attribute__((alloc_align(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 2:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+note 1:49 previous declaration here
+warning 2:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+note 1:49 previous declaration here
 === outside.macro_argument_lines
 #define WRAP(d) d
 WRAP(int f(int)
