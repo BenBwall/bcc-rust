@@ -2662,8 +2662,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             );
         }
         // GCC folds a static const, non-volatile integer object's constant
-        // initializer where its value is read in GNU modes.
-        if binding.duration == Duration::Static
+        // initializer where its value is read in GNU modes; Clang reads none
+        // of a declaration it refused.
+        let refused = self.context.configuration.compiler_identity().rules()
+            == crate::configuration::RuleSet::Clang
+            && self
+                .unread_initializers
+                .contains(&std::ptr::from_ref(initializer).addr());
+        if !refused
+            && binding.duration == Duration::Static
             && ty.qualifiers.contains(TypeQualifiers::CONST)
             && !ty.qualifiers.contains(TypeQualifiers::VOLATILE)
             && let Some((bits, signed)) = self.integer_type(ty)
