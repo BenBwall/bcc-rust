@@ -4,7 +4,7 @@ error: object type is too large
 1 | char huge[0x7fffffffffffffffL][4];
   |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ too large
   |
-  = note: C99 §5.2.4.1: this implementation limits an object to PTRDIFF_MAX bytes under GCC's rules, so that pointer differences within it are representable (§6.5.6p9), and to a size of at most 61 bits (or `size_t`'s, if narrower) under Clang's
+  = note: C99 §5.2.4.1: under Clang's rules this implementation limits an object to a size of at most 61 bits, or `size_t`'s width if narrower
 
 error: object type is too large
  --> sema-object-size.c:2:18
@@ -12,7 +12,7 @@ error: object type is too large
 2 | struct Big {char a[0x4000000000000000L]; char b[0x4000000000000000L];};
   |                  ^^^^^^^^^^^^^^^^^^^^^^ too large
   |
-  = note: C99 §5.2.4.1: this implementation limits an object to PTRDIFF_MAX bytes under GCC's rules, so that pointer differences within it are representable (§6.5.6p9), and to a size of at most 61 bits (or `size_t`'s, if narrower) under Clang's
+  = note: C99 §5.2.4.1: under Clang's rules this implementation limits an object to a size of at most 61 bits, or `size_t`'s width if narrower
 
 error: object type is too large
  --> sema-object-size.c:2:47
@@ -20,6 +20,6 @@ error: object type is too large
 2 | struct Big {char a[0x4000000000000000L]; char b[0x4000000000000000L];};
   |                                               ^^^^^^^^^^^^^^^^^^^^^^ too large
   |
-  = note: C99 §5.2.4.1: this implementation limits an object to PTRDIFF_MAX bytes under GCC's rules, so that pointer differences within it are representable (§6.5.6p9), and to a size of at most 61 bits (or `size_t`'s, if narrower) under Clang's
+  = note: C99 §5.2.4.1: under Clang's rules this implementation limits an object to a size of at most 61 bits, or `size_t`'s width if narrower
 
 3 errors generated.

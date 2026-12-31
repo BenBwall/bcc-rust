@@ -747,7 +747,7 @@ fn objects_larger_than_ptrdiff_max_are_rejected() {
     );
     assert_eq!(
         kinds(source, gnu17()),
-        [SemanticErrorKind::ObjectTooLarge; 7]
+        [SemanticErrorKind::ObjectTooLargeForClang; 7]
     );
 }
 

@@ -251,6 +251,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         return Some(e.source_vectors);
                     }
                 },
+                // A compound literal's element or member notes nothing; its
+                // indices may.
+                | E::DirectMember { .. }
+                | E::Binary {
+                    operator: B::Subscript,
+                    ..
+                } if self.compound_literal_place(e, &mut work) => {},
                 | E::DirectMember { .. }
                 | E::IndirectMember { .. }
                 | E::Binary {
@@ -271,23 +278,92 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     operand_expression, ..
                 } => work.push(operand_expression),
                 | E::Binary {
+                    operator,
                     left_expression,
                     right_expression,
-                    ..
                 } => {
-                    work.push(right_expression);
-                    work.push(left_expression);
+                    // A comparison of real floating values evaluates its
+                    // right operand first (`EvaluateComparisonBinaryOperator`).
+                    if matches!(
+                        operator,
+                        B::Equal
+                            | B::NotEqual
+                            | B::LessThan
+                            | B::LessThanOrEqual
+                            | B::GreaterThan
+                            | B::GreaterThanOrEqual
+                    ) && self
+                        .float_semantics(self.expression_info(left_expression).ty)
+                        .is_some()
+                        && self
+                            .float_semantics(self.expression_info(right_expression).ty)
+                            .is_some()
+                    {
+                        work.push(left_expression);
+                        work.push(right_expression);
+                    } else {
+                        work.push(right_expression);
+                        work.push(left_expression);
+                    }
                 },
                 | E::Conditional(c) | E::OmittedConditional(c) => {
                     work.push(c.else_expression);
                     work.push(c.then_expression);
                     work.push(c.condition_expression);
                 },
+                // `strlen` reads the string its argument points to: a
+                // literal's characters are no object, any other's are.
+                | E::Call {
+                    function_expression,
+                    arguments,
+                } if self.builtin_callee(function_expression) == Some(BuiltinId::LibraryStrlen) =>
+                    if let Some(&argument) = arguments.first()
+                        && !matches!(
+                            Self::without_parentheses(argument).kind,
+                            E::StringLiteral(_)
+                        )
+                    {
+                        return Some(argument.source_vectors);
+                    },
                 | E::Call { arguments, .. } => work.extend(arguments.iter().rev().copied()),
                 | _ => {},
             }
         }
         None
+    }
+
+    /// Whether `e`, an element or member place, lies in a compound literal,
+    /// whose reads Clang's evaluation does not note; its subscripts' indices
+    /// are pushed on `work` then.
+    /// C99: §6.5.2.5 paragraph 5, p. 75; PDF p. 87.
+    fn compound_literal_place(
+        &self,
+        mut e: &'tu Expression<'tu>,
+        work: &mut ArenaVec<'_, &'tu Expression<'tu>>,
+    ) -> bool {
+        let mark = work.len();
+        loop {
+            match e.kind {
+                | E::Parenthesized { expression } => e = expression,
+                | E::DirectMember {
+                    base_expression, ..
+                } => e = base_expression,
+                | E::Binary {
+                    operator: B::Subscript,
+                    left_expression,
+                    right_expression,
+                } => {
+                    let (array, index) = self.subscript_base(left_expression, right_expression);
+                    work.push(index);
+                    e = array;
+                },
+                | E::CompoundLiteral { .. } => return true,
+                | _ => {
+                    work.truncate(mark);
+                    return false;
+                },
+            }
+        }
     }
 
     /// `CheckICE` of `e` in C, kept per expression.

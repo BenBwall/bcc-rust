@@ -19,6 +19,16 @@ enum E { E4 = 4 };
 static const enum E ee = E4;
 int g;
 static int gi = 4;
+static const struct { int a, b; } t2 = { 4, 5 };
+static const int *const pb = &t2.b;
+static const int *const pt = &t2.a;
+static const int m2[2][3] = { { 1, 2, 3 }, { 4, 5, 6 } };
+static const int *const pr = &m2[0][1];
+static const int *const pe = &arr[2];
+static const struct { char c; int i; } u2 = { 4, 5 };
+static const char *const pu = &u2.c;
+static const union { int i; char c; } un2 = { 4 };
+static const int *const pun = &un2.i;
 int f0(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; int *q = (int[4]){ 0 }; return q[0] + prm; }
 int f1(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; int *q = (int[n]){ 0 }; return q[0] + prm; }
 int f2(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; int *q = (int[n * 2]){ 0 }; return q[0] + prm; }
@@ -65,3 +75,13 @@ int f42(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; 
 int f43(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; int *q = (int[ls]){ 0 }; return q[0] + prm; }
 int f44(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; int *q = (int[lv]){ 0 }; return q[0] + prm; }
 int f45(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; int *q = (int[prm]){ 0 }; return q[0] + prm; }
+int f46(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; int *q = (int[*pb - 1]){ 0 }; return q[0] + prm; }
+int f47(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; int *q = (int[pb[-1]]){ 0 }; return q[0] + prm; }
+int f48(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; int *q = (int[pt[1] - 1]){ 0 }; return q[0] + prm; }
+int f49(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; int *q = (int[pr[1] + 1]){ 0 }; return q[0] + prm; }
+int f50(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; int *q = (int[pr[-1] + 3]){ 0 }; return q[0] + prm; }
+int f51(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; int *q = (int[pr[2]]){ 0 }; return q[0] + prm; }
+int f52(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; int *q = (int[pe[0] - 2]){ 0 }; return q[0] + prm; }
+int f53(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; int *q = (int[pe[1] + 4]){ 0 }; return q[0] + prm; }
+int f54(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; int *q = (int[pu[1] + 4]){ 0 }; return q[0] + prm; }
+int f55(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; int *q = (int[*pun]){ 0 }; return q[0] + prm; }

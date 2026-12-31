@@ -657,14 +657,22 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     // initializes (`int a[n] = { 0 };`), which a variable
                     // length array may not have (C99 §6.7.8p3, p. 125; PDF
                     // p. 137).
-                    functions::function_derivation(d, self.scratch).is_none()
-                        && (self.scope == 0
-                            || spec.storage_class == Some(StorageClass::Extern)
-                            || (spec.storage_class == Some(StorageClass::Static)
-                                && !self.declares_pointer(d))
-                            || (initialized
-                                && self.context.configuration.compiler_identity().rules()
-                                    == crate::configuration::RuleSet::Clang)),
+                    if functions::function_derivation(d, self.scratch).is_some() {
+                        FoldBounds::None
+                    } else if self.scope == 0
+                        || spec.storage_class == Some(StorageClass::Extern)
+                        || (spec.storage_class == Some(StorageClass::Static)
+                            && !self.declares_pointer(d))
+                    {
+                        FoldBounds::All
+                    } else if initialized
+                        && self.context.configuration.compiler_identity().rules()
+                            == crate::configuration::RuleSet::Clang
+                    {
+                        FoldBounds::ObjectArrays
+                    } else {
+                        FoldBounds::None
+                    },
                 ));
             },
             | Work::Bind(d, s, initialized, bound_start) => {
@@ -678,6 +686,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 let prior = self.bindings.len();
                 let errors_before = self.semantic_errors;
                 self.bind_declaration(d, s, ty, initialized);
+                // Clang reads no object of a declaration it refused.
+                if self.semantic_errors != errors_before {
+                    _ = self
+                        .erred_declarators
+                        .insert(d.kind.as_slice().as_ptr().addr());
+                }
                 let bounds = self.bound_actions(ty, bound_start);
                 let binding = (self.bindings.len() > prior).then(|| self.bindings.len() - 1);
                 if let Some(binding) = binding {
@@ -785,8 +799,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 let base = self.take_type();
                 self.hardbool_function(f.declaration_specifiers.extensions, f.declarator);
                 self.work.push(Work::FunctionBody(f, bound_start));
-                self.work
-                    .push(Work::Declarator(f.declarator, base, false, false));
+                self.work.push(Work::Declarator(
+                    f.declarator,
+                    base,
+                    false,
+                    FoldBounds::None,
+                ));
             },
             | Work::FunctionBody(f, bound_start) => {
                 let ty = self.take_type();
@@ -959,6 +977,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     self.functions.initializer_value,
                 ));
                 self.functions.initializer_value = None;
+                if self
+                    .erred_declarators
+                    .contains(&declarator.kind.as_slice().as_ptr().addr())
+                {
+                    _ = self
+                        .unread_initializers
+                        .insert(std::ptr::from_ref(initializer).addr());
+                }
                 if let Some(entry) = declarator
                     .identifier()
                     .and_then(|n| self.lookup(Namespace::Ordinary, n.name))
@@ -1255,8 +1281,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     microsoft_object: false,
                 }));
                 if let Some(d) = name.declarator {
-                    self.work
-                        .push(Work::Declarator(d, base, false, fold_bounds));
+                    self.work.push(Work::Declarator(
+                        d,
+                        base,
+                        false,
+                        if fold_bounds {
+                            FoldBounds::All
+                        } else {
+                            FoldBounds::None
+                        },
+                    ));
                 } else {
                     self.values.push(base);
                 }
@@ -1404,11 +1438,22 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     if vector && matches!(direct, DirectDeclarator::Attributes(_)) {
                         continue;
                     }
+                    // A grouped declarator decides its own arrays.
+                    let fold = match fold_bounds {
+                        | FoldBounds::ObjectArrays
+                            if !matches!(direct, DirectDeclarator::Parenthesized(_)) =>
+                            if Self::object_arrays_outermost(d) {
+                                FoldBounds::All
+                            } else {
+                                FoldBounds::None
+                            },
+                        | fold => fold,
+                    };
                     self.work.push(Work::Direct(
                         direct,
                         d.source_vectors,
                         parameter,
-                        fold_bounds,
+                        fold,
                         name,
                     ));
                 }
@@ -1472,7 +1517,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 {
                     if fold_bounds {
                         folded = true;
-                        self.error(SemanticErrorKind::FoldedArrayBound, name, None, None);
+                        // Clang points at the declared name; GCC's identity
+                        // keeps the whole declarator.
+                        let site = if self.context.configuration.compiler_identity().rules()
+                            == crate::configuration::RuleSet::Clang
+                        {
+                            name
+                        } else {
+                            source
+                        };
+                        self.error(SemanticErrorKind::FoldedArrayBound, site, None, None);
                     } else {
                         value = None;
                     }
@@ -1618,7 +1672,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }));
                 if let Some(d) = p.declarator {
                     self.validate_parameter_arrays(d);
-                    self.work.push(Work::Declarator(d, base, true, false));
+                    self.work
+                        .push(Work::Declarator(d, base, true, FoldBounds::None));
                 } else {
                     self.values.push(base);
                 }
@@ -1920,7 +1975,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 ));
                 if let Some(decl) = d.declarator {
                     _ = self.member_declarators.insert(decl.kind.as_ptr().addr());
-                    self.work.push(Work::Declarator(decl, base, false, true));
+                    self.work
+                        .push(Work::Declarator(decl, base, false, FoldBounds::All));
                 } else {
                     self.values.push(base);
                 }
@@ -2326,6 +2382,22 @@ struct DeclaredAlignment<'tu> {
     microsoft_object: bool,
 }
 
+/// Which array bounds of a declarator Clang's fold may make constant
+/// (`Sema::tryToFixVariablyModifiedVarType`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FoldBounds {
+    /// None: the arrays are variable length.
+    None,
+    /// Every bound, a pointed-to array's included (a file-scope, `extern`
+    /// or `static` object's).
+    All,
+    /// The object's own array derivations only, those no pointer or
+    /// function derivation separates from its name: an initialized array's
+    /// (`int (*a[n])[n] = { 0 };` folds the outer bound alone), as measured
+    /// on Clang 23.
+    ObjectArrays,
+}
+
 // Continuations compose type construction, ICE evaluation and structural
 // walking. No task invokes the driver recursively, including nested
 // record/function types.
@@ -2469,15 +2541,15 @@ enum Work<'tu, 's> {
     /// A typed type name, where its declarator's runtime bounds began and
     /// where its specifiers' did.
     TypeNameDone(&'tu TypeName<'tu>, usize, usize),
-    Declarator(Declarator<'tu>, TypeId, bool, bool),
-    DeclaratorDone(Declarator<'tu>, TypeId, bool, bool),
+    Declarator(Declarator<'tu>, TypeId, bool, FoldBounds),
+    DeclaratorDone(Declarator<'tu>, TypeId, bool, FoldBounds),
     /// A direct declarator of a declarator at `source`, which declares the
     /// name at the last field (the declarator itself when abstract).
     Direct(
         &'tu DirectDeclarator<'tu>,
         SourceVectors,
         bool,
-        bool,
+        FoldBounds,
         SourceVectors,
     ),
     ArrayDone(
@@ -2659,6 +2731,11 @@ struct Analyzer<'a, 'tu, 's> {
     /// only by Clang's fold ([`Self::assignment_constant`]), by address:
     /// the implicit conversion walk leaves them to it.
     assignment_folds:         ArenaSet<'s, usize>,
+    /// The declarators whose declaration reported an error, by address.
+    erred_declarators:        ArenaSet<'s, usize>,
+    /// The initializers of such declarations, which Clang's evaluator
+    /// never reads ([`Self::record_constant_initializer`]).
+    unread_initializers:      ArenaSet<'s, usize>,
     /// Where each compound literal begins, by its type name's abstract
     /// declarator: Clang reports a bound it folds there.
     compound_literal_sites:   ArenaMap<'s, usize, SourceVectors>,

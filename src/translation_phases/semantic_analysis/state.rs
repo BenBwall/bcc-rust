@@ -91,6 +91,8 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             clang_folded_bounds: ArenaSet::with_hasher_in(FxBuildHasher, scratch),
             constant_roots: ArenaSet::with_hasher_in(FxBuildHasher, scratch),
             assignment_folds: ArenaSet::with_hasher_in(FxBuildHasher, scratch),
+            erred_declarators: ArenaSet::with_hasher_in(FxBuildHasher, scratch),
+            unread_initializers: ArenaSet::with_hasher_in(FxBuildHasher, scratch),
             compound_literal_sites: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             pointee_conventions: ArenaSet::with_hasher_in(FxBuildHasher, scratch),
             inward_conventions: ArenaMap::with_hasher_in(FxBuildHasher, scratch),

@@ -19,6 +19,16 @@ enum E { E4 = 4 };
 static const enum E ee = E4;
 int g;
 static int gi = 4;
+static const struct { int a, b; } t2 = { 4, 5 };
+static const int *const pb = &t2.b;
+static const int *const pt = &t2.a;
+static const int m2[2][3] = { { 1, 2, 3 }, { 4, 5, 6 } };
+static const int *const pr = &m2[0][1];
+static const int *const pe = &arr[2];
+static const struct { char c; int i; } u2 = { 4, 5 };
+static const char *const pu = &u2.c;
+static const union { int i; char c; } un2 = { 4 };
+static const int *const pun = &un2.i;
 int f0(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; struct B { unsigned b : 4; } v = { 0 }; return (int)v.b + prm; }
 int f1(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; struct B { unsigned b : n; } v = { 0 }; return (int)v.b + prm; }
 int f2(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; struct B { unsigned b : n * 2; } v = { 0 }; return (int)v.b + prm; }
@@ -65,3 +75,13 @@ int f42(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; 
 int f43(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; struct B { unsigned b : ls; } v = { 0 }; return (int)v.b + prm; }
 int f44(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; struct B { unsigned b : lv; } v = { 0 }; return (int)v.b + prm; }
 int f45(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; struct B { unsigned b : prm; } v = { 0 }; return (int)v.b + prm; }
+int f46(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; struct B { unsigned b : *pb - 1; } v = { 0 }; return (int)v.b + prm; }
+int f47(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; struct B { unsigned b : pb[-1]; } v = { 0 }; return (int)v.b + prm; }
+int f48(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; struct B { unsigned b : pt[1] - 1; } v = { 0 }; return (int)v.b + prm; }
+int f49(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; struct B { unsigned b : pr[1] + 1; } v = { 0 }; return (int)v.b + prm; }
+int f50(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; struct B { unsigned b : pr[-1] + 3; } v = { 0 }; return (int)v.b + prm; }
+int f51(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; struct B { unsigned b : pr[2]; } v = { 0 }; return (int)v.b + prm; }
+int f52(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; struct B { unsigned b : pe[0] - 2; } v = { 0 }; return (int)v.b + prm; }
+int f53(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; struct B { unsigned b : pe[1] + 4; } v = { 0 }; return (int)v.b + prm; }
+int f54(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; struct B { unsigned b : pu[1] + 4; } v = { 0 }; return (int)v.b + prm; }
+int f55(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; struct B { unsigned b : *pun; } v = { 0 }; return (int)v.b + prm; }

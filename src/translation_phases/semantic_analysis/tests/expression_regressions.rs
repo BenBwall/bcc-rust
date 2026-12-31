@@ -297,7 +297,8 @@ fn initializer_completed_arrays_enforce_object_size_limit_and_recover() {
             assert!(matches!(
                 errors[0],
                 TranslationError::Semantic(SemanticError {
-                    kind: SemanticErrorKind::ObjectTooLarge,
+                    kind: SemanticErrorKind::ObjectTooLarge
+                        | SemanticErrorKind::ObjectTooLargeForClang,
                     ..
                 })
             ));

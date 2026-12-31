@@ -607,6 +607,34 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         u32::try_from(width).unwrap_or(0)
     }
 
+    /// Whether the array suffixes of declarator `d` are the declared object's
+    /// own, no pointer or function derivation of a grouped declarator inside
+    /// it standing between them and the name.
+    /// C99: §6.7.5 paragraphs 4-6, p. 115; PDF p. 127.
+    pub(super) fn object_arrays_outermost(d: Declarator<'tu>) -> bool {
+        let mut level = d;
+        loop {
+            let Some(inner) = level.kind.iter().find_map(|direct| match *direct {
+                | DirectDeclarator::Parenthesized(p) => Some(p.declarator),
+                | _ => None,
+            }) else {
+                return true;
+            };
+            if !inner.pointer.levels.is_empty()
+                || inner.kind.iter().any(|direct| {
+                    matches!(
+                        direct,
+                        DirectDeclarator::Function { .. }
+                            | DirectDeclarator::KAndRStyleFunction { .. }
+                    )
+                })
+            {
+                return false;
+            }
+            level = inner;
+        }
+    }
+
     /// Declarator suffixes derive from the base inward, then grouped children.
     /// C99: §6.7.5p4-6, p. 115; PDF p. 127.
     pub(super) fn direct(
@@ -614,7 +642,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         direct: &'tu DirectDeclarator<'tu>,
         source: SourceVectors,
         parameter: bool,
-        fold_bounds: bool,
+        fold_bounds: super::FoldBounds,
         name: SourceVectors,
     ) {
         let mut base = self.take_type();
@@ -678,7 +706,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         expression,
                         source,
                         self.semantic_errors,
-                        fold_bounds,
+                        fold_bounds == super::FoldBounds::All,
                         name,
                     ));
                     // A bound whose evaluation is exceptional is not an
@@ -3233,7 +3261,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // `size_t` has, at most 61 (`ConstantArrayType::getMaxSizeBits`);
         // GCC one past `ptrdiff_t`'s maximum.
         let bits = u32::try_from(self.types.target.pointer.size * 8).unwrap_or(64);
-        let limit = if self.context.configuration.compiler_identity().rules() == RuleSet::Clang {
+        let clang = self.context.configuration.compiler_identity().rules() == RuleSet::Clang;
+        let limit = if clang {
             (1_i128 << bits.min(61)) - 1
         } else {
             (1_i128 << (bits - 1)) - 1
@@ -3243,7 +3272,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 .checked_mul(count)
                 .is_none_or(|size| size > limit)
         }) {
-            self.error(SemanticErrorKind::ObjectTooLarge, source, None, None);
+            let kind = if clang {
+                SemanticErrorKind::ObjectTooLargeForClang
+            } else {
+                SemanticErrorKind::ObjectTooLarge
+            };
+            self.error(kind, source, None, None);
             false
         } else {
             true

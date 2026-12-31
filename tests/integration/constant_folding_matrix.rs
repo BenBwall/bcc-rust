@@ -29,7 +29,7 @@ mod tests {
 
     /// The line of the first row of each context's file, after the
     /// declarations its rows share.
-    const FIRST_ROW: usize = 22;
+    const FIRST_ROW: usize = 32;
 
     /// The language modes of the table, as its flags.
     const CONFIGS: [(&str, &[&str]); 6] = [

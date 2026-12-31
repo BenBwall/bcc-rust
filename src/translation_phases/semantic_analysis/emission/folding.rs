@@ -69,6 +69,7 @@ use crate::{
                 Declaration,
                 DeclarationSpecifiers,
                 Declarator,
+                DesignatorType,
                 Initializer,
                 InitializerType,
                 TypeQualifiers,
@@ -826,6 +827,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             .emission
             .constant_initializers
             .get(&binding)?;
+        // A pointer whose initializer is no address constant (the address
+        // of an automatic object) designates nothing Clang's evaluator
+        // reads outside that object's function, whatever the pointer's own
+        // storage, as measured on Clang 23; a static one's initializer is
+        // refused besides (C99 §6.7.8p4, p. 125; PDF p. 137).
+        if self.expression_info(initializer).constant != ConstantClass::Address {
+            return None;
+        }
         match unparenthesized(initializer).kind {
             | ExpressionType::Unary {
                 operator: UnaryOperator::AddressOf,
@@ -1345,12 +1354,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// `initializer` initializes and the plan operation that stores each
     /// last, sorted and disjoint, when Clang's evaluator reads the
     /// aggregate: every value its plan stores evaluates, and it selects no
-    /// union member, copies no structure, repeats nothing (a GNU range) and
-    /// leaves nothing unmodeled. Computed once per initializer, so a read
+    /// union member (but in a constant context's fold), copies no
+    /// structure, repeats nothing (a GNU range) and leaves nothing
+    /// unmodeled. Computed once per initializer, so a read
     /// costs a search rather than a pass over the plan; kept as
     /// [`Self::evaluate_value`] keeps a value ([`Memo`]).
     fn plan_cover(&mut self, initializer: &'tu Initializer<'tu>, depth: u32) -> Option<Cover<'s>> {
-        let key = std::ptr::from_ref(initializer).addr();
+        // A constant context's fold reads a union's active member, so it
+        // covers a union's selection apart from code generation's folds.
+        let fold = self.functions.emission.constant_fold;
+        let key = std::ptr::from_ref(initializer).addr() | usize::from(fold);
         if let Some(&memo) = self.functions.emission.plan_covers.get(&key)
             && self.memo_holds(&memo, depth)
         {
@@ -1376,6 +1389,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | InitOperation::Store { destination, .. }
                 | InitOperation::String { destination, .. }
                 | InitOperation::EmptyScalar { destination, .. } => destination,
+                // Selecting a union's member writes no byte itself (an
+                // empty range keeps the operations' indices); the union
+                // step of [`Self::object_place`] reads only the member a
+                // whole union's own initializer selects.
+                | InitOperation::Select { destination, .. } if fold => {
+                    ranges.push((destination.offset, destination.offset));
+                    continue;
+                },
                 | InitOperation::Select { .. }
                 | InitOperation::Copy { .. }
                 | InitOperation::Repeat { .. }
@@ -1404,6 +1425,39 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             },
         );
         cover
+    }
+
+    /// The indices from `target`, an object a pointer points to, that stay
+    /// within the subobject designating it: `-i..n - i` for element `i` of
+    /// an array of `n` elements, else `0..1`.
+    /// C99: §6.5.6 paragraph 8, p. 83; PDF p. 95.
+    fn designated_elements(
+        &mut self,
+        target: &'tu Expression<'tu>,
+        depth: u32,
+    ) -> Option<(i128, i128)> {
+        let ExpressionType::Binary {
+            operator: BinaryOperator::Subscript,
+            left_expression,
+            right_expression,
+        } = unparenthesized(target).kind
+        else {
+            return Some((0, 1));
+        };
+        let (array, index) = self.subscript_base(left_expression, right_expression);
+        let array_ty = self.types.non_atomic(self.expression_info(array).ty);
+        let TypeKind::Array(_, ArrayBound::Constant(count)) = self.types.nodes[array_ty.index]
+        else {
+            return Some((0, 1));
+        };
+        if !self.array_typed(array) {
+            return Some((0, 1));
+        }
+        let Value::Integer(index) = self.evaluate_value(index, depth)? else {
+            return None;
+        };
+        let index = index.to_i128()?;
+        Some((index.checked_neg()?, i128::from(count).checked_sub(index)?))
     }
 
     /// The `const` object, byte offset and type that `expression`
@@ -1435,7 +1489,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     return None;
                 }
                 let element = self.pointer_target(self.expression_info(expression).ty)?;
-                let (initializer, at, _) = self.object_place(target, depth + 1)?;
+                let (initializer, at, target_ty) = self.object_place(target, depth + 1)?;
+                if self.types.non_atomic(element).unqualified()
+                    != self.types.non_atomic(target_ty).unqualified()
+                {
+                    return None;
+                }
                 _ = steps.pop();
                 let index = match step {
                     | Step::Index(index) => match self.evaluate_value(index, depth)? {
@@ -1444,6 +1503,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     },
                     | _ => 0,
                 };
+                // Clang's evaluator reads only within the subobject the
+                // pointer designates: the elements of the array `&a[i]`
+                // points into, or the one object it points to
+                // (`findSubobject`), as measured on Clang 23.
+                // C99: §6.5.6 paragraph 8, p. 83; PDF p. 95.
+                let (low, high) = self.designated_elements(target, depth)?;
+                if !(low..high).contains(&index) {
+                    return None;
+                }
                 let size = i128::from(self.types.layout(element)?.size);
                 let at = i128::from(at).checked_add(index.checked_mul(size)?)?;
                 break (initializer, element, u64::try_from(at).ok()?);
@@ -1522,6 +1590,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         };
         let mut offset = base;
         let mut ty = ty;
+        // Whether the place is still the whole object `initializer`
+        // initializes.
+        let mut whole = base == 0;
         while let Some(step) = steps.pop() {
             let qualifiers = ty.qualifiers;
             match (step, self.types.nodes[ty.index]) {
@@ -1557,10 +1628,64 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     offset = offset.checked_add(field.offset)?;
                     ty = field.ty.qualified(qualifiers | field.qualifiers);
                 },
+                // Clang's evaluator reads a union's active member only: here
+                // the one its own initializer names, as measured on Clang
+                // 23. C99: §6.7.8 paragraph 17, p. 127; PDF p. 139.
+                | (Step::Member(name), TypeKind::Tag(id))
+                    if self.types.tags[id].kind == TagKind::Union
+                        && whole
+                        && self.initialized_member(initializer, id) == Some(name) =>
+                {
+                    let field = self.types.tags[id]
+                        .fields
+                        .get()
+                        .iter()
+                        .find(|field| field.name.name == name)?;
+                    if field.width.is_some() || field.path.next.is_some() {
+                        return None;
+                    }
+                    offset = offset.checked_add(field.offset)?;
+                    ty = field.ty.qualified(qualifiers | field.qualifiers);
+                },
                 | _ => return None,
             }
+            whole = false;
         }
         Some((initializer, offset, ty))
+    }
+
+    /// The member of union `tag` that `initializer`, a braced list of one
+    /// element, initializes: the one a `.member` designator names, else the
+    /// first named member.
+    /// C99: §6.7.8 paragraph 17, p. 127; PDF p. 139.
+    fn initialized_member(
+        &self,
+        initializer: &'tu Initializer<'tu>,
+        tag: usize,
+    ) -> Option<StringCacheId> {
+        let InitializerType::InitializerList(list) = initializer.kind else {
+            return None;
+        };
+        let [element] = list.elements.as_slice() else {
+            return None;
+        };
+        match element.designation {
+            // The first member, when no anonymous member holds it.
+            | None => self.types.tags[tag]
+                .fields
+                .get()
+                .first()
+                .filter(|field| field.path.next.is_none())
+                .map(|field| field.name.name),
+            | Some(designation) => match designation.designators.as_slice() {
+                | [designator] => match designator.kind {
+                    | DesignatorType::Field(name) | DesignatorType::GnuField(name) =>
+                        Some(name.name),
+                    | _ => None,
+                },
+                | _ => None,
+            },
+        }
     }
 
     /// Whether an object of type `ty` is `const` for Clang's evaluator: at
@@ -1583,7 +1708,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// The operand of a subscript, or of an addition under `*`, that the
     /// other indexes: the array, else the pointer, else the left one.
     /// C99: §6.5.2.1 paragraph 2, p. 70; PDF p. 82.
-    fn subscript_base(
+    pub(in crate::translation_phases::semantic_analysis) fn subscript_base(
         &self,
         left: &'tu Expression<'tu>,
         right: &'tu Expression<'tu>,
@@ -2814,7 +2939,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         initializer: &'tu Initializer<'tu>,
     ) {
         let data = self.bindings[binding];
-        if data.kind != BindingKind::Object {
+        if data.kind != BindingKind::Object
+            || self
+                .unread_initializers
+                .contains(&std::ptr::from_ref(initializer).addr())
+        {
             return;
         }
         // An enumeration is a scalar, whose value Clang's evaluator reads as

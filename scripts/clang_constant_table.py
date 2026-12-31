@@ -310,6 +310,16 @@ enum E { E4 = 4 };
 static const enum E ee = E4;
 int g;
 static int gi = 4;
+static const struct { int a, b; } t2 = { 4, 5 };
+static const int *const pb = &t2.b;
+static const int *const pt = &t2.a;
+static const int m2[2][3] = { { 1, 2, 3 }, { 4, 5, 6 } };
+static const int *const pr = &m2[0][1];
+static const int *const pe = &arr[2];
+static const struct { char c; int i; } u2 = { 4, 5 };
+static const char *const pu = &u2.c;
+static const union { int i; char c; } un2 = { 4 };
+static const int *const pun = &un2.i;
 """
 # Each class is an expression of value 4 (or 5) where it folds.
 FOLD_CLASSES = {
@@ -325,6 +335,13 @@ FOLD_CLASSES = {
     "bcp_n": "__builtin_constant_p(n) + 3", "bcp_g": "__builtin_constant_p(g) + 4",
     "bcp_sa": "__builtin_constant_p(s.a) + 3", "sizeof_vla": "(int)sizeof(int[n]) - 12",
     "local": "lc", "local_s": "ls", "localv": "lv", "param": "prm",
+    # Reads through a `const` pointer within and past the subobject it
+    # designates: a member, its neighbour, a row of a matrix, one past an
+    # array's end, a structure's padding and a union's member.
+    "cp_member": "*pb - 1", "cp_cross": "pb[-1]", "cp_next": "pt[1] - 1",
+    "cp_row_last": "pr[1] + 1", "cp_row_back": "pr[-1] + 3", "cp_row_cross": "pr[2]",
+    "cp_last": "pe[0] - 2", "cp_one_past": "pe[1] + 4", "cp_pad": "pu[1] + 4",
+    "cp_union": "*pun",
 }
 FOLD_INSIDE = {"local", "local_s", "localv", "param"}
 FOLD_LOCALS = ("const int lc = 4; static const int ls = 4; const int lv = g; "
@@ -348,6 +365,14 @@ FOLD_CONTEXTS = {
     "block_typedef_array": "int f{i}(int prm) {{ {loc} typedef int T[{e}]; return (int)sizeof(T) + prm; }}",
     "compound_literal_array": "int f{i}(int prm) {{ {loc} int *q = (int[{e}]){{ 0 }}; return q[0] + prm; }}",
     "block_designator": "int f{i}(int prm) {{ {loc} int a[] = {{ [{e}] = 1 }}; return (int)sizeof a + prm; }}",
+    # Initialized declarations that are no array of the bound's own: Clang
+    # folds an initialized object's own array derivations only.
+    "initialized_pointer_array": "int f{i}(int prm) {{ {loc} int (*q)[{e}] = 0; return (q == 0) + prm; }}",
+    "initialized_pointer_pointer_array": "int f{i}(int prm) {{ {loc} int (**q)[{e}] = 0; return (q == 0) + prm; }}",
+    "initialized_pointers_array": "int f{i}(int prm) {{ {loc} int (*q[2])[{e}] = {{ 0 }}; return (q[0] == 0) + prm; }}",
+    "initialized_outer_array": "int f{i}(int prm) {{ {loc} int (*q[{e}])[4] = {{ 0 }}; return (int)sizeof q + prm; }}",
+    "initialized_typedef_pointer": "int f{i}(int prm) {{ {loc} typedef int (*T)[{e}]; T q = 0; return (q == 0) + prm; }}",
+    "initialized_function_pointer": "int f{i}(int prm) {{ {loc} int (*q)(int (*)[{e}]) = 0; return (q == 0) + prm; }}",
     "enumerator": "enum {{ V{i} = {e} }}; long __val_{i} = V{i};",
     "local_enumerator": "int f{i}(int prm) {{ {loc} enum {{ V = {e} }}; return V + prm; }}",
     "case": "int f{i}(int prm) {{ {loc} switch (prm) {{ case {e}: return 1; }} return 0; }}",
