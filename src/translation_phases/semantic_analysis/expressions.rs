@@ -168,6 +168,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         // may be another definition's; GCC folds it.
                         && !(self.context.configuration.compiler_identity().rules()
                             == RuleSet::Clang
+                            && !self.main_declarator
                             && self.value_may_be_weak(index))
                     {
                         // Not a C99 constant expression (§6.6p6-8); GCC folds
@@ -840,8 +841,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // is a valid compound literal type, and under Clang's rules, which
         // leave a pointed-to bound variable length, an array of such
         // pointers too.
-        let clang = self.context.configuration.compiler_identity().rules() == RuleSet::Clang
-            && self.context.configuration.folds_exceptional_constants();
+        let clang =
+            self.clang_declarator_rules() && !self.main_declarator && !self.unmeasured_type(ty);
         if !self.types.unanalyzed(ty)
             && ((matches!(self.types.nodes[ty.index], TypeKind::Array(..))
                 && if clang {

@@ -367,6 +367,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             && mode <= 3
                             && self.context.configuration.compiler_identity().rules()
                                 == crate::configuration::RuleSet::Clang
+                            && !self.main_declarator
                             && self.sizes_element_addresses()
                             && let Some(size) = self
                                 .element_address_size(args[0])

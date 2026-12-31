@@ -2546,6 +2546,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 // code runs; a function's walk of what runs never sees it.
                 if self.constant_contexts != 0
                     && self.context.configuration.folds_exceptional_constants()
+                    && !self.main_declarator
                 {
                     if !self.tainted {
                         self.group_diagnostic(

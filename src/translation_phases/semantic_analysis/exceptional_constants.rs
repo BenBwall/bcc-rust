@@ -965,7 +965,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             && (configuration.extension_policy() != ExtensionPolicy::Allow
                 || configuration.diagnostic_requested(DiagnosticGroup::GnuFoldingConstant))
         {
-            let site = self.clang_fold_site(e);
+            let site = if self.main_declarator {
+                e.source_vectors
+            } else {
+                self.clang_fold_site(e)
+            };
             self.error(SemanticErrorKind::FoldedIntegerConstant, site, None, None);
         }
     }

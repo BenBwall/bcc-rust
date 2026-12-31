@@ -101,6 +101,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 // declaration's to report (`ArrayDone`), but for one that
                 // reads an object of a refused declaration, as `main`.
                 && (!self.runtime_bound
+                    || self.main_declarator
                     || self.context.configuration.compiler_identity().rules()
                         != crate::configuration::RuleSet::Clang
                     || !self.context.configuration.folds_exceptional_constants()
@@ -255,6 +256,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         | BinaryOperator::BitwiseOrAssignment
                 ) || (self.context.configuration.compiler_identity().rules()
                     == crate::configuration::RuleSet::Clang
+                    && !self.main_declarator
                     && (self.integer_cast_address(left_expression)
                         || self.integer_cast_address(right_expression)))
                 {
@@ -326,6 +328,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         use super::clang_constants::Ice;
         if info.ice
             || expression.recovered
+            || self.main_declarator
             || self.context.configuration.compiler_identity().rules()
                 != crate::configuration::RuleSet::Clang
             || !self.context.configuration.folds_exceptional_constants()

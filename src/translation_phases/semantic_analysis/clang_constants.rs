@@ -62,8 +62,8 @@ use crate::{
 
 /// The deepest derivation chain (pointers, arrays, functions) on which
 /// Clang's fold of a variably modified type is measured (the declarator
-/// table of `scripts/clang_constant_table.py`); a deeper type keeps
-/// `main`'s folds.
+/// table of `scripts/clang_constant_table.py`); a deeper declarator keeps
+/// `main`'s rules ([`Analyzer::unmeasured_declarator`]).
 const FOLDED_DEPTH: usize = 4;
 
 /// What Clang's evaluation finds for an integer expression.
@@ -413,8 +413,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// declares, as Clang leaves it: where Clang folds such a type
     /// (`Sema::tryToFixVariablyModifiedVarType`), folded whole with a warning
     /// at `site`, or unchanged, variable length; `attempt` says whether the
-    /// declaration is such a place. A type deeper than the measured shapes
-    /// ([`FOLDED_DEPTH`]) keeps `main`'s folds instead.
+    /// declaration is such a place. A declarator deeper than the measured
+    /// shapes deferred no bound ([`Self::main_array_bound`]), so its type
+    /// stays as `main` left it.
     /// C99: §6.7.5.2 paragraphs 2 and 4, pp. 116-117; PDF pp. 128-129;
     /// §6.6 paragraph 10, p. 96; PDF p. 108.
     pub(super) fn clang_fix_type(
@@ -425,9 +426,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     ) -> TypeId {
         if self.deferred_bounds.is_empty() || !self.types.variably_modified(ty) {
             return ty;
-        }
-        if self.derivation_depth(ty) > FOLDED_DEPTH {
-            return self.main_folded_type(ty);
         }
         if !attempt {
             return ty;
@@ -513,43 +511,93 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         })
     }
 
-    /// `ty` with the bounds `main` folds ([`DeferredBound::main_folds`]),
-    /// each reported where `main` reports it.
-    fn main_folded_type(&mut self, ty: TypeId) -> TypeId {
-        let kind = match self.types.nodes[ty.index] {
-            | TypeKind::Pointer(pointee) => TypeKind::Pointer(self.main_folded_type(pointee)),
-            | TypeKind::Array(element, bound) => {
-                let element = self.main_folded_type(element);
-                let bound = match bound {
-                    | ArrayBound::Variable(index) => {
-                        let expression = self.types.runtime_bounds[index];
-                        match self
-                            .deferred_bounds
-                            .get(&std::ptr::from_ref(expression).addr())
-                            .copied()
-                        {
-                            | Some(deferred) if deferred.main_folds => {
-                                self.error(
-                                    super::SemanticErrorKind::FoldedArrayBound,
-                                    deferred.source,
-                                    None,
-                                    None,
-                                );
-                                ArrayBound::Constant(deferred.size)
-                            },
-                            | _ => bound,
-                        }
-                    },
-                    | bound => bound,
-                };
-                TypeKind::Array(element, bound)
-            },
-            | _ => return ty,
-        };
-        TypeId {
-            index: self.types.intern(kind).index,
-            ..ty
+    /// Whether Clang's rules with compiler extensions decide declarators:
+    /// a bound reading a `const` object stays variable length until its
+    /// declaration folds its type ([`Self::clang_fix_type`]).
+    pub(super) fn clang_declarator_rules(&self) -> bool {
+        self.context.configuration.compiler_identity().rules()
+            == crate::configuration::RuleSet::Clang
+            && self.context.configuration.folds_exceptional_constants()
+    }
+
+    /// Whether declarator `d` over `base` lies outside the shapes Clang's
+    /// fold of a variably modified type is measured on: more than
+    /// [`FOLDED_DEPTH`] pointer, array and function derivations, the base
+    /// type's own counted (a typedef name for a pointer to a function
+    /// counts two). Such a declarator keeps `main`'s rules unchanged
+    /// ([`Self::main_array_bound`]).
+    /// C99: §6.7.5 paragraphs 4-6, p. 115; PDF p. 127.
+    pub(super) fn unmeasured_declarator(&self, d: Declarator<'tu>, base: TypeId) -> bool {
+        if !self.clang_declarator_rules() {
+            return false;
         }
+        let mut depth = self.derivation_depth(base);
+        let mut declarator = Some(d);
+        while let Some(d) = declarator {
+            declarator = None;
+            depth += d.pointer.levels.as_slice().len();
+            for direct in d.kind {
+                match direct {
+                    | DirectDeclarator::Array { .. }
+                    | DirectDeclarator::Function { .. }
+                    | DirectDeclarator::KAndRStyleFunction { .. } => depth += 1,
+                    | DirectDeclarator::Parenthesized(inner) => declarator = Some(inner.declarator),
+                    | _ => {},
+                }
+            }
+            if depth > FOLDED_DEPTH {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// `main`'s decision for the bound `expression` of value `value`
+    /// written in declarator `source`, kept unchanged for a declarator
+    /// outside the measured shapes ([`Self::unmeasured_declarator`]): Clang
+    /// rules fold an exceptional value, or one with no integer, in every
+    /// scope with a warning; a folded address or comma folds where the
+    /// declaration asks (`fold_bounds`), else the array is variable length.
+    /// C99: §6.7.5.2 paragraph 4, pp. 116-117; PDF pp. 128-129; §6.6
+    /// paragraph 10, p. 96; PDF p. 108.
+    pub(super) fn main_array_bound(
+        &mut self,
+        mut value: Option<Integer>,
+        info: ExpressionInfo<'tu>,
+        expression: &'tu Expression<'tu>,
+        source: SourceVectors,
+        fold_bounds: bool,
+    ) -> Option<Integer> {
+        if value.is_some()
+            && (info.folding.exceptional()
+                || (info.integer.is_none()
+                    && self.context.configuration.folds_exceptional_constants()))
+            && self.context.configuration.compiler_identity().rules()
+                == crate::configuration::RuleSet::Clang
+        {
+            // Clang folds these in every scope, as a warning says.
+            self.error(
+                super::SemanticErrorKind::FoldedArrayBound,
+                source,
+                None,
+                None,
+            );
+        } else if value.is_some()
+            && !info.ice
+            && (info.folded_address() || self.clang_folds_comma(expression))
+        {
+            if fold_bounds {
+                self.error(
+                    super::SemanticErrorKind::FoldedArrayBound,
+                    source,
+                    None,
+                    None,
+                );
+            } else {
+                value = None;
+            }
+        }
+        value
     }
 
     /// Whether `e` reads an object of automatic storage duration.
@@ -697,7 +745,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         !self.types.variably_modified(base)
     }
 
-    /// How many pointer, array and function derivations `ty` has.
+    /// Whether the type `ty` lies outside the shapes Clang's fold of a
+    /// variably modified type is measured on, as a declarator of it would
+    /// ([`Self::unmeasured_declarator`]).
+    /// C99: §6.7.5 paragraphs 4-6, p. 115; PDF p. 127.
+    pub(super) fn unmeasured_type(&self, ty: TypeId) -> bool {
+        self.derivation_depth(ty) > FOLDED_DEPTH
+    }
+
+    /// How many pointer, array and function derivations `ty` has, the
+    /// derived types of C99: §6.2.5 paragraph 20, pp. 35-36; PDF pp. 47-48.
     fn derivation_depth(&self, mut ty: TypeId) -> usize {
         let mut depth = 0;
         loop {

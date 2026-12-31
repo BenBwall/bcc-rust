@@ -116,6 +116,7 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             function_name: None,
             old_parameter_mode: false,
             runtime_bound: false,
+            main_declarator: false,
             inhibited_evaluations: 0,
             unevaluated_operands: 0,
             extension_operands: 0,

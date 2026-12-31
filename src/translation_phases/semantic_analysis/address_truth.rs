@@ -114,6 +114,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 // address converted to an integer is no value it compares
                 // (`(long)&g != 0`).
                 let pointers = self.address_rules() == RuleSet::Gcc
+                    || self.main_declarator
                     || self.pointer_like(self.expression_info(left_expression))
                     || self.pointer_like(self.expression_info(right_expression));
                 if pointers

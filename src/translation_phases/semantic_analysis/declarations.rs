@@ -3231,7 +3231,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // `size_t` has, at most 61 (`ConstantArrayType::getMaxSizeBits`);
         // GCC one past `ptrdiff_t`'s maximum.
         let bits = u32::try_from(self.types.target.pointer.size * 8).unwrap_or(64);
-        let clang = self.context.configuration.compiler_identity().rules() == RuleSet::Clang;
+        let clang = self.context.configuration.compiler_identity().rules() == RuleSet::Clang
+            && !self.main_declarator;
         let limit = if clang {
             (1_i128 << bits.min(61)) - 1
         } else {

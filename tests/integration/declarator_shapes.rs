@@ -116,4 +116,68 @@ mod tests {
             mismatches.join("\n")
         );
     }
+
+    /// Tables of function pointers whose bound reads a `const` object, a
+    /// shape common in real code deeper than the table's four derivations
+    /// (a typedef name's own counted): Clang 23 folds each to a constant
+    /// array with a warning, and bcc keeps `main`'s rules there, which
+    /// fold it too, so the table is a global of constant size under each
+    /// identity. C99: §6.7.5.2 paragraph 4, pp. 116-117; PDF pp. 128-129.
+    #[test]
+    fn function_pointer_tables_keep_a_constant_bound() {
+        let sources = [
+            (
+                "handlers",
+                "typedef void (*handler)(int);\nstatic void on(int s) { (void)s; }\nstatic \
+                 handler pick(int s) { (void)s; return on; }\nconst int NSIG_ = 4;\nhandler \
+                 (*table[NSIG_])(int) = { pick, pick, pick, pick };\nvoid \
+                 (*(*raw[NSIG_])(int))(int) = { pick, pick };\n",
+                [
+                    "@table = global <{ ptr, ptr, ptr, ptr }>",
+                    "@raw = global <{ ptr, ptr, [16 x i8] }>",
+                ],
+            ),
+            (
+                "getters",
+                "const int N = 2;\nstatic char *names[] = { \"a\", \"b\" };\nstatic char \
+                 **get(void) { return names; }\nchar **(*getters[N])(void) = { get, get };\nchar \
+                 **(*(*more[N]))(void) = { 0 };\n",
+                [
+                    "@getters = global <{ ptr, ptr }>",
+                    "@more = global [16 x i8]",
+                ],
+            ),
+        ];
+        let directory =
+            std::env::temp_dir().join(format!("bcc-declarator-tables-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("a scratch directory");
+        let mut failures = Vec::new();
+        for (name, source, globals) in sources {
+            let path = directory.join(format!("{name}.c"));
+            std::fs::write(&path, source).expect("the source is written");
+            for mode in [
+                &["--compiler-identity=clang", "--compiler-extensions"][..],
+                &["--compiler-identity=gcc", "--compiler-extensions"][..],
+                &["--compiler-identity=clang"][..],
+            ] {
+                let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                    .args(mode)
+                    .args(["--target=x86_64-unknown-linux-gnu", "--emit=llvm"])
+                    .arg(&path)
+                    .env("NO_COLOR", "1")
+                    .output()
+                    .expect("bcc runs");
+                let module = String::from_utf8_lossy(&output.stdout);
+                if !output.status.success() || globals.iter().any(|global| !module.contains(global))
+                {
+                    failures.push(format!(
+                        "{name} {mode:?}: {}\n{module}",
+                        String::from_utf8_lossy(&output.stderr)
+                    ));
+                }
+            }
+        }
+        std::fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
 }

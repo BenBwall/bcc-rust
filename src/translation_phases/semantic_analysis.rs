@@ -478,6 +478,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | Work::RestoreTaint(old) => self.tainted = old,
             | Work::RestoreParameterMode(old) => self.old_parameter_mode = old,
             | Work::RuntimeBound(runtime) => self.runtime_bound = runtime,
+            | Work::MainDeclarator(main) => self.main_declarator = main,
             | Work::PopScope => self.leave(),
             | Work::FunctionWork(work) => self.function_work(work),
             | Work::StatementWork(work) => self.statement_work(work),
@@ -630,6 +631,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
             },
             | Work::DeclarationDeclarator(d, spec, base, initialized) => {
+                // Thread storage is no context Clang's fold is measured in:
+                // the declaration keeps `main`'s rules, through its binding.
+                if !self.main_declarator
+                    && self.clang_declarator_rules()
+                    && self.thread_storage(spec.extensions)
+                {
+                    self.work.push(Work::MainDeclarator(false));
+                    self.main_declarator = true;
+                }
                 self.work.push(Work::Bind(
                     d,
                     spec,
@@ -1339,6 +1349,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
             },
             | Work::Declarator(d, base, parameter, fold_bounds) => {
+                if !self.main_declarator && self.unmeasured_declarator(d, base) {
+                    self.work.push(Work::MainDeclarator(false));
+                    self.main_declarator = true;
+                }
                 self.check_declarator_attributes(d, base);
                 self.work
                     .push(Work::DeclaratorDone(d, base, parameter, fold_bounds));
@@ -1429,9 +1443,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 if !info.ice && info.assoc_barrier {
                     value = None;
                 }
-                let clang = self.context.configuration.compiler_identity().rules()
-                    == crate::configuration::RuleSet::Clang
-                    && self.context.configuration.folds_exceptional_constants();
+                let clang = self.clang_declarator_rules() && !self.main_declarator;
                 // An integer constant expression to Clang (a builtin call it
                 // evaluates) is no variable length array, but a read its
                 // evaluation notes still draws the warning.
@@ -1449,7 +1461,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     && !info.ice;
                 // Whether a warning says the bound was folded.
                 let mut folded = false;
-                if value.is_some() && (noted || (clang_ice && info.folding.exceptional())) {
+                if self.main_declarator {
+                    value = self.main_array_bound(value, info, expression, source, fold_bounds);
+                } else if value.is_some() && (noted || (clang_ice && info.folding.exceptional())) {
                     folded = true;
                     // Reported where the evaluation notes the read, else
                     // at the bound (an overflow's note is another).
@@ -1477,16 +1491,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         // Clang folds a variably modified type whole, where its
                         // declaration asks (`Self::clang_fix_type`): the bound
                         // stays variable length until then.
-                        let main_folds = fold_bounds
-                            && (info.folded_address() || self.clang_folds_comma(expression));
                         if let Some(size) = value.and_then(Integer::to_u64) {
                             _ = self.deferred_bounds.insert(
                                 std::ptr::from_ref(expression).addr(),
-                                DeferredBound {
-                                    size,
-                                    main_folds,
-                                    source,
-                                },
+                                DeferredBound { size },
                             );
                         }
                         value = None;
@@ -2367,13 +2375,7 @@ struct DeclaredAlignment<'tu> {
 #[derive(Clone, Copy)]
 struct DeferredBound {
     /// The folded number of elements.
-    size:       u64,
-    /// Whether `main`'s rules fold it where its declarator was written (an
-    /// address or a comma in a file-scope, `extern` or non-pointer `static`
-    /// declaration), for a type deeper than Clang's fold is measured on.
-    main_folds: bool,
-    /// The declarator `main` reported the fold at.
-    source:     SourceVectors,
+    size: u64,
 }
 
 // Continuations compose type construction, ICE evaluation and structural
@@ -2496,6 +2498,8 @@ enum Work<'tu, 's> {
     /// Sets whether exceptional evaluation makes an array bound variable
     /// rather than reporting an overflow.
     RuntimeBound(bool),
+    /// Restores [`Analyzer::main_declarator`].
+    MainDeclarator(bool),
     OldSignature(&'tu FunctionDefinition<'tu>),
     DiscardType,
     /// Takes the type on top of the stack as the fixed underlying type of
@@ -2771,6 +2775,10 @@ struct Analyzer<'a, 'tu, 's> {
     old_parameter_mode:       bool,
     /// Exceptional evaluation yields a variable array bound, not an error.
     runtime_bound:            bool,
+    /// A declarator outside the shapes Clang's fold is measured on
+    /// ([`Self::unmeasured_declarator`]) is being analyzed: its bounds take
+    /// `main`'s rules unchanged ([`Self::main_array_bound`]).
+    main_declarator:          bool,
     /// How many enclosing unevaluated or skipped operands silence warnings
     /// about evaluation, as GCC's `c_inhibit_evaluation_warnings` does.
     /// C99: §6.5.3.4 paragraph 2, p. 80; PDF p. 92; §6.5.13-§6.5.15,
