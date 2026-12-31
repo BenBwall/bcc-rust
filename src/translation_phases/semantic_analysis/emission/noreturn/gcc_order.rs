@@ -45,19 +45,25 @@
 //!
 //! The closed world: a function declaration whose storage class is none or
 //! `extern`, not `inline`, whose type specifier is a basic type, whose
-//! declarator is pointers, the name and a parameter list (no parentheses or
-//! arrays), with GNU lists among the specifiers, after a `*` and after the
+//! declarator is pointers, the name and a parameter list of the measured
+//! parameter types (no parentheses or arrays), with GNU lists among the
+//! specifiers, after a `*` and after the
 //! declarator, and a leading standard list, whose attributes are the tracked
 //! ones (`alloc_size` and `alloc_align` naming one integer parameter) or
 //! the measured ones without arguments ([`OWN_ATTRIBUTES`],
 //! [`OTHER_ATTRIBUTES`]), in the spellings the table measures. A function
 //! takes GCC's rule only where every declaration of it in the unit lies in
 //! the world, and the unit neither defines it (GCC learns more from a
-//! body) nor declares it at block scope (GCC links block-scope
-//! declarations its own way), GCC does not declare it as a builtin
-//! ([`super::gcc_builtins`]), no error was reported before the declaration's
-//! attributes are applied, and the unit spells no `copy` (whose order GCC
-//! applies its own way: such a unit keeps bcc's rule throughout). It takes
+//! body) nor binds its name outside file scope, in a block, a statement
+//! expression, a nested function or a parameter list (GCC links block-scope
+//! declarations its own way; the parser records every such binding,
+//! [`DeclarationFacts`]), GCC does not declare it as a builtin
+//! ([`super::gcc_builtins`]), no macro expansion produced its name or the
+//! token after its declarator (GCC places its warning and note through the
+//! expansion), no error was reported before the declaration's attributes
+//! are applied, and no attribute named `copy` was parsed in the unit (GCC
+//! applies a copy in an order of its own: such a unit keeps bcc's rule
+//! throughout). It takes
 //! GCC's rule at its last declaration in the unit: GCC gives every call the
 //! function's final attributes, a later declaration included, while bcc
 //! decides a call where it reads it, so a declaration that another follows
@@ -69,27 +75,20 @@
 //! GNU extension: GCC manual, "Common Function Attributes", `noreturn`,
 //! `const`, `pure`; "Attribute Syntax".
 
-use super::super::{
-    super::{
-        Analyzer,
-        AttributeSpecifier,
-        Scalar,
-        ScopeKind,
-        SpecifierExtension,
-        SpecifierExtensionKind,
-        TypeId,
-        TypeKind,
-        attributes::{
-            WrittenAttribute,
-            written_attributes,
-        },
-        errors::SemanticErrorKind,
+use super::super::super::{
+    Analyzer,
+    AttributeSpecifier,
+    Scalar,
+    ScopeKind,
+    SpecifierExtension,
+    SpecifierExtensionKind,
+    TypeId,
+    TypeKind,
+    attributes::{
+        WrittenAttribute,
+        written_attributes,
     },
-    labels::{
-        Step as Walk,
-        expression_children,
-        statement_children,
-    },
+    errors::SemanticErrorKind,
 };
 use crate::{
     configuration::DiagnosticGroup,
@@ -100,26 +99,18 @@ use crate::{
         parsing::{
             AttributePosition,
             AttributeSyntax,
-            ExtendedType,
-            SyntaxOperand,
+            DeclarationFacts,
+            ParsedTranslationUnit,
             declaration_syntax::{
                 DeclarationSpecifiers,
                 Declarator,
                 DirectDeclarator,
                 ParameterDeclaration,
-                TypeName,
                 TypeQualifiers,
                 TypeSpecifiers,
             },
             syntax::{
-                BlockItem,
-                Expression,
-                ExpressionType,
                 ExternalDeclaration,
-                ForInitializer,
-                ForStatement,
-                Statement,
-                StatementType,
                 StorageClass,
             },
         },
@@ -136,45 +127,49 @@ use crate::{
 
 impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Indexes the unit's declarations for GCC's order: where each name is
-    /// last declared, at file or block scope, and which names a function
-    /// definition defines. Only GCC's identity reads it, and only a unit
-    /// that spells `noreturn` can differ from bcc's own rule, so any other
-    /// unit costs nothing.
+    /// last declared at file scope, which names a function definition
+    /// defines, and which of them some declaration also binds outside file
+    /// scope, as the parser recorded ([`DeclarationFacts`]). Only GCC's
+    /// identity reads it, and only a unit that spells `noreturn` can differ
+    /// from bcc's own rule, so any other unit costs nothing.
+    ///
+    /// A unit with an attribute named `copy` (GCC applies a copy in an order
+    /// of its own, which the table does not measure), with braces in
+    /// attribute arguments the parser kept unparsed (a declaration there
+    /// passes no scope), or with an error before analysis keeps bcc's rule
+    /// throughout.
     pub(in crate::translation_phases::semantic_analysis) fn record_gcc_order_names(
         &mut self,
-        roots: &[ExternalDeclaration<'tu>],
+        unit: &ParsedTranslationUnit<'tu>,
     ) {
+        let facts = unit.declaration_facts();
         if !self.gcc_identity()
             || !["noreturn", "__noreturn__", "Noreturn", "_Noreturn"]
                 .iter()
                 .any(|name| self.context.string_cache.get_id_from_string(name).is_some())
-            // GCC applies a `copy` in an order of its own, which the table
-            // does not measure: a unit that spells one keeps bcc's rule.
-            || ["copy", "__copy__"]
-                .iter()
-                .any(|name| self.context.string_cache.get_id_from_string(name).is_some())
+            || facts.has_copy_attribute()
+            || facts.has_unparsed_braces()
+            || self.context.error_count() != 0
         {
             return;
         }
         let mut index = GccIndex {
             last:    ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, self.scratch),
             defined: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, self.scratch),
-            block:   ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, self.scratch),
         };
-        for &root in roots {
+        for &root in unit.external_declarations() {
             match root {
                 | ExternalDeclaration::Declaration(declaration)
                 | ExternalDeclaration::RecoveredDeclaration(declaration) =>
                     for init in declaration.init_declarators.as_slice() {
-                        index.declares(init.declarator, false);
+                        index.declares(init.declarator, facts);
                     },
                 | ExternalDeclaration::FunctionDefinition(definition)
                 | ExternalDeclaration::RecoveredFunctionDefinition(definition) => {
-                    index.declares(definition.declarator, false);
+                    index.declares(definition.declarator, facts);
                     if let Some(name) = definition.declarator.identifier() {
                         _ = index.defined.insert(name.name, ());
                     }
-                    index.blocks(self.scratch, definition.body);
                 },
                 | _ => {},
             }
@@ -207,8 +202,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         // at block scope (GCC links block-scope declarations its own way),
         // or GCC declares itself as a builtin (with attributes no
         // declaration shows), and any declaration in a unit with an error.
+        // A name or a warning place that a macro expansion produced: GCC
+        // places its warning and its note through the expansion, which the
+        // table does not measure.
+        let expanded = self
+            .context
+            .produced_by_macro_expansion(name.source_vectors)
+            || self
+                .context
+                .produced_by_macro_expansion(self.warning_anchor(declarator));
         let defined = index.defined.contains_key(&name.name)
-            || index.block.contains_key(&name.name)
+            || expanded
             || self.semantic_errors != 0
             || super::gcc_builtins::GCC_BUILTINS
                 .binary_search(&self.context.string_cache.at(name.name))
@@ -298,9 +302,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if !matches!(kind.next(), Some(DirectDeclarator::Identifier(_))) {
             return None;
         }
-        // A parameter list of measured basic types and pointers to them,
-        // without attributes: GCC places its warning elsewhere beside an
-        // `enum` parameter, for one.
+        // A parameter list the `param.` cases measured: basic types, with
+        // `const`, `volatile` or `_Atomic`, and pointers to them, `const` or
+        // `restrict`, without attributes, and `...`, `()` and `(void)`. GCC
+        // places its warning elsewhere beside an `enum` parameter, for one.
         let Some(DirectDeclarator::Function { parameter_list, .. }) = kind.next() else {
             return None;
         };
@@ -309,17 +314,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             spec.extensions.is_none()
                 && spec.storage_class.is_none()
                 && !spec.implicit_int
+                && (TypeQualifiers::CONST | TypeQualifiers::VOLATILE | TypeQualifiers::ATOMIC)
+                    .contains(spec.type_qualifiers)
                 && basic_type(spec.type_specifiers)
                 && parameter.declarator.is_none_or(|declarator| {
-                    declarator
-                        .pointer
-                        .levels
+                    declarator.pointer.levels.iter().all(|level| {
+                        level.attributes.is_none()
+                            && (TypeQualifiers::CONST | TypeQualifiers::RESTRICT)
+                                .contains(level.qualifiers)
+                    }) && declarator
+                        .kind
                         .iter()
-                        .all(|level| level.attributes.is_none())
-                        && declarator
-                            .kind
-                            .iter()
-                            .all(|direct| matches!(direct, DirectDeclarator::Identifier(_)))
+                        .all(|direct| matches!(direct, DirectDeclarator::Identifier(_)))
                 })
         };
         if !parameter_list.iter().all(plain) {
@@ -524,6 +530,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             })
     }
 
+    /// The token after `declarator`, on whose line GCC reports a conflict
+    /// and whose `#pragma GCC diagnostic` state applies.
+    fn warning_anchor(&self, declarator: Declarator<'tu>) -> SourceVectors {
+        let last = Context::last_source_vector(declarator.source_vectors);
+        self.context.following_token_vector(last).unwrap_or(last)
+    }
+
     /// Reports the attributes GCC ignores for `conflicts`, at the line
     /// GCC gives (the module documentation), each with a note at the name
     /// of the earlier declaration `previous` if there is one, under the
@@ -535,8 +548,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         previous: Option<usize>,
         conflicts: &[Conflict],
     ) {
-        let last = Context::last_source_vector(declarator.source_vectors);
-        let after = self.context.following_token_vector(last).unwrap_or(last);
+        let after = self.warning_anchor(declarator);
         let at = self.context.first_token_on_line(after);
         let note = previous.map(|declaration| self.bindings[declaration].name.source_vectors);
         for &Conflict { ignored, kept } in conflicts {
@@ -559,27 +571,29 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     }
 }
 
-/// Where each name is last declared and which names a function definition
-/// defines ([`Analyzer::record_gcc_order_names`]).
+/// Where each name is last declared at file scope and which names a
+/// function definition defines or a declaration outside file scope binds
+/// ([`Analyzer::record_gcc_order_names`]).
 pub(in crate::translation_phases::semantic_analysis) struct GccIndex<'s> {
     /// The arena tag and start of the last declarator name token of each
-    /// name.
+    /// name, or `(u32::MAX, u32::MAX)` for a name no declaration may count
+    /// as the last of.
     last:    ArenaMap<'s, StringCacheId, (u32, u32)>,
+    /// The names a file-scope function definition defines, or a declaration
+    /// outside file scope binds: GCC learns more from a body, and links a
+    /// block-scope declaration its own way.
     defined: ArenaMap<'s, StringCacheId, ()>,
-    /// The names some block-scope declaration or nested function
-    /// definition declares.
-    block:   ArenaMap<'s, StringCacheId, ()>,
 }
 
 impl GccIndex<'_> {
-    /// Records the name `declarator` declares, as declared there, at block
-    /// scope or not.
-    fn declares(&mut self, declarator: Declarator<'_>, block: bool) {
+    /// Records the name the file-scope `declarator` declares, and whether
+    /// `facts` saw it bound outside file scope too.
+    fn declares(&mut self, declarator: Declarator<'_>, facts: &DeclarationFacts) {
         let Some(name) = declarator.identifier() else {
             return;
         };
-        if block {
-            _ = self.block.insert(name.name, ());
+        if facts.declared_outside_file_scope(name.name) {
+            _ = self.defined.insert(name.name, ());
         }
         let at = (
             name.source_vectors.arena_tag(),
@@ -592,173 +606,6 @@ impl GccIndex<'_> {
             *entry = (u32::MAX, u32::MAX);
         } else if at.1 > entry.1 {
             *entry = at;
-        }
-    }
-}
-
-impl<'tu> GccIndex<'_> {
-    /// Records the declarations in function body `body`: in its blocks,
-    /// `for` initializers and statement expressions, and nested function
-    /// definitions and their bodies.
-    fn blocks(&mut self, scratch: &crate::util::bump::Bump, body: &'tu Statement<'tu>) {
-        let mut work: ArenaVec<'_, Walk<'tu>> = ArenaVec::new_in(scratch);
-        work.push(Walk::Enter(body));
-        while let Some(step) = work.pop() {
-            match step {
-                | Walk::Enter(statement) => {
-                    match statement.kind {
-                        | StatementType::Compound { items } =>
-                            for item in items {
-                                match *item {
-                                    | BlockItem::Declaration(declaration) => {
-                                        for init in declaration.init_declarators.as_slice() {
-                                            self.declares(init.declarator, true);
-                                        }
-                                        type_expressions(
-                                            scratch,
-                                            Typed::Specifiers(declaration.declaration_specifiers),
-                                            &mut |expression| {
-                                                work.push(Walk::Expression(expression));
-                                            },
-                                        );
-                                    },
-                                    | BlockItem::FunctionDefinition(definition) => {
-                                        self.declares(definition.declarator, true);
-                                        work.push(Walk::Enter(definition.body));
-                                    },
-                                    | BlockItem::Statement(_) => {},
-                                }
-                            },
-                        | StatementType::Declaration(declaration)
-                        | StatementType::For(&ForStatement {
-                            initializer: Some(ForInitializer::Declaration(declaration)),
-                            ..
-                        }) => {
-                            for init in declaration.init_declarators.as_slice() {
-                                self.declares(init.declarator, true);
-                            }
-                            type_expressions(
-                                scratch,
-                                Typed::Specifiers(declaration.declaration_specifiers),
-                                &mut |expression| work.push(Walk::Expression(expression)),
-                            );
-                        },
-                        | _ => {},
-                    }
-                    statement_children(scratch, statement, |child| work.push(child));
-                },
-                | Walk::Expression(expression) => {
-                    if let ExpressionType::StatementExpression(statement) = expression.kind {
-                        work.push(Walk::Enter(statement));
-                        continue;
-                    }
-                    expression_children(scratch, expression, |child| {
-                        work.push(Walk::Expression(child));
-                    });
-                    // The type names an expression holds, whose `__typeof__`
-                    // operands and array bounds may hold a declaration too.
-                    let mut push = |expression| work.push(Walk::Expression(expression));
-                    match expression.kind {
-                        | ExpressionType::SizeofType(name)
-                        | ExpressionType::AlignofType(name)
-                        | ExpressionType::Cast {
-                            target_type: name, ..
-                        }
-                        | ExpressionType::CompoundLiteral {
-                            type_name: name, ..
-                        }
-                        | ExpressionType::Countof(SyntaxOperand::Type(name)) =>
-                            type_expressions(scratch, Typed::Name(name), &mut push),
-                        | ExpressionType::Generic(generic) => {
-                            if let SyntaxOperand::Type(name) = generic.controlling {
-                                type_expressions(scratch, Typed::Name(name), &mut push);
-                            }
-                            for association in generic.associations {
-                                if let Some(name) = association.type_name {
-                                    type_expressions(scratch, Typed::Name(name), &mut push);
-                                }
-                            }
-                        },
-                        | ExpressionType::Builtin(builtin) =>
-                            for operand in builtin.operands {
-                                if let SyntaxOperand::Type(name) = *operand {
-                                    type_expressions(scratch, Typed::Name(name), &mut push);
-                                }
-                            },
-                        | _ => {},
-                    }
-                },
-                | Walk::EnterSwitch(_) | Walk::Exit(_) => {},
-            }
-        }
-    }
-}
-
-/// A type the walk of [`type_expressions`] reads.
-#[derive(Clone, Copy)]
-enum Typed<'tu> {
-    Name(&'tu TypeName<'tu>),
-    Specifiers(DeclarationSpecifiers<'tu>),
-    Declarator(Declarator<'tu>),
-}
-
-/// Pushes the expressions a type holds: the operands of `__typeof__`, the
-/// array bounds of its declarators and of its parameters' and members'
-/// types, through nested type names.
-fn type_expressions<'tu>(
-    scratch: &crate::util::bump::Bump,
-    start: Typed<'tu>,
-    push: &mut dyn FnMut(&'tu Expression<'tu>),
-) {
-    let mut work = ArenaVec::new_in(scratch);
-    work.push(start);
-    while let Some(item) = work.pop() {
-        match item {
-            | Typed::Name(name) => {
-                work.push(Typed::Specifiers(name.declaration_specifiers));
-                if let Some(declarator) = name.declarator {
-                    work.push(Typed::Declarator(declarator));
-                }
-            },
-            | Typed::Specifiers(specifiers) => match specifiers.type_specifiers {
-                | TypeSpecifiers::Extended(&ExtendedType::Typeof { operand, .. }) =>
-                    match operand {
-                        | SyntaxOperand::Expression(expression) => push(expression),
-                        | SyntaxOperand::Type(name) => work.push(Typed::Name(name)),
-                    },
-                | TypeSpecifiers::StructOrUnion(specifier) =>
-                    for member in specifier.struct_declaration_list.iter().flatten() {
-                        work.push(Typed::Specifiers(DeclarationSpecifiers {
-                            type_specifiers: member.type_specifiers,
-                            ..DeclarationSpecifiers::default()
-                        }));
-                        for declarator in member.struct_declarator_list {
-                            if let Some(declarator) = declarator.declarator {
-                                work.push(Typed::Declarator(declarator));
-                            }
-                        }
-                    },
-                | _ => {},
-            },
-            | Typed::Declarator(declarator) =>
-                for direct in declarator.kind {
-                    match *direct {
-                        | DirectDeclarator::Array {
-                            assignment_expression: Some(bound),
-                            ..
-                        } => push(bound),
-                        | DirectDeclarator::Parenthesized(inner) =>
-                            work.push(Typed::Declarator(inner.declarator)),
-                        | DirectDeclarator::Function { parameter_list, .. } =>
-                            for parameter in parameter_list {
-                                work.push(Typed::Specifiers(parameter.declaration_specifiers));
-                                if let Some(declarator) = parameter.declarator {
-                                    work.push(Typed::Declarator(declarator));
-                                }
-                            },
-                        | _ => {},
-                    }
-                },
         }
     }
 }

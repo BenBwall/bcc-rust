@@ -311,7 +311,7 @@ pub(crate) fn analyze<'tu>(
         analyzer.record_weak_names(unit.external_declarations(), unit.root_ends());
         analyzer.check_fenv_placement(unit.root_ends());
     });
-    analyzer.record_gcc_order_names(unit.external_declarations());
+    analyzer.record_gcc_order_names(unit);
     analyzer.error_stop = analyzer.error_stop_from_here();
     let mut target_regions = attributes::TargetReplay::new_in(&scratch);
     for (index, &root) in unit.external_declarations().iter().enumerate() {
