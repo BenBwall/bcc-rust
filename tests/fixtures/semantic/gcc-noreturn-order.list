@@ -28514,6 +28514,4113 @@ __attribute__((copy(s))) char **f(int);
 int h(int n) { f(n); return 42; }
 --- gcc
 verdict noreturn
+=== param.void.int.noreturn_const
+__attribute__((noreturn)) extern int f(void) __attribute__((const));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.void.int.const_noreturn
+__attribute__((const)) extern int f(void) __attribute__((noreturn));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.void.int.noreturn_pure
+__attribute__((noreturn)) extern int f(void) __attribute__((pure));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.void.int.pure_noreturn
+__attribute__((pure)) extern int f(void) __attribute__((noreturn));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.void.int.noreturn_returns_twice
+__attribute__((noreturn)) extern int f(void) __attribute__((returns_twice));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.void.int.returns_twice_noreturn
+__attribute__((returns_twice)) extern int f(void) __attribute__((noreturn));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.void.int.noreturn_malloc
+__attribute__((noreturn)) extern int f(void) __attribute__((malloc));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
+=== param.void.int.malloc_noreturn
+__attribute__((malloc)) extern int f(void) __attribute__((noreturn));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.void.int.noreturn_warn_unused_result
+__attribute__((noreturn)) extern int f(void) __attribute__((warn_unused_result));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.void.int.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern int f(void) __attribute__((noreturn));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.void.pointer.noreturn_const
+__attribute__((noreturn)) extern char *f(void) __attribute__((const));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.void.pointer.const_noreturn
+__attribute__((const)) extern char *f(void) __attribute__((noreturn));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.void.pointer.noreturn_pure
+__attribute__((noreturn)) extern char *f(void) __attribute__((pure));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.void.pointer.pure_noreturn
+__attribute__((pure)) extern char *f(void) __attribute__((noreturn));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.void.pointer.noreturn_returns_twice
+__attribute__((noreturn)) extern char *f(void) __attribute__((returns_twice));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.void.pointer.returns_twice_noreturn
+__attribute__((returns_twice)) extern char *f(void) __attribute__((noreturn));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.void.pointer.noreturn_malloc
+__attribute__((noreturn)) extern char *f(void) __attribute__((malloc));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'malloc'
+=== param.void.pointer.malloc_noreturn
+__attribute__((malloc)) extern char *f(void) __attribute__((noreturn));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.void.pointer.noreturn_warn_unused_result
+__attribute__((noreturn)) extern char *f(void) __attribute__((warn_unused_result));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.void.pointer.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern char *f(void) __attribute__((noreturn));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.empty.int.noreturn_const
+__attribute__((noreturn)) extern int f() __attribute__((const));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.empty.int.const_noreturn
+__attribute__((const)) extern int f() __attribute__((noreturn));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.empty.int.noreturn_pure
+__attribute__((noreturn)) extern int f() __attribute__((pure));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.empty.int.pure_noreturn
+__attribute__((pure)) extern int f() __attribute__((noreturn));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.empty.int.noreturn_returns_twice
+__attribute__((noreturn)) extern int f() __attribute__((returns_twice));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.empty.int.returns_twice_noreturn
+__attribute__((returns_twice)) extern int f() __attribute__((noreturn));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.empty.int.noreturn_malloc
+__attribute__((noreturn)) extern int f() __attribute__((malloc));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
+=== param.empty.int.malloc_noreturn
+__attribute__((malloc)) extern int f() __attribute__((noreturn));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.empty.int.noreturn_warn_unused_result
+__attribute__((noreturn)) extern int f() __attribute__((warn_unused_result));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.empty.int.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern int f() __attribute__((noreturn));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.empty.pointer.noreturn_const
+__attribute__((noreturn)) extern char *f() __attribute__((const));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.empty.pointer.const_noreturn
+__attribute__((const)) extern char *f() __attribute__((noreturn));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.empty.pointer.noreturn_pure
+__attribute__((noreturn)) extern char *f() __attribute__((pure));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.empty.pointer.pure_noreturn
+__attribute__((pure)) extern char *f() __attribute__((noreturn));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.empty.pointer.noreturn_returns_twice
+__attribute__((noreturn)) extern char *f() __attribute__((returns_twice));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.empty.pointer.returns_twice_noreturn
+__attribute__((returns_twice)) extern char *f() __attribute__((noreturn));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.empty.pointer.noreturn_malloc
+__attribute__((noreturn)) extern char *f() __attribute__((malloc));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'malloc'
+=== param.empty.pointer.malloc_noreturn
+__attribute__((malloc)) extern char *f() __attribute__((noreturn));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.empty.pointer.noreturn_warn_unused_result
+__attribute__((noreturn)) extern char *f() __attribute__((warn_unused_result));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.empty.pointer.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern char *f() __attribute__((noreturn));
+int h(int n) { f(); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.variadic.int.noreturn_const
+__attribute__((noreturn)) extern int f(int, ...) __attribute__((const));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.variadic.int.const_noreturn
+__attribute__((const)) extern int f(int, ...) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.variadic.int.noreturn_pure
+__attribute__((noreturn)) extern int f(int, ...) __attribute__((pure));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.variadic.int.pure_noreturn
+__attribute__((pure)) extern int f(int, ...) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.variadic.int.noreturn_returns_twice
+__attribute__((noreturn)) extern int f(int, ...) __attribute__((returns_twice));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.variadic.int.returns_twice_noreturn
+__attribute__((returns_twice)) extern int f(int, ...) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.variadic.int.noreturn_malloc
+__attribute__((noreturn)) extern int f(int, ...) __attribute__((malloc));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
+=== param.variadic.int.malloc_noreturn
+__attribute__((malloc)) extern int f(int, ...) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.variadic.int.noreturn_alloc_size
+__attribute__((noreturn)) extern int f(int, ...) __attribute__((alloc_size(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_size' attribute ignored on a function returning 'int'
+=== param.variadic.int.alloc_size_noreturn
+__attribute__((alloc_size(1))) extern int f(int, ...) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.variadic.int.noreturn_alloc_align
+__attribute__((noreturn)) extern int f(int, ...) __attribute__((alloc_align(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_align' attribute ignored on a function returning 'int'
+=== param.variadic.int.alloc_align_noreturn
+__attribute__((alloc_align(1))) extern int f(int, ...) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.variadic.int.noreturn_warn_unused_result
+__attribute__((noreturn)) extern int f(int, ...) __attribute__((warn_unused_result));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.variadic.int.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern int f(int, ...) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.variadic.pointer.noreturn_const
+__attribute__((noreturn)) extern char *f(int, ...) __attribute__((const));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.variadic.pointer.const_noreturn
+__attribute__((const)) extern char *f(int, ...) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.variadic.pointer.noreturn_pure
+__attribute__((noreturn)) extern char *f(int, ...) __attribute__((pure));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.variadic.pointer.pure_noreturn
+__attribute__((pure)) extern char *f(int, ...) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.variadic.pointer.noreturn_returns_twice
+__attribute__((noreturn)) extern char *f(int, ...) __attribute__((returns_twice));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.variadic.pointer.returns_twice_noreturn
+__attribute__((returns_twice)) extern char *f(int, ...) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.variadic.pointer.noreturn_malloc
+__attribute__((noreturn)) extern char *f(int, ...) __attribute__((malloc));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'malloc'
+=== param.variadic.pointer.malloc_noreturn
+__attribute__((malloc)) extern char *f(int, ...) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.variadic.pointer.noreturn_alloc_size
+__attribute__((noreturn)) extern char *f(int, ...) __attribute__((alloc_size(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_size'
+=== param.variadic.pointer.alloc_size_noreturn
+__attribute__((alloc_size(1))) extern char *f(int, ...) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.variadic.pointer.noreturn_alloc_align
+__attribute__((noreturn)) extern char *f(int, ...) __attribute__((alloc_align(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_align'
+=== param.variadic.pointer.alloc_align_noreturn
+__attribute__((alloc_align(1))) extern char *f(int, ...) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.variadic.pointer.noreturn_warn_unused_result
+__attribute__((noreturn)) extern char *f(int, ...) __attribute__((warn_unused_result));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.variadic.pointer.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern char *f(int, ...) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.variadic_only.int.noreturn_const
+__attribute__((noreturn)) extern int f(...) __attribute__((const));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.variadic_only.int.const_noreturn
+__attribute__((const)) extern int f(...) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.variadic_only.int.noreturn_pure
+__attribute__((noreturn)) extern int f(...) __attribute__((pure));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.variadic_only.int.pure_noreturn
+__attribute__((pure)) extern int f(...) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.variadic_only.int.noreturn_returns_twice
+__attribute__((noreturn)) extern int f(...) __attribute__((returns_twice));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.variadic_only.int.returns_twice_noreturn
+__attribute__((returns_twice)) extern int f(...) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.variadic_only.int.noreturn_malloc
+__attribute__((noreturn)) extern int f(...) __attribute__((malloc));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
+=== param.variadic_only.int.malloc_noreturn
+__attribute__((malloc)) extern int f(...) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.variadic_only.int.noreturn_warn_unused_result
+__attribute__((noreturn)) extern int f(...) __attribute__((warn_unused_result));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.variadic_only.int.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern int f(...) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.variadic_only.pointer.noreturn_const
+__attribute__((noreturn)) extern char *f(...) __attribute__((const));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.variadic_only.pointer.const_noreturn
+__attribute__((const)) extern char *f(...) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.variadic_only.pointer.noreturn_pure
+__attribute__((noreturn)) extern char *f(...) __attribute__((pure));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.variadic_only.pointer.pure_noreturn
+__attribute__((pure)) extern char *f(...) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.variadic_only.pointer.noreturn_returns_twice
+__attribute__((noreturn)) extern char *f(...) __attribute__((returns_twice));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.variadic_only.pointer.returns_twice_noreturn
+__attribute__((returns_twice)) extern char *f(...) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.variadic_only.pointer.noreturn_malloc
+__attribute__((noreturn)) extern char *f(...) __attribute__((malloc));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'malloc'
+=== param.variadic_only.pointer.malloc_noreturn
+__attribute__((malloc)) extern char *f(...) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.variadic_only.pointer.noreturn_warn_unused_result
+__attribute__((noreturn)) extern char *f(...) __attribute__((warn_unused_result));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.variadic_only.pointer.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern char *f(...) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.named.int.noreturn_const
+__attribute__((noreturn)) extern int f(int n) __attribute__((const));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.named.int.const_noreturn
+__attribute__((const)) extern int f(int n) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.named.int.noreturn_pure
+__attribute__((noreturn)) extern int f(int n) __attribute__((pure));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.named.int.pure_noreturn
+__attribute__((pure)) extern int f(int n) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.named.int.noreturn_returns_twice
+__attribute__((noreturn)) extern int f(int n) __attribute__((returns_twice));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.named.int.returns_twice_noreturn
+__attribute__((returns_twice)) extern int f(int n) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.named.int.noreturn_malloc
+__attribute__((noreturn)) extern int f(int n) __attribute__((malloc));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
+=== param.named.int.malloc_noreturn
+__attribute__((malloc)) extern int f(int n) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.named.int.noreturn_alloc_size
+__attribute__((noreturn)) extern int f(int n) __attribute__((alloc_size(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_size' attribute ignored on a function returning 'int'
+=== param.named.int.alloc_size_noreturn
+__attribute__((alloc_size(1))) extern int f(int n) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.named.int.noreturn_alloc_align
+__attribute__((noreturn)) extern int f(int n) __attribute__((alloc_align(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_align' attribute ignored on a function returning 'int'
+=== param.named.int.alloc_align_noreturn
+__attribute__((alloc_align(1))) extern int f(int n) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.named.int.noreturn_warn_unused_result
+__attribute__((noreturn)) extern int f(int n) __attribute__((warn_unused_result));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.named.int.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern int f(int n) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.named.pointer.noreturn_const
+__attribute__((noreturn)) extern char *f(int n) __attribute__((const));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.named.pointer.const_noreturn
+__attribute__((const)) extern char *f(int n) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.named.pointer.noreturn_pure
+__attribute__((noreturn)) extern char *f(int n) __attribute__((pure));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.named.pointer.pure_noreturn
+__attribute__((pure)) extern char *f(int n) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.named.pointer.noreturn_returns_twice
+__attribute__((noreturn)) extern char *f(int n) __attribute__((returns_twice));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.named.pointer.returns_twice_noreturn
+__attribute__((returns_twice)) extern char *f(int n) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.named.pointer.noreturn_malloc
+__attribute__((noreturn)) extern char *f(int n) __attribute__((malloc));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'malloc'
+=== param.named.pointer.malloc_noreturn
+__attribute__((malloc)) extern char *f(int n) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.named.pointer.noreturn_alloc_size
+__attribute__((noreturn)) extern char *f(int n) __attribute__((alloc_size(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_size'
+=== param.named.pointer.alloc_size_noreturn
+__attribute__((alloc_size(1))) extern char *f(int n) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.named.pointer.noreturn_alloc_align
+__attribute__((noreturn)) extern char *f(int n) __attribute__((alloc_align(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_align'
+=== param.named.pointer.alloc_align_noreturn
+__attribute__((alloc_align(1))) extern char *f(int n) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.named.pointer.noreturn_warn_unused_result
+__attribute__((noreturn)) extern char *f(int n) __attribute__((warn_unused_result));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.named.pointer.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern char *f(int n) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.const.int.noreturn_const
+__attribute__((noreturn)) extern int f(const int) __attribute__((const));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.const.int.const_noreturn
+__attribute__((const)) extern int f(const int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.const.int.noreturn_pure
+__attribute__((noreturn)) extern int f(const int) __attribute__((pure));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.const.int.pure_noreturn
+__attribute__((pure)) extern int f(const int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.const.int.noreturn_returns_twice
+__attribute__((noreturn)) extern int f(const int) __attribute__((returns_twice));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.const.int.returns_twice_noreturn
+__attribute__((returns_twice)) extern int f(const int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.const.int.noreturn_malloc
+__attribute__((noreturn)) extern int f(const int) __attribute__((malloc));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
+=== param.const.int.malloc_noreturn
+__attribute__((malloc)) extern int f(const int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.const.int.noreturn_alloc_size
+__attribute__((noreturn)) extern int f(const int) __attribute__((alloc_size(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_size' attribute ignored on a function returning 'int'
+=== param.const.int.alloc_size_noreturn
+__attribute__((alloc_size(1))) extern int f(const int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.const.int.noreturn_alloc_align
+__attribute__((noreturn)) extern int f(const int) __attribute__((alloc_align(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_align' attribute ignored on a function returning 'int'
+=== param.const.int.alloc_align_noreturn
+__attribute__((alloc_align(1))) extern int f(const int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.const.int.noreturn_warn_unused_result
+__attribute__((noreturn)) extern int f(const int) __attribute__((warn_unused_result));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.const.int.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern int f(const int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.const.pointer.noreturn_const
+__attribute__((noreturn)) extern char *f(const int) __attribute__((const));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.const.pointer.const_noreturn
+__attribute__((const)) extern char *f(const int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.const.pointer.noreturn_pure
+__attribute__((noreturn)) extern char *f(const int) __attribute__((pure));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.const.pointer.pure_noreturn
+__attribute__((pure)) extern char *f(const int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.const.pointer.noreturn_returns_twice
+__attribute__((noreturn)) extern char *f(const int) __attribute__((returns_twice));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.const.pointer.returns_twice_noreturn
+__attribute__((returns_twice)) extern char *f(const int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.const.pointer.noreturn_malloc
+__attribute__((noreturn)) extern char *f(const int) __attribute__((malloc));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'malloc'
+=== param.const.pointer.malloc_noreturn
+__attribute__((malloc)) extern char *f(const int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.const.pointer.noreturn_alloc_size
+__attribute__((noreturn)) extern char *f(const int) __attribute__((alloc_size(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_size'
+=== param.const.pointer.alloc_size_noreturn
+__attribute__((alloc_size(1))) extern char *f(const int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.const.pointer.noreturn_alloc_align
+__attribute__((noreturn)) extern char *f(const int) __attribute__((alloc_align(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_align'
+=== param.const.pointer.alloc_align_noreturn
+__attribute__((alloc_align(1))) extern char *f(const int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.const.pointer.noreturn_warn_unused_result
+__attribute__((noreturn)) extern char *f(const int) __attribute__((warn_unused_result));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.const.pointer.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern char *f(const int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.volatile.int.noreturn_const
+__attribute__((noreturn)) extern int f(volatile int) __attribute__((const));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.volatile.int.const_noreturn
+__attribute__((const)) extern int f(volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.volatile.int.noreturn_pure
+__attribute__((noreturn)) extern int f(volatile int) __attribute__((pure));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.volatile.int.pure_noreturn
+__attribute__((pure)) extern int f(volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.volatile.int.noreturn_returns_twice
+__attribute__((noreturn)) extern int f(volatile int) __attribute__((returns_twice));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.volatile.int.returns_twice_noreturn
+__attribute__((returns_twice)) extern int f(volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.volatile.int.noreturn_malloc
+__attribute__((noreturn)) extern int f(volatile int) __attribute__((malloc));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
+=== param.volatile.int.malloc_noreturn
+__attribute__((malloc)) extern int f(volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.volatile.int.noreturn_alloc_size
+__attribute__((noreturn)) extern int f(volatile int) __attribute__((alloc_size(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_size' attribute ignored on a function returning 'int'
+=== param.volatile.int.alloc_size_noreturn
+__attribute__((alloc_size(1))) extern int f(volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.volatile.int.noreturn_alloc_align
+__attribute__((noreturn)) extern int f(volatile int) __attribute__((alloc_align(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_align' attribute ignored on a function returning 'int'
+=== param.volatile.int.alloc_align_noreturn
+__attribute__((alloc_align(1))) extern int f(volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.volatile.int.noreturn_warn_unused_result
+__attribute__((noreturn)) extern int f(volatile int) __attribute__((warn_unused_result));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.volatile.int.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern int f(volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.volatile.pointer.noreturn_const
+__attribute__((noreturn)) extern char *f(volatile int) __attribute__((const));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.volatile.pointer.const_noreturn
+__attribute__((const)) extern char *f(volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.volatile.pointer.noreturn_pure
+__attribute__((noreturn)) extern char *f(volatile int) __attribute__((pure));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.volatile.pointer.pure_noreturn
+__attribute__((pure)) extern char *f(volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.volatile.pointer.noreturn_returns_twice
+__attribute__((noreturn)) extern char *f(volatile int) __attribute__((returns_twice));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.volatile.pointer.returns_twice_noreturn
+__attribute__((returns_twice)) extern char *f(volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.volatile.pointer.noreturn_malloc
+__attribute__((noreturn)) extern char *f(volatile int) __attribute__((malloc));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'malloc'
+=== param.volatile.pointer.malloc_noreturn
+__attribute__((malloc)) extern char *f(volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.volatile.pointer.noreturn_alloc_size
+__attribute__((noreturn)) extern char *f(volatile int) __attribute__((alloc_size(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_size'
+=== param.volatile.pointer.alloc_size_noreturn
+__attribute__((alloc_size(1))) extern char *f(volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.volatile.pointer.noreturn_alloc_align
+__attribute__((noreturn)) extern char *f(volatile int) __attribute__((alloc_align(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_align'
+=== param.volatile.pointer.alloc_align_noreturn
+__attribute__((alloc_align(1))) extern char *f(volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.volatile.pointer.noreturn_warn_unused_result
+__attribute__((noreturn)) extern char *f(volatile int) __attribute__((warn_unused_result));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.volatile.pointer.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern char *f(volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.atomic.int.noreturn_const
+__attribute__((noreturn)) extern int f(_Atomic int) __attribute__((const));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.atomic.int.const_noreturn
+__attribute__((const)) extern int f(_Atomic int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.atomic.int.noreturn_pure
+__attribute__((noreturn)) extern int f(_Atomic int) __attribute__((pure));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.atomic.int.pure_noreturn
+__attribute__((pure)) extern int f(_Atomic int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.atomic.int.noreturn_returns_twice
+__attribute__((noreturn)) extern int f(_Atomic int) __attribute__((returns_twice));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.atomic.int.returns_twice_noreturn
+__attribute__((returns_twice)) extern int f(_Atomic int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.atomic.int.noreturn_malloc
+__attribute__((noreturn)) extern int f(_Atomic int) __attribute__((malloc));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
+=== param.atomic.int.malloc_noreturn
+__attribute__((malloc)) extern int f(_Atomic int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.atomic.int.noreturn_alloc_size
+__attribute__((noreturn)) extern int f(_Atomic int) __attribute__((alloc_size(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_size' attribute ignored on a function returning 'int'
+=== param.atomic.int.alloc_size_noreturn
+__attribute__((alloc_size(1))) extern int f(_Atomic int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.atomic.int.noreturn_alloc_align
+__attribute__((noreturn)) extern int f(_Atomic int) __attribute__((alloc_align(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_align' attribute ignored on a function returning 'int'
+=== param.atomic.int.alloc_align_noreturn
+__attribute__((alloc_align(1))) extern int f(_Atomic int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.atomic.int.noreturn_warn_unused_result
+__attribute__((noreturn)) extern int f(_Atomic int) __attribute__((warn_unused_result));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.atomic.int.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern int f(_Atomic int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.atomic.pointer.noreturn_const
+__attribute__((noreturn)) extern char *f(_Atomic int) __attribute__((const));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.atomic.pointer.const_noreturn
+__attribute__((const)) extern char *f(_Atomic int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.atomic.pointer.noreturn_pure
+__attribute__((noreturn)) extern char *f(_Atomic int) __attribute__((pure));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.atomic.pointer.pure_noreturn
+__attribute__((pure)) extern char *f(_Atomic int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.atomic.pointer.noreturn_returns_twice
+__attribute__((noreturn)) extern char *f(_Atomic int) __attribute__((returns_twice));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.atomic.pointer.returns_twice_noreturn
+__attribute__((returns_twice)) extern char *f(_Atomic int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.atomic.pointer.noreturn_malloc
+__attribute__((noreturn)) extern char *f(_Atomic int) __attribute__((malloc));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'malloc'
+=== param.atomic.pointer.malloc_noreturn
+__attribute__((malloc)) extern char *f(_Atomic int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.atomic.pointer.noreturn_alloc_size
+__attribute__((noreturn)) extern char *f(_Atomic int) __attribute__((alloc_size(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_size'
+=== param.atomic.pointer.alloc_size_noreturn
+__attribute__((alloc_size(1))) extern char *f(_Atomic int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.atomic.pointer.noreturn_alloc_align
+__attribute__((noreturn)) extern char *f(_Atomic int) __attribute__((alloc_align(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_align'
+=== param.atomic.pointer.alloc_align_noreturn
+__attribute__((alloc_align(1))) extern char *f(_Atomic int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.atomic.pointer.noreturn_warn_unused_result
+__attribute__((noreturn)) extern char *f(_Atomic int) __attribute__((warn_unused_result));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.atomic.pointer.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern char *f(_Atomic int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.const_volatile.int.noreturn_const
+__attribute__((noreturn)) extern int f(const volatile int) __attribute__((const));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.const_volatile.int.const_noreturn
+__attribute__((const)) extern int f(const volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.const_volatile.int.noreturn_pure
+__attribute__((noreturn)) extern int f(const volatile int) __attribute__((pure));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.const_volatile.int.pure_noreturn
+__attribute__((pure)) extern int f(const volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.const_volatile.int.noreturn_returns_twice
+__attribute__((noreturn)) extern int f(const volatile int) __attribute__((returns_twice));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.const_volatile.int.returns_twice_noreturn
+__attribute__((returns_twice)) extern int f(const volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.const_volatile.int.noreturn_malloc
+__attribute__((noreturn)) extern int f(const volatile int) __attribute__((malloc));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
+=== param.const_volatile.int.malloc_noreturn
+__attribute__((malloc)) extern int f(const volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.const_volatile.int.noreturn_alloc_size
+__attribute__((noreturn)) extern int f(const volatile int) __attribute__((alloc_size(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_size' attribute ignored on a function returning 'int'
+=== param.const_volatile.int.alloc_size_noreturn
+__attribute__((alloc_size(1))) extern int f(const volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.const_volatile.int.noreturn_alloc_align
+__attribute__((noreturn)) extern int f(const volatile int) __attribute__((alloc_align(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_align' attribute ignored on a function returning 'int'
+=== param.const_volatile.int.alloc_align_noreturn
+__attribute__((alloc_align(1))) extern int f(const volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.const_volatile.int.noreturn_warn_unused_result
+__attribute__((noreturn)) extern int f(const volatile int) __attribute__((warn_unused_result));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.const_volatile.int.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern int f(const volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.const_volatile.pointer.noreturn_const
+__attribute__((noreturn)) extern char *f(const volatile int) __attribute__((const));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.const_volatile.pointer.const_noreturn
+__attribute__((const)) extern char *f(const volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.const_volatile.pointer.noreturn_pure
+__attribute__((noreturn)) extern char *f(const volatile int) __attribute__((pure));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.const_volatile.pointer.pure_noreturn
+__attribute__((pure)) extern char *f(const volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.const_volatile.pointer.noreturn_returns_twice
+__attribute__((noreturn)) extern char *f(const volatile int) __attribute__((returns_twice));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.const_volatile.pointer.returns_twice_noreturn
+__attribute__((returns_twice)) extern char *f(const volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.const_volatile.pointer.noreturn_malloc
+__attribute__((noreturn)) extern char *f(const volatile int) __attribute__((malloc));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'malloc'
+=== param.const_volatile.pointer.malloc_noreturn
+__attribute__((malloc)) extern char *f(const volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.const_volatile.pointer.noreturn_alloc_size
+__attribute__((noreturn)) extern char *f(const volatile int) __attribute__((alloc_size(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_size'
+=== param.const_volatile.pointer.alloc_size_noreturn
+__attribute__((alloc_size(1))) extern char *f(const volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.const_volatile.pointer.noreturn_alloc_align
+__attribute__((noreturn)) extern char *f(const volatile int) __attribute__((alloc_align(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_align'
+=== param.const_volatile.pointer.alloc_align_noreturn
+__attribute__((alloc_align(1))) extern char *f(const volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.const_volatile.pointer.noreturn_warn_unused_result
+__attribute__((noreturn)) extern char *f(const volatile int) __attribute__((warn_unused_result));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.const_volatile.pointer.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern char *f(const volatile int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.restrict.int.noreturn_const
+__attribute__((noreturn)) extern int f(char *restrict, int) __attribute__((const));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.restrict.int.const_noreturn
+__attribute__((const)) extern int f(char *restrict, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.restrict.int.noreturn_pure
+__attribute__((noreturn)) extern int f(char *restrict, int) __attribute__((pure));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.restrict.int.pure_noreturn
+__attribute__((pure)) extern int f(char *restrict, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.restrict.int.noreturn_returns_twice
+__attribute__((noreturn)) extern int f(char *restrict, int) __attribute__((returns_twice));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.restrict.int.returns_twice_noreturn
+__attribute__((returns_twice)) extern int f(char *restrict, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.restrict.int.noreturn_malloc
+__attribute__((noreturn)) extern int f(char *restrict, int) __attribute__((malloc));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
+=== param.restrict.int.malloc_noreturn
+__attribute__((malloc)) extern int f(char *restrict, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.restrict.int.noreturn_alloc_size
+__attribute__((noreturn)) extern int f(char *restrict, int) __attribute__((alloc_size(2)));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_size' attribute ignored on a function returning 'int'
+=== param.restrict.int.alloc_size_noreturn
+__attribute__((alloc_size(2))) extern int f(char *restrict, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.restrict.int.noreturn_alloc_align
+__attribute__((noreturn)) extern int f(char *restrict, int) __attribute__((alloc_align(2)));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_align' attribute ignored on a function returning 'int'
+=== param.restrict.int.alloc_align_noreturn
+__attribute__((alloc_align(2))) extern int f(char *restrict, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.restrict.int.noreturn_warn_unused_result
+__attribute__((noreturn)) extern int f(char *restrict, int) __attribute__((warn_unused_result));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.restrict.int.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern int f(char *restrict, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.restrict.pointer.noreturn_const
+__attribute__((noreturn)) extern char *f(char *restrict, int) __attribute__((const));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.restrict.pointer.const_noreturn
+__attribute__((const)) extern char *f(char *restrict, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.restrict.pointer.noreturn_pure
+__attribute__((noreturn)) extern char *f(char *restrict, int) __attribute__((pure));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.restrict.pointer.pure_noreturn
+__attribute__((pure)) extern char *f(char *restrict, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.restrict.pointer.noreturn_returns_twice
+__attribute__((noreturn)) extern char *f(char *restrict, int) __attribute__((returns_twice));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.restrict.pointer.returns_twice_noreturn
+__attribute__((returns_twice)) extern char *f(char *restrict, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.restrict.pointer.noreturn_malloc
+__attribute__((noreturn)) extern char *f(char *restrict, int) __attribute__((malloc));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'malloc'
+=== param.restrict.pointer.malloc_noreturn
+__attribute__((malloc)) extern char *f(char *restrict, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.restrict.pointer.noreturn_alloc_size
+__attribute__((noreturn)) extern char *f(char *restrict, int) __attribute__((alloc_size(2)));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_size'
+=== param.restrict.pointer.alloc_size_noreturn
+__attribute__((alloc_size(2))) extern char *f(char *restrict, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.restrict.pointer.noreturn_alloc_align
+__attribute__((noreturn)) extern char *f(char *restrict, int) __attribute__((alloc_align(2)));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_align'
+=== param.restrict.pointer.alloc_align_noreturn
+__attribute__((alloc_align(2))) extern char *f(char *restrict, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.restrict.pointer.noreturn_warn_unused_result
+__attribute__((noreturn)) extern char *f(char *restrict, int) __attribute__((warn_unused_result));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.restrict.pointer.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern char *f(char *restrict, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.const_pointer.int.noreturn_const
+__attribute__((noreturn)) extern int f(const char *, int) __attribute__((const));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.const_pointer.int.const_noreturn
+__attribute__((const)) extern int f(const char *, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.const_pointer.int.noreturn_pure
+__attribute__((noreturn)) extern int f(const char *, int) __attribute__((pure));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.const_pointer.int.pure_noreturn
+__attribute__((pure)) extern int f(const char *, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.const_pointer.int.noreturn_returns_twice
+__attribute__((noreturn)) extern int f(const char *, int) __attribute__((returns_twice));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.const_pointer.int.returns_twice_noreturn
+__attribute__((returns_twice)) extern int f(const char *, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.const_pointer.int.noreturn_malloc
+__attribute__((noreturn)) extern int f(const char *, int) __attribute__((malloc));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
+=== param.const_pointer.int.malloc_noreturn
+__attribute__((malloc)) extern int f(const char *, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.const_pointer.int.noreturn_alloc_size
+__attribute__((noreturn)) extern int f(const char *, int) __attribute__((alloc_size(2)));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_size' attribute ignored on a function returning 'int'
+=== param.const_pointer.int.alloc_size_noreturn
+__attribute__((alloc_size(2))) extern int f(const char *, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.const_pointer.int.noreturn_alloc_align
+__attribute__((noreturn)) extern int f(const char *, int) __attribute__((alloc_align(2)));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_align' attribute ignored on a function returning 'int'
+=== param.const_pointer.int.alloc_align_noreturn
+__attribute__((alloc_align(2))) extern int f(const char *, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.const_pointer.int.noreturn_warn_unused_result
+__attribute__((noreturn)) extern int f(const char *, int) __attribute__((warn_unused_result));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.const_pointer.int.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern int f(const char *, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.const_pointer.pointer.noreturn_const
+__attribute__((noreturn)) extern char *f(const char *, int) __attribute__((const));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.const_pointer.pointer.const_noreturn
+__attribute__((const)) extern char *f(const char *, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.const_pointer.pointer.noreturn_pure
+__attribute__((noreturn)) extern char *f(const char *, int) __attribute__((pure));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.const_pointer.pointer.pure_noreturn
+__attribute__((pure)) extern char *f(const char *, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.const_pointer.pointer.noreturn_returns_twice
+__attribute__((noreturn)) extern char *f(const char *, int) __attribute__((returns_twice));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.const_pointer.pointer.returns_twice_noreturn
+__attribute__((returns_twice)) extern char *f(const char *, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.const_pointer.pointer.noreturn_malloc
+__attribute__((noreturn)) extern char *f(const char *, int) __attribute__((malloc));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'malloc'
+=== param.const_pointer.pointer.malloc_noreturn
+__attribute__((malloc)) extern char *f(const char *, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.const_pointer.pointer.noreturn_alloc_size
+__attribute__((noreturn)) extern char *f(const char *, int) __attribute__((alloc_size(2)));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_size'
+=== param.const_pointer.pointer.alloc_size_noreturn
+__attribute__((alloc_size(2))) extern char *f(const char *, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.const_pointer.pointer.noreturn_alloc_align
+__attribute__((noreturn)) extern char *f(const char *, int) __attribute__((alloc_align(2)));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_align'
+=== param.const_pointer.pointer.alloc_align_noreturn
+__attribute__((alloc_align(2))) extern char *f(const char *, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.const_pointer.pointer.noreturn_warn_unused_result
+__attribute__((noreturn)) extern char *f(const char *, int) __attribute__((warn_unused_result));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.const_pointer.pointer.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern char *f(const char *, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.pointer_const.int.noreturn_const
+__attribute__((noreturn)) extern int f(char *const, int) __attribute__((const));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.pointer_const.int.const_noreturn
+__attribute__((const)) extern int f(char *const, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.pointer_const.int.noreturn_pure
+__attribute__((noreturn)) extern int f(char *const, int) __attribute__((pure));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.pointer_const.int.pure_noreturn
+__attribute__((pure)) extern int f(char *const, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.pointer_const.int.noreturn_returns_twice
+__attribute__((noreturn)) extern int f(char *const, int) __attribute__((returns_twice));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.pointer_const.int.returns_twice_noreturn
+__attribute__((returns_twice)) extern int f(char *const, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.pointer_const.int.noreturn_malloc
+__attribute__((noreturn)) extern int f(char *const, int) __attribute__((malloc));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
+=== param.pointer_const.int.malloc_noreturn
+__attribute__((malloc)) extern int f(char *const, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.pointer_const.int.noreturn_alloc_size
+__attribute__((noreturn)) extern int f(char *const, int) __attribute__((alloc_size(2)));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_size' attribute ignored on a function returning 'int'
+=== param.pointer_const.int.alloc_size_noreturn
+__attribute__((alloc_size(2))) extern int f(char *const, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.pointer_const.int.noreturn_alloc_align
+__attribute__((noreturn)) extern int f(char *const, int) __attribute__((alloc_align(2)));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_align' attribute ignored on a function returning 'int'
+=== param.pointer_const.int.alloc_align_noreturn
+__attribute__((alloc_align(2))) extern int f(char *const, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.pointer_const.int.noreturn_warn_unused_result
+__attribute__((noreturn)) extern int f(char *const, int) __attribute__((warn_unused_result));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.pointer_const.int.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern int f(char *const, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.pointer_const.pointer.noreturn_const
+__attribute__((noreturn)) extern char *f(char *const, int) __attribute__((const));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.pointer_const.pointer.const_noreturn
+__attribute__((const)) extern char *f(char *const, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.pointer_const.pointer.noreturn_pure
+__attribute__((noreturn)) extern char *f(char *const, int) __attribute__((pure));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.pointer_const.pointer.pure_noreturn
+__attribute__((pure)) extern char *f(char *const, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.pointer_const.pointer.noreturn_returns_twice
+__attribute__((noreturn)) extern char *f(char *const, int) __attribute__((returns_twice));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.pointer_const.pointer.returns_twice_noreturn
+__attribute__((returns_twice)) extern char *f(char *const, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.pointer_const.pointer.noreturn_malloc
+__attribute__((noreturn)) extern char *f(char *const, int) __attribute__((malloc));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'malloc'
+=== param.pointer_const.pointer.malloc_noreturn
+__attribute__((malloc)) extern char *f(char *const, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.pointer_const.pointer.noreturn_alloc_size
+__attribute__((noreturn)) extern char *f(char *const, int) __attribute__((alloc_size(2)));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_size'
+=== param.pointer_const.pointer.alloc_size_noreturn
+__attribute__((alloc_size(2))) extern char *f(char *const, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.pointer_const.pointer.noreturn_alloc_align
+__attribute__((noreturn)) extern char *f(char *const, int) __attribute__((alloc_align(2)));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_align'
+=== param.pointer_const.pointer.alloc_align_noreturn
+__attribute__((alloc_align(2))) extern char *f(char *const, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.pointer_const.pointer.noreturn_warn_unused_result
+__attribute__((noreturn)) extern char *f(char *const, int) __attribute__((warn_unused_result));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.pointer_const.pointer.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern char *f(char *const, int) __attribute__((noreturn));
+int h(int n) { f(0, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.two.int.noreturn_const
+__attribute__((noreturn)) extern int f(int, long) __attribute__((const));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.two.int.const_noreturn
+__attribute__((const)) extern int f(int, long) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.two.int.noreturn_pure
+__attribute__((noreturn)) extern int f(int, long) __attribute__((pure));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.two.int.pure_noreturn
+__attribute__((pure)) extern int f(int, long) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.two.int.noreturn_returns_twice
+__attribute__((noreturn)) extern int f(int, long) __attribute__((returns_twice));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.two.int.returns_twice_noreturn
+__attribute__((returns_twice)) extern int f(int, long) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.two.int.noreturn_malloc
+__attribute__((noreturn)) extern int f(int, long) __attribute__((malloc));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
+=== param.two.int.malloc_noreturn
+__attribute__((malloc)) extern int f(int, long) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.two.int.noreturn_alloc_size
+__attribute__((noreturn)) extern int f(int, long) __attribute__((alloc_size(2)));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_size' attribute ignored on a function returning 'int'
+=== param.two.int.alloc_size_noreturn
+__attribute__((alloc_size(2))) extern int f(int, long) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.two.int.noreturn_alloc_align
+__attribute__((noreturn)) extern int f(int, long) __attribute__((alloc_align(2)));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_align' attribute ignored on a function returning 'int'
+=== param.two.int.alloc_align_noreturn
+__attribute__((alloc_align(2))) extern int f(int, long) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.two.int.noreturn_warn_unused_result
+__attribute__((noreturn)) extern int f(int, long) __attribute__((warn_unused_result));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.two.int.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern int f(int, long) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.two.pointer.noreturn_const
+__attribute__((noreturn)) extern char *f(int, long) __attribute__((const));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.two.pointer.const_noreturn
+__attribute__((const)) extern char *f(int, long) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.two.pointer.noreturn_pure
+__attribute__((noreturn)) extern char *f(int, long) __attribute__((pure));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.two.pointer.pure_noreturn
+__attribute__((pure)) extern char *f(int, long) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.two.pointer.noreturn_returns_twice
+__attribute__((noreturn)) extern char *f(int, long) __attribute__((returns_twice));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.two.pointer.returns_twice_noreturn
+__attribute__((returns_twice)) extern char *f(int, long) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.two.pointer.noreturn_malloc
+__attribute__((noreturn)) extern char *f(int, long) __attribute__((malloc));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'malloc'
+=== param.two.pointer.malloc_noreturn
+__attribute__((malloc)) extern char *f(int, long) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.two.pointer.noreturn_alloc_size
+__attribute__((noreturn)) extern char *f(int, long) __attribute__((alloc_size(2)));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_size'
+=== param.two.pointer.alloc_size_noreturn
+__attribute__((alloc_size(2))) extern char *f(int, long) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.two.pointer.noreturn_alloc_align
+__attribute__((noreturn)) extern char *f(int, long) __attribute__((alloc_align(2)));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_align'
+=== param.two.pointer.alloc_align_noreturn
+__attribute__((alloc_align(2))) extern char *f(int, long) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.two.pointer.noreturn_warn_unused_result
+__attribute__((noreturn)) extern char *f(int, long) __attribute__((warn_unused_result));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.two.pointer.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern char *f(int, long) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.double.int.noreturn_const
+__attribute__((noreturn)) extern int f(double, int) __attribute__((const));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.double.int.const_noreturn
+__attribute__((const)) extern int f(double, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.double.int.noreturn_pure
+__attribute__((noreturn)) extern int f(double, int) __attribute__((pure));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.double.int.pure_noreturn
+__attribute__((pure)) extern int f(double, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.double.int.noreturn_returns_twice
+__attribute__((noreturn)) extern int f(double, int) __attribute__((returns_twice));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.double.int.returns_twice_noreturn
+__attribute__((returns_twice)) extern int f(double, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.double.int.noreturn_malloc
+__attribute__((noreturn)) extern int f(double, int) __attribute__((malloc));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
+=== param.double.int.malloc_noreturn
+__attribute__((malloc)) extern int f(double, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.double.int.noreturn_alloc_size
+__attribute__((noreturn)) extern int f(double, int) __attribute__((alloc_size(2)));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_size' attribute ignored on a function returning 'int'
+=== param.double.int.alloc_size_noreturn
+__attribute__((alloc_size(2))) extern int f(double, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.double.int.noreturn_alloc_align
+__attribute__((noreturn)) extern int f(double, int) __attribute__((alloc_align(2)));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_align' attribute ignored on a function returning 'int'
+=== param.double.int.alloc_align_noreturn
+__attribute__((alloc_align(2))) extern int f(double, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.double.int.noreturn_warn_unused_result
+__attribute__((noreturn)) extern int f(double, int) __attribute__((warn_unused_result));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.double.int.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern int f(double, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.double.pointer.noreturn_const
+__attribute__((noreturn)) extern char *f(double, int) __attribute__((const));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.double.pointer.const_noreturn
+__attribute__((const)) extern char *f(double, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.double.pointer.noreturn_pure
+__attribute__((noreturn)) extern char *f(double, int) __attribute__((pure));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.double.pointer.pure_noreturn
+__attribute__((pure)) extern char *f(double, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.double.pointer.noreturn_returns_twice
+__attribute__((noreturn)) extern char *f(double, int) __attribute__((returns_twice));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.double.pointer.returns_twice_noreturn
+__attribute__((returns_twice)) extern char *f(double, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.double.pointer.noreturn_malloc
+__attribute__((noreturn)) extern char *f(double, int) __attribute__((malloc));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'malloc'
+=== param.double.pointer.malloc_noreturn
+__attribute__((malloc)) extern char *f(double, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.double.pointer.noreturn_alloc_size
+__attribute__((noreturn)) extern char *f(double, int) __attribute__((alloc_size(2)));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_size'
+=== param.double.pointer.alloc_size_noreturn
+__attribute__((alloc_size(2))) extern char *f(double, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.double.pointer.noreturn_alloc_align
+__attribute__((noreturn)) extern char *f(double, int) __attribute__((alloc_align(2)));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_align'
+=== param.double.pointer.alloc_align_noreturn
+__attribute__((alloc_align(2))) extern char *f(double, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.double.pointer.noreturn_warn_unused_result
+__attribute__((noreturn)) extern char *f(double, int) __attribute__((warn_unused_result));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.double.pointer.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern char *f(double, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.bool.int.noreturn_const
+__attribute__((noreturn)) extern int f(_Bool, int) __attribute__((const));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.bool.int.const_noreturn
+__attribute__((const)) extern int f(_Bool, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.bool.int.noreturn_pure
+__attribute__((noreturn)) extern int f(_Bool, int) __attribute__((pure));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.bool.int.pure_noreturn
+__attribute__((pure)) extern int f(_Bool, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.bool.int.noreturn_returns_twice
+__attribute__((noreturn)) extern int f(_Bool, int) __attribute__((returns_twice));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.bool.int.returns_twice_noreturn
+__attribute__((returns_twice)) extern int f(_Bool, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.bool.int.noreturn_malloc
+__attribute__((noreturn)) extern int f(_Bool, int) __attribute__((malloc));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
+=== param.bool.int.malloc_noreturn
+__attribute__((malloc)) extern int f(_Bool, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.bool.int.noreturn_alloc_size
+__attribute__((noreturn)) extern int f(_Bool, int) __attribute__((alloc_size(2)));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_size' attribute ignored on a function returning 'int'
+=== param.bool.int.alloc_size_noreturn
+__attribute__((alloc_size(2))) extern int f(_Bool, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.bool.int.noreturn_alloc_align
+__attribute__((noreturn)) extern int f(_Bool, int) __attribute__((alloc_align(2)));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_align' attribute ignored on a function returning 'int'
+=== param.bool.int.alloc_align_noreturn
+__attribute__((alloc_align(2))) extern int f(_Bool, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.bool.int.noreturn_warn_unused_result
+__attribute__((noreturn)) extern int f(_Bool, int) __attribute__((warn_unused_result));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.bool.int.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern int f(_Bool, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.bool.pointer.noreturn_const
+__attribute__((noreturn)) extern char *f(_Bool, int) __attribute__((const));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.bool.pointer.const_noreturn
+__attribute__((const)) extern char *f(_Bool, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.bool.pointer.noreturn_pure
+__attribute__((noreturn)) extern char *f(_Bool, int) __attribute__((pure));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.bool.pointer.pure_noreturn
+__attribute__((pure)) extern char *f(_Bool, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.bool.pointer.noreturn_returns_twice
+__attribute__((noreturn)) extern char *f(_Bool, int) __attribute__((returns_twice));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.bool.pointer.returns_twice_noreturn
+__attribute__((returns_twice)) extern char *f(_Bool, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.bool.pointer.noreturn_malloc
+__attribute__((noreturn)) extern char *f(_Bool, int) __attribute__((malloc));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'malloc'
+=== param.bool.pointer.malloc_noreturn
+__attribute__((malloc)) extern char *f(_Bool, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.bool.pointer.noreturn_alloc_size
+__attribute__((noreturn)) extern char *f(_Bool, int) __attribute__((alloc_size(2)));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_size'
+=== param.bool.pointer.alloc_size_noreturn
+__attribute__((alloc_size(2))) extern char *f(_Bool, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.bool.pointer.noreturn_alloc_align
+__attribute__((noreturn)) extern char *f(_Bool, int) __attribute__((alloc_align(2)));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_align'
+=== param.bool.pointer.alloc_align_noreturn
+__attribute__((alloc_align(2))) extern char *f(_Bool, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.bool.pointer.noreturn_warn_unused_result
+__attribute__((noreturn)) extern char *f(_Bool, int) __attribute__((warn_unused_result));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.bool.pointer.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern char *f(_Bool, int) __attribute__((noreturn));
+int h(int n) { f(n, n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.unsigned_long.int.noreturn_const
+__attribute__((noreturn)) extern int f(unsigned long) __attribute__((const));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.unsigned_long.int.const_noreturn
+__attribute__((const)) extern int f(unsigned long) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.unsigned_long.int.noreturn_pure
+__attribute__((noreturn)) extern int f(unsigned long) __attribute__((pure));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.unsigned_long.int.pure_noreturn
+__attribute__((pure)) extern int f(unsigned long) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.unsigned_long.int.noreturn_returns_twice
+__attribute__((noreturn)) extern int f(unsigned long) __attribute__((returns_twice));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.unsigned_long.int.returns_twice_noreturn
+__attribute__((returns_twice)) extern int f(unsigned long) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.unsigned_long.int.noreturn_malloc
+__attribute__((noreturn)) extern int f(unsigned long) __attribute__((malloc));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'malloc' attribute ignored on functions returning 'int'; valid only for pointer return types
+=== param.unsigned_long.int.malloc_noreturn
+__attribute__((malloc)) extern int f(unsigned long) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.unsigned_long.int.noreturn_alloc_size
+__attribute__((noreturn)) extern int f(unsigned long) __attribute__((alloc_size(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_size' attribute ignored on a function returning 'int'
+=== param.unsigned_long.int.alloc_size_noreturn
+__attribute__((alloc_size(1))) extern int f(unsigned long) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.unsigned_long.int.noreturn_alloc_align
+__attribute__((noreturn)) extern int f(unsigned long) __attribute__((alloc_align(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 'alloc_align' attribute ignored on a function returning 'int'
+=== param.unsigned_long.int.alloc_align_noreturn
+__attribute__((alloc_align(1))) extern int f(unsigned long) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.unsigned_long.int.noreturn_warn_unused_result
+__attribute__((noreturn)) extern int f(unsigned long) __attribute__((warn_unused_result));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.unsigned_long.int.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern int f(unsigned long) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== param.unsigned_long.pointer.noreturn_const
+__attribute__((noreturn)) extern char *f(unsigned long) __attribute__((const));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== param.unsigned_long.pointer.const_noreturn
+__attribute__((const)) extern char *f(unsigned long) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== param.unsigned_long.pointer.noreturn_pure
+__attribute__((noreturn)) extern char *f(unsigned long) __attribute__((pure));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+=== param.unsigned_long.pointer.pure_noreturn
+__attribute__((pure)) extern char *f(unsigned long) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+=== param.unsigned_long.pointer.noreturn_returns_twice
+__attribute__((noreturn)) extern char *f(unsigned long) __attribute__((returns_twice));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'returns_twice'
+=== param.unsigned_long.pointer.returns_twice_noreturn
+__attribute__((returns_twice)) extern char *f(unsigned long) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'returns_twice' because it conflicts with attribute 'noreturn'
+=== param.unsigned_long.pointer.noreturn_malloc
+__attribute__((noreturn)) extern char *f(unsigned long) __attribute__((malloc));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'malloc'
+=== param.unsigned_long.pointer.malloc_noreturn
+__attribute__((malloc)) extern char *f(unsigned long) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'malloc' because it conflicts with attribute 'noreturn'
+=== param.unsigned_long.pointer.noreturn_alloc_size
+__attribute__((noreturn)) extern char *f(unsigned long) __attribute__((alloc_size(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_size'
+=== param.unsigned_long.pointer.alloc_size_noreturn
+__attribute__((alloc_size(1))) extern char *f(unsigned long) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_size' because it conflicts with attribute 'noreturn'
+=== param.unsigned_long.pointer.noreturn_alloc_align
+__attribute__((noreturn)) extern char *f(unsigned long) __attribute__((alloc_align(1)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'alloc_align'
+=== param.unsigned_long.pointer.alloc_align_noreturn
+__attribute__((alloc_align(1))) extern char *f(unsigned long) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+=== param.unsigned_long.pointer.noreturn_warn_unused_result
+__attribute__((noreturn)) extern char *f(unsigned long) __attribute__((warn_unused_result));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== param.unsigned_long.pointer.warn_unused_result_noreturn
+__attribute__((warn_unused_result)) extern char *f(unsigned long) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 1:1 ignoring attribute 'warn_unused_result' because it conflicts with attribute 'noreturn'
+=== outside.walk.ExternalDeclaration.Declaration.0
+void f(int) __attribute__((const, noreturn));
+void k(int f);
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExternalDeclaration.FunctionDefinition.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  ({ extern void f(int); 0; });
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ConstantExpression.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  switch (a) { case sizeof(({ extern void f(int); 0; })): return 1; }
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.FunctionDefinition.declaration_specifiers
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  __typeof__(({ extern void f(int); 0; })) k(void) { return 0; } (void)k();
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.FunctionDefinition.declarator
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int k(int p[sizeof(({ extern void f(int); 0; }))]) { return p[0]; } (void)k;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.FunctionDefinition.body
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int k(void) { return ({ extern void f(int); 0; }); } (void)k();
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.BlockItem.FunctionDefinition.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int k(void) { ({ extern void f(int); 0; }); return 0; } (void)k();
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.BlockItem.Declaration.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int x = ({ extern void f(int); 0; }); (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.BlockItem.Statement.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  ({ extern void f(int); 0; });
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExpressionSlot.Selection.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  if (int x = ({ extern void f(int); 0; }); x) return 1;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict rejected
+=== outside.walk.ExpressionSlot.Parsed.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  if (({ extern void f(int); 0; })) return 1;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ConstantExpressionSlot.Parsed.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  switch (a) { case sizeof(({ extern void f(int); 0; })): return 1; }
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.Statement.kind
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  ({ extern void f(int); 0; });
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StatementType.Asm.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  __asm__("" : : "r"(({ extern void f(int); 0; })));
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StatementType.ComputedGoto.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  void *p = &&l; goto *(({ extern void f(int); 0; }), p); l:;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StatementType.Attributed.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  [[]] ({ extern void f(int); 0; });
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StatementType.Declaration.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  l: int x = ({ extern void f(int); 0; }); (void)x; goto l2; l2:;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StatementType.CaseRange.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  switch (a) { case 1 ... sizeof(({ extern void f(int); 0; })): return 1; }
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StatementType.Compound.items
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  { ({ extern void f(int); 0; }); }
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StatementType.Expression.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  ({ extern void f(int); 0; });
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StatementType.If.condition_expression
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  if (({ extern void f(int); 0; })) return 1;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StatementType.If.then_statement
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  if (a) ({ extern void f(int); 0; });
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StatementType.If.else_statement
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  if (a) ; else ({ extern void f(int); 0; });
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StatementType.Switch.condition_expression
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  switch (({ extern void f(int); 0; })) { default: ; }
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StatementType.Switch.body_statement
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  switch (a) { default: ({ extern void f(int); 0; }); }
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StatementType.While.condition_expression
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  while (({ extern void f(int); 0; })) ;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StatementType.While.body_statement
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  while (a) { ({ extern void f(int); 0; }); break; }
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StatementType.DoWhile.condition_expression
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  do ; while (({ extern void f(int); 0; }));
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StatementType.DoWhile.body_statement
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  do ({ extern void f(int); 0; }); while (0);
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StatementType.For.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  for (({ extern void f(int); 0; });;) break;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StatementType.Return.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  if (a) return ({ extern void f(int); 0; });
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StatementType.Label.1
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  l: ({ extern void f(int); 0; }); goto m; m:;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StatementType.Case.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  switch (a) { case sizeof(({ extern void f(int); 0; })): ; }
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StatementType.Case.1
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  switch (a) { case 0: ({ extern void f(int); 0; }); }
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StatementType.Default.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  switch (a) { default: ({ extern void f(int); 0; }); }
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.SelectionHeader.declaration
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  if (int x = ({ extern void f(int); 0; }); x) return 1;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict rejected
+=== outside.walk.SelectionHeader.expression
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  if (int x = 1; ({ extern void f(int); 0; })) return x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict rejected
+=== outside.walk.AttributedStatement.attributes
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  [[gnu::aligned(sizeof(({ extern void f(int); 0; })))]];
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+warning 3:3 'aligned' attribute ignored
+=== outside.walk.AttributedStatement.statement
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  [[]] ({ extern void f(int); 0; });
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.CaseRange.lower
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  switch (a) { case sizeof(({ extern void f(int); 0; })) ... 9: return 1; }
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.CaseRange.upper
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  switch (a) { case 1 ... sizeof(({ extern void f(int); 0; })): return 1; }
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.CaseRange.statement
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  switch (a) { case 0 ... 1: ({ extern void f(int); 0; }); }
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ForStatement.initializer
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  for (int i = ({ extern void f(int); 0; }); i < 1; i++) ;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ForStatement.condition_expression
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  for (; ({ extern void f(int); 0; });) ;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ForStatement.iteration_expression
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  for (int i = 0; i < 1; i += 1 + ({ extern void f(int); 0; })) ;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ForStatement.body_statement
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  for (;;) { ({ extern void f(int); 0; }); break; }
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ForInitializer.Expression.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  for (({ extern void f(int); 0; });;) break;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ForInitializer.Declaration.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  for (int i = ({ extern void f(int); 0; }); i < 1; i++) ;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.Expression.kind
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  ({ extern void f(int); 0; });
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExpressionType.StatementExpression.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)({ extern void f(int); 0; });
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExpressionType.Builtin.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)__builtin_types_compatible_p(__typeof__(({ extern void f(int); 0; })), int);
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExpressionType.OmittedConditional.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)(({ extern void f(int); 0; }) ?: 1);
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExpressionType.Parenthesized.expression
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)(({ extern void f(int); 0; }));
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExpressionType.Conditional.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)(a ? ({ extern void f(int); 0; }) : 0);
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExpressionType.Binary.left_expression
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)(({ extern void f(int); 0; }) + 1);
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExpressionType.Binary.right_expression
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)(1 + ({ extern void f(int); 0; }));
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExpressionType.Unary.operand_expression
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)-({ extern void f(int); 0; });
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExpressionType.Call.function_expression
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int (*p)(int) = 0; if (a) (({ extern void f(int); 0; }), p)(1);
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExpressionType.Call.arguments
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int k(int); if (a) k(({ extern void f(int); 0; }));
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExpressionType.DirectMember.base_expression
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  struct S { int m[2]; }; (void)(({ extern void f(int); 0; }), (struct S){0}).m[0];
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExpressionType.IndirectMember.base_expression
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  struct S { int m[2]; }; struct S *p = 0; if (a) (void)(({ extern void f(int); 0; }), p)->m[0];
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExpressionType.CompoundLiteral.type_name
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)(__typeof__(({ extern void f(int); 0; }))){0};
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExpressionType.CompoundLiteral.initializer
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)(int){({ extern void f(int); 0; })};
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExpressionType.SizeofType.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)sizeof(__typeof__(({ extern void f(int); 0; })));
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExpressionType.SizeofExpr.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)sizeof(({ extern void f(int); 0; }));
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExpressionType.AlignofType.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)_Alignof(__typeof__(({ extern void f(int); 0; })));
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExpressionType.AlignofExpr.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)__alignof__(({ extern void f(int); 0; }));
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExpressionType.Countof.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)_Countof(int[sizeof(({ extern void f(int); 0; }))]);
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict rejected
+=== outside.walk.ExpressionType.Generic.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)_Generic(({ extern void f(int); 0; }), int: 0);
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExpressionType.Cast.target_type
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)(__typeof__(({ extern void f(int); 0; })))0;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExpressionType.Cast.operand_expression
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)(long)({ extern void f(int); 0; });
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ConditionalExpression.condition_expression
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)(({ extern void f(int); 0; }) ? 1 : 0);
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ConditionalExpression.then_expression
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)(a ? ({ extern void f(int); 0; }) : 0);
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ConditionalExpression.else_expression
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)(a ? 0 : ({ extern void f(int); 0; }));
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.Declaration.assertion
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  _Static_assert(sizeof(({ extern void f(int); 0; })), "");
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.Declaration.declaration_specifiers
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  __typeof__(({ extern void f(int); 0; })) x = 0; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.Declaration.init_declarators
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int x = ({ extern void f(int); 0; }); (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.InitDeclarator.declarator
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int x[sizeof(({ extern void f(int); 0; }))]; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.InitDeclarator.initializer
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int x = ({ extern void f(int); 0; }); (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.Initializer.kind
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int x = ({ extern void f(int); 0; }); (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.InitializerType.AssignmentExpression.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int x = ({ extern void f(int); 0; }); (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.InitializerType.InitializerList.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int x[1] = { ({ extern void f(int); 0; }) }; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.BracedInitializerList.elements
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int x[1] = { ({ extern void f(int); 0; }) }; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.InitializerElement.designation
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int x[9] = { [sizeof(({ extern void f(int); 0; }))] = 1 }; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.InitializerElement.initializer
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int x[1] = { [0] = ({ extern void f(int); 0; }) }; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.Designation.designators
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int x[9] = { [sizeof(({ extern void f(int); 0; }))] = 1 }; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.Designator.kind
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int x[9] = { [sizeof(({ extern void f(int); 0; }))] = 1 }; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.DesignatorType.Range.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int x[9] = { [0 ... sizeof(({ extern void f(int); 0; }))] = 1 }; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.DesignatorType.Array.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int x[9] = { [sizeof(({ extern void f(int); 0; }))] = 1 }; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.TypeSpecifiers.Extended.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  __typeof__(({ extern void f(int); 0; })) x = 0; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.TypeSpecifiers.StructOrUnion.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  struct { int m[sizeof(({ extern void f(int); 0; }))]; } s; (void)s;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.TypeSpecifiers.Enum.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  enum { A = sizeof(({ extern void f(int); 0; })) } e = A; (void)e;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StructOrUnionSpecifier.attributes
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  struct __attribute__((aligned(sizeof(({ extern void f(int); 0; }))))) { int m; } s; (void)s;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StructOrUnionSpecifier.struct_declaration_list
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  struct { int m[sizeof(({ extern void f(int); 0; }))]; } s; (void)s;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StructDeclaration.assertion
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  struct { int m; _Static_assert(sizeof(({ extern void f(int); 0; })), ""); } s; (void)s;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StructDeclaration.extensions
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  struct { _Alignas(sizeof(({ extern void f(int); 0; }))) int m; } s; (void)s;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StructDeclaration.type_specifiers
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  struct { __typeof__(({ extern void f(int); 0; })) m; } s; (void)s;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StructDeclaration.struct_declarator_list
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  struct { int m[sizeof(({ extern void f(int); 0; }))]; } s; (void)s;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StructDeclarator.attributes
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  struct { int m __attribute__((aligned(sizeof(({ extern void f(int); 0; }))))); } s; (void)s;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StructDeclarator.declarator
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  struct { int m[sizeof(({ extern void f(int); 0; }))]; } s; (void)s;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StructDeclarator.bitfield_width
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  struct { int m : sizeof(({ extern void f(int); 0; })); } s; (void)s;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.EnumSpecifier.underlying_type
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  enum : __typeof__(({ extern void f(int); 0; })) { A } e = A; (void)e;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.EnumSpecifier.attributes
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  enum __attribute__((aligned(sizeof(({ extern void f(int); 0; }))))) { A } e = A; (void)e;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.EnumSpecifier.enumeration_list
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  enum { A = sizeof(({ extern void f(int); 0; })) } e = A; (void)e;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.Enumerator.attributes
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  enum { A __attribute__((vector_size(sizeof(({ extern void f(int); 0; }))))) = 1 } e = A; (void)e;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.Enumerator.expression
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  enum { A = sizeof(({ extern void f(int); 0; })) } e = A; (void)e;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.DeclarationSpecifiers.extensions
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  _Alignas(sizeof(({ extern void f(int); 0; }))) int x = 0; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.DeclarationSpecifiers.type_specifiers
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  __typeof__(({ extern void f(int); 0; })) x = 0; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.PointerDeclarator.levels
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int *__attribute__((aligned(sizeof(({ extern void f(int); 0; }))))) p = 0; (void)p;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.PointerLevel.attributes
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int *__attribute__((aligned(sizeof(({ extern void f(int); 0; }))))) p = 0; (void)p;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.Declarator.pointer
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int *__attribute__((aligned(sizeof(({ extern void f(int); 0; }))))) p = 0; (void)p;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.Declarator.kind
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int x[sizeof(({ extern void f(int); 0; }))]; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.DirectDeclarator.Attributes.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int x __attribute__((aligned(sizeof(({ extern void f(int); 0; }))))) = 0; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.DirectDeclarator.Parenthesized.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int (x)[sizeof(({ extern void f(int); 0; }))]; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.DirectDeclarator.Array.assignment_expression
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int x[sizeof(({ extern void f(int); 0; }))]; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.DirectDeclarator.Function.parameter_list
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int k(int p[sizeof(({ extern void f(int); 0; }))]); (void)k;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ParenthesizedDeclarator.declarator
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int (x[sizeof(({ extern void f(int); 0; }))]); (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ParameterDeclaration.declaration_specifiers
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int k(__typeof__(({ extern void f(int); 0; })) p); (void)k;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ParameterDeclaration.declarator
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int k(int p[sizeof(({ extern void f(int); 0; }))]); (void)k;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.TypeName.declaration_specifiers
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)sizeof(__typeof__(({ extern void f(int); 0; })));
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.TypeName.declarator
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)sizeof(int[sizeof(({ extern void f(int); 0; }))]);
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.RangeDesignator.lower
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int x[9] = { [sizeof(({ extern void f(int); 0; })) ... 8] = 1 }; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.RangeDesignator.upper
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int x[9] = { [0 ... sizeof(({ extern void f(int); 0; }))] = 1 }; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.Asm.operands
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  __asm__("" : : "r"(({ extern void f(int); 0; })));
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.AsmOperand.expression
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  __asm__ goto("" : : "r"(({ extern void f(int); 0; })) : : l); l:;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.Builtin.operands
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)__builtin_types_compatible_p(__typeof__(({ extern void f(int); 0; })), int);
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.Builtin.members
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  struct S { int m[2]; }; (void)__builtin_offsetof(struct S, m[({ extern void f(int); 0; })]);
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.OffsetMember.Index.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  struct S { int m[2]; }; (void)__builtin_offsetof(struct S, m[({ extern void f(int); 0; })]);
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.SyntaxOperand.Expression.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  __typeof__(({ extern void f(int); 0; })) x = 0; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.SyntaxOperand.Type.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  __typeof__(int[sizeof(({ extern void f(int); 0; }))]) x; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExtendedType.Atomic.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  _Atomic(__typeof__(({ extern void f(int); 0; }))) x = 0; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExtendedType.Typeof.operand
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  __typeof__(({ extern void f(int); 0; })) x = 0; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.ExtendedType.BitInt.width
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  _BitInt(sizeof(({ extern void f(int); 0; }))) x = 0; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.SpecifierExtension.kind
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  _Alignas(sizeof(({ extern void f(int); 0; }))) int x = 0; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.SpecifierExtensionKind.Alignment.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  _Alignas(sizeof(({ extern void f(int); 0; }))) int x = 0; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.SpecifierExtensionKind.Attributes.0
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int __attribute__((aligned(sizeof(({ extern void f(int); 0; }))))) x = 0; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.AttributeSpecifier.arguments
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int __attribute__((aligned(sizeof(({ extern void f(int); 0; }))))) x = 0; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.AttributeArgument.expression
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  int x [[gnu::aligned(sizeof(({ extern void f(int); 0; })))]] = 0; (void)x;
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.GenericSelection.controlling
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)_Generic(({ extern void f(int); 0; }), int: 0);
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.GenericSelection.associations
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)_Generic(0, default: ({ extern void f(int); 0; }));
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.GenericAssociation.type_name
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)_Generic(0L, __typeof__(({ extern void f(int); 0; })): 0, default: 1);
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.GenericAssociation.expression
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  (void)_Generic(0, default: ({ extern void f(int); 0; }));
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.walk.StaticAssertion.expression
+void f(int) __attribute__((const, noreturn));
+int g(int a) {
+  _Static_assert(sizeof(({ extern void f(int); 0; })), "");
+  return 0;
+}
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 'const' attribute on function returning 'void'
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
 === pragma.review
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wattributes"
@@ -28857,6 +32964,42 @@ verdict returns
 === outside.asm_label
 extern int f(int) __asm__("g") __attribute__((const, noreturn));
 int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.parameter_pointer_volatile
+extern int f(int *volatile) __attribute__((const, noreturn));
+int h(void) { f(0); return 42; }
+--- gcc
+verdict returns
+warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.macro_argument_lines
+#define WRAP(d) d
+WRAP(int f(int)
+  __attribute__((noreturn, const)));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 2:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== outside.macro_name_note
+#define NAME f
+extern int NAME(int) __attribute__((const));
+extern int f(int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 3:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+note 1:14 previous declaration here
+=== outside.macro_after_declarator
+#define END ;
+extern int f(int) __attribute__((noreturn, const)) END
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 2:1 ignoring attribute 'const' because it conflicts with attribute 'noreturn'
+=== outside.parameter_pointer_atomic
+extern int f(int *_Atomic) __attribute__((const, noreturn));
+int h(void) { f(0); return 42; }
 --- gcc
 verdict returns
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'

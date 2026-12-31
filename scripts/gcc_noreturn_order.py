@@ -31,7 +31,13 @@ each excluding attribute; the three-attribute cases are a fixed sample. The
 result that points to a function, standard lists in type positions, a
 qualifier or `inline` between lists); the `class.` cases tell which other
 attributes GCC keeps as the declaration's own, which decides whether it
-checks the type's; the `copy.` cases copy from and onto each shape.
+checks the type's; the `copy.` cases copy from and onto each shape. The
+`param.` cases write each parameter list bcc's world admits. The `walk.`
+cases plant a declaration of `f` outside file scope at every field of the
+syntax tree that can hold an expression, a type name or a statement: the
+generator reads the fields from the syntax types under
+`src/translation_phases/parsing/`, and fails when one has no plant in
+`PLANTS` (or no reason in `UNREACHABLE`), so a new syntax field needs one.
 
 The witness is the code: `int h(int n) { f(n); return 42; }` keeps its
 `42` at `-O2` (`-S`) only when the call returns. GCC's `-Wattributes`
@@ -45,7 +51,8 @@ generator.
 14's verdicts and warnings; `tests/integration/gcc_noreturn_order.rs`
 requires bcc's GCC identity to give every case the same code and the same
 conflict warnings. `--write` regenerates the file, `--check` compares it;
-both need a GCC 14 driver (`--gcc`).
+both need a GCC 14 driver (`--gcc`) that answers `-print-prog-name=cc1`:
+the builtin names come from its `cc1`.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -390,6 +397,16 @@ def outside_cases():
         "typedef long jmp_buf[8];\nvoid longjmp(jmp_buf, int);\njmp_buf b;\n"
         "int h(void) { longjmp(b, 1); return 42; }\n")
     yield "asm_label", "extern int f(int) __asm__(\"g\") __attribute__((const, noreturn));\n" + USE
+    yield "parameter_pointer_volatile", (
+        "extern int f(int *volatile) __attribute__((const, noreturn));\nint h(void) { f(0); return 42; }\n")
+    yield "macro_argument_lines", (
+        "#define WRAP(d) d\nWRAP(int f(int)\n  __attribute__((noreturn, const)));\n" + USE)
+    yield "macro_name_note", (
+        "#define NAME f\nextern int NAME(int) __attribute__((const));\nextern int f(int) __attribute__((noreturn));\n"
+        + USE)
+    yield "macro_after_declarator", "#define END ;\nextern int f(int) __attribute__((noreturn, const)) END\n" + USE
+    yield "parameter_pointer_atomic", (
+        "extern int f(int *_Atomic) __attribute__((const, noreturn));\nint h(void) { f(0); return 42; }\n")
 
 
 # Every basic type specifier spelling bcc's closed world admits, each of
@@ -434,17 +451,312 @@ def spelling_cases():
                    f"__attribute__((__noreturn__)) extern {result}f(int) __attribute__(({reserved}));\n" + USE)
 
 
+
+# The syntax tree's types (`src/translation_phases/parsing/`), whose fields
+# the `walk.` cases plant a declaration in.
+SYNTAX_FILES = [ROOT / "src" / "translation_phases" / "parsing" / name for name in
+                ("syntax.rs", "declaration_syntax.rs", "extensions/gnu.rs", "extensions/msvc.rs",
+                 "extensions/modern.rs")]
+
+
+def split_top(body):
+    """`body` split at the commas outside brackets."""
+    parts, depth, current = [], 0, ""
+    for c in body:
+        depth += c in "{(<[" and 1 or 0
+        depth -= c in "})>]" and 1 or 0
+        if c == "," and depth == 0:
+            parts.append(current)
+            current = ""
+        else:
+            current += c
+    return [part for part in parts + [current] if part.strip()]
+
+
+def syntax_types():
+    """Each `pub(crate)` struct and enum of the syntax tree, with its fields
+    and its variants' fields as (`name`, type text)."""
+    types = {}
+    for path in SYNTAX_FILES:
+        text = re.sub(r"#\[[^\]]*\]", "", re.sub(r"//[^\n]*", "", path.read_text()))
+        for m in re.finditer(r"\bpub\(crate\)\s+(struct|enum)\s+(\w+)(?:<[^>{(]*>)?\s*([{(])", text):
+            kind, name, opener = m.groups()
+            end, depth = m.end(), 1
+            while depth:
+                depth += (text[end] in "{(<[") - (text[end] in "})>]")
+                end += 1
+            body = text[m.end():end - 1]
+            fields = []
+            if opener == "(":
+                fields.append(("0", body))
+            elif kind == "struct":
+                fields += [(f.split()[-1], t) for f, t in (part.split(":", 1) for part in split_top(body)
+                                                           if ":" in part)]
+            else:
+                for part in split_top(body):
+                    variant, rest = re.match(r"\s*(\w+)\s*(.*)", part, re.S).groups()
+                    rest = rest.strip()
+                    if rest.startswith("("):
+                        fields += [(f"{variant}.{k}", t) for k, t in enumerate(split_top(rest[1:-1]))]
+                    elif rest.startswith("{"):
+                        fields += [(f"{variant}.{f.strip()}", t) for f, t in
+                                   (sub.split(":", 1) for sub in split_top(rest[1:-1]) if ":" in sub)]
+            types[name] = fields
+    return types
+
+
+def syntax_positions():
+    """Every field of a syntax type that can hold an expression, a type name
+    or a statement, directly or through other syntax types, as
+    `Type.field` (`Type.Variant.field` for an enum)."""
+    types = syntax_types()
+    carrying = {"Expression", "TypeName", "Statement"}
+
+    def refers(text):
+        return set(re.findall(r"\b([A-Z]\w*)\b", text)) & carrying
+
+    while True:
+        more = {name for name, fields in types.items() if any(refers(t) for _, t in fields)} - carrying
+        if not more:
+            break
+        carrying |= more
+    return [f"{name}.{field}" for name, fields in types.items() if name in carrying
+            for field, text in fields if refers(text)]
+
+
+# A declaration of `f` outside file scope, in a statement expression, in a
+# constant expression, and in a type name.
+E = "({ extern void f(int); 0; })"
+K = "sizeof(({ extern void f(int); 0; }))"
+T = "__typeof__(({ extern void f(int); 0; }))"
+# A position the declaration cannot reach under GCC's identity, with why.
+UNREACHABLE = {
+    "ExternalDeclaration.Asm.0": "a file-scope asm takes no operands in GCC 14",
+    "DirectDeclarator.AsmLabel.0": "an asm label is a string",
+    "ExternalDeclaration.RecoveredDeclaration.0": "only after a syntax error, which refuses the unit",
+    "ExternalDeclaration.RecoveredFunctionDefinition.0": "only after a syntax error, which refuses the unit",
+    "StatementType.Seh.0": "MSVC structured exception handling, not under GCC's identity",
+    "Seh.body": "MSVC structured exception handling, not under GCC's identity",
+    "Seh.filter": "MSVC structured exception handling, not under GCC's identity",
+    "Seh.handler": "MSVC structured exception handling, not under GCC's identity",
+    "ExtendedType.ComplexInteger.0": "GNU `_Complex` integer types take basic integer specifiers only",
+    "FunctionDefinition.declaration_list": ("C23 has no identifier lists, and GCC takes no statement expression "
+                                            "in a declaration list"),
+}
+S = "struct S { int m[2]; };"
+PLANTS = {
+    "ExternalDeclaration.Declaration.0": "@file void k(int f);",
+    "ExternalDeclaration.FunctionDefinition.0": f"{E};",
+    "ConstantExpression.0": f"switch (a) {{ case {K}: return 1; }}",
+    "FunctionDefinition.declaration_specifiers": f"{T} k(void) {{ return 0; }} (void)k();",
+    "FunctionDefinition.declarator": f"int k(int p[{K}]) {{ return p[0]; }} (void)k;",
+    "FunctionDefinition.body": f"int k(void) {{ return {E}; }} (void)k();",
+    "BlockItem.FunctionDefinition.0": f"int k(void) {{ {E}; return 0; }} (void)k();",
+    "BlockItem.Declaration.0": f"int x = {E}; (void)x;",
+    "BlockItem.Statement.0": f"{E};",
+    "ExpressionSlot.Selection.0": f"if (int x = {E}; x) return 1;",
+    "ExpressionSlot.Parsed.0": f"if ({E}) return 1;",
+    "ConstantExpressionSlot.Parsed.0": f"switch (a) {{ case {K}: return 1; }}",
+    "Statement.kind": f"{E};",
+    "StatementType.Asm.0": f"__asm__(\"\" : : \"r\"({E}));",
+    "StatementType.ComputedGoto.0": f"void *p = &&l; goto *({E}, p); l:;",
+    "StatementType.Attributed.0": f"[[]] {E};",
+    "StatementType.Declaration.0": f"l: int x = {E}; (void)x; goto l2; l2:;",
+    "StatementType.CaseRange.0": f"switch (a) {{ case 1 ... {K}: return 1; }}",
+    "StatementType.Compound.items": f"{{ {E}; }}",
+    "StatementType.Expression.0": f"{E};",
+    "StatementType.If.condition_expression": f"if ({E}) return 1;",
+    "StatementType.If.then_statement": f"if (a) {E};",
+    "StatementType.If.else_statement": f"if (a) ; else {E};",
+    "StatementType.Switch.condition_expression": f"switch ({E}) {{ default: ; }}",
+    "StatementType.Switch.body_statement": f"switch (a) {{ default: {E}; }}",
+    "StatementType.While.condition_expression": f"while ({E}) ;",
+    "StatementType.While.body_statement": f"while (a) {{ {E}; break; }}",
+    "StatementType.DoWhile.condition_expression": f"do ; while ({E});",
+    "StatementType.DoWhile.body_statement": f"do {E}; while (0);",
+    "StatementType.For.0": f"for ({E};;) break;",
+    "StatementType.Return.0": f"if (a) return {E};",
+    "StatementType.Label.1": f"l: {E}; goto m; m:;",
+    "StatementType.Case.0": f"switch (a) {{ case {K}: ; }}",
+    "StatementType.Case.1": f"switch (a) {{ case 0: {E}; }}",
+    "StatementType.Default.0": f"switch (a) {{ default: {E}; }}",
+    "SelectionHeader.declaration": f"if (int x = {E}; x) return 1;",
+    "SelectionHeader.expression": f"if (int x = 1; {E}) return x;",
+    "AttributedStatement.attributes": f"[[gnu::aligned({K})]];",
+    "AttributedStatement.statement": f"[[]] {E};",
+    "CaseRange.lower": f"switch (a) {{ case {K} ... 9: return 1; }}",
+    "CaseRange.upper": f"switch (a) {{ case 1 ... {K}: return 1; }}",
+    "CaseRange.statement": f"switch (a) {{ case 0 ... 1: {E}; }}",
+    "ForStatement.initializer": f"for (int i = {E}; i < 1; i++) ;",
+    "ForStatement.condition_expression": f"for (; {E};) ;",
+    "ForStatement.iteration_expression": f"for (int i = 0; i < 1; i += 1 + {E}) ;",
+    "ForStatement.body_statement": f"for (;;) {{ {E}; break; }}",
+    "ForInitializer.Expression.0": f"for ({E};;) break;",
+    "ForInitializer.Declaration.0": f"for (int i = {E}; i < 1; i++) ;",
+    "Expression.kind": f"{E};",
+    "ExpressionType.StatementExpression.0": f"(void){E};",
+    "ExpressionType.Builtin.0": f"(void)__builtin_types_compatible_p({T}, int);",
+    "ExpressionType.OmittedConditional.0": f"(void)({E} ?: 1);",
+    "ExpressionType.Parenthesized.expression": f"(void)({E});",
+    "ExpressionType.Conditional.0": f"(void)(a ? {E} : 0);",
+    "ExpressionType.Binary.left_expression": f"(void)({E} + 1);",
+    "ExpressionType.Binary.right_expression": f"(void)(1 + {E});",
+    "ExpressionType.Unary.operand_expression": f"(void)-{E};",
+    "ExpressionType.Call.function_expression": f"int (*p)(int) = 0; if (a) ({E}, p)(1);",
+    "ExpressionType.Call.arguments": f"int k(int); if (a) k({E});",
+    "ExpressionType.DirectMember.base_expression": f"{S} (void)({E}, (struct S){{0}}).m[0];",
+    "ExpressionType.IndirectMember.base_expression": f"{S} struct S *p = 0; if (a) (void)({E}, p)->m[0];",
+    "ExpressionType.CompoundLiteral.type_name": f"(void)({T}){{0}};",
+    "ExpressionType.CompoundLiteral.initializer": f"(void)(int){{{E}}};",
+    "ExpressionType.SizeofType.0": f"(void)sizeof({T});",
+    "ExpressionType.SizeofExpr.0": f"(void)sizeof({E});",
+    "ExpressionType.AlignofType.0": f"(void)_Alignof({T});",
+    "ExpressionType.AlignofExpr.0": f"(void)__alignof__({E});",
+    "ExpressionType.Countof.0": f"(void)_Countof(int[{K}]);",
+    "ExpressionType.Generic.0": f"(void)_Generic({E}, int: 0);",
+    "ExpressionType.Cast.target_type": f"(void)({T})0;",
+    "ExpressionType.Cast.operand_expression": f"(void)(long){E};",
+    "ConditionalExpression.condition_expression": f"(void)({E} ? 1 : 0);",
+    "ConditionalExpression.then_expression": f"(void)(a ? {E} : 0);",
+    "ConditionalExpression.else_expression": f"(void)(a ? 0 : {E});",
+    "Declaration.assertion": f"_Static_assert({K}, \"\");",
+    "Declaration.declaration_specifiers": f"{T} x = 0; (void)x;",
+    "Declaration.init_declarators": f"int x = {E}; (void)x;",
+    "InitDeclarator.declarator": f"int x[{K}]; (void)x;",
+    "InitDeclarator.initializer": f"int x = {E}; (void)x;",
+    "Initializer.kind": f"int x = {E}; (void)x;",
+    "InitializerType.AssignmentExpression.0": f"int x = {E}; (void)x;",
+    "InitializerType.InitializerList.0": f"int x[1] = {{ {E} }}; (void)x;",
+    "BracedInitializerList.elements": f"int x[1] = {{ {E} }}; (void)x;",
+    "InitializerElement.designation": f"int x[9] = {{ [{K}] = 1 }}; (void)x;",
+    "InitializerElement.initializer": f"int x[1] = {{ [0] = {E} }}; (void)x;",
+    "Designation.designators": f"int x[9] = {{ [{K}] = 1 }}; (void)x;",
+    "Designator.kind": f"int x[9] = {{ [{K}] = 1 }}; (void)x;",
+    "DesignatorType.Range.0": f"int x[9] = {{ [0 ... {K}] = 1 }}; (void)x;",
+    "DesignatorType.Array.0": f"int x[9] = {{ [{K}] = 1 }}; (void)x;",
+    "RangeDesignator.lower": f"int x[9] = {{ [{K} ... 8] = 1 }}; (void)x;",
+    "RangeDesignator.upper": f"int x[9] = {{ [0 ... {K}] = 1 }}; (void)x;",
+    "TypeSpecifiers.Extended.0": f"{T} x = 0; (void)x;",
+    "TypeSpecifiers.StructOrUnion.0": f"struct {{ int m[{K}]; }} s; (void)s;",
+    "TypeSpecifiers.Enum.0": f"enum {{ A = {K} }} e = A; (void)e;",
+    "StructOrUnionSpecifier.attributes": f"struct __attribute__((aligned({K}))) {{ int m; }} s; (void)s;",
+    "StructOrUnionSpecifier.struct_declaration_list": f"struct {{ int m[{K}]; }} s; (void)s;",
+    "StructDeclaration.assertion": f"struct {{ int m; _Static_assert({K}, \"\"); }} s; (void)s;",
+    "StructDeclaration.extensions": f"struct {{ _Alignas({K}) int m; }} s; (void)s;",
+    "StructDeclaration.type_specifiers": f"struct {{ {T} m; }} s; (void)s;",
+    "StructDeclaration.struct_declarator_list": f"struct {{ int m[{K}]; }} s; (void)s;",
+    "StructDeclarator.attributes": f"struct {{ int m __attribute__((aligned({K}))); }} s; (void)s;",
+    "StructDeclarator.declarator": f"struct {{ int m[{K}]; }} s; (void)s;",
+    "StructDeclarator.bitfield_width": f"struct {{ int m : {K}; }} s; (void)s;",
+    "EnumSpecifier.underlying_type": f"enum : {T} {{ A }} e = A; (void)e;",
+    "EnumSpecifier.attributes": f"enum __attribute__((aligned({K}))) {{ A }} e = A; (void)e;",
+    "EnumSpecifier.enumeration_list": f"enum {{ A = {K} }} e = A; (void)e;",
+    "Enumerator.attributes": f"enum {{ A __attribute__((vector_size({K}))) = 1 }} e = A; (void)e;",
+    "Enumerator.expression": f"enum {{ A = {K} }} e = A; (void)e;",
+    "DeclarationSpecifiers.extensions": f"_Alignas({K}) int x = 0; (void)x;",
+    "DeclarationSpecifiers.type_specifiers": f"{T} x = 0; (void)x;",
+    "PointerDeclarator.levels": f"int *__attribute__((aligned({K}))) p = 0; (void)p;",
+    "PointerLevel.attributes": f"int *__attribute__((aligned({K}))) p = 0; (void)p;",
+    "Declarator.pointer": f"int *__attribute__((aligned({K}))) p = 0; (void)p;",
+    "Declarator.kind": f"int x[{K}]; (void)x;",
+    "DirectDeclarator.Attributes.0": f"int x __attribute__((aligned({K}))) = 0; (void)x;",
+    "DirectDeclarator.Parenthesized.0": f"int (x)[{K}]; (void)x;",
+    "DirectDeclarator.Array.assignment_expression": f"int x[{K}]; (void)x;",
+    "DirectDeclarator.Function.parameter_list": f"int k(int p[{K}]); (void)k;",
+    "ParenthesizedDeclarator.declarator": f"int (x[{K}]); (void)x;",
+    "ParameterDeclaration.declaration_specifiers": f"int k({T} p); (void)k;",
+    "ParameterDeclaration.declarator": f"int k(int p[{K}]); (void)k;",
+    "TypeName.declaration_specifiers": f"(void)sizeof({T});",
+    "TypeName.declarator": f"(void)sizeof(int[{K}]);",
+    "Asm.operands": f"__asm__(\"\" : : \"r\"({E}));",
+    "AsmOperand.expression": f"__asm__ goto(\"\" : : \"r\"({E}) : : l); l:;",
+    "Builtin.operands": f"(void)__builtin_types_compatible_p({T}, int);",
+    "Builtin.members": f"{S} (void)__builtin_offsetof(struct S, m[{E}]);",
+    "OffsetMember.Index.0": f"{S} (void)__builtin_offsetof(struct S, m[{E}]);",
+    "SyntaxOperand.Expression.0": f"__typeof__({E}) x = 0; (void)x;",
+    "SyntaxOperand.Type.0": f"__typeof__(int[{K}]) x; (void)x;",
+    "ExtendedType.Atomic.0": f"_Atomic({T}) x = 0; (void)x;",
+    "ExtendedType.Typeof.operand": f"__typeof__({E}) x = 0; (void)x;",
+    "ExtendedType.BitInt.width": f"_BitInt({K}) x = 0; (void)x;",
+    "SpecifierExtension.kind": f"_Alignas({K}) int x = 0; (void)x;",
+    "SpecifierExtensionKind.Alignment.0": f"_Alignas({K}) int x = 0; (void)x;",
+    "SpecifierExtensionKind.Attributes.0": f"int __attribute__((aligned({K}))) x = 0; (void)x;",
+    "AttributeSpecifier.arguments": f"int __attribute__((aligned({K}))) x = 0; (void)x;",
+    "AttributeArgument.expression": f"int x [[gnu::aligned({K})]] = 0; (void)x;",
+    "GenericSelection.controlling": f"(void)_Generic({E}, int: 0);",
+    "GenericSelection.associations": f"(void)_Generic(0, default: {E});",
+    "GenericAssociation.type_name": f"(void)_Generic(0L, {T}: 0, default: 1);",
+    "GenericAssociation.expression": f"(void)_Generic(0, default: {E});",
+    "StaticAssertion.expression": f"_Static_assert({K}, \"\");",
+}
+
+
+def walk_cases():
+    """A declaration of `f` outside file scope at every position of the
+    syntax tree that can hold one: GCC links it its own way, so `f` lies
+    outside bcc's world wherever it stands. The positions come from the
+    syntax types; one without a plant, or a plant for a position the types
+    no longer have, fails the generator."""
+    positions = syntax_positions()
+    missing = sorted(set(positions) - set(PLANTS) - set(UNREACHABLE))
+    stale = sorted((set(PLANTS) | set(UNREACHABLE)) - set(positions))
+    if missing or stale:
+        FAILURES.append(f"walk positions without a plant: {missing}; plants without a position: {stale}")
+    head = "void f(int) __attribute__((const, noreturn));\n"
+    for position in positions:
+        plant = PLANTS.get(position)
+        if plant is None:
+            continue
+        if plant.startswith("@file "):
+            yield f"walk.{position}", head + plant[len("@file "):] + "\n" + USE
+        else:
+            yield f"walk.{position}", head + "int g(int a) {\n  " + plant + "\n  return 0;\n}\n" + USE
+
+
+# Parameter lists: (name, list, arguments of the call, the index of an
+# integer parameter for `alloc_size` and `alloc_align`).
+PARAMETERS = [
+    ("void", "(void)", "", None), ("empty", "()", "", None), ("variadic", "(int, ...)", "n", 1),
+    ("variadic_only", "(...)", "n", None), ("named", "(int n)", "n", 1), ("const", "(const int)", "n", 1),
+    ("volatile", "(volatile int)", "n", 1), ("atomic", "(_Atomic int)", "n", 1),
+    ("const_volatile", "(const volatile int)", "n", 1), ("restrict", "(char *restrict, int)", "0, n", 2),
+    ("const_pointer", "(const char *, int)", "0, n", 2), ("pointer_const", "(char *const, int)", "0, n", 2),
+    ("two", "(int, long)", "n, n", 2), ("double", "(double, int)", "n, n", 2), ("bool", "(_Bool, int)", "n, n", 2),
+    ("unsigned_long", "(unsigned long)", "n", 1),
+]
+
+
+def parameter_cases():
+    """`noreturn` and each excluded attribute before and after each other,
+    over each parameter list bcc's world admits."""
+    for name, parameters, arguments, index in PARAMETERS:
+        for result in ("int ", "char *"):
+            tag = "pointer" if "*" in result else "int"
+            for excluder in EXCLUDERS:
+                short = excluder.split("(")[0]
+                if "(" in excluder:
+                    if index is None:
+                        continue
+                    excluder = f"{short}({index})"
+                use = f"int h(int n) {{ f({arguments}); return 42; }}\n"
+                yield (f"param.{name}.{tag}.noreturn_{short}",
+                       f"__attribute__((noreturn)) extern {result}f{parameters} __attribute__(({excluder}));\n" + use)
+                yield (f"param.{name}.{tag}.{short}_noreturn",
+                       f"__attribute__(({excluder})) extern {result}f{parameters} __attribute__((noreturn));\n" + use)
+
+
 def cases():
     every = (list(result_cases()) + list(spelling_cases()) + list(pair_cases()) + list(triple_cases())
-             + list(extra_cases()) + list(class_cases()) + list(copy_cases()))
+             + list(extra_cases()) + list(class_cases()) + list(copy_cases()) + list(parameter_cases())
+             + list(walk_cases()))
     renamed = []
     for key, text in every:
         family, _, name = key.partition(".")
         if family == "extra" and name in OUTSIDE_EXTRAS:
             key = "outside." + key
-        # A function declared at block scope, or a unit that spells `copy`,
+        # A function declared outside file scope, or a unit with a `copy`,
         # lies outside bcc's world.
-        elif "@block" in key or "copy(" in text:
+        elif "@block" in key or "copy(" in text or family == "walk":
             key = "outside." + key
         renamed.append((key, text))
     return renamed + list(pragma_cases()) + [("outside." + key, text) for key, text in outside_cases()]
