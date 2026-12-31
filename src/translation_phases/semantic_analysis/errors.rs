@@ -2165,6 +2165,7 @@ impl SemanticErrorKind {
                     | crate::configuration::DiagnosticGroup::CxxCompat
                     | crate::configuration::DiagnosticGroup::InitializerOverrides
                     | crate::configuration::DiagnosticGroup::GnuFoldingConstant
+                    | crate::configuration::DiagnosticGroup::GnuDesignator
                     | crate::configuration::DiagnosticGroup::GnuNullPointerArithmetic
                     | crate::configuration::DiagnosticGroup::ConstantPromotion
                     | crate::configuration::DiagnosticGroup::ConstantConversion

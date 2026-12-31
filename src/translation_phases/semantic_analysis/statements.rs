@@ -1337,6 +1337,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         bits: u32,
         signed: bool,
     ) -> Option<super::Integer> {
+        // An atomic operand is refused as a `case` value under Clang's rules
+        // (`clang_folds_root`), and has none to compare.
+        if self.context.configuration.compiler_identity().rules()
+            == crate::configuration::RuleSet::Clang
+            && self.context.configuration.folds_exceptional_constants()
+            && matches!(
+                self.types.nodes[self.expression_info(e).ty.index],
+                TypeKind::Atomic(_)
+            )
+        {
+            return None;
+        }
         self.case_value(e, bits, signed).or_else(|| {
             self.clang_constant_fold(e)
                 .map(|value| self.wide.convert(value, bits, signed))

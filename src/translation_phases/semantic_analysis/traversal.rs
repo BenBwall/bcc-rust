@@ -206,14 +206,13 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
                 self.work.push(Work::CompoundInitializer(e, initializer));
                 self.work.push(Work::DiscardType);
-                // Clang recovers folded bounds here, where C99 §6.5.2.5p1
-                // requires a non-VLA type (p. 75; PDF p. 87).
-                if let Some(declarator) = type_name.declarator {
-                    _ = self.compound_literal_sites.insert(
-                        declarator.kind.as_slice().as_ptr().addr(),
-                        crate::translation_phases::Context::first_token_vector(e.source_vectors),
-                    );
-                }
+                // Clang folds a variable length type here, where C99
+                // §6.5.2.5p1 requires a complete object type that is no
+                // variable length array (p. 75; PDF p. 87).
+                _ = self.compound_literal_names.insert(
+                    std::ptr::from_ref(type_name).addr(),
+                    crate::translation_phases::Context::first_token_vector(e.source_vectors),
+                );
                 self.work.push(Work::TypeName(type_name, true));
             },
             | E::Call {

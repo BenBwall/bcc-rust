@@ -607,34 +607,6 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         u32::try_from(width).unwrap_or(0)
     }
 
-    /// Whether the array suffixes of declarator `d` are the declared object's
-    /// own, no pointer or function derivation of a grouped declarator inside
-    /// it standing between them and the name.
-    /// C99: §6.7.5 paragraphs 4-6, p. 115; PDF p. 127.
-    pub(super) fn object_arrays_outermost(d: Declarator<'tu>) -> bool {
-        let mut level = d;
-        loop {
-            let Some(inner) = level.kind.iter().find_map(|direct| match *direct {
-                | DirectDeclarator::Parenthesized(p) => Some(p.declarator),
-                | _ => None,
-            }) else {
-                return true;
-            };
-            if !inner.pointer.levels.is_empty()
-                || inner.kind.iter().any(|direct| {
-                    matches!(
-                        direct,
-                        DirectDeclarator::Function { .. }
-                            | DirectDeclarator::KAndRStyleFunction { .. }
-                    )
-                })
-            {
-                return false;
-            }
-            level = inner;
-        }
-    }
-
     /// Declarator suffixes derive from the base inward, then grouped children.
     /// C99: §6.7.5p4-6, p. 115; PDF p. 127.
     pub(super) fn direct(
@@ -642,8 +614,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         direct: &'tu DirectDeclarator<'tu>,
         source: SourceVectors,
         parameter: bool,
-        fold_bounds: super::FoldBounds,
-        name: SourceVectors,
+        fold_bounds: bool,
     ) {
         let mut base = self.take_type();
         match *direct {
@@ -706,8 +677,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         expression,
                         source,
                         self.semantic_errors,
-                        fold_bounds == super::FoldBounds::All,
-                        name,
+                        fold_bounds,
                     ));
                     // A bound whose evaluation is exceptional is not an
                     // integer constant expression, so it is a variable length

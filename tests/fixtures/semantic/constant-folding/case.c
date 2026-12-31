@@ -29,6 +29,12 @@ static const struct { char c; int i; } u2 = { 4, 5 };
 static const char *const pu = &u2.c;
 static const union { int i; char c; } un2 = { 4 };
 static const int *const pun = &un2.i;
+static const struct FA { int n; int d[]; } fa = { 2, { 7, 8 } };
+static const _Atomic int ak = 3;
+static const _Atomic int *const pak = &ak;
+static const struct { _Atomic int x; int y; } sat = { 3, 4 };
+static const union { int i; char c; } uc = { .c = 4 };
+static const union { float f; int i; } ufl = { .f = 4.0f };
 int f0(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; switch (prm) { case 4: return 1; } return 0; }
 int f1(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; switch (prm) { case n: return 1; } return 0; }
 int f2(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; switch (prm) { case n * 2: return 1; } return 0; }
@@ -85,3 +91,12 @@ int f52(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; 
 int f53(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; switch (prm) { case pe[1] + 4: return 1; } return 0; }
 int f54(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; switch (prm) { case pu[1] + 4: return 1; } return 0; }
 int f55(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; switch (prm) { case *pun: return 1; } return 0; }
+int f56(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; switch (prm) { case fa.n + 2: return 1; } return 0; }
+int f57(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; switch (prm) { case ak + 1: return 1; } return 0; }
+int f58(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; switch (prm) { case *pak + 1: return 1; } return 0; }
+int f59(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; switch (prm) { case sat.y: return 1; } return 0; }
+int f60(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; switch (prm) { case ak: return 1; } return 0; }
+int f61(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; switch (prm) { case uc.c: return 1; } return 0; }
+int f62(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; switch (prm) { case uc.i + 4: return 1; } return 0; }
+int f63(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; switch (prm) { case (int)ufl.f: return 1; } return 0; }
+int f64(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; switch (prm) { case ufl.i + 4: return 1; } return 0; }

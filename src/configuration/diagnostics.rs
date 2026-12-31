@@ -1490,6 +1490,9 @@ diagnostic_groups! {
     /// Folding a non-ICE array bound; other constant contexts enable this
     /// group only explicitly or under pedantic, as Clang does.
     GnuFoldingConstant => Some("gnu-folding-constant"), Warning, true;
+    /// Clang: a GNU old-style field designator (`x: 1` for `.x = 1`), an
+    /// extension it warns of by default.
+    GnuDesignator => Some("gnu-designator"), Warning, true;
     /// Clang's additional constant form for addition to a null pointer.
     GnuNullPointerArithmetic => Some("gnu-null-pointer-arithmetic"), Extension, true;
     /// A decimal or unsuffixed constant that takes a wider type of its list.

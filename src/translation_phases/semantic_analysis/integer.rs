@@ -335,6 +335,27 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         {
             return false;
         }
+        // An expression reading an object of a refused declaration is
+        // invalid to Clang, which reports nothing more of it; `main`'s
+        // evaluation stays.
+        if self.reads_erred_binding(expression) {
+            return false;
+        }
+        // A `case` value and a bit-field's width must have integer type
+        // before their value is read: an atomic object is none ("integer
+        // constant expression must have integer type"), as measured on Clang
+        // 23; an enumerator's value and the others take it.
+        // C11: §6.7.2.1 paragraph 4, p. 113; PDF p. 131; §6.8.4.2 paragraph
+        // 3, p. 149; PDF p. 167.
+        if matches!(
+            self.constant_site,
+            super::exceptional_constants::ConstantSite::CaseLabel
+                | super::exceptional_constants::ConstantSite::BitFieldWidth(_)
+        ) && matches!(self.types.nodes[info.ty.index], TypeKind::Atomic(_))
+        {
+            self.integers.push(None);
+            return true;
+        }
         let ice = self.clang_ice(expression);
         // An exceptional integer constant expression keeps its own path.
         if ice == Ice::Constant && info.folding.exceptional() {

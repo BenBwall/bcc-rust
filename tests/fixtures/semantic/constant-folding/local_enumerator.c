@@ -29,6 +29,12 @@ static const struct { char c; int i; } u2 = { 4, 5 };
 static const char *const pu = &u2.c;
 static const union { int i; char c; } un2 = { 4 };
 static const int *const pun = &un2.i;
+static const struct FA { int n; int d[]; } fa = { 2, { 7, 8 } };
+static const _Atomic int ak = 3;
+static const _Atomic int *const pak = &ak;
+static const struct { _Atomic int x; int y; } sat = { 3, 4 };
+static const union { int i; char c; } uc = { .c = 4 };
+static const union { float f; int i; } ufl = { .f = 4.0f };
 int f0(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; enum { V = 4 }; return V + prm; }
 int f1(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; enum { V = n }; return V + prm; }
 int f2(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; enum { V = n * 2 }; return V + prm; }
@@ -85,3 +91,12 @@ int f52(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; 
 int f53(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; enum { V = pe[1] + 4 }; return V + prm; }
 int f54(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; enum { V = pu[1] + 4 }; return V + prm; }
 int f55(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; enum { V = *pun }; return V + prm; }
+int f56(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; enum { V = fa.n + 2 }; return V + prm; }
+int f57(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; enum { V = ak + 1 }; return V + prm; }
+int f58(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; enum { V = *pak + 1 }; return V + prm; }
+int f59(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; enum { V = sat.y }; return V + prm; }
+int f60(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; enum { V = ak }; return V + prm; }
+int f61(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; enum { V = uc.c }; return V + prm; }
+int f62(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; enum { V = uc.i + 4 }; return V + prm; }
+int f63(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; enum { V = (int)ufl.f }; return V + prm; }
+int f64(int prm) { const int lc = 4; static const int ls = 4; const int lv = g; (void)lv; (void)lc; (void)ls; enum { V = ufl.i + 4 }; return V + prm; }

@@ -39,6 +39,7 @@ mod convention_types;
 mod conversion_matrix;
 mod debug_info;
 mod decimal_float;
+mod declarator_shapes;
 mod diagnostic_order;
 mod diagnostic_parity;
 mod diagnostic_pragmas;

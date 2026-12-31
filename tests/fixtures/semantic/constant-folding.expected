@@ -346,6 +346,66 @@ file_array	cp_union	c11	clang=ok	gcc=error	5:variable length array folded to con
 file_array	cp_union	c23	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
 file_array	cp_union	c23-pedantic	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
 file_array	cp_union	values	__size_51=1000000000000000
+file_array	fam	gnu17	clang=error	gcc=error	-
+file_array	fam	gnu17-pedantic	clang=error	gcc=error	-
+file_array	fam	c99-pedantic	clang=error	gcc=error	-
+file_array	fam	c11	clang=error	gcc=error	-
+file_array	fam	c23	clang=error	gcc=error	-
+file_array	fam	c23-pedantic	clang=error	gcc=error	-
+file_array	atomic	gnu17	clang=ok	gcc=error	5:variable length array folded to constant array as an extension	gcc-differs
+file_array	atomic	gnu17-pedantic	clang=ok	gcc=error	5:variable length array folded to constant array as an extension	gcc-differs
+file_array	atomic	c99-pedantic	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	atomic	c11	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	atomic	c23	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	atomic	c23-pedantic	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	atomic	values	__size_53=1000000000000000
+file_array	atomic_deref	gnu17	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	atomic_deref	gnu17-pedantic	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	atomic_deref	c99-pedantic	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	atomic_deref	c11	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	atomic_deref	c23	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	atomic_deref	c23-pedantic	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	atomic_deref	values	__size_54=1000000000000000
+file_array	atomic_member	gnu17	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	atomic_member	gnu17-pedantic	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	atomic_member	c99-pedantic	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	atomic_member	c11	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	atomic_member	c23	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	atomic_member	c23-pedantic	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	atomic_member	values	__size_55=1000000000000000
+file_array	atomic_read	gnu17	clang=ok	gcc=error	5:variable length array folded to constant array as an extension	gcc-differs
+file_array	atomic_read	gnu17-pedantic	clang=ok	gcc=error	5:variable length array folded to constant array as an extension	gcc-differs
+file_array	atomic_read	c99-pedantic	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	atomic_read	c11	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	atomic_read	c23	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	atomic_read	c23-pedantic	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	atomic_read	values	__size_56=0c00000000000000
+file_array	union_char	gnu17	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	union_char	gnu17-pedantic	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	union_char	c99-pedantic	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	union_char	c11	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	union_char	c23	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	union_char	c23-pedantic	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	union_char	values	__size_57=1000000000000000
+file_array	union_inactive	gnu17	clang=error	gcc=error	-
+file_array	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+file_array	union_inactive	c99-pedantic	clang=error	gcc=error	-
+file_array	union_inactive	c11	clang=error	gcc=error	-
+file_array	union_inactive	c23	clang=error	gcc=error	-
+file_array	union_inactive	c23-pedantic	clang=error	gcc=error	-
+file_array	union_float	gnu17	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	union_float	gnu17-pedantic	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	union_float	c99-pedantic	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	union_float	c11	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	union_float	c23	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	union_float	c23-pedantic	clang=ok	gcc=error	5:variable length array folded to constant array as an extension
+file_array	union_float	values	__size_59=1000000000000000
+file_array	union_float_inactive	gnu17	clang=error	gcc=error	-
+file_array	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+file_array	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+file_array	union_float_inactive	c11	clang=error	gcc=error	-
+file_array	union_float_inactive	c23	clang=error	gcc=error	-
+file_array	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 typedef_array	lit	gnu17	clang=ok	gcc=ok	-
 typedef_array	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 typedef_array	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -694,6 +754,66 @@ typedef_array	cp_union	c11	clang=ok	gcc=error	13:variable length array folded to
 typedef_array	cp_union	c23	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
 typedef_array	cp_union	c23-pedantic	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
 typedef_array	cp_union	values	__size_51=1000000000000000
+typedef_array	fam	gnu17	clang=error	gcc=error	-
+typedef_array	fam	gnu17-pedantic	clang=error	gcc=error	-
+typedef_array	fam	c99-pedantic	clang=error	gcc=error	-
+typedef_array	fam	c11	clang=error	gcc=error	-
+typedef_array	fam	c23	clang=error	gcc=error	-
+typedef_array	fam	c23-pedantic	clang=error	gcc=error	-
+typedef_array	atomic	gnu17	clang=ok	gcc=error	13:variable length array folded to constant array as an extension	gcc-differs
+typedef_array	atomic	gnu17-pedantic	clang=ok	gcc=error	13:variable length array folded to constant array as an extension	gcc-differs
+typedef_array	atomic	c99-pedantic	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	atomic	c11	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	atomic	c23	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	atomic	c23-pedantic	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	atomic	values	__size_53=1000000000000000
+typedef_array	atomic_deref	gnu17	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	atomic_deref	gnu17-pedantic	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	atomic_deref	c99-pedantic	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	atomic_deref	c11	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	atomic_deref	c23	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	atomic_deref	c23-pedantic	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	atomic_deref	values	__size_54=1000000000000000
+typedef_array	atomic_member	gnu17	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	atomic_member	gnu17-pedantic	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	atomic_member	c99-pedantic	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	atomic_member	c11	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	atomic_member	c23	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	atomic_member	c23-pedantic	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	atomic_member	values	__size_55=1000000000000000
+typedef_array	atomic_read	gnu17	clang=ok	gcc=error	13:variable length array folded to constant array as an extension	gcc-differs
+typedef_array	atomic_read	gnu17-pedantic	clang=ok	gcc=error	13:variable length array folded to constant array as an extension	gcc-differs
+typedef_array	atomic_read	c99-pedantic	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	atomic_read	c11	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	atomic_read	c23	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	atomic_read	c23-pedantic	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	atomic_read	values	__size_56=0c00000000000000
+typedef_array	union_char	gnu17	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	union_char	gnu17-pedantic	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	union_char	c99-pedantic	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	union_char	c11	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	union_char	c23	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	union_char	c23-pedantic	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	union_char	values	__size_57=1000000000000000
+typedef_array	union_inactive	gnu17	clang=error	gcc=error	-
+typedef_array	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+typedef_array	union_inactive	c99-pedantic	clang=error	gcc=error	-
+typedef_array	union_inactive	c11	clang=error	gcc=error	-
+typedef_array	union_inactive	c23	clang=error	gcc=error	-
+typedef_array	union_inactive	c23-pedantic	clang=error	gcc=error	-
+typedef_array	union_float	gnu17	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	union_float	gnu17-pedantic	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	union_float	c99-pedantic	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	union_float	c11	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	union_float	c23	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	union_float	c23-pedantic	clang=ok	gcc=error	13:variable length array folded to constant array as an extension
+typedef_array	union_float	values	__size_59=1000000000000000
+typedef_array	union_float_inactive	gnu17	clang=error	gcc=error	-
+typedef_array	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+typedef_array	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+typedef_array	union_float_inactive	c11	clang=error	gcc=error	-
+typedef_array	union_float_inactive	c23	clang=error	gcc=error	-
+typedef_array	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 member_array	lit	gnu17	clang=ok	gcc=ok	-
 member_array	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 member_array	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -1042,6 +1162,66 @@ member_array	cp_union	c11	clang=ok	gcc=error	18:variable length array folded to 
 member_array	cp_union	c23	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
 member_array	cp_union	c23-pedantic	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
 member_array	cp_union	values	__size_51=1000000000000000
+member_array	fam	gnu17	clang=error	gcc=error	-
+member_array	fam	gnu17-pedantic	clang=error	gcc=error	-
+member_array	fam	c99-pedantic	clang=error	gcc=error	-
+member_array	fam	c11	clang=error	gcc=error	-
+member_array	fam	c23	clang=error	gcc=error	-
+member_array	fam	c23-pedantic	clang=error	gcc=error	-
+member_array	atomic	gnu17	clang=ok	gcc=error	18:variable length array folded to constant array as an extension	gcc-differs
+member_array	atomic	gnu17-pedantic	clang=ok	gcc=error	18:variable length array folded to constant array as an extension	gcc-differs
+member_array	atomic	c99-pedantic	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	atomic	c11	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	atomic	c23	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	atomic	c23-pedantic	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	atomic	values	__size_53=1000000000000000
+member_array	atomic_deref	gnu17	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	atomic_deref	gnu17-pedantic	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	atomic_deref	c99-pedantic	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	atomic_deref	c11	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	atomic_deref	c23	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	atomic_deref	c23-pedantic	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	atomic_deref	values	__size_54=1000000000000000
+member_array	atomic_member	gnu17	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	atomic_member	gnu17-pedantic	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	atomic_member	c99-pedantic	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	atomic_member	c11	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	atomic_member	c23	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	atomic_member	c23-pedantic	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	atomic_member	values	__size_55=1000000000000000
+member_array	atomic_read	gnu17	clang=ok	gcc=error	18:variable length array folded to constant array as an extension	gcc-differs
+member_array	atomic_read	gnu17-pedantic	clang=ok	gcc=error	18:variable length array folded to constant array as an extension	gcc-differs
+member_array	atomic_read	c99-pedantic	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	atomic_read	c11	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	atomic_read	c23	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	atomic_read	c23-pedantic	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	atomic_read	values	__size_56=0c00000000000000
+member_array	union_char	gnu17	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	union_char	gnu17-pedantic	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	union_char	c99-pedantic	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	union_char	c11	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	union_char	c23	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	union_char	c23-pedantic	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	union_char	values	__size_57=1000000000000000
+member_array	union_inactive	gnu17	clang=error	gcc=error	-
+member_array	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+member_array	union_inactive	c99-pedantic	clang=error	gcc=error	-
+member_array	union_inactive	c11	clang=error	gcc=error	-
+member_array	union_inactive	c23	clang=error	gcc=error	-
+member_array	union_inactive	c23-pedantic	clang=error	gcc=error	-
+member_array	union_float	gnu17	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	union_float	gnu17-pedantic	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	union_float	c99-pedantic	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	union_float	c11	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	union_float	c23	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	union_float	c23-pedantic	clang=ok	gcc=error	18:variable length array folded to constant array as an extension
+member_array	union_float	values	__size_59=1000000000000000
+member_array	union_float_inactive	gnu17	clang=error	gcc=error	-
+member_array	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+member_array	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+member_array	union_float_inactive	c11	clang=error	gcc=error	-
+member_array	union_float_inactive	c23	clang=error	gcc=error	-
+member_array	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 pointer_array	lit	gnu17	clang=ok	gcc=ok	-
 pointer_array	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 pointer_array	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -1390,6 +1570,66 @@ pointer_array	cp_union	c11	clang=ok	gcc=error	7:variable length array folded to 
 pointer_array	cp_union	c23	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
 pointer_array	cp_union	c23-pedantic	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
 pointer_array	cp_union	values	__size_51=1000000000000000
+pointer_array	fam	gnu17	clang=error	gcc=error	-
+pointer_array	fam	gnu17-pedantic	clang=error	gcc=error	-
+pointer_array	fam	c99-pedantic	clang=error	gcc=error	-
+pointer_array	fam	c11	clang=error	gcc=error	-
+pointer_array	fam	c23	clang=error	gcc=error	-
+pointer_array	fam	c23-pedantic	clang=error	gcc=error	-
+pointer_array	atomic	gnu17	clang=ok	gcc=error	7:variable length array folded to constant array as an extension	gcc-differs
+pointer_array	atomic	gnu17-pedantic	clang=ok	gcc=error	7:variable length array folded to constant array as an extension	gcc-differs
+pointer_array	atomic	c99-pedantic	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	atomic	c11	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	atomic	c23	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	atomic	c23-pedantic	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	atomic	values	__size_53=1000000000000000
+pointer_array	atomic_deref	gnu17	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	atomic_deref	gnu17-pedantic	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	atomic_deref	c99-pedantic	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	atomic_deref	c11	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	atomic_deref	c23	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	atomic_deref	c23-pedantic	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	atomic_deref	values	__size_54=1000000000000000
+pointer_array	atomic_member	gnu17	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	atomic_member	gnu17-pedantic	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	atomic_member	c99-pedantic	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	atomic_member	c11	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	atomic_member	c23	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	atomic_member	c23-pedantic	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	atomic_member	values	__size_55=1000000000000000
+pointer_array	atomic_read	gnu17	clang=ok	gcc=error	7:variable length array folded to constant array as an extension	gcc-differs
+pointer_array	atomic_read	gnu17-pedantic	clang=ok	gcc=error	7:variable length array folded to constant array as an extension	gcc-differs
+pointer_array	atomic_read	c99-pedantic	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	atomic_read	c11	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	atomic_read	c23	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	atomic_read	c23-pedantic	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	atomic_read	values	__size_56=0c00000000000000
+pointer_array	union_char	gnu17	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	union_char	gnu17-pedantic	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	union_char	c99-pedantic	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	union_char	c11	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	union_char	c23	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	union_char	c23-pedantic	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	union_char	values	__size_57=1000000000000000
+pointer_array	union_inactive	gnu17	clang=error	gcc=error	-
+pointer_array	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+pointer_array	union_inactive	c99-pedantic	clang=error	gcc=error	-
+pointer_array	union_inactive	c11	clang=error	gcc=error	-
+pointer_array	union_inactive	c23	clang=error	gcc=error	-
+pointer_array	union_inactive	c23-pedantic	clang=error	gcc=error	-
+pointer_array	union_float	gnu17	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	union_float	gnu17-pedantic	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	union_float	c99-pedantic	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	union_float	c11	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	union_float	c23	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	union_float	c23-pedantic	clang=ok	gcc=error	7:variable length array folded to constant array as an extension
+pointer_array	union_float	values	__size_59=1000000000000000
+pointer_array	union_float_inactive	gnu17	clang=error	gcc=error	-
+pointer_array	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+pointer_array	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+pointer_array	union_float_inactive	c11	clang=error	gcc=error	-
+pointer_array	union_float_inactive	c23	clang=error	gcc=error	-
+pointer_array	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 extern_array	lit	gnu17	clang=ok	gcc=ok	-
 extern_array	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 extern_array	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -1738,6 +1978,66 @@ extern_array	cp_union	c11	clang=ok	gcc=error	12:variable length array folded to 
 extern_array	cp_union	c23	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
 extern_array	cp_union	c23-pedantic	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
 extern_array	cp_union	values	__size_51=1000000000000000
+extern_array	fam	gnu17	clang=error	gcc=error	-
+extern_array	fam	gnu17-pedantic	clang=error	gcc=error	-
+extern_array	fam	c99-pedantic	clang=error	gcc=error	-
+extern_array	fam	c11	clang=error	gcc=error	-
+extern_array	fam	c23	clang=error	gcc=error	-
+extern_array	fam	c23-pedantic	clang=error	gcc=error	-
+extern_array	atomic	gnu17	clang=ok	gcc=error	12:variable length array folded to constant array as an extension	gcc-differs
+extern_array	atomic	gnu17-pedantic	clang=ok	gcc=error	12:variable length array folded to constant array as an extension	gcc-differs
+extern_array	atomic	c99-pedantic	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	atomic	c11	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	atomic	c23	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	atomic	c23-pedantic	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	atomic	values	__size_53=1000000000000000
+extern_array	atomic_deref	gnu17	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	atomic_deref	gnu17-pedantic	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	atomic_deref	c99-pedantic	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	atomic_deref	c11	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	atomic_deref	c23	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	atomic_deref	c23-pedantic	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	atomic_deref	values	__size_54=1000000000000000
+extern_array	atomic_member	gnu17	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	atomic_member	gnu17-pedantic	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	atomic_member	c99-pedantic	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	atomic_member	c11	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	atomic_member	c23	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	atomic_member	c23-pedantic	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	atomic_member	values	__size_55=1000000000000000
+extern_array	atomic_read	gnu17	clang=ok	gcc=error	12:variable length array folded to constant array as an extension	gcc-differs
+extern_array	atomic_read	gnu17-pedantic	clang=ok	gcc=error	12:variable length array folded to constant array as an extension	gcc-differs
+extern_array	atomic_read	c99-pedantic	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	atomic_read	c11	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	atomic_read	c23	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	atomic_read	c23-pedantic	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	atomic_read	values	__size_56=0c00000000000000
+extern_array	union_char	gnu17	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	union_char	gnu17-pedantic	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	union_char	c99-pedantic	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	union_char	c11	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	union_char	c23	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	union_char	c23-pedantic	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	union_char	values	__size_57=1000000000000000
+extern_array	union_inactive	gnu17	clang=error	gcc=error	-
+extern_array	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+extern_array	union_inactive	c99-pedantic	clang=error	gcc=error	-
+extern_array	union_inactive	c11	clang=error	gcc=error	-
+extern_array	union_inactive	c23	clang=error	gcc=error	-
+extern_array	union_inactive	c23-pedantic	clang=error	gcc=error	-
+extern_array	union_float	gnu17	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	union_float	gnu17-pedantic	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	union_float	c99-pedantic	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	union_float	c11	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	union_float	c23	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	union_float	c23-pedantic	clang=ok	gcc=error	12:variable length array folded to constant array as an extension
+extern_array	union_float	values	__size_59=1000000000000000
+extern_array	union_float_inactive	gnu17	clang=error	gcc=error	-
+extern_array	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+extern_array	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+extern_array	union_float_inactive	c11	clang=error	gcc=error	-
+extern_array	union_float_inactive	c23	clang=error	gcc=error	-
+extern_array	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 initializer	lit	gnu17	clang=ok	gcc=ok	-
 initializer	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 initializer	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -2086,6 +2386,66 @@ initializer	cp_union	c11	clang=ok	gcc=error	-
 initializer	cp_union	c23	clang=ok	gcc=error	-
 initializer	cp_union	c23-pedantic	clang=ok	gcc=error	-
 initializer	cp_union	values	x51=04000000
+initializer	fam	gnu17	clang=error	gcc=ok	-	gcc-differs
+initializer	fam	gnu17-pedantic	clang=error	gcc=ok	-	gcc-differs
+initializer	fam	c99-pedantic	clang=error	gcc=ok	-	gcc-differs
+initializer	fam	c11	clang=error	gcc=ok	-	gcc-differs
+initializer	fam	c23	clang=error	gcc=ok	-	gcc-differs
+initializer	fam	c23-pedantic	clang=error	gcc=ok	-	gcc-differs
+initializer	atomic	gnu17	clang=ok	gcc=error	-	gcc-differs
+initializer	atomic	gnu17-pedantic	clang=ok	gcc=error	-	gcc-differs
+initializer	atomic	c99-pedantic	clang=ok	gcc=error	-
+initializer	atomic	c11	clang=ok	gcc=error	-
+initializer	atomic	c23	clang=ok	gcc=error	-
+initializer	atomic	c23-pedantic	clang=ok	gcc=error	-
+initializer	atomic	values	x53=04000000
+initializer	atomic_deref	gnu17	clang=ok	gcc=error	-
+initializer	atomic_deref	gnu17-pedantic	clang=ok	gcc=error	-
+initializer	atomic_deref	c99-pedantic	clang=ok	gcc=error	-
+initializer	atomic_deref	c11	clang=ok	gcc=error	-
+initializer	atomic_deref	c23	clang=ok	gcc=error	-
+initializer	atomic_deref	c23-pedantic	clang=ok	gcc=error	-
+initializer	atomic_deref	values	x54=04000000
+initializer	atomic_member	gnu17	clang=ok	gcc=ok	-	gcc-differs
+initializer	atomic_member	gnu17-pedantic	clang=ok	gcc=ok	-	gcc-differs
+initializer	atomic_member	c99-pedantic	clang=ok	gcc=ok	-	gcc-differs
+initializer	atomic_member	c11	clang=ok	gcc=ok	-	gcc-differs
+initializer	atomic_member	c23	clang=ok	gcc=ok	-	gcc-differs
+initializer	atomic_member	c23-pedantic	clang=ok	gcc=ok	-	gcc-differs
+initializer	atomic_member	values	x55=04000000
+initializer	atomic_read	gnu17	clang=ok	gcc=error	-	gcc-differs
+initializer	atomic_read	gnu17-pedantic	clang=ok	gcc=error	-	gcc-differs
+initializer	atomic_read	c99-pedantic	clang=ok	gcc=error	-
+initializer	atomic_read	c11	clang=ok	gcc=error	-
+initializer	atomic_read	c23	clang=ok	gcc=error	-
+initializer	atomic_read	c23-pedantic	clang=ok	gcc=error	-
+initializer	atomic_read	values	x56=03000000
+initializer	union_char	gnu17	clang=ok	gcc=ok	-	gcc-differs
+initializer	union_char	gnu17-pedantic	clang=ok	gcc=ok	-	gcc-differs
+initializer	union_char	c99-pedantic	clang=ok	gcc=ok	-	gcc-differs
+initializer	union_char	c11	clang=ok	gcc=ok	-	gcc-differs
+initializer	union_char	c23	clang=ok	gcc=ok	-	gcc-differs
+initializer	union_char	c23-pedantic	clang=ok	gcc=ok	-	gcc-differs
+initializer	union_char	values	x57=04000000
+initializer	union_inactive	gnu17	clang=error	gcc=error	-
+initializer	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+initializer	union_inactive	c99-pedantic	clang=error	gcc=error	-
+initializer	union_inactive	c11	clang=error	gcc=error	-
+initializer	union_inactive	c23	clang=error	gcc=error	-
+initializer	union_inactive	c23-pedantic	clang=error	gcc=error	-
+initializer	union_float	gnu17	clang=ok	gcc=ok	-	gcc-differs
+initializer	union_float	gnu17-pedantic	clang=ok	gcc=ok	-	gcc-differs
+initializer	union_float	c99-pedantic	clang=ok	gcc=ok	-	gcc-differs
+initializer	union_float	c11	clang=ok	gcc=ok	-	gcc-differs
+initializer	union_float	c23	clang=ok	gcc=ok	-	gcc-differs
+initializer	union_float	c23-pedantic	clang=ok	gcc=ok	-	gcc-differs
+initializer	union_float	values	x59=04000000
+initializer	union_float_inactive	gnu17	clang=error	gcc=error	-
+initializer	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+initializer	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+initializer	union_float_inactive	c11	clang=error	gcc=error	-
+initializer	union_float_inactive	c23	clang=error	gcc=error	-
+initializer	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 static_initializer	lit	gnu17	clang=ok	gcc=ok	-
 static_initializer	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 static_initializer	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -2434,6 +2794,66 @@ static_initializer	cp_union	c11	clang=ok	gcc=error	-
 static_initializer	cp_union	c23	clang=ok	gcc=error	-
 static_initializer	cp_union	c23-pedantic	clang=ok	gcc=error	-
 static_initializer	cp_union	values	x51=04000000
+static_initializer	fam	gnu17	clang=error	gcc=ok	-	gcc-differs
+static_initializer	fam	gnu17-pedantic	clang=error	gcc=ok	-	gcc-differs
+static_initializer	fam	c99-pedantic	clang=error	gcc=ok	-	gcc-differs
+static_initializer	fam	c11	clang=error	gcc=ok	-	gcc-differs
+static_initializer	fam	c23	clang=error	gcc=ok	-	gcc-differs
+static_initializer	fam	c23-pedantic	clang=error	gcc=ok	-	gcc-differs
+static_initializer	atomic	gnu17	clang=ok	gcc=error	-	gcc-differs
+static_initializer	atomic	gnu17-pedantic	clang=ok	gcc=error	-	gcc-differs
+static_initializer	atomic	c99-pedantic	clang=ok	gcc=error	-
+static_initializer	atomic	c11	clang=ok	gcc=error	-
+static_initializer	atomic	c23	clang=ok	gcc=error	-
+static_initializer	atomic	c23-pedantic	clang=ok	gcc=error	-
+static_initializer	atomic	values	x53=04000000
+static_initializer	atomic_deref	gnu17	clang=ok	gcc=error	-
+static_initializer	atomic_deref	gnu17-pedantic	clang=ok	gcc=error	-
+static_initializer	atomic_deref	c99-pedantic	clang=ok	gcc=error	-
+static_initializer	atomic_deref	c11	clang=ok	gcc=error	-
+static_initializer	atomic_deref	c23	clang=ok	gcc=error	-
+static_initializer	atomic_deref	c23-pedantic	clang=ok	gcc=error	-
+static_initializer	atomic_deref	values	x54=04000000
+static_initializer	atomic_member	gnu17	clang=ok	gcc=ok	-	gcc-differs
+static_initializer	atomic_member	gnu17-pedantic	clang=ok	gcc=ok	-	gcc-differs
+static_initializer	atomic_member	c99-pedantic	clang=ok	gcc=ok	-	gcc-differs
+static_initializer	atomic_member	c11	clang=ok	gcc=ok	-	gcc-differs
+static_initializer	atomic_member	c23	clang=ok	gcc=ok	-	gcc-differs
+static_initializer	atomic_member	c23-pedantic	clang=ok	gcc=ok	-	gcc-differs
+static_initializer	atomic_member	values	x55=04000000
+static_initializer	atomic_read	gnu17	clang=ok	gcc=error	-	gcc-differs
+static_initializer	atomic_read	gnu17-pedantic	clang=ok	gcc=error	-	gcc-differs
+static_initializer	atomic_read	c99-pedantic	clang=ok	gcc=error	-
+static_initializer	atomic_read	c11	clang=ok	gcc=error	-
+static_initializer	atomic_read	c23	clang=ok	gcc=error	-
+static_initializer	atomic_read	c23-pedantic	clang=ok	gcc=error	-
+static_initializer	atomic_read	values	x56=03000000
+static_initializer	union_char	gnu17	clang=ok	gcc=ok	-	gcc-differs
+static_initializer	union_char	gnu17-pedantic	clang=ok	gcc=ok	-	gcc-differs
+static_initializer	union_char	c99-pedantic	clang=ok	gcc=ok	-	gcc-differs
+static_initializer	union_char	c11	clang=ok	gcc=ok	-	gcc-differs
+static_initializer	union_char	c23	clang=ok	gcc=ok	-	gcc-differs
+static_initializer	union_char	c23-pedantic	clang=ok	gcc=ok	-	gcc-differs
+static_initializer	union_char	values	x57=04000000
+static_initializer	union_inactive	gnu17	clang=error	gcc=error	-
+static_initializer	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+static_initializer	union_inactive	c99-pedantic	clang=error	gcc=error	-
+static_initializer	union_inactive	c11	clang=error	gcc=error	-
+static_initializer	union_inactive	c23	clang=error	gcc=error	-
+static_initializer	union_inactive	c23-pedantic	clang=error	gcc=error	-
+static_initializer	union_float	gnu17	clang=ok	gcc=ok	-	gcc-differs
+static_initializer	union_float	gnu17-pedantic	clang=ok	gcc=ok	-	gcc-differs
+static_initializer	union_float	c99-pedantic	clang=ok	gcc=ok	-	gcc-differs
+static_initializer	union_float	c11	clang=ok	gcc=ok	-	gcc-differs
+static_initializer	union_float	c23	clang=ok	gcc=ok	-	gcc-differs
+static_initializer	union_float	c23-pedantic	clang=ok	gcc=ok	-	gcc-differs
+static_initializer	union_float	values	x59=04000000
+static_initializer	union_float_inactive	gnu17	clang=error	gcc=error	-
+static_initializer	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+static_initializer	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+static_initializer	union_float_inactive	c11	clang=error	gcc=error	-
+static_initializer	union_float_inactive	c23	clang=error	gcc=error	-
+static_initializer	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 list_initializer	lit	gnu17	clang=ok	gcc=ok	-
 list_initializer	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 list_initializer	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -2782,6 +3202,66 @@ list_initializer	cp_union	c11	clang=ok	gcc=error	-
 list_initializer	cp_union	c23	clang=ok	gcc=error	-
 list_initializer	cp_union	c23-pedantic	clang=ok	gcc=error	-
 list_initializer	cp_union	values	xa51=0100000004000000
+list_initializer	fam	gnu17	clang=error	gcc=ok	-	gcc-differs
+list_initializer	fam	gnu17-pedantic	clang=error	gcc=ok	-	gcc-differs
+list_initializer	fam	c99-pedantic	clang=error	gcc=ok	-	gcc-differs
+list_initializer	fam	c11	clang=error	gcc=ok	-	gcc-differs
+list_initializer	fam	c23	clang=error	gcc=ok	-	gcc-differs
+list_initializer	fam	c23-pedantic	clang=error	gcc=ok	-	gcc-differs
+list_initializer	atomic	gnu17	clang=ok	gcc=error	-	gcc-differs
+list_initializer	atomic	gnu17-pedantic	clang=ok	gcc=error	-	gcc-differs
+list_initializer	atomic	c99-pedantic	clang=ok	gcc=error	-
+list_initializer	atomic	c11	clang=ok	gcc=error	-
+list_initializer	atomic	c23	clang=ok	gcc=error	-
+list_initializer	atomic	c23-pedantic	clang=ok	gcc=error	-
+list_initializer	atomic	values	xa53=0100000004000000
+list_initializer	atomic_deref	gnu17	clang=ok	gcc=error	-
+list_initializer	atomic_deref	gnu17-pedantic	clang=ok	gcc=error	-
+list_initializer	atomic_deref	c99-pedantic	clang=ok	gcc=error	-
+list_initializer	atomic_deref	c11	clang=ok	gcc=error	-
+list_initializer	atomic_deref	c23	clang=ok	gcc=error	-
+list_initializer	atomic_deref	c23-pedantic	clang=ok	gcc=error	-
+list_initializer	atomic_deref	values	xa54=0100000004000000
+list_initializer	atomic_member	gnu17	clang=ok	gcc=ok	-	gcc-differs
+list_initializer	atomic_member	gnu17-pedantic	clang=ok	gcc=ok	-	gcc-differs
+list_initializer	atomic_member	c99-pedantic	clang=ok	gcc=ok	-	gcc-differs
+list_initializer	atomic_member	c11	clang=ok	gcc=ok	-	gcc-differs
+list_initializer	atomic_member	c23	clang=ok	gcc=ok	-	gcc-differs
+list_initializer	atomic_member	c23-pedantic	clang=ok	gcc=ok	-	gcc-differs
+list_initializer	atomic_member	values	xa55=0100000004000000
+list_initializer	atomic_read	gnu17	clang=ok	gcc=error	-	gcc-differs
+list_initializer	atomic_read	gnu17-pedantic	clang=ok	gcc=error	-	gcc-differs
+list_initializer	atomic_read	c99-pedantic	clang=ok	gcc=error	-
+list_initializer	atomic_read	c11	clang=ok	gcc=error	-
+list_initializer	atomic_read	c23	clang=ok	gcc=error	-
+list_initializer	atomic_read	c23-pedantic	clang=ok	gcc=error	-
+list_initializer	atomic_read	values	xa56=0100000003000000
+list_initializer	union_char	gnu17	clang=ok	gcc=ok	-	gcc-differs
+list_initializer	union_char	gnu17-pedantic	clang=ok	gcc=ok	-	gcc-differs
+list_initializer	union_char	c99-pedantic	clang=ok	gcc=ok	-	gcc-differs
+list_initializer	union_char	c11	clang=ok	gcc=ok	-	gcc-differs
+list_initializer	union_char	c23	clang=ok	gcc=ok	-	gcc-differs
+list_initializer	union_char	c23-pedantic	clang=ok	gcc=ok	-	gcc-differs
+list_initializer	union_char	values	xa57=0100000004000000
+list_initializer	union_inactive	gnu17	clang=error	gcc=error	-
+list_initializer	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+list_initializer	union_inactive	c99-pedantic	clang=error	gcc=error	-
+list_initializer	union_inactive	c11	clang=error	gcc=error	-
+list_initializer	union_inactive	c23	clang=error	gcc=error	-
+list_initializer	union_inactive	c23-pedantic	clang=error	gcc=error	-
+list_initializer	union_float	gnu17	clang=ok	gcc=ok	-	gcc-differs
+list_initializer	union_float	gnu17-pedantic	clang=ok	gcc=ok	-	gcc-differs
+list_initializer	union_float	c99-pedantic	clang=ok	gcc=ok	-	gcc-differs
+list_initializer	union_float	c11	clang=ok	gcc=ok	-	gcc-differs
+list_initializer	union_float	c23	clang=ok	gcc=ok	-	gcc-differs
+list_initializer	union_float	c23-pedantic	clang=ok	gcc=ok	-	gcc-differs
+list_initializer	union_float	values	xa59=0100000004000000
+list_initializer	union_float_inactive	gnu17	clang=error	gcc=error	-
+list_initializer	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+list_initializer	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+list_initializer	union_float_inactive	c11	clang=error	gcc=error	-
+list_initializer	union_float_inactive	c23	clang=error	gcc=error	-
+list_initializer	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 static_local_array	lit	gnu17	clang=ok	gcc=ok	-
 static_local_array	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 static_local_array	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -3118,6 +3598,60 @@ static_local_array	cp_union	c99-pedantic	clang=ok	gcc=error	122:variable length 
 static_local_array	cp_union	c11	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
 static_local_array	cp_union	c23	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
 static_local_array	cp_union	c23-pedantic	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	fam	gnu17	clang=error	gcc=error	-
+static_local_array	fam	gnu17-pedantic	clang=error	gcc=error	-
+static_local_array	fam	c99-pedantic	clang=error	gcc=error	-
+static_local_array	fam	c11	clang=error	gcc=error	-
+static_local_array	fam	c23	clang=error	gcc=error	-
+static_local_array	fam	c23-pedantic	clang=error	gcc=error	-
+static_local_array	atomic	gnu17	clang=ok	gcc=error	122:variable length array folded to constant array as an extension	gcc-differs
+static_local_array	atomic	gnu17-pedantic	clang=ok	gcc=error	122:variable length array folded to constant array as an extension	gcc-differs
+static_local_array	atomic	c99-pedantic	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	atomic	c11	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	atomic	c23	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	atomic	c23-pedantic	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	atomic_deref	gnu17	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	atomic_deref	gnu17-pedantic	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	atomic_deref	c99-pedantic	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	atomic_deref	c11	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	atomic_deref	c23	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	atomic_deref	c23-pedantic	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	atomic_member	gnu17	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	atomic_member	gnu17-pedantic	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	atomic_member	c99-pedantic	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	atomic_member	c11	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	atomic_member	c23	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	atomic_member	c23-pedantic	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	atomic_read	gnu17	clang=ok	gcc=error	122:variable length array folded to constant array as an extension	gcc-differs
+static_local_array	atomic_read	gnu17-pedantic	clang=ok	gcc=error	122:variable length array folded to constant array as an extension	gcc-differs
+static_local_array	atomic_read	c99-pedantic	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	atomic_read	c11	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	atomic_read	c23	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	atomic_read	c23-pedantic	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	union_char	gnu17	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	union_char	gnu17-pedantic	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	union_char	c99-pedantic	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	union_char	c11	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	union_char	c23	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	union_char	c23-pedantic	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	union_inactive	gnu17	clang=error	gcc=error	-
+static_local_array	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+static_local_array	union_inactive	c99-pedantic	clang=error	gcc=error	-
+static_local_array	union_inactive	c11	clang=error	gcc=error	-
+static_local_array	union_inactive	c23	clang=error	gcc=error	-
+static_local_array	union_inactive	c23-pedantic	clang=error	gcc=error	-
+static_local_array	union_float	gnu17	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	union_float	gnu17-pedantic	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	union_float	c99-pedantic	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	union_float	c11	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	union_float	c23	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	union_float	c23-pedantic	clang=ok	gcc=error	122:variable length array folded to constant array as an extension
+static_local_array	union_float_inactive	gnu17	clang=error	gcc=error	-
+static_local_array	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+static_local_array	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+static_local_array	union_float_inactive	c11	clang=error	gcc=error	-
+static_local_array	union_float_inactive	c23	clang=error	gcc=error	-
+static_local_array	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 static_local_initializer	lit	gnu17	clang=ok	gcc=ok	-
 static_local_initializer	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 static_local_initializer	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -3454,6 +3988,60 @@ static_local_initializer	cp_union	c99-pedantic	clang=ok	gcc=error	-
 static_local_initializer	cp_union	c11	clang=ok	gcc=error	-
 static_local_initializer	cp_union	c23	clang=ok	gcc=error	-
 static_local_initializer	cp_union	c23-pedantic	clang=ok	gcc=error	-
+static_local_initializer	fam	gnu17	clang=error	gcc=ok	-	gcc-differs
+static_local_initializer	fam	gnu17-pedantic	clang=error	gcc=ok	-	gcc-differs
+static_local_initializer	fam	c99-pedantic	clang=error	gcc=ok	-	gcc-differs
+static_local_initializer	fam	c11	clang=error	gcc=ok	-	gcc-differs
+static_local_initializer	fam	c23	clang=error	gcc=ok	-	gcc-differs
+static_local_initializer	fam	c23-pedantic	clang=error	gcc=ok	-	gcc-differs
+static_local_initializer	atomic	gnu17	clang=ok	gcc=error	-	gcc-differs
+static_local_initializer	atomic	gnu17-pedantic	clang=ok	gcc=error	-	gcc-differs
+static_local_initializer	atomic	c99-pedantic	clang=ok	gcc=error	-
+static_local_initializer	atomic	c11	clang=ok	gcc=error	-
+static_local_initializer	atomic	c23	clang=ok	gcc=error	-
+static_local_initializer	atomic	c23-pedantic	clang=ok	gcc=error	-
+static_local_initializer	atomic_deref	gnu17	clang=ok	gcc=error	-
+static_local_initializer	atomic_deref	gnu17-pedantic	clang=ok	gcc=error	-
+static_local_initializer	atomic_deref	c99-pedantic	clang=ok	gcc=error	-
+static_local_initializer	atomic_deref	c11	clang=ok	gcc=error	-
+static_local_initializer	atomic_deref	c23	clang=ok	gcc=error	-
+static_local_initializer	atomic_deref	c23-pedantic	clang=ok	gcc=error	-
+static_local_initializer	atomic_member	gnu17	clang=ok	gcc=ok	-	gcc-differs
+static_local_initializer	atomic_member	gnu17-pedantic	clang=ok	gcc=ok	-	gcc-differs
+static_local_initializer	atomic_member	c99-pedantic	clang=ok	gcc=ok	-	gcc-differs
+static_local_initializer	atomic_member	c11	clang=ok	gcc=ok	-	gcc-differs
+static_local_initializer	atomic_member	c23	clang=ok	gcc=ok	-	gcc-differs
+static_local_initializer	atomic_member	c23-pedantic	clang=ok	gcc=ok	-	gcc-differs
+static_local_initializer	atomic_read	gnu17	clang=ok	gcc=error	-	gcc-differs
+static_local_initializer	atomic_read	gnu17-pedantic	clang=ok	gcc=error	-	gcc-differs
+static_local_initializer	atomic_read	c99-pedantic	clang=ok	gcc=error	-
+static_local_initializer	atomic_read	c11	clang=ok	gcc=error	-
+static_local_initializer	atomic_read	c23	clang=ok	gcc=error	-
+static_local_initializer	atomic_read	c23-pedantic	clang=ok	gcc=error	-
+static_local_initializer	union_char	gnu17	clang=ok	gcc=ok	-	gcc-differs
+static_local_initializer	union_char	gnu17-pedantic	clang=ok	gcc=ok	-	gcc-differs
+static_local_initializer	union_char	c99-pedantic	clang=ok	gcc=ok	-	gcc-differs
+static_local_initializer	union_char	c11	clang=ok	gcc=ok	-	gcc-differs
+static_local_initializer	union_char	c23	clang=ok	gcc=ok	-	gcc-differs
+static_local_initializer	union_char	c23-pedantic	clang=ok	gcc=ok	-	gcc-differs
+static_local_initializer	union_inactive	gnu17	clang=error	gcc=error	-
+static_local_initializer	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+static_local_initializer	union_inactive	c99-pedantic	clang=error	gcc=error	-
+static_local_initializer	union_inactive	c11	clang=error	gcc=error	-
+static_local_initializer	union_inactive	c23	clang=error	gcc=error	-
+static_local_initializer	union_inactive	c23-pedantic	clang=error	gcc=error	-
+static_local_initializer	union_float	gnu17	clang=ok	gcc=ok	-	gcc-differs
+static_local_initializer	union_float	gnu17-pedantic	clang=ok	gcc=ok	-	gcc-differs
+static_local_initializer	union_float	c99-pedantic	clang=ok	gcc=ok	-	gcc-differs
+static_local_initializer	union_float	c11	clang=ok	gcc=ok	-	gcc-differs
+static_local_initializer	union_float	c23	clang=ok	gcc=ok	-	gcc-differs
+static_local_initializer	union_float	c23-pedantic	clang=ok	gcc=ok	-	gcc-differs
+static_local_initializer	union_float_inactive	gnu17	clang=error	gcc=error	-
+static_local_initializer	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+static_local_initializer	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+static_local_initializer	union_float_inactive	c11	clang=error	gcc=error	-
+static_local_initializer	union_float_inactive	c23	clang=error	gcc=error	-
+static_local_initializer	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 block_array	lit	gnu17	clang=ok	gcc=ok	-
 block_array	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 block_array	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -3790,6 +4378,60 @@ block_array	cp_union	c99-pedantic	clang=ok	gcc=ok	-
 block_array	cp_union	c11	clang=ok	gcc=ok	-
 block_array	cp_union	c23	clang=ok	gcc=ok	-
 block_array	cp_union	c23-pedantic	clang=ok	gcc=ok	-
+block_array	fam	gnu17	clang=ok	gcc=ok	-
+block_array	fam	gnu17-pedantic	clang=ok	gcc=ok	-
+block_array	fam	c99-pedantic	clang=ok	gcc=ok	-
+block_array	fam	c11	clang=ok	gcc=ok	-
+block_array	fam	c23	clang=ok	gcc=ok	-
+block_array	fam	c23-pedantic	clang=ok	gcc=ok	-
+block_array	atomic	gnu17	clang=ok	gcc=ok	-
+block_array	atomic	gnu17-pedantic	clang=ok	gcc=ok	-
+block_array	atomic	c99-pedantic	clang=ok	gcc=ok	-
+block_array	atomic	c11	clang=ok	gcc=ok	-
+block_array	atomic	c23	clang=ok	gcc=ok	-
+block_array	atomic	c23-pedantic	clang=ok	gcc=ok	-
+block_array	atomic_deref	gnu17	clang=ok	gcc=ok	-
+block_array	atomic_deref	gnu17-pedantic	clang=ok	gcc=ok	-
+block_array	atomic_deref	c99-pedantic	clang=ok	gcc=ok	-
+block_array	atomic_deref	c11	clang=ok	gcc=ok	-
+block_array	atomic_deref	c23	clang=ok	gcc=ok	-
+block_array	atomic_deref	c23-pedantic	clang=ok	gcc=ok	-
+block_array	atomic_member	gnu17	clang=ok	gcc=ok	-
+block_array	atomic_member	gnu17-pedantic	clang=ok	gcc=ok	-
+block_array	atomic_member	c99-pedantic	clang=ok	gcc=ok	-
+block_array	atomic_member	c11	clang=ok	gcc=ok	-
+block_array	atomic_member	c23	clang=ok	gcc=ok	-
+block_array	atomic_member	c23-pedantic	clang=ok	gcc=ok	-
+block_array	atomic_read	gnu17	clang=ok	gcc=ok	-
+block_array	atomic_read	gnu17-pedantic	clang=ok	gcc=ok	-
+block_array	atomic_read	c99-pedantic	clang=ok	gcc=ok	-
+block_array	atomic_read	c11	clang=ok	gcc=ok	-
+block_array	atomic_read	c23	clang=ok	gcc=ok	-
+block_array	atomic_read	c23-pedantic	clang=ok	gcc=ok	-
+block_array	union_char	gnu17	clang=ok	gcc=ok	-
+block_array	union_char	gnu17-pedantic	clang=ok	gcc=ok	-
+block_array	union_char	c99-pedantic	clang=ok	gcc=ok	-
+block_array	union_char	c11	clang=ok	gcc=ok	-
+block_array	union_char	c23	clang=ok	gcc=ok	-
+block_array	union_char	c23-pedantic	clang=ok	gcc=ok	-
+block_array	union_inactive	gnu17	clang=ok	gcc=ok	-
+block_array	union_inactive	gnu17-pedantic	clang=ok	gcc=ok	-
+block_array	union_inactive	c99-pedantic	clang=ok	gcc=ok	-
+block_array	union_inactive	c11	clang=ok	gcc=ok	-
+block_array	union_inactive	c23	clang=ok	gcc=ok	-
+block_array	union_inactive	c23-pedantic	clang=ok	gcc=ok	-
+block_array	union_float	gnu17	clang=ok	gcc=ok	-
+block_array	union_float	gnu17-pedantic	clang=ok	gcc=ok	-
+block_array	union_float	c99-pedantic	clang=ok	gcc=ok	-
+block_array	union_float	c11	clang=ok	gcc=ok	-
+block_array	union_float	c23	clang=ok	gcc=ok	-
+block_array	union_float	c23-pedantic	clang=ok	gcc=ok	-
+block_array	union_float_inactive	gnu17	clang=ok	gcc=ok	-
+block_array	union_float_inactive	gnu17-pedantic	clang=ok	gcc=ok	-
+block_array	union_float_inactive	c99-pedantic	clang=ok	gcc=ok	-
+block_array	union_float_inactive	c11	clang=ok	gcc=ok	-
+block_array	union_float_inactive	c23	clang=ok	gcc=ok	-
+block_array	union_float_inactive	c23-pedantic	clang=ok	gcc=ok	-
 initialized_block_array	lit	gnu17	clang=ok	gcc=ok	-
 initialized_block_array	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 initialized_block_array	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -4126,6 +4768,60 @@ initialized_block_array	cp_union	c99-pedantic	clang=ok	gcc=error	115:variable le
 initialized_block_array	cp_union	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
 initialized_block_array	cp_union	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
 initialized_block_array	cp_union	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	fam	gnu17	clang=error	gcc=error	-
+initialized_block_array	fam	gnu17-pedantic	clang=error	gcc=error	-
+initialized_block_array	fam	c99-pedantic	clang=error	gcc=error	-
+initialized_block_array	fam	c11	clang=error	gcc=error	-
+initialized_block_array	fam	c23	clang=error	gcc=error	-
+initialized_block_array	fam	c23-pedantic	clang=error	gcc=error	-
+initialized_block_array	atomic	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	atomic	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	atomic	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	atomic	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	atomic	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	atomic	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	atomic_deref	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	atomic_deref	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	atomic_deref	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	atomic_deref	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	atomic_deref	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	atomic_deref	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	atomic_member	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	atomic_member	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	atomic_member	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	atomic_member	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	atomic_member	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	atomic_member	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	atomic_read	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	atomic_read	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension	gcc-differs
+initialized_block_array	atomic_read	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	atomic_read	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	atomic_read	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	atomic_read	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	union_char	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	union_char	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	union_char	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	union_char	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	union_char	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	union_char	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	union_inactive	gnu17	clang=error	gcc=error	-
+initialized_block_array	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+initialized_block_array	union_inactive	c99-pedantic	clang=error	gcc=error	-
+initialized_block_array	union_inactive	c11	clang=error	gcc=error	-
+initialized_block_array	union_inactive	c23	clang=error	gcc=error	-
+initialized_block_array	union_inactive	c23-pedantic	clang=error	gcc=error	-
+initialized_block_array	union_float	gnu17	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	union_float	gnu17-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	union_float	c99-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	union_float	c11	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	union_float	c23	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	union_float	c23-pedantic	clang=ok	gcc=error	115:variable length array folded to constant array as an extension
+initialized_block_array	union_float_inactive	gnu17	clang=error	gcc=error	-
+initialized_block_array	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+initialized_block_array	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+initialized_block_array	union_float_inactive	c11	clang=error	gcc=error	-
+initialized_block_array	union_float_inactive	c23	clang=error	gcc=error	-
+initialized_block_array	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 block_member_array	lit	gnu17	clang=ok	gcc=ok	-
 block_member_array	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 block_member_array	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -4462,6 +5158,60 @@ block_member_array	cp_union	c99-pedantic	clang=ok	gcc=error	126:variable length 
 block_member_array	cp_union	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
 block_member_array	cp_union	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
 block_member_array	cp_union	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	fam	gnu17	clang=error	gcc=error	-
+block_member_array	fam	gnu17-pedantic	clang=error	gcc=error	-
+block_member_array	fam	c99-pedantic	clang=error	gcc=error	-
+block_member_array	fam	c11	clang=error	gcc=error	-
+block_member_array	fam	c23	clang=error	gcc=error	-
+block_member_array	fam	c23-pedantic	clang=error	gcc=error	-
+block_member_array	atomic	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	atomic	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	atomic	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	atomic	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	atomic	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	atomic	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	atomic_deref	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	atomic_deref	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	atomic_deref	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	atomic_deref	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	atomic_deref	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	atomic_deref	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	atomic_member	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	atomic_member	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	atomic_member	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	atomic_member	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	atomic_member	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	atomic_member	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	atomic_read	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	atomic_read	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension	gcc-differs
+block_member_array	atomic_read	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	atomic_read	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	atomic_read	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	atomic_read	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	union_char	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	union_char	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	union_char	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	union_char	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	union_char	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	union_char	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	union_inactive	gnu17	clang=error	gcc=error	-
+block_member_array	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+block_member_array	union_inactive	c99-pedantic	clang=error	gcc=error	-
+block_member_array	union_inactive	c11	clang=error	gcc=error	-
+block_member_array	union_inactive	c23	clang=error	gcc=error	-
+block_member_array	union_inactive	c23-pedantic	clang=error	gcc=error	-
+block_member_array	union_float	gnu17	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	union_float	gnu17-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	union_float	c99-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	union_float	c11	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	union_float	c23	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	union_float	c23-pedantic	clang=ok	gcc=error	126:variable length array folded to constant array as an extension
+block_member_array	union_float_inactive	gnu17	clang=error	gcc=error	-
+block_member_array	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+block_member_array	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+block_member_array	union_float_inactive	c11	clang=error	gcc=error	-
+block_member_array	union_float_inactive	c23	clang=error	gcc=error	-
+block_member_array	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 block_typedef_array	lit	gnu17	clang=ok	gcc=ok	-
 block_typedef_array	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 block_typedef_array	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -4798,6 +5548,60 @@ block_typedef_array	cp_union	c99-pedantic	clang=ok	gcc=ok	-
 block_typedef_array	cp_union	c11	clang=ok	gcc=ok	-
 block_typedef_array	cp_union	c23	clang=ok	gcc=ok	-
 block_typedef_array	cp_union	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	fam	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	fam	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	fam	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	fam	c11	clang=ok	gcc=ok	-
+block_typedef_array	fam	c23	clang=ok	gcc=ok	-
+block_typedef_array	fam	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	atomic	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	atomic	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	atomic	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	atomic	c11	clang=ok	gcc=ok	-
+block_typedef_array	atomic	c23	clang=ok	gcc=ok	-
+block_typedef_array	atomic	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	atomic_deref	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	atomic_deref	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	atomic_deref	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	atomic_deref	c11	clang=ok	gcc=ok	-
+block_typedef_array	atomic_deref	c23	clang=ok	gcc=ok	-
+block_typedef_array	atomic_deref	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	atomic_member	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	atomic_member	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	atomic_member	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	atomic_member	c11	clang=ok	gcc=ok	-
+block_typedef_array	atomic_member	c23	clang=ok	gcc=ok	-
+block_typedef_array	atomic_member	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	atomic_read	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	atomic_read	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	atomic_read	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	atomic_read	c11	clang=ok	gcc=ok	-
+block_typedef_array	atomic_read	c23	clang=ok	gcc=ok	-
+block_typedef_array	atomic_read	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	union_char	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	union_char	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	union_char	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	union_char	c11	clang=ok	gcc=ok	-
+block_typedef_array	union_char	c23	clang=ok	gcc=ok	-
+block_typedef_array	union_char	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	union_inactive	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	union_inactive	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	union_inactive	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	union_inactive	c11	clang=ok	gcc=ok	-
+block_typedef_array	union_inactive	c23	clang=ok	gcc=ok	-
+block_typedef_array	union_inactive	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	union_float	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	union_float	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	union_float	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	union_float	c11	clang=ok	gcc=ok	-
+block_typedef_array	union_float	c23	clang=ok	gcc=ok	-
+block_typedef_array	union_float	c23-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	union_float_inactive	gnu17	clang=ok	gcc=ok	-
+block_typedef_array	union_float_inactive	gnu17-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	union_float_inactive	c99-pedantic	clang=ok	gcc=ok	-
+block_typedef_array	union_float_inactive	c11	clang=ok	gcc=ok	-
+block_typedef_array	union_float_inactive	c23	clang=ok	gcc=ok	-
+block_typedef_array	union_float_inactive	c23-pedantic	clang=ok	gcc=ok	-
 compound_literal_array	lit	gnu17	clang=ok	gcc=ok	-
 compound_literal_array	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 compound_literal_array	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -5134,6 +5938,60 @@ compound_literal_array	cp_union	c99-pedantic	clang=ok	gcc=error	120:variable len
 compound_literal_array	cp_union	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
 compound_literal_array	cp_union	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
 compound_literal_array	cp_union	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	fam	gnu17	clang=error	gcc=error	-
+compound_literal_array	fam	gnu17-pedantic	clang=error	gcc=error	-
+compound_literal_array	fam	c99-pedantic	clang=error	gcc=error	-
+compound_literal_array	fam	c11	clang=error	gcc=error	-
+compound_literal_array	fam	c23	clang=error	gcc=error	-
+compound_literal_array	fam	c23-pedantic	clang=error	gcc=error	-
+compound_literal_array	atomic	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	atomic	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	atomic	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	atomic	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	atomic	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	atomic	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	atomic_deref	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	atomic_deref	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	atomic_deref	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	atomic_deref	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	atomic_deref	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	atomic_deref	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	atomic_member	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	atomic_member	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	atomic_member	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	atomic_member	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	atomic_member	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	atomic_member	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	atomic_read	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	atomic_read	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension	gcc-differs
+compound_literal_array	atomic_read	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	atomic_read	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	atomic_read	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	atomic_read	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	union_char	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	union_char	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	union_char	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	union_char	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	union_char	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	union_char	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	union_inactive	gnu17	clang=error	gcc=error	-
+compound_literal_array	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+compound_literal_array	union_inactive	c99-pedantic	clang=error	gcc=error	-
+compound_literal_array	union_inactive	c11	clang=error	gcc=error	-
+compound_literal_array	union_inactive	c23	clang=error	gcc=error	-
+compound_literal_array	union_inactive	c23-pedantic	clang=error	gcc=error	-
+compound_literal_array	union_float	gnu17	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	union_float	gnu17-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	union_float	c99-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	union_float	c11	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	union_float	c23	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	union_float	c23-pedantic	clang=ok	gcc=error	120:variable length array folded to constant array as an extension
+compound_literal_array	union_float_inactive	gnu17	clang=error	gcc=error	-
+compound_literal_array	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+compound_literal_array	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+compound_literal_array	union_float_inactive	c11	clang=error	gcc=error	-
+compound_literal_array	union_float_inactive	c23	clang=error	gcc=error	-
+compound_literal_array	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 block_designator	lit	gnu17	clang=ok	gcc=ok	-
 block_designator	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 block_designator	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -5470,6 +6328,60 @@ block_designator	cp_union	c99-pedantic	clang=ok	gcc=error	125:expression is not 
 block_designator	cp_union	c11	clang=ok	gcc=error	-
 block_designator	cp_union	c23	clang=ok	gcc=error	-
 block_designator	cp_union	c23-pedantic	clang=ok	gcc=error	125:expression is not an integer constant expression; folding it to a constant is a GNU extension
+block_designator	fam	gnu17	clang=error	gcc=error	-
+block_designator	fam	gnu17-pedantic	clang=error	gcc=error	-
+block_designator	fam	c99-pedantic	clang=error	gcc=error	-
+block_designator	fam	c11	clang=error	gcc=error	-
+block_designator	fam	c23	clang=error	gcc=error	-
+block_designator	fam	c23-pedantic	clang=error	gcc=error	-
+block_designator	atomic	gnu17	clang=ok	gcc=error	-
+block_designator	atomic	gnu17-pedantic	clang=ok	gcc=error	124:expression is not an integer constant expression; folding it to a constant is a GNU extension
+block_designator	atomic	c99-pedantic	clang=ok	gcc=error	124:expression is not an integer constant expression; folding it to a constant is a GNU extension
+block_designator	atomic	c11	clang=ok	gcc=error	-
+block_designator	atomic	c23	clang=ok	gcc=error	-
+block_designator	atomic	c23-pedantic	clang=ok	gcc=error	124:expression is not an integer constant expression; folding it to a constant is a GNU extension
+block_designator	atomic_deref	gnu17	clang=ok	gcc=error	-
+block_designator	atomic_deref	gnu17-pedantic	clang=ok	gcc=error	125:expression is not an integer constant expression; folding it to a constant is a GNU extension
+block_designator	atomic_deref	c99-pedantic	clang=ok	gcc=error	125:expression is not an integer constant expression; folding it to a constant is a GNU extension
+block_designator	atomic_deref	c11	clang=ok	gcc=error	-
+block_designator	atomic_deref	c23	clang=ok	gcc=error	-
+block_designator	atomic_deref	c23-pedantic	clang=ok	gcc=error	125:expression is not an integer constant expression; folding it to a constant is a GNU extension
+block_designator	atomic_member	gnu17	clang=ok	gcc=error	-
+block_designator	atomic_member	gnu17-pedantic	clang=ok	gcc=error	124:expression is not an integer constant expression; folding it to a constant is a GNU extension
+block_designator	atomic_member	c99-pedantic	clang=ok	gcc=error	124:expression is not an integer constant expression; folding it to a constant is a GNU extension
+block_designator	atomic_member	c11	clang=ok	gcc=error	-
+block_designator	atomic_member	c23	clang=ok	gcc=error	-
+block_designator	atomic_member	c23-pedantic	clang=ok	gcc=error	124:expression is not an integer constant expression; folding it to a constant is a GNU extension
+block_designator	atomic_read	gnu17	clang=error	gcc=error	-
+block_designator	atomic_read	gnu17-pedantic	clang=error	gcc=error	-
+block_designator	atomic_read	c99-pedantic	clang=error	gcc=error	-
+block_designator	atomic_read	c11	clang=error	gcc=error	-
+block_designator	atomic_read	c23	clang=error	gcc=error	-
+block_designator	atomic_read	c23-pedantic	clang=error	gcc=error	-
+block_designator	union_char	gnu17	clang=ok	gcc=error	-
+block_designator	union_char	gnu17-pedantic	clang=ok	gcc=error	124:expression is not an integer constant expression; folding it to a constant is a GNU extension
+block_designator	union_char	c99-pedantic	clang=ok	gcc=error	124:expression is not an integer constant expression; folding it to a constant is a GNU extension
+block_designator	union_char	c11	clang=ok	gcc=error	-
+block_designator	union_char	c23	clang=ok	gcc=error	-
+block_designator	union_char	c23-pedantic	clang=ok	gcc=error	124:expression is not an integer constant expression; folding it to a constant is a GNU extension
+block_designator	union_inactive	gnu17	clang=error	gcc=error	-
+block_designator	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+block_designator	union_inactive	c99-pedantic	clang=error	gcc=error	-
+block_designator	union_inactive	c11	clang=error	gcc=error	-
+block_designator	union_inactive	c23	clang=error	gcc=error	-
+block_designator	union_inactive	c23-pedantic	clang=error	gcc=error	-
+block_designator	union_float	gnu17	clang=ok	gcc=error	-
+block_designator	union_float	gnu17-pedantic	clang=ok	gcc=error	129:expression is not an integer constant expression; folding it to a constant is a GNU extension
+block_designator	union_float	c99-pedantic	clang=ok	gcc=error	129:expression is not an integer constant expression; folding it to a constant is a GNU extension
+block_designator	union_float	c11	clang=ok	gcc=error	-
+block_designator	union_float	c23	clang=ok	gcc=error	-
+block_designator	union_float	c23-pedantic	clang=ok	gcc=error	129:expression is not an integer constant expression; folding it to a constant is a GNU extension
+block_designator	union_float_inactive	gnu17	clang=error	gcc=error	-
+block_designator	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+block_designator	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+block_designator	union_float_inactive	c11	clang=error	gcc=error	-
+block_designator	union_float_inactive	c23	clang=error	gcc=error	-
+block_designator	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 initialized_pointer_array	lit	gnu17	clang=ok	gcc=ok	-
 initialized_pointer_array	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 initialized_pointer_array	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -5806,6 +6718,60 @@ initialized_pointer_array	cp_union	c99-pedantic	clang=ok	gcc=ok	-
 initialized_pointer_array	cp_union	c11	clang=ok	gcc=ok	-
 initialized_pointer_array	cp_union	c23	clang=ok	gcc=ok	-
 initialized_pointer_array	cp_union	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	fam	gnu17	clang=ok	gcc=ok	-
+initialized_pointer_array	fam	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	fam	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	fam	c11	clang=ok	gcc=ok	-
+initialized_pointer_array	fam	c23	clang=ok	gcc=ok	-
+initialized_pointer_array	fam	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	atomic	gnu17	clang=ok	gcc=ok	-
+initialized_pointer_array	atomic	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	atomic	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	atomic	c11	clang=ok	gcc=ok	-
+initialized_pointer_array	atomic	c23	clang=ok	gcc=ok	-
+initialized_pointer_array	atomic	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	atomic_deref	gnu17	clang=ok	gcc=ok	-
+initialized_pointer_array	atomic_deref	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	atomic_deref	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	atomic_deref	c11	clang=ok	gcc=ok	-
+initialized_pointer_array	atomic_deref	c23	clang=ok	gcc=ok	-
+initialized_pointer_array	atomic_deref	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	atomic_member	gnu17	clang=ok	gcc=ok	-
+initialized_pointer_array	atomic_member	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	atomic_member	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	atomic_member	c11	clang=ok	gcc=ok	-
+initialized_pointer_array	atomic_member	c23	clang=ok	gcc=ok	-
+initialized_pointer_array	atomic_member	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	atomic_read	gnu17	clang=ok	gcc=ok	-
+initialized_pointer_array	atomic_read	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	atomic_read	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	atomic_read	c11	clang=ok	gcc=ok	-
+initialized_pointer_array	atomic_read	c23	clang=ok	gcc=ok	-
+initialized_pointer_array	atomic_read	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	union_char	gnu17	clang=ok	gcc=ok	-
+initialized_pointer_array	union_char	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	union_char	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	union_char	c11	clang=ok	gcc=ok	-
+initialized_pointer_array	union_char	c23	clang=ok	gcc=ok	-
+initialized_pointer_array	union_char	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	union_inactive	gnu17	clang=ok	gcc=ok	-
+initialized_pointer_array	union_inactive	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	union_inactive	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	union_inactive	c11	clang=ok	gcc=ok	-
+initialized_pointer_array	union_inactive	c23	clang=ok	gcc=ok	-
+initialized_pointer_array	union_inactive	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	union_float	gnu17	clang=ok	gcc=ok	-
+initialized_pointer_array	union_float	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	union_float	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	union_float	c11	clang=ok	gcc=ok	-
+initialized_pointer_array	union_float	c23	clang=ok	gcc=ok	-
+initialized_pointer_array	union_float	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	union_float_inactive	gnu17	clang=ok	gcc=ok	-
+initialized_pointer_array	union_float_inactive	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	union_float_inactive	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_array	union_float_inactive	c11	clang=ok	gcc=ok	-
+initialized_pointer_array	union_float_inactive	c23	clang=ok	gcc=ok	-
+initialized_pointer_array	union_float_inactive	c23-pedantic	clang=ok	gcc=ok	-
 initialized_pointer_pointer_array	lit	gnu17	clang=ok	gcc=ok	-
 initialized_pointer_pointer_array	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 initialized_pointer_pointer_array	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -6142,6 +7108,60 @@ initialized_pointer_pointer_array	cp_union	c99-pedantic	clang=ok	gcc=ok	-
 initialized_pointer_pointer_array	cp_union	c11	clang=ok	gcc=ok	-
 initialized_pointer_pointer_array	cp_union	c23	clang=ok	gcc=ok	-
 initialized_pointer_pointer_array	cp_union	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	fam	gnu17	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	fam	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	fam	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	fam	c11	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	fam	c23	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	fam	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	atomic	gnu17	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	atomic	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	atomic	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	atomic	c11	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	atomic	c23	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	atomic	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	atomic_deref	gnu17	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	atomic_deref	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	atomic_deref	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	atomic_deref	c11	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	atomic_deref	c23	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	atomic_deref	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	atomic_member	gnu17	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	atomic_member	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	atomic_member	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	atomic_member	c11	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	atomic_member	c23	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	atomic_member	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	atomic_read	gnu17	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	atomic_read	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	atomic_read	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	atomic_read	c11	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	atomic_read	c23	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	atomic_read	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	union_char	gnu17	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	union_char	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	union_char	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	union_char	c11	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	union_char	c23	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	union_char	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	union_inactive	gnu17	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	union_inactive	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	union_inactive	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	union_inactive	c11	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	union_inactive	c23	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	union_inactive	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	union_float	gnu17	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	union_float	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	union_float	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	union_float	c11	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	union_float	c23	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	union_float	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	union_float_inactive	gnu17	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	union_float_inactive	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	union_float_inactive	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	union_float_inactive	c11	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	union_float_inactive	c23	clang=ok	gcc=ok	-
+initialized_pointer_pointer_array	union_float_inactive	c23-pedantic	clang=ok	gcc=ok	-
 initialized_pointers_array	lit	gnu17	clang=ok	gcc=ok	-
 initialized_pointers_array	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 initialized_pointers_array	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -6478,6 +7498,60 @@ initialized_pointers_array	cp_union	c99-pedantic	clang=ok	gcc=ok	-
 initialized_pointers_array	cp_union	c11	clang=ok	gcc=ok	-
 initialized_pointers_array	cp_union	c23	clang=ok	gcc=ok	-
 initialized_pointers_array	cp_union	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	fam	gnu17	clang=ok	gcc=ok	-
+initialized_pointers_array	fam	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	fam	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	fam	c11	clang=ok	gcc=ok	-
+initialized_pointers_array	fam	c23	clang=ok	gcc=ok	-
+initialized_pointers_array	fam	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	atomic	gnu17	clang=ok	gcc=ok	-
+initialized_pointers_array	atomic	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	atomic	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	atomic	c11	clang=ok	gcc=ok	-
+initialized_pointers_array	atomic	c23	clang=ok	gcc=ok	-
+initialized_pointers_array	atomic	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	atomic_deref	gnu17	clang=ok	gcc=ok	-
+initialized_pointers_array	atomic_deref	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	atomic_deref	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	atomic_deref	c11	clang=ok	gcc=ok	-
+initialized_pointers_array	atomic_deref	c23	clang=ok	gcc=ok	-
+initialized_pointers_array	atomic_deref	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	atomic_member	gnu17	clang=ok	gcc=ok	-
+initialized_pointers_array	atomic_member	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	atomic_member	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	atomic_member	c11	clang=ok	gcc=ok	-
+initialized_pointers_array	atomic_member	c23	clang=ok	gcc=ok	-
+initialized_pointers_array	atomic_member	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	atomic_read	gnu17	clang=ok	gcc=ok	-
+initialized_pointers_array	atomic_read	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	atomic_read	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	atomic_read	c11	clang=ok	gcc=ok	-
+initialized_pointers_array	atomic_read	c23	clang=ok	gcc=ok	-
+initialized_pointers_array	atomic_read	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	union_char	gnu17	clang=ok	gcc=ok	-
+initialized_pointers_array	union_char	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	union_char	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	union_char	c11	clang=ok	gcc=ok	-
+initialized_pointers_array	union_char	c23	clang=ok	gcc=ok	-
+initialized_pointers_array	union_char	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	union_inactive	gnu17	clang=ok	gcc=ok	-
+initialized_pointers_array	union_inactive	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	union_inactive	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	union_inactive	c11	clang=ok	gcc=ok	-
+initialized_pointers_array	union_inactive	c23	clang=ok	gcc=ok	-
+initialized_pointers_array	union_inactive	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	union_float	gnu17	clang=ok	gcc=ok	-
+initialized_pointers_array	union_float	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	union_float	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	union_float	c11	clang=ok	gcc=ok	-
+initialized_pointers_array	union_float	c23	clang=ok	gcc=ok	-
+initialized_pointers_array	union_float	c23-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	union_float_inactive	gnu17	clang=ok	gcc=ok	-
+initialized_pointers_array	union_float_inactive	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	union_float_inactive	c99-pedantic	clang=ok	gcc=ok	-
+initialized_pointers_array	union_float_inactive	c11	clang=ok	gcc=ok	-
+initialized_pointers_array	union_float_inactive	c23	clang=ok	gcc=ok	-
+initialized_pointers_array	union_float_inactive	c23-pedantic	clang=ok	gcc=ok	-
 initialized_outer_array	lit	gnu17	clang=ok	gcc=ok	-
 initialized_outer_array	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 initialized_outer_array	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -6814,6 +7888,60 @@ initialized_outer_array	cp_union	c99-pedantic	clang=ok	gcc=error	117:variable le
 initialized_outer_array	cp_union	c11	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
 initialized_outer_array	cp_union	c23	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
 initialized_outer_array	cp_union	c23-pedantic	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	fam	gnu17	clang=error	gcc=error	-
+initialized_outer_array	fam	gnu17-pedantic	clang=error	gcc=error	-
+initialized_outer_array	fam	c99-pedantic	clang=error	gcc=error	-
+initialized_outer_array	fam	c11	clang=error	gcc=error	-
+initialized_outer_array	fam	c23	clang=error	gcc=error	-
+initialized_outer_array	fam	c23-pedantic	clang=error	gcc=error	-
+initialized_outer_array	atomic	gnu17	clang=ok	gcc=error	117:variable length array folded to constant array as an extension	gcc-differs
+initialized_outer_array	atomic	gnu17-pedantic	clang=ok	gcc=error	117:variable length array folded to constant array as an extension	gcc-differs
+initialized_outer_array	atomic	c99-pedantic	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	atomic	c11	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	atomic	c23	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	atomic	c23-pedantic	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	atomic_deref	gnu17	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	atomic_deref	gnu17-pedantic	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	atomic_deref	c99-pedantic	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	atomic_deref	c11	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	atomic_deref	c23	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	atomic_deref	c23-pedantic	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	atomic_member	gnu17	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	atomic_member	gnu17-pedantic	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	atomic_member	c99-pedantic	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	atomic_member	c11	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	atomic_member	c23	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	atomic_member	c23-pedantic	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	atomic_read	gnu17	clang=ok	gcc=error	117:variable length array folded to constant array as an extension	gcc-differs
+initialized_outer_array	atomic_read	gnu17-pedantic	clang=ok	gcc=error	117:variable length array folded to constant array as an extension	gcc-differs
+initialized_outer_array	atomic_read	c99-pedantic	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	atomic_read	c11	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	atomic_read	c23	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	atomic_read	c23-pedantic	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	union_char	gnu17	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	union_char	gnu17-pedantic	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	union_char	c99-pedantic	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	union_char	c11	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	union_char	c23	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	union_char	c23-pedantic	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	union_inactive	gnu17	clang=error	gcc=error	-
+initialized_outer_array	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+initialized_outer_array	union_inactive	c99-pedantic	clang=error	gcc=error	-
+initialized_outer_array	union_inactive	c11	clang=error	gcc=error	-
+initialized_outer_array	union_inactive	c23	clang=error	gcc=error	-
+initialized_outer_array	union_inactive	c23-pedantic	clang=error	gcc=error	-
+initialized_outer_array	union_float	gnu17	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	union_float	gnu17-pedantic	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	union_float	c99-pedantic	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	union_float	c11	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	union_float	c23	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	union_float	c23-pedantic	clang=ok	gcc=error	117:variable length array folded to constant array as an extension
+initialized_outer_array	union_float_inactive	gnu17	clang=error	gcc=error	-
+initialized_outer_array	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+initialized_outer_array	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+initialized_outer_array	union_float_inactive	c11	clang=error	gcc=error	-
+initialized_outer_array	union_float_inactive	c23	clang=error	gcc=error	-
+initialized_outer_array	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 initialized_typedef_pointer	lit	gnu17	clang=ok	gcc=ok	-
 initialized_typedef_pointer	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 initialized_typedef_pointer	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -7150,6 +8278,60 @@ initialized_typedef_pointer	cp_union	c99-pedantic	clang=ok	gcc=ok	-
 initialized_typedef_pointer	cp_union	c11	clang=ok	gcc=ok	-
 initialized_typedef_pointer	cp_union	c23	clang=ok	gcc=ok	-
 initialized_typedef_pointer	cp_union	c23-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	fam	gnu17	clang=ok	gcc=ok	-
+initialized_typedef_pointer	fam	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	fam	c99-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	fam	c11	clang=ok	gcc=ok	-
+initialized_typedef_pointer	fam	c23	clang=ok	gcc=ok	-
+initialized_typedef_pointer	fam	c23-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	atomic	gnu17	clang=ok	gcc=ok	-
+initialized_typedef_pointer	atomic	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	atomic	c99-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	atomic	c11	clang=ok	gcc=ok	-
+initialized_typedef_pointer	atomic	c23	clang=ok	gcc=ok	-
+initialized_typedef_pointer	atomic	c23-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	atomic_deref	gnu17	clang=ok	gcc=ok	-
+initialized_typedef_pointer	atomic_deref	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	atomic_deref	c99-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	atomic_deref	c11	clang=ok	gcc=ok	-
+initialized_typedef_pointer	atomic_deref	c23	clang=ok	gcc=ok	-
+initialized_typedef_pointer	atomic_deref	c23-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	atomic_member	gnu17	clang=ok	gcc=ok	-
+initialized_typedef_pointer	atomic_member	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	atomic_member	c99-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	atomic_member	c11	clang=ok	gcc=ok	-
+initialized_typedef_pointer	atomic_member	c23	clang=ok	gcc=ok	-
+initialized_typedef_pointer	atomic_member	c23-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	atomic_read	gnu17	clang=ok	gcc=ok	-
+initialized_typedef_pointer	atomic_read	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	atomic_read	c99-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	atomic_read	c11	clang=ok	gcc=ok	-
+initialized_typedef_pointer	atomic_read	c23	clang=ok	gcc=ok	-
+initialized_typedef_pointer	atomic_read	c23-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	union_char	gnu17	clang=ok	gcc=ok	-
+initialized_typedef_pointer	union_char	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	union_char	c99-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	union_char	c11	clang=ok	gcc=ok	-
+initialized_typedef_pointer	union_char	c23	clang=ok	gcc=ok	-
+initialized_typedef_pointer	union_char	c23-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	union_inactive	gnu17	clang=ok	gcc=ok	-
+initialized_typedef_pointer	union_inactive	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	union_inactive	c99-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	union_inactive	c11	clang=ok	gcc=ok	-
+initialized_typedef_pointer	union_inactive	c23	clang=ok	gcc=ok	-
+initialized_typedef_pointer	union_inactive	c23-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	union_float	gnu17	clang=ok	gcc=ok	-
+initialized_typedef_pointer	union_float	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	union_float	c99-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	union_float	c11	clang=ok	gcc=ok	-
+initialized_typedef_pointer	union_float	c23	clang=ok	gcc=ok	-
+initialized_typedef_pointer	union_float	c23-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	union_float_inactive	gnu17	clang=ok	gcc=ok	-
+initialized_typedef_pointer	union_float_inactive	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	union_float_inactive	c99-pedantic	clang=ok	gcc=ok	-
+initialized_typedef_pointer	union_float_inactive	c11	clang=ok	gcc=ok	-
+initialized_typedef_pointer	union_float_inactive	c23	clang=ok	gcc=ok	-
+initialized_typedef_pointer	union_float_inactive	c23-pedantic	clang=ok	gcc=ok	-
 initialized_function_pointer	lit	gnu17	clang=ok	gcc=ok	-
 initialized_function_pointer	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 initialized_function_pointer	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -7486,6 +8668,60 @@ initialized_function_pointer	cp_union	c99-pedantic	clang=ok	gcc=ok	-
 initialized_function_pointer	cp_union	c11	clang=ok	gcc=ok	-
 initialized_function_pointer	cp_union	c23	clang=ok	gcc=ok	-
 initialized_function_pointer	cp_union	c23-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	fam	gnu17	clang=ok	gcc=ok	-
+initialized_function_pointer	fam	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	fam	c99-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	fam	c11	clang=ok	gcc=ok	-
+initialized_function_pointer	fam	c23	clang=ok	gcc=ok	-
+initialized_function_pointer	fam	c23-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	atomic	gnu17	clang=ok	gcc=ok	-
+initialized_function_pointer	atomic	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	atomic	c99-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	atomic	c11	clang=ok	gcc=ok	-
+initialized_function_pointer	atomic	c23	clang=ok	gcc=ok	-
+initialized_function_pointer	atomic	c23-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	atomic_deref	gnu17	clang=ok	gcc=ok	-
+initialized_function_pointer	atomic_deref	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	atomic_deref	c99-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	atomic_deref	c11	clang=ok	gcc=ok	-
+initialized_function_pointer	atomic_deref	c23	clang=ok	gcc=ok	-
+initialized_function_pointer	atomic_deref	c23-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	atomic_member	gnu17	clang=ok	gcc=ok	-
+initialized_function_pointer	atomic_member	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	atomic_member	c99-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	atomic_member	c11	clang=ok	gcc=ok	-
+initialized_function_pointer	atomic_member	c23	clang=ok	gcc=ok	-
+initialized_function_pointer	atomic_member	c23-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	atomic_read	gnu17	clang=ok	gcc=ok	-
+initialized_function_pointer	atomic_read	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	atomic_read	c99-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	atomic_read	c11	clang=ok	gcc=ok	-
+initialized_function_pointer	atomic_read	c23	clang=ok	gcc=ok	-
+initialized_function_pointer	atomic_read	c23-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	union_char	gnu17	clang=ok	gcc=ok	-
+initialized_function_pointer	union_char	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	union_char	c99-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	union_char	c11	clang=ok	gcc=ok	-
+initialized_function_pointer	union_char	c23	clang=ok	gcc=ok	-
+initialized_function_pointer	union_char	c23-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	union_inactive	gnu17	clang=ok	gcc=ok	-
+initialized_function_pointer	union_inactive	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	union_inactive	c99-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	union_inactive	c11	clang=ok	gcc=ok	-
+initialized_function_pointer	union_inactive	c23	clang=ok	gcc=ok	-
+initialized_function_pointer	union_inactive	c23-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	union_float	gnu17	clang=ok	gcc=ok	-
+initialized_function_pointer	union_float	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	union_float	c99-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	union_float	c11	clang=ok	gcc=ok	-
+initialized_function_pointer	union_float	c23	clang=ok	gcc=ok	-
+initialized_function_pointer	union_float	c23-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	union_float_inactive	gnu17	clang=ok	gcc=ok	-
+initialized_function_pointer	union_float_inactive	gnu17-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	union_float_inactive	c99-pedantic	clang=ok	gcc=ok	-
+initialized_function_pointer	union_float_inactive	c11	clang=ok	gcc=ok	-
+initialized_function_pointer	union_float_inactive	c23	clang=ok	gcc=ok	-
+initialized_function_pointer	union_float_inactive	c23-pedantic	clang=ok	gcc=ok	-
 enumerator	lit	gnu17	clang=ok	gcc=ok	-
 enumerator	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 enumerator	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -7834,6 +9070,66 @@ enumerator	cp_union	c11	clang=ok	gcc=error	-
 enumerator	cp_union	c23	clang=ok	gcc=error	-
 enumerator	cp_union	c23-pedantic	clang=ok	gcc=error	15:expression is not an integer constant expression; folding it to a constant is a GNU extension
 enumerator	cp_union	values	__val_51=0400000000000000
+enumerator	fam	gnu17	clang=error	gcc=error	-
+enumerator	fam	gnu17-pedantic	clang=error	gcc=error	-
+enumerator	fam	c99-pedantic	clang=error	gcc=error	-
+enumerator	fam	c11	clang=error	gcc=error	-
+enumerator	fam	c23	clang=error	gcc=error	-
+enumerator	fam	c23-pedantic	clang=error	gcc=error	-
+enumerator	atomic	gnu17	clang=ok	gcc=error	-	gcc-differs
+enumerator	atomic	gnu17-pedantic	clang=ok	gcc=error	14:expression is not an integer constant expression; folding it to a constant is a GNU extension	gcc-differs
+enumerator	atomic	c99-pedantic	clang=ok	gcc=error	14:expression is not an integer constant expression; folding it to a constant is a GNU extension
+enumerator	atomic	c11	clang=ok	gcc=error	-
+enumerator	atomic	c23	clang=ok	gcc=error	-
+enumerator	atomic	c23-pedantic	clang=ok	gcc=error	14:expression is not an integer constant expression; folding it to a constant is a GNU extension
+enumerator	atomic	values	__val_53=0400000000000000
+enumerator	atomic_deref	gnu17	clang=ok	gcc=error	-
+enumerator	atomic_deref	gnu17-pedantic	clang=ok	gcc=error	15:expression is not an integer constant expression; folding it to a constant is a GNU extension
+enumerator	atomic_deref	c99-pedantic	clang=ok	gcc=error	15:expression is not an integer constant expression; folding it to a constant is a GNU extension
+enumerator	atomic_deref	c11	clang=ok	gcc=error	-
+enumerator	atomic_deref	c23	clang=ok	gcc=error	-
+enumerator	atomic_deref	c23-pedantic	clang=ok	gcc=error	15:expression is not an integer constant expression; folding it to a constant is a GNU extension
+enumerator	atomic_deref	values	__val_54=0400000000000000
+enumerator	atomic_member	gnu17	clang=ok	gcc=error	-
+enumerator	atomic_member	gnu17-pedantic	clang=ok	gcc=error	14:expression is not an integer constant expression; folding it to a constant is a GNU extension
+enumerator	atomic_member	c99-pedantic	clang=ok	gcc=error	14:expression is not an integer constant expression; folding it to a constant is a GNU extension
+enumerator	atomic_member	c11	clang=ok	gcc=error	-
+enumerator	atomic_member	c23	clang=ok	gcc=error	-
+enumerator	atomic_member	c23-pedantic	clang=ok	gcc=error	14:expression is not an integer constant expression; folding it to a constant is a GNU extension
+enumerator	atomic_member	values	__val_55=0400000000000000
+enumerator	atomic_read	gnu17	clang=ok	gcc=error	-	gcc-differs
+enumerator	atomic_read	gnu17-pedantic	clang=ok	gcc=error	14:expression is not an integer constant expression; folding it to a constant is a GNU extension	gcc-differs
+enumerator	atomic_read	c99-pedantic	clang=ok	gcc=error	14:expression is not an integer constant expression; folding it to a constant is a GNU extension
+enumerator	atomic_read	c11	clang=ok	gcc=error	-
+enumerator	atomic_read	c23	clang=ok	gcc=error	-
+enumerator	atomic_read	c23-pedantic	clang=ok	gcc=error	14:expression is not an integer constant expression; folding it to a constant is a GNU extension
+enumerator	atomic_read	values	__val_56=0300000000000000
+enumerator	union_char	gnu17	clang=ok	gcc=error	-
+enumerator	union_char	gnu17-pedantic	clang=ok	gcc=error	14:expression is not an integer constant expression; folding it to a constant is a GNU extension
+enumerator	union_char	c99-pedantic	clang=ok	gcc=error	14:expression is not an integer constant expression; folding it to a constant is a GNU extension
+enumerator	union_char	c11	clang=ok	gcc=error	-
+enumerator	union_char	c23	clang=ok	gcc=error	-
+enumerator	union_char	c23-pedantic	clang=ok	gcc=error	14:expression is not an integer constant expression; folding it to a constant is a GNU extension
+enumerator	union_char	values	__val_57=0400000000000000
+enumerator	union_inactive	gnu17	clang=error	gcc=error	-
+enumerator	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+enumerator	union_inactive	c99-pedantic	clang=error	gcc=error	-
+enumerator	union_inactive	c11	clang=error	gcc=error	-
+enumerator	union_inactive	c23	clang=error	gcc=error	-
+enumerator	union_inactive	c23-pedantic	clang=error	gcc=error	-
+enumerator	union_float	gnu17	clang=ok	gcc=error	-
+enumerator	union_float	gnu17-pedantic	clang=ok	gcc=error	19:expression is not an integer constant expression; folding it to a constant is a GNU extension
+enumerator	union_float	c99-pedantic	clang=ok	gcc=error	19:expression is not an integer constant expression; folding it to a constant is a GNU extension
+enumerator	union_float	c11	clang=ok	gcc=error	-
+enumerator	union_float	c23	clang=ok	gcc=error	-
+enumerator	union_float	c23-pedantic	clang=ok	gcc=error	19:expression is not an integer constant expression; folding it to a constant is a GNU extension
+enumerator	union_float	values	__val_59=0400000000000000
+enumerator	union_float_inactive	gnu17	clang=error	gcc=error	-
+enumerator	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+enumerator	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+enumerator	union_float_inactive	c11	clang=error	gcc=error	-
+enumerator	union_float_inactive	c23	clang=error	gcc=error	-
+enumerator	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 local_enumerator	lit	gnu17	clang=ok	gcc=ok	-
 local_enumerator	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 local_enumerator	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -8170,6 +9466,60 @@ local_enumerator	cp_union	c99-pedantic	clang=ok	gcc=error	123:expression is not 
 local_enumerator	cp_union	c11	clang=ok	gcc=error	-
 local_enumerator	cp_union	c23	clang=ok	gcc=error	-
 local_enumerator	cp_union	c23-pedantic	clang=ok	gcc=error	123:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_enumerator	fam	gnu17	clang=error	gcc=error	-
+local_enumerator	fam	gnu17-pedantic	clang=error	gcc=error	-
+local_enumerator	fam	c99-pedantic	clang=error	gcc=error	-
+local_enumerator	fam	c11	clang=error	gcc=error	-
+local_enumerator	fam	c23	clang=error	gcc=error	-
+local_enumerator	fam	c23-pedantic	clang=error	gcc=error	-
+local_enumerator	atomic	gnu17	clang=ok	gcc=error	-	gcc-differs
+local_enumerator	atomic	gnu17-pedantic	clang=ok	gcc=error	122:expression is not an integer constant expression; folding it to a constant is a GNU extension	gcc-differs
+local_enumerator	atomic	c99-pedantic	clang=ok	gcc=error	122:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_enumerator	atomic	c11	clang=ok	gcc=error	-
+local_enumerator	atomic	c23	clang=ok	gcc=error	-
+local_enumerator	atomic	c23-pedantic	clang=ok	gcc=error	122:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_enumerator	atomic_deref	gnu17	clang=ok	gcc=error	-
+local_enumerator	atomic_deref	gnu17-pedantic	clang=ok	gcc=error	123:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_enumerator	atomic_deref	c99-pedantic	clang=ok	gcc=error	123:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_enumerator	atomic_deref	c11	clang=ok	gcc=error	-
+local_enumerator	atomic_deref	c23	clang=ok	gcc=error	-
+local_enumerator	atomic_deref	c23-pedantic	clang=ok	gcc=error	123:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_enumerator	atomic_member	gnu17	clang=ok	gcc=error	-
+local_enumerator	atomic_member	gnu17-pedantic	clang=ok	gcc=error	122:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_enumerator	atomic_member	c99-pedantic	clang=ok	gcc=error	122:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_enumerator	atomic_member	c11	clang=ok	gcc=error	-
+local_enumerator	atomic_member	c23	clang=ok	gcc=error	-
+local_enumerator	atomic_member	c23-pedantic	clang=ok	gcc=error	122:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_enumerator	atomic_read	gnu17	clang=ok	gcc=error	-	gcc-differs
+local_enumerator	atomic_read	gnu17-pedantic	clang=ok	gcc=error	122:expression is not an integer constant expression; folding it to a constant is a GNU extension	gcc-differs
+local_enumerator	atomic_read	c99-pedantic	clang=ok	gcc=error	122:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_enumerator	atomic_read	c11	clang=ok	gcc=error	-
+local_enumerator	atomic_read	c23	clang=ok	gcc=error	-
+local_enumerator	atomic_read	c23-pedantic	clang=ok	gcc=error	122:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_enumerator	union_char	gnu17	clang=ok	gcc=error	-
+local_enumerator	union_char	gnu17-pedantic	clang=ok	gcc=error	122:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_enumerator	union_char	c99-pedantic	clang=ok	gcc=error	122:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_enumerator	union_char	c11	clang=ok	gcc=error	-
+local_enumerator	union_char	c23	clang=ok	gcc=error	-
+local_enumerator	union_char	c23-pedantic	clang=ok	gcc=error	122:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_enumerator	union_inactive	gnu17	clang=error	gcc=error	-
+local_enumerator	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+local_enumerator	union_inactive	c99-pedantic	clang=error	gcc=error	-
+local_enumerator	union_inactive	c11	clang=error	gcc=error	-
+local_enumerator	union_inactive	c23	clang=error	gcc=error	-
+local_enumerator	union_inactive	c23-pedantic	clang=error	gcc=error	-
+local_enumerator	union_float	gnu17	clang=ok	gcc=error	-
+local_enumerator	union_float	gnu17-pedantic	clang=ok	gcc=error	127:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_enumerator	union_float	c99-pedantic	clang=ok	gcc=error	127:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_enumerator	union_float	c11	clang=ok	gcc=error	-
+local_enumerator	union_float	c23	clang=ok	gcc=error	-
+local_enumerator	union_float	c23-pedantic	clang=ok	gcc=error	127:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_enumerator	union_float_inactive	gnu17	clang=error	gcc=error	-
+local_enumerator	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+local_enumerator	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+local_enumerator	union_float_inactive	c11	clang=error	gcc=error	-
+local_enumerator	union_float_inactive	c23	clang=error	gcc=error	-
+local_enumerator	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 case	lit	gnu17	clang=ok	gcc=ok	-
 case	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 case	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -8506,6 +9856,60 @@ case	cp_union	c99-pedantic	clang=ok	gcc=error	132:expression is not an integer c
 case	cp_union	c11	clang=ok	gcc=error	-
 case	cp_union	c23	clang=ok	gcc=error	-
 case	cp_union	c23-pedantic	clang=ok	gcc=error	132:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case	fam	gnu17	clang=error	gcc=error	-
+case	fam	gnu17-pedantic	clang=error	gcc=error	-
+case	fam	c99-pedantic	clang=error	gcc=error	-
+case	fam	c11	clang=error	gcc=error	-
+case	fam	c23	clang=error	gcc=error	-
+case	fam	c23-pedantic	clang=error	gcc=error	-
+case	atomic	gnu17	clang=ok	gcc=error	-	gcc-differs
+case	atomic	gnu17-pedantic	clang=ok	gcc=error	131:expression is not an integer constant expression; folding it to a constant is a GNU extension	gcc-differs
+case	atomic	c99-pedantic	clang=ok	gcc=error	131:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case	atomic	c11	clang=ok	gcc=error	-
+case	atomic	c23	clang=ok	gcc=error	-
+case	atomic	c23-pedantic	clang=ok	gcc=error	131:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case	atomic_deref	gnu17	clang=ok	gcc=error	-
+case	atomic_deref	gnu17-pedantic	clang=ok	gcc=error	132:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case	atomic_deref	c99-pedantic	clang=ok	gcc=error	132:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case	atomic_deref	c11	clang=ok	gcc=error	-
+case	atomic_deref	c23	clang=ok	gcc=error	-
+case	atomic_deref	c23-pedantic	clang=ok	gcc=error	132:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case	atomic_member	gnu17	clang=ok	gcc=error	-
+case	atomic_member	gnu17-pedantic	clang=ok	gcc=error	131:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case	atomic_member	c99-pedantic	clang=ok	gcc=error	131:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case	atomic_member	c11	clang=ok	gcc=error	-
+case	atomic_member	c23	clang=ok	gcc=error	-
+case	atomic_member	c23-pedantic	clang=ok	gcc=error	131:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case	atomic_read	gnu17	clang=error	gcc=error	-	gcc-differs
+case	atomic_read	gnu17-pedantic	clang=error	gcc=error	-	gcc-differs
+case	atomic_read	c99-pedantic	clang=error	gcc=error	-
+case	atomic_read	c11	clang=error	gcc=error	-
+case	atomic_read	c23	clang=error	gcc=error	-
+case	atomic_read	c23-pedantic	clang=error	gcc=error	-
+case	union_char	gnu17	clang=ok	gcc=error	-
+case	union_char	gnu17-pedantic	clang=ok	gcc=error	131:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case	union_char	c99-pedantic	clang=ok	gcc=error	131:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case	union_char	c11	clang=ok	gcc=error	-
+case	union_char	c23	clang=ok	gcc=error	-
+case	union_char	c23-pedantic	clang=ok	gcc=error	131:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case	union_inactive	gnu17	clang=error	gcc=error	-
+case	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+case	union_inactive	c99-pedantic	clang=error	gcc=error	-
+case	union_inactive	c11	clang=error	gcc=error	-
+case	union_inactive	c23	clang=error	gcc=error	-
+case	union_inactive	c23-pedantic	clang=error	gcc=error	-
+case	union_float	gnu17	clang=ok	gcc=error	-
+case	union_float	gnu17-pedantic	clang=ok	gcc=error	136:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case	union_float	c99-pedantic	clang=ok	gcc=error	136:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case	union_float	c11	clang=ok	gcc=error	-
+case	union_float	c23	clang=ok	gcc=error	-
+case	union_float	c23-pedantic	clang=ok	gcc=error	136:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case	union_float_inactive	gnu17	clang=error	gcc=error	-
+case	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+case	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+case	union_float_inactive	c11	clang=error	gcc=error	-
+case	union_float_inactive	c23	clang=error	gcc=error	-
+case	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 case_range	lit	gnu17	clang=ok	gcc=ok	-
 case_range	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 case_range	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -8842,6 +10246,60 @@ case_range	cp_union	c99-pedantic	clang=ok	gcc=error	138:expression is not an int
 case_range	cp_union	c11	clang=ok	gcc=error	-
 case_range	cp_union	c23	clang=ok	gcc=error	-
 case_range	cp_union	c23-pedantic	clang=ok	gcc=error	138:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case_range	fam	gnu17	clang=error	gcc=error	-
+case_range	fam	gnu17-pedantic	clang=error	gcc=error	-
+case_range	fam	c99-pedantic	clang=error	gcc=error	-
+case_range	fam	c11	clang=error	gcc=error	-
+case_range	fam	c23	clang=error	gcc=error	-
+case_range	fam	c23-pedantic	clang=error	gcc=error	-
+case_range	atomic	gnu17	clang=ok	gcc=error	-	gcc-differs
+case_range	atomic	gnu17-pedantic	clang=ok	gcc=error	137:expression is not an integer constant expression; folding it to a constant is a GNU extension	gcc-differs
+case_range	atomic	c99-pedantic	clang=ok	gcc=error	137:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case_range	atomic	c11	clang=ok	gcc=error	-
+case_range	atomic	c23	clang=ok	gcc=error	-
+case_range	atomic	c23-pedantic	clang=ok	gcc=error	137:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case_range	atomic_deref	gnu17	clang=ok	gcc=error	-
+case_range	atomic_deref	gnu17-pedantic	clang=ok	gcc=error	138:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case_range	atomic_deref	c99-pedantic	clang=ok	gcc=error	138:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case_range	atomic_deref	c11	clang=ok	gcc=error	-
+case_range	atomic_deref	c23	clang=ok	gcc=error	-
+case_range	atomic_deref	c23-pedantic	clang=ok	gcc=error	138:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case_range	atomic_member	gnu17	clang=ok	gcc=error	-
+case_range	atomic_member	gnu17-pedantic	clang=ok	gcc=error	137:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case_range	atomic_member	c99-pedantic	clang=ok	gcc=error	137:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case_range	atomic_member	c11	clang=ok	gcc=error	-
+case_range	atomic_member	c23	clang=ok	gcc=error	-
+case_range	atomic_member	c23-pedantic	clang=ok	gcc=error	137:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case_range	atomic_read	gnu17	clang=error	gcc=error	-	gcc-differs
+case_range	atomic_read	gnu17-pedantic	clang=error	gcc=error	-	gcc-differs
+case_range	atomic_read	c99-pedantic	clang=error	gcc=error	-
+case_range	atomic_read	c11	clang=error	gcc=error	-
+case_range	atomic_read	c23	clang=error	gcc=error	-
+case_range	atomic_read	c23-pedantic	clang=error	gcc=error	-
+case_range	union_char	gnu17	clang=ok	gcc=error	-
+case_range	union_char	gnu17-pedantic	clang=ok	gcc=error	137:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case_range	union_char	c99-pedantic	clang=ok	gcc=error	137:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case_range	union_char	c11	clang=ok	gcc=error	-
+case_range	union_char	c23	clang=ok	gcc=error	-
+case_range	union_char	c23-pedantic	clang=ok	gcc=error	137:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case_range	union_inactive	gnu17	clang=error	gcc=error	-
+case_range	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+case_range	union_inactive	c99-pedantic	clang=error	gcc=error	-
+case_range	union_inactive	c11	clang=error	gcc=error	-
+case_range	union_inactive	c23	clang=error	gcc=error	-
+case_range	union_inactive	c23-pedantic	clang=error	gcc=error	-
+case_range	union_float	gnu17	clang=ok	gcc=error	-
+case_range	union_float	gnu17-pedantic	clang=ok	gcc=error	142:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case_range	union_float	c99-pedantic	clang=ok	gcc=error	142:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case_range	union_float	c11	clang=ok	gcc=error	-
+case_range	union_float	c23	clang=ok	gcc=error	-
+case_range	union_float	c23-pedantic	clang=ok	gcc=error	142:expression is not an integer constant expression; folding it to a constant is a GNU extension
+case_range	union_float_inactive	gnu17	clang=error	gcc=error	-
+case_range	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+case_range	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+case_range	union_float_inactive	c11	clang=error	gcc=error	-
+case_range	union_float_inactive	c23	clang=error	gcc=error	-
+case_range	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 bit_field	lit	gnu17	clang=ok	gcc=ok	-
 bit_field	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 bit_field	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -9190,6 +10648,65 @@ bit_field	cp_union	c11	clang=ok	gcc=error	-
 bit_field	cp_union	c23	clang=ok	gcc=error	-
 bit_field	cp_union	c23-pedantic	clang=ok	gcc=error	28:expression is not an integer constant expression; folding it to a constant is a GNU extension
 bit_field	cp_union	values	__size_51=0400000000000000
+bit_field	fam	gnu17	clang=error	gcc=error	-
+bit_field	fam	gnu17-pedantic	clang=error	gcc=error	-
+bit_field	fam	c99-pedantic	clang=error	gcc=error	-
+bit_field	fam	c11	clang=error	gcc=error	-
+bit_field	fam	c23	clang=error	gcc=error	-
+bit_field	fam	c23-pedantic	clang=error	gcc=error	-
+bit_field	atomic	gnu17	clang=ok	gcc=error	-	gcc-differs
+bit_field	atomic	gnu17-pedantic	clang=ok	gcc=error	27:expression is not an integer constant expression; folding it to a constant is a GNU extension	gcc-differs
+bit_field	atomic	c99-pedantic	clang=ok	gcc=error	27:expression is not an integer constant expression; folding it to a constant is a GNU extension
+bit_field	atomic	c11	clang=ok	gcc=error	-
+bit_field	atomic	c23	clang=ok	gcc=error	-
+bit_field	atomic	c23-pedantic	clang=ok	gcc=error	27:expression is not an integer constant expression; folding it to a constant is a GNU extension
+bit_field	atomic	values	__size_53=0400000000000000
+bit_field	atomic_deref	gnu17	clang=ok	gcc=error	-
+bit_field	atomic_deref	gnu17-pedantic	clang=ok	gcc=error	28:expression is not an integer constant expression; folding it to a constant is a GNU extension
+bit_field	atomic_deref	c99-pedantic	clang=ok	gcc=error	28:expression is not an integer constant expression; folding it to a constant is a GNU extension
+bit_field	atomic_deref	c11	clang=ok	gcc=error	-
+bit_field	atomic_deref	c23	clang=ok	gcc=error	-
+bit_field	atomic_deref	c23-pedantic	clang=ok	gcc=error	28:expression is not an integer constant expression; folding it to a constant is a GNU extension
+bit_field	atomic_deref	values	__size_54=0400000000000000
+bit_field	atomic_member	gnu17	clang=ok	gcc=error	-
+bit_field	atomic_member	gnu17-pedantic	clang=ok	gcc=error	27:expression is not an integer constant expression; folding it to a constant is a GNU extension
+bit_field	atomic_member	c99-pedantic	clang=ok	gcc=error	27:expression is not an integer constant expression; folding it to a constant is a GNU extension
+bit_field	atomic_member	c11	clang=ok	gcc=error	-
+bit_field	atomic_member	c23	clang=ok	gcc=error	-
+bit_field	atomic_member	c23-pedantic	clang=ok	gcc=error	27:expression is not an integer constant expression; folding it to a constant is a GNU extension
+bit_field	atomic_member	values	__size_55=0400000000000000
+bit_field	atomic_read	gnu17	clang=error	gcc=error	-	gcc-differs
+bit_field	atomic_read	gnu17-pedantic	clang=error	gcc=error	-	gcc-differs
+bit_field	atomic_read	c99-pedantic	clang=error	gcc=error	-
+bit_field	atomic_read	c11	clang=error	gcc=error	-
+bit_field	atomic_read	c23	clang=error	gcc=error	-
+bit_field	atomic_read	c23-pedantic	clang=error	gcc=error	-
+bit_field	union_char	gnu17	clang=ok	gcc=error	-
+bit_field	union_char	gnu17-pedantic	clang=ok	gcc=error	27:expression is not an integer constant expression; folding it to a constant is a GNU extension
+bit_field	union_char	c99-pedantic	clang=ok	gcc=error	27:expression is not an integer constant expression; folding it to a constant is a GNU extension
+bit_field	union_char	c11	clang=ok	gcc=error	-
+bit_field	union_char	c23	clang=ok	gcc=error	-
+bit_field	union_char	c23-pedantic	clang=ok	gcc=error	27:expression is not an integer constant expression; folding it to a constant is a GNU extension
+bit_field	union_char	values	__size_57=0400000000000000
+bit_field	union_inactive	gnu17	clang=error	gcc=error	-
+bit_field	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+bit_field	union_inactive	c99-pedantic	clang=error	gcc=error	-
+bit_field	union_inactive	c11	clang=error	gcc=error	-
+bit_field	union_inactive	c23	clang=error	gcc=error	-
+bit_field	union_inactive	c23-pedantic	clang=error	gcc=error	-
+bit_field	union_float	gnu17	clang=ok	gcc=error	-
+bit_field	union_float	gnu17-pedantic	clang=ok	gcc=error	32:expression is not an integer constant expression; folding it to a constant is a GNU extension
+bit_field	union_float	c99-pedantic	clang=ok	gcc=error	32:expression is not an integer constant expression; folding it to a constant is a GNU extension
+bit_field	union_float	c11	clang=ok	gcc=error	-
+bit_field	union_float	c23	clang=ok	gcc=error	-
+bit_field	union_float	c23-pedantic	clang=ok	gcc=error	32:expression is not an integer constant expression; folding it to a constant is a GNU extension
+bit_field	union_float	values	__size_59=0400000000000000
+bit_field	union_float_inactive	gnu17	clang=error	gcc=error	-
+bit_field	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+bit_field	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+bit_field	union_float_inactive	c11	clang=error	gcc=error	-
+bit_field	union_float_inactive	c23	clang=error	gcc=error	-
+bit_field	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 local_bit_field	lit	gnu17	clang=ok	gcc=ok	-
 local_bit_field	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 local_bit_field	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -9526,6 +11043,60 @@ local_bit_field	cp_union	c99-pedantic	clang=ok	gcc=error	136:expression is not a
 local_bit_field	cp_union	c11	clang=ok	gcc=error	-
 local_bit_field	cp_union	c23	clang=ok	gcc=error	-
 local_bit_field	cp_union	c23-pedantic	clang=ok	gcc=error	136:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_bit_field	fam	gnu17	clang=error	gcc=error	-
+local_bit_field	fam	gnu17-pedantic	clang=error	gcc=error	-
+local_bit_field	fam	c99-pedantic	clang=error	gcc=error	-
+local_bit_field	fam	c11	clang=error	gcc=error	-
+local_bit_field	fam	c23	clang=error	gcc=error	-
+local_bit_field	fam	c23-pedantic	clang=error	gcc=error	-
+local_bit_field	atomic	gnu17	clang=ok	gcc=error	-	gcc-differs
+local_bit_field	atomic	gnu17-pedantic	clang=ok	gcc=error	135:expression is not an integer constant expression; folding it to a constant is a GNU extension	gcc-differs
+local_bit_field	atomic	c99-pedantic	clang=ok	gcc=error	135:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_bit_field	atomic	c11	clang=ok	gcc=error	-
+local_bit_field	atomic	c23	clang=ok	gcc=error	-
+local_bit_field	atomic	c23-pedantic	clang=ok	gcc=error	135:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_bit_field	atomic_deref	gnu17	clang=ok	gcc=error	-
+local_bit_field	atomic_deref	gnu17-pedantic	clang=ok	gcc=error	136:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_bit_field	atomic_deref	c99-pedantic	clang=ok	gcc=error	136:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_bit_field	atomic_deref	c11	clang=ok	gcc=error	-
+local_bit_field	atomic_deref	c23	clang=ok	gcc=error	-
+local_bit_field	atomic_deref	c23-pedantic	clang=ok	gcc=error	136:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_bit_field	atomic_member	gnu17	clang=ok	gcc=error	-
+local_bit_field	atomic_member	gnu17-pedantic	clang=ok	gcc=error	135:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_bit_field	atomic_member	c99-pedantic	clang=ok	gcc=error	135:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_bit_field	atomic_member	c11	clang=ok	gcc=error	-
+local_bit_field	atomic_member	c23	clang=ok	gcc=error	-
+local_bit_field	atomic_member	c23-pedantic	clang=ok	gcc=error	135:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_bit_field	atomic_read	gnu17	clang=error	gcc=error	-	gcc-differs
+local_bit_field	atomic_read	gnu17-pedantic	clang=error	gcc=error	-	gcc-differs
+local_bit_field	atomic_read	c99-pedantic	clang=error	gcc=error	-
+local_bit_field	atomic_read	c11	clang=error	gcc=error	-
+local_bit_field	atomic_read	c23	clang=error	gcc=error	-
+local_bit_field	atomic_read	c23-pedantic	clang=error	gcc=error	-
+local_bit_field	union_char	gnu17	clang=ok	gcc=error	-
+local_bit_field	union_char	gnu17-pedantic	clang=ok	gcc=error	135:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_bit_field	union_char	c99-pedantic	clang=ok	gcc=error	135:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_bit_field	union_char	c11	clang=ok	gcc=error	-
+local_bit_field	union_char	c23	clang=ok	gcc=error	-
+local_bit_field	union_char	c23-pedantic	clang=ok	gcc=error	135:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_bit_field	union_inactive	gnu17	clang=error	gcc=error	-
+local_bit_field	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+local_bit_field	union_inactive	c99-pedantic	clang=error	gcc=error	-
+local_bit_field	union_inactive	c11	clang=error	gcc=error	-
+local_bit_field	union_inactive	c23	clang=error	gcc=error	-
+local_bit_field	union_inactive	c23-pedantic	clang=error	gcc=error	-
+local_bit_field	union_float	gnu17	clang=ok	gcc=error	-
+local_bit_field	union_float	gnu17-pedantic	clang=ok	gcc=error	140:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_bit_field	union_float	c99-pedantic	clang=ok	gcc=error	140:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_bit_field	union_float	c11	clang=ok	gcc=error	-
+local_bit_field	union_float	c23	clang=ok	gcc=error	-
+local_bit_field	union_float	c23-pedantic	clang=ok	gcc=error	140:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_bit_field	union_float_inactive	gnu17	clang=error	gcc=error	-
+local_bit_field	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+local_bit_field	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+local_bit_field	union_float_inactive	c11	clang=error	gcc=error	-
+local_bit_field	union_float_inactive	c23	clang=error	gcc=error	-
+local_bit_field	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 static_assert	lit	gnu17	clang=ok	gcc=ok	-
 static_assert	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 static_assert	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -9838,6 +11409,60 @@ static_assert	cp_union	c99-pedantic	clang=ok	gcc=error	17:expression is not an i
 static_assert	cp_union	c11	clang=ok	gcc=error	-
 static_assert	cp_union	c23	clang=ok	gcc=error	-
 static_assert	cp_union	c23-pedantic	clang=ok	gcc=error	17:expression is not an integer constant expression; folding it to a constant is a GNU extension
+static_assert	fam	gnu17	clang=error	gcc=error	-
+static_assert	fam	gnu17-pedantic	clang=error	gcc=error	-
+static_assert	fam	c99-pedantic	clang=error	gcc=error	-
+static_assert	fam	c11	clang=error	gcc=error	-
+static_assert	fam	c23	clang=error	gcc=error	-
+static_assert	fam	c23-pedantic	clang=error	gcc=error	-
+static_assert	atomic	gnu17	clang=ok	gcc=error	-	gcc-differs
+static_assert	atomic	gnu17-pedantic	clang=ok	gcc=error	16:expression is not an integer constant expression; folding it to a constant is a GNU extension	gcc-differs
+static_assert	atomic	c99-pedantic	clang=ok	gcc=error	16:expression is not an integer constant expression; folding it to a constant is a GNU extension
+static_assert	atomic	c11	clang=ok	gcc=error	-
+static_assert	atomic	c23	clang=ok	gcc=error	-
+static_assert	atomic	c23-pedantic	clang=ok	gcc=error	16:expression is not an integer constant expression; folding it to a constant is a GNU extension
+static_assert	atomic_deref	gnu17	clang=ok	gcc=error	-
+static_assert	atomic_deref	gnu17-pedantic	clang=ok	gcc=error	17:expression is not an integer constant expression; folding it to a constant is a GNU extension
+static_assert	atomic_deref	c99-pedantic	clang=ok	gcc=error	17:expression is not an integer constant expression; folding it to a constant is a GNU extension
+static_assert	atomic_deref	c11	clang=ok	gcc=error	-
+static_assert	atomic_deref	c23	clang=ok	gcc=error	-
+static_assert	atomic_deref	c23-pedantic	clang=ok	gcc=error	17:expression is not an integer constant expression; folding it to a constant is a GNU extension
+static_assert	atomic_member	gnu17	clang=ok	gcc=error	-
+static_assert	atomic_member	gnu17-pedantic	clang=ok	gcc=error	16:expression is not an integer constant expression; folding it to a constant is a GNU extension
+static_assert	atomic_member	c99-pedantic	clang=ok	gcc=error	16:expression is not an integer constant expression; folding it to a constant is a GNU extension
+static_assert	atomic_member	c11	clang=ok	gcc=error	-
+static_assert	atomic_member	c23	clang=ok	gcc=error	-
+static_assert	atomic_member	c23-pedantic	clang=ok	gcc=error	16:expression is not an integer constant expression; folding it to a constant is a GNU extension
+static_assert	atomic_read	gnu17	clang=ok	gcc=error	-	gcc-differs
+static_assert	atomic_read	gnu17-pedantic	clang=ok	gcc=error	16:expression is not an integer constant expression; folding it to a constant is a GNU extension	gcc-differs
+static_assert	atomic_read	c99-pedantic	clang=ok	gcc=error	16:expression is not an integer constant expression; folding it to a constant is a GNU extension
+static_assert	atomic_read	c11	clang=ok	gcc=error	-
+static_assert	atomic_read	c23	clang=ok	gcc=error	-
+static_assert	atomic_read	c23-pedantic	clang=ok	gcc=error	16:expression is not an integer constant expression; folding it to a constant is a GNU extension
+static_assert	union_char	gnu17	clang=ok	gcc=error	-
+static_assert	union_char	gnu17-pedantic	clang=ok	gcc=error	16:expression is not an integer constant expression; folding it to a constant is a GNU extension
+static_assert	union_char	c99-pedantic	clang=ok	gcc=error	16:expression is not an integer constant expression; folding it to a constant is a GNU extension
+static_assert	union_char	c11	clang=ok	gcc=error	-
+static_assert	union_char	c23	clang=ok	gcc=error	-
+static_assert	union_char	c23-pedantic	clang=ok	gcc=error	16:expression is not an integer constant expression; folding it to a constant is a GNU extension
+static_assert	union_inactive	gnu17	clang=error	gcc=error	-
+static_assert	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+static_assert	union_inactive	c99-pedantic	clang=error	gcc=error	-
+static_assert	union_inactive	c11	clang=error	gcc=error	-
+static_assert	union_inactive	c23	clang=error	gcc=error	-
+static_assert	union_inactive	c23-pedantic	clang=error	gcc=error	-
+static_assert	union_float	gnu17	clang=ok	gcc=error	-
+static_assert	union_float	gnu17-pedantic	clang=ok	gcc=error	21:expression is not an integer constant expression; folding it to a constant is a GNU extension
+static_assert	union_float	c99-pedantic	clang=ok	gcc=error	21:expression is not an integer constant expression; folding it to a constant is a GNU extension
+static_assert	union_float	c11	clang=ok	gcc=error	-
+static_assert	union_float	c23	clang=ok	gcc=error	-
+static_assert	union_float	c23-pedantic	clang=ok	gcc=error	21:expression is not an integer constant expression; folding it to a constant is a GNU extension
+static_assert	union_float_inactive	gnu17	clang=error	gcc=error	-
+static_assert	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+static_assert	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+static_assert	union_float_inactive	c11	clang=error	gcc=error	-
+static_assert	union_float_inactive	c23	clang=error	gcc=error	-
+static_assert	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 local_static_assert	lit	gnu17	clang=ok	gcc=ok	-
 local_static_assert	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 local_static_assert	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -10174,6 +11799,60 @@ local_static_assert	cp_union	c99-pedantic	clang=ok	gcc=error	127:expression is n
 local_static_assert	cp_union	c11	clang=ok	gcc=error	-
 local_static_assert	cp_union	c23	clang=ok	gcc=error	-
 local_static_assert	cp_union	c23-pedantic	clang=ok	gcc=error	127:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_static_assert	fam	gnu17	clang=error	gcc=error	-
+local_static_assert	fam	gnu17-pedantic	clang=error	gcc=error	-
+local_static_assert	fam	c99-pedantic	clang=error	gcc=error	-
+local_static_assert	fam	c11	clang=error	gcc=error	-
+local_static_assert	fam	c23	clang=error	gcc=error	-
+local_static_assert	fam	c23-pedantic	clang=error	gcc=error	-
+local_static_assert	atomic	gnu17	clang=ok	gcc=error	-	gcc-differs
+local_static_assert	atomic	gnu17-pedantic	clang=ok	gcc=error	126:expression is not an integer constant expression; folding it to a constant is a GNU extension	gcc-differs
+local_static_assert	atomic	c99-pedantic	clang=ok	gcc=error	126:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_static_assert	atomic	c11	clang=ok	gcc=error	-
+local_static_assert	atomic	c23	clang=ok	gcc=error	-
+local_static_assert	atomic	c23-pedantic	clang=ok	gcc=error	126:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_static_assert	atomic_deref	gnu17	clang=ok	gcc=error	-
+local_static_assert	atomic_deref	gnu17-pedantic	clang=ok	gcc=error	127:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_static_assert	atomic_deref	c99-pedantic	clang=ok	gcc=error	127:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_static_assert	atomic_deref	c11	clang=ok	gcc=error	-
+local_static_assert	atomic_deref	c23	clang=ok	gcc=error	-
+local_static_assert	atomic_deref	c23-pedantic	clang=ok	gcc=error	127:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_static_assert	atomic_member	gnu17	clang=ok	gcc=error	-
+local_static_assert	atomic_member	gnu17-pedantic	clang=ok	gcc=error	126:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_static_assert	atomic_member	c99-pedantic	clang=ok	gcc=error	126:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_static_assert	atomic_member	c11	clang=ok	gcc=error	-
+local_static_assert	atomic_member	c23	clang=ok	gcc=error	-
+local_static_assert	atomic_member	c23-pedantic	clang=ok	gcc=error	126:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_static_assert	atomic_read	gnu17	clang=ok	gcc=error	-	gcc-differs
+local_static_assert	atomic_read	gnu17-pedantic	clang=ok	gcc=error	126:expression is not an integer constant expression; folding it to a constant is a GNU extension	gcc-differs
+local_static_assert	atomic_read	c99-pedantic	clang=ok	gcc=error	126:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_static_assert	atomic_read	c11	clang=ok	gcc=error	-
+local_static_assert	atomic_read	c23	clang=ok	gcc=error	-
+local_static_assert	atomic_read	c23-pedantic	clang=ok	gcc=error	126:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_static_assert	union_char	gnu17	clang=ok	gcc=error	-
+local_static_assert	union_char	gnu17-pedantic	clang=ok	gcc=error	126:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_static_assert	union_char	c99-pedantic	clang=ok	gcc=error	126:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_static_assert	union_char	c11	clang=ok	gcc=error	-
+local_static_assert	union_char	c23	clang=ok	gcc=error	-
+local_static_assert	union_char	c23-pedantic	clang=ok	gcc=error	126:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_static_assert	union_inactive	gnu17	clang=error	gcc=error	-
+local_static_assert	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+local_static_assert	union_inactive	c99-pedantic	clang=error	gcc=error	-
+local_static_assert	union_inactive	c11	clang=error	gcc=error	-
+local_static_assert	union_inactive	c23	clang=error	gcc=error	-
+local_static_assert	union_inactive	c23-pedantic	clang=error	gcc=error	-
+local_static_assert	union_float	gnu17	clang=ok	gcc=error	-
+local_static_assert	union_float	gnu17-pedantic	clang=ok	gcc=error	131:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_static_assert	union_float	c99-pedantic	clang=ok	gcc=error	131:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_static_assert	union_float	c11	clang=ok	gcc=error	-
+local_static_assert	union_float	c23	clang=ok	gcc=error	-
+local_static_assert	union_float	c23-pedantic	clang=ok	gcc=error	131:expression is not an integer constant expression; folding it to a constant is a GNU extension
+local_static_assert	union_float_inactive	gnu17	clang=error	gcc=error	-
+local_static_assert	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+local_static_assert	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+local_static_assert	union_float_inactive	c11	clang=error	gcc=error	-
+local_static_assert	union_float_inactive	c23	clang=error	gcc=error	-
+local_static_assert	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 designator	lit	gnu17	clang=ok	gcc=ok	-
 designator	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 designator	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -10522,6 +12201,65 @@ designator	cp_union	c11	clang=ok	gcc=error	-
 designator	cp_union	c23	clang=ok	gcc=error	-
 designator	cp_union	c23-pedantic	clang=ok	gcc=error	19:expression is not an integer constant expression; folding it to a constant is a GNU extension
 designator	cp_union	values	d51=00000000000000000000000000000000010000000000000000000000000000000000000000000000
+designator	fam	gnu17	clang=error	gcc=error	-
+designator	fam	gnu17-pedantic	clang=error	gcc=error	-
+designator	fam	c99-pedantic	clang=error	gcc=error	-
+designator	fam	c11	clang=error	gcc=error	-
+designator	fam	c23	clang=error	gcc=error	-
+designator	fam	c23-pedantic	clang=error	gcc=error	-
+designator	atomic	gnu17	clang=ok	gcc=error	-
+designator	atomic	gnu17-pedantic	clang=ok	gcc=error	18:expression is not an integer constant expression; folding it to a constant is a GNU extension
+designator	atomic	c99-pedantic	clang=ok	gcc=error	18:expression is not an integer constant expression; folding it to a constant is a GNU extension
+designator	atomic	c11	clang=ok	gcc=error	-
+designator	atomic	c23	clang=ok	gcc=error	-
+designator	atomic	c23-pedantic	clang=ok	gcc=error	18:expression is not an integer constant expression; folding it to a constant is a GNU extension
+designator	atomic	values	d53=00000000000000000000000000000000010000000000000000000000000000000000000000000000
+designator	atomic_deref	gnu17	clang=ok	gcc=error	-
+designator	atomic_deref	gnu17-pedantic	clang=ok	gcc=error	19:expression is not an integer constant expression; folding it to a constant is a GNU extension
+designator	atomic_deref	c99-pedantic	clang=ok	gcc=error	19:expression is not an integer constant expression; folding it to a constant is a GNU extension
+designator	atomic_deref	c11	clang=ok	gcc=error	-
+designator	atomic_deref	c23	clang=ok	gcc=error	-
+designator	atomic_deref	c23-pedantic	clang=ok	gcc=error	19:expression is not an integer constant expression; folding it to a constant is a GNU extension
+designator	atomic_deref	values	d54=00000000000000000000000000000000010000000000000000000000000000000000000000000000
+designator	atomic_member	gnu17	clang=ok	gcc=error	-
+designator	atomic_member	gnu17-pedantic	clang=ok	gcc=error	18:expression is not an integer constant expression; folding it to a constant is a GNU extension
+designator	atomic_member	c99-pedantic	clang=ok	gcc=error	18:expression is not an integer constant expression; folding it to a constant is a GNU extension
+designator	atomic_member	c11	clang=ok	gcc=error	-
+designator	atomic_member	c23	clang=ok	gcc=error	-
+designator	atomic_member	c23-pedantic	clang=ok	gcc=error	18:expression is not an integer constant expression; folding it to a constant is a GNU extension
+designator	atomic_member	values	d55=00000000000000000000000000000000010000000000000000000000000000000000000000000000
+designator	atomic_read	gnu17	clang=error	gcc=error	-
+designator	atomic_read	gnu17-pedantic	clang=error	gcc=error	-
+designator	atomic_read	c99-pedantic	clang=error	gcc=error	-
+designator	atomic_read	c11	clang=error	gcc=error	-
+designator	atomic_read	c23	clang=error	gcc=error	-
+designator	atomic_read	c23-pedantic	clang=error	gcc=error	-
+designator	union_char	gnu17	clang=ok	gcc=error	-
+designator	union_char	gnu17-pedantic	clang=ok	gcc=error	18:expression is not an integer constant expression; folding it to a constant is a GNU extension
+designator	union_char	c99-pedantic	clang=ok	gcc=error	18:expression is not an integer constant expression; folding it to a constant is a GNU extension
+designator	union_char	c11	clang=ok	gcc=error	-
+designator	union_char	c23	clang=ok	gcc=error	-
+designator	union_char	c23-pedantic	clang=ok	gcc=error	18:expression is not an integer constant expression; folding it to a constant is a GNU extension
+designator	union_char	values	d57=00000000000000000000000000000000010000000000000000000000000000000000000000000000
+designator	union_inactive	gnu17	clang=error	gcc=error	-
+designator	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+designator	union_inactive	c99-pedantic	clang=error	gcc=error	-
+designator	union_inactive	c11	clang=error	gcc=error	-
+designator	union_inactive	c23	clang=error	gcc=error	-
+designator	union_inactive	c23-pedantic	clang=error	gcc=error	-
+designator	union_float	gnu17	clang=ok	gcc=error	-
+designator	union_float	gnu17-pedantic	clang=ok	gcc=error	23:expression is not an integer constant expression; folding it to a constant is a GNU extension
+designator	union_float	c99-pedantic	clang=ok	gcc=error	23:expression is not an integer constant expression; folding it to a constant is a GNU extension
+designator	union_float	c11	clang=ok	gcc=error	-
+designator	union_float	c23	clang=ok	gcc=error	-
+designator	union_float	c23-pedantic	clang=ok	gcc=error	23:expression is not an integer constant expression; folding it to a constant is a GNU extension
+designator	union_float	values	d59=00000000000000000000000000000000010000000000000000000000000000000000000000000000
+designator	union_float_inactive	gnu17	clang=error	gcc=error	-
+designator	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+designator	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+designator	union_float_inactive	c11	clang=error	gcc=error	-
+designator	union_float_inactive	c23	clang=error	gcc=error	-
+designator	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 choose_expr	lit	gnu17	clang=ok	gcc=ok	-
 choose_expr	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 choose_expr	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -10838,6 +12576,60 @@ choose_expr	cp_union	c99-pedantic	clang=error	gcc=error	-
 choose_expr	cp_union	c11	clang=error	gcc=error	-
 choose_expr	cp_union	c23	clang=error	gcc=error	-
 choose_expr	cp_union	c23-pedantic	clang=error	gcc=error	-
+choose_expr	fam	gnu17	clang=error	gcc=error	-
+choose_expr	fam	gnu17-pedantic	clang=error	gcc=error	-
+choose_expr	fam	c99-pedantic	clang=error	gcc=error	-
+choose_expr	fam	c11	clang=error	gcc=error	-
+choose_expr	fam	c23	clang=error	gcc=error	-
+choose_expr	fam	c23-pedantic	clang=error	gcc=error	-
+choose_expr	atomic	gnu17	clang=error	gcc=error	-
+choose_expr	atomic	gnu17-pedantic	clang=error	gcc=error	-
+choose_expr	atomic	c99-pedantic	clang=error	gcc=error	-
+choose_expr	atomic	c11	clang=error	gcc=error	-
+choose_expr	atomic	c23	clang=error	gcc=error	-
+choose_expr	atomic	c23-pedantic	clang=error	gcc=error	-
+choose_expr	atomic_deref	gnu17	clang=error	gcc=error	-
+choose_expr	atomic_deref	gnu17-pedantic	clang=error	gcc=error	-
+choose_expr	atomic_deref	c99-pedantic	clang=error	gcc=error	-
+choose_expr	atomic_deref	c11	clang=error	gcc=error	-
+choose_expr	atomic_deref	c23	clang=error	gcc=error	-
+choose_expr	atomic_deref	c23-pedantic	clang=error	gcc=error	-
+choose_expr	atomic_member	gnu17	clang=error	gcc=error	-
+choose_expr	atomic_member	gnu17-pedantic	clang=error	gcc=error	-
+choose_expr	atomic_member	c99-pedantic	clang=error	gcc=error	-
+choose_expr	atomic_member	c11	clang=error	gcc=error	-
+choose_expr	atomic_member	c23	clang=error	gcc=error	-
+choose_expr	atomic_member	c23-pedantic	clang=error	gcc=error	-
+choose_expr	atomic_read	gnu17	clang=error	gcc=error	-
+choose_expr	atomic_read	gnu17-pedantic	clang=error	gcc=error	-
+choose_expr	atomic_read	c99-pedantic	clang=error	gcc=error	-
+choose_expr	atomic_read	c11	clang=error	gcc=error	-
+choose_expr	atomic_read	c23	clang=error	gcc=error	-
+choose_expr	atomic_read	c23-pedantic	clang=error	gcc=error	-
+choose_expr	union_char	gnu17	clang=error	gcc=error	-
+choose_expr	union_char	gnu17-pedantic	clang=error	gcc=error	-
+choose_expr	union_char	c99-pedantic	clang=error	gcc=error	-
+choose_expr	union_char	c11	clang=error	gcc=error	-
+choose_expr	union_char	c23	clang=error	gcc=error	-
+choose_expr	union_char	c23-pedantic	clang=error	gcc=error	-
+choose_expr	union_inactive	gnu17	clang=error	gcc=error	-
+choose_expr	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+choose_expr	union_inactive	c99-pedantic	clang=error	gcc=error	-
+choose_expr	union_inactive	c11	clang=error	gcc=error	-
+choose_expr	union_inactive	c23	clang=error	gcc=error	-
+choose_expr	union_inactive	c23-pedantic	clang=error	gcc=error	-
+choose_expr	union_float	gnu17	clang=error	gcc=error	-
+choose_expr	union_float	gnu17-pedantic	clang=error	gcc=error	-
+choose_expr	union_float	c99-pedantic	clang=error	gcc=error	-
+choose_expr	union_float	c11	clang=error	gcc=error	-
+choose_expr	union_float	c23	clang=error	gcc=error	-
+choose_expr	union_float	c23-pedantic	clang=error	gcc=error	-
+choose_expr	union_float_inactive	gnu17	clang=error	gcc=error	-
+choose_expr	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+choose_expr	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+choose_expr	union_float_inactive	c11	clang=error	gcc=error	-
+choose_expr	union_float_inactive	c23	clang=error	gcc=error	-
+choose_expr	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 aligned	lit	gnu17	clang=ok	gcc=ok	-
 aligned	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 aligned	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -11152,6 +12944,60 @@ aligned	cp_union	c99-pedantic	clang=error	gcc=error	-
 aligned	cp_union	c11	clang=error	gcc=error	-
 aligned	cp_union	c23	clang=error	gcc=error	-
 aligned	cp_union	c23-pedantic	clang=error	gcc=error	-
+aligned	fam	gnu17	clang=error	gcc=error	-
+aligned	fam	gnu17-pedantic	clang=error	gcc=error	-
+aligned	fam	c99-pedantic	clang=error	gcc=error	-
+aligned	fam	c11	clang=error	gcc=error	-
+aligned	fam	c23	clang=error	gcc=error	-
+aligned	fam	c23-pedantic	clang=error	gcc=error	-
+aligned	atomic	gnu17	clang=error	gcc=error	-
+aligned	atomic	gnu17-pedantic	clang=error	gcc=error	-
+aligned	atomic	c99-pedantic	clang=error	gcc=error	-
+aligned	atomic	c11	clang=error	gcc=error	-
+aligned	atomic	c23	clang=error	gcc=error	-
+aligned	atomic	c23-pedantic	clang=error	gcc=error	-
+aligned	atomic_deref	gnu17	clang=error	gcc=error	-
+aligned	atomic_deref	gnu17-pedantic	clang=error	gcc=error	-
+aligned	atomic_deref	c99-pedantic	clang=error	gcc=error	-
+aligned	atomic_deref	c11	clang=error	gcc=error	-
+aligned	atomic_deref	c23	clang=error	gcc=error	-
+aligned	atomic_deref	c23-pedantic	clang=error	gcc=error	-
+aligned	atomic_member	gnu17	clang=error	gcc=error	-
+aligned	atomic_member	gnu17-pedantic	clang=error	gcc=error	-
+aligned	atomic_member	c99-pedantic	clang=error	gcc=error	-
+aligned	atomic_member	c11	clang=error	gcc=error	-
+aligned	atomic_member	c23	clang=error	gcc=error	-
+aligned	atomic_member	c23-pedantic	clang=error	gcc=error	-
+aligned	atomic_read	gnu17	clang=error	gcc=error	-
+aligned	atomic_read	gnu17-pedantic	clang=error	gcc=error	-
+aligned	atomic_read	c99-pedantic	clang=error	gcc=error	-
+aligned	atomic_read	c11	clang=error	gcc=error	-
+aligned	atomic_read	c23	clang=error	gcc=error	-
+aligned	atomic_read	c23-pedantic	clang=error	gcc=error	-
+aligned	union_char	gnu17	clang=error	gcc=error	-
+aligned	union_char	gnu17-pedantic	clang=error	gcc=error	-
+aligned	union_char	c99-pedantic	clang=error	gcc=error	-
+aligned	union_char	c11	clang=error	gcc=error	-
+aligned	union_char	c23	clang=error	gcc=error	-
+aligned	union_char	c23-pedantic	clang=error	gcc=error	-
+aligned	union_inactive	gnu17	clang=error	gcc=error	-
+aligned	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+aligned	union_inactive	c99-pedantic	clang=error	gcc=error	-
+aligned	union_inactive	c11	clang=error	gcc=error	-
+aligned	union_inactive	c23	clang=error	gcc=error	-
+aligned	union_inactive	c23-pedantic	clang=error	gcc=error	-
+aligned	union_float	gnu17	clang=error	gcc=error	-
+aligned	union_float	gnu17-pedantic	clang=error	gcc=error	-
+aligned	union_float	c99-pedantic	clang=error	gcc=error	-
+aligned	union_float	c11	clang=error	gcc=error	-
+aligned	union_float	c23	clang=error	gcc=error	-
+aligned	union_float	c23-pedantic	clang=error	gcc=error	-
+aligned	union_float_inactive	gnu17	clang=error	gcc=error	-
+aligned	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+aligned	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+aligned	union_float_inactive	c11	clang=error	gcc=error	-
+aligned	union_float_inactive	c23	clang=error	gcc=error	-
+aligned	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 alignas	lit	gnu17	clang=ok	gcc=ok	-
 alignas	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 alignas	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -11466,6 +13312,60 @@ alignas	cp_union	c99-pedantic	clang=error	gcc=error	-
 alignas	cp_union	c11	clang=error	gcc=error	-
 alignas	cp_union	c23	clang=error	gcc=error	-
 alignas	cp_union	c23-pedantic	clang=error	gcc=error	-
+alignas	fam	gnu17	clang=error	gcc=error	-
+alignas	fam	gnu17-pedantic	clang=error	gcc=error	-
+alignas	fam	c99-pedantic	clang=error	gcc=error	-
+alignas	fam	c11	clang=error	gcc=error	-
+alignas	fam	c23	clang=error	gcc=error	-
+alignas	fam	c23-pedantic	clang=error	gcc=error	-
+alignas	atomic	gnu17	clang=error	gcc=error	-
+alignas	atomic	gnu17-pedantic	clang=error	gcc=error	-
+alignas	atomic	c99-pedantic	clang=error	gcc=error	-
+alignas	atomic	c11	clang=error	gcc=error	-
+alignas	atomic	c23	clang=error	gcc=error	-
+alignas	atomic	c23-pedantic	clang=error	gcc=error	-
+alignas	atomic_deref	gnu17	clang=error	gcc=error	-
+alignas	atomic_deref	gnu17-pedantic	clang=error	gcc=error	-
+alignas	atomic_deref	c99-pedantic	clang=error	gcc=error	-
+alignas	atomic_deref	c11	clang=error	gcc=error	-
+alignas	atomic_deref	c23	clang=error	gcc=error	-
+alignas	atomic_deref	c23-pedantic	clang=error	gcc=error	-
+alignas	atomic_member	gnu17	clang=error	gcc=error	-
+alignas	atomic_member	gnu17-pedantic	clang=error	gcc=error	-
+alignas	atomic_member	c99-pedantic	clang=error	gcc=error	-
+alignas	atomic_member	c11	clang=error	gcc=error	-
+alignas	atomic_member	c23	clang=error	gcc=error	-
+alignas	atomic_member	c23-pedantic	clang=error	gcc=error	-
+alignas	atomic_read	gnu17	clang=error	gcc=error	-
+alignas	atomic_read	gnu17-pedantic	clang=error	gcc=error	-
+alignas	atomic_read	c99-pedantic	clang=error	gcc=error	-
+alignas	atomic_read	c11	clang=error	gcc=error	-
+alignas	atomic_read	c23	clang=error	gcc=error	-
+alignas	atomic_read	c23-pedantic	clang=error	gcc=error	-
+alignas	union_char	gnu17	clang=error	gcc=error	-
+alignas	union_char	gnu17-pedantic	clang=error	gcc=error	-
+alignas	union_char	c99-pedantic	clang=error	gcc=error	-
+alignas	union_char	c11	clang=error	gcc=error	-
+alignas	union_char	c23	clang=error	gcc=error	-
+alignas	union_char	c23-pedantic	clang=error	gcc=error	-
+alignas	union_inactive	gnu17	clang=error	gcc=error	-
+alignas	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+alignas	union_inactive	c99-pedantic	clang=error	gcc=error	-
+alignas	union_inactive	c11	clang=error	gcc=error	-
+alignas	union_inactive	c23	clang=error	gcc=error	-
+alignas	union_inactive	c23-pedantic	clang=error	gcc=error	-
+alignas	union_float	gnu17	clang=error	gcc=error	-
+alignas	union_float	gnu17-pedantic	clang=error	gcc=error	-
+alignas	union_float	c99-pedantic	clang=error	gcc=error	-
+alignas	union_float	c11	clang=error	gcc=error	-
+alignas	union_float	c23	clang=error	gcc=error	-
+alignas	union_float	c23-pedantic	clang=error	gcc=error	-
+alignas	union_float_inactive	gnu17	clang=error	gcc=error	-
+alignas	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+alignas	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+alignas	union_float_inactive	c11	clang=error	gcc=error	-
+alignas	union_float_inactive	c23	clang=error	gcc=error	-
+alignas	union_float_inactive	c23-pedantic	clang=error	gcc=error	-
 vector_size	lit	gnu17	clang=ok	gcc=ok	-
 vector_size	lit	gnu17-pedantic	clang=ok	gcc=ok	-
 vector_size	lit	c99-pedantic	clang=ok	gcc=ok	-
@@ -11780,3 +13680,57 @@ vector_size	cp_union	c99-pedantic	clang=error	gcc=error	-
 vector_size	cp_union	c11	clang=error	gcc=error	-
 vector_size	cp_union	c23	clang=error	gcc=error	-
 vector_size	cp_union	c23-pedantic	clang=error	gcc=error	-
+vector_size	fam	gnu17	clang=error	gcc=error	-
+vector_size	fam	gnu17-pedantic	clang=error	gcc=error	-
+vector_size	fam	c99-pedantic	clang=error	gcc=error	-
+vector_size	fam	c11	clang=error	gcc=error	-
+vector_size	fam	c23	clang=error	gcc=error	-
+vector_size	fam	c23-pedantic	clang=error	gcc=error	-
+vector_size	atomic	gnu17	clang=error	gcc=error	-
+vector_size	atomic	gnu17-pedantic	clang=error	gcc=error	-
+vector_size	atomic	c99-pedantic	clang=error	gcc=error	-
+vector_size	atomic	c11	clang=error	gcc=error	-
+vector_size	atomic	c23	clang=error	gcc=error	-
+vector_size	atomic	c23-pedantic	clang=error	gcc=error	-
+vector_size	atomic_deref	gnu17	clang=error	gcc=error	-
+vector_size	atomic_deref	gnu17-pedantic	clang=error	gcc=error	-
+vector_size	atomic_deref	c99-pedantic	clang=error	gcc=error	-
+vector_size	atomic_deref	c11	clang=error	gcc=error	-
+vector_size	atomic_deref	c23	clang=error	gcc=error	-
+vector_size	atomic_deref	c23-pedantic	clang=error	gcc=error	-
+vector_size	atomic_member	gnu17	clang=error	gcc=error	-
+vector_size	atomic_member	gnu17-pedantic	clang=error	gcc=error	-
+vector_size	atomic_member	c99-pedantic	clang=error	gcc=error	-
+vector_size	atomic_member	c11	clang=error	gcc=error	-
+vector_size	atomic_member	c23	clang=error	gcc=error	-
+vector_size	atomic_member	c23-pedantic	clang=error	gcc=error	-
+vector_size	atomic_read	gnu17	clang=error	gcc=error	-
+vector_size	atomic_read	gnu17-pedantic	clang=error	gcc=error	-
+vector_size	atomic_read	c99-pedantic	clang=error	gcc=error	-
+vector_size	atomic_read	c11	clang=error	gcc=error	-
+vector_size	atomic_read	c23	clang=error	gcc=error	-
+vector_size	atomic_read	c23-pedantic	clang=error	gcc=error	-
+vector_size	union_char	gnu17	clang=error	gcc=error	-
+vector_size	union_char	gnu17-pedantic	clang=error	gcc=error	-
+vector_size	union_char	c99-pedantic	clang=error	gcc=error	-
+vector_size	union_char	c11	clang=error	gcc=error	-
+vector_size	union_char	c23	clang=error	gcc=error	-
+vector_size	union_char	c23-pedantic	clang=error	gcc=error	-
+vector_size	union_inactive	gnu17	clang=error	gcc=error	-
+vector_size	union_inactive	gnu17-pedantic	clang=error	gcc=error	-
+vector_size	union_inactive	c99-pedantic	clang=error	gcc=error	-
+vector_size	union_inactive	c11	clang=error	gcc=error	-
+vector_size	union_inactive	c23	clang=error	gcc=error	-
+vector_size	union_inactive	c23-pedantic	clang=error	gcc=error	-
+vector_size	union_float	gnu17	clang=error	gcc=error	-
+vector_size	union_float	gnu17-pedantic	clang=error	gcc=error	-
+vector_size	union_float	c99-pedantic	clang=error	gcc=error	-
+vector_size	union_float	c11	clang=error	gcc=error	-
+vector_size	union_float	c23	clang=error	gcc=error	-
+vector_size	union_float	c23-pedantic	clang=error	gcc=error	-
+vector_size	union_float_inactive	gnu17	clang=error	gcc=error	-
+vector_size	union_float_inactive	gnu17-pedantic	clang=error	gcc=error	-
+vector_size	union_float_inactive	c99-pedantic	clang=error	gcc=error	-
+vector_size	union_float_inactive	c11	clang=error	gcc=error	-
+vector_size	union_float_inactive	c23	clang=error	gcc=error	-
+vector_size	union_float_inactive	c23-pedantic	clang=error	gcc=error	-

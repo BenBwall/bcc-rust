@@ -819,7 +819,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 .is_some_and(holds_value)
     }
 
-    fn value_warning(&mut self, group: G, site: SourceVectors, text: &str) {
+    pub(super) fn value_warning(&mut self, group: G, site: SourceVectors, text: &str) {
         let name = self.context.string_cache.intern(text);
         self.spelled_group_diagnostic(
             group,

@@ -837,10 +837,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.literal_storage(e, type_name)
         };
         // §6.5.2.5p1 excludes variable length array types; a pointer to one
-        // is a valid compound literal type.
+        // is a valid compound literal type, and under Clang's rules, which
+        // leave a pointed-to bound variable length, an array of such
+        // pointers too.
+        let clang = self.context.configuration.compiler_identity().rules() == RuleSet::Clang
+            && self.context.configuration.folds_exceptional_constants();
         if !self.types.unanalyzed(ty)
             && ((matches!(self.types.nodes[ty.index], TypeKind::Array(..))
-                && self.variably_modified(ty))
+                && if clang {
+                    self.clang_variable_array(ty)
+                } else {
+                    self.variably_modified(ty)
+                })
                 || (!self.complete_object(ty)
                     && !matches!(
                         self.types.nodes[ty.index],

@@ -116,10 +116,32 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// the expression is none, which `-pedantic` reports.
     /// C99: §6.7.8 paragraph 6, p. 125; PDF p. 137; §6.6 paragraph 10,
     /// p. 96; PDF p. 108.
+    /// Clang warns of an old-style field designator (`x: 1`) by default
+    /// (`ext_gnu_old_style_field_designator`, `-Wgnu-designator`); GCC under
+    /// `-Wpedantic`, which the parser reports.
+    /// GNU extension: GCC manual, "Designated Initializers".
+    fn report_old_style_designator(&mut self, kind: DesignatorType<'tu>) {
+        if let DesignatorType::GnuField(name) = kind
+            && self.context.configuration.compiler_identity().rules()
+                == crate::configuration::RuleSet::Clang
+        {
+            self.value_warning(
+                crate::configuration::DiagnosticGroup::GnuDesignator,
+                name.source_vectors,
+                "use of GNU old-style field designator extension",
+            );
+        }
+    }
+
     fn designator_index(&mut self, expression: &'tu Expression<'tu>) -> Option<u64> {
         let info = self.expression_info(expression);
         if info.ice {
             return info.integer.and_then(Integer::to_u64);
+        }
+        // A designator's index must have integer type before its value is
+        // read: an atomic object is none, as measured on Clang 23.
+        if matches!(self.types.nodes[info.ty.index], TypeKind::Atomic(_)) {
+            return None;
         }
         let value = self.clang_constant_fold(expression)?;
         if !self.tainted {
@@ -512,6 +534,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             // through that member (C11 §6.7.2.1p13).
                             let mut path = ArenaVec::new_in(self.scratch);
                             let mut lower = None;
+                            self.report_old_style_designator(designator.kind);
                             let index = match designator.kind {
                                 | DesignatorType::Array(expression) => {
                                     let info = self.expression_info(expression.expression());
@@ -2662,15 +2685,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             );
         }
         // GCC folds a static const, non-volatile integer object's constant
-        // initializer where its value is read in GNU modes; Clang reads none
-        // of a declaration it refused.
-        let refused = self.context.configuration.compiler_identity().rules()
-            == crate::configuration::RuleSet::Clang
-            && self
-                .unread_initializers
-                .contains(&std::ptr::from_ref(initializer).addr());
-        if !refused
-            && binding.duration == Duration::Static
+        // initializer where its value is read in GNU modes.
+        if binding.duration == Duration::Static
             && ty.qualifiers.contains(TypeQualifiers::CONST)
             && !ty.qualifiers.contains(TypeQualifiers::VOLATILE)
             && let Some((bits, signed)) = self.integer_type(ty)

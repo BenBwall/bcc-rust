@@ -1255,12 +1255,19 @@ fn gnu_designation_forms_preserve_syntax_and_extension_policy() {
                 CompilerConfiguration::new(CStandard::C17, policy).with_gnu_extensions(true),
                 |p| {
                     assert_eq!(parser_errors(p).count(), 0, "{source}: {:?}", p.errors);
+                    // Under Clang's rules the old-style field designator is
+                    // reported by semantic analysis (`-Wgnu-designator`).
+                    let parser_reports = if designator_source == "x:" {
+                        0
+                    } else {
+                        extension_count
+                    };
                     assert_eq!(
                         p.errors.len(),
                         if policy == ExtensionPolicy::Allow {
                             0
                         } else {
-                            extension_count
+                            parser_reports
                         }
                     );
                     let designation = p
@@ -1321,9 +1328,12 @@ fn old_field_designator_keeps_nested_statement_expression_values() {
                 CompilerConfiguration::new(CStandard::C17, policy).with_gnu_extensions(true),
                 |p| {
                     assert_eq!(parser_errors(p).count(), 0, "{source}: {:?}", p.errors);
+                    // The statement expression's report; the old-style field
+                    // designator's comes from semantic analysis under Clang's
+                    // rules (`-Wgnu-designator`).
                     assert_eq!(
                         p.errors.len(),
-                        usize::from(policy != ExtensionPolicy::Allow) * 2
+                        usize::from(policy != ExtensionPolicy::Allow)
                     );
                     let designation = p.parser.syntax.iter::<Designation<'_>>().next().unwrap();
                     assert!(!designation.recovered);

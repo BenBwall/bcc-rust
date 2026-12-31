@@ -24,28 +24,46 @@
 
 use super::{
     Analyzer,
+    ArrayBound,
     BindingKind,
     BindingOrigin,
     ExpressionInfo,
     Integer,
     emission::Value,
     expressions::ConstantFolding,
+    types::{
+        TypeId,
+        TypeKind,
+    },
 };
 use crate::{
     builtins::BuiltinId,
     configuration::CStandard,
     translation_phases::{
         SourceVectors,
-        parsing::syntax::{
-            BinaryOperator as B,
-            Expression,
-            ExpressionType as E,
-            UnaryOperator as U,
+        parsing::{
+            declaration_syntax::{
+                DeclarationSpecifiers,
+                Declarator,
+            },
+            syntax::{
+                BinaryOperator as B,
+                Expression,
+                ExpressionType as E,
+                StorageClass,
+                UnaryOperator as U,
+            },
         },
         preprocessing::KeywordTokenType,
     },
     util::bump::ArenaVec,
 };
+
+/// The deepest derivation chain (pointers, arrays, functions) on which
+/// Clang's fold of a variably modified type is measured (the declarator
+/// table of `scripts/clang_constant_table.py`); a deeper type keeps
+/// `main`'s folds.
+const FOLDED_DEPTH: usize = 4;
 
 /// What Clang's evaluation finds for an integer expression.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -227,8 +245,40 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// C99: §6.6 paragraph 10, p. 96; PDF p. 108.
     pub(super) fn clang_fold_note(&self, e: &'tu Expression<'tu>) -> Option<SourceVectors> {
         let mut work = ArenaVec::new_in(self.scratch);
-        work.push(e);
-        while let Some(e) = work.pop() {
+        // The root's own read of an element or a member notes nothing, as
+        // measured on Clang 23 (`(s[1])` is reported where the root begins,
+        // `(s[1] + s[2])` at the element); the reads inside it may.
+        let mut root = e;
+        while let E::Parenthesized { expression } = root.kind {
+            root = expression;
+        }
+        if matches!(
+            root.kind,
+            E::DirectMember { .. }
+                | E::IndirectMember { .. }
+                | E::Binary {
+                    operator: B::Subscript,
+                    ..
+                }
+        ) {
+            let mut parts = ArenaVec::new_in(self.scratch);
+            self.place_reads(root, &mut parts);
+            work.extend(parts.iter().map(|&part| (part, None)));
+        } else {
+            work.push((e, None));
+        }
+        self.notes_in(work)
+    }
+
+    /// The first read [`Self::clang_fold_note`] finds in `work`, each item an
+    /// operand and where the parentheses around it begin: Clang converts the
+    /// parenthesized operand, so a read is noted there.
+    fn notes_in(
+        &self,
+        mut work: ArenaVec<'_, (&'tu Expression<'tu>, Option<SourceVectors>)>,
+    ) -> Option<SourceVectors> {
+        while let Some((e, paren)) = work.pop() {
+            let site = paren.unwrap_or(e.source_vectors);
             // A query, and a `?:` on one, is evaluated apart, noting nothing
             // (`FoldConstant`).
             if self.constant_query_call(e) {
@@ -236,7 +286,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             }
             match e.kind {
                 | E::Conditional(c) if self.constant_query_condition(c.condition_expression) => {},
-                | E::Parenthesized { expression } => work.push(expression),
+                | E::Parenthesized { expression } => work.push((expression, Some(site))),
                 | E::Identifier(_) => {
                     let info = self.expression_info(e);
                     if info
@@ -244,26 +294,35 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         .is_some_and(|binding| self.bindings[binding].kind == BindingKind::Object)
                         && !matches!(
                             self.types.nodes[self.types.non_atomic(info.ty).index],
-                            super::types::TypeKind::Array(..)
+                            TypeKind::Array(..)
                         )
                         && self.integer_type(info.ty).is_none()
                     {
-                        return Some(e.source_vectors);
+                        return Some(site);
                     }
                 },
-                // A compound literal's element or member notes nothing; its
-                // indices may.
-                | E::DirectMember { .. }
-                | E::Binary {
-                    operator: B::Subscript,
-                    ..
-                } if self.compound_literal_place(e, &mut work) => {},
+                // Designating the place reads first (a pointer, an index);
+                // then reading it notes a declared object's element or
+                // member, but not a compound literal's or a string's.
                 | E::DirectMember { .. }
                 | E::IndirectMember { .. }
                 | E::Binary {
                     operator: B::Subscript,
                     ..
-                } => return Some(e.source_vectors),
+                } => {
+                    let mut parts = ArenaVec::new_in(self.scratch);
+                    self.place_reads(e, &mut parts);
+                    for &part in parts.iter().rev() {
+                        let mut inner = ArenaVec::new_in(self.scratch);
+                        inner.push((part, None));
+                        if let Some(note) = self.notes_in(inner) {
+                            return Some(note);
+                        }
+                    }
+                    if self.declared_place(e) {
+                        return Some(site);
+                    }
+                },
                 // An address, or an operand not evaluated, reads nothing.
                 | E::Unary {
                     operator: U::AddressOf,
@@ -276,7 +335,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 }
                 | E::Cast {
                     operand_expression, ..
-                } => work.push(operand_expression),
+                } => work.push((operand_expression, None)),
                 | E::Binary {
                     operator,
                     left_expression,
@@ -299,17 +358,17 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             .float_semantics(self.expression_info(right_expression).ty)
                             .is_some()
                     {
-                        work.push(left_expression);
-                        work.push(right_expression);
+                        work.push((left_expression, None));
+                        work.push((right_expression, None));
                     } else {
-                        work.push(right_expression);
-                        work.push(left_expression);
+                        work.push((right_expression, None));
+                        work.push((left_expression, None));
                     }
                 },
                 | E::Conditional(c) | E::OmittedConditional(c) => {
-                    work.push(c.else_expression);
-                    work.push(c.then_expression);
-                    work.push(c.condition_expression);
+                    work.push((c.else_expression, None));
+                    work.push((c.then_expression, None));
+                    work.push((c.condition_expression, None));
                 },
                 // `strlen` reads the string its argument points to: a
                 // literal's characters are no object, any other's are.
@@ -325,23 +384,242 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     {
                         return Some(argument.source_vectors);
                     },
-                | E::Call { arguments, .. } => work.extend(arguments.iter().rev().copied()),
+                | E::Call { arguments, .. } =>
+                    work.extend(arguments.iter().rev().map(|&argument| (argument, None))),
                 | _ => {},
             }
         }
         None
     }
 
-    /// Whether `e`, an element or member place, lies in a compound literal,
-    /// whose reads Clang's evaluation does not note; its subscripts' indices
-    /// are pushed on `work` then.
-    /// C99: §6.5.2.5 paragraph 5, p. 75; PDF p. 87.
-    fn compound_literal_place(
+    /// The type `ty`, a variably modified type that a declaration at `site`
+    /// declares, as Clang leaves it: where Clang folds such a type
+    /// (`Sema::tryToFixVariablyModifiedVarType`), folded whole with a warning
+    /// at `site`, or unchanged, variable length; `attempt` says whether the
+    /// declaration is such a place. A type deeper than the measured shapes
+    /// ([`FOLDED_DEPTH`]) keeps `main`'s folds instead.
+    /// C99: §6.7.5.2 paragraphs 2 and 4, pp. 116-117; PDF pp. 128-129;
+    /// §6.6 paragraph 10, p. 96; PDF p. 108.
+    pub(super) fn clang_fix_type(
+        &mut self,
+        ty: TypeId,
+        attempt: bool,
+        site: SourceVectors,
+    ) -> TypeId {
+        if self.deferred_bounds.is_empty() || !self.types.variably_modified(ty) {
+            return ty;
+        }
+        if self.derivation_depth(ty) > FOLDED_DEPTH {
+            return self.main_folded_type(ty);
+        }
+        if !attempt {
+            return ty;
+        }
+        match self.clang_fixed_type(ty, site) {
+            | Some(fixed) => {
+                self.error(super::SemanticErrorKind::FoldedArrayBound, site, None, None);
+                fixed
+            },
+            | None => ty,
+        }
+    }
+
+    /// [`Self::clang_fix_type`] of the type `ty` that declarator `d` declares
+    /// with specifiers `s`, `initialized` or not: Clang folds the variably
+    /// modified type of an object with linkage, and a variable length array
+    /// of static storage or with an initializer (`CheckVariableDeclarationType`
+    /// and the initialization of an array), and a file-scope typedef's;
+    /// never a function's.
+    /// C99: §6.7.5.2 paragraph 2, p. 116; PDF p. 128; §6.7.8 paragraph 3,
+    /// p. 125; PDF p. 137.
+    pub(super) fn declared_fold(
+        &mut self,
+        d: Declarator<'tu>,
+        s: DeclarationSpecifiers<'tu>,
+        initialized: bool,
+        ty: TypeId,
+    ) -> TypeId {
+        if self.deferred_bounds.is_empty()
+            || super::functions::function_derivation(d, self.scratch).is_some()
+        {
+            return ty;
+        }
+        let storage = s.storage_class;
+        let attempt = if storage == Some(StorageClass::Typedef) {
+            self.scope == 0
+        } else {
+            let linkage = self.scope == 0 || storage == Some(StorageClass::Extern);
+            let global = linkage || storage == Some(StorageClass::Static);
+            linkage || (self.clang_variable_array(ty) && (global || initialized))
+        };
+        let site = d
+            .identifier()
+            .map_or(d.source_vectors, |name| name.source_vectors);
+        self.clang_fix_type(ty, attempt, site)
+    }
+
+    /// Clang's `TryToFixInvalidVariablyModifiedType`: through pointers, each
+    /// variable length array's bound folded, its element's too where that is
+    /// variably modified; any other derivation (an array of constant size, a
+    /// function) leaves no value. A negative or unevaluated bound has none
+    /// ([`Self::deferred_bounds`]).
+    fn clang_fixed_type(&mut self, ty: TypeId, site: SourceVectors) -> Option<TypeId> {
+        let kind = match self.types.nodes[ty.index] {
+            | TypeKind::Pointer(pointee) =>
+                TypeKind::Pointer(self.clang_fixed_type(pointee, site)?),
+            // An array whose element has no constant size is variable
+            // length to Clang too (`BuildArrayType`), its own size constant.
+            | TypeKind::Array(element, bound @ ArrayBound::Constant(_))
+                if self.clang_variable_array(element) =>
+                TypeKind::Array(self.clang_fixed_type(element, site)?, bound),
+            | TypeKind::Array(element, ArrayBound::Variable(index)) => {
+                let bound = self.types.runtime_bounds[index];
+                let deferred = *self
+                    .deferred_bounds
+                    .get(&std::ptr::from_ref(bound).addr())?;
+                let element = if self.types.variably_modified(element) {
+                    self.clang_fixed_type(element, site)?
+                } else {
+                    element
+                };
+                if !self.validate_array_size(element, i128::from(deferred.size), site) {
+                    return None;
+                }
+                TypeKind::Array(element, ArrayBound::Constant(deferred.size))
+            },
+            | _ => return None,
+        };
+        Some(TypeId {
+            index: self.types.intern(kind).index,
+            ..ty
+        })
+    }
+
+    /// `ty` with the bounds `main` folds ([`DeferredBound::main_folds`]),
+    /// each reported where `main` reports it.
+    fn main_folded_type(&mut self, ty: TypeId) -> TypeId {
+        let kind = match self.types.nodes[ty.index] {
+            | TypeKind::Pointer(pointee) => TypeKind::Pointer(self.main_folded_type(pointee)),
+            | TypeKind::Array(element, bound) => {
+                let element = self.main_folded_type(element);
+                let bound = match bound {
+                    | ArrayBound::Variable(index) => {
+                        let expression = self.types.runtime_bounds[index];
+                        match self
+                            .deferred_bounds
+                            .get(&std::ptr::from_ref(expression).addr())
+                            .copied()
+                        {
+                            | Some(deferred) if deferred.main_folds => {
+                                self.error(
+                                    super::SemanticErrorKind::FoldedArrayBound,
+                                    deferred.source,
+                                    None,
+                                    None,
+                                );
+                                ArrayBound::Constant(deferred.size)
+                            },
+                            | _ => bound,
+                        }
+                    },
+                    | bound => bound,
+                };
+                TypeKind::Array(element, bound)
+            },
+            | _ => return ty,
+        };
+        TypeId {
+            index: self.types.intern(kind).index,
+            ..ty
+        }
+    }
+
+    /// Whether `e` reads an object whose declaration reported an error
+    /// ([`Self::erred_bindings`]).
+    pub(super) fn reads_erred_binding(&self, e: &'tu Expression<'tu>) -> bool {
+        if self.erred_bindings.is_empty() {
+            return false;
+        }
+        let mut work = ArenaVec::new_in(self.scratch);
+        work.push(e);
+        while let Some(e) = work.pop() {
+            match e.kind {
+                | E::Identifier(_) => {
+                    if self
+                        .expression_info(e)
+                        .binding
+                        .is_some_and(|binding| self.erred_bindings.contains(&binding))
+                    {
+                        return true;
+                    }
+                },
+                | E::Parenthesized { expression } => work.push(expression),
+                | E::Unary {
+                    operand_expression, ..
+                }
+                | E::Cast {
+                    operand_expression, ..
+                } => work.push(operand_expression),
+                | E::Binary {
+                    left_expression,
+                    right_expression,
+                    ..
+                } => {
+                    work.push(left_expression);
+                    work.push(right_expression);
+                },
+                | E::Conditional(c) | E::OmittedConditional(c) => {
+                    work.push(c.condition_expression);
+                    work.push(c.then_expression);
+                    work.push(c.else_expression);
+                },
+                | E::DirectMember {
+                    base_expression, ..
+                }
+                | E::IndirectMember {
+                    base_expression, ..
+                } => work.push(base_expression),
+                | E::Call { arguments, .. } => work.extend(arguments.iter().copied()),
+                | _ => {},
+            }
+        }
+        false
+    }
+
+    /// Whether `ty` is an array of no constant size, Clang's variable length
+    /// array: its bound is no constant, or its element is such an array.
+    /// C99: §6.7.5.2 paragraph 4, pp. 116-117; PDF pp. 128-129.
+    pub(super) fn clang_variable_array(&self, mut ty: TypeId) -> bool {
+        loop {
+            match self.types.nodes[ty.index] {
+                | TypeKind::Array(_, ArrayBound::Variable(_)) => return true,
+                | TypeKind::Array(element, _) => ty = element,
+                | _ => return false,
+            }
+        }
+    }
+
+    /// How many pointer, array and function derivations `ty` has.
+    fn derivation_depth(&self, mut ty: TypeId) -> usize {
+        let mut depth = 0;
+        loop {
+            ty = match self.types.nodes[ty.index] {
+                | TypeKind::Pointer(next) | TypeKind::Array(next, _) => next,
+                | TypeKind::Function { result, .. } => result,
+                | _ => return depth,
+            };
+            depth += 1;
+        }
+    }
+
+    /// Pushes on `work` what designating the place `e` reads: its indices,
+    /// and the pointer it reads through, if any.
+    /// C99: §6.5.2.1 paragraph 2, p. 70; PDF p. 82.
+    fn place_reads(
         &self,
         mut e: &'tu Expression<'tu>,
         work: &mut ArenaVec<'_, &'tu Expression<'tu>>,
-    ) -> bool {
-        let mark = work.len();
+    ) {
         loop {
             match e.kind {
                 | E::Parenthesized { expression } => e = expression,
@@ -355,13 +633,52 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 } => {
                     let (array, index) = self.subscript_base(left_expression, right_expression);
                     work.push(index);
+                    if !matches!(
+                        self.types.nodes
+                            [self.types.non_atomic(self.expression_info(array).ty).index],
+                        TypeKind::Array(..)
+                    ) {
+                        work.push(array);
+                        return;
+                    }
                     e = array;
                 },
-                | E::CompoundLiteral { .. } => return true,
-                | _ => {
-                    work.truncate(mark);
-                    return false;
+                | E::Unary {
+                    operator: U::Indirection,
+                    operand_expression,
+                } => {
+                    work.push(operand_expression);
+                    return;
                 },
+                | E::IndirectMember {
+                    base_expression, ..
+                } => {
+                    work.push(base_expression);
+                    return;
+                },
+                | _ => return,
+            }
+        }
+    }
+
+    /// Whether the element or member place `e` lies in a declared object
+    /// (not in a compound literal or a string literal), or is read through
+    /// a pointer.
+    /// C99: §6.5.2.5 paragraph 5, p. 75; PDF p. 87.
+    fn declared_place(&self, mut e: &'tu Expression<'tu>) -> bool {
+        loop {
+            match e.kind {
+                | E::Parenthesized { expression } => e = expression,
+                | E::DirectMember {
+                    base_expression, ..
+                } => e = base_expression,
+                | E::Binary {
+                    operator: B::Subscript,
+                    left_expression,
+                    right_expression,
+                } => e = self.subscript_base(left_expression, right_expression).0,
+                | E::CompoundLiteral { .. } | E::StringLiteral(_) => return false,
+                | _ => return true,
             }
         }
     }
@@ -693,7 +1010,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if let E::Identifier(_) = operand.kind
             && matches!(
                 self.types.nodes[self.expression_info(operand).ty.index],
-                super::types::TypeKind::Pointer(_)
+                TypeKind::Pointer(_)
             )
             && !self.may_fold(operand)
         {
@@ -753,7 +1070,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     fn pointer_typed(&self, e: &'tu Expression<'tu>) -> bool {
         matches!(
             self.types.nodes[self.types.non_atomic(self.expression_info(e).ty).index],
-            super::types::TypeKind::Pointer(_)
+            TypeKind::Pointer(_)
         )
     }
 
@@ -796,9 +1113,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return None;
         }
         let ty = self.expression_info(array).ty;
-        let super::types::TypeKind::Array(element, super::ArrayBound::Constant(_)) =
-            self.types.nodes[ty.index]
-        else {
+        let TypeKind::Array(element, ArrayBound::Constant(_)) = self.types.nodes[ty.index] else {
             return None;
         };
         let size = i128::from(self.types.layout(ty)?.size);
