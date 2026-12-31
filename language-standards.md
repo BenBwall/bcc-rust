@@ -4140,8 +4140,10 @@ Clang 23:
   line's features. Each function declared while a list is in force reads
   it as a `target` attribute before its own, as GCC's `decl_attributes`
   does, one pragma at a time: GCC settles the options after each pragma
-  and each attribute, so a feature one brought by default (POPCNT and
-  CRC32 with SSE4.2) stays on after a later `no-sse4.2`. A pragma or a
+  and each attribute, so in bcc a feature one brought by default (POPCNT
+  and CRC32 with SSE4.2) stays on after a later pragma's `no-sse4.2`,
+  where GCC 14 drops POPCNT there and calls `__popcountdi2` (an open
+  item, 2026-12-30). A pragma or a
   redeclaration's `target` whose options come out as the command line's
   changes nothing: `target("rdrnd")` and then `target("no-rdrnd")` leaves
   RDRAND on, and a redeclaration in a `no-rdrnd` region keeps the earlier
@@ -7643,10 +7645,63 @@ which its `arch=` refuses, those its `-march=` macros name.
   `#pragma GCC target("arch=haswell,no-sse4.2")`; GCC's `knl` and `knm` have
   EVEX512 only by default with AVX512F, so `-mno-avx512f` (or anything AVX512F
   needs) drops `__EVEX512__` there, while `skylake-avx512` and later keep it
-  as GCC does. Under Clang, CRC32 is the processor's own and stays. The macros of features bcc has no
-  intrinsics for (`__INVPCID__`, `__SGX__`, `__AVX512FP16__` and others
-  the fixture lists after `|`) stay undefined, as for `-march=native`
-  since 2026-12-04. LLVM keeps the generic `x86-64` processor and receives
+  as GCC does. Under Clang, CRC32 is the processor's own and stays. A
+  feature macro is defined only where everything it gates works as in the
+  reference (2026-12-29): the intrinsics and builtins its headers give
+  under it, the code it changes, and every `-mno-` and `no-` spelling that
+  clears it. The 71 feature macros that fall short are the recorded gaps
+  of `x86_processors/macro-gaps.list`, each with its reason: the headers
+  whose intrinsics bcc lacks (`__SSE4A__` and `ammintrin.h`, `__PKU__` and
+  `pkuintrin.h`, `__AVX512FP16__` and `avx512fp16intrin.h`, the AMX,
+  AVX10, Key Locker and 3DNow! families), `__PRFCHW__` (bcc lowers
+  `__builtin_prefetch` to nothing and has no `_m_prefetchw`),
+  `__UINTR__` (GCC's handlers return with `uiret` under it, which bcc gives
+  with `-muintr` alone; an explicit `-muintr` to the GNU drivers still
+  defines it, as both references do), GCC's `__ABM__` (which GCC keeps after
+  `-mno-lzcnt`, so code it gates calls `_lzcnt_u32` where bcc refuses it)
+  and Clang's APX macros (`__APX_F__`, `__EGPR__` and the rest, whose
+  `-mapx-features=` and `-mno-apx-features=` bcc does not take). They stay
+  undefined, as for `-march=native` (GCC's `__ABM__` and both compilers'
+  `__PRFCHW__` on an AMD host), and the tests compare every other feature
+  macro exactly and fail when the gaps grow or shrink. Five gaps no
+  processor brings are recorded with the options the reference defines
+  them with, which the measurement script checks against the reference:
+  `__RTM__`, `__RAOINT__`, GCC's `__AVX10_1_256__` and Clang's `__CF__`
+  (`-mrtm`, `-mraoint`, `-mavx10.1`, `-mapx-features=cf`, options bcc
+  refuses), and Clang's `__AVX10_2_512__` (`-march=novalake -mno-adx`).
+  Open items in the option handling, as on main (2026-12-30): bcc's
+  command line and drivers implement `-mno-F` only for the 45 features of
+  the command line. The GNU drivers take the `-mno-` options of the
+  others without a warning, and such an option cancels only an earlier
+  `-mF` on the same command line (`-muintr -mno-uintr` defines no
+  `__UINTR__`, as in both references): it takes nothing from the
+  processor, so `-march=diamondrapids -mno-apxf` is taken without effect
+  (a plain function gets LLVM's generic x86-64 target machine with no APX
+  in its feature string either way), and `-mno-amx-tile`, `-mno-uintr`
+  and their kind leave the processor's feature on. bcc's own command
+  line refuses those options and GCC 14's Xeon Phi ones
+  (`-mno-avx512er`), and Clang's personality `-mno-3dnow`, which the
+  references take; `--gcc-mode` ignores a `-mG` bcc does not
+  implement (`-mabm`) with a warning wherever it stands, where
+  `--compiler-identity=gcc` refuses it and GCC 14 takes it; clang-cl leaves
+  `__MMX__` defined after `-mno-mmx`, where clang-cl removes it, and the
+  GNU drivers give LLVM MMX after it; bcc refuses `-mno-sse`, `-mno-sse2`,
+  `-mno-fxsr` and `-mno-80387`, whose baseline its code uses; `--gcc-mode`
+  takes GCC 15's `-mavx10.2` and `-mamx-fp8` with a warning that it
+  ignores them, which GCC 14 refuses (as `--compiler-identity=gcc` does),
+  and bcc accepts `-mevex512` under Clang's identity, which Clang 23
+  refuses; under GCC's
+  rules `-march=knl -mno-f16c` keeps F16C in LLVM (which AVX-512
+  Foundation implies there) and converts `_Float16` with `vcvtps2ph`, where
+  GCC 14 calls `__truncsfhf2`; and bcc widens `_Float16` to `double`
+  through `float` where GCC calls `__extendhfdf2`, which gives the same
+  value. A measured model of each compiler's option processing is to
+  replace these (`agent/x86-option-order`). The other macros among those GCC and
+  Clang define with these options and others (`__SEG_FS`, `__SEG_GS`,
+  `__code_model_small__`, `__CET__`, `_SOFT_FLOAT`, `__CX16__`,
+  `__SAHF__`, `__pentium4__`, `__FP_FAST_FMAL`, `__FP_FAST_FMAF64x`)
+  follow the target, the code model or options other than the processor's,
+  and are outside these comparisons. LLVM keeps the generic `x86-64` processor and receives
   the features: bcc has no tuning model, so code is scheduled for no
   processor in particular.
 - **Processor macros.** Clang's `-march=` replaces the target's `__k8`,
@@ -7718,8 +7773,19 @@ which its `arch=` refuses, those its `-march=` macros name.
   brought by default stays (`-march=haswell` with `#pragma GCC
   target("no-sse4.2")` keeps `__CRC32__`, `-march=knl` with `no-avx512f`
   keeps `__EVEX512__`), while `target("arch=NAME,no-FEATURE")` takes from
-  `arch=NAME` what GCC's does, for every feature GCC's `target` takes and
-  over every feature macro. A processor's feature that GCC gives it only as
+  `arch=NAME` what GCC's does, for every name GCC's `target` takes in its
+  `no-` form, the value forms GCC lists (`fpmath=387`,
+  `prefer-vector-width=256`) and every feature macro but the recorded gaps;
+  the names come from GCC's own `--help=target` (2026-12-27), so `no-abm`,
+  `no-sse4a`, `no-3dnow` and the options that choose code
+  (`no-align-stringops`) are measured too, and bcc reports GCC's error
+  where GCC refuses (`no-default`, `no-general-regs-only`); the unit test
+  that compares bcc with `gcc-pragma.list` skips GCC's `no-sse4` cells,
+  which the fixture keeps, a recorded gap: GCC 14 reads it in a
+  `target` or pragma as `sse4` (its `OPT_msse4` handler ignores the
+  negation) and emits `popcnt` and `crc32` there, while bcc turns SSE4.1
+  off as `-mno-sse4` does on GCC's command line and `no-sse4` under Clang
+  (2026-12-30). A processor's feature that GCC gives it only as
   another feature's default goes with that feature (2026-12-27):
   `arch=amdfam10,no-abm` has no LZCNT or POPCNT, `arch=bdver4,no-abm` no
   LZCNT, as in GCC 14, where bcc kept both and handed LLVM `+lzcnt`.
