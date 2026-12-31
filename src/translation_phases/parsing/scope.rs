@@ -50,30 +50,40 @@ pub(super) struct ScopeStack<'p> {
     /// The file-scope names whose latest declaration is a typedef, indexed
     /// by string-cache ID. A file-scope ordinary declaration of the name
     /// removes it.
-    file_typedefs:               RegionBitSet,
+    file_typedefs: RegionBitSet,
     /// Nested scopes, with the innermost scope last.
-    pub(super) nested_scopes:    ArenaVec<'p, Scope>,
+    pub(super) nested_scopes: ArenaVec<'p, Scope>,
     /// Bindings of every open nested scope in the order they were made, so a
     /// scope's bindings follow those of the scopes enclosing it.
-    bindings:                    ArenaVec<'p, Binding>,
+    bindings: ArenaVec<'p, Binding>,
     /// The innermost nested binding of each name that has one, as an index
     /// into `bindings`, so a lookup costs one probe however many scopes are
     /// open.
-    innermost:                   ArenaMap<'p, StringCacheId, usize>,
+    innermost: ArenaMap<'p, StringCacheId, usize>,
     /// Records of prototype scopes whose bindings outlive the scope for a
     /// possible function definition (C99 §6.2.1p4).
-    retained_prototypes:         ArenaVec<'p, RetainedPrototype>,
+    retained_prototypes: ArenaVec<'p, RetainedPrototype>,
     /// Bindings referenced by `retained_prototypes`.
-    retained_names:              ArenaVec<'p, (StringCacheId, NameClass)>,
+    retained_names: ArenaVec<'p, (StringCacheId, NameClass)>,
     /// Whether selection and iteration statements form blocks of their
     /// own, as since C99; in C90 and C95 their bindings belong to the
     /// enclosing block.
     pub(super) statement_blocks: bool,
+    /// The names some declaration binds in a nested scope, indexed by
+    /// string-cache ID, when [`Self::records_nested_names`] asks for them:
+    /// every ordinary binding outside file scope passes through
+    /// [`Self::publish_nested`], so no declaration escapes it, wherever in
+    /// the grammar it stands (C99 §6.2.1p4: a declaration in a block or a
+    /// parameter list has block or prototype scope).
+    nested_names: RegionBitSet,
+    /// Whether to record [`Self::nested_names`]: under GCC's identity only,
+    /// which reads them (`ParsedTranslationUnit::declared_outside_file_scope`).
+    pub(super) records_nested_names: bool,
     #[cfg(test)]
-    pub(super) trace:            ScopeTrace,
+    pub(super) trace: ScopeTrace,
     /// Hash-map probes made by name lookups, for complexity regression tests.
     #[cfg(test)]
-    pub(super) lookup_probes:    std::cell::Cell<usize>,
+    pub(super) lookup_probes: std::cell::Cell<usize>,
 }
 
 impl ScopeStack<'_> {
@@ -299,6 +309,9 @@ impl<'p> ScopeStack<'p> {
     }
 
     fn publish_nested(&mut self, name: StringCacheId, class: NameClass) -> bool {
+        if self.records_nested_names {
+            self.nested_names.insert(file_scope_index(name));
+        }
         let depth =
             u32::try_from(self.nested_scopes.len()).expect("scope nesting depth exceeds u32::MAX");
         let index = self.bindings.len();
@@ -375,6 +388,11 @@ impl<'p> ScopeStack<'p> {
         found.is_some()
     }
 
+    /// The names recorded as bound in a nested scope, leaving none behind.
+    pub(super) fn take_nested_names(&mut self) -> RegionBitSet {
+        std::mem::take(&mut self.nested_names)
+    }
+
     /// No parameter list from a completed external declaration can belong to
     /// a later function definition.
     pub(super) fn clear_retained_bindings(&mut self) {
@@ -392,6 +410,8 @@ impl<'p> ScopeStack<'p> {
             retained_prototypes:        ArenaVec::new_in(arena),
             retained_names:             ArenaVec::new_in(arena),
             statement_blocks:           true,
+            nested_names:               RegionBitSet::new(),
+            records_nested_names:       false,
             #[cfg(test)]
             trace:                      ScopeTrace::new(),
             #[cfg(test)]
