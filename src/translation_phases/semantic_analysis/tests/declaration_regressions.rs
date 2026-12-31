@@ -434,7 +434,11 @@ fn bit_field_cursor_overflow_rejects_layout_and_preserves_following_binding() {
             assert_eq!(errors.len(), 1, "{errors:?}");
             assert!(matches!(
                 errors[0],
-                TranslationError::Semantic(e) if e.kind == SemanticErrorKind::ObjectTooLarge
+                // Clang's limit refuses the array itself, GCC's the record.
+                TranslationError::Semantic(e) if matches!(
+                    e.kind,
+                    SemanticErrorKind::ObjectTooLarge | SemanticErrorKind::ObjectTooLargeForClang
+                )
             ));
             let tag = unit
                 .types
