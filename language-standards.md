@@ -4767,7 +4767,7 @@ when they are written. A copy of them onto a function is the written
 attribute's (nothing more); from a function pointer or onto a member it is
 refused under the closed-world rule.
 
-In a unit that spells `copy` written attributes behave as on main under
+In a unit with a `copy` attribute written attributes behave as on main under
 both identities ([GCC's order](#gccs-order-for-noreturn-2026-12-28) leaves
 such a unit alone). Follow-ups, each refused when copied: GCC gives a GNU
 `noreturn` after the `*` nearest a function declarator to that function
@@ -5211,17 +5211,27 @@ treat the call as free of side effects.
 
 The measured world, which bcc checks declaration by declaration:
 
-- the unit spells no `copy` (GCC's `copy` applies the source's attributes in
-  an order of its own, which the table does not measure: in such a unit,
-  `copy` included, bcc behaves exactly as before);
+- no attribute named `copy` is parsed in the unit (`copy` or `__copy__`, in
+  any syntax or with any prefix, after preprocessing: GCC's `copy` applies the
+  source's attributes in an order of its own, which the table does not
+  measure, so in such a unit, `copy` included, bcc behaves exactly as
+  before). The word in an unused macro, a comment or a string does not
+  count: glibc's `<sys/cdefs.h>` defines `__attribute_copy__` with
+  `__copy__`, and none of the 213 headers under `/usr/include` (with and
+  without `_GNU_SOURCE`) expands it, so units that include them stay inside.
+  Nor do a standard attribute's arguments hold braces, which the parser keeps
+  as balanced tokens without parsing what they hold, and the unit had no
+  error before analysis;
 - the storage class is none or `extern`, without `inline`, the type
   specifier is one of the basic types the `result.` cases measure (not a
   typedef name, `__typeof__`, `_Complex`, structure, union or
   enumeration), and the only qualifier, among the specifiers or after a
   `*`, is `const`;
-- the declarator is pointers, the name and a parameter list of basic types or
-  pointers to them without attributes: no parentheses, arrays, standard
-  lists after the name or the parameters, or assembler label;
+- the declarator is pointers, the name and a parameter list the `param.`
+  cases measure: basic types, `const`, `volatile` or `_Atomic`, and
+  pointers to them, `const` or `restrict`, without attributes, and `...`,
+  `(...)`, `()` and `(void)`; no parentheses, arrays, standard lists after
+  the name or the parameters, or assembler label;
 - GNU lists among the specifiers, after a `*` and after the declarator, and a
   leading standard list, each attribute in a spelling the table measures:
   GNU `x` or `__x__`, `[[gnu::x]]`, and `[[noreturn]]` (not
@@ -5230,15 +5240,25 @@ The measured world, which bcc checks declaration by declaration:
   one integer parameter), `[[noreturn]]`, and after the declarator or the
   result's `*` the attributes without arguments whose class the `class.` and
   `pass.` cases measure;
-- the unit does not define the function (GCC learns from a body), declares it
-  at no block scope, anywhere in a function body, statement expressions and
-  type operands included (GCC does not check a block-scope declaration against
-  one in a sibling or closed scope once a file-scope one exists), and GCC 14
+- the unit does not define the function (GCC learns from a body) and binds
+  its name in no scope but file scope: no declaration of the function, nor
+  an object, typedef, enumerator or parameter of that name, in a block, a
+  statement expression, a nested function or a parameter list (GCC does not
+  check a block-scope declaration against one in a sibling or closed scope
+  once a file-scope one exists). The parser records every name a
+  declaration binds outside file scope where it publishes the binding
+  (`ScopeStack::publish_nested`, read through `DeclarationFacts`), which
+  every such declaration passes wherever it stands in the grammar; the
+  `outside.walk.` cases plant a declaration at each field of the syntax tree
+  that can hold an expression, a type name or a statement, a list the
+  generator reads from the syntax types, and GCC 14
   does not declare it as a builtin (a library function such as `malloc` or
   `strchr`, or a `__builtin_` name, carries attributes no declaration
   shows: `scripts/gcc_noreturn_order.py` generates the names from GCC into
   `emission/noreturn/gcc_builtins.rs`, and they stay outside under every
-  option); no error was reported before the declaration's attributes are
+  option); neither the function's name nor the token after its declarator
+  comes from a macro expansion (GCC places its warning and its note through
+  the expansion); no error was reported before the declaration's attributes are
   applied (in the unit so far, the declaration itself included: GCC stops
   checking a redeclaration it rejects); and the declaration is the function's last
   in the unit: GCC gives every call the
@@ -5258,8 +5278,12 @@ GCC keeps as the declaration's own (`class.` cases) or passes on from the
 result's `*` (`pass.` cases); `#pragma GCC diagnostic` around conflicting
 declarations (`pragma.` cases, silence, warning or error as GCC's state
 says); every basic result type (`result.` cases) and the reserved spellings
-(`spelling.` cases); and shapes outside the world (`outside.` cases, `copy`
-from and onto each shape and the reviewers' reproducers among them). CI checks the table
+(`spelling.` cases); each parameter list the world admits (`param.`
+cases); and shapes outside the world (`outside.` cases, `copy` from and onto
+each shape, a block-scope declaration at every syntax position
+(`outside.walk.`), and the reviewers' reproducers among them). `--write` and
+`--check` take GCC 14's driver (`--gcc`), which must answer
+`-print-prog-name=cc1`: the builtin names come from its `cc1`. CI checks the table
 (`tests/fixtures/semantic/gcc-noreturn-order.list`) and the builtin names,
 and `tests/integration/gcc_noreturn_order.rs` holds bcc to every row inside
 the world (the code, the conflict warnings with their lines and columns, and
@@ -5273,7 +5297,11 @@ where bcc applies it; GCC does not carry a declaration's `noreturn` through
 a typedef or `__typeof__` of the function where bcc does, and a typedef's
 or `__typeof__`'s `warn_unused_result` excludes a written `noreturn`;
 `leaf` on a static function; invalid `alloc_size` or `alloc_align`
-arguments; parenthesized declarators; GCC's builtins (a redeclaration of
+arguments; parenthesized declarators; macro-expanded names and declarators (GCC
+reports a declaration inside a multi-line macro argument at the invocation's
+line, and notes a macro-expanded earlier name at the macro's definition with
+"in expansion of macro"); `volatile` or `_Atomic` after a parameter's `*`;
+GCC's builtins (a redeclaration of
 `malloc` with `noreturn` after its `*`, which GCC ignores beside the
 builtin's own `malloc`); `[[_Noreturn]]` and the other standard spellings,
 which GCC gives `_Noreturn`'s meaning; block-scope declarations; `copy`,
