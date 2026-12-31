@@ -399,6 +399,18 @@ def outside_cases():
     yield "asm_label", "extern int f(int) __asm__(\"g\") __attribute__((const, noreturn));\n" + USE
     yield "parameter_pointer_volatile", (
         "extern int f(int *volatile) __attribute__((const, noreturn));\nint h(void) { f(0); return 42; }\n")
+    for pragma, text in (("optimize", '#pragma GCC optimize ("O2")\n'), ("target", '#pragma GCC target ("sse4.2")\n'),
+                         ("push_optimize", '#pragma GCC push_options\n#pragma GCC optimize ("O1")\n'),
+                         ("optimize_reset", '#pragma GCC optimize ("O1")\n#pragma GCC reset_options\n'),
+                         ("optimize_after", None)):
+        declaration = "char *f(int) __attribute__((warn_unused_result, noreturn));\n"
+        if text is None:
+            yield f"pragma_{pragma}", declaration + USE + '#pragma GCC optimize ("O2")\n'
+        else:
+            yield f"pragma_{pragma}", text + declaration + USE
+    yield "pragma_two_declarations", (
+        '#pragma GCC optimize ("O2")\nchar *f(int) __attribute__((warn_unused_result, noreturn));\n'
+        "char *f(int) __attribute__((warn_unused_result, noreturn));\n" + USE)
     yield "staying_earlier", (
         "extern char * __attribute__((unused, noreturn)) f(int);\n"
         "char * __attribute__((noreturn, alloc_align(1))) f(int);\n" + USE)
@@ -754,10 +766,108 @@ def parameter_cases():
                        f"__attribute__(({excluder})) extern {result}f{parameters} __attribute__((noreturn));\n" + use)
 
 
+
+# The model, whose attribute lists the `imply.` cases cross with the
+# type-kept attributes.
+MODEL = ROOT / "src" / "translation_phases" / "semantic_analysis" / "emission" / "noreturn" / "gcc_order.rs"
+# The attributes GCC keeps on the function's type or the result's pointer,
+# which change which of a declaration's attributes conflict.
+TYPE_KEPT = ["warn_unused_result", "alloc_size(1)", "alloc_align(1)", "nonnull", "unused"]
+# Attributes GCC 14 makes imply others before it applies the written ones
+# (`noipa`: `noinline`, `noclone`, `no_icf`; `naked`: `noipa`), which bcc's
+# world leaves out: the `outside.imply.` cases.
+IMPLYING = ["noipa", "naked"]
+
+
+def allow_listed():
+    """The attribute names bcc's world admits besides the tracked ones, read
+    from the model's `OWN_ATTRIBUTES`, `OTHER_ATTRIBUTES` and
+    `STAYING_ATTRIBUTES`, by list."""
+    text = MODEL.read_text()
+    lists = {}
+    for name in ("OWN_ATTRIBUTES", "OTHER_ATTRIBUTES", "STAYING_ATTRIBUTES"):
+        m = re.search(rf"const {name}: &\[&str\] = &\[(.*?)\];", text, re.S)
+        if not m:
+            FAILURES.append(f"{name} not found in {MODEL.relative_to(ROOT)}")
+        lists[name] = set(re.findall(r'"(\w+)"', m.group(1))) if m else set()
+    return lists
+
+
+def imply_declarations(attribute, kept, place, shape):
+    """`f`'s declarations writing `attribute` at `place` beside the
+    type-kept attribute `kept` and `noreturn`, as one or two declarations."""
+    def declaration(lists):
+        own = "".join(f" __attribute__(({a}))" for a in lists)
+        if place == "specifier":
+            return f"__attribute__(({attribute})) extern char *f(int){own};"
+        if place == "star":
+            return f"extern char * __attribute__(({attribute})) f(int){own};"
+        return f"extern char *f(int) __attribute__(({attribute})){own};"
+    plain = lambda lists: "extern char *f(int)" + "".join(f" __attribute__(({a}))" for a in lists) + ";"
+    return {
+        "kept_noreturn": [declaration([f"{kept}, noreturn"])],
+        "noreturn_kept": [declaration([f"noreturn, {kept}"])],
+        "earlier_kept": [declaration([kept]), plain(["noreturn"])],
+        "later_noreturn": [plain([kept]), declaration(["noreturn"])],
+    }[shape]
+
+
+def imply_cases():
+    """Each attribute bcc's world admits beside each type-kept attribute and
+    `noreturn`, in each place and order, on one or two declarations: an
+    attribute GCC gives other attributes by itself, or keeps where the
+    model does not expect, shows here. A name added to the model's lists
+    without these rows fails `--check`."""
+    lists = allow_listed()
+    names = sorted(lists["OWN_ATTRIBUTES"] | lists["OTHER_ATTRIBUTES"])
+    for attribute in names + IMPLYING:
+        for kept in TYPE_KEPT:
+            if kept.split("(")[0] == attribute:
+                continue
+            for place in ("specifier", "after", "star"):
+                for shape in ("kept_noreturn", "noreturn_kept", "earlier_kept", "later_noreturn"):
+                    lines = imply_declarations(attribute, kept, place, shape)
+                    # The shapes bcc's world leaves out: an attribute that
+                    # implies others, a neutral attribute among the
+                    # specifiers, and one GCC keeps off the declaration
+                    # (on the type, or on the result's pointer) beside
+                    # another declaration.
+                    two = len(lines) > 1
+                    off = (attribute in lists["OTHER_ATTRIBUTES"]
+                           or (place == "star" and attribute in lists["STAYING_ATTRIBUTES"])
+                           or kept.split("(")[0] in lists["OTHER_ATTRIBUTES"])
+                    outside = attribute in IMPLYING or place == "specifier" or (two and off)
+                    family = "outside.imply" if outside else "imply"
+                    yield (f"{family}.{attribute}.{kept.split('(')[0]}.{place}.{shape}",
+                           "\n".join(lines) + "\n" + USE)
+
+
+# The attribute sets of the `matrix.` cases.
+MATRIX_SETS = [(), ("const",), ("pure",), ("warn_unused_result",), ("alloc_size(1)",), ("alloc_align(1)",),
+               ("const", "warn_unused_result"), ("const", "alloc_align(1)"), ("warn_unused_result", "alloc_align(1)"),
+               ("cold",), ("cold", "warn_unused_result"), ("noreturn",), ("malloc",)]
+
+
+def matrix_cases():
+    """An incoming attribute after each set of attributes in its own list,
+    with no earlier declaration or an earlier one with each set: which of
+    the two declarations' conflicts GCC reports."""
+    for incoming in ("noreturn", "alloc_size(1)", "alloc_align(1)", "warn_unused_result", "const", "malloc"):
+        for earlier in [None] + MATRIX_SETS:
+            for own in MATRIX_SETS:
+                lines = []
+                if earlier is not None:
+                    lines.append("extern char *f(int)" + (f" __attribute__(({', '.join(earlier)}))" if earlier else "")
+                                 + ";")
+                lines.append(f"extern char *f(int) __attribute__(({', '.join(list(own) + [incoming])}));")
+                tag = lambda names: "_".join(n.split("(")[0] for n in names) or "none"
+                yield (f"matrix.{incoming.split('(')[0]}.{'single' if earlier is None else tag(earlier)}.{tag(own)}",
+                       "\n".join(lines) + "\n" + USE)
+
 def cases():
     every = (list(result_cases()) + list(spelling_cases()) + list(pair_cases()) + list(triple_cases())
              + list(extra_cases()) + list(class_cases()) + list(copy_cases()) + list(parameter_cases())
-             + list(walk_cases()))
+             + list(walk_cases()) + list(matrix_cases()) + list(imply_cases()))
     renamed = []
     for key, text in every:
         family, _, name = key.partition(".")
@@ -798,6 +908,11 @@ def pragma_cases():
         "#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored \"-Wattributes\"\n"
         "int f(void) __attribute__((noreturn, pure));\nint h(void) { f(); return 42; }\n"
         "#pragma GCC diagnostic pop\n")
+    # Review 6's: after the first conflict made an error, GCC goes on.
+    yield "pragma.errors_go_on", (
+        "#pragma GCC diagnostic error \"-Wattributes\"\n"
+        "char * __attribute__((pure, warn_unused_result)) f(int) __attribute__((const));\n"
+        "__attribute__((alloc_align(1))) char *f(int) __attribute__((hot, malloc, pure));\n" + USE)
     for declaration, text in PRAGMA_DECLARATIONS.items():
         for pragma, (before, after) in PRAGMAS.items():
             yield f"pragma.{declaration}.{pragma}", before + text + "\n" + after + USE

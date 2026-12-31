@@ -61,9 +61,14 @@
 //! ([`super::gcc_builtins`]), no macro expansion produced its name or the
 //! token after its declarator (GCC places its warning and note through the
 //! expansion), no error was reported before the declaration's attributes
-//! are applied, and no attribute named `copy` was parsed in the unit (GCC
-//! applies a copy in an order of its own: such a unit keeps bcc's rule
-//! throughout). It takes
+//! are applied (but for the conflicts this order made errors), no attribute
+//! named `copy` was parsed in the unit (GCC applies a copy in an order of its
+//! own: such a unit keeps bcc's rule throughout), and the unit has no
+//! `#pragma GCC optimize`, `target` or their `push_options`, `pop_options`
+//! and `reset_options` (GCC gives a function declared under one that
+//! pragma's attribute before the written ones, after which its type's
+//! attributes no longer conflict; `noipa` and `naked`, which imply further
+//! attributes, are left out for the same reason). It takes
 //! GCC's rule at its last declaration in the unit: GCC gives every call the
 //! function's final attributes, a later declaration included, while bcc
 //! decides a call where it reads it, so a declaration that another follows
@@ -114,6 +119,7 @@ use crate::{
                 StorageClass,
             },
         },
+        pragma_target::TargetOperation,
         preprocessing::TokenType,
     },
     util::{
@@ -149,13 +155,30 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 .any(|name| self.context.string_cache.get_id_from_string(name).is_some())
             || facts.has_copy_attribute()
             || facts.has_unparsed_braces()
+            // GCC gives every function declared while a `#pragma GCC
+            // optimize` or `target` is in force that pragma's attribute
+            // before the written ones, which changes the type attributes'
+            // conflicts: a unit with such a pragma, or one that saves or
+            // restores their state, keeps bcc's rule throughout.
+            || self.context.target_pragmas.iter().any(|pragma| {
+                matches!(
+                    pragma.operation,
+                    TargetOperation::Target(_)
+                        | TargetOperation::Optimize(_)
+                        | TargetOperation::PushOptions
+                        | TargetOperation::PopOptions
+                        | TargetOperation::ResetOptions
+                )
+            })
             || self.context.error_count() != 0
         {
             return;
         }
         let mut index = GccIndex {
-            last:    ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, self.scratch),
-            defined: ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, self.scratch),
+            last:            ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, self.scratch),
+            defined:         ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, self.scratch),
+            conflict_errors: 0,
+            system_names:    ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, self.scratch),
         };
         for &root in unit.external_declarations() {
             match root {
@@ -211,9 +234,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             || self
                 .context
                 .produced_by_macro_expansion(self.warning_anchor(declarator));
+        // An error before, not counting the conflicts this order reported as
+        // errors itself (`-Werror=attributes`): GCC goes on after those.
         let defined = index.defined.contains_key(&name.name)
             || expanded
-            || self.semantic_errors != 0
+            || self.semantic_errors != index.conflict_errors
             || super::gcc_builtins::GCC_BUILTINS
                 .binary_search(&self.context.string_cache.at(name.name))
                 .is_ok();
@@ -258,7 +283,19 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             current.apply(step, earlier, result, &mut conflicts);
         }
         if !conflicts.is_empty() {
-            self.report_conflicts(declarator, previous, &conflicts);
+            let before = self.semantic_errors;
+            let note = index_note(self, name.name).or_else(|| {
+                previous.map(|declaration| self.bindings[declaration].name.source_vectors)
+            });
+            self.report_conflicts(declarator, note, &conflicts);
+            if let Some(index) = self.functions.emission.gcc_index.as_mut() {
+                index.conflict_errors += self.semantic_errors - before;
+            }
+        }
+        if self.context.spelled_in_system_header(name.source_vectors)
+            && let Some(index) = self.functions.emission.gcc_index.as_mut()
+        {
+            _ = index.system_names.insert(name.name, name.source_vectors);
         }
         let merged = earlier.map_or(current, |earlier| earlier.merge(current));
         _ = self
@@ -546,19 +583,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     }
 
     /// Reports the attributes GCC ignores for `conflicts`, at the line
-    /// GCC gives (the module documentation), each with a note at the name
-    /// of the earlier declaration `previous` if there is one, under the
+    /// GCC gives (the module documentation), each with a note at `note`
+    /// (the earlier declaration's name GCC names) if there is one, under the
     /// `#pragma GCC diagnostic` state in force at the token after the
     /// declarator, on that line.
     fn report_conflicts(
         &mut self,
         declarator: Declarator<'tu>,
-        previous: Option<usize>,
+        note: Option<SourceVectors>,
         conflicts: &[Conflict],
     ) {
         let after = self.warning_anchor(declarator);
         let at = self.context.first_token_on_line(after);
-        let note = previous.map(|declaration| self.bindings[declaration].name.source_vectors);
         for &Conflict { ignored, kept } in conflicts {
             let text = format_in!(
                 self.scratch,
@@ -586,11 +622,18 @@ pub(in crate::translation_phases::semantic_analysis) struct GccIndex<'s> {
     /// The arena tag and start of the last declarator name token of each
     /// name, or `(u32::MAX, u32::MAX)` for a name no declaration may count
     /// as the last of.
-    last:    ArenaMap<'s, StringCacheId, (u32, u32)>,
+    last:            ArenaMap<'s, StringCacheId, (u32, u32)>,
     /// The names a file-scope function definition defines, or a declaration
     /// outside file scope binds: GCC learns more from a body, and links a
     /// block-scope declaration its own way.
-    defined: ArenaMap<'s, StringCacheId, ()>,
+    defined:         ArenaMap<'s, StringCacheId, ()>,
+    /// The errors this order reported itself, a conflict under
+    /// `-Werror=attributes`.
+    conflict_errors: usize,
+    /// The name of each function's latest declaration in a system header:
+    /// GCC keeps that declaration's place for the merged one, so a later
+    /// conflict's note points there rather than at the latest declaration.
+    system_names:    ArenaMap<'s, StringCacheId, SourceVectors>,
 }
 
 impl GccIndex<'_> {
@@ -698,7 +741,9 @@ const STAYING_ATTRIBUTES: &[&str] = &["cold", "hot", "unused"];
 
 /// The attributes without arguments, other than the tracked ones, that GCC
 /// 14 keeps among a function declaration's own attributes (`class.`
-/// cases).
+/// cases), each measured beside the type-kept attributes and `noreturn`
+/// (`imply.` cases). `noipa` and `naked`, which GCC makes imply further
+/// attributes before it applies the written ones, are not among them.
 const OWN_ATTRIBUTES: &[&str] = &[
     "cold",
     "constructor",
@@ -708,7 +753,6 @@ const OWN_ATTRIBUTES: &[&str] = &[
     "flatten",
     "hot",
     "leaf",
-    "naked",
     "no_icf",
     "no_instrument_function",
     "no_profile_instrument_function",
@@ -720,7 +764,6 @@ const OWN_ATTRIBUTES: &[&str] = &[
     "no_stack_protector",
     "noclone",
     "noinline",
-    "noipa",
     "noplt",
     "nothrow",
     "retain",
@@ -974,25 +1017,39 @@ impl Applied {
     ) {
         let excluded = tracked.excludes();
         let start = conflicts.len();
+        // Records the conflicts with `bits`, and whether there was one.
         let mut report = |bits: u8| {
+            let mut found = false;
             for kept in TRACKED {
                 if bits & excluded & kept.bit() != 0 {
                     conflicts.push(Conflict {
                         ignored: tracked,
                         kept,
                     });
+                    found = true;
                 }
             }
+            found
         };
+        let mut with_earlier = false;
         if let Some(earlier) = earlier {
-            report(if earlier.any_own {
+            with_earlier |= report(if earlier.any_own {
                 earlier.own
             } else {
                 earlier.typed
             });
-            report(earlier.typed);
+            with_earlier |= report(earlier.typed);
         }
-        report(if self.any_own { self.own } else { self.typed });
+        // An incoming type attribute that conflicts with an earlier
+        // declaration meets this one's attributes too only while the two
+        // types carry the same attributes (the `matrix.` cases): otherwise
+        // GCC stops at the earlier declaration's conflict.
+        let stopped = tracked.on_type()
+            && with_earlier
+            && earlier.is_some_and(|earlier| earlier.typed != self.typed);
+        if !stopped {
+            _ = report(if self.any_own { self.own } else { self.typed });
+        }
         if conflicts.len() > start || !tracked.applies(result) {
             return;
         }
@@ -1003,4 +1060,17 @@ impl Applied {
             self.any_own = true;
         }
     }
+}
+
+/// Where a conflict's note about the function `name` points when a system
+/// header declared it ([`GccIndex::system_names`]).
+fn index_note(analyzer: &Analyzer<'_, '_, '_>, name: StringCacheId) -> Option<SourceVectors> {
+    analyzer
+        .functions
+        .emission
+        .gcc_index
+        .as_ref()?
+        .system_names
+        .get(&name)
+        .copied()
 }

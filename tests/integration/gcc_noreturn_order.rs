@@ -186,6 +186,87 @@ mod tests {
         })
     }
 
+    /// GCC keeps the place of a function's latest declaration in a system
+    /// header for the merged declaration, so a later conflict's note points
+    /// there rather than at the latest declaration (GCC 14.2's notes, for a
+    /// header with `#pragma GCC system_header` and for one without).
+    #[test]
+    fn a_note_after_a_system_header_points_into_it() {
+        let directory =
+            std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("gcc-noreturn-order-system");
+        std::fs::create_dir_all(&directory).unwrap();
+        const SYSTEM: &str = "#pragma GCC system_header\n";
+        const USE: &str = "int h(int n) { f(n); return 42; }\n";
+        let cases = [
+            (
+                format!("{SYSTEM}extern int f(int);\n"),
+                "extern int f(int) __attribute__((pure));\nextern int f(int) \
+                 __attribute__((const));\n",
+                "u.c:3:1",
+                "sys.h:2:12",
+            ),
+            (
+                format!("{SYSTEM}extern int f(int);\nextern int f(int);\n"),
+                "extern int f(int) __attribute__((pure));\nextern int f(int) \
+                 __attribute__((const));\n",
+                "u.c:3:1",
+                "sys.h:3:12",
+            ),
+            (
+                format!("{SYSTEM}extern int f(int);\n"),
+                "extern int f(int) __attribute__((pure));\nextern int f(int);\nextern int f(int) \
+                 __attribute__((noreturn));\n",
+                "u.c:4:1",
+                "sys.h:2:12",
+            ),
+            (
+                "extern int f(int);\n".to_owned(),
+                "extern int f(int) __attribute__((pure));\nextern int f(int) \
+                 __attribute__((const));\n",
+                "u.c:3:1",
+                "u.c:2:12",
+            ),
+        ];
+        for (header, declarations, warning, note) in cases {
+            std::fs::write(directory.join("sys.h"), &header).unwrap();
+            let source = format!("#include \"sys.h\"\n{declarations}{USE}");
+            std::fs::write(directory.join("u.c"), &source).unwrap();
+            let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .current_dir(&directory)
+                .args([
+                    "--target=x86_64-unknown-linux-gnu",
+                    "--compiler-identity=gcc",
+                    "-std=gnu2x",
+                    "-O2",
+                    "-S",
+                    "--backend=native",
+                    "--diagnostic-format=gcc",
+                    "-fdiagnostics-plain-output",
+                    "-I.",
+                    "-o",
+                    "-",
+                    "u.c",
+                ])
+                .env("NO_COLOR", "1")
+                .env_remove("CLICOLOR_FORCE")
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let places: Vec<&str> = stderr
+                .lines()
+                .filter(|line| {
+                    line.contains("conflicts with") || line.contains("previous declaration here")
+                })
+                .map(|line| line.rsplitn(2, ": ").nth(1).unwrap_or(line))
+                .collect();
+            assert_eq!(
+                places,
+                [format!("{warning}: warning"), format!("{note}: note")],
+                "{header}{source}\n{stderr}"
+            );
+        }
+    }
+
     /// The `LINE:COLUMN` and the text of a diagnostic line
     /// (`<input>:LINE:COLUMN: warning: ...`).
     fn diagnostic(line: &str) -> Option<(String, &str)> {
