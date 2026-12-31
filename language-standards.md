@@ -5185,8 +5185,11 @@ conflicts with one already applied to the declaration or to the function's
 earlier file-scope declarations, with GCC's "ignoring
 attribute 'X' because it conflicts with attribute 'Y'" (`-Wattributes`) at
 the first token of the line of the token after the declarator, and a
-"previous declaration here" note at the latest earlier declaration's name,
-under the `#pragma GCC diagnostic` state in force there.
+"previous declaration here" note at the latest earlier declaration's name
+(at the latest one in a system header once a system header declared the
+function: GCC keeps that declaration's place for the merged one), under the
+`#pragma GCC diagnostic` state in force there; after a conflict made an
+error (`-Werror=attributes`), GCC goes on checking the later declarations.
 `noreturn` excludes and is excluded by `const`, `pure`, `returns_twice`,
 `malloc`, `alloc_size`, `alloc_align` and `warn_unused_result`; `const` and
 `pure` exclude each other and the three allocation attributes. An attribute
@@ -5206,11 +5209,29 @@ against its type's (`warn_unused_result`, `alloc_size`, `alloc_align`) only
 while it has no attribute of its own, so `__attribute__((cold,
 warn_unused_result, noreturn))` does not return; against an earlier
 declaration with none of its own, it reports a conflict with its type's
-attributes twice. `const` and `pure` that GCC ignores no longer make bcc
-treat the call as free of side effects.
+attributes twice. An incoming type attribute that conflicts with an earlier
+declaration meets the declaration's own attributes too only while both
+declarations' types carry the same attributes (the `matrix.` cases).
+Before the written attributes, GCC gives a declaration some of its own:
+the `optimize` or `target` attribute of a `#pragma GCC optimize` or
+`target` in force, and the attributes `noipa` (`noinline`, `noclone`,
+`no_icf`) and `naked` (`noipa`) imply. Once it has them, its type's
+attributes no longer conflict with a later `noreturn`. `const` and `pure`
+that GCC ignores no longer make bcc treat the call as free of side effects.
 
 The measured world, which bcc checks declaration by declaration:
 
+- the unit has no `#pragma GCC optimize`, `target`, `push_options`,
+  `pop_options` or `reset_options` (GCC gives the functions declared while
+  one is in force its attribute first; probed against GCC 14.2, the other
+  pragmas (`visibility`, `weak`, `redefine_extname`, `pack`,
+  `scalar_storage_order`, `GCC diagnostic`, `omp declare simd`, `message`,
+  `poison`, `system_header`, the `STDC` ones), and the options
+  `-finstrument-functions`, `-fpatchable-function-entry`, `-fvisibility`,
+  `-fno-builtin`, `-O0` to `-O3` and `-Os`, `-ffunction-sections`,
+  `-fopenmp`, `-fopenmp-simd`, `-fsanitize=address`, `-fno-inline`,
+  `-fstack-protector-all`, `-pg`, `-fcf-protection`, `-fexceptions`,
+  `-fPIC`, `-mgeneral-regs-only` and `-fcommon`, change nothing here);
 - no attribute named `copy` is parsed in the unit (`copy` or `__copy__`, in
   any syntax or with any prefix, after preprocessing: GCC's `copy` applies the
   source's attributes in an order of its own, which the table does not
@@ -5240,7 +5261,11 @@ The measured world, which bcc checks declaration by declaration:
   one integer parameter), `[[noreturn]]`, and after the declarator or the
   result's `*` the attributes without arguments whose class the `class.` and
   `pass.` cases measure, those GCC keeps on the pointer or the function's
-  type only on a function's only declaration;
+  type only on a function's only declaration, each also measured beside
+  every type-kept attribute (`warn_unused_result`, `alloc_size`,
+  `alloc_align`, `nonnull`, `unused`) and `noreturn`, in each place and
+  order, on one and two declarations (`imply.` cases: the generator reads
+  the model's lists, so a name added without its rows fails `--check`);
 - the unit does not define the function (GCC learns from a body) and binds
   its name in no scope but file scope: no declaration of the function, nor
   an object, typedef, enumerator or parameter of that name, in a block, a
@@ -5261,7 +5286,8 @@ The measured world, which bcc checks declaration by declaration:
   comes from a macro expansion (GCC places its warning and its note through
   the expansion); no error was reported before the declaration's attributes are
   applied (in the unit so far, the declaration itself included: GCC stops
-  checking a redeclaration it rejects); and the declaration is the function's last
+  checking a redeclaration it rejects), the conflicts this order made errors
+  apart; and the declaration is the function's last
   in the unit: GCC gives every call the
   function's final attributes, a later declaration included, while bcc
   decides a call where it reads it, so an earlier declaration keeps bcc's
@@ -5280,7 +5306,9 @@ result's `*` (`pass.` cases); `#pragma GCC diagnostic` around conflicting
 declarations (`pragma.` cases, silence, warning or error as GCC's state
 says); every basic result type (`result.` cases) and the reserved spellings
 (`spelling.` cases); each parameter list the world admits (`param.`
-cases); and shapes outside the world (`outside.` cases, `copy` from and onto
+cases); each admitted attribute beside each type-kept one (`imply.` cases);
+which of two declarations' conflicts GCC reports for each incoming
+attribute (`matrix.` cases); and shapes outside the world (`outside.` cases, `copy` from and onto
 each shape, a block-scope declaration at every syntax position
 (`outside.walk.`), and the reviewers' reproducers among them). `--write` and
 `--check` take GCC 14's driver (`--gcc`), which must answer
@@ -5317,8 +5345,9 @@ of `longjmp` without attributes after a `jmp_buf` typedef, which bcc treats
 as not returning (Clang's builtin) where GCC keeps the code after the call;
 `enum`, typedef or attributed parameters (beside an `enum` parameter GCC
 places its warning elsewhere); neutral attributes in a leading standard
-list or among the specifiers (`[[gnu::noipa]]` there changes which
-earlier attributes GCC checks); and GCC's other warnings in these positions
+list or among the specifiers; `noipa` and `naked` anywhere, and the
+attributes with arguments, `optimize` and `target` among them (GCC gives a
+declaration further attributes of its own for them); and GCC's other warnings in these positions
 ("attribute does not apply to types", "'const' attribute on function
 returning 'void'"), and the effects of an excluded attribute other than
 `noreturn`, `const` and `pure` (an excluded `warn_unused_result` still warns
