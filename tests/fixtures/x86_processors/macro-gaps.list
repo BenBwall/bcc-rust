@@ -1,0 +1,96 @@
+# The feature macros GCC 14 or Clang 23 define for some processor that bcc
+# leaves undefined for it, each with the header whose intrinsics the macro
+# promises and bcc's headers lack (Clang's name, or GCC's where Clang has
+# none). Code tests these macros to include that header or call its
+# intrinsics, so no processor (`-march=` or `arch=`) brings them in bcc
+# until its headers give the intrinsics. This is about processor defaults:
+# an explicit option the GNU drivers pass on still defines its macro, as the
+# references do (`-muintr` defines `__UINTR__`). Every other
+# feature macro of `{gcc,clang}.list`, `{gcc,clang}-without.list` and
+# `gcc-pragma.list` is compared with the reference exactly; the tests fail
+# when this list names a macro bcc defines or a macro no fixture leaves out,
+# and when a fixture leaves out a macro it does not name.
+# `-march=native` leaves out the same macros where the host has their
+# features: GCC's `__ABM__` and both compilers' `__PRFCHW__` on an AMD host.
+#
+# `option MACRO IDENTITY OPTION...: why` lines name a macro no processor
+# brings, which only a `-m` option or a `target` name turns on in the
+# reference: IDENTITY's compiler defines MACRO with the OPTIONs, as
+# scripts/measure_x86_processors.py measures in `{gcc,clang}-options.list`,
+# and bcc refuses an OPTION or leaves the macro undefined with them.
+option __AVX10_2_512__ clang -march=novalake -mno-adx: avx10_2*intrin.h; Clang 23 defines it for `diamondrapids` and `novalake` once a `-mno-` option rebuilds their features, not for `-march=` alone
+option __AVX10_1_256__ gcc -mavx10.1: avx512fp16intrin.h and avx512bf16intrin.h, which AVX10.1 brings
+option __CF__ clang -mapx-features=cf: APX conditional faulting, whose `-mapx-features=` bcc does not take
+option __RAOINT__ gcc -mraoint: raointintrin.h
+option __RTM__ gcc -mrtm: rtmintrin.h
+__3dNOW_A__ mm3dnow.h: the 3DNow! extensions, which LLVM no longer generates
+__3dNOW__ mm3dnow.h: 3DNow!, which LLVM no longer generates
+__ABM__ GCC's umbrella for LZCNT and POPCNT, which it keeps after `-mno-lzcnt` or `-mno-popcnt`: code it gates calls `_lzcnt_u32` or `_mm_popcnt_u32`, which bcc refuses without the feature
+__AMX_AVX512__ amxavx512intrin.h
+__AMX_BF16__ amxintrin.h
+__AMX_COMPLEX__ amxcomplexintrin.h
+__AMX_FP16__ amxfp16intrin.h
+__AMX_FP8__ amxfp8intrin.h
+__AMX_INT8__ amxintrin.h
+__AMX_MOVRS__ amxmovrsintrin.h
+__AMX_TILE__ amxintrin.h
+__APX_F__ Clang's APX, whose `-mapxf`, `-mapx-features=` and `-mno-apx-features=` bcc does not take
+__AVX10_1_512__ avx512fp16intrin.h and avx512bf16intrin.h, which AVX10.1 brings
+__AVX10_1__ avx512fp16intrin.h and avx512bf16intrin.h, which AVX10.1 brings
+__AVX10_2__ avx10_2*intrin.h
+__AVX5124FMAPS__ GCC's avx5124fmapsintrin.h
+__AVX5124VNNIW__ GCC's avx5124vnniwintrin.h
+__AVX512BF16__ avx512bf16intrin.h
+__AVX512BMM__ avx512bmmintrin.h
+__AVX512ER__ GCC's avx512erintrin.h
+__AVX512FP16__ avx512fp16intrin.h, with _Float16 vectors
+__AVX512PF__ GCC's avx512pfintrin.h
+__AVX512VP2INTERSECT__ avx512vp2intersectintrin.h
+__AVXIFMA__ avxifmaintrin.h
+__AVXNECONVERT__ avxneconvertintrin.h
+__AVXVNNIINT16__ avxvnniint16intrin.h
+__AVXVNNIINT8__ avxvnniint8intrin.h
+__CCMP__ Clang's APX conditional compare (`__APX_F__`)
+__CLDEMOTE__ cldemoteintrin.h
+__CLZERO__ clzerointrin.h
+__CMPCCXADD__ cmpccxaddintrin.h
+__EGPR__ Clang's APX extended registers (`__APX_F__`)
+__ENQCMD__ enqcmdintrin.h
+__FMA4__ fma4intrin.h
+__HRESET__ hresetintrin.h
+__INVPCID__ invpcidintrin.h
+__JMPABS__ Clang's APX `jmpabs` (`__APX_F__`)
+__KL__ keylockerintrin.h
+__LWP__ lwpintrin.h
+__MOVDIR64B__ movdirintrin.h
+__MOVDIRI__ movdirintrin.h
+__MOVRS__ movrs_avx10_2intrin.h
+__MWAITX__ mwaitxintrin.h
+__NDD__ Clang's APX new data destination (`__APX_F__`)
+__NF__ Clang's APX no-flags forms (`__APX_F__`)
+__PCONFIG__ pconfigintrin.h
+__PKU__ pkuintrin.h
+__PPX__ Clang's APX push-pop acceleration (`__APX_F__`)
+__PREFETCHI__ prfchiintrin.h
+__PREFETCHWT1__ GCC's prfchwintrin.h `_m_prefetchwt1`
+__PRFCHW__ prfchwintrin.h: bcc declares `_m_prefetchw` without a definition and lowers `__builtin_prefetch` to nothing, so no `prefetchw` comes of it
+__PTWRITE__ ptwriteintrin.h
+__PUSH2POP2__ Clang's APX `push2` and `pop2` (`__APX_F__`)
+__RDPRU__ rdpruintrin.h
+__SERIALIZE__ serializeintrin.h
+__SGX__ sgxintrin.h
+__SHA512__ sha512intrin.h
+__SHSTK__ cetintrin.h
+__SM3__ sm3intrin.h
+__SM4__ sm4intrin.h
+__SSE4A__ ammintrin.h
+__TBM__ tbmintrin.h
+__TSXLDTRK__ tsxldtrkintrin.h
+__UINTR__ uintrintrin.h, and GCC's `uiret` from an interrupt handler, which bcc gives with `-muintr` alone; an explicit `-muintr` to the GNU drivers still defines it, as both references do
+__USERMSR__ usermsrintrin.h (Clang's spelling)
+__USER_MSR__ usermsrintrin.h (GCC's spelling)
+__WAITPKG__ waitpkgintrin.h
+__WBNOINVD__ wbnoinvdintrin.h
+__WIDEKL__ keylockerintrin.h
+__XOP__ xopintrin.h
+__ZU__ Clang's APX zero-upper forms (`__APX_F__`)
