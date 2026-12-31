@@ -56,9 +56,17 @@ enumerator's value, an initialized object). `--bcc` marks a row whose GCC
 verdict bcc's GCC identity does not give (`gcc-differs`); the integration
 test `constant_folding_matrix` holds bcc's Clang identity to every row and
 its GCC identity to the unmarked ones.
+
+`--main` records, from a build of `main` before the constant-folding branch,
+the lines each table file is refused on under bcc's GCC identity and its
+plain default mode (the Clang identity without compiler extensions), per
+mode, in `main-verdicts.expected`. The record is frozen: the integration
+test `constant_folding_matrix` holds both to it but for the rows its
+allow-list names, so drift from `main` shows, whatever GCC does.
 """
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -695,6 +703,29 @@ def shape_table(clang):
     return sources, "".join(lines)
 
 
+MAIN_EXPECTED = FIXTURES / "main-verdicts.expected"
+MAIN_IDENTITIES = {"gcc": ["--gcc-mode"], "plain": ["--compiler-identity=clang"]}
+
+
+def main_verdicts(bcc):
+    """Per table file, identity and mode, the lines `bcc` is refused on."""
+    lines = []
+    for directory in (FOLD_DIRECTORY, SHAPE_DIRECTORY):
+        for path in sorted(directory.glob("*.c")):
+            for identity, flags in MAIN_IDENTITIES.items():
+                for config, config_flags in FOLD_CONFIGS.items():
+                    result = subprocess.run(
+                        [bcc, *flags, "--target=x86_64-unknown-linux-gnu", *config_flags,
+                         "-fsyntax-only", path.name],
+                        cwd=directory, capture_output=True, text=True, check=False,
+                        env=dict(os.environ, NO_COLOR="1"))
+                    errors = sorted({int(match.group(1)) for line in result.stderr.splitlines()
+                                     if (match := FOLD_ERROR.match(line))})
+                    lines.append(f"{directory.name}/{path.stem}\t{identity}\t{config}\t"
+                                 f"{','.join(map(str, errors)) or '-'}\n")
+    return "".join(lines)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n", maxsplit=1)[0])
     parser.add_argument("--clang", default=str(CLANG), help="the Clang to record")
@@ -704,7 +735,12 @@ def main(argv=None):
                         "keeps the committed GCC verdicts")
     parser.add_argument("--bcc", help="mark the folding rows whose GCC verdict this bcc's "
                         "GCC identity does not give")
+    parser.add_argument("--main", help="record this build of main's GCC-identity and plain "
+                        "verdicts on the table files (main-verdicts.expected)")
     args = parser.parse_args(argv)
+    if args.main:
+        MAIN_EXPECTED.write_text(main_verdicts(args.main), encoding="utf-8")
+        return 0
     expressions = list(rows())
     source = probe_source(expressions)
     expected = expected_text(expressions, clang_answers(args.clang, source, len(expressions)))

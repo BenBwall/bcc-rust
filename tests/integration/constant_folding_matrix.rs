@@ -327,4 +327,100 @@ mod tests {
         std::fs::remove_dir_all(&directory).expect("the scratch directory is removed");
         assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
     }
+
+    /// The rows where bcc's GCC identity or plain default mode (the Clang
+    /// identity without compiler extensions) leaves `main`'s verdict on
+    /// purpose, as (table file, identity, row): a `vector_size` that reads
+    /// a `const` (or weak `const`, or `const` enumeration) object, which
+    /// GCC 14 and Clang 23 refuse and `main`'s token reducer took.
+    /// `language-standards.md` lists them.
+    const MAIN_CHANGES: [(&str, &str, &str); 4] = [
+        ("constant-folding/vector_size", "gcc", "n"),
+        ("constant-folding/vector_size", "gcc", "n_mul"),
+        ("constant-folding/vector_size", "gcc", "wk"),
+        ("constant-folding/vector_size", "gcc", "ee"),
+    ];
+
+    /// bcc's GCC identity and plain default mode refuse each table file's
+    /// lines that `main` refused, and no others, but for
+    /// [`MAIN_CHANGES`]: `main-verdicts.expected` is `main`'s record
+    /// (`clang_constant_table.py --main`), frozen, so a change from `main`
+    /// shows whatever GCC does.
+    #[test]
+    fn gcc_identity_and_plain_mode_keep_mains_verdicts() {
+        let record = std::fs::read_to_string(fixture("main-verdicts.expected"))
+            .expect("main's record is committed");
+        let contexts = table();
+        let mut mismatches = Vec::new();
+        let mut checked = 0_usize;
+        for line in record.lines() {
+            let fields: Vec<&str> = line.split('\t').collect();
+            let [file, identity, config, recorded] = fields[..] else {
+                panic!("a record line has four fields: {line}");
+            };
+            let flags = CONFIGS
+                .iter()
+                .find(|(name, _)| *name == config)
+                .expect("a recorded mode is the table's")
+                .1;
+            let (directory, stem) = file.split_once('/').expect("a table file");
+            let mode = if identity == "gcc" {
+                "--gcc-mode"
+            } else {
+                "--compiler-identity=clang"
+            };
+            let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .args([mode, "--target=x86_64-unknown-linux-gnu"])
+                .args(flags)
+                .arg("-fsyntax-only")
+                .arg(format!("{stem}.c"))
+                .current_dir(fixture(directory))
+                .env("NO_COLOR", "1")
+                .output()
+                .expect("bcc runs");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!stderr.contains("panicked"), "{file} {config}: {stderr}");
+            let mut refused: Vec<usize> = stderr
+                .lines()
+                .filter(|line| line.contains(": error: ") || line.contains(": fatal error: "))
+                .filter_map(|line| line.split(':').nth(1)?.parse().ok())
+                .collect();
+            refused.sort_unstable();
+            refused.dedup();
+            let mut expected: Vec<usize> = if recorded == "-" {
+                Vec::new()
+            } else {
+                recorded
+                    .split(',')
+                    .map(|line| line.parse().expect("a line number"))
+                    .collect()
+            };
+            // The allowed rows take bcc's verdict, whichever it is.
+            for &(changed, changed_identity, row) in &MAIN_CHANGES {
+                if changed != file || changed_identity != identity {
+                    continue;
+                }
+                let context = &contexts[stem];
+                let index = context
+                    .rows
+                    .iter()
+                    .position(|name| name == row)
+                    .expect("an allowed row is the table's");
+                let line = FIRST_ROW + index;
+                expected.retain(|&recorded| recorded != line);
+                if refused.contains(&line) {
+                    expected.push(line);
+                }
+            }
+            expected.sort_unstable();
+            if refused != expected {
+                mismatches.push(format!(
+                    "{file} {identity} {config}: refused {refused:?}, main {expected:?}"
+                ));
+            }
+            checked += 1;
+        }
+        assert_eq!(checked, 696, "the record covers every table file");
+        assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+    }
 }
