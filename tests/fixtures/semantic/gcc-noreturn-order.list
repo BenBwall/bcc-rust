@@ -32973,6 +32973,24 @@ int h(void) { f(0); return 42; }
 --- gcc
 verdict returns
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'const'
+=== outside.staying_earlier
+extern char * __attribute__((unused, noreturn)) f(int);
+char * __attribute__((noreturn, alloc_align(1))) f(int);
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 2:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+note 1:49 previous declaration here
+=== outside.staying_later
+extern char *f(int) __attribute__((noreturn));
+char * __attribute__((cold, alloc_align(1))) f(int) __attribute__((pure));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict noreturn
+warning 2:1 ignoring attribute 'alloc_align' because it conflicts with attribute 'noreturn'
+note 1:14 previous declaration here
+warning 2:1 ignoring attribute 'pure' because it conflicts with attribute 'noreturn'
+note 1:14 previous declaration here
 === outside.macro_argument_lines
 #define WRAP(d) d
 WRAP(int f(int)

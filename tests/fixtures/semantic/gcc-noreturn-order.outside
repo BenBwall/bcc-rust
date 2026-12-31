@@ -1088,6 +1088,8 @@ outside.copy_order_warning returns
 outside.longjmp noreturn
 outside.asm_label noreturn
 outside.parameter_pointer_volatile noreturn
+outside.staying_earlier returns
+outside.staying_later noreturn
 outside.macro_argument_lines noreturn
 outside.macro_name_note noreturn
 outside.macro_after_declarator noreturn

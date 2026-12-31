@@ -233,7 +233,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         };
         let steps = (!defined)
             .then(|| self.gcc_steps(binding, spec, declarator))
-            .flatten();
+            .flatten()
+            .filter(|steps| {
+                (previous.is_none() && last)
+                    || !steps.iter().any(|step| matches!(step, Step::Staying))
+            });
         let Some(steps) = steps else {
             _ = self
                 .functions
@@ -502,8 +506,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if !own && !OTHER_ATTRIBUTES.contains(&attribute.name) {
             return None;
         }
-        let kept = place != Place::Passed || !STAYING_ATTRIBUTES.contains(&attribute.name);
-        Some(Step::Other { own: own && kept })
+        if place == Place::Passed && STAYING_ATTRIBUTES.contains(&attribute.name) {
+            return Some(Step::Staying);
+        }
+        Some(Step::Other { own })
     }
 
     /// Whether `attribute` (`alloc_size` or `alloc_align`) names one
@@ -777,6 +783,11 @@ enum Step {
     Other {
         own: bool,
     },
+    /// An attribute after the result's `*` that stays on the pointer type
+    /// ([`STAYING_ATTRIBUTES`]): measured on a function's only declaration,
+    /// while beside another declaration GCC counts the type attributes'
+    /// conflicts its own way.
+    Staying,
 }
 
 /// What a function returns, as the handlers of `malloc`, the allocation
@@ -941,6 +952,7 @@ impl Applied {
     ) {
         match step {
             | Step::Other { own } => self.any_own |= own,
+            | Step::Staying => {},
             | Step::StandardNoreturn => {
                 self.own |= Tracked::Noreturn.bit();
                 self.any_own = true;

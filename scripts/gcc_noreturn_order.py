@@ -399,6 +399,12 @@ def outside_cases():
     yield "asm_label", "extern int f(int) __asm__(\"g\") __attribute__((const, noreturn));\n" + USE
     yield "parameter_pointer_volatile", (
         "extern int f(int *volatile) __attribute__((const, noreturn));\nint h(void) { f(0); return 42; }\n")
+    yield "staying_earlier", (
+        "extern char * __attribute__((unused, noreturn)) f(int);\n"
+        "char * __attribute__((noreturn, alloc_align(1))) f(int);\n" + USE)
+    yield "staying_later", (
+        "extern char *f(int) __attribute__((noreturn));\n"
+        "char * __attribute__((cold, alloc_align(1))) f(int) __attribute__((pure));\n" + USE)
     yield "macro_argument_lines", (
         "#define WRAP(d) d\nWRAP(int f(int)\n  __attribute__((noreturn, const)));\n" + USE)
     yield "macro_name_note", (

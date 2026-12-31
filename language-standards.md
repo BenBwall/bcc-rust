@@ -5239,7 +5239,8 @@ The measured world, which bcc checks declaration by declaration:
 - the attributes are the tracked ones (`alloc_size` and `alloc_align` naming
   one integer parameter), `[[noreturn]]`, and after the declarator or the
   result's `*` the attributes without arguments whose class the `class.` and
-  `pass.` cases measure;
+  `pass.` cases measure, the ones that stay on the pointer type only on a
+  function's only declaration;
 - the unit does not define the function (GCC learns from a body) and binds
   its name in no scope but file scope: no declaration of the function, nor
   an object, typedef, enumerator or parameter of that name, in a block, a
@@ -5300,7 +5301,10 @@ or `__typeof__`'s `warn_unused_result` excludes a written `noreturn`;
 arguments; parenthesized declarators; macro-expanded names and declarators (GCC
 reports a declaration inside a multi-line macro argument at the invocation's
 line, and notes a macro-expanded earlier name at the macro's definition with
-"in expansion of macro"); `volatile` or `_Atomic` after a parameter's `*`;
+"in expansion of macro"); `volatile` or `_Atomic` after a parameter's `*`; `cold`, `hot` or
+`unused` after the result's `*` (which stay on the pointer type) on a
+function with another declaration, where GCC counts a later type
+attribute's conflicts differently;
 GCC's builtins (a redeclaration of
 `malloc` with `noreturn` after its `*`, which GCC ignores beside the
 builtin's own `malloc`); `[[_Noreturn]]` and the other standard spellings,
