@@ -18,6 +18,12 @@ whose EVEX forms AVX512F has and whose VEX forms GCC 14 and LLVM emit under
 and `tzcnt` without BMI, which both compilers emit for `__builtin_ctz` and
 which runs as `bsf` on a processor without it.
 
+The allowed set is what the reference does with the cell's spec, not the
+named processor's features: where Clang 23 does not take a feature (`abm`),
+it ignores the whole `target("arch=NAME,no-FEATURE")` attribute and the
+function keeps the command line's features (the baseline here), and its
+command line refuses `-mno-FEATURE`, which leaves nothing to compare.
+
     python3 scripts/x86_instruction_features.py --bcc target/debug/bcc-rust
 """
 import argparse
@@ -31,7 +37,8 @@ from pathlib import Path
 try:
     from iced_x86 import CpuidFeature, Decoder, Formatter, FormatterSyntax, Mnemonic
 except ImportError:
-    raise SystemExit("this script needs iced-x86: pip install iced-x86")
+    # `references` and `beyond` need no decoder; `main` and `outside` do.
+    CpuidFeature = Decoder = Formatter = FormatterSyntax = Mnemonic = None
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests/fixtures/x86_processors"
@@ -49,7 +56,7 @@ NAMES = {"SSE4_1": "sse4.1", "SSE4_2": "sse4.2", "BMI1": "bmi", "PCLMULQDQ": "pc
          "AVX512_VBMI2": "avx512vbmi2", "AVX512_VNNI": "avx512vnni", "AVX512_BITALG": "avx512bitalg",
          "AVX512_IFMA": "avx512ifma", "AVX512_VPOPCNTDQ": "avx512vpopcntdq",
          "AVX512_VP2INTERSECT": "avx512vp2intersect", "RDRAND": "rdrnd"}
-CPUID = {value: name for name, value in vars(CpuidFeature).items() if isinstance(value, int)}
+CPUID = {value: name for name, value in vars(CpuidFeature or object).items() if isinstance(value, int)}
 
 PROGRAM = """
 #include <stddef.h>
@@ -108,24 +115,37 @@ def references():
     for processor, feature in MATRIX:
         for form, key in (("pragma", "base"), ("attribute", "arch-base"), ("command-line", "base")):
             found[("gcc", form, processor, feature)] = set(base.get((processor, key), set()))
+    # A `pragma` or `arch` line names its spec (`no-FEATURE`) and the macros
+    # it takes away (`-`) and adds (`+`).
     for processor, words in lines("gcc-pragma.list"):
-        if words[0] in ("pragma", "arch") and (processor, words[1]) in MATRIX:
-            form = "pragma" if words[0] == "pragma" else "attribute"
-            found[("gcc", form, processor, words[1])] -= {by_macro[m] for m in words[2:] if m in by_macro}
+        feature = words[1].removeprefix("no-") if words[0] in ("pragma", "arch") else None
+        if feature and words[1].startswith("no-") and (processor, feature) in MATRIX:
+            cell = found[("gcc", "pragma" if words[0] == "pragma" else "attribute", processor, feature)]
+            cell -= {by_macro[m[1:]] for m in words[2:] if m[:1] == "-" and m[1:] in by_macro}
+            cell |= {by_macro[m[1:]] for m in words[2:] if m[:1] == "+" and m[1:] in by_macro}
     for processor, words in lines("gcc-without.list"):
         if words[0] == "-" and (processor, words[1]) in MATRIX:
             found[("gcc", "command-line", processor, words[1])] -= {by_macro[m] for m in words[2:] if m in by_macro}
     # Clang: LLVM's subtarget for Clang's function.
     base = {}
+    takes = set()
     for processor, words in lines("clang-attribute.list"):
         if words[0] in ("base", "march-base"):
             base[(processor, words[0])] = {by_llvm[m] for m in words[1:]}
+        elif words[0] == "features":
+            takes = set(words[1:])
     for processor, feature in MATRIX:
+        if feature not in takes:
+            # Clang ignores the whole attribute naming a feature it does not
+            # take, so the function has the command line's features: none
+            # beyond the baseline. Its command line refuses `-mno-FEATURE`.
+            found[("clang", "attribute", processor, feature)] = set()
+            continue
         for form, key in (("attribute", "base"), ("command-line", "march-base")):
             if (processor, key) in base:
                 found[("clang", form, processor, feature)] = set(base[(processor, key)])
     for processor, words in lines("clang-attribute.list"):
-        if words[0] in ("arch", "march") and (processor, words[1]) in MATRIX:
+        if words[0] in ("arch", "march") and (processor, words[1]) in MATRIX and words[1] in takes:
             form = "attribute" if words[0] == "arch" else "command-line"
             found[("clang", form, processor, words[1])] -= {by_llvm[m] for m in words[2:]}
     return found
@@ -141,6 +161,17 @@ def needed(instruction):
     return names
 
 
+def beyond(features, allowed, tzcnt=False):
+    """Of `features`, which an instruction needs, those outside `allowed`,
+    less the reference compilers' own exceptions (the module docstring)."""
+    extra = set(features) - set(allowed)
+    if tzcnt:
+        extra.discard("bmi")
+    if "avx512f" in allowed:
+        extra -= {"fma", "f16c"}
+    return extra
+
+
 def outside(path, allowed):
     """The instructions of `path`'s executable sections that need a feature
     outside `allowed`."""
@@ -153,13 +184,9 @@ def outside(path, allowed):
         raw = path.with_suffix(".bin")
         subprocess.run(["objcopy", "-O", "binary", "--only-section=" + name, str(path), str(raw)], check=True)
         for instruction in Decoder(64, raw.read_bytes(), ip=0):
-            beyond = needed(instruction) - allowed
-            if instruction.mnemonic == Mnemonic.TZCNT:
-                beyond.discard("bmi")
-            if "avx512f" in allowed:
-                beyond -= {"fma", "f16c"}
-            if beyond:
-                found.append("%s %s: %s" % (name, formatter.format(instruction), ", ".join(sorted(beyond))))
+            extra = beyond(needed(instruction), allowed, instruction.mnemonic == Mnemonic.TZCNT)
+            if extra:
+                found.append("%s %s: %s" % (name, formatter.format(instruction), ", ".join(sorted(extra))))
     return found
 
 
@@ -167,40 +194,43 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--bcc", required=True, help="the bcc binary to check")
     args = parser.parse_args()
+    if Decoder is None:
+        raise SystemExit("this script needs iced-x86: pip install iced-x86")
     bcc = str(Path(args.bcc).resolve())
     reference = references()
-    work = Path(tempfile.mkdtemp(prefix="bcc-instruction-features-"))
-    checked = failures = 0
-    for (identity, form, processor, feature), allowed in sorted(reference.items()):
-        if form == "command-line":
-            options, text = ["-march=" + processor, "-mno-" + feature], PROGRAM
-        elif form == "pragma":
-            options = ["-march=" + processor]
-            text = '#pragma GCC target("no-%s")\n%s' % (feature, PROGRAM)
-        else:
-            # Each function definition gets `target("arch=NAME,no-FEATURE")`.
-            options = []
-            target = '__attribute__((target("arch=%s,no-%s"))) ' % (processor, feature)
-            text = re.sub(r"^(?=\w[^\n]*\) \{)", target, PROGRAM, flags=re.M)
-        source = work / "program.c"
-        source.write_text(text)
-        for backend in ("llvm", "native"):
-            obj = work / ("%s-%s-%s-%s-%s.o" % (identity, form, processor, feature, backend))
-            out = subprocess.run([bcc, "--compiler-identity=" + identity, "--backend=" + backend, "-O2", "-c",
-                                  *options, str(source), "-o", str(obj)], capture_output=True, text=True)
-            if out.returncode != 0:
-                # bcc refuses what it does not compile (`no-evex512`, the
-                # native back end's unsupported features): nothing to check.
-                continue
-            checked += 1
-            bad = outside(obj, allowed)
-            if bad:
-                failures += 1
-                print("%s %s %s no-%s %s:" % (identity, form, processor, feature, backend))
-                for line in bad[:10]:
-                    print("    " + line)
-    print("checked %d objects of %d cells; %d with instructions beyond the reference" %
-          (checked, len(reference), failures))
+    with tempfile.TemporaryDirectory(prefix="bcc-instruction-features-") as name:
+        work = Path(name)
+        checked = failures = 0
+        for (identity, form, processor, feature), allowed in sorted(reference.items()):
+            if form == "command-line":
+                options, text = ["-march=" + processor, "-mno-" + feature], PROGRAM
+            elif form == "pragma":
+                options = ["-march=" + processor]
+                text = '#pragma GCC target("no-%s")\n%s' % (feature, PROGRAM)
+            else:
+                # Each function definition gets `target("arch=NAME,no-FEATURE")`.
+                options = []
+                target = '__attribute__((target("arch=%s,no-%s"))) ' % (processor, feature)
+                text = re.sub(r"^(?=\w[^\n]*\) \{)", target, PROGRAM, flags=re.M)
+            source = work / "program.c"
+            source.write_text(text)
+            for backend in ("llvm", "native"):
+                obj = work / ("%s-%s-%s-%s-%s.o" % (identity, form, processor, feature, backend))
+                out = subprocess.run([bcc, "--compiler-identity=" + identity, "--backend=" + backend, "-O2", "-c",
+                                      *options, str(source), "-o", str(obj)], capture_output=True, text=True)
+                if out.returncode != 0:
+                    # bcc refuses what it does not compile (`no-evex512`, the
+                    # native back end's unsupported features): nothing to check.
+                    continue
+                checked += 1
+                bad = outside(obj, allowed)
+                if bad:
+                    failures += 1
+                    print("%s %s %s no-%s %s:" % (identity, form, processor, feature, backend))
+                    for line in bad[:10]:
+                        print("    " + line)
+        print("checked %d objects of %d cells; %d with instructions beyond the reference" %
+              (checked, len(reference), failures))
     return 1 if failures or not checked else 0
 
 

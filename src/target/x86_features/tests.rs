@@ -608,21 +608,146 @@ fn cx16_options_reach_target_functions() {
     }
 }
 
-/// The macros of `features` within `scope`: the features', the processor's,
-/// GCC's `__FP_FAST_FMA` family and `__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16`.
-/// Whether bcc defines the feature macro `name` for some options: those
-/// of the features the command line implements and those that come with
-/// them. The fixtures measure every feature macro, which the feature list
-/// LLVM gets is held to (`llvm_features_stay_within_each_compilers_features`);
-/// the others name instructions bcc has no intrinsics for and never defines.
-fn bcc_defines(name: &str) -> bool {
-    super::COMMAND_LINE
-        .iter()
-        .any(|&bit| super::FEATURES[super::index(bit)].macro_name == name)
-        || name.starts_with("__FP_FAST_FMA")
-        || matches!(name, "__EVEX256__" | "__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16")
+/// The feature macros bcc leaves undefined where the reference defines them,
+/// each promising intrinsics bcc's headers lack
+/// (`tests/fixtures/x86_processors/macro-gaps.list`).
+fn macro_gaps() -> impl Iterator<Item = &'static str> {
+    include_str!("../../../tests/fixtures/x86_processors/macro-gaps.list")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(|line| line.strip_prefix("option ").unwrap_or(line))
+        .map(|line| line.split(' ').next().unwrap())
 }
 
+/// The recorded gaps no processor brings ([`macro_gaps`]'s `option` lines):
+/// each macro, the identity whose compiler defines it, and the options it
+/// defines it with.
+fn option_gaps() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
+    include_str!("../../../tests/fixtures/x86_processors/macro-gaps.list")
+        .lines()
+        .filter_map(|line| line.strip_prefix("option "))
+        .map(|line| {
+            let (gap, _) = line.split_once(": ").unwrap();
+            let (name, rest) = gap.split_once(' ').unwrap();
+            let (identity, options) = rest.split_once(' ').unwrap();
+            (name, identity, options)
+        })
+}
+
+/// Every option gap is a macro the reference defines with its options, as
+/// `scripts/measure_x86_processors.py` measured
+/// (`tests/fixtures/x86_processors/{gcc,clang}-options.list`), and every
+/// measured row is a recorded gap: a gap no reference defines fails here.
+#[test]
+fn option_gaps_are_what_the_reference_defines() {
+    use std::collections::BTreeSet;
+    let measured: BTreeSet<(&str, &str, &str)> = [
+        (
+            "gcc",
+            include_str!("../../../tests/fixtures/x86_processors/gcc-options.list"),
+        ),
+        (
+            "clang",
+            include_str!("../../../tests/fixtures/x86_processors/clang-options.list"),
+        ),
+    ]
+    .into_iter()
+    .flat_map(|(identity, fixture)| {
+        fixture
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .map(move |line| {
+                let (name, options) = line.split_once(' ').unwrap();
+                (name, identity, options)
+            })
+    })
+    .collect();
+    let recorded: BTreeSet<_> = option_gaps().collect();
+    assert!(!recorded.is_empty());
+    assert_eq!(
+        recorded.difference(&measured).collect::<Vec<_>>(),
+        Vec::<&(&str, &str, &str)>::new(),
+        "option gaps the reference does not define"
+    );
+    assert_eq!(
+        measured.difference(&recorded).collect::<Vec<_>>(),
+        Vec::<&(&str, &str, &str)>::new(),
+        "measured option gaps that are not recorded"
+    );
+}
+
+/// Whether the tests compare the macro `name` with the reference: every
+/// feature macro but the recorded gaps.
+fn compared(name: &str) -> bool {
+    !macro_gaps().any(|gap| gap == name)
+}
+
+/// The recorded gaps are exactly the feature macros the reference defines
+/// for some processor and bcc never does: a macro bcc's features define is
+/// no gap, and the list grows or shrinks only with the fixtures
+/// (`{gcc,clang}.list` list what bcc leaves out after `|`).
+#[test]
+fn macro_gaps_are_what_bcc_leaves_out() {
+    use std::collections::BTreeSet;
+    let defines: BTreeSet<&str> = super::COMMAND_LINE
+        .into_iter()
+        .map(|bit| super::FEATURES[super::index(bit)].macro_name)
+        .collect();
+    let options: BTreeSet<&str> = option_gaps().map(|(name, ..)| name).collect();
+    let gaps: BTreeSet<&str> = macro_gaps().filter(|gap| !options.contains(gap)).collect();
+    assert_eq!(
+        gaps.len() + options.len(),
+        macro_gaps().count(),
+        "a gap is listed twice"
+    );
+    // A macro no processor brings is on no processor's line of either
+    // fixture, and bcc defines it nowhere.
+    let brought: BTreeSet<&str> = include_str!("../../../tests/fixtures/x86_processors/gcc.list")
+        .lines()
+        .chain(include_str!("../../../tests/fixtures/x86_processors/clang.list").lines())
+        .filter(|line| line.starts_with("march ") || line.starts_with("mtune "))
+        .flat_map(|line| line.split(' '))
+        .collect();
+    assert_eq!(
+        options.intersection(&brought).collect::<Vec<_>>(),
+        Vec::<&&str>::new(),
+        "option gaps a processor brings"
+    );
+    assert_eq!(
+        options.intersection(&defines).collect::<Vec<_>>(),
+        Vec::<&&str>::new(),
+        "option gaps bcc defines"
+    );
+    let left: BTreeSet<&str> = [
+        include_str!("../../../tests/fixtures/x86_processors/gcc.list"),
+        include_str!("../../../tests/fixtures/x86_processors/clang.list"),
+    ]
+    .into_iter()
+    .flat_map(str::lines)
+    .filter(|line| !line.starts_with('#'))
+    .filter_map(|line| line.split_once(" | "))
+    .flat_map(|(_, left)| left.split(' '))
+    .filter(|name| !name.is_empty())
+    .collect();
+    assert_eq!(
+        gaps.difference(&left).collect::<Vec<_>>(),
+        Vec::<&&str>::new(),
+        "recorded gaps no fixture leaves out"
+    );
+    assert_eq!(
+        left.difference(&gaps).collect::<Vec<_>>(),
+        Vec::<&&str>::new(),
+        "macros the fixtures leave out that are no recorded gap"
+    );
+    assert_eq!(
+        gaps.intersection(&defines).collect::<Vec<_>>(),
+        Vec::<&&str>::new(),
+        "recorded gaps bcc defines"
+    );
+}
+
+/// The macros of `features` within `scope`: the features', the processor's,
+/// GCC's `__FP_FAST_FMA` family and `__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16`.
 fn macro_set<'s>(
     features: X86Features,
     clang: bool,
@@ -649,10 +774,10 @@ fn macro_set<'s>(
 
 /// `-march=NAME -mno-FEATURE`, in either order, takes away what GCC 14.2
 /// and Clang 23 take away, for every processor and every feature bcc
-/// implements, as `scripts/measure_x86_processors.py` measured them
-/// (`tests/fixtures/x86_processors/{clang,gcc}-without.list`): what needs
-/// the feature, and under GCC what comes only by default with it (CRC32
-/// with SSE4.2, EVEX512 with AVX512F on `knl`).
+/// implements, as `scripts/measure_x86_processors.py`
+/// measured them (`tests/fixtures/x86_processors/{clang,gcc}-without.list`):
+/// what needs the feature, and under GCC what comes only by default with it
+/// (CRC32 with SSE4.2, EVEX512 with AVX512F on `knl`).
 #[test]
 fn turning_a_feature_off_takes_what_each_compiler_takes() {
     use std::collections::{
@@ -676,7 +801,7 @@ fn turning_a_feature_off_takes_what_each_compiler_takes() {
         for line in fixture.lines().filter(|line| !line.starts_with('#')) {
             let mut words = line.split(' ');
             match words.next() {
-                | Some("scope") => scope.extend(words.filter(|name| bcc_defines(name))),
+                | Some("scope") => scope.extend(words.filter(|name| compared(name))),
                 | Some("features") => features.extend(words),
                 | Some("march") => processors.extend(words),
                 | Some("-") => {
@@ -686,7 +811,7 @@ fn turning_a_feature_off_takes_what_each_compiler_takes() {
                         removed
                             .insert(
                                 (processor, feature),
-                                words.filter(|name| bcc_defines(name)).collect()
+                                words.filter(|name| compared(name)).collect()
                             )
                             .is_none()
                     );
@@ -701,6 +826,11 @@ fn turning_a_feature_off_takes_what_each_compiler_takes() {
             let base = macro_set(command_line(&[&march], clang), clang, &scope);
             for &feature in &features {
                 let off = format!("-mno-{feature}");
+                // bcc's command line refuses the `-mno-` options of the
+                // features it does not implement (`-mno-abm`, `-mno-apxf`).
+                if !super::is_feature_option(&off) {
+                    continue;
+                }
                 let expected = removed
                     .get(&(processor, feature))
                     .cloned()
@@ -740,14 +870,114 @@ fn processors_and_features(fixture: &str) -> (Vec<&str>, Vec<&str>) {
     (processors, features)
 }
 
-/// GCC 14's `#pragma GCC target` over a processor takes what GCC takes, for
-/// every feature GCC's `target` takes and every feature macro: a
-/// `no-FEATURE` under `-march=NAME` leaves on what the command line brought
-/// by default (CRC32 with SSE4.2, `knl`'s EVEX512), and `arch=NAME,
-/// no-FEATURE` alone takes from `arch=NAME` what GCC's does, the features
-/// the processor has only as that feature's defaults among them (`no-abm`
-/// takes LZCNT from `amdfam10`), as `scripts/measure_x86_processors.py`
-/// measured them (`tests/fixtures/x86_processors/gcc-pragma.list`).
+/// The specs of `gcc-pragma.list`: `no-NAME` for every name GCC 14's
+/// `target` takes, and each value form (`fpmath=387`).
+fn gcc_specs(fixture: &str) -> Vec<&str> {
+    fixture
+        .lines()
+        .find_map(|line| line.strip_prefix("specs "))
+        .unwrap()
+        .split(' ')
+        .collect()
+}
+
+/// What a `gcc-pragma.list` cell records: GCC refused the spec, or it took
+/// away the `-` macros and added the `+` ones.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct Change<'f> {
+    refused: bool,
+    removed: std::collections::BTreeSet<&'f str>,
+    added:   std::collections::BTreeSet<&'f str>,
+}
+
+impl<'f> Change<'f> {
+    fn read(words: &[&'f str]) -> Self {
+        let mut change = Self::default();
+        for &word in words {
+            if word == "refused" {
+                change.refused = true;
+            } else if let Some(name) = word.strip_prefix('-') {
+                _ = change.removed.insert(name);
+            } else if let Some(name) = word.strip_prefix('+') {
+                _ = change.added.insert(name);
+            }
+        }
+        change
+    }
+
+    /// What bcc's `target(text)` changes from `before`: GCC's refusal where
+    /// bcc reports one of GCC's faults, else the macros of `scope` it takes
+    /// away and adds.
+    fn of<'s>(
+        machine: X86Features,
+        text: &str,
+        before: &std::collections::BTreeSet<&'s str>,
+        scope: &std::collections::BTreeSet<&'s str>,
+    ) -> Change<'s> {
+        if !faults(text, false).is_empty() {
+            return Change {
+                refused: true,
+                ..Change::default()
+            };
+        }
+        let after = machine
+            .target_attribute(text)
+            .macros()
+            .filter_map(|name| scope.get(name).copied())
+            .collect();
+        Change {
+            refused: false,
+            removed: before.difference(&after).copied().collect(),
+            added:   after.difference(before).copied().collect(),
+        }
+    }
+
+    fn within(self, scope: &std::collections::BTreeSet<&str>) -> Self {
+        Self {
+            refused: self.refused,
+            removed: self
+                .removed
+                .into_iter()
+                .filter(|name| scope.contains(name))
+                .collect(),
+            added:   self
+                .added
+                .into_iter()
+                .filter(|name| scope.contains(name))
+                .collect(),
+        }
+    }
+}
+
+/// Review 5 of #577: bcc reads a `target`'s `no-sse4` as main does (SSE4.1
+/// off), so `no-sse4,no-evex512` under `-mavx512f` is no AVX-512 without
+/// EVEX512, which bcc would refuse, and a later `no-sse4.2` leaves no POPCNT
+/// from an earlier region's `no-sse4`, where GCC calls `__popcountdi2`.
+#[test]
+fn no_sse4_regions_read_as_on_main() {
+    let avx512 = command_line(&["-mavx512f"], false);
+    for text in ["no-sse4,no-evex512", "no-sse4\nno-evex512"] {
+        let target = avx512.target_attribute(text);
+        assert!(!target.refused() && !target.without_evex512(), "{text}");
+    }
+    let stacked = command_line(&[], false).target_attribute("arch=k8,no-sse4\nno-sse4.2");
+    assert!(!stacked.macros().any(|name| name == "__POPCNT__"));
+    assert!(!llvm(&stacked.code()).contains("+popcnt"));
+}
+
+/// GCC 14's `#pragma GCC target` over a processor changes what GCC changes,
+/// for every name GCC's `target` takes in its `no-` form and every value form
+/// GCC lists, over every feature macro but the recorded gaps
+/// ([`macro_gaps`]): a `no-FEATURE` under `-march=NAME` leaves on what the
+/// command line brought by default (CRC32 with SSE4.2, `knl`'s EVEX512),
+/// and `arch=NAME,SPEC` alone changes
+/// from `arch=NAME` what GCC's does, the features the processor has only as
+/// that feature's defaults among them (`no-abm` takes LZCNT from
+/// `amdfam10`); bcc refuses what GCC refuses. GCC reads `no-sse4` as
+/// `sse4`, SSE4.2 on, where bcc turns SSE4.1 off as for `-mno-sse4`: a
+/// recorded gap (`language-standards.md`), whose cells this skips. As
+/// `scripts/measure_x86_processors.py` measured them
+/// (`tests/fixtures/x86_processors/gcc-pragma.list`).
 #[test]
 fn gcc_pragmas_take_what_gcc_takes() {
     use std::collections::{
@@ -760,38 +990,33 @@ fn gcc_pragmas_take_what_gcc_takes() {
         .find_map(|line| line.strip_prefix("scope "))
         .unwrap()
         .split(' ')
-        .filter(|name| bcc_defines(name))
+        .filter(|name| compared(name))
         .collect();
-    let (processors, features) = processors_and_features(fixture);
-    let mut pragma: BTreeMap<(&str, &str), BTreeSet<&str>> = BTreeMap::new();
-    let mut arch: BTreeMap<(&str, &str), BTreeSet<&str>> = BTreeMap::new();
+    let (processors, _) = processors_and_features(fixture);
+    let specs = gcc_specs(fixture);
+    assert!(specs.len() > 120, "{}", specs.len());
+    let mut pragma: BTreeMap<(&str, &str), Change<'_>> = BTreeMap::new();
+    let mut arch: BTreeMap<(&str, &str), Change<'_>> = BTreeMap::new();
     let mut current = "";
     for line in fixture.lines() {
-        let mut words = line.split(' ');
-        match words.next() {
-            | Some("march") => current = words.next().unwrap(),
-            | Some("pragma") => assert!(
-                pragma
-                    .insert(
-                        (current, words.next().unwrap()),
-                        words.filter(|name| scope.contains(name)).collect()
-                    )
-                    .is_none()
-            ),
-            | Some("arch") => assert!(
-                arch.insert(
-                    (current, words.next().unwrap()),
-                    words.filter(|name| scope.contains(name)).collect()
-                )
-                .is_none()
-            ),
-            | _ => {},
-        }
+        let words: Vec<&str> = line.split(' ').collect();
+        let cells = match words[0] {
+            | "march" => {
+                current = words[1];
+                continue;
+            },
+            | "pragma" => &mut pragma,
+            | "arch" => &mut arch,
+            | _ => continue,
+        };
+        let change = Change::read(&words[2..]).within(&scope);
+        assert!(cells.insert((current, words[1]), change).is_none());
     }
     let within = |names: &mut dyn Iterator<Item = &'static str>| -> BTreeSet<&str> {
         names.filter(|name| scope.contains(name)).collect()
     };
     let mut wrong = Vec::new();
+    let mut checked = 0_usize;
     for &processor in &processors {
         let march = format!("-march={processor}");
         let options = command_line(&[&march], false);
@@ -801,17 +1026,15 @@ fn gcc_pragmas_take_what_gcc_takes() {
                 .target_attribute(&format!("arch={processor}"))
                 .macros(),
         );
-        for &feature in &features {
-            let after = within(&mut options.target_attribute(&format!("no-{feature}")).macros());
-            let removed: BTreeSet<&str> = before.difference(&after).copied().collect();
-            let expected = pragma
-                .get(&(processor, feature))
-                .cloned()
-                .unwrap_or_default();
-            if removed != expected {
-                wrong.push(format!(
-                    "{march} no-{feature}: {removed:?}, GCC {expected:?}"
-                ));
+        for &spec in &specs {
+            if spec == "no-sse4" {
+                continue;
+            }
+            let actual = Change::of(options, spec, &before, &scope);
+            let expected = pragma.get(&(processor, spec)).cloned().unwrap_or_default();
+            checked += 1;
+            if actual != expected {
+                wrong.push(format!("{march} {spec}: {actual:?}, GCC {expected:?}"));
             }
             // GCC 14 takes `arch=knl` and `arch=knm` with its deprecation
             // warning, where bcc's `target` refuses them (`table.rs`
@@ -819,23 +1042,21 @@ fn gcc_pragmas_take_what_gcc_takes() {
             if matches!(processor, "knl" | "knm") {
                 continue;
             }
-            let alone = within(
-                &mut command_line(&[], false)
-                    .target_attribute(&format!("arch={processor},no-{feature}"))
-                    .macros(),
-            );
-            let removed: BTreeSet<&str> = arch_alone.difference(&alone).copied().collect();
-            let expected = arch.get(&(processor, feature)).cloned().unwrap_or_default();
-            if removed != expected {
+            let text = format!("arch={processor},{spec}");
+            let actual = Change::of(command_line(&[], false), &text, &arch_alone, &scope);
+            let expected = arch.get(&(processor, spec)).cloned().unwrap_or_default();
+            checked += 1;
+            if actual != expected {
                 wrong.push(format!(
-                    "arch={processor},no-{feature}: takes {removed:?}, GCC {expected:?}"
+                    "arch={processor},{spec}: {actual:?}, GCC {expected:?}"
                 ));
             }
         }
     }
+    assert!(checked > 19_900, "{checked}");
     assert!(
         wrong.is_empty(),
-        "{} wrong, as {:#?}",
+        "{} of {checked} wrong, as {:#?}",
         wrong.len(),
         &wrong[..wrong.len().min(20)]
     );
@@ -972,8 +1193,9 @@ fn effective_of(machine: X86Features, target: &super::FunctionTarget) -> u128 {
 /// reference recorded it for every cell: on the command line
 /// (`-march=NAME -mno-FEATURE` in both orders, over every feature macro,
 /// from `{gcc,clang}.list` and `{gcc,clang}-without.list`); in GCC's
-/// `arch=NAME,no-FEATURE` and its `no-FEATURE` under `-march=NAME`, for every
-/// feature GCC's `target` takes (`gcc-pragma.list`); and in Clang's, for
+/// `arch=NAME,SPEC` and its `SPEC` under `-march=NAME`, for every name
+/// GCC's `target` takes in its `no-` form and every value form
+/// (`gcc-pragma.list`); and in Clang's, for
 /// every feature Clang's takes, against what LLVM's subtarget ends with for
 /// Clang's own function (`clang-attribute.list`). The feature list closes
 /// over LLVM's implications, so `-march=alderlake -mno-avx2` under GCC
@@ -1020,6 +1242,9 @@ fn llvm_features_stay_within_each_compilers_features() {
                 let reference = base[processor] & !taken;
                 let allowed = reference | if clang { 0 } else { covered_by(reference) };
                 let off = format!("-mno-{feature}");
+                if !super::is_feature_option(&off) {
+                    continue;
+                }
                 for options in [[&*march, &*off], [&*off, &*march]] {
                     let x = command_line(&options, clang);
                     let effective =
@@ -1033,27 +1258,28 @@ fn llvm_features_stay_within_each_compilers_features() {
         }
     }
     // GCC's `target` and `#pragma GCC target`.
-    let (processors, features, gcc) = cells(
-        include_str!("../../../tests/fixtures/x86_processors/gcc-pragma.list"),
+    let fixture = include_str!("../../../tests/fixtures/x86_processors/gcc-pragma.list");
+    let (processors, _, gcc) = cells(
+        fixture,
         "march",
         &["pragma", "arch"],
         &["base", "arch-base"],
     );
     for &processor in &processors {
         let march = format!("-march={processor}");
-        for &feature in &features {
+        for spec in gcc_specs(fixture) {
             let forms = [
                 (
                     "pragma",
                     "base",
                     command_line(&[&march], false),
-                    format!("no-{feature}"),
+                    spec.to_owned(),
                 ),
                 (
                     "arch",
                     "arch-base",
                     command_line(&[], false),
-                    format!("arch={processor},no-{feature}"),
+                    format!("arch={processor},{spec}"),
                 ),
             ];
             for (key, base_key, machine, text) in forms {
@@ -1065,10 +1291,12 @@ fn llvm_features_stay_within_each_compilers_features() {
                 if target.refused() || (key == "arch" && matches!(processor, "knl" | "knm")) {
                     continue;
                 }
-                let taken = gcc
-                    .get(&(processor, key, feature))
-                    .map_or(0, |macros| reference_bits(macros.iter().copied()));
-                let reference = reference_bits(base.iter().copied()) & !taken;
+                let change = gcc
+                    .get(&(processor, key, spec))
+                    .map_or_else(Change::default, |words| Change::read(words));
+                let reference = reference_bits(base.iter().copied())
+                    & !reference_bits(change.removed.into_iter())
+                    | reference_bits(change.added.into_iter());
                 let allowed = reference | covered_by(reference) | CX16;
                 let effective = effective_of(machine, &target);
                 checked += 1;
