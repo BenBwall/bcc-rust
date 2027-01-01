@@ -61,18 +61,27 @@ fn ordered_writes<'a>(
     ranges: &[(u64, u64)],
     arena: &'a Bump,
 ) -> Option<ArenaVec<'a, (u64, u64, usize)>> {
-    let mut cover = ArenaVec::with_capacity_in(ranges.len(), arena);
+    // Check the order first, so an overlap allocates only the sweep's.
     let mut previous = 0;
-    for (index, &(start, end)) in ranges.iter().enumerate() {
+    let mut written = 0;
+    for &(start, end) in ranges {
         if start >= end {
             continue;
         }
         if start < previous {
             return None;
         }
-        cover.push((start, end, index));
         previous = end;
+        written += 1;
     }
+    let mut cover = ArenaVec::with_capacity_in(written, arena);
+    cover.extend(
+        ranges
+            .iter()
+            .enumerate()
+            .filter(|&(_, &(start, end))| start < end)
+            .map(|(index, &(start, end))| (start, end, index)),
+    );
     Some(cover)
 }
 
