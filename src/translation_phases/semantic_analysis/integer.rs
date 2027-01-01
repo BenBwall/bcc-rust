@@ -428,7 +428,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         };
         let inner = self.expression_info(expression);
         let binding = inner.binding?;
-        if self.bindings[binding].kind != super::BindingKind::Object
+        if self.bindings[binding].kind != BindingKind::Object
             || info.folding.exceptional()
             || inner.ty.qualifiers.contains(
                 crate::translation_phases::parsing::declaration_syntax::TypeQualifiers::VOLATILE,
