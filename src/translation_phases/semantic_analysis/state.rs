@@ -3,7 +3,6 @@
 //! expression constraints remain in their concern modules.
 //! C99: §5.1.1.2 paragraph 1, pp. 9-10; PDF pp. 21-22.
 
-#[cfg(test)]
 use std::cell::Cell;
 
 use rustc_hash::FxBuildHasher;
@@ -94,6 +93,9 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             erred_bindings: ArenaSet::with_hasher_in(FxBuildHasher, scratch),
             compound_literal_names: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             deferred_bounds: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            code_bounds: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            code_sizes: Cell::new(false),
+            code_sized: Cell::new(false),
             pointee_conventions: ArenaSet::with_hasher_in(FxBuildHasher, scratch),
             inward_conventions: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             returned_conventions: ArenaMap::with_hasher_in(FxBuildHasher, scratch),

@@ -188,6 +188,11 @@ impl<'tu> FunctionLowerer<'_, '_, 'tu, '_, '_> {
         }
         let value = self.extend(value, signed, super::types::int_type(bits));
         let value = self.extend(value, converted_signed, Type::I64);
+        // Clang's code has the bound as the constant it reads.
+        let value = match bound.constant {
+            | Some(constant) => self.iconst(Type::I64, i128::from(constant)),
+            | None => value,
+        };
         self.draft.def_var(self.bounds[&index], value);
         self.capture_bound(index, value);
         Ok(())

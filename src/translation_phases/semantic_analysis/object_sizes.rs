@@ -178,9 +178,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                             return ObjectSize::Unknown;
                         };
                         let Some(step) = self
-                            .types
-                            .layout(target)
-                            .map(|layout| i128::from(layout.size))
+                            .sized(target)
+                            .map(i128::from)
                             .and_then(|size| size.checked_mul(index))
                         else {
                             return ObjectSize::Unknown;
@@ -245,14 +244,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         if let Some(size) = outside_subobject(mode, offset) {
                             return size;
                         }
-                        if offset >= 0 {
-                            return self
-                                .types
-                                .layout(info.ty)
-                                .map(|layout| layout.size)
-                                .map_or(ObjectSize::Unknown, |size| {
-                                    ObjectSize::Constant(remaining(size, offset))
-                                });
+                        if offset >= 0 && !self.code_subobject(info.ty) {
+                            return self.sized(info.ty).map_or(ObjectSize::Unknown, |size| {
+                                ObjectSize::Constant(remaining(size, offset))
+                            });
                         }
                     }
                     let base = self.expression_info(base_expression);
@@ -320,13 +315,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         if let Some(size) = outside_subobject(mode, offset) {
                             return size;
                         }
-                        if offset >= 0 {
-                            return self
-                                .types
-                                .layout(info.ty)
-                                .map_or(ObjectSize::Unknown, |layout| {
-                                    ObjectSize::Constant(remaining(layout.size, offset))
-                                });
+                        if offset >= 0 && !self.code_subobject(info.ty) {
+                            return self.sized(info.ty).map_or(ObjectSize::Unknown, |size| {
+                                ObjectSize::Constant(remaining(size, offset))
+                            });
                         }
                     }
                     let left = self.expression_info(left_expression);
@@ -354,9 +346,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         return ObjectSize::Unknown;
                     };
                     let Some(next) = self
-                        .types
-                        .layout(info.ty)
-                        .map(|layout| i128::from(layout.size))
+                        .sized(info.ty)
+                        .map(i128::from)
                         .and_then(|size| size.checked_mul(index))
                         .and_then(|step| offset.checked_add(step))
                     else {
@@ -381,6 +372,52 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 }
 
 impl<'tu> Analyzer<'_, 'tu, '_> {
+    /// The object size function code finds for `expression` in `mode`
+    /// where its object is a variable length array whose bounds Clang's
+    /// code has as constants ([`Self::code_type_size`]): the array sized
+    /// as a constant one, but in mode 3, whose minimum Clang's code does
+    /// not find for such an array, 0, as measured on Clang 23.
+    /// GNU extension: GCC manual, "Object Size Checking".
+    pub(super) fn code_object_size(
+        &self,
+        expression: &'tu Expression<'tu>,
+        mode: u8,
+    ) -> Option<u64> {
+        if self.code_bounds.is_empty() || !self.clang_declarator_rules() || self.main_declarator {
+            return None;
+        }
+        self.code_sizes.set(true);
+        self.code_sized.set(false);
+        let size = self.infer_object_size(expression, mode, false);
+        self.code_sizes.set(false);
+        match size {
+            | ObjectSize::Constant(_) if mode == 3 && self.code_sized.get() => Some(0),
+            | ObjectSize::Constant(size) if self.code_sized.get() => Some(size),
+            | _ => None,
+        }
+    }
+
+    /// Whether [`Self::code_object_size`] passes over the subobject of type
+    /// `ty`, a variable length array, to the object holding it, as Clang's
+    /// code does, which finds no closest subobject of variable size.
+    fn code_subobject(&self, ty: super::TypeId) -> bool {
+        self.code_sizes.get() && self.types.layout(ty).is_none()
+    }
+
+    /// The size of `ty`: its layout's, or, for
+    /// [`Self::code_object_size`], its size in Clang's code.
+    fn sized(&self, ty: super::TypeId) -> Option<u64> {
+        if let Some(layout) = self.types.layout(ty) {
+            return Some(layout.size);
+        }
+        if !self.code_sizes.get() {
+            return None;
+        }
+        let size = self.code_type_size(ty)?;
+        self.code_sized.set(true);
+        Some(size)
+    }
+
     /// Whether a query in subobject `mode` (1 or 3) of a member of type
     /// `ty` answers from the complete object instead, as the whole-object
     /// modes do: `ty` is a flexible array member's incomplete array type,
@@ -431,7 +468,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// the object's symbol.
     /// GNU extension: GCC manual, "Arrays of Length Zero".
     fn declared_object_size(&self, binding: Option<usize>, ty: super::TypeId) -> Option<u64> {
-        let size = self.types.layout(ty)?.size;
+        let size = self.sized(ty)?;
         let Some(flexible) = binding.and_then(|binding| self.flexible_arrays.get(&binding)) else {
             return Some(size);
         };
@@ -710,7 +747,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             // written: a cast to `char (*)[*n]` reads `*n` (C99 §6.7.5.2p5).
             // A variable length array's name, or its address, writes no
             // type: its size was computed at its declaration.
-            if self.variably_modified(info.ty) && !names_object(node) {
+            // Under Clang's rules a subscript, an indirection or an address
+            // of such an array writes no type either: its strides are the
+            // ones its declaration computed, which Clang's code reads.
+            let reads_declared = self.clang_declarator_rules()
+                && matches!(
+                    node.kind,
+                    ExpressionType::Binary {
+                        operator: BinaryOperator::Subscript,
+                        ..
+                    } | ExpressionType::Unary {
+                        operator: UnaryOperator::Indirection | UnaryOperator::AddressOf,
+                        ..
+                    } | ExpressionType::Parenthesized { .. }
+                );
+            if self.variably_modified(info.ty) && !names_object(node) && !reads_declared {
                 return false;
             }
             if info.ice && usage == Use::Value {

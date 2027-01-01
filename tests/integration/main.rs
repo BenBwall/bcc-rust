@@ -118,6 +118,7 @@ mod unterminated_strings;
 mod unwind_tables_cli;
 mod variable_records;
 mod vector_types;
+mod vla_builtins;
 mod warning_options_cli;
 mod weak_pragmas;
 mod windows_dll_flow;

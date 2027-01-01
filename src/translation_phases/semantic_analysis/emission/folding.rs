@@ -363,7 +363,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         expression: &'tu Expression<'tu>,
         depth: u32,
     ) -> Option<Value> {
-        if self.functions.emission.constant_fold {
+        if self.functions.emission.constant_fold || self.functions.emission.code_sizes {
             return self.compute_value(expression, depth);
         }
         if self.functions.emission.ignore_side_effects {
@@ -464,6 +464,24 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         let depth = depth + 1;
         let value = match expression.kind {
+            // The size of a variable length array whose bounds Clang's code
+            // has as constants ([`Self::code_sized_query`]).
+            | ExpressionType::SizeofExpr(_) | ExpressionType::SizeofType(_)
+                if self.functions.emission.code_sizes && info.integer.is_none() =>
+            {
+                let ty = self
+                    .size_query_sites
+                    .get(&std::ptr::from_ref(expression).addr())?
+                    .site
+                    .ty;
+                let size = self.code_type_size(ty)?;
+                let (bits, signed) = self.integer_type(info.ty)?;
+                Some(Value::Integer(self.wide.convert(
+                    Integer::int(i128::from(size)),
+                    bits,
+                    signed,
+                )))
+            },
             // C23 `nullptr` is a null pointer value, as `(void *)0`.
             // C23 (N3220): §6.4.4.6 paragraph 3, p. 66; PDF p. 79.
             | ExpressionType::Nullptr => info.integer.map(Value::Integer),
@@ -1757,7 +1775,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
 
     /// Whether an object of type `ty` is `const` for Clang's evaluator: at
     /// its top level, or in the innermost element type of an array.
-    fn constant_object(&self, mut ty: TypeId) -> bool {
+    pub(in crate::translation_phases::semantic_analysis) fn constant_object(
+        &self,
+        mut ty: TypeId,
+    ) -> bool {
         loop {
             if ty.qualifiers.contains(TypeQualifiers::VOLATILE) {
                 return false;
@@ -2351,12 +2372,49 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             || (clang && self.integer_constant_as_pointer(operand))
             || self.constant_query_string_address(operand)
             || (context == QueryContext::Runtime && self.discarded_comma_constant(operand, depth))
+            || (context == QueryContext::Runtime && self.code_sized_query(operand, depth))
             || (match self.evaluate_value(operand, depth) {
                 | Some(Value::Address(..)) | None => false,
                 | Some(Value::String(_, offset) | Value::CastString(_, offset)) => offset == 0,
                 | Some(_) =>
                     context != QueryContext::Constant || !self.reads_array_literal(operand),
             })
+    }
+
+    /// Whether function code has `operand` as a constant where it is one
+    /// only through the size of a variable length array whose bounds
+    /// Clang's code has as constants (`sizeof a` for `int a[n]` with
+    /// `const int n = 3`): Clang emits the operand for `llvm.is.constant`,
+    /// which sees the folded size, as measured on Clang 23. GNU extension:
+    /// `__builtin_constant_p`; C99: §6.5.3.4 paragraph 2, p. 80; PDF p. 92.
+    fn code_sized_query(&mut self, operand: &'tu Expression<'tu>, depth: u32) -> bool {
+        if self.code_bounds.is_empty() || !self.clang_declarator_rules() || self.main_declarator {
+            return false;
+        }
+        let outer = std::mem::replace(&mut self.functions.emission.code_sizes, true);
+        let value = self.evaluate_value(operand, depth);
+        self.functions.emission.code_sizes = outer;
+        matches!(value, Some(Value::Integer(_) | Value::Floating(_)))
+    }
+
+    /// The value Clang's code has for the array bound `bound`, which its
+    /// evaluator does not fold ([`Self::code_sized_query`]): an ignored
+    /// operand's value is not needed, and a variable length array's size
+    /// is a constant where its own bounds are.
+    /// C99: §6.7.5.2 paragraph 4, pp. 116-117; PDF pp. 128-129.
+    pub(in crate::translation_phases::semantic_analysis) fn code_bound_value(
+        &mut self,
+        bound: &'tu Expression<'tu>,
+    ) -> Option<u64> {
+        let outer = std::mem::replace(&mut self.functions.emission.code_sizes, true);
+        let ignoring = std::mem::replace(&mut self.functions.emission.ignore_side_effects, true);
+        let value = self.evaluate_value(bound, 0);
+        self.functions.emission.ignore_side_effects = ignoring;
+        self.functions.emission.code_sizes = outer;
+        match value? {
+            | Value::Integer(integer) => integer.to_u64(),
+            | _ => None,
+        }
     }
 
     /// Whether `operand` is an integer constant converted to a pointer type,

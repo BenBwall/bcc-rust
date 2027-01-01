@@ -703,6 +703,98 @@ def shape_table(clang):
     return sources, "".join(lines)
 
 
+VLA_DIRECTORY = FIXTURES / "vla-builtins"
+VLA_EXPECTED = FIXTURES / "vla-builtins.expected"
+# The classes whose bound cannot run: an undefined `extern` object, a read
+# past an array's end (undefined), and a 33 MB array.
+VLA_SKIPPED = {"ex", "cp_one_past", "union_float_inactive"}
+# What function code asks of a variable length array whose bound is each
+# class: `__builtin_constant_p` of its sizes and the object sizes of its
+# elements, `{e}` the bound. Each prints one line.
+VLA_FORMS = {
+    "object": 'int a[{e}]; printf("%d %d %d %d %d %d\\n", __builtin_constant_p(sizeof a), '
+              '(int)__builtin_object_size(&a[1], 0), (int)__builtin_object_size(&a[1], 1), '
+              '(int)__builtin_object_size(&a[1], 2), (int)__builtin_object_size(&a[1], 3), '
+              '(int)__builtin_dynamic_object_size(&a[1], 0));',
+    "type_name": 'printf("%d %d\\n", __builtin_constant_p(sizeof(int[{e}])), '
+                 '__builtin_constant_p(sizeof(int[{e}][2])));',
+    "pointee": 'int (*q)[{e}] = 0; printf("%d %d\\n", __builtin_constant_p(sizeof *q), '
+               '(int)__builtin_object_size(q, 0));',
+    "count": 'int a[{e}]; printf("%d\\n", __builtin_constant_p(sizeof a / sizeof a[0]));',
+    "rows": 'int a[{e}][{e}]; printf("%d %d %d %d\\n", __builtin_constant_p(sizeof a), '
+            '(int)__builtin_object_size(&a[1][1], 0), (int)__builtin_object_size(&a[1][1], 1), '
+            '(int)__builtin_object_size(a[1], 3));',
+    "constant_rows": 'int a[{e}][2]; printf("%d %d %d\\n", __builtin_constant_p(sizeof a), '
+                     '(int)__builtin_object_size(&a[1][1], 0), '
+                     '(int)__builtin_object_size(&a[1][1], 1));',
+    "variable_outer": 'int v = vg + 1; int a[v][{e}]; printf("%d %d\\n", '
+                      '__builtin_constant_p(sizeof a[0]), (int)__builtin_object_size(&a[1][1], 1));',
+    "condition": 'int a[{e}]; if (__builtin_constant_p(sizeof a)) puts("folded"); else puts("not");',
+    "checked_copy": 'char a[{e}]; char c[2] = "x"; printf("%d\\n", (int)__builtin_object_size(a, 0)); '
+                    '__builtin___memcpy_chk(a, c, 0, __builtin_object_size(a, 0));',
+}
+VLA_OPTIONS = {"O0": ["-O0"], "O2": ["-O2"]}
+
+
+def vla_classes():
+    """The bound classes of the variable length array table, in order."""
+    return [name for name in FOLD_CLASSES if name not in VLA_SKIPPED]
+
+
+def vla_source(form):
+    """The program of `form`: a function per class, each printing a line."""
+    lines = [FOLD_PRELUDE, "int printf(const char *, ...);\nint puts(const char *);\n",
+             "volatile int vg = 1;\n"]
+    for number, name in enumerate(vla_classes()):
+        body = VLA_FORMS[form].replace("{e}", FOLD_CLASSES[name])
+        lines.append(f"__attribute__((noinline)) static void r{number}(int prm) {{ {FOLD_LOCALS} "
+                     f"(void)prm; {body} }}\n")
+    calls = " ".join(f"r{number}(1);" for number in range(len(vla_classes())))
+    lines.append(f"int main(void) {{ {calls} return 0; }}\n")
+    return "".join(lines)
+
+
+def vla_answers(command, form):
+    """The lines `command` (a compiler and its options) makes `form`'s
+    program print, one per class."""
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / f"{form}.c"
+        path.write_text(vla_source(form), encoding="utf-8")
+        program = Path(directory) / "program"
+        built = subprocess.run([*command, "-w", str(path), "-o", str(program)],
+                               capture_output=True, text=True, check=False)
+        if built.returncode:
+            raise SystemExit(f"{form}: {' '.join(command)} failed:\n{built.stderr}")
+        run = subprocess.run([str(program)], capture_output=True, text=True, check=True)
+    lines = run.stdout.splitlines()
+    if len(lines) != len(vla_classes()):
+        raise SystemExit(f"{form}: {len(lines)} lines for {len(vla_classes())} classes")
+    return lines
+
+
+def vla_table(clang, bcc):
+    """The expected file of the variable length array table and its sources:
+    per form and class, the line Clang's program prints at each level and,
+    with `bcc`, the line bcc's Clang identity prints where it differs."""
+    sources, lines = {}, []
+    for form in VLA_FORMS:
+        sources[VLA_DIRECTORY / f"{form}.c"] = vla_source(form)
+        clang_lines = {level: vla_answers([clang, *flags], form)
+                       for level, flags in VLA_OPTIONS.items()}
+        bcc_lines = {level: vla_answers([bcc, "--compiler-identity=clang",
+                                         "--compiler-extensions", *flags], form)
+                     for level, flags in VLA_OPTIONS.items()} if bcc else None
+        for number, name in enumerate(vla_classes()):
+            row = f"{form}\t{name}"
+            for level in VLA_OPTIONS:
+                row += f"\t{level}={clang_lines[level][number]}"
+            for level in VLA_OPTIONS:
+                if bcc_lines and bcc_lines[level][number] != clang_lines[level][number]:
+                    row += f"\tbcc-{level}={bcc_lines[level][number]}"
+            lines.append(row + "\n")
+    return sources, "".join(lines)
+
+
 MAIN_EXPECTED = FIXTURES / "main-verdicts.expected"
 MAIN_IDENTITIES = {"gcc": ["--gcc-mode"], "plain": ["--compiler-identity=clang"]}
 
@@ -753,6 +845,17 @@ def main(argv=None):
     }
     fold_sources, fold_expected = fold_table(args.clang, args.gcc, args.bcc)
     outputs.update(fold_sources)
+    vla_sources, vla_expected = vla_table(args.clang, args.bcc)
+    outputs.update(vla_sources)
+    if not args.check or args.bcc:
+        outputs[VLA_EXPECTED] = vla_expected
+    elif VLA_EXPECTED.exists():
+        # The marks are bcc's: `--check` compares Clang's answers.
+        committed = re.sub(r"\tbcc-O[02]=[^\t\n]*", "", VLA_EXPECTED.read_text(encoding="utf-8"))
+        outputs[VLA_EXPECTED] = (VLA_EXPECTED.read_text(encoding="utf-8")
+                                 if committed == vla_expected else vla_expected)
+    else:
+        outputs[VLA_EXPECTED] = vla_expected
     shape_sources, shape_expected = shape_table(args.clang)
     outputs.update(shape_sources)
     outputs[SHAPE_EXPECTED] = shape_expected
@@ -793,6 +896,7 @@ def main(argv=None):
         return 1 if stale else 0
     FOLD_DIRECTORY.mkdir(exist_ok=True)
     SHAPE_DIRECTORY.mkdir(exist_ok=True)
+    VLA_DIRECTORY.mkdir(exist_ok=True)
     for path, text in outputs.items():
         path.write_text(text, encoding="utf-8")
     return 0

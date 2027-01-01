@@ -325,6 +325,23 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     self.effective_object_size_mode(args[0], mode)
                 };
                 let pure = self.effects_pure(args[0], super::super::EffectContext::Value);
+                // Function code sizes a variable length array whose bounds
+                // Clang's code has as constants; a constant context keeps
+                // the unknown answer, as Clang's evaluator does.
+                let code_size = (pure
+                    && !dynamic
+                    && !gcc_subobject
+                    && mode <= 3
+                    && self.functions.current.is_some())
+                .then(|| self.code_object_size(args[0], mode))
+                .flatten();
+                if let Some(code_size) = code_size {
+                    _ = self.function_extensions.object_sizes.insert(
+                        std::ptr::from_ref(e).addr(),
+                        super::super::ObjectSize::Constant(code_size),
+                    );
+                    return Some(info);
+                }
                 let size = if !pure {
                     super::super::ObjectSize::Unknown
                 } else if gcc_subobject {

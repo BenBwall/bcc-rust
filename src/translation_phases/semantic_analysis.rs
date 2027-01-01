@@ -137,7 +137,6 @@ mod diagnostics;
 mod errors;
 mod inspection;
 
-#[cfg(test)]
 use std::cell::Cell;
 
 pub(crate) use attributes::{
@@ -1496,6 +1495,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                                 std::ptr::from_ref(expression).addr(),
                                 DeferredBound { size },
                             );
+                            // Clang's code computes the array's size as a
+                            // constant where it emits the bound as one.
+                            if self.clang_code_constant(expression, true) {
+                                _ = self
+                                    .code_bounds
+                                    .insert(std::ptr::from_ref(expression).addr(), size);
+                            }
                         }
                         value = None;
                     } else if fold_bounds {
@@ -1504,6 +1510,21 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     } else {
                         value = None;
                     }
+                }
+                // A bound Clang's evaluator does not fold may still be a
+                // constant in its code (`sizeof(int[n])`, `(g, 4)`).
+                if clang
+                    && value.is_none()
+                    && !info.ice
+                    && !self
+                        .deferred_bounds
+                        .contains_key(&std::ptr::from_ref(expression).addr())
+                    && self.clang_code_constant(expression, false)
+                    && let Some(size) = self.code_bound_value(expression)
+                {
+                    _ = self
+                        .code_bounds
+                        .insert(std::ptr::from_ref(expression).addr(), size);
                 }
                 if self.non_integer_bound(expression) {
                     self.error(SemanticErrorKind::InvalidArrayBound, source, None, None);
@@ -2713,6 +2734,17 @@ struct Analyzer<'a, 'tu, 's> {
     /// expression, by expression: they stay variable length until their
     /// declaration folds its type whole ([`Self::clang_fix_type`]).
     deferred_bounds:          ArenaMap<'s, usize, DeferredBound>,
+    /// The variable length bounds whose value Clang's generated code has
+    /// as a constant ([`Self::clang_code_constant`]), by expression: what
+    /// `__builtin_constant_p` and the object size queries see in function
+    /// code ([`Self::code_type_size`]).
+    code_bounds:              ArenaMap<'s, usize, u64>,
+    /// [`Self::code_object_size`] is sizing: [`Self::code_bounds`] size
+    /// variable length arrays.
+    code_sizes:               Cell<bool>,
+    /// A size [`Self::code_object_size`] asked for came from
+    /// [`Self::code_bounds`].
+    code_sized:               Cell<bool>,
     /// The direct declarators (by address) whose convention applied to a
     /// pointee before the pointer was built
     /// ([`Self::pointee_conventions`]).

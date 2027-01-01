@@ -746,6 +746,109 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         !self.types.variably_modified(base)
     }
 
+    /// Whether Clang's generated code has the value of the array bound
+    /// `e`, which its evaluator folds, as a constant, so that the array's
+    /// size is one: optimizing, LLVM folds the reads of `const` objects;
+    /// at `-O0`, Clang's code generation emits a `const` object's name as
+    /// its value (`CodeGenFunction::tryEmitAsConstant`) and folds a member
+    /// of integer type whole (`ScalarExprEmitter::VisitMemberExpr`), and
+    /// the operators over such operands fold as they are built, while a
+    /// subscript, an indirection, a compound literal or a string's element
+    /// stays a load, as measured on Clang 23. A member is folded only where
+    /// Clang's evaluator folds the bound (`folded`), which the member's own
+    /// fold then is.
+    /// C99: §6.7.5.2 paragraph 4, pp. 116-117; PDF pp. 128-129.
+    pub(super) fn clang_code_constant(&self, e: &'tu Expression<'tu>, folded: bool) -> bool {
+        if self.context.configuration.optimization().0 {
+            return true;
+        }
+        let mut work = ArenaVec::new_in(self.scratch);
+        work.push(e);
+        while let Some(e) = work.pop() {
+            let info = self.expression_info(e);
+            if info.ice && info.integer.is_some() {
+                continue;
+            }
+            match e.kind {
+                | E::Parenthesized { expression } => work.push(expression),
+                | E::Identifier(_) => {
+                    let constant = info.binding.is_some_and(|binding| {
+                        self.bindings[binding].kind == BindingKind::Object
+                            && self.constant_object(self.bindings[binding].ty)
+                    });
+                    if !constant {
+                        return false;
+                    }
+                },
+                | E::DirectMember { .. } | E::IndirectMember { .. } =>
+                    if !folded || self.integer_type(info.ty).is_none() {
+                        return false;
+                    },
+                | E::Unary {
+                    operator: U::AddressOf,
+                    ..
+                }
+                | E::SizeofExpr(_)
+                | E::SizeofType(_)
+                | E::AlignofExpr(_)
+                | E::AlignofType(_)
+                | E::Constant(_)
+                | E::Boolean(_) => {},
+                | E::Unary {
+                    operator: U::Plus | U::Minus | U::BitwiseNot | U::LogicalNot | U::Extension,
+                    operand_expression,
+                }
+                | E::Cast {
+                    operand_expression, ..
+                } => work.push(operand_expression),
+                | E::Binary {
+                    operator: B::Comma,
+                    right_expression,
+                    ..
+                } => work.push(right_expression),
+                | E::Binary {
+                    operator,
+                    left_expression,
+                    right_expression,
+                } if operator != B::Subscript => {
+                    work.push(left_expression);
+                    work.push(right_expression);
+                },
+                | E::Conditional(c) => {
+                    work.push(c.condition_expression);
+                    match self.expression_info(c.condition_expression).integer {
+                        | Some(truth) if truth.is_zero() => work.push(c.else_expression),
+                        | Some(_) => work.push(c.then_expression),
+                        | None => {
+                            work.push(c.then_expression);
+                            work.push(c.else_expression);
+                        },
+                    }
+                },
+                | _ => return false,
+            }
+        }
+        true
+    }
+
+    /// The size of `ty` as Clang's generated code has it, where its
+    /// variable length arrays' bounds are constants there
+    /// ([`Self::code_bounds`]).
+    /// C99: §6.5.3.4 paragraph 2, p. 80; PDF p. 92.
+    pub(super) fn code_type_size(&self, ty: TypeId) -> Option<u64> {
+        match self.types.nodes[ty.index] {
+            | TypeKind::Array(element, ArrayBound::Variable(index)) => {
+                let bound = self.types.runtime_bounds[index];
+                let count = *self.code_bounds.get(&std::ptr::from_ref(bound).addr())?;
+                count.checked_mul(self.code_type_size(element)?)
+            },
+            | TypeKind::Array(element, ArrayBound::Constant(count))
+                if self.types.variably_modified(element) =>
+                count.checked_mul(self.code_type_size(element)?),
+            | _ => Some(self.types.layout(ty)?.size),
+        }
+    }
+
     /// Whether the type `ty` lies outside the shapes Clang's fold of a
     /// variably modified type is measured on, as a declarator of it would
     /// ([`Self::unmeasured_declarator`]).
