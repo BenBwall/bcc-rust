@@ -180,4 +180,117 @@ mod tests {
         std::fs::remove_dir_all(&directory).expect("the scratch directory is removed");
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
+
+    /// Declarators of five to eight derivations, and declarations with
+    /// thread storage, lie outside the measured shapes, so bcc analyzes
+    /// them by `main`'s rules unchanged: `deep-declarators.expected` is
+    /// `main`'s record of their diagnostics
+    /// (`clang_constant_table.py --main`), frozen, over each kind of bound
+    /// in each storage class, scope and type-name context, and the Clang
+    /// identity gives exactly those.
+    /// C99: §6.7.5 paragraphs 4-6, p. 115; PDF p. 127.
+    #[test]
+    fn deep_declarators_keep_mains_diagnostics() {
+        let text = std::fs::read_to_string(fixture("deep-declarators.expected"))
+            .expect("main's record is committed");
+        let prelude = std::fs::read_to_string(fixture("deep-declarators").join("file.c"))
+            .expect("the sources are committed");
+        let first_row = prelude
+            .lines()
+            .position(|line| line.starts_with("typedef int (*fp)"))
+            .expect("the prelude ends with its typedefs")
+            + 2;
+        let modes: [(&str, &[&str]); 3] = [
+            ("gnu17", &["-std=gnu17"]),
+            ("pedantic", &["-std=gnu17", "-pedantic"]),
+            ("c99", &["-std=c99"]),
+        ];
+        let mut expected: BTreeMap<(String, String), Vec<(String, String)>> = BTreeMap::new();
+        for line in text.lines() {
+            let fields: Vec<&str> = line.split('\t').collect();
+            expected
+                .entry((fields[0].to_owned(), fields[2].to_owned()))
+                .or_default()
+                .push((fields[1].to_owned(), fields[3].to_owned()));
+        }
+        let mut mismatches = Vec::new();
+        let mut checked = 0_usize;
+        for ((context, mode), rows) in &expected {
+            let flags = modes
+                .iter()
+                .find(|(name, _)| name == mode)
+                .expect("a recorded mode")
+                .1;
+            let source = fixture("deep-declarators").join(format!("{context}.c"));
+            let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .args([
+                    "--compiler-identity=clang",
+                    "--compiler-extensions",
+                    "--diagnostic-format=clang",
+                    "--target=x86_64-unknown-linux-gnu",
+                ])
+                .args(flags)
+                .arg("-fsyntax-only")
+                .arg(format!("{context}.c"))
+                .current_dir(fixture("deep-declarators"))
+                .env("NO_COLOR", "1")
+                .output()
+                .expect("bcc runs");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!stderr.contains("panicked"), "{context} {mode}: {stderr}");
+            let mut found: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+            for line in stderr.lines() {
+                let mut parts = line.splitn(5, ':');
+                let (Some(_), Some(row), Some(column), Some(kind), Some(rest)) = (
+                    parts.next(),
+                    parts.next(),
+                    parts.next(),
+                    parts.next(),
+                    parts.next(),
+                ) else {
+                    continue;
+                };
+                let (Ok(row), Ok(_)) = (row.parse::<usize>(), column.parse::<usize>()) else {
+                    continue;
+                };
+                let kind = kind.trim();
+                if !matches!(kind, "error" | "warning" | "note") {
+                    continue;
+                }
+                found.entry(row).or_default().push(format!(
+                    "{column}:{kind}:{}",
+                    rest.strip_prefix(' ').unwrap_or(rest)
+                ));
+            }
+            // A row left out at file scope (its bound needs a function) has
+            // a blank line and no record, so the rows are found by name.
+            let source_text = std::fs::read_to_string(&source).expect("the source is committed");
+            let lines: Vec<&str> = source_text.lines().collect();
+            let mut recorded = rows.iter();
+            for (index, line) in lines.iter().enumerate().skip(first_row - 1) {
+                if line.is_empty() {
+                    continue;
+                }
+                let Some((name, diagnostics)) = recorded.next() else {
+                    break;
+                };
+                let given = found
+                    .get(&(index + 1))
+                    .map_or_else(|| "-".to_owned(), |list| list.join(" | "));
+                if &given != diagnostics {
+                    mismatches.push(format!(
+                        "{context} {name} {mode}: {given}, main's {diagnostics}"
+                    ));
+                }
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 1359, "the record has its rows");
+        assert!(
+            mismatches.is_empty(),
+            "{} of {checked} rows differ:\n{}",
+            mismatches.len(),
+            mismatches.join("\n")
+        );
+    }
 }
