@@ -77,6 +77,11 @@ mod tests {
             .copied()
             .filter(|row| row.starts_with("error "))
             .collect();
+        // The options a case names in its leading `/* bcc-flags: ... */`.
+        let flags = source
+            .strip_prefix("/* bcc-flags: ")
+            .and_then(|rest| rest.split_once(" */\n"))
+            .map_or("", |(flags, _)| flags);
         let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
             .args([
                 "--target=x86_64-unknown-linux-gnu",
@@ -87,11 +92,9 @@ mod tests {
                 "--backend=native",
                 "--diagnostic-format=gcc",
                 "-fdiagnostics-plain-output",
-                "-o",
-                "-",
-                "--input",
-                source,
             ])
+            .args(flags.split_whitespace())
+            .args(["-o", "-", "--input", source])
             .env("NO_COLOR", "1")
             .env_remove("CLICOLOR_FORCE")
             .output()
@@ -263,6 +266,34 @@ mod tests {
                 places,
                 [format!("{warning}: warning"), format!("{note}: note")],
                 "{header}{source}\n{stderr}"
+            );
+        }
+    }
+
+    /// bcc refuses GCC's `-fopenmp`, `-fopenmp-simd` and `-fopenacc`. Under
+    /// them GCC's `#pragma omp declare target` and `#pragma acc routine` change
+    /// which attributes conflict, which bcc's world does not measure: if bcc
+    /// comes to accept one, a unit with such a pragma must stay outside GCC's
+    /// order (`language-standards.md`, "GCC's order for `noreturn`").
+    #[test]
+    fn openmp_and_openacc_options_stay_refused() {
+        for option in ["-fopenmp", "-fopenmp-simd", "-fopenacc"] {
+            let output = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
+                .args([
+                    "--target=x86_64-unknown-linux-gnu",
+                    "--compiler-identity=gcc",
+                    "-fsyntax-only",
+                    option,
+                    "--input",
+                    "int x;\n",
+                ])
+                .env("NO_COLOR", "1")
+                .output()
+                .unwrap();
+            assert!(
+                !output.status.success(),
+                "bcc accepts {option}: keep units with `omp` or `acc` pragmas outside GCC's \
+                 noreturn order before accepting it"
             );
         }
     }

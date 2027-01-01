@@ -870,6 +870,67 @@ def matrix_cases():
                 yield (f"matrix.{incoming.split('(')[0]}.{'single' if earlier is None else tag(earlier)}.{tag(own)}",
                        "\n".join(lines) + "\n" + USE)
 
+
+# The options that decide the conflict warnings' severity, in GCC's
+# order-sensitive reading, for the `severity.` cases.
+SEVERITY_OPTIONS = ["-Werror", "-Wno-error=attributes", "-Werror=attributes", "-Wno-attributes", "-Wattributes",
+                    "-w", "-Wno-error"]
+SEVERITY_KINDS = {
+    "own": "extern char *f(int) __attribute__((warn_unused_result, noreturn));\n",
+    "earlier": "extern int f(int) __attribute__((noreturn));\nextern int f(int) __attribute__((warn_unused_result));\n",
+}
+
+
+def severity_cases():
+    """Each ordered choice of up to three severity options, with a conflict
+    within a declaration and one with an earlier declaration (its note), and
+    the diagnostic pragmas under up to two of them: GCC's severity, count
+    and exit status."""
+    import itertools
+    for size in range(4):
+        for flags in itertools.permutations(SEVERITY_OPTIONS, size):
+            tag = "_".join(f.lstrip("-").replace("=", "_") for f in flags) or "none"
+            for kind, text in SEVERITY_KINDS.items():
+                # `-Wno-unused-result` keeps GCC's warning at the call (not
+                # this order's) out of the severity under `-Werror`.
+                yield (f"severity.{kind}.{tag}", f"/* bcc-flags: -Wno-unused-result {' '.join(flags)} */\n" + text + USE)
+    for pragma in ("ignored", "warning", "error"):
+        for size in range(3):
+            for flags in itertools.permutations(SEVERITY_OPTIONS, size):
+                tag = "_".join(f.lstrip("-").replace("=", "_") for f in flags) or "none"
+                yield (f"severity.pragma_{pragma}.{tag}",
+                       f"/* bcc-flags: -Wno-unused-result {' '.join(flags)} */\n"
+                       f"#pragma GCC diagnostic {pragma} \"-Wattributes\"\n" + SEVERITY_KINDS["own"] + USE)
+
+
+# Conflicting declarations whose place a line marker or `#line` presumes,
+# as in preprocessed (`.i`) input, bcc's own `-E` output among it.
+MARKER_DECLARATIONS = {
+    "own": "char *f(int) __attribute__((warn_unused_result, noreturn));\n",
+    "earlier": "extern int f(int) __attribute__((noreturn));\nextern int f(int) __attribute__((warn_unused_result));\n",
+    "indented": "   extern char *f(int)\n     __attribute__((warn_unused_result, noreturn));\n",
+}
+MARKERS = {
+    "line_marker": ('# 1 "u.c"\n', ""),
+    "line_directive": ('#line 100 "other.c"\n', ""),
+    "line_number": ("#line 7\n", ""),
+    "bcc_e": ('# 1 "pe.c"\n# 1 "/usr/include/stdc-predef.h" 1 3 4\n# 2 "<command line>" 2\n# 2 "pe.c"\n', ""),
+    "gcc_e": ('# 0 "pe.c"\n# 0 "<built-in>"\n# 0 "<command-line>"\n# 1 "/usr/include/stdc-predef.h" 1 3 4\n'
+              '# 0 "<command-line>" 2\n# 1 "pe.c"\n', ""),
+    "system_header": ('# 1 "u.c"\n# 1 "s.h" 1 3\n', '# 2 "u.c" 2\n'),
+    "system_header_warned": ('/* bcc-flags: -Wsystem-headers */\n# 1 "u.c"\n# 1 "s.h" 1 3\n', '# 2 "u.c" 2\n'),
+    "user_header": ('# 1 "u.c"\n# 1 "h.h" 1\n', '# 2 "u.c" 2\n'),
+}
+
+
+def marker_cases():
+    """Each conflict after each kind of line marker: GCC places the warning
+    at the first token of the physical line, under the presumed file and
+    line."""
+    for marker, (before, after) in MARKERS.items():
+        for kind, text in MARKER_DECLARATIONS.items():
+            yield f"marker.{marker}.{kind}", before + text + after + USE
+
 def cases():
     every = (list(result_cases()) + list(spelling_cases()) + list(pair_cases()) + list(triple_cases())
              + list(extra_cases()) + list(class_cases()) + list(copy_cases()) + list(parameter_cases())
@@ -884,7 +945,8 @@ def cases():
         elif "@block" in key or "copy(" in text or family == "walk":
             key = "outside." + key
         renamed.append((key, text))
-    return renamed + list(pragma_cases()) + [("outside." + key, text) for key, text in outside_cases()]
+    return (renamed + list(pragma_cases()) + list(severity_cases()) + list(marker_cases())
+            + [("outside." + key, text) for key, text in outside_cases()])
 
 
 # Declarations GCC warns about, for the `pragma.` cases.
@@ -924,14 +986,22 @@ def pragma_cases():
             yield f"pragma.{declaration}.{pragma}", before + text + "\n" + after + USE
 
 
+def case_flags(text):
+    """The command-line options a case names in its leading `/* bcc-flags:
+    ... */` comment, which the replay test passes too."""
+    m = re.match(r"/\* bcc-flags: (.*?) \*/\n", text)
+    return m.group(1).split() if m else []
+
+
 def measure(item):
     key, text = item
-    out = subprocess.run([ARGS.gcc, *OPTIONS], input=text, capture_output=True, text=True,
+    options = OPTIONS[:-3] + case_flags(text) + OPTIONS[-3:]
+    out = subprocess.run([ARGS.gcc, *options], input=text, capture_output=True, text=True,
                          env={**os.environ, "LC_ALL": "C"})
     if out.returncode != 0:
         # GCC's errors from `-Werror=attributes` (a pragma's `error`).
         errors = [f"{m.group(1)}:{m.group(2)} {m.group(3)}" for m in
-                  re.finditer(r"<stdin>:(\d+):(\d+): error: (.*) \[-Werror=attributes\]$", out.stderr, re.M)]
+                  re.finditer(r"[^:\n]*:(\d+):(\d+): error: (.*) \[-Werror=attributes\]$", out.stderr, re.M)]
         return key, text, "rejected", ["error " + error for error in errors]
     body = re.search(r"^h:\n(.*?)^\s*\.size\s+h,", out.stdout, re.S | re.M)
     if not body:
@@ -940,10 +1010,10 @@ def measure(item):
     verdict = "returns" if re.search(r"\$42\b", body.group(1)) else "noreturn"
     warnings = []
     for line in out.stderr.splitlines():
-        m = re.match(r"<stdin>:(\d+):(\d+): warning: (.*) \[-Wattributes\]$", line)
+        m = re.match(r"[^:\n]*:(\d+):(\d+): warning: (.*) \[-Wattributes\]$", line)
         if m:
             warnings.append(f"{m.group(1)}:{m.group(2)} {m.group(3)}")
-        m = re.match(r"<stdin>:(\d+):(\d+): note: (previous declaration here)$", line)
+        m = re.match(r"[^:\n]*:(\d+):(\d+): note: (previous declaration here)$", line)
         if m:
             warnings.append(f"{m.group(1)}:{m.group(2)} note: {m.group(3)}")
     check(key, text, verdict, warnings)
@@ -960,7 +1030,7 @@ def check(key, text, verdict, warnings):
     otherwise. A `copy`, `_Noreturn` or `[[noreturn]]` decides without a
     warning, and the `class.` cases decide by the attribute they probe."""
     if ("_Noreturn" in text or "[[noreturn]]" in text or "copy(" in text
-            or key.startswith(("class.", "pass.", "outside.", "pragma."))):
+            or key.startswith(("class.", "pass.", "outside.", "pragma.", "severity.", "marker."))):
         return
     written = len(re.findall(r"\b(?:__)?noreturn(?:__)?\b", text))
     ignored = sum(1 for w in warnings if " note: " not in w and IGNORED_NORETURN.search(w))
@@ -981,29 +1051,47 @@ def render():
     return "".join(blocks)
 
 
+# The options under which GCC 14 declares builtins it does not declare
+# otherwise (the sanitizers' entry points, OpenMP's and OpenACC's runtime,
+# profiling and coverage hooks): the builtin table is the union over them,
+# kept outside bcc's world whatever options a compilation uses.
+BUILTIN_OPTIONS = [
+    [], ["-fsanitize=address"], ["-fsanitize=kernel-address"], ["-fsanitize=thread"], ["-fsanitize=undefined"],
+    ["-fsanitize=leak"], ["-fsanitize=hwaddress"], ["-fsanitize=kernel-hwaddress"],
+    ["-fsanitize=address", "-fsanitize=pointer-compare", "-fsanitize=pointer-subtract"],
+    ["-fsanitize=float-divide-by-zero", "-fsanitize=float-cast-overflow"], ["-fsanitize-coverage=trace-pc"],
+    ["-fsanitize-coverage=trace-cmp"], ["-fopenmp"], ["-fopenacc"], ["-fopenmp-simd"], ["-fgnu-tm"],
+    ["-fprofile-arcs"], ["-fprofile-generate"], ["-ftest-coverage"], ["-fprofile-update=atomic", "-fprofile-arcs"],
+    ["-fstack-protector-all"], ["-ftrapv"], ["-fcf-protection=full"], ["-finstrument-functions"],
+    ["-fsplit-stack"], ["-pg"], ["-fsanitize=address", "-fsanitize-recover=address"],
+    ["-fsanitize=undefined", "-fsanitize-trap=undefined"], ["-fsanitize=shadow-call-stack"],
+]
+
+
 def gcc_builtins(gcc):
-    """The names GCC 14 declares as built-in functions: candidates are the
-    `__builtin_` names in its `cc1`, their plain forms and its `__sync_` and
-    `__atomic_` names; GCC confirms each one by its "built-in function 'X'
-    declared as non-function" warning for `int X;`."""
+    """The names GCC 14 declares as built-in functions under any of
+    `BUILTIN_OPTIONS`: the candidates are the identifier-like strings in its
+    `cc1`, and GCC confirms each one, under each option set, by its
+    "built-in function 'X' declared as non-function" warning for `int X;`."""
     cc1 = subprocess.run([gcc, "-print-prog-name=cc1"], capture_output=True, text=True, check=True).stdout.strip()
     data = Path(cc1).read_bytes()
-    found = set(m.decode() for m in re.findall(rb"(?<![A-Za-z0-9_])(__builtin_[A-Za-z0-9_]+|__sync_[A-Za-z0-9_]+"
-                                              rb"|__atomic_[A-Za-z0-9_]+)(?=\x00)", data))
+    found = set(m.decode() for m in re.findall(rb"(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]{2,})(?=\x00)", data))
     candidates = sorted(found | {name[len("__builtin_"):] for name in found if name.startswith("__builtin_")
                                  and len(name) > len("__builtin_")})
-    batches = [candidates[i:i + 200] for i in range(0, len(candidates), 200)]
+    batches = [(options, candidates[i:i + 400]) for options in BUILTIN_OPTIONS
+               for i in range(0, len(candidates), 400)]
 
-    def probe(batch):
+    def probe(item):
+        options, batch = item
         text = "".join(f"int {name};\n" for name in batch)
-        out = subprocess.run([gcc, "-std=gnu2x", "-fsyntax-only", "-fdiagnostics-plain-output", "-x", "c", "-"],
-                             input=text, capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"})
+        out = subprocess.run([gcc, "-std=gnu2x", "-fsyntax-only", "-fdiagnostics-plain-output", *options, "-x", "c",
+                              "-"], input=text, capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"})
         return re.findall(r"warning: built-in function '([A-Za-z0-9_]+)' declared as non-function", out.stderr)
 
     with ThreadPoolExecutor(os.cpu_count()) as pool:
         names = sorted(set(name for batch in pool.map(probe, batches) for name in batch))
-    if not {"malloc", "strchr", "__builtin_malloc", "abs"} <= set(names):
-        FAILURES.append("the builtin probe missed malloc, strchr, __builtin_malloc or abs")
+    if not {"malloc", "strchr", "__builtin_malloc", "abs", "__tsan_atomic32_load", "__asan_report_load1"} <= set(names):
+        FAILURES.append("the builtin probe missed malloc, strchr, __builtin_malloc, abs or a sanitizer entry point")
     return names
 
 
@@ -1011,7 +1099,9 @@ def render_builtins(names):
     lines = ["//! The names GCC 14 declares as built-in functions, which carry attributes no",
              "//! declaration in the unit shows; generated by `scripts/gcc_noreturn_order.py`",
              "//! (`--write`), which takes the candidates from GCC's `cc1` and keeps those GCC",
-             "//! reports as built-in.", "",
+             "//! reports as built-in under any option that adds builtins",
+             "//! (`BUILTIN_OPTIONS`: the `-fsanitize=` kinds, `-fopenmp`, `-fopenacc`,",
+             "//! profiling, coverage and instrumentation).", "",
              "/// GCC 14's built-in function names, sorted.",
              "pub(super) const GCC_BUILTINS: &[&str] = &["]
     lines += [f'    "{name}",' for name in names]
