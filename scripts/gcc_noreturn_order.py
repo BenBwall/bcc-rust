@@ -62,6 +62,7 @@ import random
 import re
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = ROOT / "tests" / "fixtures" / "semantic" / "gcc-noreturn-order.list"
@@ -1094,8 +1095,11 @@ def gcc_builtins(gcc):
     def probe(item):
         options, batch = item
         text = "".join(f"int {name};\n" for name in batch)
-        out = subprocess.run([gcc, "-std=gnu2x", "-fsyntax-only", "-fdiagnostics-plain-output", *options, "-x", "c",
-                              "-"], input=text, capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"})
+        # In a directory of its own: coverage options leave a `.gcno` file.
+        with tempfile.TemporaryDirectory() as directory:
+            out = subprocess.run([gcc, "-std=gnu2x", "-fsyntax-only", "-fdiagnostics-plain-output", *options, "-x",
+                                  "c", "-"], input=text, capture_output=True, text=True, cwd=directory,
+                                 env={**os.environ, "LC_ALL": "C"})
         return re.findall(r"warning: built-in function '([A-Za-z0-9_]+)' declared as non-function", out.stderr)
 
     with ThreadPoolExecutor(os.cpu_count()) as pool:
