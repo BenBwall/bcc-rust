@@ -1,5 +1,18 @@
 # Diagnostic golden corpus
 
+Withdrawn diagnostics in phase 6 (2027-01-01):
+`pp-withdrawn-imaginary-pedantic-errors-clang` is the reduced form of a
+debug-build panic under `-pedantic` and `-pedantic-errors`: `1if` queues the
+imaginary constant's extension report and withdraws it when its real part is
+no constant, and the string literal after it split the diagnostic queue at a
+count that left the withdrawn entry out. `pp-withdrawn-imaginary-split-clang`
+pins the three such splits after a withdrawn report (a string literal, an
+`#embed` limit expression, a header name): the `$` warning before the header
+name is kept and the `#embed` limit is read, where a release build dropped
+the warning and took the limit for failed (an empty array and its
+zero-length warning); its diagnostics equal Clang 23.1.5's by line and
+severity, in bcc's words.
+
 Implicit conversions (2026-12-25): `sema-conversion-<group>-clang` and
 `-gcc` pin one group of the `-Wconversion` family each under its flag
 alone, with probes `scripts/conversion_probes.py fixtures` picked from the
