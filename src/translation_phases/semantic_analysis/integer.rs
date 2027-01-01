@@ -367,7 +367,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if ice == Ice::Constant && info.folding.exceptional() {
             return false;
         }
-        let value = if self.runtime_bound {
+        let value = if let Some(value) = self.named_constant_value(expression, info) {
+            Some(value)
+        } else if self.runtime_bound {
             self.clang_bound_fold(expression)
         } else if self.reads_automatic_object(expression) {
             // Clang warns of an undefined operation on an automatic object's
@@ -405,6 +407,37 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         }
         self.integers.push(Some(value));
         true
+    }
+
+    /// The value of `expression` where it names a `const` integer object
+    /// whose value typing already has: Clang's fold reads just that value,
+    /// so it need not run (a bound of `n` for `const int n = 4`). An object
+    /// of bit-precise type, whose read the fold of an automatic one
+    /// refuses, is left to the fold.
+    /// C99: §6.6 paragraph 10, p. 96; PDF p. 108.
+    fn named_constant_value(
+        &self,
+        mut expression: &'tu Expression<'tu>,
+        info: super::ExpressionInfo<'tu>,
+    ) -> Option<Integer> {
+        while let ExpressionType::Parenthesized { expression: inner } = expression.kind {
+            expression = inner;
+        }
+        let ExpressionType::Identifier(_) = expression.kind else {
+            return None;
+        };
+        let inner = self.expression_info(expression);
+        let binding = inner.binding?;
+        if self.bindings[binding].kind != super::BindingKind::Object
+            || info.folding.exceptional()
+            || inner.ty.qualifiers.contains(
+                crate::translation_phases::parsing::declaration_syntax::TypeQualifiers::VOLATILE,
+            )
+            || !matches!(self.types.nodes[inner.ty.index], TypeKind::Scalar(_))
+        {
+            return None;
+        }
+        info.integer
     }
 
     /// Whether `e` converts an address to an integer type: Clang's
