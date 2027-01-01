@@ -5190,6 +5190,14 @@ the first token of the line of the token after the declarator, and a
 function: GCC keeps that declaration's place for the merged one), under the
 `#pragma GCC diagnostic` state in force there; after a conflict made an
 error (`-Werror=attributes`), GCC goes on checking the later declarations.
+The line is the physical one the tokens came from, under the file and line
+a `#line` or line marker presumes, as in preprocessed input. The warning
+names `-Wattributes`, whose severity holds against global `-Werror` in any
+order (`-Werror -Wno-error=attributes` warns, as in GCC; the `severity.`
+cases measure every ordered choice of up to three of `-Werror`,
+`-Wno-error=attributes`, `-Werror=attributes`, `-Wno-attributes`,
+`-Wattributes`, `-w` and `-Wno-error`, and the diagnostic pragmas under up
+to two).
 `noreturn` excludes and is excluded by `const`, `pure`, `returns_twice`,
 `malloc`, `alloc_size`, `alloc_align` and `warn_unused_result`; `const` and
 `pure` exclude each other and the three allocation attributes. An attribute
@@ -5223,15 +5231,21 @@ The measured world, which bcc checks declaration by declaration:
 
 - the unit has no `#pragma GCC optimize`, `target`, `push_options`,
   `pop_options` or `reset_options` (GCC gives the functions declared while
-  one is in force its attribute first; probed against GCC 14.2, the other
+  one is in force its attribute first). Probed against GCC 14.2, the other
   pragmas (`visibility`, `redefine_extname`, `pack`,
-  `scalar_storage_order`, `GCC diagnostic`, `omp declare simd`, `message`,
-  `poison`, `system_header`, the `STDC` ones), and the options
-  `-finstrument-functions`, `-fpatchable-function-entry`, `-fvisibility`,
-  `-fno-builtin`, `-O0` to `-O3` and `-Os`, `-ffunction-sections`,
-  `-fopenmp`, `-fopenmp-simd`, `-fsanitize=address`, `-fno-inline`,
-  `-fstack-protector-all`, `-pg`, `-fcf-protection`, `-fexceptions`,
-  `-fPIC`, `-mgeneral-regs-only` and `-fcommon`, change nothing here);
+  `scalar_storage_order`, `GCC diagnostic`, `message`, `poison`,
+  `system_header`, the `STDC` ones) change nothing here, nor do the options
+  `-finstrument-functions`, `-fvisibility`, `-fno-builtin`, `-O0` to `-O3`
+  and `-Os`, `-ffunction-sections`, `-fno-inline`, `-fstack-protector-all`,
+  `-pg`, `-fcf-protection`, `-fexceptions`, `-fPIC` and `-fcommon` beyond
+  the builtins some of them declare (below). The `-fsanitize=` kinds declare
+  the sanitizers' entry points as builtins, which the builtin table holds.
+  bcc refuses `-fopenmp`, `-fopenmp-simd`, `-fopenacc`,
+  `-fpatchable-function-entry` and `-mgeneral-regs-only`; GCC ignores the
+  `omp` and `acc` pragmas without the first three, but with them
+  `#pragma omp declare target` and `#pragma acc routine` change the result,
+  so a test fails if bcc accepts those options, pointing here: a unit with
+  such a pragma must then stay outside;
   and `#pragma weak` names no declaration of the function (the pragma gives
   it an attribute `weak` of its own, which changes which of an earlier
   declaration's type attributes GCC checks);
@@ -5284,8 +5298,11 @@ The measured world, which bcc checks declaration by declaration:
   does not declare it as a builtin (a library function such as `malloc` or
   `strchr`, or a `__builtin_` name, carries attributes no declaration
   shows: `scripts/gcc_noreturn_order.py` generates the names from GCC into
-  `emission/noreturn/gcc_builtins.rs`, and they stay outside under every
-  option); neither the function's name nor the token after its declarator
+  `emission/noreturn/gcc_builtins.rs`, taking the union of the names GCC
+  declares under each option that adds builtins (the `-fsanitize=` kinds,
+  `-fopenmp`, `-fopenacc`, profiling, coverage, `-fgnu-tm`,
+  `-finstrument-functions` and the others in `BUILTIN_OPTIONS`), which stay
+  outside whatever options a compilation uses); neither the function's name nor the token after its declarator
   comes from a macro expansion (GCC places its warning and its note through
   the expansion); no error was reported before the declaration's attributes are
   applied (in the unit so far, the declaration itself included: GCC stops
@@ -5310,6 +5327,7 @@ declarations (`pragma.` cases, silence, warning or error as GCC's state
 says); every basic result type (`result.` cases) and the reserved spellings
 (`spelling.` cases); each parameter list the world admits (`param.`
 cases); each admitted attribute beside each type-kept one (`imply.` cases);
+line markers and `#line` (`marker.` cases);
 which of two declarations' conflicts GCC reports for each incoming
 attribute (`matrix.` cases); and shapes outside the world (`outside.` cases, `copy` from and onto
 each shape, a block-scope declaration at every syntax position
