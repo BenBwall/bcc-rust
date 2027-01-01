@@ -386,13 +386,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         if self.code_bounds.is_empty() || !self.clang_declarator_rules() || self.main_declarator {
             return None;
         }
-        self.code_sizes.set(true);
-        self.code_sized.set(false);
+        let enclosing = (
+            self.code_sizes.replace(true),
+            self.code_sized.replace(false),
+        );
         let size = self.infer_object_size(expression, mode, false);
-        self.code_sizes.set(false);
+        let used = self.code_sized.replace(enclosing.1);
+        self.code_sizes.set(enclosing.0);
         match size {
-            | ObjectSize::Constant(_) if mode == 3 && self.code_sized.get() => Some(0),
-            | ObjectSize::Constant(size) if self.code_sized.get() => Some(size),
+            | ObjectSize::Constant(_) if mode == 3 && used => Some(0),
+            | ObjectSize::Constant(size) if used => Some(size),
             | _ => None,
         }
     }

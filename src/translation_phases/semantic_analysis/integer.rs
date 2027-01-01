@@ -14,12 +14,15 @@ use super::{
         TypeKind,
     },
 };
-use crate::translation_phases::parsing::syntax::{
-    BinaryOperator,
-    Constant,
-    Expression,
-    ExpressionType,
-    UnaryOperator,
+use crate::translation_phases::parsing::{
+    declaration_syntax::TypeQualifiers,
+    syntax::{
+        BinaryOperator,
+        Constant,
+        Expression,
+        ExpressionType,
+        UnaryOperator,
+    },
 };
 
 impl<'tu> Analyzer<'_, 'tu, '_> {
@@ -430,9 +433,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let binding = inner.binding?;
         if self.bindings[binding].kind != BindingKind::Object
             || info.folding.exceptional()
-            || inner.ty.qualifiers.contains(
-                crate::translation_phases::parsing::declaration_syntax::TypeQualifiers::VOLATILE,
-            )
+            || inner.ty.qualifiers.contains(TypeQualifiers::VOLATILE)
             || !matches!(self.types.nodes[inner.ty.index], TypeKind::Scalar(_))
         {
             return None;
