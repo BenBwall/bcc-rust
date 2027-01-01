@@ -577,21 +577,6 @@ remain, each measured:
   (safe, the unknown answer; inherited from earlier rounds).
 - `__builtin_constant_p(sizeof(int[(bump(), g1)]))` does not make the call
   `bump()` that Clang's code makes evaluating the operand, as `main` does not.
-- A debug assertion `main` trips too (`diagnostics.rs:684`, "pending-error
-  splits happen only before parsing suppresses diagnostics"), with
-  `--clang-mode -pedantic-errors -fsyntax-only` on this reproducer, left
-  for its own change:
-
-  ```c
-  #include <stdio.h>
-  struct P { int a; char b[3]; short c; };
-  const int K = 7;
-  int main(void) {
-    static unsigned char v0[100] = { 19, 127, [30] = 270, 284, [39 ... 51] = 221, 154, 163, [93 ... 95] = 72, [64] = 267, 282 };
-    { const unsigned char *p = (const unsigned char *)&; unsigned long h = 0; for (unsigned long i = 0; i < sizeof v0; i+) { h = h * 31if+ p[i];   (p[i]) printf("%lu:%u ", i, p[i]); } printf("\nv0 %zu %lu\n", sizeof v0, h); }
-    return 0;
-  }
-  ```
 - A deep or thread-storage declarator's code is `main`'s, so where `main`
   folds a bound Clang keeps variable, a `sizeof` operand is not evaluated
   where C and Clang evaluate it (`static int (****p)[n]; sizeof ****(cnt++,
