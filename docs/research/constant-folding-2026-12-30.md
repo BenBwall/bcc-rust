@@ -284,6 +284,88 @@ toward Clang: five `__builtin_object_size(&a[i], 0)` with a constant index
 (`x: 1`), which draw Clang's default `-Wgnu-designator` warning. Under the
 GCC identity no program's exit code, diagnostics or IR changes.
 
+### Review 3: literal `main` outside the measured shapes
+
+The third review found review 2's fallback for declarators deeper than the
+table (four derivations) re-deriving only `main`'s address and comma folds:
+a `const` read `main` folded was refused there (`char **(*getters[N])(void)`,
+a table of functions returning pointers; `handler (*table[N])(int)` with a
+typedef'd function pointer), a comma bound Clang refuses was folded, and a
+`static _Thread_local` pointer to arrays of a statement-expression bound
+kept a bound variable that `main` folded, so `sizeof` evaluated its operand
+(`48 1` where `main` and Clang print `48 0`). Such a declarator now runs
+`main`'s code itself: a declarator of more than four derivations with an
+array among them (a typedef name's derivations counted), or a declaration
+with thread storage, sets a flag under which the bound's evaluation, its
+`ArrayDone` decision (`main_array_bound`, `main`'s code restored), its
+diagnostics and everything the new rules added on the way (the fold of the
+root, the report's site, the address comparison, the object size, the weak
+read, the compound literal check, the comma report, the object limit) are
+`main`'s.
+
+A new corpus measures it against `main`: 7,842 programs of 330 random chains
+of five to eight derivations (a typedef'd base, `int *`, `int (*)(void)` or
+`int[2]`, counted), each array's bound one of ten kinds (a `const` read, an
+enumerator, `sizeof`, a macro, a comma, a statement expression, a floating
+cast, an address difference, a non-constant, a literal), in every storage
+class at file and block scope (`_Thread_local` included), as a member, a
+parameter, and in each type-name context (`sizeof`, a cast, a compound
+literal, `typeof`, `_Generic`, `_Alignof`), with and without an
+initializer; each program prints the sizes of what it declares and counts
+the evaluations of a `sizeof` operand. Head and `main`, under the Clang
+identity in seven modes (default, `-Werror`, `-pedantic`,
+`-pedantic-errors`, `-std=c99`, `c11`, `c23`), give the same exit code and
+the same diagnostics, byte for byte, in every mode; the same output at
+`-O0` and `-O2`; and the same result under the plain default and the GCC
+identity (exit code, diagnostics, IR): 0 differences. Head accepts 5,719
+of them in the default mode.
+
+The GCC identity's drift from `main` was invisible to the table, whose marks
+compare with GCC. `main-verdicts.expected` now records `main`'s refusals on
+every table file under the GCC identity and the plain default, 696 lines
+(58 files × two modes × six language modes); head differs on four rows, all
+under the GCC identity: a `vector_size` whose size reads a `const`, weak or
+enumeration-typed `const` object, which GCC 14 and Clang refuse and `main`
+took. The test holds both modes to the record but for those rows.
+
+The gate of review 2 reran at the final head over its five corpora (16,290
+programs; review 2's two generators were lost with the review's scratch
+directory, so their 3,682 programs ran from the copies the earlier gate
+wrote), in the same six modes:
+
+| mode | new accepts Clang refuses | new refusals Clang accepts | toward Clang (accepts, refusals) | as `main` away from Clang (accepts, refusals) |
+| --- | ---: | ---: | ---: | ---: |
+| default | 0 | 0 | 3,201, 176 | 45, 1,336 |
+| `-Werror` | 0 | 0 | 1,967, 1,530 | 196, 889 |
+| `-pedantic-errors` | 0 | 0 | 2,213, 84 | 77, 289 |
+| `-pedantic` | 0 | 0 | 3,201, 176 | 45, 1,336 |
+| `-std=c99` | 0 | 0 | 5,794, 2 | 9, 1,343 |
+| `-std=c23` | 0 | 0 | 5,794, 2 | 9, 1,343 |
+
+Twelve programs moved from Clang's refusal back to `main`'s acceptance: the
+five-derivation `int (*(*a[n])(void))[n]` (an array of pointers to functions
+returning pointers to arrays), in each storage class, now analyzed by
+`main`'s rules. No warning is new away from Clang or lost toward it; the
+three `_Alignof` comma programs of review 2 stand. 55 programs' values
+differ from Clang's where `main`'s did not, and 99 as `main`'s, all with
+undefined behaviour (reads out of bounds, past an array or of an
+uninitialized `const` object, shifts out of range). The plain default
+mode's 28 changes and the GCC identity's none are review 2's. The review's
+own corpus (2,286 programs) was lost with its scratch directory before it
+could run at the final head; the depth corpus above covers its shapes.
+
+Real code has few of these shapes: the 4,513 C files of the real-code corpus
+hold 8 tables of function pointers, none bounded by a `const` object.
+
+The review's stress inputs (debug build, CPU seconds against `main`):
+reads of two large `const` aggregates (100,000 and 20,000 elements) in
+constant contexts 1.14× (1.20-1.30× at review 2's head: an initializer
+written in order now has its last-write cover in one pass), declarators of
+up to four derivations with 41,000 bounds that read `const` objects 1.29×
+(Clang's fold of each bound, and the warnings Clang gives that `main` did
+not), and deeper declarators 1.00×, now `main`'s path; peak memory +11%,
++10% and +5%.
+
 ### Real code
 
 2,757 units (musl, zlib-ng, libsodium, mbedtls, redis, zstd, libuv,
@@ -297,7 +379,11 @@ libdeflate, BLAKE3, xxHash and the GCC torture tests), `-fsyntax-only`:
 
 The one is `torture/991014-1.c`, whose arrays of 2^62 elements Clang
 refuses ("array is too large"), as head now does. The same holds at
-review 2's head.
+review 2's and review 3's heads. Until review 3 the GCC row compared
+nothing: the harness passed `-fno-color-diagnostics`, which bcc's GCC driver
+refuses, so head and `main` refused every unit alike. Run without it at
+review 3's head, both accept 2,635 units, and the diagnostics of every unit
+are byte-identical.
 
 ### Code generation
 
@@ -324,7 +410,8 @@ each under both identities, GNU17 and C23, three option sets and three
 targets, with the debug build: 10,800 runs, no panic, no internal error, no
 exit code above 1, no timeout; rerun after each review's fixes, 10,800 runs
 more each time, none bad. No run of review 2's gate (16,290 programs, each
-under eight configurations, with the debug build) panicked either. No run of the gate (B table, random corpora,
+under eight configurations, with the debug build) panicked either, nor any
+of review 3's depth corpus (7,842 programs under eighteen). No run of the gate (B table, random corpora,
 real code, debug build) panicked either.
 
 Instructions (cachegrind, `--cache-sim=no`) of the Clang identity's
@@ -333,15 +420,17 @@ mbedtls `ssl_tls.c` and `ecp_curves.c`, zstd `zstd_compress.c`, and one unit
 each of musl, libsodium, zlib-ng, libdeflate and xxHash), head against
 `main`, built alike (static, fat LTO, a 1 GiB compilation stack):
 
-| options | change | after review 1 | after review 2 | bar |
-| --- | ---: | ---: | ---: | ---: |
-| `-w` | -0.196% | -0.194% | -0.184% | +0.2% |
-| default | +0.201% | +0.203% | +0.213% | +1% |
-| `-Wall -Wextra` | +0.207% | +0.210% | +0.219% | — |
+| options | change | after review 1 | after review 2 | after review 3 | bar |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `-w` | -0.196% | -0.194% | -0.184% | -0.140% | +0.2% |
+| default | +0.201% | +0.203% | +0.213% | +0.257% | +1% |
+| `-Wall -Wextra` | +0.207% | +0.210% | +0.219% | +0.260% | — |
 
 The cost under the default groups is the constant conversion checks asking
 Clang's fold of each narrowed operand typing found no constant for; under
-`-w` none is asked, which `main` asked for less.
+`-w` none is asked, which `main` asked for less. Review 3's test of each
+declarator with an array against the measured shapes, and the checks that
+keep `main`'s rules beyond them, add about 0.04 points.
 
 ## Open items
 
@@ -364,8 +453,13 @@ remain, each measured:
   (Clang's `-Wconstant-conversion` to a bit-precise type). `main` refuses
   these too; under `-Werror` Clang refuses them, so only the default modes
   differ. Taking them needs those warnings first.
-- Declarator shapes deeper than four derivations, which no table row
-  covers, keep `main`'s per-bound folds.
+- Declarators deeper than four derivations, and declarations with thread
+  storage, which no table row covers, keep `main`'s rules unchanged, and so
+  differ from Clang as `main` does: no folding warning on a bound `main`
+  folds silently, a refusal where Clang folds (a block-scope `static`
+  pointer to arrays of a `const` bound), an acceptance where Clang refuses
+  (`int (*(*a[n])(void))[n] = { 0 }`), and a `static _Thread_local`
+  variable length array taken where Clang refuses it.
 - A file-scope variably modified declaration Clang refuses (`int
   (*a[2])[n]`, now refused as Clang does) draws bcc's wording at the
   declarator's start and a second error at a `sizeof` of it, where Clang

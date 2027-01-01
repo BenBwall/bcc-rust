@@ -7891,9 +7891,14 @@ array as an extension" (`-Wgnu-folding-constant`), at the declared name (a
 compound literal's `(`). Where an array of constant size or a function
 stands between, or a bound is negative or has no value, the type stays
 variable length, and refused where C needs a constant size. Any other
-declaration, parameter or type name keeps a variable length array. A type
-of more than four derivations (pointers, arrays, functions) keeps `main`'s
-folds.
+declaration, parameter or type name keeps a variable length array.
+
+That rule holds on the measured shapes only. A declarator of more than four
+pointer, array and function derivations, counting those of a typedef name it
+starts from (`handler (*table[n])(int)` with `handler` a pointer to a
+function has five), and any declaration with thread storage, is analyzed by
+`main`'s rules unchanged: its bounds, its verdict, its diagnostics and its
+code are `main`'s.
 
 Clang's evaluator goes past an operation C leaves undefined (an overflow, a
 shift count out of range, a minimum over -1) with the wrapped value, so an
@@ -7915,21 +7920,30 @@ a[2147483648ULL]` is refused on wasm32, where `main` took it). Under Clang's
 rules an old-style field designator (`x: 1`) draws Clang's default "use of
 GNU old-style field designator extension" (`-Wgnu-designator`).
 
-Without compiler extensions (the plain default), bcc folds no read of an
-object, as `main`; it differs from `main` only where Clang does: the size
-of `__builtin_object_size(&a[i], 0)` with a constant index, the 61-bit
-object limit, the `-Wgnu-designator` warning, and Clang's bit-wise check of
-a `case` value's overflow (`-Wswitch`).
+Without compiler extensions (the plain default), bcc folds what `main`
+folds (a `const` object's value in an enumerator, `const int k = 3; enum {
+E = k };`, as GNU C allows), and differs from `main` only where Clang does:
+it reads no weak object (`enum { E = wk }` is refused, as Clang refuses
+it), sizes `__builtin_object_size(&a[i], 0)` with a constant index, limits
+an object to 61 bits, gives the `-Wgnu-designator` warning, and checks a
+`case` value's overflow bit-wise (`-Wswitch`).
 
 GCC 14 folds no read of an object in an integer constant expression or an
 array bound (a file-scope one is an error, a block-scope one variable
 length), and in a static initializer folds reads of `const` objects in every
 mode but not through a pointer, a compound literal's array or a comma.
-bcc's GCC identity keeps main's verdicts and output here, which differ from
-GCC's on 1,302 of the table's cells (marked `gcc-differs`), most of them
-`const` reads GCC refuses in integer constant expressions under GNU modes
-and accepts in static initializers under ISO modes; changing them is
-follow-up work.
+bcc's GCC identity keeps main's verdicts and output here, but for two
+changes toward GCC: the object limit of the target's `PTRDIFF_MAX` above,
+and a `vector_size` attribute whose size reads a `const` object (`const int
+n = 4; typedef int v __attribute__((vector_size(n * 4)));`), which GCC 14
+and Clang refuse and `main` took. Its verdicts differ from GCC's on 1,302
+of the table's cells (marked `gcc-differs`), most of them `const` reads GCC
+refuses in integer constant expressions under GNU modes and accepts in
+static initializers under ISO modes; changing them is follow-up work.
+`main-verdicts.expected` records `main`'s verdicts on every table file under
+the GCC identity and the plain default (`clang_constant_table.py --main`,
+frozen), and `constant_folding_matrix` holds both to it but for the
+`vector_size` rows above.
 
 `scripts/clang_constant_table.py` records the tables these rules come from:
 2,211 rows of 65 expression classes in 35 contexts under `-std=gnu17`,
@@ -7949,4 +7963,9 @@ the evaluator's 64 levels, a static pointer initialized from another
 `const` pointer (`p1 = p0`), `__builtin_strcmp` and
 `__builtin_strlen(&s[1])`, a member of a file-scope compound literal, a
 union member other than a named or literal union's own, and a bit-field,
-vector element or complex part of a `const` object.
+vector element or complex part of a `const` object. A declarator kept to
+`main`'s rules differs from Clang as `main` does: it lacks Clang's folding
+warning on a bound `main` folds silently, refuses some bounds Clang folds
+(a block-scope `static` pointer to an array of a `const` bound), accepts
+some Clang refuses (`int (*(*a[n])(void))[n] = { 0 }`), and takes a
+`static _Thread_local` variable length array, which Clang refuses.
