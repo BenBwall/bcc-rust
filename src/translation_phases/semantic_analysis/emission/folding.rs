@@ -363,7 +363,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         expression: &'tu Expression<'tu>,
         depth: u32,
     ) -> Option<Value> {
-        if self.functions.emission.constant_fold || self.functions.emission.code_sizes {
+        if self.functions.emission.constant_fold || self.functions.emission.sizes_in_code {
             return self.compute_value(expression, depth);
         }
         if self.functions.emission.ignore_side_effects {
@@ -467,7 +467,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             // The size of a variable length array whose bounds Clang's code
             // has as constants ([`Self::code_sized_query`]).
             | ExpressionType::SizeofExpr(_) | ExpressionType::SizeofType(_)
-                if self.functions.emission.code_sizes && info.integer.is_none() =>
+                if self.functions.emission.sizes_in_code && info.integer.is_none() =>
             {
                 let ty = self
                     .size_query_sites
@@ -2391,9 +2391,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if self.code_bounds.is_empty() || !self.clang_declarator_rules() || self.main_declarator {
             return false;
         }
-        let outer = std::mem::replace(&mut self.functions.emission.code_sizes, true);
+        let outer = std::mem::replace(&mut self.functions.emission.sizes_in_code, true);
         let value = self.evaluate_value(operand, depth);
-        self.functions.emission.code_sizes = outer;
+        self.functions.emission.sizes_in_code = outer;
         matches!(value, Some(Value::Integer(_) | Value::Floating(_)))
     }
 
@@ -2406,15 +2406,28 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         &mut self,
         bound: &'tu Expression<'tu>,
     ) -> Option<u64> {
-        let outer = std::mem::replace(&mut self.functions.emission.code_sizes, true);
+        let outer = std::mem::replace(&mut self.functions.emission.sizes_in_code, true);
         let ignoring = std::mem::replace(&mut self.functions.emission.ignore_side_effects, true);
         let value = self.evaluate_value(bound, 0);
         self.functions.emission.ignore_side_effects = ignoring;
-        self.functions.emission.code_sizes = outer;
+        self.functions.emission.sizes_in_code = outer;
         match value? {
             | Value::Integer(integer) => integer.to_u64(),
             | _ => None,
         }
+    }
+
+    /// The initializer of the `const` object `binding`, as the evaluator
+    /// reads it, if it has one.
+    pub(in crate::translation_phases::semantic_analysis) fn constant_initializer(
+        &self,
+        binding: usize,
+    ) -> Option<&'tu Expression<'tu>> {
+        self.functions
+            .emission
+            .constant_initializers
+            .get(&binding)
+            .copied()
     }
 
     /// Whether `operand` is an integer constant converted to a pointer type,

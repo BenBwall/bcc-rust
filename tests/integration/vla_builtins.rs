@@ -64,67 +64,134 @@ mod tests {
         forms
     }
 
-    #[test]
-    #[cfg_attr(
-        not(all(target_os = "linux", target_arch = "x86_64")),
-        ignore = "the programs are linked and run for x86-64 Linux"
-    )]
-    fn const_bound_arrays_answer_builtins_as_clang_code_does() {
-        let directory =
-            std::env::temp_dir().join(format!("bcc-vla-builtins-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).expect("a scratch directory");
+    /// Each class's two lines, one per run of its function (with `argc`
+    /// and `argc + 1`), as the table joins them.
+    fn paired(stdout: &str) -> Vec<String> {
+        let lines: Vec<&str> = stdout.lines().collect();
+        lines.chunks(2).map(|pair| pair.join(" / ")).collect()
+    }
+
+    /// Checks the lines each form's program prints, as `run` gives them for
+    /// a level and its compiler options, against the table; returns how
+    /// many it checked and what differed.
+    fn check(
+        run: &mut dyn FnMut(&str, &PathBuf, &str) -> String,
+        configurations: &[(&str, &[&str])],
+    ) -> (usize, Vec<String>) {
         let mut mismatches = Vec::new();
         let mut checked = 0_usize;
         for (form, rows) in table() {
             let source = fixture("vla-builtins").join(format!("{form}.c"));
-            for (level, back_end) in [
-                ("O0", None),
-                ("O2", None),
-                ("O0", Some("--backend=native")),
-                ("O2", Some("--backend=native")),
-            ] {
-                let program = directory.join(format!("{form}-{level}-{}", back_end.is_some()));
-                let built = Command::new(env!("CARGO_BIN_EXE_bcc-rust"))
-                    .args([
-                        "--compiler-identity=clang",
-                        "--compiler-extensions",
-                        "--target=x86_64-unknown-linux-gnu",
-                        "-w",
-                        &format!("-{level}"),
-                    ])
-                    .args(back_end)
-                    .arg(&source)
-                    .arg("-o")
-                    .arg(&program)
-                    .env("NO_COLOR", "1")
-                    .output()
-                    .expect("bcc runs");
-                assert!(
-                    built.status.success(),
-                    "{form} {level} {back_end:?}: {}",
-                    String::from_utf8_lossy(&built.stderr)
-                );
-                let run = run_native(&mut Command::new(&program)).expect("the program runs");
-                assert!(run.status.success(), "{form} {level} {back_end:?} fails");
-                let stdout = String::from_utf8_lossy(&run.stdout);
-                let lines: Vec<&str> = stdout.lines().collect();
-                assert_eq!(lines.len(), rows.len(), "{form} {level} {back_end:?}");
-                for ((class, columns), line) in rows.iter().zip(lines) {
+            for &(level, options) in configurations {
+                let label = format!("{form} {level} {options:?}");
+                let lines = paired(&run(level, &source, &label));
+                assert_eq!(lines.len(), rows.len(), "{label}");
+                for ((class, columns), line) in rows.iter().zip(&lines) {
                     let expected = columns
                         .get(&format!("bcc-{level}"))
                         .or_else(|| columns.get(level))
                         .expect("a level's line");
                     if line != expected {
-                        mismatches.push(format!(
-                            "{form} {class} {level} {back_end:?}: {line}, expected {expected}"
-                        ));
+                        mismatches.push(format!("{label} {class}: {line}, expected {expected}"));
                     }
                     checked += 1;
                 }
             }
         }
+        (checked, mismatches)
+    }
+
+    /// The compiler with the Clang identity and its extensions, for the
+    /// table's target at `level`, with `options`.
+    fn bcc(level: &str, options: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_bcc-rust"));
+        _ = command
+            .args([
+                "--compiler-identity=clang",
+                "--compiler-extensions",
+                "--target=x86_64-unknown-linux-gnu",
+                "-w",
+                &format!("-{level}"),
+            ])
+            .args(options)
+            .env("NO_COLOR", "1");
+        command
+    }
+
+    /// The table's programs run in the IR interpreter, on every host.
+    #[test]
+    fn const_bound_arrays_answer_builtins_as_clang_code_does() {
+        let configurations: [(&str, &[&str]); 2] = [("O0", &[]), ("O2", &[])];
+        let (checked, mismatches) = check(
+            &mut |level, source, label| {
+                let output = bcc(level, &["--interpret"])
+                    .arg(source)
+                    .output()
+                    .expect("bcc runs");
+                assert!(
+                    output.status.success(),
+                    "{label}: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                String::from_utf8_lossy(&output.stdout).into_owned()
+            },
+            &configurations,
+        );
+        assert_eq!(checked, 630 * 2, "the table has its rows");
+        assert!(
+            mismatches.is_empty(),
+            "{} of {checked} lines differ:\n{}",
+            mismatches.len(),
+            mismatches.join("\n")
+        );
+    }
+
+    /// The table's programs linked by each back end and run.
+    #[test]
+    #[cfg_attr(
+        not(all(target_os = "linux", target_arch = "x86_64")),
+        ignore = "the programs are linked and run for x86-64 Linux"
+    )]
+    fn const_bound_arrays_run_as_clang_code_does() {
+        let directory =
+            std::env::temp_dir().join(format!("bcc-vla-builtins-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("a scratch directory");
+        let configurations: [(&str, &[&str]); 4] = [
+            ("O0", &[]),
+            ("O2", &[]),
+            ("O0", &["--backend=native"]),
+            ("O2", &["--backend=native"]),
+        ];
+        let mut builds = 0_usize;
+        let (checked, mismatches) = check(
+            &mut |level, source, label| {
+                let back_end = usize::from(label.contains("native"));
+                builds += 1;
+                let program = directory.join(format!("program-{builds}-{level}-{back_end}"));
+                let options: &[&str] = if back_end == 1 {
+                    &["--backend=native"]
+                } else {
+                    &[]
+                };
+                let built = bcc(level, options)
+                    .arg(source)
+                    .arg("-o")
+                    .arg(&program)
+                    .output()
+                    .expect("bcc runs");
+                assert!(
+                    built.status.success(),
+                    "{label}: {}",
+                    String::from_utf8_lossy(&built.stderr)
+                );
+                let run = run_native(&mut Command::new(&program)).expect("the program runs");
+                assert!(run.status.success(), "{label} fails");
+                String::from_utf8_lossy(&run.stdout).into_owned()
+            },
+            &configurations,
+        );
         std::fs::remove_dir_all(&directory).expect("the scratch directory is removed");
-        assert_eq!(checked, 558 * 4, "the table has its rows");
+        assert_eq!(checked, 630 * 4, "the table has its rows");
         assert!(
             mismatches.is_empty(),
             "{} of {checked} lines differ:\n{}",

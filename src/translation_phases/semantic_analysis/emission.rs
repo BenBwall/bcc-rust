@@ -152,7 +152,7 @@ pub(super) struct State<'tu, 's> {
     pub(super) fold_undefined: bool,
     /// [`Analyzer::code_sized_query`] is evaluating: a variable length
     /// array whose bounds Clang's code has as constants has its size.
-    code_sizes: bool,
+    sizes_in_code: bool,
     /// The values [`Analyzer::evaluate_ignoring_side_effects`] found while
     /// [`Self::memoize_ignoring`] holds: the implicit conversion walk asks
     /// of every operand, so each is computed once.
@@ -289,7 +289,7 @@ impl<'s> State<'_, 's> {
             ignore_side_effects: false,
             constant_fold: false,
             fold_undefined: false,
-            code_sizes: false,
+            sizes_in_code: false,
             folded_ignoring: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             memoize_ignoring: false,
             refolds: ArenaMap::with_hasher_in(FxBuildHasher, scratch),

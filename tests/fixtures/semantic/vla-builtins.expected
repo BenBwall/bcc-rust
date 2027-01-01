@@ -1,558 +1,630 @@
-object	lit	O0=1 12 12 12 12 12	O2=1 12 12 12 12 12
-object	n	O0=1 12 12 12 0 12	O2=1 12 12 12 0 12
-object	n_mul	O0=1 28 28 28 0 28	O2=1 28 28 28 0 28
-object	n_neg	O0=1 12 12 12 0 12	O2=1 12 12 12 0 12
-object	n_cmp	O0=1 12 12 12 0 12	O2=1 12 12 12 0 12
-object	n_cast	O0=1 12 12 12 0 12	O2=1 12 12 12 0 12
-object	cv	O0=0 -1 -1 0 0 12	O2=0 -1 -1 0 0 12
-object	sa	O0=1 12 12 12 0 12	O2=1 12 12 12 0 12
-object	sb	O0=0 -1 -1 0 0 20	O2=1 20 20 20 0 20
-object	arr	O0=0 -1 -1 0 0 16	O2=1 16 16 16 0 16
-object	arr_n	O0=0 -1 -1 0 0 16	O2=1 16 16 16 0 16
-object	fl	O0=1 12 12 12 0 12	O2=1 12 12 12 0 12
-object	fl_cmp	O0=1 12 12 12 0 12	O2=1 12 12 12 0 12
-object	dd	O0=1 12 12 12 0 12	O2=1 12 12 12 0 12
-object	deref	O0=0 -1 -1 0 0 12	O2=1 12 12 12 0 12
-object	pa	O0=0 -1 -1 0 0 20	O2=1 20 20 20 0 20
-object	pm	O0=0 -1 -1 0 0 12	O2=1 12 12 12 0 12	bcc-O2=0 -1 -1 0 0 12
-object	tent	O0=0 -1 -1 0 0 12	O2=1 12 12 12 0 12	bcc-O2=0 12 12 12 0 12
-object	wk	O0=0 -1 -1 0 0 12	O2=0 -1 -1 0 0 12
-object	ch	O0=1 12 12 12 0 12	O2=1 12 12 12 0 12
-object	bo	O0=1 12 12 12 0 12	O2=1 12 12 12 0 12
-object	un	O0=1 24 24 24 0 24	O2=1 24 24 24 0 24
-object	ll	O0=1 12 12 12 0 12	O2=1 12 12 12 0 12
-object	ee	O0=1 12 12 12 0 12	O2=1 12 12 12 0 12
-object	gi	O0=0 -1 -1 0 0 12	O2=1 12 12 12 0 12	bcc-O2=0 -1 -1 0 0 12
-object	cl	O0=0 -1 -1 0 0 12	O2=1 12 12 12 0 12
-object	cl_n	O0=0 -1 -1 0 0 12	O2=1 12 12 12 0 12
-object	cla	O0=0 -1 -1 0 0 16	O2=1 16 16 16 0 16
-object	clna	O0=0 -1 -1 0 0 16	O2=1 16 16 16 0 16
-object	str	O0=0 -1 -1 0 0 12	O2=1 12 12 12 0 12
-object	strd	O0=0 -1 -1 0 0 12	O2=1 12 12 12 0 12
-object	cond	O0=1 12 12 12 0 12	O2=1 12 12 12 0 12
-object	cond_g	O0=0 -1 -1 0 0 16	O2=0 16 16 12 0 16	bcc-O2=0 -1 -1 0 0 16
-object	comma	O0=1 12 12 12 0 12	O2=1 12 12 12 0 12
-object	comma_n	O0=1 12 12 12 0 12	O2=1 12 12 12 0 12
-object	addr	O0=1 0 0 0 0 0	O2=1 0 0 0 0 0	bcc-O0=0 -1 -1 0 0 0	bcc-O2=0 -1 -1 0 0 0
-object	addr_diff	O0=1 12 12 12 0 12	O2=1 12 12 12 0 12
-object	bcp_n	O0=1 12 12 12 12 12	O2=1 12 12 12 12 12
-object	bcp_g	O0=1 12 12 12 12 12	O2=1 12 12 12 12 12
-object	bcp_sa	O0=1 12 12 12 12 12	O2=1 12 12 12 12 12
-object	sizeof_vla	O0=1 12 12 12 0 12	O2=1 12 12 12 0 12
-object	local	O0=1 12 12 12 0 12	O2=1 12 12 12 0 12
-object	local_s	O0=1 12 12 12 0 12	O2=1 12 12 12 0 12
-object	localv	O0=0 -1 -1 0 0 0	O2=0 -1 -1 0 0 0
-object	param	O0=0 -1 -1 0 0 0	O2=1 0 0 0 0 0	bcc-O2=0 -1 -1 0 0 0
-object	cp_member	O0=0 -1 -1 0 0 12	O2=1 12 12 12 0 12
-object	cp_cross	O0=0 -1 -1 0 0 12	O2=1 12 12 12 0 12	bcc-O2=0 -1 -1 0 0 12
-object	cp_next	O0=0 -1 -1 0 0 12	O2=1 12 12 12 0 12	bcc-O2=0 -1 -1 0 0 12
-object	cp_row_last	O0=0 -1 -1 0 0 12	O2=1 12 12 12 0 12
-object	cp_row_back	O0=0 -1 -1 0 0 12	O2=1 12 12 12 0 12
-object	cp_row_cross	O0=0 -1 -1 0 0 12	O2=1 12 12 12 0 12	bcc-O2=0 -1 -1 0 0 12
-object	cp_last	O0=0 -1 -1 0 0 12	O2=1 12 12 12 0 12
-object	cp_pad	O0=0 -1 -1 0 0 12	O2=1 12 12 12 0 12	bcc-O2=0 -1 -1 0 0 12
-object	cp_union	O0=0 -1 -1 0 0 12	O2=1 12 12 12 0 12
-object	fam	O0=0 -1 -1 0 0 12	O2=1 12 12 12 0 12
-object	atomic	O0=1 12 12 12 0 12	O2=1 12 12 12 0 12
-object	atomic_deref	O0=0 -1 -1 0 0 12	O2=1 12 12 12 0 12
-object	atomic_member	O0=1 12 12 12 0 12	O2=1 12 12 12 0 12
-object	atomic_read	O0=1 8 8 8 0 8	O2=1 8 8 8 0 8
-object	union_char	O0=1 12 12 12 0 12	O2=1 12 12 12 0 12
-object	union_inactive	O0=0 -1 -1 0 0 28	O2=1 28 28 28 0 28	bcc-O2=0 28 28 28 0 28
-object	union_float	O0=0 -1 -1 0 0 12	O2=1 12 12 12 0 12
-type_name	lit	O0=1 1	O2=1 1
-type_name	n	O0=1 1	O2=1 1
-type_name	n_mul	O0=1 1	O2=1 1
-type_name	n_neg	O0=1 1	O2=1 1
-type_name	n_cmp	O0=1 1	O2=1 1
-type_name	n_cast	O0=1 1	O2=1 1
-type_name	cv	O0=0 0	O2=0 0
-type_name	sa	O0=1 1	O2=1 1
-type_name	sb	O0=0 0	O2=1 1
-type_name	arr	O0=0 0	O2=1 1
-type_name	arr_n	O0=0 0	O2=1 1
-type_name	fl	O0=1 1	O2=1 1
-type_name	fl_cmp	O0=1 1	O2=1 1
-type_name	dd	O0=1 1	O2=1 1
-type_name	deref	O0=0 0	O2=1 1
-type_name	pa	O0=0 0	O2=1 1
-type_name	pm	O0=0 0	O2=1 1	bcc-O2=0 0
-type_name	tent	O0=0 0	O2=1 1	bcc-O2=0 0
-type_name	wk	O0=0 0	O2=0 0
-type_name	ch	O0=1 1	O2=1 1
-type_name	bo	O0=1 1	O2=1 1
-type_name	un	O0=1 1	O2=1 1
-type_name	ll	O0=1 1	O2=1 1
-type_name	ee	O0=1 1	O2=1 1
-type_name	gi	O0=0 0	O2=1 1	bcc-O2=0 0
-type_name	cl	O0=0 0	O2=1 1
-type_name	cl_n	O0=0 0	O2=1 1
-type_name	cla	O0=0 0	O2=1 1
-type_name	clna	O0=0 0	O2=1 1
-type_name	str	O0=0 0	O2=1 1
-type_name	strd	O0=0 0	O2=1 1
-type_name	cond	O0=1 1	O2=1 1
-type_name	cond_g	O0=0 0	O2=0 0
-type_name	comma	O0=1 1	O2=1 1
-type_name	comma_n	O0=1 1	O2=1 1
-type_name	addr	O0=1 1	O2=1 1	bcc-O0=0 0	bcc-O2=0 0
-type_name	addr_diff	O0=1 1	O2=1 1
-type_name	bcp_n	O0=1 1	O2=1 1
-type_name	bcp_g	O0=1 1	O2=1 1
-type_name	bcp_sa	O0=1 1	O2=1 1
-type_name	sizeof_vla	O0=1 1	O2=1 1
-type_name	local	O0=1 1	O2=1 1
-type_name	local_s	O0=1 1	O2=1 1
-type_name	localv	O0=0 0	O2=0 0
-type_name	param	O0=0 0	O2=1 1	bcc-O2=0 0
-type_name	cp_member	O0=0 0	O2=1 1
-type_name	cp_cross	O0=0 0	O2=1 1	bcc-O2=0 0
-type_name	cp_next	O0=0 0	O2=1 1	bcc-O2=0 0
-type_name	cp_row_last	O0=0 0	O2=1 1
-type_name	cp_row_back	O0=0 0	O2=1 1
-type_name	cp_row_cross	O0=0 0	O2=1 1	bcc-O2=0 0
-type_name	cp_last	O0=0 0	O2=1 1
-type_name	cp_pad	O0=0 0	O2=1 1	bcc-O2=0 0
-type_name	cp_union	O0=0 0	O2=1 1
-type_name	fam	O0=0 0	O2=1 1
-type_name	atomic	O0=1 1	O2=1 1
-type_name	atomic_deref	O0=0 0	O2=1 1
-type_name	atomic_member	O0=1 1	O2=1 1
-type_name	atomic_read	O0=1 1	O2=1 1
-type_name	union_char	O0=1 1	O2=1 1
-type_name	union_inactive	O0=0 0	O2=1 1	bcc-O2=0 0
-type_name	union_float	O0=0 0	O2=1 1
-pointee	lit	O0=1 -1	O2=1 -1
-pointee	n	O0=1 -1	O2=1 -1
-pointee	n_mul	O0=1 -1	O2=1 -1
-pointee	n_neg	O0=1 -1	O2=1 -1
-pointee	n_cmp	O0=1 -1	O2=1 -1
-pointee	n_cast	O0=1 -1	O2=1 -1
-pointee	cv	O0=0 -1	O2=0 -1
-pointee	sa	O0=1 -1	O2=1 -1
-pointee	sb	O0=0 -1	O2=1 -1
-pointee	arr	O0=0 -1	O2=1 -1
-pointee	arr_n	O0=0 -1	O2=1 -1
-pointee	fl	O0=1 -1	O2=1 -1
-pointee	fl_cmp	O0=1 -1	O2=1 -1
-pointee	dd	O0=1 -1	O2=1 -1
-pointee	deref	O0=0 -1	O2=1 -1
-pointee	pa	O0=0 -1	O2=1 -1
-pointee	pm	O0=0 -1	O2=1 -1	bcc-O2=0 -1
-pointee	tent	O0=0 -1	O2=1 -1	bcc-O2=0 -1
-pointee	wk	O0=0 -1	O2=0 -1
-pointee	ch	O0=1 -1	O2=1 -1
-pointee	bo	O0=1 -1	O2=1 -1
-pointee	un	O0=1 -1	O2=1 -1
-pointee	ll	O0=1 -1	O2=1 -1
-pointee	ee	O0=1 -1	O2=1 -1
-pointee	gi	O0=0 -1	O2=1 -1	bcc-O2=0 -1
-pointee	cl	O0=0 -1	O2=1 -1
-pointee	cl_n	O0=0 -1	O2=1 -1
-pointee	cla	O0=0 -1	O2=1 -1
-pointee	clna	O0=0 -1	O2=1 -1
-pointee	str	O0=0 -1	O2=1 -1
-pointee	strd	O0=0 -1	O2=1 -1
-pointee	cond	O0=1 -1	O2=1 -1
-pointee	cond_g	O0=0 -1	O2=0 -1
-pointee	comma	O0=1 -1	O2=1 -1
-pointee	comma_n	O0=1 -1	O2=1 -1
-pointee	addr	O0=1 -1	O2=1 -1	bcc-O0=0 -1	bcc-O2=0 -1
-pointee	addr_diff	O0=1 -1	O2=1 -1
-pointee	bcp_n	O0=1 -1	O2=1 -1
-pointee	bcp_g	O0=1 -1	O2=1 -1
-pointee	bcp_sa	O0=1 -1	O2=1 -1
-pointee	sizeof_vla	O0=1 -1	O2=1 -1
-pointee	local	O0=1 -1	O2=1 -1
-pointee	local_s	O0=1 -1	O2=1 -1
-pointee	localv	O0=0 -1	O2=0 -1
-pointee	param	O0=0 -1	O2=1 -1	bcc-O2=0 -1
-pointee	cp_member	O0=0 -1	O2=1 -1
-pointee	cp_cross	O0=0 -1	O2=1 -1	bcc-O2=0 -1
-pointee	cp_next	O0=0 -1	O2=1 -1	bcc-O2=0 -1
-pointee	cp_row_last	O0=0 -1	O2=1 -1
-pointee	cp_row_back	O0=0 -1	O2=1 -1
-pointee	cp_row_cross	O0=0 -1	O2=1 -1	bcc-O2=0 -1
-pointee	cp_last	O0=0 -1	O2=1 -1
-pointee	cp_pad	O0=0 -1	O2=1 -1	bcc-O2=0 -1
-pointee	cp_union	O0=0 -1	O2=1 -1
-pointee	fam	O0=0 -1	O2=1 -1
-pointee	atomic	O0=1 -1	O2=1 -1
-pointee	atomic_deref	O0=0 -1	O2=1 -1
-pointee	atomic_member	O0=1 -1	O2=1 -1
-pointee	atomic_read	O0=1 -1	O2=1 -1
-pointee	union_char	O0=1 -1	O2=1 -1
-pointee	union_inactive	O0=0 -1	O2=1 -1	bcc-O2=0 -1
-pointee	union_float	O0=0 -1	O2=1 -1
-count	lit	O0=1	O2=1
-count	n	O0=1	O2=1
-count	n_mul	O0=1	O2=1
-count	n_neg	O0=1	O2=1
-count	n_cmp	O0=1	O2=1
-count	n_cast	O0=1	O2=1
-count	cv	O0=0	O2=0
-count	sa	O0=1	O2=1
-count	sb	O0=0	O2=1
-count	arr	O0=0	O2=1
-count	arr_n	O0=0	O2=1
-count	fl	O0=1	O2=1
-count	fl_cmp	O0=1	O2=1
-count	dd	O0=1	O2=1
-count	deref	O0=0	O2=1
-count	pa	O0=0	O2=1
-count	pm	O0=0	O2=1	bcc-O2=0
-count	tent	O0=0	O2=1	bcc-O2=0
-count	wk	O0=0	O2=0
-count	ch	O0=1	O2=1
-count	bo	O0=1	O2=1
-count	un	O0=1	O2=1
-count	ll	O0=1	O2=1
-count	ee	O0=1	O2=1
-count	gi	O0=0	O2=1	bcc-O2=0
-count	cl	O0=0	O2=1
-count	cl_n	O0=0	O2=1
-count	cla	O0=0	O2=1
-count	clna	O0=0	O2=1
-count	str	O0=0	O2=1
-count	strd	O0=0	O2=1
-count	cond	O0=1	O2=1
-count	cond_g	O0=0	O2=0
-count	comma	O0=1	O2=1
-count	comma_n	O0=1	O2=1
-count	addr	O0=1	O2=1	bcc-O0=0	bcc-O2=0
-count	addr_diff	O0=1	O2=1
-count	bcp_n	O0=1	O2=1
-count	bcp_g	O0=1	O2=1
-count	bcp_sa	O0=1	O2=1
-count	sizeof_vla	O0=1	O2=1
-count	local	O0=1	O2=1
-count	local_s	O0=1	O2=1
-count	localv	O0=0	O2=0
-count	param	O0=0	O2=1	bcc-O2=0
-count	cp_member	O0=0	O2=1
-count	cp_cross	O0=0	O2=1	bcc-O2=0
-count	cp_next	O0=0	O2=1	bcc-O2=0
-count	cp_row_last	O0=0	O2=1
-count	cp_row_back	O0=0	O2=1
-count	cp_row_cross	O0=0	O2=1	bcc-O2=0
-count	cp_last	O0=0	O2=1
-count	cp_pad	O0=0	O2=1	bcc-O2=0
-count	cp_union	O0=0	O2=1
-count	fam	O0=0	O2=1
-count	atomic	O0=1	O2=1
-count	atomic_deref	O0=0	O2=1
-count	atomic_member	O0=1	O2=1
-count	atomic_read	O0=1	O2=1
-count	union_char	O0=1	O2=1
-count	union_inactive	O0=0	O2=1	bcc-O2=0
-count	union_float	O0=0	O2=1
-rows	lit	O0=1 44 12 16	O2=1 44 12 16
-rows	n	O0=1 44 44 0	O2=1 44 44 0
-rows	n_mul	O0=1 220 220 0	O2=1 220 220 0
-rows	n_neg	O0=1 44 44 0	O2=1 44 44 0
-rows	n_cmp	O0=1 44 44 0	O2=1 44 44 0
-rows	n_cast	O0=1 44 44 0	O2=1 44 44 0
-rows	cv	O0=0 -1 -1 0	O2=0 -1 -1 0
-rows	sa	O0=1 44 44 0	O2=1 44 44 0
-rows	sb	O0=0 -1 -1 0	O2=1 116 116 0
-rows	arr	O0=0 -1 -1 0	O2=1 76 76 0
-rows	arr_n	O0=0 -1 -1 0	O2=1 76 76 0
-rows	fl	O0=1 44 44 0	O2=1 44 44 0
-rows	fl_cmp	O0=1 44 44 0	O2=1 44 44 0
-rows	dd	O0=1 44 44 0	O2=1 44 44 0
-rows	deref	O0=0 -1 -1 0	O2=1 44 44 0
-rows	pa	O0=0 -1 -1 0	O2=1 116 116 0
-rows	pm	O0=0 -1 -1 0	O2=1 44 44 0	bcc-O2=0 -1 -1 0
-rows	tent	O0=0 -1 -1 0	O2=1 44 44 0	bcc-O2=0 44 44 0
-rows	wk	O0=0 -1 -1 0	O2=0 -1 -1 0
-rows	ch	O0=1 44 44 0	O2=1 44 44 0
-rows	bo	O0=1 44 44 0	O2=1 44 44 0
-rows	un	O0=1 164 164 0	O2=1 164 164 0
-rows	ll	O0=1 44 44 0	O2=1 44 44 0
-rows	ee	O0=1 44 44 0	O2=1 44 44 0
-rows	gi	O0=0 -1 -1 0	O2=1 44 44 0	bcc-O2=0 -1 -1 0
-rows	cl	O0=0 -1 -1 0	O2=1 44 44 0
-rows	cl_n	O0=0 -1 -1 0	O2=1 44 44 0
-rows	cla	O0=0 -1 -1 0	O2=1 76 76 0
-rows	clna	O0=0 -1 -1 0	O2=1 76 76 0
-rows	str	O0=0 -1 -1 0	O2=1 44 44 0
-rows	strd	O0=0 -1 -1 0	O2=1 44 44 0
-rows	cond	O0=1 44 44 0	O2=1 44 44 0
-rows	cond_g	O0=0 -1 -1 0	O2=0 80 80 0	bcc-O2=0 -1 -1 0
-rows	comma	O0=1 44 44 0	O2=1 44 44 0
-rows	comma_n	O0=1 44 44 0	O2=1 44 44 0
-rows	addr	O0=1 0 0 0	O2=1 0 0 0	bcc-O0=0 -1 -1 0	bcc-O2=0 -1 -1 0
-rows	addr_diff	O0=1 44 44 0	O2=1 44 44 0
-rows	bcp_n	O0=1 44 12 16	O2=1 44 12 16
-rows	bcp_g	O0=1 44 12 16	O2=1 44 12 16
-rows	bcp_sa	O0=1 44 12 16	O2=1 44 12 16
-rows	sizeof_vla	O0=1 44 44 0	O2=1 44 44 0
-rows	local	O0=1 44 44 0	O2=1 44 44 0
-rows	local_s	O0=1 44 44 0	O2=1 44 44 0
-rows	localv	O0=0 -1 -1 0	O2=0 -1 -1 0
-rows	param	O0=0 -1 -1 0	O2=1 0 0 0	bcc-O2=0 -1 -1 0
-rows	cp_member	O0=0 -1 -1 0	O2=1 44 44 0
-rows	cp_cross	O0=0 -1 -1 0	O2=1 44 44 0	bcc-O2=0 -1 -1 0
-rows	cp_next	O0=0 -1 -1 0	O2=1 44 44 0	bcc-O2=0 -1 -1 0
-rows	cp_row_last	O0=0 -1 -1 0	O2=1 44 44 0
-rows	cp_row_back	O0=0 -1 -1 0	O2=1 44 44 0
-rows	cp_row_cross	O0=0 -1 -1 0	O2=1 44 44 0	bcc-O2=0 -1 -1 0
-rows	cp_last	O0=0 -1 -1 0	O2=1 44 44 0
-rows	cp_pad	O0=0 -1 -1 0	O2=1 44 44 0	bcc-O2=0 -1 -1 0
-rows	cp_union	O0=0 -1 -1 0	O2=1 44 44 0
-rows	fam	O0=0 -1 -1 0	O2=1 44 44 0
-rows	atomic	O0=1 44 44 0	O2=1 44 44 0
-rows	atomic_deref	O0=0 -1 -1 0	O2=1 44 44 0
-rows	atomic_member	O0=1 44 44 0	O2=1 44 44 0
-rows	atomic_read	O0=1 20 20 0	O2=1 20 20 0
-rows	union_char	O0=1 44 44 0	O2=1 44 44 0
-rows	union_inactive	O0=0 -1 -1 0	O2=1 220 220 0	bcc-O2=0 220 220 0
-rows	union_float	O0=0 -1 -1 0	O2=1 44 44 0
-constant_rows	lit	O0=1 20 4	O2=1 20 4
-constant_rows	n	O0=1 20 4	O2=1 20 4
-constant_rows	n_mul	O0=1 52 4	O2=1 52 4
-constant_rows	n_neg	O0=1 20 4	O2=1 20 4
-constant_rows	n_cmp	O0=1 20 4	O2=1 20 4
-constant_rows	n_cast	O0=1 20 4	O2=1 20 4
-constant_rows	cv	O0=0 -1 4	O2=0 -1 4
-constant_rows	sa	O0=1 20 4	O2=1 20 4
-constant_rows	sb	O0=0 -1 4	O2=1 36 4
-constant_rows	arr	O0=0 -1 4	O2=1 28 4
-constant_rows	arr_n	O0=0 -1 4	O2=1 28 4
-constant_rows	fl	O0=1 20 4	O2=1 20 4
-constant_rows	fl_cmp	O0=1 20 4	O2=1 20 4
-constant_rows	dd	O0=1 20 4	O2=1 20 4
-constant_rows	deref	O0=0 -1 4	O2=1 20 4
-constant_rows	pa	O0=0 -1 4	O2=1 36 4
-constant_rows	pm	O0=0 -1 4	O2=1 20 4	bcc-O2=0 -1 4
-constant_rows	tent	O0=0 -1 4	O2=1 20 4	bcc-O2=0 20 4
-constant_rows	wk	O0=0 -1 4	O2=0 -1 4
-constant_rows	ch	O0=1 20 4	O2=1 20 4
-constant_rows	bo	O0=1 20 4	O2=1 20 4
-constant_rows	un	O0=1 44 4	O2=1 44 4
-constant_rows	ll	O0=1 20 4	O2=1 20 4
-constant_rows	ee	O0=1 20 4	O2=1 20 4
-constant_rows	gi	O0=0 -1 4	O2=1 20 4	bcc-O2=0 -1 4
-constant_rows	cl	O0=0 -1 4	O2=1 20 4
-constant_rows	cl_n	O0=0 -1 4	O2=1 20 4
-constant_rows	cla	O0=0 -1 4	O2=1 28 4
-constant_rows	clna	O0=0 -1 4	O2=1 28 4
-constant_rows	str	O0=0 -1 4	O2=1 20 4
-constant_rows	strd	O0=0 -1 4	O2=1 20 4
-constant_rows	cond	O0=1 20 4	O2=1 20 4
-constant_rows	cond_g	O0=0 -1 4	O2=0 28 4	bcc-O2=0 -1 4
-constant_rows	comma	O0=1 20 4	O2=1 20 4
-constant_rows	comma_n	O0=1 20 4	O2=1 20 4
-constant_rows	addr	O0=1 0 4	O2=1 0 4	bcc-O0=0 -1 4	bcc-O2=0 -1 4
-constant_rows	addr_diff	O0=1 20 4	O2=1 20 4
-constant_rows	bcp_n	O0=1 20 4	O2=1 20 4
-constant_rows	bcp_g	O0=1 20 4	O2=1 20 4
-constant_rows	bcp_sa	O0=1 20 4	O2=1 20 4
-constant_rows	sizeof_vla	O0=1 20 4	O2=1 20 4
-constant_rows	local	O0=1 20 4	O2=1 20 4
-constant_rows	local_s	O0=1 20 4	O2=1 20 4
-constant_rows	localv	O0=0 -1 4	O2=0 -1 4
-constant_rows	param	O0=0 -1 4	O2=1 0 4	bcc-O2=0 -1 4
-constant_rows	cp_member	O0=0 -1 4	O2=1 20 4
-constant_rows	cp_cross	O0=0 -1 4	O2=1 20 4	bcc-O2=0 -1 4
-constant_rows	cp_next	O0=0 -1 4	O2=1 20 4	bcc-O2=0 -1 4
-constant_rows	cp_row_last	O0=0 -1 4	O2=1 20 4
-constant_rows	cp_row_back	O0=0 -1 4	O2=1 20 4
-constant_rows	cp_row_cross	O0=0 -1 4	O2=1 20 4	bcc-O2=0 -1 4
-constant_rows	cp_last	O0=0 -1 4	O2=1 20 4
-constant_rows	cp_pad	O0=0 -1 4	O2=1 20 4	bcc-O2=0 -1 4
-constant_rows	cp_union	O0=0 -1 4	O2=1 20 4
-constant_rows	fam	O0=0 -1 4	O2=1 20 4
-constant_rows	atomic	O0=1 20 4	O2=1 20 4
-constant_rows	atomic_deref	O0=0 -1 4	O2=1 20 4
-constant_rows	atomic_member	O0=1 20 4	O2=1 20 4
-constant_rows	atomic_read	O0=1 12 4	O2=1 12 4
-constant_rows	union_char	O0=1 20 4	O2=1 20 4
-constant_rows	union_inactive	O0=0 -1 4	O2=1 52 4	bcc-O2=0 52 4
-constant_rows	union_float	O0=0 -1 4	O2=1 20 4
-variable_outer	lit	O0=1 12	O2=1 12
-variable_outer	n	O0=1 -1	O2=1 -1
-variable_outer	n_mul	O0=1 -1	O2=1 -1
-variable_outer	n_neg	O0=1 -1	O2=1 -1
-variable_outer	n_cmp	O0=1 -1	O2=1 -1
-variable_outer	n_cast	O0=1 -1	O2=1 -1
-variable_outer	cv	O0=0 -1	O2=0 -1
-variable_outer	sa	O0=1 -1	O2=1 -1
-variable_outer	sb	O0=0 -1	O2=1 -1
-variable_outer	arr	O0=0 -1	O2=1 -1
-variable_outer	arr_n	O0=0 -1	O2=1 -1
-variable_outer	fl	O0=1 -1	O2=1 -1
-variable_outer	fl_cmp	O0=1 -1	O2=1 -1
-variable_outer	dd	O0=1 -1	O2=1 -1
-variable_outer	deref	O0=0 -1	O2=1 -1
-variable_outer	pa	O0=0 -1	O2=1 -1
-variable_outer	pm	O0=0 -1	O2=1 -1	bcc-O2=0 -1
-variable_outer	tent	O0=0 -1	O2=1 -1	bcc-O2=0 -1
-variable_outer	wk	O0=0 -1	O2=0 -1
-variable_outer	ch	O0=1 -1	O2=1 -1
-variable_outer	bo	O0=1 -1	O2=1 -1
-variable_outer	un	O0=1 -1	O2=1 -1
-variable_outer	ll	O0=1 -1	O2=1 -1
-variable_outer	ee	O0=1 -1	O2=1 -1
-variable_outer	gi	O0=0 -1	O2=1 -1	bcc-O2=0 -1
-variable_outer	cl	O0=0 -1	O2=1 -1
-variable_outer	cl_n	O0=0 -1	O2=1 -1
-variable_outer	cla	O0=0 -1	O2=1 -1
-variable_outer	clna	O0=0 -1	O2=1 -1
-variable_outer	str	O0=0 -1	O2=1 -1
-variable_outer	strd	O0=0 -1	O2=1 -1
-variable_outer	cond	O0=1 -1	O2=1 -1
-variable_outer	cond_g	O0=0 -1	O2=0 -1
-variable_outer	comma	O0=1 -1	O2=1 -1
-variable_outer	comma_n	O0=1 -1	O2=1 -1
-variable_outer	addr	O0=1 -1	O2=1 -1	bcc-O0=0 -1	bcc-O2=0 -1
-variable_outer	addr_diff	O0=1 -1	O2=1 -1
-variable_outer	bcp_n	O0=1 12	O2=1 12
-variable_outer	bcp_g	O0=1 12	O2=1 12
-variable_outer	bcp_sa	O0=1 12	O2=1 12
-variable_outer	sizeof_vla	O0=1 -1	O2=1 -1
-variable_outer	local	O0=1 -1	O2=1 -1
-variable_outer	local_s	O0=1 -1	O2=1 -1
-variable_outer	localv	O0=0 -1	O2=0 -1
-variable_outer	param	O0=0 -1	O2=1 -1	bcc-O2=0 -1
-variable_outer	cp_member	O0=0 -1	O2=1 -1
-variable_outer	cp_cross	O0=0 -1	O2=1 -1	bcc-O2=0 -1
-variable_outer	cp_next	O0=0 -1	O2=1 -1	bcc-O2=0 -1
-variable_outer	cp_row_last	O0=0 -1	O2=1 -1
-variable_outer	cp_row_back	O0=0 -1	O2=1 -1
-variable_outer	cp_row_cross	O0=0 -1	O2=1 -1	bcc-O2=0 -1
-variable_outer	cp_last	O0=0 -1	O2=1 -1
-variable_outer	cp_pad	O0=0 -1	O2=1 -1	bcc-O2=0 -1
-variable_outer	cp_union	O0=0 -1	O2=1 -1
-variable_outer	fam	O0=0 -1	O2=1 -1
-variable_outer	atomic	O0=1 -1	O2=1 -1
-variable_outer	atomic_deref	O0=0 -1	O2=1 -1
-variable_outer	atomic_member	O0=1 -1	O2=1 -1
-variable_outer	atomic_read	O0=1 -1	O2=1 -1
-variable_outer	union_char	O0=1 -1	O2=1 -1
-variable_outer	union_inactive	O0=0 -1	O2=1 -1	bcc-O2=0 -1
-variable_outer	union_float	O0=0 -1	O2=1 -1
-condition	lit	O0=folded	O2=folded
-condition	n	O0=folded	O2=folded
-condition	n_mul	O0=folded	O2=folded
-condition	n_neg	O0=folded	O2=folded
-condition	n_cmp	O0=folded	O2=folded
-condition	n_cast	O0=folded	O2=folded
-condition	cv	O0=not	O2=not
-condition	sa	O0=folded	O2=folded
-condition	sb	O0=not	O2=folded
-condition	arr	O0=not	O2=folded
-condition	arr_n	O0=not	O2=folded
-condition	fl	O0=folded	O2=folded
-condition	fl_cmp	O0=folded	O2=folded
-condition	dd	O0=folded	O2=folded
-condition	deref	O0=not	O2=folded
-condition	pa	O0=not	O2=folded
-condition	pm	O0=not	O2=folded	bcc-O2=not
-condition	tent	O0=not	O2=folded	bcc-O2=not
-condition	wk	O0=not	O2=not
-condition	ch	O0=folded	O2=folded
-condition	bo	O0=folded	O2=folded
-condition	un	O0=folded	O2=folded
-condition	ll	O0=folded	O2=folded
-condition	ee	O0=folded	O2=folded
-condition	gi	O0=not	O2=folded	bcc-O2=not
-condition	cl	O0=not	O2=folded
-condition	cl_n	O0=not	O2=folded
-condition	cla	O0=not	O2=folded
-condition	clna	O0=not	O2=folded
-condition	str	O0=not	O2=folded
-condition	strd	O0=not	O2=folded
-condition	cond	O0=folded	O2=folded
-condition	cond_g	O0=not	O2=not
-condition	comma	O0=folded	O2=folded
-condition	comma_n	O0=folded	O2=folded
-condition	addr	O0=folded	O2=folded	bcc-O0=not	bcc-O2=not
-condition	addr_diff	O0=folded	O2=folded
-condition	bcp_n	O0=folded	O2=folded
-condition	bcp_g	O0=folded	O2=folded
-condition	bcp_sa	O0=folded	O2=folded
-condition	sizeof_vla	O0=folded	O2=folded
-condition	local	O0=folded	O2=folded
-condition	local_s	O0=folded	O2=folded
-condition	localv	O0=not	O2=not
-condition	param	O0=not	O2=folded	bcc-O2=not
-condition	cp_member	O0=not	O2=folded
-condition	cp_cross	O0=not	O2=folded	bcc-O2=not
-condition	cp_next	O0=not	O2=folded	bcc-O2=not
-condition	cp_row_last	O0=not	O2=folded
-condition	cp_row_back	O0=not	O2=folded
-condition	cp_row_cross	O0=not	O2=folded	bcc-O2=not
-condition	cp_last	O0=not	O2=folded
-condition	cp_pad	O0=not	O2=folded	bcc-O2=not
-condition	cp_union	O0=not	O2=folded
-condition	fam	O0=not	O2=folded
-condition	atomic	O0=folded	O2=folded
-condition	atomic_deref	O0=not	O2=folded
-condition	atomic_member	O0=folded	O2=folded
-condition	atomic_read	O0=folded	O2=folded
-condition	union_char	O0=folded	O2=folded
-condition	union_inactive	O0=not	O2=folded	bcc-O2=not
-condition	union_float	O0=not	O2=folded
-checked_copy	lit	O0=4	O2=4
-checked_copy	n	O0=4	O2=4
-checked_copy	n_mul	O0=8	O2=8
-checked_copy	n_neg	O0=4	O2=4
-checked_copy	n_cmp	O0=4	O2=4
-checked_copy	n_cast	O0=4	O2=4
-checked_copy	cv	O0=-1	O2=-1
-checked_copy	sa	O0=4	O2=4
-checked_copy	sb	O0=-1	O2=6
-checked_copy	arr	O0=-1	O2=5
-checked_copy	arr_n	O0=-1	O2=5
-checked_copy	fl	O0=4	O2=4
-checked_copy	fl_cmp	O0=4	O2=4
-checked_copy	dd	O0=4	O2=4
-checked_copy	deref	O0=-1	O2=4
-checked_copy	pa	O0=-1	O2=6
-checked_copy	pm	O0=-1	O2=4	bcc-O2=-1
-checked_copy	tent	O0=-1	O2=4
-checked_copy	wk	O0=-1	O2=-1
-checked_copy	ch	O0=4	O2=4
-checked_copy	bo	O0=4	O2=4
-checked_copy	un	O0=7	O2=7
-checked_copy	ll	O0=4	O2=4
-checked_copy	ee	O0=4	O2=4
-checked_copy	gi	O0=-1	O2=4	bcc-O2=-1
-checked_copy	cl	O0=-1	O2=4
-checked_copy	cl_n	O0=-1	O2=4
-checked_copy	cla	O0=-1	O2=5
-checked_copy	clna	O0=-1	O2=5
-checked_copy	str	O0=-1	O2=4
-checked_copy	strd	O0=-1	O2=4
-checked_copy	cond	O0=4	O2=4
-checked_copy	cond_g	O0=-1	O2=5	bcc-O2=-1
-checked_copy	comma	O0=4	O2=4
-checked_copy	comma_n	O0=4	O2=4
-checked_copy	addr	O0=1	O2=1	bcc-O0=-1	bcc-O2=-1
-checked_copy	addr_diff	O0=4	O2=4
-checked_copy	bcp_n	O0=4	O2=4
-checked_copy	bcp_g	O0=4	O2=4
-checked_copy	bcp_sa	O0=4	O2=4
-checked_copy	sizeof_vla	O0=4	O2=4
-checked_copy	local	O0=4	O2=4
-checked_copy	local_s	O0=4	O2=4
-checked_copy	localv	O0=-1	O2=-1
-checked_copy	param	O0=-1	O2=1	bcc-O2=-1
-checked_copy	cp_member	O0=-1	O2=4
-checked_copy	cp_cross	O0=-1	O2=4	bcc-O2=-1
-checked_copy	cp_next	O0=-1	O2=4	bcc-O2=-1
-checked_copy	cp_row_last	O0=-1	O2=4
-checked_copy	cp_row_back	O0=-1	O2=4
-checked_copy	cp_row_cross	O0=-1	O2=4	bcc-O2=-1
-checked_copy	cp_last	O0=-1	O2=4
-checked_copy	cp_pad	O0=-1	O2=4	bcc-O2=-1
-checked_copy	cp_union	O0=-1	O2=4
-checked_copy	fam	O0=-1	O2=4
-checked_copy	atomic	O0=4	O2=4
-checked_copy	atomic_deref	O0=-1	O2=4
-checked_copy	atomic_member	O0=4	O2=4
-checked_copy	atomic_read	O0=3	O2=3
-checked_copy	union_char	O0=4	O2=4
-checked_copy	union_inactive	O0=-1	O2=8
-checked_copy	union_float	O0=-1	O2=4
+object	lit	O0=1 12 12 12 12 12 16 / 1 12 12 12 12 12 16	O2=1 12 12 12 12 12 16 / 1 12 12 12 12 12 16
+object	n	O0=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	n_mul	O0=1 28 28 28 0 28 32 / 1 28 28 28 0 28 32	O2=1 28 28 28 0 28 32 / 1 28 28 28 0 28 32
+object	n_neg	O0=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	n_cmp	O0=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	n_cast	O0=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	cv	O0=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16	O2=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16
+object	sa	O0=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	sb	O0=0 -1 -1 0 0 20 24 / 0 -1 -1 0 0 20 24	O2=1 20 20 20 0 20 24 / 1 20 20 20 0 20 24
+object	arr	O0=0 -1 -1 0 0 16 20 / 0 -1 -1 0 0 16 20	O2=1 16 16 16 0 16 20 / 1 16 16 16 0 16 20
+object	arr_n	O0=0 -1 -1 0 0 16 20 / 0 -1 -1 0 0 16 20	O2=1 16 16 16 0 16 20 / 1 16 16 16 0 16 20
+object	fl	O0=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	fl_cmp	O0=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	dd	O0=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	deref	O0=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	pa	O0=0 -1 -1 0 0 20 24 / 0 -1 -1 0 0 20 24	O2=1 20 20 20 0 20 24 / 1 20 20 20 0 20 24
+object	pm	O0=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	bcc-O2=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16
+object	tent	O0=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	bcc-O2=0 12 12 12 0 12 16 / 0 12 12 12 0 12 16
+object	wk	O0=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16	O2=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16
+object	ch	O0=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	bo	O0=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	un	O0=1 24 24 24 0 24 28 / 1 24 24 24 0 24 28	O2=1 24 24 24 0 24 28 / 1 24 24 24 0 24 28
+object	ll	O0=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	ee	O0=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	gi	O0=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	bcc-O2=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16
+object	cl	O0=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	cl_n	O0=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	cla	O0=0 -1 -1 0 0 16 20 / 0 -1 -1 0 0 16 20	O2=1 16 16 16 0 16 20 / 1 16 16 16 0 16 20
+object	clna	O0=0 -1 -1 0 0 16 20 / 0 -1 -1 0 0 16 20	O2=1 16 16 16 0 16 20 / 1 16 16 16 0 16 20
+object	str	O0=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	strd	O0=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	cond	O0=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	cond_g	O0=0 -1 -1 0 0 16 20 / 0 -1 -1 0 0 16 20	O2=0 16 16 12 0 16 20 / 0 16 16 12 0 16 20	bcc-O2=0 -1 -1 0 0 16 20 / 0 -1 -1 0 0 16 20
+object	comma	O0=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	comma_n	O0=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	addr	O0=1 0 0 0 0 0 4 / 1 0 0 0 0 0 4	O2=1 0 0 0 0 0 4 / 1 0 0 0 0 0 4	bcc-O0=0 -1 -1 0 0 0 4 / 0 -1 -1 0 0 0 4	bcc-O2=0 -1 -1 0 0 0 4 / 0 -1 -1 0 0 0 4
+object	addr_diff	O0=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	bcp_n	O0=1 12 12 12 12 12 16 / 1 12 12 12 12 12 16	O2=1 12 12 12 12 12 16 / 1 12 12 12 12 12 16
+object	bcp_g	O0=1 12 12 12 12 12 16 / 1 12 12 12 12 12 16	O2=1 12 12 12 12 12 16 / 1 12 12 12 12 12 16
+object	bcp_sa	O0=1 12 12 12 12 12 16 / 1 12 12 12 12 12 16	O2=1 12 12 12 12 12 16 / 1 12 12 12 12 12 16
+object	sizeof_vla	O0=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	local	O0=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	local_s	O0=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	localv	O0=0 -1 -1 0 0 0 0 / 0 -1 -1 0 0 0 0	O2=0 -1 -1 0 0 0 0 / 0 -1 -1 0 0 0 0
+object	param	O0=0 -1 -1 0 0 0 4 / 0 -1 -1 0 0 4 8	O2=0 -1 -1 0 0 0 4 / 0 -1 -1 0 0 4 8
+object	cp_member	O0=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	cp_cross	O0=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	bcc-O2=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16
+object	cp_next	O0=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	bcc-O2=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16
+object	cp_row_last	O0=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	cp_row_back	O0=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	cp_row_cross	O0=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	bcc-O2=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16
+object	cp_last	O0=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	cp_pad	O0=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	bcc-O2=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16
+object	cp_union	O0=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	fam	O0=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	atomic	O0=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	atomic_deref	O0=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	atomic_member	O0=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	atomic_read	O0=1 8 8 8 0 8 12 / 1 8 8 8 0 8 12	O2=1 8 8 8 0 8 12 / 1 8 8 8 0 8 12
+object	union_char	O0=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	union_inactive	O0=0 -1 -1 0 0 28 32 / 0 -1 -1 0 0 28 32	O2=1 28 28 28 0 28 32 / 1 28 28 28 0 28 32	bcc-O2=0 28 28 28 0 28 32 / 0 28 28 28 0 28 32
+object	union_float	O0=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	init_comma	O0=0 -1 -1 0 0 8 12 / 0 -1 -1 0 0 8 12	O2=1 8 8 8 0 8 12 / 1 8 8 8 0 8 12
+object	init_call	O0=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 12 16	O2=1 12 12 12 0 12 16 / 1 12 12 12 0 12 16
+object	init_assignment	O0=0 -1 -1 0 0 16 20 / 0 -1 -1 0 0 16 20	O2=1 16 16 16 0 16 20 / 1 16 16 16 0 16 20
+object	init_object	O0=0 -1 -1 0 0 8 12 / 0 -1 -1 0 0 8 12	O2=0 -1 -1 0 0 8 12 / 0 -1 -1 0 0 8 12
+object	init_parameter	O0=0 -1 -1 0 0 8 12 / 0 -1 -1 0 0 12 16	O2=0 -1 -1 0 0 8 12 / 0 -1 -1 0 0 12 16
+object	init_condition	O0=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 8 12	O2=0 12 12 8 0 12 16 / 0 12 12 8 0 8 12	bcc-O2=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 8 12
+object	init_chain	O0=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 16 20	O2=0 -1 -1 0 0 12 16 / 0 -1 -1 0 0 16 20
+object	init_constant	O0=1 16 16 16 0 16 20 / 1 16 16 16 0 16 20	O2=1 16 16 16 0 16 20 / 1 16 16 16 0 16 20
+type_name	lit	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	n	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	n_mul	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	n_neg	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	n_cmp	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	n_cast	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	cv	O0=0 0 / 0 0	O2=0 0 / 0 0
+type_name	sa	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	sb	O0=0 0 / 0 0	O2=1 1 / 1 1
+type_name	arr	O0=0 0 / 0 0	O2=1 1 / 1 1
+type_name	arr_n	O0=0 0 / 0 0	O2=1 1 / 1 1
+type_name	fl	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	fl_cmp	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	dd	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	deref	O0=0 0 / 0 0	O2=1 1 / 1 1
+type_name	pa	O0=0 0 / 0 0	O2=1 1 / 1 1
+type_name	pm	O0=0 0 / 0 0	O2=1 1 / 1 1	bcc-O2=0 0 / 0 0
+type_name	tent	O0=0 0 / 0 0	O2=1 1 / 1 1	bcc-O2=0 0 / 0 0
+type_name	wk	O0=0 0 / 0 0	O2=0 0 / 0 0
+type_name	ch	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	bo	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	un	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	ll	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	ee	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	gi	O0=0 0 / 0 0	O2=1 1 / 1 1	bcc-O2=0 0 / 0 0
+type_name	cl	O0=0 0 / 0 0	O2=1 1 / 1 1
+type_name	cl_n	O0=0 0 / 0 0	O2=1 1 / 1 1
+type_name	cla	O0=0 0 / 0 0	O2=1 1 / 1 1
+type_name	clna	O0=0 0 / 0 0	O2=1 1 / 1 1
+type_name	str	O0=0 0 / 0 0	O2=1 1 / 1 1
+type_name	strd	O0=0 0 / 0 0	O2=1 1 / 1 1
+type_name	cond	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	cond_g	O0=0 0 / 0 0	O2=0 0 / 0 0
+type_name	comma	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	comma_n	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	addr	O0=1 1 / 1 1	O2=1 1 / 1 1	bcc-O0=0 0 / 0 0	bcc-O2=0 0 / 0 0
+type_name	addr_diff	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	bcp_n	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	bcp_g	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	bcp_sa	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	sizeof_vla	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	local	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	local_s	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	localv	O0=0 0 / 0 0	O2=0 0 / 0 0
+type_name	param	O0=0 0 / 0 0	O2=0 0 / 0 0
+type_name	cp_member	O0=0 0 / 0 0	O2=1 1 / 1 1
+type_name	cp_cross	O0=0 0 / 0 0	O2=1 1 / 1 1	bcc-O2=0 0 / 0 0
+type_name	cp_next	O0=0 0 / 0 0	O2=1 1 / 1 1	bcc-O2=0 0 / 0 0
+type_name	cp_row_last	O0=0 0 / 0 0	O2=1 1 / 1 1
+type_name	cp_row_back	O0=0 0 / 0 0	O2=1 1 / 1 1
+type_name	cp_row_cross	O0=0 0 / 0 0	O2=1 1 / 1 1	bcc-O2=0 0 / 0 0
+type_name	cp_last	O0=0 0 / 0 0	O2=1 1 / 1 1
+type_name	cp_pad	O0=0 0 / 0 0	O2=1 1 / 1 1	bcc-O2=0 0 / 0 0
+type_name	cp_union	O0=0 0 / 0 0	O2=1 1 / 1 1
+type_name	fam	O0=0 0 / 0 0	O2=1 1 / 1 1
+type_name	atomic	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	atomic_deref	O0=0 0 / 0 0	O2=1 1 / 1 1
+type_name	atomic_member	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	atomic_read	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	union_char	O0=1 1 / 1 1	O2=1 1 / 1 1
+type_name	union_inactive	O0=0 0 / 0 0	O2=1 1 / 1 1	bcc-O2=0 0 / 0 0
+type_name	union_float	O0=0 0 / 0 0	O2=1 1 / 1 1
+type_name	init_comma	O0=0 0 / 0 0	O2=1 1 / 1 1
+type_name	init_call	O0=0 0 / 0 0	O2=1 1 / 1 1
+type_name	init_assignment	O0=0 0 / 0 0	O2=1 1 / 1 1
+type_name	init_object	O0=0 0 / 0 0	O2=0 0 / 0 0
+type_name	init_parameter	O0=0 0 / 0 0	O2=0 0 / 0 0
+type_name	init_condition	O0=0 0 / 0 0	O2=0 0 / 0 0
+type_name	init_chain	O0=0 0 / 0 0	O2=0 0 / 0 0
+type_name	init_constant	O0=1 1 / 1 1	O2=1 1 / 1 1
+pointee	lit	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	n	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	n_mul	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	n_neg	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	n_cmp	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	n_cast	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	cv	O0=0 -1 / 0 -1	O2=0 -1 / 0 -1
+pointee	sa	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	sb	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+pointee	arr	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+pointee	arr_n	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+pointee	fl	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	fl_cmp	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	dd	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	deref	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+pointee	pa	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+pointee	pm	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1	bcc-O2=0 -1 / 0 -1
+pointee	tent	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1	bcc-O2=0 -1 / 0 -1
+pointee	wk	O0=0 -1 / 0 -1	O2=0 -1 / 0 -1
+pointee	ch	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	bo	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	un	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	ll	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	ee	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	gi	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1	bcc-O2=0 -1 / 0 -1
+pointee	cl	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+pointee	cl_n	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+pointee	cla	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+pointee	clna	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+pointee	str	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+pointee	strd	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+pointee	cond	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	cond_g	O0=0 -1 / 0 -1	O2=0 -1 / 0 -1
+pointee	comma	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	comma_n	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	addr	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1	bcc-O0=0 -1 / 0 -1	bcc-O2=0 -1 / 0 -1
+pointee	addr_diff	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	bcp_n	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	bcp_g	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	bcp_sa	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	sizeof_vla	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	local	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	local_s	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	localv	O0=0 -1 / 0 -1	O2=0 -1 / 0 -1
+pointee	param	O0=0 -1 / 0 -1	O2=0 -1 / 0 -1
+pointee	cp_member	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+pointee	cp_cross	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1	bcc-O2=0 -1 / 0 -1
+pointee	cp_next	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1	bcc-O2=0 -1 / 0 -1
+pointee	cp_row_last	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+pointee	cp_row_back	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+pointee	cp_row_cross	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1	bcc-O2=0 -1 / 0 -1
+pointee	cp_last	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+pointee	cp_pad	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1	bcc-O2=0 -1 / 0 -1
+pointee	cp_union	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+pointee	fam	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+pointee	atomic	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	atomic_deref	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+pointee	atomic_member	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	atomic_read	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	union_char	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+pointee	union_inactive	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1	bcc-O2=0 -1 / 0 -1
+pointee	union_float	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+pointee	init_comma	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+pointee	init_call	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+pointee	init_assignment	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+pointee	init_object	O0=0 -1 / 0 -1	O2=0 -1 / 0 -1
+pointee	init_parameter	O0=0 -1 / 0 -1	O2=0 -1 / 0 -1
+pointee	init_condition	O0=0 -1 / 0 -1	O2=0 -1 / 0 -1
+pointee	init_chain	O0=0 -1 / 0 -1	O2=0 -1 / 0 -1
+pointee	init_constant	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+count	lit	O0=1 / 1	O2=1 / 1
+count	n	O0=1 / 1	O2=1 / 1
+count	n_mul	O0=1 / 1	O2=1 / 1
+count	n_neg	O0=1 / 1	O2=1 / 1
+count	n_cmp	O0=1 / 1	O2=1 / 1
+count	n_cast	O0=1 / 1	O2=1 / 1
+count	cv	O0=0 / 0	O2=0 / 0
+count	sa	O0=1 / 1	O2=1 / 1
+count	sb	O0=0 / 0	O2=1 / 1
+count	arr	O0=0 / 0	O2=1 / 1
+count	arr_n	O0=0 / 0	O2=1 / 1
+count	fl	O0=1 / 1	O2=1 / 1
+count	fl_cmp	O0=1 / 1	O2=1 / 1
+count	dd	O0=1 / 1	O2=1 / 1
+count	deref	O0=0 / 0	O2=1 / 1
+count	pa	O0=0 / 0	O2=1 / 1
+count	pm	O0=0 / 0	O2=1 / 1	bcc-O2=0 / 0
+count	tent	O0=0 / 0	O2=1 / 1	bcc-O2=0 / 0
+count	wk	O0=0 / 0	O2=0 / 0
+count	ch	O0=1 / 1	O2=1 / 1
+count	bo	O0=1 / 1	O2=1 / 1
+count	un	O0=1 / 1	O2=1 / 1
+count	ll	O0=1 / 1	O2=1 / 1
+count	ee	O0=1 / 1	O2=1 / 1
+count	gi	O0=0 / 0	O2=1 / 1	bcc-O2=0 / 0
+count	cl	O0=0 / 0	O2=1 / 1
+count	cl_n	O0=0 / 0	O2=1 / 1
+count	cla	O0=0 / 0	O2=1 / 1
+count	clna	O0=0 / 0	O2=1 / 1
+count	str	O0=0 / 0	O2=1 / 1
+count	strd	O0=0 / 0	O2=1 / 1
+count	cond	O0=1 / 1	O2=1 / 1
+count	cond_g	O0=0 / 0	O2=0 / 0
+count	comma	O0=1 / 1	O2=1 / 1
+count	comma_n	O0=1 / 1	O2=1 / 1
+count	addr	O0=1 / 1	O2=1 / 1	bcc-O0=0 / 0	bcc-O2=0 / 0
+count	addr_diff	O0=1 / 1	O2=1 / 1
+count	bcp_n	O0=1 / 1	O2=1 / 1
+count	bcp_g	O0=1 / 1	O2=1 / 1
+count	bcp_sa	O0=1 / 1	O2=1 / 1
+count	sizeof_vla	O0=1 / 1	O2=1 / 1
+count	local	O0=1 / 1	O2=1 / 1
+count	local_s	O0=1 / 1	O2=1 / 1
+count	localv	O0=0 / 0	O2=0 / 0
+count	param	O0=0 / 0	O2=0 / 0
+count	cp_member	O0=0 / 0	O2=1 / 1
+count	cp_cross	O0=0 / 0	O2=1 / 1	bcc-O2=0 / 0
+count	cp_next	O0=0 / 0	O2=1 / 1	bcc-O2=0 / 0
+count	cp_row_last	O0=0 / 0	O2=1 / 1
+count	cp_row_back	O0=0 / 0	O2=1 / 1
+count	cp_row_cross	O0=0 / 0	O2=1 / 1	bcc-O2=0 / 0
+count	cp_last	O0=0 / 0	O2=1 / 1
+count	cp_pad	O0=0 / 0	O2=1 / 1	bcc-O2=0 / 0
+count	cp_union	O0=0 / 0	O2=1 / 1
+count	fam	O0=0 / 0	O2=1 / 1
+count	atomic	O0=1 / 1	O2=1 / 1
+count	atomic_deref	O0=0 / 0	O2=1 / 1
+count	atomic_member	O0=1 / 1	O2=1 / 1
+count	atomic_read	O0=1 / 1	O2=1 / 1
+count	union_char	O0=1 / 1	O2=1 / 1
+count	union_inactive	O0=0 / 0	O2=1 / 1	bcc-O2=0 / 0
+count	union_float	O0=0 / 0	O2=1 / 1
+count	init_comma	O0=0 / 0	O2=1 / 1
+count	init_call	O0=0 / 0	O2=1 / 1
+count	init_assignment	O0=0 / 0	O2=1 / 1
+count	init_object	O0=0 / 0	O2=0 / 0
+count	init_parameter	O0=0 / 0	O2=0 / 0
+count	init_condition	O0=0 / 0	O2=0 / 0
+count	init_chain	O0=0 / 0	O2=0 / 0
+count	init_constant	O0=1 / 1	O2=1 / 1
+rows	lit	O0=1 44 12 16 / 1 44 12 16	O2=1 44 12 16 / 1 44 12 16
+rows	n	O0=1 44 44 0 / 1 44 44 0	O2=1 44 44 0 / 1 44 44 0
+rows	n_mul	O0=1 220 220 0 / 1 220 220 0	O2=1 220 220 0 / 1 220 220 0
+rows	n_neg	O0=1 44 44 0 / 1 44 44 0	O2=1 44 44 0 / 1 44 44 0
+rows	n_cmp	O0=1 44 44 0 / 1 44 44 0	O2=1 44 44 0 / 1 44 44 0
+rows	n_cast	O0=1 44 44 0 / 1 44 44 0	O2=1 44 44 0 / 1 44 44 0
+rows	cv	O0=0 -1 -1 0 / 0 -1 -1 0	O2=0 -1 -1 0 / 0 -1 -1 0
+rows	sa	O0=1 44 44 0 / 1 44 44 0	O2=1 44 44 0 / 1 44 44 0
+rows	sb	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 116 116 0 / 1 116 116 0
+rows	arr	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 76 76 0 / 1 76 76 0
+rows	arr_n	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 76 76 0 / 1 76 76 0
+rows	fl	O0=1 44 44 0 / 1 44 44 0	O2=1 44 44 0 / 1 44 44 0
+rows	fl_cmp	O0=1 44 44 0 / 1 44 44 0	O2=1 44 44 0 / 1 44 44 0
+rows	dd	O0=1 44 44 0 / 1 44 44 0	O2=1 44 44 0 / 1 44 44 0
+rows	deref	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 44 44 0 / 1 44 44 0
+rows	pa	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 116 116 0 / 1 116 116 0
+rows	pm	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 44 44 0 / 1 44 44 0	bcc-O2=0 -1 -1 0 / 0 -1 -1 0
+rows	tent	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 44 44 0 / 1 44 44 0	bcc-O2=0 44 44 0 / 0 44 44 0
+rows	wk	O0=0 -1 -1 0 / 0 -1 -1 0	O2=0 -1 -1 0 / 0 -1 -1 0
+rows	ch	O0=1 44 44 0 / 1 44 44 0	O2=1 44 44 0 / 1 44 44 0
+rows	bo	O0=1 44 44 0 / 1 44 44 0	O2=1 44 44 0 / 1 44 44 0
+rows	un	O0=1 164 164 0 / 1 164 164 0	O2=1 164 164 0 / 1 164 164 0
+rows	ll	O0=1 44 44 0 / 1 44 44 0	O2=1 44 44 0 / 1 44 44 0
+rows	ee	O0=1 44 44 0 / 1 44 44 0	O2=1 44 44 0 / 1 44 44 0
+rows	gi	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 44 44 0 / 1 44 44 0	bcc-O2=0 -1 -1 0 / 0 -1 -1 0
+rows	cl	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 44 44 0 / 1 44 44 0
+rows	cl_n	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 44 44 0 / 1 44 44 0
+rows	cla	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 76 76 0 / 1 76 76 0
+rows	clna	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 76 76 0 / 1 76 76 0
+rows	str	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 44 44 0 / 1 44 44 0
+rows	strd	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 44 44 0 / 1 44 44 0
+rows	cond	O0=1 44 44 0 / 1 44 44 0	O2=1 44 44 0 / 1 44 44 0
+rows	cond_g	O0=0 -1 -1 0 / 0 -1 -1 0	O2=0 80 80 0 / 0 80 80 0	bcc-O2=0 -1 -1 0 / 0 -1 -1 0
+rows	comma	O0=1 44 44 0 / 1 44 44 0	O2=1 44 44 0 / 1 44 44 0
+rows	comma_n	O0=1 44 44 0 / 1 44 44 0	O2=1 44 44 0 / 1 44 44 0
+rows	addr	O0=1 0 0 0 / 1 0 0 0	O2=1 0 0 0 / 1 0 0 0	bcc-O0=0 -1 -1 0 / 0 -1 -1 0	bcc-O2=0 -1 -1 0 / 0 -1 -1 0
+rows	addr_diff	O0=1 44 44 0 / 1 44 44 0	O2=1 44 44 0 / 1 44 44 0
+rows	bcp_n	O0=1 44 12 16 / 1 44 12 16	O2=1 44 12 16 / 1 44 12 16
+rows	bcp_g	O0=1 44 12 16 / 1 44 12 16	O2=1 44 12 16 / 1 44 12 16
+rows	bcp_sa	O0=1 44 12 16 / 1 44 12 16	O2=1 44 12 16 / 1 44 12 16
+rows	sizeof_vla	O0=1 44 44 0 / 1 44 44 0	O2=1 44 44 0 / 1 44 44 0
+rows	local	O0=1 44 44 0 / 1 44 44 0	O2=1 44 44 0 / 1 44 44 0
+rows	local_s	O0=1 44 44 0 / 1 44 44 0	O2=1 44 44 0 / 1 44 44 0
+rows	localv	O0=0 -1 -1 0 / 0 -1 -1 0	O2=0 -1 -1 0 / 0 -1 -1 0
+rows	param	O0=0 -1 -1 0 / 0 -1 -1 0	O2=0 -1 -1 0 / 0 -1 -1 0
+rows	cp_member	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 44 44 0 / 1 44 44 0
+rows	cp_cross	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 44 44 0 / 1 44 44 0	bcc-O2=0 -1 -1 0 / 0 -1 -1 0
+rows	cp_next	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 44 44 0 / 1 44 44 0	bcc-O2=0 -1 -1 0 / 0 -1 -1 0
+rows	cp_row_last	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 44 44 0 / 1 44 44 0
+rows	cp_row_back	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 44 44 0 / 1 44 44 0
+rows	cp_row_cross	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 44 44 0 / 1 44 44 0	bcc-O2=0 -1 -1 0 / 0 -1 -1 0
+rows	cp_last	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 44 44 0 / 1 44 44 0
+rows	cp_pad	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 44 44 0 / 1 44 44 0	bcc-O2=0 -1 -1 0 / 0 -1 -1 0
+rows	cp_union	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 44 44 0 / 1 44 44 0
+rows	fam	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 44 44 0 / 1 44 44 0
+rows	atomic	O0=1 44 44 0 / 1 44 44 0	O2=1 44 44 0 / 1 44 44 0
+rows	atomic_deref	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 44 44 0 / 1 44 44 0
+rows	atomic_member	O0=1 44 44 0 / 1 44 44 0	O2=1 44 44 0 / 1 44 44 0
+rows	atomic_read	O0=1 20 20 0 / 1 20 20 0	O2=1 20 20 0 / 1 20 20 0
+rows	union_char	O0=1 44 44 0 / 1 44 44 0	O2=1 44 44 0 / 1 44 44 0
+rows	union_inactive	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 220 220 0 / 1 220 220 0	bcc-O2=0 220 220 0 / 0 220 220 0
+rows	union_float	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 44 44 0 / 1 44 44 0
+rows	init_comma	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 20 20 0 / 1 20 20 0
+rows	init_call	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 44 44 0 / 1 44 44 0
+rows	init_assignment	O0=0 -1 -1 0 / 0 -1 -1 0	O2=1 76 76 0 / 1 76 76 0
+rows	init_object	O0=0 -1 -1 0 / 0 -1 -1 0	O2=0 -1 -1 0 / 0 -1 -1 0
+rows	init_parameter	O0=0 -1 -1 0 / 0 -1 -1 0	O2=0 -1 -1 0 / 0 -1 -1 0
+rows	init_condition	O0=0 -1 -1 0 / 0 -1 -1 0	O2=0 48 48 0 / 0 48 48 0	bcc-O2=0 -1 -1 0 / 0 -1 -1 0
+rows	init_chain	O0=0 -1 -1 0 / 0 -1 -1 0	O2=0 -1 -1 0 / 0 -1 -1 0
+rows	init_constant	O0=1 76 76 0 / 1 76 76 0	O2=1 76 76 0 / 1 76 76 0
+constant_rows	lit	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	n	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	n_mul	O0=1 52 4 / 1 52 4	O2=1 52 4 / 1 52 4
+constant_rows	n_neg	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	n_cmp	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	n_cast	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	cv	O0=0 -1 4 / 0 -1 4	O2=0 -1 4 / 0 -1 4
+constant_rows	sa	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	sb	O0=0 -1 4 / 0 -1 4	O2=1 36 4 / 1 36 4
+constant_rows	arr	O0=0 -1 4 / 0 -1 4	O2=1 28 4 / 1 28 4
+constant_rows	arr_n	O0=0 -1 4 / 0 -1 4	O2=1 28 4 / 1 28 4
+constant_rows	fl	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	fl_cmp	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	dd	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	deref	O0=0 -1 4 / 0 -1 4	O2=1 20 4 / 1 20 4
+constant_rows	pa	O0=0 -1 4 / 0 -1 4	O2=1 36 4 / 1 36 4
+constant_rows	pm	O0=0 -1 4 / 0 -1 4	O2=1 20 4 / 1 20 4	bcc-O2=0 -1 4 / 0 -1 4
+constant_rows	tent	O0=0 -1 4 / 0 -1 4	O2=1 20 4 / 1 20 4	bcc-O2=0 20 4 / 0 20 4
+constant_rows	wk	O0=0 -1 4 / 0 -1 4	O2=0 -1 4 / 0 -1 4
+constant_rows	ch	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	bo	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	un	O0=1 44 4 / 1 44 4	O2=1 44 4 / 1 44 4
+constant_rows	ll	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	ee	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	gi	O0=0 -1 4 / 0 -1 4	O2=1 20 4 / 1 20 4	bcc-O2=0 -1 4 / 0 -1 4
+constant_rows	cl	O0=0 -1 4 / 0 -1 4	O2=1 20 4 / 1 20 4
+constant_rows	cl_n	O0=0 -1 4 / 0 -1 4	O2=1 20 4 / 1 20 4
+constant_rows	cla	O0=0 -1 4 / 0 -1 4	O2=1 28 4 / 1 28 4
+constant_rows	clna	O0=0 -1 4 / 0 -1 4	O2=1 28 4 / 1 28 4
+constant_rows	str	O0=0 -1 4 / 0 -1 4	O2=1 20 4 / 1 20 4
+constant_rows	strd	O0=0 -1 4 / 0 -1 4	O2=1 20 4 / 1 20 4
+constant_rows	cond	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	cond_g	O0=0 -1 4 / 0 -1 4	O2=0 28 4 / 0 28 4	bcc-O2=0 -1 4 / 0 -1 4
+constant_rows	comma	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	comma_n	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	addr	O0=1 0 4 / 1 0 4	O2=1 0 4 / 1 0 4	bcc-O0=0 -1 4 / 0 -1 4	bcc-O2=0 -1 4 / 0 -1 4
+constant_rows	addr_diff	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	bcp_n	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	bcp_g	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	bcp_sa	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	sizeof_vla	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	local	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	local_s	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	localv	O0=0 -1 4 / 0 -1 4	O2=0 -1 4 / 0 -1 4
+constant_rows	param	O0=0 -1 4 / 0 -1 4	O2=0 -1 4 / 0 -1 4
+constant_rows	cp_member	O0=0 -1 4 / 0 -1 4	O2=1 20 4 / 1 20 4
+constant_rows	cp_cross	O0=0 -1 4 / 0 -1 4	O2=1 20 4 / 1 20 4	bcc-O2=0 -1 4 / 0 -1 4
+constant_rows	cp_next	O0=0 -1 4 / 0 -1 4	O2=1 20 4 / 1 20 4	bcc-O2=0 -1 4 / 0 -1 4
+constant_rows	cp_row_last	O0=0 -1 4 / 0 -1 4	O2=1 20 4 / 1 20 4
+constant_rows	cp_row_back	O0=0 -1 4 / 0 -1 4	O2=1 20 4 / 1 20 4
+constant_rows	cp_row_cross	O0=0 -1 4 / 0 -1 4	O2=1 20 4 / 1 20 4	bcc-O2=0 -1 4 / 0 -1 4
+constant_rows	cp_last	O0=0 -1 4 / 0 -1 4	O2=1 20 4 / 1 20 4
+constant_rows	cp_pad	O0=0 -1 4 / 0 -1 4	O2=1 20 4 / 1 20 4	bcc-O2=0 -1 4 / 0 -1 4
+constant_rows	cp_union	O0=0 -1 4 / 0 -1 4	O2=1 20 4 / 1 20 4
+constant_rows	fam	O0=0 -1 4 / 0 -1 4	O2=1 20 4 / 1 20 4
+constant_rows	atomic	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	atomic_deref	O0=0 -1 4 / 0 -1 4	O2=1 20 4 / 1 20 4
+constant_rows	atomic_member	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	atomic_read	O0=1 12 4 / 1 12 4	O2=1 12 4 / 1 12 4
+constant_rows	union_char	O0=1 20 4 / 1 20 4	O2=1 20 4 / 1 20 4
+constant_rows	union_inactive	O0=0 -1 4 / 0 -1 4	O2=1 52 4 / 1 52 4	bcc-O2=0 52 4 / 0 52 4
+constant_rows	union_float	O0=0 -1 4 / 0 -1 4	O2=1 20 4 / 1 20 4
+constant_rows	init_comma	O0=0 -1 4 / 0 -1 4	O2=1 12 4 / 1 12 4
+constant_rows	init_call	O0=0 -1 4 / 0 -1 4	O2=1 20 4 / 1 20 4
+constant_rows	init_assignment	O0=0 -1 4 / 0 -1 4	O2=1 28 4 / 1 28 4
+constant_rows	init_object	O0=0 -1 4 / 0 -1 4	O2=0 -1 4 / 0 -1 4
+constant_rows	init_parameter	O0=0 -1 4 / 0 -1 4	O2=0 -1 4 / 0 -1 4
+constant_rows	init_condition	O0=0 -1 4 / 0 -1 4	O2=0 20 4 / 0 20 4	bcc-O2=0 -1 4 / 0 -1 4
+constant_rows	init_chain	O0=0 -1 4 / 0 -1 4	O2=0 -1 4 / 0 -1 4
+constant_rows	init_constant	O0=1 28 4 / 1 28 4	O2=1 28 4 / 1 28 4
+variable_outer	lit	O0=1 12 / 1 12	O2=1 12 / 1 12
+variable_outer	n	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+variable_outer	n_mul	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+variable_outer	n_neg	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+variable_outer	n_cmp	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+variable_outer	n_cast	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+variable_outer	cv	O0=0 -1 / 0 -1	O2=0 -1 / 0 -1
+variable_outer	sa	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+variable_outer	sb	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+variable_outer	arr	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+variable_outer	arr_n	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+variable_outer	fl	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+variable_outer	fl_cmp	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+variable_outer	dd	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+variable_outer	deref	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+variable_outer	pa	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+variable_outer	pm	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1	bcc-O2=0 -1 / 0 -1
+variable_outer	tent	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1	bcc-O2=0 -1 / 0 -1
+variable_outer	wk	O0=0 -1 / 0 -1	O2=0 -1 / 0 -1
+variable_outer	ch	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+variable_outer	bo	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+variable_outer	un	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+variable_outer	ll	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+variable_outer	ee	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+variable_outer	gi	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1	bcc-O2=0 -1 / 0 -1
+variable_outer	cl	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+variable_outer	cl_n	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+variable_outer	cla	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+variable_outer	clna	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+variable_outer	str	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+variable_outer	strd	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+variable_outer	cond	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+variable_outer	cond_g	O0=0 -1 / 0 -1	O2=0 -1 / 0 -1
+variable_outer	comma	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+variable_outer	comma_n	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+variable_outer	addr	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1	bcc-O0=0 -1 / 0 -1	bcc-O2=0 -1 / 0 -1
+variable_outer	addr_diff	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+variable_outer	bcp_n	O0=1 12 / 1 12	O2=1 12 / 1 12
+variable_outer	bcp_g	O0=1 12 / 1 12	O2=1 12 / 1 12
+variable_outer	bcp_sa	O0=1 12 / 1 12	O2=1 12 / 1 12
+variable_outer	sizeof_vla	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+variable_outer	local	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+variable_outer	local_s	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+variable_outer	localv	O0=0 -1 / 0 -1	O2=0 -1 / 0 -1
+variable_outer	param	O0=0 -1 / 0 -1	O2=0 -1 / 0 -1
+variable_outer	cp_member	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+variable_outer	cp_cross	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1	bcc-O2=0 -1 / 0 -1
+variable_outer	cp_next	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1	bcc-O2=0 -1 / 0 -1
+variable_outer	cp_row_last	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+variable_outer	cp_row_back	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+variable_outer	cp_row_cross	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1	bcc-O2=0 -1 / 0 -1
+variable_outer	cp_last	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+variable_outer	cp_pad	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1	bcc-O2=0 -1 / 0 -1
+variable_outer	cp_union	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+variable_outer	fam	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+variable_outer	atomic	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+variable_outer	atomic_deref	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+variable_outer	atomic_member	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+variable_outer	atomic_read	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+variable_outer	union_char	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+variable_outer	union_inactive	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1	bcc-O2=0 -1 / 0 -1
+variable_outer	union_float	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+variable_outer	init_comma	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+variable_outer	init_call	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+variable_outer	init_assignment	O0=0 -1 / 0 -1	O2=1 -1 / 1 -1
+variable_outer	init_object	O0=0 -1 / 0 -1	O2=0 -1 / 0 -1
+variable_outer	init_parameter	O0=0 -1 / 0 -1	O2=0 -1 / 0 -1
+variable_outer	init_condition	O0=0 -1 / 0 -1	O2=0 -1 / 0 -1
+variable_outer	init_chain	O0=0 -1 / 0 -1	O2=0 -1 / 0 -1
+variable_outer	init_constant	O0=1 -1 / 1 -1	O2=1 -1 / 1 -1
+condition	lit	O0=folded / folded	O2=folded / folded
+condition	n	O0=folded / folded	O2=folded / folded
+condition	n_mul	O0=folded / folded	O2=folded / folded
+condition	n_neg	O0=folded / folded	O2=folded / folded
+condition	n_cmp	O0=folded / folded	O2=folded / folded
+condition	n_cast	O0=folded / folded	O2=folded / folded
+condition	cv	O0=not / not	O2=not / not
+condition	sa	O0=folded / folded	O2=folded / folded
+condition	sb	O0=not / not	O2=folded / folded
+condition	arr	O0=not / not	O2=folded / folded
+condition	arr_n	O0=not / not	O2=folded / folded
+condition	fl	O0=folded / folded	O2=folded / folded
+condition	fl_cmp	O0=folded / folded	O2=folded / folded
+condition	dd	O0=folded / folded	O2=folded / folded
+condition	deref	O0=not / not	O2=folded / folded
+condition	pa	O0=not / not	O2=folded / folded
+condition	pm	O0=not / not	O2=folded / folded	bcc-O2=not / not
+condition	tent	O0=not / not	O2=folded / folded	bcc-O2=not / not
+condition	wk	O0=not / not	O2=not / not
+condition	ch	O0=folded / folded	O2=folded / folded
+condition	bo	O0=folded / folded	O2=folded / folded
+condition	un	O0=folded / folded	O2=folded / folded
+condition	ll	O0=folded / folded	O2=folded / folded
+condition	ee	O0=folded / folded	O2=folded / folded
+condition	gi	O0=not / not	O2=folded / folded	bcc-O2=not / not
+condition	cl	O0=not / not	O2=folded / folded
+condition	cl_n	O0=not / not	O2=folded / folded
+condition	cla	O0=not / not	O2=folded / folded
+condition	clna	O0=not / not	O2=folded / folded
+condition	str	O0=not / not	O2=folded / folded
+condition	strd	O0=not / not	O2=folded / folded
+condition	cond	O0=folded / folded	O2=folded / folded
+condition	cond_g	O0=not / not	O2=not / not
+condition	comma	O0=folded / folded	O2=folded / folded
+condition	comma_n	O0=folded / folded	O2=folded / folded
+condition	addr	O0=folded / folded	O2=folded / folded	bcc-O0=not / not	bcc-O2=not / not
+condition	addr_diff	O0=folded / folded	O2=folded / folded
+condition	bcp_n	O0=folded / folded	O2=folded / folded
+condition	bcp_g	O0=folded / folded	O2=folded / folded
+condition	bcp_sa	O0=folded / folded	O2=folded / folded
+condition	sizeof_vla	O0=folded / folded	O2=folded / folded
+condition	local	O0=folded / folded	O2=folded / folded
+condition	local_s	O0=folded / folded	O2=folded / folded
+condition	localv	O0=not / not	O2=not / not
+condition	param	O0=not / not	O2=not / not
+condition	cp_member	O0=not / not	O2=folded / folded
+condition	cp_cross	O0=not / not	O2=folded / folded	bcc-O2=not / not
+condition	cp_next	O0=not / not	O2=folded / folded	bcc-O2=not / not
+condition	cp_row_last	O0=not / not	O2=folded / folded
+condition	cp_row_back	O0=not / not	O2=folded / folded
+condition	cp_row_cross	O0=not / not	O2=folded / folded	bcc-O2=not / not
+condition	cp_last	O0=not / not	O2=folded / folded
+condition	cp_pad	O0=not / not	O2=folded / folded	bcc-O2=not / not
+condition	cp_union	O0=not / not	O2=folded / folded
+condition	fam	O0=not / not	O2=folded / folded
+condition	atomic	O0=folded / folded	O2=folded / folded
+condition	atomic_deref	O0=not / not	O2=folded / folded
+condition	atomic_member	O0=folded / folded	O2=folded / folded
+condition	atomic_read	O0=folded / folded	O2=folded / folded
+condition	union_char	O0=folded / folded	O2=folded / folded
+condition	union_inactive	O0=not / not	O2=folded / folded	bcc-O2=not / not
+condition	union_float	O0=not / not	O2=folded / folded
+condition	init_comma	O0=not / not	O2=folded / folded
+condition	init_call	O0=not / not	O2=folded / folded
+condition	init_assignment	O0=not / not	O2=folded / folded
+condition	init_object	O0=not / not	O2=not / not
+condition	init_parameter	O0=not / not	O2=not / not
+condition	init_condition	O0=not / not	O2=not / not
+condition	init_chain	O0=not / not	O2=not / not
+condition	init_constant	O0=folded / folded	O2=folded / folded
+checked_copy	lit	O0=4 / 4	O2=4 / 4
+checked_copy	n	O0=4 / 4	O2=4 / 4
+checked_copy	n_mul	O0=8 / 8	O2=8 / 8
+checked_copy	n_neg	O0=4 / 4	O2=4 / 4
+checked_copy	n_cmp	O0=4 / 4	O2=4 / 4
+checked_copy	n_cast	O0=4 / 4	O2=4 / 4
+checked_copy	cv	O0=-1 / -1	O2=-1 / -1
+checked_copy	sa	O0=4 / 4	O2=4 / 4
+checked_copy	sb	O0=-1 / -1	O2=6 / 6
+checked_copy	arr	O0=-1 / -1	O2=5 / 5
+checked_copy	arr_n	O0=-1 / -1	O2=5 / 5
+checked_copy	fl	O0=4 / 4	O2=4 / 4
+checked_copy	fl_cmp	O0=4 / 4	O2=4 / 4
+checked_copy	dd	O0=4 / 4	O2=4 / 4
+checked_copy	deref	O0=-1 / -1	O2=4 / 4
+checked_copy	pa	O0=-1 / -1	O2=6 / 6
+checked_copy	pm	O0=-1 / -1	O2=4 / 4	bcc-O2=-1 / -1
+checked_copy	tent	O0=-1 / -1	O2=4 / 4
+checked_copy	wk	O0=-1 / -1	O2=-1 / -1
+checked_copy	ch	O0=4 / 4	O2=4 / 4
+checked_copy	bo	O0=4 / 4	O2=4 / 4
+checked_copy	un	O0=7 / 7	O2=7 / 7
+checked_copy	ll	O0=4 / 4	O2=4 / 4
+checked_copy	ee	O0=4 / 4	O2=4 / 4
+checked_copy	gi	O0=-1 / -1	O2=4 / 4	bcc-O2=-1 / -1
+checked_copy	cl	O0=-1 / -1	O2=4 / 4
+checked_copy	cl_n	O0=-1 / -1	O2=4 / 4
+checked_copy	cla	O0=-1 / -1	O2=5 / 5
+checked_copy	clna	O0=-1 / -1	O2=5 / 5
+checked_copy	str	O0=-1 / -1	O2=4 / 4
+checked_copy	strd	O0=-1 / -1	O2=4 / 4
+checked_copy	cond	O0=4 / 4	O2=4 / 4
+checked_copy	cond_g	O0=-1 / -1	O2=5 / 5	bcc-O2=-1 / -1
+checked_copy	comma	O0=4 / 4	O2=4 / 4
+checked_copy	comma_n	O0=4 / 4	O2=4 / 4
+checked_copy	addr	O0=1 / 1	O2=1 / 1	bcc-O0=-1 / -1	bcc-O2=-1 / -1
+checked_copy	addr_diff	O0=4 / 4	O2=4 / 4
+checked_copy	bcp_n	O0=4 / 4	O2=4 / 4
+checked_copy	bcp_g	O0=4 / 4	O2=4 / 4
+checked_copy	bcp_sa	O0=4 / 4	O2=4 / 4
+checked_copy	sizeof_vla	O0=4 / 4	O2=4 / 4
+checked_copy	local	O0=4 / 4	O2=4 / 4
+checked_copy	local_s	O0=4 / 4	O2=4 / 4
+checked_copy	localv	O0=-1 / -1	O2=-1 / -1
+checked_copy	param	O0=-1 / -1	O2=-1 / -1
+checked_copy	cp_member	O0=-1 / -1	O2=4 / 4
+checked_copy	cp_cross	O0=-1 / -1	O2=4 / 4	bcc-O2=-1 / -1
+checked_copy	cp_next	O0=-1 / -1	O2=4 / 4	bcc-O2=-1 / -1
+checked_copy	cp_row_last	O0=-1 / -1	O2=4 / 4
+checked_copy	cp_row_back	O0=-1 / -1	O2=4 / 4
+checked_copy	cp_row_cross	O0=-1 / -1	O2=4 / 4	bcc-O2=-1 / -1
+checked_copy	cp_last	O0=-1 / -1	O2=4 / 4
+checked_copy	cp_pad	O0=-1 / -1	O2=4 / 4	bcc-O2=-1 / -1
+checked_copy	cp_union	O0=-1 / -1	O2=4 / 4
+checked_copy	fam	O0=-1 / -1	O2=4 / 4
+checked_copy	atomic	O0=4 / 4	O2=4 / 4
+checked_copy	atomic_deref	O0=-1 / -1	O2=4 / 4
+checked_copy	atomic_member	O0=4 / 4	O2=4 / 4
+checked_copy	atomic_read	O0=3 / 3	O2=3 / 3
+checked_copy	union_char	O0=4 / 4	O2=4 / 4
+checked_copy	union_inactive	O0=-1 / -1	O2=8 / 8
+checked_copy	union_float	O0=-1 / -1	O2=4 / 4
+checked_copy	init_comma	O0=-1 / -1	O2=3 / 3
+checked_copy	init_call	O0=-1 / -1	O2=4 / 4
+checked_copy	init_assignment	O0=-1 / -1	O2=5 / 5
+checked_copy	init_object	O0=-1 / -1	O2=-1 / -1
+checked_copy	init_parameter	O0=-1 / -1	O2=-1 / -1
+checked_copy	init_condition	O0=-1 / -1	O2=4 / 4	bcc-O2=-1 / -1
+checked_copy	init_chain	O0=-1 / -1	O2=-1 / -1
+checked_copy	init_constant	O0=5 / 5	O2=5 / 5

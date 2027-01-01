@@ -758,7 +758,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// Clang's evaluator folds the bound (`folded`), which the member's own
     /// fold then is.
     /// C99: §6.7.5.2 paragraph 4, pp. 116-117; PDF pp. 128-129.
-    pub(super) fn clang_code_constant(&self, e: &'tu Expression<'tu>, folded: bool) -> bool {
+    pub(super) fn clang_code_constant(&mut self, e: &'tu Expression<'tu>, folded: bool) -> bool {
         if self.context.configuration.optimization().0 {
             return true;
         }
@@ -772,10 +772,24 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             match e.kind {
                 | E::Parenthesized { expression } => work.push(expression),
                 | E::Identifier(_) => {
-                    let constant = info.binding.is_some_and(|binding| {
-                        self.bindings[binding].kind == BindingKind::Object
-                            && self.constant_object(self.bindings[binding].ty)
-                    });
+                    // A `const` object Clang emits as its value only where
+                    // its initializer is a constant: one of static storage
+                    // must be, and an automatic one is where Clang's
+                    // evaluator folds it, without side effects (not `const
+                    // int q = (argc, 3);`).
+                    let Some(binding) = info.binding else {
+                        return false;
+                    };
+                    let data = self.bindings[binding];
+                    let constant = data.kind == BindingKind::Object
+                        && self.constant_object(data.ty)
+                        && match data.duration {
+                            | super::Duration::Static => true,
+                            | super::Duration::Automatic => self
+                                .constant_initializer(binding)
+                                .is_some_and(|init| self.clang_constant_fold_value(init).is_some()),
+                            | _ => false,
+                        };
                     if !constant {
                         return false;
                     }

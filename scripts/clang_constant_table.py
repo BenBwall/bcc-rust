@@ -713,10 +713,10 @@ VLA_SKIPPED = {"ex", "cp_one_past", "union_float_inactive"}
 # class: `__builtin_constant_p` of its sizes and the object sizes of its
 # elements, `{e}` the bound. Each prints one line.
 VLA_FORMS = {
-    "object": 'int a[{e}]; printf("%d %d %d %d %d %d\\n", __builtin_constant_p(sizeof a), '
+    "object": 'int a[{e}]; printf("%d %d %d %d %d %d %d\\n", __builtin_constant_p(sizeof a), '
               '(int)__builtin_object_size(&a[1], 0), (int)__builtin_object_size(&a[1], 1), '
               '(int)__builtin_object_size(&a[1], 2), (int)__builtin_object_size(&a[1], 3), '
-              '(int)__builtin_dynamic_object_size(&a[1], 0));',
+              '(int)__builtin_dynamic_object_size(&a[1], 0), (int)sizeof a);',
     "type_name": 'printf("%d %d\\n", __builtin_constant_p(sizeof(int[{e}])), '
                  '__builtin_constant_p(sizeof(int[{e}][2])));',
     "pointee": 'int (*q)[{e}] = 0; printf("%d %d\\n", __builtin_constant_p(sizeof *q), '
@@ -735,23 +735,44 @@ VLA_FORMS = {
                     '__builtin___memcpy_chk(a, c, 0, __builtin_object_size(a, 0));',
 }
 VLA_OPTIONS = {"O0": ["-O0"], "O2": ["-O2"]}
+# Bounds naming a `const` object of the function whose initializer is no
+# constant (a comma with a side effect, a call, an assignment, a non-`const`
+# object, the parameter, which is `argc`, a `?:` on it, another such `const`),
+# and one whose initializer is: only the last has a size Clang's code knows.
+VLA_LOCALS = ("const int qc = (vk++, 3); const int qf = (vf(), 4); const int qa = (vk = 2, 5); "
+              "const int qn = ng; const int qp = prm + 2; const int qt = prm > 1 ? 3 : 4; "
+              "const int qq = qp + 1; const int q5 = 5; (void)qc; (void)qf; (void)qa; "
+              "(void)qn; (void)qp; (void)qt; (void)qq; (void)q5;")
+VLA_INITIALIZED = {
+    "init_comma": "qc", "init_call": "qf", "init_assignment": "qa", "init_object": "qn",
+    "init_parameter": "qp", "init_condition": "qt", "init_chain": "qq", "init_constant": "q5",
+}
 
 
 def vla_classes():
     """The bound classes of the variable length array table, in order."""
-    return [name for name in FOLD_CLASSES if name not in VLA_SKIPPED]
+    return [name for name in FOLD_CLASSES if name not in VLA_SKIPPED] + list(VLA_INITIALIZED)
+
+
+def vla_bound(name):
+    """The bound expression of class `name`."""
+    return VLA_INITIALIZED.get(name) or FOLD_CLASSES[name]
 
 
 def vla_source(form):
     """The program of `form`: a function per class, each printing a line."""
     lines = [FOLD_PRELUDE, "int printf(const char *, ...);\nint puts(const char *);\n",
-             "volatile int vg = 1;\n"]
+             "volatile int vg = 1;\nint vk;\nint ng = 3;\n"
+             "__attribute__((noinline)) static int vf(void) { return 4; }\n"]
     for number, name in enumerate(vla_classes()):
-        body = VLA_FORMS[form].replace("{e}", FOLD_CLASSES[name])
+        body = VLA_FORMS[form].replace("{e}", vla_bound(name))
         lines.append(f"__attribute__((noinline)) static void r{number}(int prm) {{ {FOLD_LOCALS} "
-                     f"(void)prm; {body} }}\n")
-    calls = " ".join(f"r{number}(1);" for number in range(len(vla_classes())))
-    lines.append(f"int main(void) {{ {calls} return 0; }}\n")
+                     f"{VLA_LOCALS} (void)prm; {body} }}\n")
+    # Each function runs with `argc` and `argc + 1`, so a size the program
+    # computes shows in its second line.
+    calls = " ".join(f"r{number}(argc); r{number}(argc + 1);"
+                     for number in range(len(vla_classes())))
+    lines.append(f"int main(int argc, char **argv) {{ (void)argv; {calls} return 0; }}\n")
     return "".join(lines)
 
 
@@ -768,9 +789,9 @@ def vla_answers(command, form):
             raise SystemExit(f"{form}: {' '.join(command)} failed:\n{built.stderr}")
         run = subprocess.run([str(program)], capture_output=True, text=True, check=True)
     lines = run.stdout.splitlines()
-    if len(lines) != len(vla_classes()):
+    if len(lines) != 2 * len(vla_classes()):
         raise SystemExit(f"{form}: {len(lines)} lines for {len(vla_classes())} classes")
-    return lines
+    return [f"{lines[2 * number]} / {lines[2 * number + 1]}" for number in range(len(vla_classes()))]
 
 
 def vla_table(clang, bcc):
@@ -1041,10 +1062,13 @@ def main(argv=None):
                   f"{sorted(clang - (bcc or set()))}", file=sys.stderr)
         fold_rows_count = sum(len(list(fold_rows(c))) for c in FOLD_CONTEXTS)
         shape_rows_count = len(shapes()) * len(SHAPE_CONTEXTS)
+        vla_rows_count = len(VLA_FORMS) * len(vla_classes())
         print(f"{len(expressions)} constant-context rows, {len(list(queries()))} folding "
               f"rows ({len(clang)} folded), {fold_rows_count} constant-folding rows x "
-              f"{len(FOLD_CONFIGS)} modes and {shape_rows_count} declarator rows match the "
-              f"pinned Clang" if not stale else
+              f"{len(FOLD_CONFIGS)} modes, {shape_rows_count} declarator rows and "
+              f"{vla_rows_count} vla-builtins.expected rows x {len(VLA_OPTIONS)} levels match "
+              f"the pinned Clang, and the {len(DEEP_CONTEXTS)} deep-declarators sources are "
+              f"current" if not stale else
               f"{len(stale)} file(s) differ")
         return 1 if stale else 0
     FOLD_DIRECTORY.mkdir(exist_ok=True)
