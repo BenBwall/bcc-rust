@@ -215,7 +215,10 @@ impl TranslationError<'_> {
                 // and GCC, where no pragma state classified them.
                 | semantic_analysis::SemanticErrorKind::ConventionOnObject
                 | semantic_analysis::SemanticErrorKind::IgnoredConvention
-                | semantic_analysis::SemanticErrorKind::CastCallingConvention =>
+                | semantic_analysis::SemanticErrorKind::CastCallingConvention
+                // GCC's conflicting-attribute warning (`-Wattributes`), the
+                // same way.
+                | semantic_analysis::SemanticErrorKind::GccAttributeConflict =>
                     error.kind.attribute_group(),
                 | semantic_analysis::SemanticErrorKind::PsAbi => Some(G::Psabi),
                 | semantic_analysis::SemanticErrorKind::PredefinedOutsideFunction =>

@@ -24,6 +24,7 @@ use crate::{
     },
     util::{
         bump::{
+            ArenaMap,
             ArenaQueue,
             Bump,
         },
@@ -1040,6 +1041,67 @@ impl Context<'_> {
     /// Clang does not count in the declaration's range.
     pub(crate) fn specifiers_on_line(&mut self, source: SourceVectors) -> SourceVectors {
         self.line_start_token(source, true)
+    }
+
+    /// The first token on the physical line of the file location of
+    /// `source`, as GCC places a diagnostic at a line's start
+    /// (`emission/noreturn/gcc_order.rs`): read from the bytes the tokens
+    /// came from, whatever file and line a `#line` or line marker names,
+    /// which the place keeps for rendering. `lines` remembers each line's
+    /// first token by physical file and line start, so a line's many
+    /// reports cost one scan of it.
+    /// C99: presumed line and filename, §6.10.4 paragraphs 3-4, p. 158;
+    /// PDF p. 170.
+    pub(crate) fn first_token_on_physical_line(
+        &mut self,
+        source: SourceVectors,
+        lines: &mut ArenaMap<'_, (u32, usize), (usize, usize, u32)>,
+    ) -> SourceVectors {
+        if source.length() == 0 {
+            return source;
+        }
+        let location = self.file_location(source);
+        let vector = self.first_source_vector(location).clone();
+        let file = vector.source_file_index;
+        let physical = self.physical_source_file(file);
+        let (Some(text), Some(starts)) = (
+            self.source_text(physical),
+            self.source_line_starts(physical),
+        ) else {
+            return source;
+        };
+        let offset = (vector.index as usize).min(text.len());
+        let line_start = starts[starts.partition_point(|&start| start <= offset) - 1];
+        let first = if let Some(&first) = lines.get(&(physical, line_start)) {
+            first
+        } else {
+            let Some(before) = text.get(line_start..offset) else {
+                return source;
+            };
+            let index = line_start + before.len() - skip_blanks_and_comments(before).len();
+            let word = text[index..]
+                .bytes()
+                .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+                .count();
+            // Columns count characters: a byte the text holds as U+FFFD (an
+            // invalid UTF-8 byte) is three bytes but one column.
+            let column = vector
+                .column
+                .saturating_sub(source_offset(text[index..offset].chars().count()));
+            let first = (index, word.max(1), column);
+            _ = lines.insert((physical, line_start), first);
+            first
+        };
+        let (index, length, column) = first;
+        self.create_retained_source_vectors(
+            SourcePosition {
+                index,
+                line: vector.line,
+                column,
+            },
+            file,
+            length,
+        )
     }
 
     fn line_start_token(&mut self, source: SourceVectors, past_attributes: bool) -> SourceVectors {

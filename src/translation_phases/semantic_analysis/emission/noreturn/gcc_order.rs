@@ -179,6 +179,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             defined:         ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, self.scratch),
             conflict_errors: 0,
             system_names:    ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, self.scratch),
+            lines:           ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, self.scratch),
         };
         for &root in unit.external_declarations() {
             match root {
@@ -604,7 +605,21 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         conflicts: &[Conflict],
     ) {
         let after = self.warning_anchor(declarator);
-        let at = self.context.first_token_on_line(after);
+        // The index keeps each line's first token; it is present wherever
+        // this order reports.
+        let mut lines = self.functions.emission.gcc_index.as_mut().map(|index| {
+            std::mem::replace(
+                &mut index.lines,
+                ArenaMap::with_hasher_in(rustc_hash::FxBuildHasher, self.scratch),
+            )
+        });
+        let at = match lines.as_mut() {
+            | Some(lines) => self.context.first_token_on_physical_line(after, lines),
+            | None => self.context.first_token_on_line(after),
+        };
+        if let (Some(lines), Some(index)) = (lines, self.functions.emission.gcc_index.as_mut()) {
+            index.lines = lines;
+        }
         for &Conflict { ignored, kept } in conflicts {
             let text = format_in!(
                 self.scratch,
@@ -615,7 +630,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             let text = self.context.string_cache.intern(text);
             self.group_diagnostic_read_at(
                 DiagnosticGroup::GccAttributes,
-                SemanticErrorKind::AttributeWarning(DiagnosticGroup::GccAttributes),
+                SemanticErrorKind::GccAttributeConflict,
                 at,
                 Some(text),
                 note,
@@ -644,6 +659,9 @@ pub(in crate::translation_phases::semantic_analysis) struct GccIndex<'s> {
     /// GCC keeps that declaration's place for the merged one, so a later
     /// conflict's note points there rather than at the latest declaration.
     system_names:    ArenaMap<'s, StringCacheId, SourceVectors>,
+    /// Each physical line's first token, where conflicts are reported
+    /// (`Context::first_token_on_physical_line`).
+    lines:           ArenaMap<'s, (u32, usize), (usize, usize, u32)>,
 }
 
 impl GccIndex<'_> {
