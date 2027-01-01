@@ -7931,25 +7931,27 @@ GNU old-style field designator extension" (`-Wgnu-designator`).
 
 A block-scope array whose bound reads a `const` object is variable length
 under Clang's rules, yet Clang's generated code has such a bound as a
-constant: it emits a `const` object's name as its value
-(`CodeGenFunction::tryEmitAsConstant`) and folds a member of integer type
-whole, and, optimizing, LLVM folds the other reads Clang's evaluator makes.
-bcc's code does the same: the bound is lowered as its constant,
-`__builtin_constant_p` of the array's sizes is 1 in function code, and
-`__builtin_object_size` of its elements (and the checked calls it feeds, as
-`__builtin___memcpy_chk`) answers as for a constant array, but 0 in mode 3,
-and in mode 1 from the whole array where the row is itself variable length,
-as Clang's code answers. A constant context (`enum { E =
-__builtin_constant_p(sizeof a) }`, `__builtin_choose_expr`, a static
-initializer) keeps Clang's evaluator's answer. `vla-builtins.expected`
-records what Clang 23's programs print for 62 bound classes in nine forms at
+constant: it emits a `const` object's name as its value where the object's
+initializer is a constant (`CodeGenFunction::tryEmitAsConstant`; not `const
+int q = (argc, 3);`) and folds a member of integer type whole, and,
+optimizing, LLVM folds the other reads Clang's evaluator makes. bcc's code
+does the same: the bound is lowered as its constant, `__builtin_constant_p`
+of the array's sizes is 1 in function code, and `__builtin_object_size` of
+its elements (and the checked calls it feeds, as `__builtin___memcpy_chk`)
+answers as for a constant array, but 0 in mode 3, and in mode 1 from the
+whole array where the row is itself variable length, as Clang's code
+answers. A constant context (`enum { E = __builtin_constant_p(sizeof a) }`,
+`__builtin_choose_expr`, a static initializer) keeps Clang's evaluator's
+answer. `vla-builtins.expected` records what Clang 23's programs print for
+70 bound classes (eight of them `const` objects with and without a constant
+initializer) in nine forms, each program run with two values of `argc`, at
 `-O0` and `-O2`, which bcc prints on both back ends, but for the rows where
 LLVM's optimizer folds more than Clang's evaluator (a never-written static
 object or a tentative definition, the target of a non-`const` pointer, a
-read outside the pointed-to subobject, an inactive union member, a parameter
-known after inlining, a non-`const` local propagated into a bound) or an
-address converted to an integer is compared, where bcc keeps its answer,
-marked.
+read outside the pointed-to subobject, an inactive union member, a `?:`
+between constants on a run-time condition, a non-`const` local propagated
+into a bound) or an address converted to an integer is compared, where bcc
+keeps its answer, marked.
 
 Without compiler extensions (the plain default), bcc folds what `main`
 folds (a `const` object's value in an enumerator, `const int k = 3; enum {
@@ -7986,7 +7988,7 @@ and 4,577 declarator rows, 199 chains of up to four pointer, array and
 function derivations around a bound that reads a `const` object (or an
 address difference), in 23 contexts (each storage class at file and block
 scope, with and without an initializer, a parameter, a member, and each kind
-of type name); 558 rows of what function code asks of a variable length
+of type name); 630 rows of what function code asks of a variable length
 array (`vla-builtins.expected`, above); and 453 declarators beyond the
 measured shapes with `main`'s diagnostics in three modes
 (`deep-declarators.expected`, recorded by `--main` and frozen). The

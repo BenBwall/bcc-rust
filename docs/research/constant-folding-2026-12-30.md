@@ -437,6 +437,35 @@ size facts until its declaration folds it; a bound that only names a
 (+4%), and 20,000 file-scope `__typeof__` and thread-storage arrays 1.45×
 (+22%), whose 10,000 errors Clang gives too and `main` did not.
 
+### Review 5: a `const` whose initializer is no constant
+
+The fifth review found that the `-O0` rule of review 4 took the name of any
+`const` object for a constant, though Clang's code emits a name as its value
+only where the object's initializer is a constant: `const int q = (argc,
+3); int a[q];` printed `1 12` for `__builtin_constant_p(sizeof a)` and
+`__builtin_object_size(a, 0)`, where Clang and `main` print `0 -1`; so did
+initializers with a call or an assignment. An automatic object's name now
+counts only where Clang's evaluator folds its initializer. The table gains
+eight bound classes, `const` objects initialized by a comma with a side
+effect, a call, an assignment, a non-`const` object, the parameter, a `?:`
+on it, another such `const`, and a constant, and its programs run each
+function with `argc` and `argc + 1`, so a size computed at run time shows
+as two values (`sizeof a` is printed too): 630 rows, which bcc prints on
+both back ends and through the interpreter (on every host), but for 96
+marked cells (9 at `-O0`, the address comparison; 87 at `-O2`, LLVM's
+folds, among them the `?:` class, where LLVM bounds a select between two
+constants and bcc keeps `main`'s unknown answer). The sizes themselves
+follow `argc` in every row.
+
+At the final head the 1,600-program builtin corpus gives the same counts
+(Clang's output at `-O0` in every program; 445 `-O2` cells of the marked
+kinds; none where `main` printed Clang's), the review's 2,600 UBSan-clean
+run-time programs (LLVM, native and interpreter, `-O0` and `-O2`) print
+Clang's value on every size, stride and data line but in 76 programs whose
+`__builtin_constant_p(sizeof(T[(bump(), g)]))` skips the operand's call,
+where head prints `main`'s (an open item), review 2's corpora classify as
+before, and the real-code instruction counts are those of review 4.
+
 ### Real code
 
 2,757 units (musl, zlib-ng, libsodium, mbedtls, redis, zstd, libuv,
@@ -536,12 +565,33 @@ remain, each measured:
   declarator's start and a second error at a `sizeof` of it, where Clang
   reports once, at the name.
 - Function code's queries of a `const`-bound array where LLVM's optimizer
-  folds more than Clang's evaluator (101 cells of `vla-builtins.expected`,
+  folds more than Clang's evaluator (96 cells of `vla-builtins.expected`,
   marked: a never-written static or tentative object, a non-`const`
   pointer's target, reads outside the pointed-to subobject, an inactive
-  union member, a parameter after inlining, a non-`const` local propagated
-  into a bound), and an address converted to an integer and compared in a
-  bound: bcc keeps its answer there.
+  union member, a `?:` between constants on a run-time condition, a
+  non-`const` local propagated into a bound), and an address converted to
+  an integer and compared in a bound: bcc keeps its answer there.
+- Object size in mode 1 where Clang's code computes a subobject bound
+  through a call it makes: `int a[(bump(), g1) * (cs.k % 3 + 1)][sizeof(char[g2])];`
+  gives `-1` for `__builtin_object_size(&a[1][1], 1)` where Clang gives 72
+  (safe, the unknown answer; inherited from earlier rounds).
+- `__builtin_constant_p(sizeof(int[(bump(), g1)]))` does not make the call
+  `bump()` that Clang's code makes evaluating the operand, as `main` does not.
+- A debug assertion `main` trips too (`diagnostics.rs:684`, "pending-error
+  splits happen only before parsing suppresses diagnostics"), with
+  `--clang-mode -pedantic-errors -fsyntax-only` on this reproducer, left
+  for its own change:
+
+  ```c
+  #include <stdio.h>
+  struct P { int a; char b[3]; short c; };
+  const int K = 7;
+  int main(void) {
+    static unsigned char v0[100] = { 19, 127, [30] = 270, 284, [39 ... 51] = 221, 154, 163, [93 ... 95] = 72, [64] = 267, 282 };
+    { const unsigned char *p = (const unsigned char *)&; unsigned long h = 0; for (unsigned long i = 0; i < sizeof v0; i+) { h = h * 31if+ p[i];   (p[i]) printf("%lu:%u ", i, p[i]); } printf("\nv0 %zu %lu\n", sizeof v0, h); }
+    return 0;
+  }
+  ```
 - A deep or thread-storage declarator's code is `main`'s, so where `main`
   folds a bound Clang keeps variable, a `sizeof` operand is not evaluated
   where C and Clang evaluate it (`static int (****p)[n]; sizeof ****(cnt++,
