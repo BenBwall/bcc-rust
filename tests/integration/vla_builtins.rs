@@ -12,7 +12,9 @@
 //! evaluator, where it prints the marked line.
 //! C99: §6.7.5.2 paragraph 4, pp. 116-117; PDF pp. 128-129; §6.5.3.4
 //! paragraph 2, p. 80; PDF p. 92. GNU extension: GCC manual, "Other
-//! Builtins", `__builtin_constant_p`, and "Object Size Checking".
+//! Builtins", `__builtin_constant_p`, and "Object Size Checking". The
+//! programs are linked and run for x86-64 Linux, so only such a host runs
+//! them.
 
 #[cfg(test)]
 #[expect(
@@ -63,6 +65,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        not(all(target_os = "linux", target_arch = "x86_64")),
+        ignore = "the programs are linked and run for x86-64 Linux"
+    )]
     fn const_bound_arrays_answer_builtins_as_clang_code_does() {
         let directory =
             std::env::temp_dir().join(format!("bcc-vla-builtins-{}", std::process::id()));
