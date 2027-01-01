@@ -528,28 +528,29 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// ([`Self::main_array_bound`]).
     /// C99: §6.7.5 paragraphs 4-6, p. 115; PDF p. 127.
     pub(super) fn unmeasured_declarator(&self, d: Declarator<'tu>, base: TypeId) -> bool {
-        if !self.clang_declarator_rules() {
-            return false;
-        }
-        let mut depth = self.derivation_depth(base);
+        // A declarator with no array has no bound to analyze.
+        let mut depth = 0;
+        let mut array = false;
         let mut declarator = Some(d);
         while let Some(d) = declarator {
             declarator = None;
             depth += d.pointer.levels.as_slice().len();
             for direct in d.kind {
                 match direct {
-                    | DirectDeclarator::Array { .. }
+                    | DirectDeclarator::Array { .. } => {
+                        array = true;
+                        depth += 1;
+                    },
                     | DirectDeclarator::Function { .. }
                     | DirectDeclarator::KAndRStyleFunction { .. } => depth += 1,
                     | DirectDeclarator::Parenthesized(inner) => declarator = Some(inner.declarator),
                     | _ => {},
                 }
             }
-            if depth > FOLDED_DEPTH {
-                return true;
-            }
         }
-        false
+        array
+            && self.clang_declarator_rules()
+            && (depth > FOLDED_DEPTH || depth + self.derivation_depth(base) > FOLDED_DEPTH)
     }
 
     /// `main`'s decision for the bound `expression` of value `value`
