@@ -357,14 +357,85 @@ could run at the final head; the depth corpus above covers its shapes.
 Real code has few of these shapes: the 4,513 C files of the real-code corpus
 hold 8 tables of function pointers, none bounded by a `const` object.
 
-The review's stress inputs (debug build, CPU seconds against `main`):
-reads of two large `const` aggregates (100,000 and 20,000 elements) in
-constant contexts 1.14× (1.20-1.30× at review 2's head: an initializer
-written in order now has its last-write cover in one pass), declarators of
-up to four derivations with 41,000 bounds that read `const` objects 1.29×
-(Clang's fold of each bound, and the warnings Clang gives that `main` did
-not), and deeper declarators 1.00×, now `main`'s path; peak memory +11%,
-+10% and +5%.
+Review 3's account of the stress inputs' cost compared builds made in
+different configurations; review 4 measures it again, below.
+
+### Review 4: a `const`-bound array in function code
+
+The fourth review found that a block-scope `int a[n]` with `const int n = 3`,
+variable length under Clang's rules since the first round, answered
+`__builtin_constant_p(sizeof a)` and `__builtin_object_size(&a[1], 0)` as a
+run-time array (`0 -1` at `-O0`), where Clang's programs and `main`'s print
+`1 8`. Clang's evaluator cannot size the array, but its code can: code
+generation emits a `const` object's name as its value
+(`CodeGenFunction::tryEmitAsConstant`) and folds a member of integer type
+whole (`ScalarExprEmitter::VisitMemberExpr`), so the array's size is a
+constant in the IR even at `-O0`, and `llvm.is.constant` and
+`llvm.objectsize` see it; optimizing, LLVM folds the other reads too. A
+subscript, an indirection, a compound literal or a string's element stays a
+load at `-O0`, as measured. bcc now records, for each such bound, the value
+Clang's code has (at `-O0` by that rule, optimizing wherever Clang's
+evaluator folds the bound, and, where it does not, a `sizeof` of such an
+array or an ignored comma operand), lowers the bound as that constant, and
+answers the queries of function code from it: `__builtin_constant_p` of
+the sizes is 1, and the object sizes are a constant array's, but 0 in mode
+3 and, in mode 1, the whole array's where the row is itself variable length,
+as Clang's code answers. A constant context keeps Clang's evaluator's
+answer, and an array of a non-`const` bound is untouched.
+
+The table `vla-builtins.expected` holds what Clang 23's programs print for
+62 bound classes (the folding table's, but for three whose bound cannot
+run) in nine forms (an object's sizes and element sizes, a type name, a
+pointee, an element count, rows of two bounds, rows of a constant size, a
+variable outer bound, the query as an `if` condition, and a checked copy),
+at `-O0` and `-O2`: 558 rows. bcc prints Clang's line on both back ends for
+all of them but 101 cells of 11 classes, where LLVM's optimizer folds more
+than Clang's evaluator (a never-written static object, a tentative
+definition, a non-`const` pointer's target, reads outside the pointed-to
+subobject, an inactive union member, a parameter known after inlining, a
+`?:` on a non-`const` object) or an address converted to an integer is
+compared; there bcc keeps its answer, which is `main`'s but for two `-O2`
+object sizes that now equal Clang's.
+
+A corpus of 1,600 random programs (one to three arrays each, bounds of the
+table's classes, in one and two dimensions, through pointers and type
+names, each asked two to five queries) was compiled by Clang, head (both
+back ends) and `main` at `-O0` and `-O2` and run: 3,200 cells. At `-O0`
+head prints Clang's output in every program; at `-O2` 445 cells differ, each
+from a row of the unmodelled classes above or a non-`const` bound LLVM
+propagates, and none where `main` printed Clang's. The native back end prints
+what the LLVM one does in every cell.
+
+The review's other findings are documentation, and a test: a deep or
+thread-storage declarator's bounds and diagnostics are `main`'s, but four
+things that are not the declarator's own take the new rules toward Clang
+(`language-standards.md` lists them), and 453 generated deep declarators
+(24 chains of five to eight derivations, every kind of bound, each storage
+class, scope and type-name context) now have `main`'s diagnostics recorded
+in three modes (`deep-declarators.expected`, `--main`), which the Clang
+identity gives; review 2's fallback differs on 432 of their 1,359 rows.
+
+At the final head the gate reran: review 2's five corpora (16,290
+programs) in six modes give the counts of review 3, with 0 new accepts
+Clang refuses and 0 new refusals Clang accepts in every mode, no warning
+new away from Clang or lost toward it, 58 new value differences from Clang
+and 96 as `main`'s, all with undefined behaviour, the plain default's 28
+documented changes and no change under the GCC identity; the depth corpus
+(7,842 programs) differs from `main` in nothing; and the review's own
+2,981 programs, in nine modes, give 0 new accepts or refusals against
+Clang, no change under the GCC identity, the plain default's documented
+changes (10 weak reads refused, 12 `-Wconstant-conversion` inside a bound
+dropped), and no run-time output away from Clang where `main` printed
+Clang's.
+
+The stress inputs, in instructions (cachegrind, built alike) against
+`main`, and peak memory: 100,000 reads of large `const` aggregates 1.11×
+(+16%), 30,000 shallow bounds that read `const` objects 1.19× (+31%;
+Clang's fold of each bound, whose array stays variable length with its
+size facts until its declaration folds it; a bound that only names a
+`const` integer now takes typing's value, 3% less), 30,000 deep ones 1.01×
+(+4%), and 20,000 file-scope `__typeof__` and thread-storage arrays 1.45×
+(+22%), whose 10,000 errors Clang gives too and `main` did not.
 
 ### Real code
 
@@ -379,7 +450,7 @@ libdeflate, BLAKE3, xxHash and the GCC torture tests), `-fsyntax-only`:
 
 The one is `torture/991014-1.c`, whose arrays of 2^62 elements Clang
 refuses ("array is too large"), as head now does. The same holds at
-review 2's and review 3's heads. Until review 3 the GCC row compared
+review 2's, review 3's and review 4's heads. Until review 3 the GCC row compared
 nothing: the harness passed `-fno-color-diagnostics`, which bcc's GCC driver
 refuses, so head and `main` refused every unit alike. Run without it at
 review 3's head, both accept 2,635 units, and the diagnostics of every unit
@@ -420,11 +491,11 @@ mbedtls `ssl_tls.c` and `ecp_curves.c`, zstd `zstd_compress.c`, and one unit
 each of musl, libsodium, zlib-ng, libdeflate and xxHash), head against
 `main`, built alike (static, fat LTO, a 1 GiB compilation stack):
 
-| options | change | after review 1 | after review 2 | after review 3 | bar |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `-w` | -0.196% | -0.194% | -0.184% | -0.140% | +0.2% |
-| default | +0.201% | +0.203% | +0.213% | +0.257% | +1% |
-| `-Wall -Wextra` | +0.207% | +0.210% | +0.219% | +0.260% | — |
+| options | change | after review 1 | after review 2 | after review 3 | after review 4 | bar |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `-w` | -0.196% | -0.194% | -0.184% | -0.140% | -0.126% | +0.2% |
+| default | +0.201% | +0.203% | +0.213% | +0.257% | +0.270% | +1% |
+| `-Wall -Wextra` | +0.207% | +0.210% | +0.219% | +0.260% | +0.278% | — |
 
 The cost under the default groups is the constant conversion checks asking
 Clang's fold of each narrowed operand typing found no constant for; under
@@ -464,6 +535,17 @@ remain, each measured:
   (*a[2])[n]`, now refused as Clang does) draws bcc's wording at the
   declarator's start and a second error at a `sizeof` of it, where Clang
   reports once, at the name.
+- Function code's queries of a `const`-bound array where LLVM's optimizer
+  folds more than Clang's evaluator (101 cells of `vla-builtins.expected`,
+  marked: a never-written static or tentative object, a non-`const`
+  pointer's target, reads outside the pointed-to subobject, an inactive
+  union member, a parameter after inlining, a non-`const` local propagated
+  into a bound), and an address converted to an integer and compared in a
+  bound: bcc keeps its answer there.
+- A deep or thread-storage declarator's code is `main`'s, so where `main`
+  folds a bound Clang keeps variable, a `sizeof` operand is not evaluated
+  where C and Clang evaluate it (`static int (****p)[n]; sizeof ****(cnt++,
+  p)`).
 - Run-time `__builtin_object_size(&a[k], 0)` with a file-scope, `static` or
   through-pointer `const` index, which Clang's code sizes and bcc's answers
   -1 (as `main`'s).

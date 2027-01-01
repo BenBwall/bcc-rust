@@ -7897,8 +7897,17 @@ That rule holds on the measured shapes only. A declarator of more than four
 pointer, array and function derivations, counting those of a typedef name it
 starts from (`handler (*table[n])(int)` with `handler` a pointer to a
 function has five), and any declaration with thread storage, is analyzed by
-`main`'s rules unchanged: its bounds, its verdict, its diagnostics and its
-code are `main`'s.
+`main`'s rules: its bounds, its verdict, its diagnostics and its code are
+`main`'s, as the sample in `deep-declarators.expected` pins. Four things
+about such a declaration are not the declarator's own and take the new
+rules, each as Clang does: a `__typeof__(int [n])` base, analyzed before the
+declarator (`_Thread_local __typeof__(int [n]) x[n + E][n + E];` is refused,
+as Clang refuses it, where `main` took it); a static initializer inside a
+statement expression in a bound (`int ****a[({ { static int si = *cp; } 2;
+})];` is taken, as Clang takes it); a `-Wconstant-conversion` inside such a
+statement expression, which Clang does not give either; and the initializer
+of a thread-storage object, which is no declarator (`static _Thread_local
+int t = sizeof(int[n]);` is refused, as Clang refuses it).
 
 Clang's evaluator goes past an operation C leaves undefined (an overflow, a
 shift count out of range, a minimum over -1) with the wrapped value, so an
@@ -7920,13 +7929,37 @@ a[2147483648ULL]` is refused on wasm32, where `main` took it). Under Clang's
 rules an old-style field designator (`x: 1`) draws Clang's default "use of
 GNU old-style field designator extension" (`-Wgnu-designator`).
 
+A block-scope array whose bound reads a `const` object is variable length
+under Clang's rules, yet Clang's generated code has such a bound as a
+constant: it emits a `const` object's name as its value
+(`CodeGenFunction::tryEmitAsConstant`) and folds a member of integer type
+whole, and, optimizing, LLVM folds the other reads Clang's evaluator makes.
+bcc's code does the same: the bound is lowered as its constant,
+`__builtin_constant_p` of the array's sizes is 1 in function code, and
+`__builtin_object_size` of its elements (and the checked calls it feeds, as
+`__builtin___memcpy_chk`) answers as for a constant array, but 0 in mode 3,
+and in mode 1 from the whole array where the row is itself variable length,
+as Clang's code answers. A constant context (`enum { E =
+__builtin_constant_p(sizeof a) }`, `__builtin_choose_expr`, a static
+initializer) keeps Clang's evaluator's answer. `vla-builtins.expected`
+records what Clang 23's programs print for 62 bound classes in nine forms at
+`-O0` and `-O2`, which bcc prints on both back ends, but for the rows where
+LLVM's optimizer folds more than Clang's evaluator (a never-written static
+object or a tentative definition, the target of a non-`const` pointer, a
+read outside the pointed-to subobject, an inactive union member, a parameter
+known after inlining, a non-`const` local propagated into a bound) or an
+address converted to an integer is compared, where bcc keeps its answer,
+marked.
+
 Without compiler extensions (the plain default), bcc folds what `main`
 folds (a `const` object's value in an enumerator, `const int k = 3; enum {
 E = k };`, as GNU C allows), and differs from `main` only where Clang does:
 it reads no weak object (`enum { E = wk }` is refused, as Clang refuses
 it), sizes `__builtin_object_size(&a[i], 0)` with a constant index, limits
-an object to 61 bits, gives the `-Wgnu-designator` warning, and checks a
-`case` value's overflow bit-wise (`-Wswitch`).
+an object to 61 bits, gives the `-Wgnu-designator` warning, checks a `case`
+value's overflow bit-wise (`-Wswitch`), and gives no `-Wconstant-conversion`
+inside an array bound (`int a[({ char c = 300; 2; })];`), where Clang gives
+none either.
 
 GCC 14 folds no read of an object in an integer constant expression or an
 array bound (a file-scope one is an error, a block-scope one variable
@@ -7947,25 +7980,35 @@ frozen), and `constant_folding_matrix` holds both to it but for the
 
 `scripts/clang_constant_table.py` records the tables these rules come from:
 2,211 rows of 65 expression classes in 35 contexts under `-std=gnu17`,
-`c99`, `c11` and `c23`, with and without `-pedantic`, with Clang's and
-GCC's verdicts, Clang's warnings and the data Clang emits for each accepted
-row; and 4,577 declarator rows, 199 chains of up to four pointer, array and
+`c99`, `c11` and `c23`, with and without `-pedantic`, with Clang's and GCC's
+verdicts, Clang's warnings and the data Clang emits for each accepted row;
+and 4,577 declarator rows, 199 chains of up to four pointer, array and
 function derivations around a bound that reads a `const` object (or an
 address difference), in 23 contexts (each storage class at file and block
-scope, with and without an initializer, a parameter, a member, and each
-kind of type name). The integration tests `constant_folding_matrix` and
-`declarator_shapes` hold the Clang identity to every row and its data, and
-the GCC identity to the rows not marked; CI runs `--check` against the
-pinned Clang, which re-measures Clang's answers and keeps the committed GCC
+scope, with and without an initializer, a parameter, a member, and each kind
+of type name); 558 rows of what function code asks of a variable length
+array (`vla-builtins.expected`, above); and 453 declarators beyond the
+measured shapes with `main`'s diagnostics in three modes
+(`deep-declarators.expected`, recorded by `--main` and frozen). The
+integration tests `constant_folding_matrix`, `declarator_shapes` and
+`vla_builtins` hold the Clang identity to every row and its data, and the
+GCC identity to the rows not marked; CI runs `--check` against the pinned
+Clang, which re-measures Clang's answers and keeps the committed GCC
 verdicts (`--gcc` re-measures them). Open items, which bcc refuses where
 Clang folds, as `main`: a chain of block-scope `const` objects deeper than
-the evaluator's 64 levels, a static pointer initialized from another
-`const` pointer (`p1 = p0`), `__builtin_strcmp` and
-`__builtin_strlen(&s[1])`, a member of a file-scope compound literal, a
-union member other than a named or literal union's own, and a bit-field,
-vector element or complex part of a `const` object. A declarator kept to
-`main`'s rules differs from Clang as `main` does: it lacks Clang's folding
-warning on a bound `main` folds silently, refuses some bounds Clang folds
-(a block-scope `static` pointer to an array of a `const` bound), accepts
-some Clang refuses (`int (*(*a[n])(void))[n] = { 0 }`), and takes a
-`static _Thread_local` variable length array, which Clang refuses.
+the evaluator's 64 levels, a static pointer initialized from another `const`
+pointer (`p1 = p0`), `__builtin_strcmp` and `__builtin_strlen(&s[1])`, a
+member of a file-scope compound literal, a union member other than a named
+or literal union's own, and a bit-field, vector element or complex part of a
+`const` object. A declarator kept to `main`'s rules differs from Clang as
+`main` does: it lacks Clang's folding warning on a bound `main` folds
+silently, refuses some bounds Clang folds (a block-scope `static` pointer to
+an array of a `const` bound), accepts some Clang refuses (`int
+(*(*a[n])(void))[n] = { 0 }`), and takes a `static _Thread_local` variable
+length array, which Clang refuses. Its code follows: where `main` folds a
+bound Clang keeps variable, the operand of a `sizeof` of such a type is not
+evaluated where C and Clang evaluate it (`static int (****p)[n]; sizeof
+****(cnt++, p)` leaves `cnt` unchanged); a declaration with thread storage,
+and a shallow declaration nested in a deep one's bound, do the same; and the
+edge is arbitrary: `enum { A5 = sizeof(int ****[n]) }` is taken where `enum
+{ A4 = sizeof(int ***[n]) }` is refused, as Clang refuses both.
