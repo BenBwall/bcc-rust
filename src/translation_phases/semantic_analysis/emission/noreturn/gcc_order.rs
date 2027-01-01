@@ -197,6 +197,16 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | _ => {},
             }
         }
+        // A function `#pragma weak` names takes an attribute `weak` of its
+        // own, which changes which type attributes GCC checks (the
+        // `outside.weak_pragma` cases): it keeps bcc's rule.
+        for &(_, name, _) in &self.context.weak_pragmas {
+            _ = index.defined.insert(name, ());
+        }
+        for pragma in &self.context.weak_alias_pragmas {
+            _ = index.defined.insert(pragma.name, ());
+            _ = index.defined.insert(pragma.target, ());
+        }
         self.functions.emission.gcc_index = Some(index);
     }
 

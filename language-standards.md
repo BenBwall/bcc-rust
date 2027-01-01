@@ -5224,7 +5224,7 @@ The measured world, which bcc checks declaration by declaration:
 - the unit has no `#pragma GCC optimize`, `target`, `push_options`,
   `pop_options` or `reset_options` (GCC gives the functions declared while
   one is in force its attribute first; probed against GCC 14.2, the other
-  pragmas (`visibility`, `weak`, `redefine_extname`, `pack`,
+  pragmas (`visibility`, `redefine_extname`, `pack`,
   `scalar_storage_order`, `GCC diagnostic`, `omp declare simd`, `message`,
   `poison`, `system_header`, the `STDC` ones), and the options
   `-finstrument-functions`, `-fpatchable-function-entry`, `-fvisibility`,
@@ -5232,6 +5232,9 @@ The measured world, which bcc checks declaration by declaration:
   `-fopenmp`, `-fopenmp-simd`, `-fsanitize=address`, `-fno-inline`,
   `-fstack-protector-all`, `-pg`, `-fcf-protection`, `-fexceptions`,
   `-fPIC`, `-mgeneral-regs-only` and `-fcommon`, change nothing here);
+  and `#pragma weak` names no declaration of the function (the pragma gives
+  it an attribute `weak` of its own, which changes which of an earlier
+  declaration's type attributes GCC checks);
 - no attribute named `copy` is parsed in the unit (`copy` or `__copy__`, in
   any syntax or with any prefix, after preprocessing: GCC's `copy` applies the
   source's attributes in an order of its own, which the table does not

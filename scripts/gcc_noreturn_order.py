@@ -408,6 +408,12 @@ def outside_cases():
             yield f"pragma_{pragma}", declaration + USE + '#pragma GCC optimize ("O2")\n'
         else:
             yield f"pragma_{pragma}", text + declaration + USE
+    yield "weak_pragma", (
+        "#pragma weak f\nextern char *f(int) __attribute__((alloc_size(1)));\n"
+        "extern char *f(int) __attribute__((noreturn));\n" + USE)
+    yield "weak_pragma_later", (
+        "extern char *f(int) __attribute__((warn_unused_result));\n#pragma weak f\n"
+        "extern char *f(int) __attribute__((noreturn));\n" + USE)
     yield "pragma_two_declarations", (
         '#pragma GCC optimize ("O2")\nchar *f(int) __attribute__((warn_unused_result, noreturn));\n'
         "char *f(int) __attribute__((warn_unused_result, noreturn));\n" + USE)

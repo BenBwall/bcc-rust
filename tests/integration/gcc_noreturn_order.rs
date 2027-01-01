@@ -192,11 +192,11 @@ mod tests {
     /// header with `#pragma GCC system_header` and for one without).
     #[test]
     fn a_note_after_a_system_header_points_into_it() {
+        const SYSTEM: &str = "#pragma GCC system_header\n";
+        const USE: &str = "int h(int n) { f(n); return 42; }\n";
         let directory =
             std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("gcc-noreturn-order-system");
         std::fs::create_dir_all(&directory).unwrap();
-        const SYSTEM: &str = "#pragma GCC system_header\n";
-        const USE: &str = "int h(int n) { f(n); return 42; }\n";
         let cases = [
             (
                 format!("{SYSTEM}extern int f(int);\n"),
@@ -257,7 +257,7 @@ mod tests {
                 .filter(|line| {
                     line.contains("conflicts with") || line.contains("previous declaration here")
                 })
-                .map(|line| line.rsplitn(2, ": ").nth(1).unwrap_or(line))
+                .map(|line| line.rsplit_once(": ").map_or(line, |(place, _)| place))
                 .collect();
             assert_eq!(
                 places,

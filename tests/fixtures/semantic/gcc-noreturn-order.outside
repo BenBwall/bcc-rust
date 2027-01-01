@@ -2455,6 +2455,8 @@ outside.pragma_target noreturn
 outside.pragma_push_optimize noreturn
 outside.pragma_optimize_reset noreturn
 outside.pragma_optimize_after noreturn
+outside.weak_pragma noreturn
+outside.weak_pragma_later noreturn
 outside.pragma_two_declarations noreturn
 outside.staying_earlier returns
 outside.staying_later noreturn
