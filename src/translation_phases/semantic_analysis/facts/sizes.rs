@@ -114,6 +114,10 @@ pub(crate) struct RuntimeBound<'tu> {
     /// The scope the bound is written in, which tells the function that
     /// evaluates it and from which a nested function reads it (GNU).
     pub(crate) scope:        usize,
+    /// The bound's value where Clang's code has it as a constant (a
+    /// `const` object's value, Clang's `tryEmitAsConstant`), which code
+    /// generation then uses, so the array's size is one too.
+    pub(crate) constant:     Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

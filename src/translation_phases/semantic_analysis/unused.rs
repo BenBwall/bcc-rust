@@ -2542,13 +2542,30 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 && !self.clang_macro_statement_expression(left, site)
             {
                 let rule = UnusedRule::ClangCommaLeft;
-                self.warn_if_reachable(
-                    anchor,
-                    rule.group(),
-                    SemanticErrorKind::Unused(rule),
-                    Self::operator_site(left),
-                    None,
-                );
+                // Clang reports it where C asks for a constant too, which no
+                // code runs; a function's walk of what runs never sees it.
+                if self.constant_contexts != 0
+                    && self.context.configuration.folds_exceptional_constants()
+                    && !self.main_declarator
+                {
+                    if !self.tainted {
+                        self.group_diagnostic(
+                            rule.group(),
+                            SemanticErrorKind::Unused(rule),
+                            Self::operator_site(left),
+                            None,
+                            None,
+                        );
+                    }
+                } else {
+                    self.warn_if_reachable(
+                        anchor,
+                        rule.group(),
+                        SemanticErrorKind::Unused(rule),
+                        Self::operator_site(left),
+                        None,
+                    );
+                }
             }
         } else if !self.unused.values || self.is_void_or_unknown(left) {
         } else if !self.computes_more(left, true) {

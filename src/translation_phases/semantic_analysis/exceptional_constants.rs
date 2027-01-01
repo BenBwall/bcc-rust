@@ -314,6 +314,39 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         (value, ConstantFolding::Undefined)
     }
 
+    /// The value Clang's evaluator gives `left op right` where C leaves it
+    /// undefined and [`Integer::binary`] finds none: it notes the overflow
+    /// (`HandleOverflow`) and goes on with the wrapped value, or with a
+    /// shift count clamped below the width or turned the other way. A
+    /// quotient by zero has none.
+    /// C99: §6.5 paragraph 5, p. 67; PDF p. 79; §6.5.7 paragraphs 3-4,
+    /// pp. 84-85; PDF pp. 96-97.
+    pub(super) fn clang_undefined_binary(
+        &self,
+        op: BinaryOperator,
+        left: Integer,
+        right: Integer,
+    ) -> Option<Integer> {
+        use BinaryOperator as B;
+        if left.wide() || right.wide() {
+            return None;
+        }
+        let (left, right) = (left.promote(), right.promote());
+        match op {
+            | B::LeftShift | B::RightShift => {
+                let negative = self.negative_integer(right);
+                Some(self.clang_shift(op, left, right, left.bits, left.signed, negative))
+            },
+            | B::Division | B::Modulo if right.is_zero() => None,
+            | B::Division | B::Modulo | B::Addition | B::Subtraction | B::Multiplication => {
+                let (bits, signed) =
+                    super::integer::common((left.bits, left.signed), (right.bits, right.signed));
+                Some(self.wide.wrapping_binary(op, left, right, bits, signed))
+            },
+            | _ => None,
+        }
+    }
+
     /// GCC's value: the count converts to `int`, which keeps a low part
     /// below the width as the count, or else shifts everything out. A count
     /// that is negative in `int` without having lost any value folds only
@@ -932,12 +965,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             && (configuration.extension_policy() != ExtensionPolicy::Allow
                 || configuration.diagnostic_requested(DiagnosticGroup::GnuFoldingConstant))
         {
-            self.error(
-                SemanticErrorKind::FoldedIntegerConstant,
-                e.source_vectors,
-                None,
-                None,
-            );
+            let site = if self.main_declarator {
+                e.source_vectors
+            } else {
+                self.clang_fold_site(e)
+            };
+            self.error(SemanticErrorKind::FoldedIntegerConstant, site, None, None);
         }
     }
 

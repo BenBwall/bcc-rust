@@ -325,6 +325,23 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     self.effective_object_size_mode(args[0], mode)
                 };
                 let pure = self.effects_pure(args[0], super::super::EffectContext::Value);
+                // Function code sizes a variable length array whose bounds
+                // Clang's code has as constants; a constant context keeps
+                // the unknown answer, as Clang's evaluator does.
+                let code_size = (pure
+                    && !dynamic
+                    && !gcc_subobject
+                    && mode <= 3
+                    && self.functions.current.is_some())
+                .then(|| self.code_object_size(args[0], mode))
+                .flatten();
+                if let Some(code_size) = code_size {
+                    _ = self.function_extensions.object_sizes.insert(
+                        std::ptr::from_ref(e).addr(),
+                        super::super::ObjectSize::Constant(code_size),
+                    );
+                    return Some(info);
+                }
                 let size = if !pure {
                     super::super::ObjectSize::Unknown
                 } else if gcc_subobject {
@@ -358,6 +375,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     },
                     | super::super::ObjectSize::Unknown if pure && gcc_subobject =>
                         self.gcc_subobject_bound(args[0], mode),
+                    // Where C asks for a constant, or outside a function,
+                    // Clang's evaluator sizes `&array[i]` whose index it
+                    // folds from `const` objects (`*p` through a `const`
+                    // pointer included).
+                    | super::super::ObjectSize::Unknown
+                        if pure
+                            && mode <= 3
+                            && self.context.configuration.compiler_identity().rules()
+                                == crate::configuration::RuleSet::Clang
+                            && !self.main_declarator
+                            && self.sizes_element_addresses()
+                            && let Some(size) = self
+                                .element_address_size(args[0])
+                                .and_then(|size| u64::try_from(size).ok()) =>
+                        super::super::ObjectSize::Constant(size),
                     | super::super::ObjectSize::Unknown =>
                         super::super::ObjectSize::Constant(if mode >= 2 { 0 } else { u64::MAX }),
                     | size => size,

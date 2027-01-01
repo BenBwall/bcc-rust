@@ -526,8 +526,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         // The analyzed argument, an integer constant
                         // expression (`sizeof (int) * 4`); the bounded token
                         // reducer covers an argument analysis did not keep.
-                        self.attribute_alignment(a, i)
-                            .or_else(|| self.vector_attribute_integer(&tokens[i + 2..]))
+                        if Self::attribute_argument(a, i).is_some() {
+                            self.attribute_alignment(a, i)
+                        } else {
+                            self.vector_attribute_integer(&tokens[i + 2..])
+                        }
                     }
                 } else if name == "aligned" {
                     Some(16)

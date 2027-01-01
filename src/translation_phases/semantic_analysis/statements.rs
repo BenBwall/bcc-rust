@@ -1275,11 +1275,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         let Some((bits, signed)) = self.integer_type(switch.ty) else {
             return;
         };
-        let Some(lower) = lower.and_then(|e| self.case_value(e, bits, signed)) else {
+        let Some(lower) = lower.and_then(|e| self.folded_case_value(e, bits, signed)) else {
             return;
         };
         let range = upper.is_some();
-        let Some(upper) = upper.map_or(Some(lower), |e| self.case_value(e, bits, signed)) else {
+        let Some(upper) = upper.map_or(Some(lower), |e| self.folded_case_value(e, bits, signed))
+        else {
             return;
         };
         if !range {
@@ -1325,6 +1326,33 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             .then_some(info.integer)
             .flatten()
             .map(|v| self.wide.convert(v, bits, signed))
+    }
+
+    /// [`Self::case_value`], or under Clang's rules the value Clang folds
+    /// where the expression is no integer constant expression.
+    /// C99: §6.6 paragraph 10, p. 96; PDF p. 108.
+    fn folded_case_value(
+        &mut self,
+        e: &'tu Expression<'tu>,
+        bits: u32,
+        signed: bool,
+    ) -> Option<super::Integer> {
+        // An atomic operand is refused as a `case` value under Clang's rules
+        // (`clang_folds_root`), and has none to compare.
+        if self.context.configuration.compiler_identity().rules()
+            == crate::configuration::RuleSet::Clang
+            && self.context.configuration.folds_exceptional_constants()
+            && matches!(
+                self.types.nodes[self.expression_info(e).ty.index],
+                TypeKind::Atomic(_)
+            )
+        {
+            return None;
+        }
+        self.case_value(e, bits, signed).or_else(|| {
+            self.clang_constant_fold(e)
+                .map(|value| self.wide.convert(value, bits, signed))
+        })
     }
 
     /// Sort once at switch exit rather than scanning preceding cases for each

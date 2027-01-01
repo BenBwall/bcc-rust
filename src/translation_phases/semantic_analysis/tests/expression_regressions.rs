@@ -285,6 +285,7 @@ fn unselected_comma_expression_uses_its_right_operand_integer_model() {
 
 #[test]
 fn initializer_completed_arrays_enforce_object_size_limit_and_recover() {
+    use crate::configuration::CompilerIdentity;
     for source in [
         "int a[] = {[0x2000000000000000UL] = 1}; int b[sizeof a]; int after;",
         "int a[] = {[0x4000000000000000UL] = 1}; int b[sizeof a]; int after;",
@@ -296,7 +297,8 @@ fn initializer_completed_arrays_enforce_object_size_limit_and_recover() {
             assert!(matches!(
                 errors[0],
                 TranslationError::Semantic(SemanticError {
-                    kind: SemanticErrorKind::ObjectTooLarge,
+                    kind: SemanticErrorKind::ObjectTooLarge
+                        | SemanticErrorKind::ObjectTooLargeForClang,
                     ..
                 })
             ));
@@ -315,23 +317,46 @@ fn initializer_completed_arrays_enforce_object_size_limit_and_recover() {
             );
         });
     }
-    for (source, size) in [
+    // GCC's limit is `PTRDIFF_MAX` bytes; Clang's a size of at most 61 bits
+    // (measured on Clang 23, which refuses `char a[0x2000000000000000]`).
+    let gcc = CompilerConfiguration::default().with_compiler_identity(CompilerIdentity::Gcc);
+    let clang = CompilerConfiguration::default().with_compiler_identity(CompilerIdentity::Clang);
+    for (source, size, configuration) in [
         (
             "char a[] = {[0x7ffffffffffffffeUL] = 1};",
             0x7FFF_FFFF_FFFF_FFFF,
+            gcc,
         ),
         (
             "int a[] = {[0x1ffffffffffffffeUL] = 1};",
             0x7FFF_FFFF_FFFF_FFFC,
+            gcc,
         ),
-        ("int a[] = {[3] = 1};", 16),
+        (
+            "char a[] = {[0x1ffffffffffffffeUL] = 1};",
+            0x1FFF_FFFF_FFFF_FFFF,
+            clang,
+        ),
+        (
+            "int a[] = {[0x07fffffffffffffeUL] = 1};",
+            0x1FFF_FFFF_FFFF_FFFC,
+            clang,
+        ),
+        ("int a[] = {[3] = 1};", 16, clang),
     ] {
-        with_source(source, |context, unit| {
+        with_configuration(source, configuration, |context, unit| {
             let errors = context.take_pending_errors();
             assert!(errors.is_empty(), "{source}: {errors:?}");
             assert_eq!(unit.types.layout(unit.bindings[0].ty).unwrap().size, size);
         });
     }
+    with_configuration(
+        "char a[] = {[0x1fffffffffffffffUL] = 1};",
+        clang,
+        |context, _| {
+            assert_eq!(context.take_pending_errors().len(), 1);
+        },
+    );
 }
 
 #[test]

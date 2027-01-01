@@ -315,12 +315,21 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         // tokens, so the first operand of the name at `index` is found by
         // bisection: a list of many `aligned` attributes looked for each
         // from the start of the list, which cost the square of its length.
+        self.attribute_alignment_value(Self::attribute_argument(attribute, index)?)
+    }
+
+    /// The analyzed first operand of the attribute name at `index` in
+    /// `attribute`, if analysis kept one.
+    pub(in crate::translation_phases::semantic_analysis) fn attribute_argument(
+        attribute: &AttributeSpecifier<'tu>,
+        index: usize,
+    ) -> Option<&'tu crate::translation_phases::parsing::syntax::Expression<'tu>> {
         let arguments = attribute.arguments.as_slice();
         let first = arguments.partition_point(|argument| argument.index < index);
-        let argument = arguments
+        arguments
             .get(first)
-            .filter(|argument| argument.index == index)?;
-        self.attribute_alignment_value(argument.expression)
+            .filter(|argument| argument.index == index)
+            .map(|argument| argument.expression)
     }
 
     /// GCC packed is member/record layout; aligned is a power-of-two byte

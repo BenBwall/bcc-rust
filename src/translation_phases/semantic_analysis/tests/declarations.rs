@@ -731,20 +731,23 @@ fn records_with_variably_modified_members_are_variable_sized() {
 
 #[test]
 fn objects_larger_than_ptrdiff_max_are_rejected() {
+    // GCC refuses an object above `PTRDIFF_MAX` bytes; Clang one whose size
+    // needs more than 61 bits ("array is too large"), so each 2^62-byte
+    // member and `fits` too, as measured on Clang 23.
+    let source = "int big[sizeof(int) - 5]; char huge[0x7fffffffffffffffL][4]; struct H { char \
+                  a[0x4000000000000000L]; char b[0x4000000000000000L]; char \
+                  c[0x4000000000000000L]; char e; }; char fits[0x7fffffffffffffffL]; struct M { \
+                  int m; char tail[sizeof(int) - 5]; };";
     assert_eq!(
         kinds(
-            "int big[sizeof(int) - 5]; char huge[0x7fffffffffffffffL][4]; struct H { char \
-             a[0x4000000000000000L]; char b[0x4000000000000000L]; char c[0x4000000000000000L]; \
-             char e; }; char fits[0x7fffffffffffffffL]; struct M { int m; char tail[sizeof(int) - \
-             5]; };",
-            gnu17()
+            source,
+            gnu17().with_compiler_identity(CompilerIdentity::Gcc)
         ),
-        [
-            SemanticErrorKind::ObjectTooLarge,
-            SemanticErrorKind::ObjectTooLarge,
-            SemanticErrorKind::ObjectTooLarge,
-            SemanticErrorKind::ObjectTooLarge,
-        ]
+        [SemanticErrorKind::ObjectTooLarge; 4]
+    );
+    assert_eq!(
+        kinds(source, gnu17()),
+        [SemanticErrorKind::ObjectTooLargeForClang; 7]
     );
 }
 

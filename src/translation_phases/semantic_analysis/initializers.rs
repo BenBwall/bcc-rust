@@ -89,6 +89,67 @@ use crate::{
 };
 
 impl<'tu, 's> Analyzer<'_, 'tu, 's> {
+    /// Gives the static initializer `e` the arithmetic `value` Clang's
+    /// evaluator folds it to, which its object stores; returns whether it
+    /// is one. The expression is the initializer's alone, so code
+    /// generation of functions sees no change.
+    fn record_folded_value(
+        &mut self,
+        e: &'tu Expression<'tu>,
+        value: super::emission::Value,
+    ) -> bool {
+        let Some(&index) = self.expression_indices.get(&std::ptr::from_ref(e).addr()) else {
+            return false;
+        };
+        let info = &mut self.expressions[index];
+        match value {
+            | super::emission::Value::Integer(integer) => info.integer = Some(integer),
+            | super::emission::Value::Floating(floating) => info.set_floating(Some(floating)),
+            | _ => return false,
+        }
+        info.constant = ConstantClass::Arithmetic;
+        true
+    }
+
+    /// The index an array designator selects: an integer constant
+    /// expression's value, or under Clang's rules what Clang folds where
+    /// the expression is none, which `-pedantic` reports.
+    /// C99: §6.7.8 paragraph 6, p. 125; PDF p. 137; §6.6 paragraph 10,
+    /// p. 96; PDF p. 108.
+    /// Clang warns of an old-style field designator (`x: 1`) by default
+    /// (`ext_gnu_old_style_field_designator`, `-Wgnu-designator`); GCC under
+    /// `-Wpedantic`, which the parser reports.
+    /// GNU extension: GCC manual, "Designated Initializers".
+    fn report_old_style_designator(&mut self, kind: DesignatorType<'tu>) {
+        if let DesignatorType::GnuField(name) = kind
+            && self.context.configuration.compiler_identity().rules()
+                == crate::configuration::RuleSet::Clang
+        {
+            self.value_warning(
+                crate::configuration::DiagnosticGroup::GnuDesignator,
+                name.source_vectors,
+                "use of GNU old-style field designator extension",
+            );
+        }
+    }
+
+    fn designator_index(&mut self, expression: &'tu Expression<'tu>) -> Option<u64> {
+        let info = self.expression_info(expression);
+        if info.ice {
+            return info.integer.and_then(Integer::to_u64);
+        }
+        // A designator's index must have integer type before its value is
+        // read: an atomic object is none, as measured on Clang 23.
+        if matches!(self.types.nodes[info.ty.index], TypeKind::Atomic(_)) {
+            return None;
+        }
+        let value = self.clang_constant_fold(expression)?;
+        if !self.tainted {
+            self.report_folded_constant(expression);
+        }
+        value.to_u64()
+    }
+
     /// Applies scalar assignment conversion and aggregate current-object rules.
     /// The returned type completes an array of unknown size from its highest
     /// initialized index. C99: §6.7.8p11-22, pp. 126-127; PDF pp. 138-139.
@@ -473,19 +534,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             // through that member (C11 §6.7.2.1p13).
                             let mut path = ArenaVec::new_in(self.scratch);
                             let mut lower = None;
+                            self.report_old_style_designator(designator.kind);
                             let index = match designator.kind {
                                 | DesignatorType::Array(expression) => {
                                     let info = self.expression_info(expression.expression());
                                     unknown_designator |= self.types.unanalyzed(info.ty);
-                                    if !info.ice
-                                        || !matches!(
-                                            self.types.nodes[selected.index],
-                                            TypeKind::Array(..)
-                                        )
-                                    {
-                                        None
+                                    if matches!(
+                                        self.types.nodes[selected.index],
+                                        TypeKind::Array(..)
+                                    ) {
+                                        self.designator_index(expression.expression())
                                     } else {
-                                        info.integer.and_then(Integer::to_u64)
+                                        None
                                     }
                                 },
                                 | DesignatorType::Field(name) | DesignatorType::GnuField(name) =>
@@ -511,13 +571,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                                     unknown_designator |= self.types.unanalyzed(lower_info.ty)
                                         || self.types.unanalyzed(upper.ty);
                                     match (
-                                        lower_info.integer.and_then(Integer::to_u64),
-                                        upper.integer.and_then(Integer::to_u64),
+                                        self.designator_index(range.lower.expression()),
+                                        self.designator_index(range.upper.expression()),
                                     ) {
                                         | (Some(lower_index), Some(upper_index))
-                                            if lower_info.ice
-                                                && upper.ice
-                                                && lower_index <= upper_index
+                                            if lower_index <= upper_index
                                                 && matches!(
                                                     self.types.nodes[selected.index],
                                                     TypeKind::Array(..)
@@ -906,6 +964,22 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         if self.named_constant_initializer(target, info, e) {
             return;
         }
+        // Clang's `CheckForConstantInitializer` takes what its evaluator
+        // folds, a read of a `const` object included, with no report.
+        // C99: §6.6 paragraph 10, p. 96; PDF p. 108.
+        // The folded value then passes the checks of a constant's. Clang
+        // warns of an undefined operation on an automatic object's value
+        // (`-Winteger-overflow`), which bcc does not give; `main`'s refusal
+        // stays.
+        let info = if info.constant == ConstantClass::None
+            && self.arithmetic(target)
+            && let Some(value) = self.clang_defined_fold_value(e)
+            && self.record_folded_value(e, value)
+        {
+            self.expression_info(e)
+        } else {
+            info
+        };
         self.report_exceptional_initializer(e, info);
         match self.gcc_comma_initializer(target, info, e, site) {
             | GccComma::Absent => self.check_static_value(target, info, e, bits),
