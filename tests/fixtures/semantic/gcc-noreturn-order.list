@@ -65351,6 +65351,23 @@ int h(int n) { f(n); return 42; }
 --- gcc
 verdict returns
 warning 1:1 ignoring attribute 'noreturn' because it conflicts with attribute 'warn_unused_result'
+=== outside.marker_misnested
+# 1 "<stdin>"
+# 1 "/usr/include/stdc-predef.h" 1 3 4
+# 2 "<command line>" 2
+extern char *f(int) __attribute__((warn_unused_result, noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+=== outside.marker_tab
+#line 35
+extern int f(int) __attribute__((pure));
+	 extern int f(int) __attribute__((noreturn));
+int h(int n) { f(n); return 42; }
+--- gcc
+verdict returns
+warning 36:3 ignoring attribute 'noreturn' because it conflicts with attribute 'pure'
+note 35:12 previous declaration here
 === outside.weak_pragma
 #pragma weak f
 extern char *f(int) __attribute__((alloc_size(1)));

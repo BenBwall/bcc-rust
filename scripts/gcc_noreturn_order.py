@@ -408,6 +408,16 @@ def outside_cases():
             yield f"pragma_{pragma}", declaration + USE + '#pragma GCC optimize ("O2")\n'
         else:
             yield f"pragma_{pragma}", text + declaration + USE
+    # bcc's `-E` of standard input returns to a file it never entered, a
+    # marker GCC ignores, staying in the system header.
+    yield "marker_misnested", (
+        '# 1 "<stdin>"\n# 1 "/usr/include/stdc-predef.h" 1 3 4\n# 2 "<command line>" 2\n'
+        "extern char *f(int) __attribute__((warn_unused_result, noreturn));\n" + USE)
+    # A tab on a line `#line` renames: GCC counts its columns from the file
+    # the presumed name finds.
+    yield "marker_tab", (
+        "#line 35\nextern int f(int) __attribute__((pure));\n\t extern int f(int) __attribute__((noreturn));\n"
+        + USE)
     yield "weak_pragma", (
         "#pragma weak f\nextern char *f(int) __attribute__((alloc_size(1)));\n"
         "extern char *f(int) __attribute__((noreturn));\n" + USE)

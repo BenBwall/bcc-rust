@@ -199,6 +199,7 @@ impl Expander<'_, '_, '_, '_> {
         };
         let mut filename = None;
         let mut system = false;
+        let mut nesting = 0;
         if let t @ PreprocessorToken {
             kind: PreprocessorTokenType::String | PreprocessorTokenType::GeneratedString,
             ..
@@ -240,7 +241,7 @@ impl Expander<'_, '_, '_, '_> {
                 }
             }
             if marker {
-                system = self.line_marker_flags();
+                (system, nesting) = self.line_marker_flags();
             } else if self
                 .expect_token_without_rewind::<true>(
                     |_, t| t.kind == PreprocessorTokenType::Newline,
@@ -270,6 +271,10 @@ impl Expander<'_, '_, '_, '_> {
             // quoted source text; any other name gets an identity of its own
             // whose system-header status still follows the physical file.
             let physical = self.physical_source_file_index();
+            if marker {
+                let at = self.context.first_source_vector(token.source_vectors).index as usize;
+                self.record_marker_nesting(filename, nesting, physical, at);
+            }
             let filename = Path::new(filename);
             let source_file_index = if self.context.get_source_file(physical) == filename {
                 physical
@@ -284,14 +289,50 @@ impl Expander<'_, '_, '_, '_> {
         }
     }
 
+    /// Records a line marker's include nesting as GCC reads it
+    /// (`do_linemarker`): flag 1 enters `filename` from the presumed file
+    /// in force, and flag 2 must return to the file the matching flag 1
+    /// entered from; a marker that does not is one GCC ignores
+    /// ([`crate::translation_phases::Context::misnested_markers`]), until
+    /// the next marker of the file.
+    /// GNU extension: GCC preprocessor manual, "Preprocessor Output".
+    fn record_marker_nesting(&mut self, filename: &str, nesting: u8, physical: u32, at: usize) {
+        // This marker ends a region GCC spent ignoring an earlier one.
+        if let Some(region) = self.context.misnested_markers.last_mut()
+            && region.0 == physical
+            && region.2 == usize::MAX
+        {
+            region.2 = at;
+        }
+        match nesting {
+            | 1 => {
+                let index = crate::translation_phases::GetSourceFileIndex::source_file_index(self);
+                let current = self.context.get_source_file(index).to_string_lossy();
+                let current = self.context.string_cache.intern(&current);
+                self.context.line_marker_includers.push(current);
+            },
+            | 2 => {
+                let returned = self.context.string_cache.intern(filename);
+                if self.context.line_marker_includers.pop() != Some(returned) {
+                    self.context
+                        .misnested_markers
+                        .push((physical, at, usize::MAX));
+                }
+            },
+            | _ => {},
+        }
+    }
+
     /// Reads a line marker's flags through the end of its line and returns
-    /// whether flag 3 is among them. As GCC's `read_flag` does, the flags
+    /// whether flag 3 is among them, and the flag 1 or 2 it starts with (0
+    /// for neither). As GCC's `read_flag` does, the flags
     /// must be one of 1 or 2, then 3, then 4 (only after 3), each optional
     /// and in that order; the first token out of that order is an error, and
     /// it and the flags after it are ignored.
     /// GNU extension: GCC preprocessor manual, "Preprocessor Output".
-    fn line_marker_flags(&mut self) -> bool {
+    fn line_marker_flags(&mut self) -> (bool, u8) {
         let mut system = false;
+        let mut nesting = 0;
         let mut last = 0;
         let mut failed = false;
         loop {
@@ -302,7 +343,7 @@ impl Expander<'_, '_, '_, '_> {
                 })
                 | None => {
                     self.resume_at_line_start();
-                    return system;
+                    return (system, nesting);
                 },
                 | Some(token) => token,
             };
@@ -335,6 +376,9 @@ impl Expander<'_, '_, '_, '_> {
                 continue;
             }
             system |= flag == 3;
+            if flag <= 2 {
+                nesting = flag;
+            }
             last = flag;
         }
     }

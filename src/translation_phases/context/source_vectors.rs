@@ -1104,6 +1104,47 @@ impl Context<'_> {
         )
     }
 
+    /// Whether the file location of `source` lies where GCC ignored a line
+    /// marker for its nesting ([`Context::misnested_markers`]).
+    pub(crate) fn after_misnested_marker(&mut self, source: SourceVectors) -> bool {
+        if source.length() == 0 || self.misnested_markers.is_empty() {
+            return false;
+        }
+        let location = self.file_location(source);
+        let vector = self.first_source_vector(location).clone();
+        let physical = self.physical_source_file(vector.source_file_index);
+        let offset = vector.index as usize;
+        self.misnested_markers
+            .iter()
+            .any(|&(file, start, end)| file == physical && (start..end).contains(&offset))
+    }
+
+    /// Whether the file location of `source` stands on a line a `#line` or
+    /// line marker renames (its presumed file or line is not the physical
+    /// one) with a tab or a character outside ASCII before it: GCC counts
+    /// that line's columns from the file its presumed name finds on disk,
+    /// which bcc does not read (`emission/noreturn/gcc_order.rs`).
+    pub(crate) fn presumed_columns_unknown(&mut self, source: SourceVectors) -> bool {
+        if source.length() == 0 {
+            return false;
+        }
+        let location = self.file_location(source);
+        let vector = self.first_source_vector(location).clone();
+        let file = vector.source_file_index;
+        let physical = self.physical_source_file(file);
+        let (Some(text), Some(starts)) = (
+            self.source_text(physical),
+            self.source_line_starts(physical),
+        ) else {
+            return true;
+        };
+        let offset = (vector.index as usize).min(text.len());
+        let line = starts.partition_point(|&start| start <= offset);
+        let before = text.get(starts[line - 1]..offset).unwrap_or_default();
+        (file != physical || usize::try_from(vector.line).ok() != Some(line))
+            && (before.contains('\t') || !before.is_ascii())
+    }
+
     fn line_start_token(&mut self, source: SourceVectors, past_attributes: bool) -> SourceVectors {
         if source.length() == 0 {
             return source;

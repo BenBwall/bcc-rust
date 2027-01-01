@@ -155,6 +155,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 .any(|name| self.context.string_cache.get_id_from_string(name).is_some())
             || facts.has_copy_attribute()
             || facts.has_unparsed_braces()
+
             // GCC gives every function declared while a `#pragma GCC
             // optimize` or `target` is in force that pragma's attribute
             // before the written ones, which changes the type attributes'
@@ -244,7 +245,20 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             .produced_by_macro_expansion(name.source_vectors)
             || self
                 .context
-                .produced_by_macro_expansion(self.warning_anchor(declarator));
+                .produced_by_macro_expansion(self.warning_anchor(declarator))
+            // A line a `#line` or line marker renames, with a tab or a
+            // character outside ASCII before the name or the warning: GCC
+            // counts its columns from the file the presumed name finds.
+            || self.context.presumed_columns_unknown(name.source_vectors)
+            // Where GCC ignored a line marker for its nesting, staying in a
+            // file (a system header, say) bcc has left.
+            || self.context.after_misnested_marker(name.source_vectors)
+            || self
+                .context
+                .after_misnested_marker(self.warning_anchor(declarator))
+            || self
+                .context
+                .presumed_columns_unknown(self.warning_anchor(declarator));
         // An error before, not counting the conflicts this order reported as
         // errors itself (`-Werror=attributes`): GCC goes on after those.
         let defined = index.defined.contains_key(&name.name)

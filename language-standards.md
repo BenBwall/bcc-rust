@@ -5191,7 +5191,13 @@ function: GCC keeps that declaration's place for the merged one), under the
 `#pragma GCC diagnostic` state in force there; after a conflict made an
 error (`-Werror=attributes`), GCC goes on checking the later declarations.
 The line is the physical one the tokens came from, under the file and line
-a `#line` or line marker presumes, as in preprocessed input. The warning
+a `#line` or line marker presumes, as in preprocessed input. On such a
+renamed line GCC counts columns from the file its presumed name finds on
+disk, so a declaration with a tab or a character outside ASCII before its
+name or its warning there stays outside, as does one after a line marker GCC
+ignores for its nesting (a flag-2 marker returning to a file no flag-1
+marker entered from, as bcc's `-E` of standard input writes), until the
+next line marker. The warning
 names `-Wattributes`, whose severity holds against global `-Werror` in any
 order (`-Werror -Wno-error=attributes` warns, as in GCC; the `severity.`
 cases measure every ordered choice of up to three of `-Werror`,
