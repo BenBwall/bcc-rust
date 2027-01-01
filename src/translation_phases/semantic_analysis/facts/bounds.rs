@@ -200,6 +200,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     .unwrap_or(BoundEvaluationSite::Unevaluated),
                 dependencies: self.types.tu.alloc_slice_copy(&dependencies),
                 scope: self.bound_scopes.get(index).copied().unwrap_or(0),
+                constant: self
+                    .code_bounds
+                    .get(&std::ptr::from_ref(expression).addr())
+                    .copied(),
             });
         }
     }

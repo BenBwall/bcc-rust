@@ -69,6 +69,7 @@ use crate::{
                 Declaration,
                 DeclarationSpecifiers,
                 Declarator,
+                DesignatorType,
                 Initializer,
                 InitializerType,
                 TypeQualifiers,
@@ -172,6 +173,32 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         // evaluation's mode as it was.
         let previous = std::mem::replace(&mut self.functions.emission.ignore_side_effects, true);
         let value = self.evaluate_value(expression, 0);
+        self.functions.emission.ignore_side_effects = previous;
+        let emission = &mut self.functions.emission;
+        emission.depth_cut = outer.0;
+        emission.weak_read = outer.1;
+        value
+    }
+
+    /// Clang's `Expr::EvaluateAsRValue` where C asks for a constant and the
+    /// expression is none (`Sema::VerifyIntegerConstantExpression`, a
+    /// folded array bound, a static initializer): side effects count, a
+    /// `const` object is read through a `const` pointer to it, and floating
+    /// arithmetic and comparisons are computed. Nothing found is memoized,
+    /// since code generation folds less.
+    /// C99: §6.6 paragraph 10, p. 96; PDF p. 108.
+    pub(in crate::translation_phases::semantic_analysis) fn evaluate_constant_fold(
+        &mut self,
+        expression: &'tu Expression<'tu>,
+    ) -> Option<Value> {
+        let outer = self.begin_memo();
+        let previous = std::mem::replace(&mut self.functions.emission.ignore_side_effects, false);
+        let fold = std::mem::replace(&mut self.functions.emission.constant_fold, true);
+        let undefined = std::mem::replace(&mut self.functions.emission.fold_undefined, false);
+        let value = self.evaluate_value(expression, 0);
+        self.functions.emission.constant_fold = fold;
+        // A nested fold's note counts toward the fold holding it.
+        self.functions.emission.fold_undefined |= undefined;
         self.functions.emission.ignore_side_effects = previous;
         let emission = &mut self.functions.emission;
         emission.depth_cut = outer.0;
@@ -336,6 +363,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         expression: &'tu Expression<'tu>,
         depth: u32,
     ) -> Option<Value> {
+        if self.functions.emission.constant_fold || self.functions.emission.sizes_in_code {
+            return self.compute_value(expression, depth);
+        }
         if self.functions.emission.ignore_side_effects {
             if !self.functions.emission.memoize_ignoring {
                 return self.compute_value(expression, depth);
@@ -406,6 +436,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
 
     fn compute_value(&mut self, expression: &'tu Expression<'tu>, depth: u32) -> Option<Value> {
         let info = self.expression_info(expression);
+        // Clang's evaluator notes an operation C leaves undefined and goes
+        // on (`HandleOverflow`); an array bound then refuses the fold.
+        // C99: §6.5 paragraph 5, p. 67; PDF p. 79.
+        if self.functions.emission.constant_fold && info.folding.exceptional() {
+            self.functions.emission.fold_undefined = true;
+        }
         // An unknown constant query emits zero, but Clang's evaluator may
         // leave the control condition unfolded. Recompute around queries.
         if info.constant == ConstantClass::Arithmetic
@@ -428,6 +464,24 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         }
         let depth = depth + 1;
         let value = match expression.kind {
+            // The size of a variable length array whose bounds Clang's code
+            // has as constants ([`Self::code_sized_query`]).
+            | ExpressionType::SizeofExpr(_) | ExpressionType::SizeofType(_)
+                if self.functions.emission.sizes_in_code && info.integer.is_none() =>
+            {
+                let ty = self
+                    .size_query_sites
+                    .get(&std::ptr::from_ref(expression).addr())?
+                    .site
+                    .ty;
+                let size = self.code_type_size(ty)?;
+                let (bits, signed) = self.integer_type(info.ty)?;
+                Some(Value::Integer(self.wide.convert(
+                    Integer::int(i128::from(size)),
+                    bits,
+                    signed,
+                )))
+            },
             // C23 `nullptr` is a null pointer value, as `(void *)0`.
             // C23 (N3220): §6.4.4.6 paragraph 3, p. 66; PDF p. 79.
             | ExpressionType::Nullptr => info.integer.map(Value::Integer),
@@ -487,12 +541,25 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 left_expression,
                 right_expression,
             } => {
-                let left = self.evaluate_value(left_expression, depth)?;
+                let mut left = self.evaluate_value(left_expression, depth)?;
                 let mut right = self.evaluate_value(right_expression, depth)?;
+                // A constant context's fold converts an integer operand of
+                // a floating one, as the usual arithmetic conversions do.
+                // C99: §6.3.1.8 paragraph 1, pp. 44-45; PDF pp. 56-57.
+                if self.functions.emission.constant_fold {
+                    match (left, right) {
+                        | (Value::Floating(_), Value::Integer(_)) =>
+                            right = self.cast_to(right, self.expression_info(left_expression).ty)?,
+                        | (Value::Integer(_), Value::Floating(_)) =>
+                            left = self.cast_to(left, self.expression_info(right_expression).ty)?,
+                        | _ => {},
+                    }
+                }
                 // `EvaluateAsRValue` computes floating arithmetic whose
                 // operand is no constant expression, as a comma's value.
                 // C99: §6.5.5-§6.5.6, pp. 82-84; PDF pp. 94-96.
-                if self.functions.emission.ignore_side_effects
+                if (self.functions.emission.ignore_side_effects
+                    || self.functions.emission.constant_fold)
                     && (matches!(left, Value::Floating(_)) || matches!(right, Value::Floating(_)))
                     && matches!(
                         operator,
@@ -517,6 +584,37 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     ];
                     let value = self.floating_operation(operator, [l, r], types, ty)?;
                     return self.cast_value(Value::Floating(value), expression);
+                }
+                // A constant context's fold orders two addresses within one
+                // object (`p < &a[3]`).
+                // C99: §6.5.8 paragraph 5, p. 86; PDF p. 98.
+                if self.functions.emission.constant_fold
+                    && let (Value::Address(base, at), Value::Address(other, from)) = (left, right)
+                    && base == other
+                    && let Some(truth) = match operator {
+                        | BinaryOperator::LessThan => Some(at < from),
+                        | BinaryOperator::LessThanOrEqual => Some(at <= from),
+                        | BinaryOperator::GreaterThan => Some(at > from),
+                        | BinaryOperator::GreaterThanOrEqual => Some(at >= from),
+                        | _ => None,
+                    }
+                {
+                    return Some(Value::Integer(Integer::int(i128::from(truth))));
+                }
+                // A constant context's fold counts the elements between two
+                // addresses within one object (`p - a`, `p` reading `&a[3]`).
+                // C99: §6.5.6 paragraph 9, pp. 83-84; PDF pp. 95-96.
+                if self.functions.emission.constant_fold
+                    && operator == BinaryOperator::Subtraction
+                    && let (Value::Address(base, at), Value::Address(other, from)) = (left, right)
+                    && base == other
+                {
+                    let size = i128::from(self.element_size(left_expression)?);
+                    let bytes = at.checked_sub(from)?;
+                    if size == 0 || bytes % size != 0 {
+                        return None;
+                    }
+                    return self.cast_value(Value::Integer(Integer::int(bytes / size)), expression);
                 }
                 // An address's offset counts bytes, and a step elements of
                 // the pointer operand's type.
@@ -573,6 +671,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         | Value::Integer(value) => self
                             .wide
                             .unary(value, operator)
+                            .or_else(|| {
+                                // A signed minimum's negation wraps to itself
+                                // in a constant fold, noted as undefined.
+                                // C99: §6.5 paragraph 5, p. 67; PDF p. 79.
+                                if !self.functions.emission.constant_fold
+                                    || operator != UnaryOperator::Minus
+                                {
+                                    return None;
+                                }
+                                self.functions.emission.fold_undefined = true;
+                                Some(value)
+                            })
                             .map(|value| self.converted_value(Value::Integer(value), expression)),
                         // `EvaluateAsRValue` also negates floating arithmetic
                         // whose operand is no constant expression, as for the
@@ -596,6 +706,13 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | ExpressionType::Cast {
                 operand_expression, ..
             } => match self.evaluate_value(operand_expression, depth) {
+                // An address converted to an integer is no integer Clang's
+                // fold computes with (`(long)&g != 0`).
+                // C99: §6.3.2.3 paragraph 6, p. 47; PDF p. 59.
+                | Some(Value::Address(..) | Value::String(..) | Value::CastString(..))
+                    if self.functions.emission.constant_fold
+                        && self.integer_type(info.ty).is_some() =>
+                    None,
                 | Some(value) => self.cast_value(value, expression),
                 // A binary128 operand converted to `_Bool` needs only its
                 // truth (C99 §6.3.1.2p1, p. 43; PDF p. 55).
@@ -654,7 +771,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | ExpressionType::Call {
                 function_expression,
                 arguments,
-            } if self.functions.emission.ignore_side_effects
+            } if (self.functions.emission.ignore_side_effects
+                || self.functions.emission.constant_fold)
                 && self.context.configuration.compiler_identity().rules()
                     == crate::configuration::RuleSet::Clang
                 && matches!(
@@ -666,7 +784,18 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | ExpressionType::Call {
                 function_expression,
                 arguments,
-            } => self.builtin_value(function_expression, arguments.as_slice(), depth),
+            } => self
+                .builtin_value(function_expression, arguments.as_slice(), depth)
+                .or_else(|| {
+                    // A builtin typing folded on constant operands (`strcmp`
+                    // of literals) Clang's fold evaluates too.
+                    self.functions
+                        .emission
+                        .constant_fold
+                        .then_some(info.integer)
+                        .flatten()
+                        .map(Value::Integer)
+                }),
             | ExpressionType::Generic(_) | ExpressionType::Builtin(_) => info
                 .selected_expression
                 .filter(|selected| !std::ptr::eq(*selected, expression))
@@ -708,10 +837,9 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         &mut self,
         pointer: &'tu Expression<'tu>,
     ) -> Option<&'tu Expression<'tu>> {
-        // Only the warnings' evaluation: semantic analysis and code
-        // generation keep their own folds (a static initializer folds no
-        // such read).
-        if !self.functions.emission.ignore_side_effects {
+        // Only the warnings' evaluation and a constant context's fold:
+        // code generation keeps its own folds.
+        if !self.functions.emission.ignore_side_effects && !self.functions.emission.constant_fold {
             return None;
         }
         self.const_pointer_initializer(pointer)
@@ -748,6 +876,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             .emission
             .constant_initializers
             .get(&binding)?;
+        // A pointer whose initializer is no address constant (the address
+        // of an automatic object) designates nothing Clang's evaluator
+        // reads outside that object's function, whatever the pointer's own
+        // storage, as measured on Clang 23; a static one's initializer is
+        // refused besides (C99 §6.7.8p4, p. 125; PDF p. 137).
+        if self.expression_info(initializer).constant != ConstantClass::Address {
+            return None;
+        }
         match unparenthesized(initializer).kind {
             | ExpressionType::Unary {
                 operator: UnaryOperator::AddressOf,
@@ -893,7 +1029,32 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         .flatten()
                         .map(|(value, _)| value)
                 })
+                .or_else(|| {
+                    // A constant fold goes past an undefined operation with
+                    // Clang's value, noting it.
+                    if !self.functions.emission.constant_fold {
+                        return None;
+                    }
+                    let value = self.clang_undefined_binary(operator, left, right)?;
+                    self.functions.emission.fold_undefined = true;
+                    Some(value)
+                })
                 .map(Value::Integer),
+            // A constant context's fold compares floating values.
+            // C99: §6.5.8 paragraph 6, p. 86; PDF p. 98; §6.5.9 paragraph
+            // 3, p. 86; PDF p. 98.
+            | (Value::Floating(left), Value::Floating(right))
+                if self.functions.emission.constant_fold
+                    && matches!(
+                        operator,
+                        B::Equal
+                            | B::NotEqual
+                            | B::LessThan
+                            | B::LessThanOrEqual
+                            | B::GreaterThan
+                            | B::GreaterThanOrEqual
+                    ) =>
+                Self::floating_comparison(operator, left, right).map(Value::Integer),
             | (Value::Address(a, x), Value::Address(b, y))
                 if a == b && matches!(operator, B::Equal | B::NotEqual) =>
                 Some(Value::Integer(Integer::int(i128::from(
@@ -1049,6 +1210,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 if !data.ty.qualifiers.contains(TypeQualifiers::CONST)
                     || data.ty.qualifiers.contains(TypeQualifiers::VOLATILE)
                     || self.value_may_be_weak(binding)
+                {
+                    return None;
+                }
+                // A constant context's fold reads no automatic bit-precise
+                // object, whose conversion warnings bcc does not give
+                // (`main` reads none either).
+                if self.functions.emission.constant_fold
+                    && data.duration == Duration::Automatic
+                    && matches!(self.types.nodes[data.ty.index], TypeKind::BitInt { .. })
                 {
                     return None;
                 }
@@ -1242,12 +1412,23 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// `initializer` initializes and the plan operation that stores each
     /// last, sorted and disjoint, when Clang's evaluator reads the
     /// aggregate: every value its plan stores evaluates, and it selects no
-    /// union member, copies no structure, repeats nothing (a GNU range) and
-    /// leaves nothing unmodeled. Computed once per initializer, so a read
+    /// union member (but in a constant context's fold), copies no
+    /// structure, repeats nothing (a GNU range) and leaves nothing
+    /// unmodeled. Computed once per initializer, so a read
     /// costs a search rather than a pass over the plan; kept as
     /// [`Self::evaluate_value`] keeps a value ([`Memo`]).
     fn plan_cover(&mut self, initializer: &'tu Initializer<'tu>, depth: u32) -> Option<Cover<'s>> {
-        let key = std::ptr::from_ref(initializer).addr();
+        // A constant context's fold reads a union's active member, so it
+        // covers a union's selection apart from code generation's folds.
+        let fold = self.functions.emission.constant_fold;
+        // An `Initializer` is word-aligned, so its address leaves the low
+        // bit to tell the fold's cover from code generation's.
+        debug_assert_eq!(
+            std::ptr::from_ref(initializer).addr() & 1,
+            0,
+            "an initializer is at least two-byte aligned"
+        );
+        let key = std::ptr::from_ref(initializer).addr() | usize::from(fold);
         if let Some(&memo) = self.functions.emission.plan_covers.get(&key)
             && self.memo_holds(&memo, depth)
         {
@@ -1273,6 +1454,14 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | InitOperation::Store { destination, .. }
                 | InitOperation::String { destination, .. }
                 | InitOperation::EmptyScalar { destination, .. } => destination,
+                // Selecting a union's member writes no byte itself (an
+                // empty range keeps the operations' indices); the union
+                // step of [`Self::object_place`] reads only the member a
+                // whole union's own initializer selects.
+                | InitOperation::Select { destination, .. } if fold => {
+                    ranges.push((destination.offset, destination.offset));
+                    continue;
+                },
                 | InitOperation::Select { .. }
                 | InitOperation::Copy { .. }
                 | InitOperation::Repeat { .. }
@@ -1303,6 +1492,39 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         cover
     }
 
+    /// The indices from `target`, an object a pointer points to, that stay
+    /// within the subobject designating it: `-i..n - i` for element `i` of
+    /// an array of `n` elements, else `0..1`.
+    /// C99: §6.5.6 paragraph 8, p. 83; PDF p. 95.
+    fn designated_elements(
+        &mut self,
+        target: &'tu Expression<'tu>,
+        depth: u32,
+    ) -> Option<(i128, i128)> {
+        let ExpressionType::Binary {
+            operator: BinaryOperator::Subscript,
+            left_expression,
+            right_expression,
+        } = unparenthesized(target).kind
+        else {
+            return Some((0, 1));
+        };
+        let (array, index) = self.subscript_base(left_expression, right_expression);
+        let array_ty = self.types.non_atomic(self.expression_info(array).ty);
+        let TypeKind::Array(_, ArrayBound::Constant(count)) = self.types.nodes[array_ty.index]
+        else {
+            return Some((0, 1));
+        };
+        if !self.array_typed(array) {
+            return Some((0, 1));
+        }
+        let Value::Integer(index) = self.evaluate_value(index, depth)? else {
+            return None;
+        };
+        let index = index.to_i128()?;
+        Some((index.checked_neg()?, i128::from(count).checked_sub(index)?))
+    }
+
     /// The `const` object, byte offset and type that `expression`
     /// designates through names, subscripts with constant indices within
     /// the array, `.` members and `*` of an array or of an array plus a
@@ -1320,7 +1542,47 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         // indirection still to apply, innermost last.
         let mut expression = unparenthesized(expression);
         let mut steps = ArenaVec::new_in(self.scratch);
-        let (initializer, ty) = loop {
+        // Whether the place starts at a whole object, named or a compound
+        // literal, rather than where a pointer points.
+        let (initializer, ty, base, whole) = loop {
+            // A `const` pointer that `&object` initializes designates that
+            // object, for the warnings' evaluation and a constant context's
+            // fold ([`Self::const_pointer_target`]).
+            if !self.array_typed(expression)
+                && let Some(&step @ (Step::Index(_) | Step::First)) = steps.last()
+                && let Some(target) = self.const_pointer_target(expression)
+            {
+                if depth > DEPTH {
+                    return None;
+                }
+                let element = self.pointer_target(self.expression_info(expression).ty)?;
+                let (initializer, at, target_ty) = self.object_place(target, depth + 1)?;
+                if self.types.non_atomic(element).unqualified()
+                    != self.types.non_atomic(target_ty).unqualified()
+                {
+                    return None;
+                }
+                _ = steps.pop();
+                let index = match step {
+                    | Step::Index(index) => match self.evaluate_value(index, depth)? {
+                        | Value::Integer(index) => index.to_i128()?,
+                        | _ => return None,
+                    },
+                    | _ => 0,
+                };
+                // Clang's evaluator reads only within the subobject the
+                // pointer designates: the elements of the array `&a[i]`
+                // points into, or the one object it points to
+                // (`findSubobject`), as measured on Clang 23.
+                // C99: §6.5.6 paragraph 8, p. 83; PDF p. 95.
+                let (low, high) = self.designated_elements(target, depth)?;
+                if !(low..high).contains(&index) {
+                    return None;
+                }
+                let size = i128::from(self.types.layout(element)?.size);
+                let at = i128::from(at).checked_add(index.checked_mul(size)?)?;
+                break (initializer, element, u64::try_from(at).ok()?, false);
+            }
             match expression.kind {
                 | ExpressionType::Identifier(_) => {
                     let binding = self.expression_info(expression).binding?;
@@ -1337,20 +1599,33 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         .constant_aggregates
                         .get(&binding)
                         .copied()?;
-                    break (initializer, data.ty);
+                    if self.flexible_object(data.ty) {
+                        return None;
+                    }
+                    break (initializer, data.ty, 0, true);
                 },
-                | ExpressionType::CompoundLiteral { initializer, .. } =>
-                    break (initializer, self.expression_info(expression).ty),
+                | ExpressionType::CompoundLiteral { initializer, .. } => {
+                    let ty = self.expression_info(expression).ty;
+                    // A file-scope compound literal has static storage, which
+                    // a constant context's fold reads only when `const`.
+                    // C99: §6.5.2.5 paragraph 6, p. 75; PDF p. 87.
+                    if self.functions.emission.constant_fold
+                        && self.functions.current.is_none()
+                        && !self.constant_object(ty)
+                    {
+                        return None;
+                    }
+                    if self.flexible_object(ty) {
+                        return None;
+                    }
+                    break (initializer, ty, 0, true);
+                },
                 | ExpressionType::Binary {
                     operator: BinaryOperator::Subscript,
                     left_expression,
                     right_expression,
                 } => {
-                    let (array, index) = if self.array_typed(left_expression) {
-                        (left_expression, right_expression)
-                    } else {
-                        (right_expression, left_expression)
-                    };
+                    let (array, index) = self.subscript_base(left_expression, right_expression);
                     steps.push(Step::Index(index));
                     expression = unparenthesized(array);
                 },
@@ -1372,11 +1647,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                             left_expression,
                             right_expression,
                         } => {
-                            let (array, index) = if self.array_typed(left_expression) {
-                                (left_expression, right_expression)
-                            } else {
-                                (right_expression, left_expression)
-                            };
+                            let (array, index) =
+                                self.subscript_base(left_expression, right_expression);
                             steps.push(Step::Index(index));
                             expression = unparenthesized(array);
                         },
@@ -1389,8 +1661,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | _ => return None,
             }
         };
-        let mut offset = 0_u64;
+        let mut offset = base;
         let mut ty = ty;
+        // Whether the place is still the whole object `initializer`
+        // initializes.
+        let mut whole = whole;
         while let Some(step) = steps.pop() {
             let qualifiers = ty.qualifiers;
             match (step, self.types.nodes[ty.index]) {
@@ -1426,15 +1701,84 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     offset = offset.checked_add(field.offset)?;
                     ty = field.ty.qualified(qualifiers | field.qualifiers);
                 },
+                // Clang's evaluator reads a union's active member only: here
+                // the one its own initializer names, as measured on Clang
+                // 23. C99: §6.7.8 paragraph 17, p. 127; PDF p. 139.
+                | (Step::Member(name), TypeKind::Tag(id))
+                    if self.types.tags[id].kind == TagKind::Union
+                        && whole
+                        && self.initialized_member(initializer, id) == Some(name) =>
+                {
+                    let field = self.types.tags[id]
+                        .fields
+                        .get()
+                        .iter()
+                        .find(|field| field.name.name == name)?;
+                    if field.width.is_some() || field.path.next.is_some() {
+                        return None;
+                    }
+                    offset = offset.checked_add(field.offset)?;
+                    ty = field.ty.qualified(qualifiers | field.qualifiers);
+                },
                 | _ => return None,
             }
+            whole = false;
         }
         Some((initializer, offset, ty))
     }
 
+    /// The member of union `tag` that `initializer`, a braced list of one
+    /// element, initializes: the one a `.member` designator names, else the
+    /// first named member.
+    /// C99: §6.7.8 paragraph 17, p. 127; PDF p. 139.
+    fn initialized_member(
+        &self,
+        initializer: &'tu Initializer<'tu>,
+        tag: usize,
+    ) -> Option<StringCacheId> {
+        let InitializerType::InitializerList(list) = initializer.kind else {
+            return None;
+        };
+        let [element] = list.elements.as_slice() else {
+            return None;
+        };
+        match element.designation {
+            // The first member, when no anonymous member holds it.
+            | None => self.types.tags[tag]
+                .fields
+                .get()
+                .first()
+                .filter(|field| field.path.next.is_none())
+                .map(|field| field.name.name),
+            | Some(designation) => match designation.designators.as_slice() {
+                | [designator] => match designator.kind {
+                    | DesignatorType::Field(name) | DesignatorType::GnuField(name) =>
+                        Some(name.name),
+                    | _ => None,
+                },
+                | _ => None,
+            },
+        }
+    }
+
+    /// Whether `ty` is a structure with a flexible array member, whose
+    /// object a constant context's fold reads nothing of, as measured on
+    /// Clang 23 (`const struct { int n; int d[]; } s; ... s.n`).
+    /// C99: §6.7.2.1 paragraph 16, p. 103; PDF p. 115.
+    fn flexible_object(&self, ty: TypeId) -> bool {
+        self.functions.emission.constant_fold
+            && matches!(
+                self.types.nodes[self.types.non_atomic(ty).index],
+                TypeKind::Tag(tag) if self.types.tags[tag].contains_flexible.get()
+            )
+    }
+
     /// Whether an object of type `ty` is `const` for Clang's evaluator: at
     /// its top level, or in the innermost element type of an array.
-    fn constant_object(&self, mut ty: TypeId) -> bool {
+    pub(in crate::translation_phases::semantic_analysis) fn constant_object(
+        &self,
+        mut ty: TypeId,
+    ) -> bool {
         loop {
             if ty.qualifiers.contains(TypeQualifiers::VOLATILE) {
                 return false;
@@ -1446,6 +1790,24 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 | TypeKind::Array(element, _) => ty = element,
                 | _ => return false,
             }
+        }
+    }
+
+    /// The operand of a subscript, or of an addition under `*`, that the
+    /// other indexes: the array, else the pointer, else the left one.
+    /// C99: §6.5.2.1 paragraph 2, p. 70; PDF p. 82.
+    pub(in crate::translation_phases::semantic_analysis) fn subscript_base(
+        &self,
+        left: &'tu Expression<'tu>,
+        right: &'tu Expression<'tu>,
+    ) -> (&'tu Expression<'tu>, &'tu Expression<'tu>) {
+        let pointer = |e| self.pointer_target(self.expression_info(e).ty).is_some();
+        if self.array_typed(left)
+            || (!self.array_typed(right) && (pointer(left) || !pointer(right)))
+        {
+            (left, right)
+        } else {
+            (right, left)
         }
     }
 
@@ -1577,7 +1939,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             operand = expression;
         }
         if !matches!(operand.kind, ExpressionType::Identifier(_)) {
-            return None;
+            return if self.functions.emission.constant_fold {
+                self.designated_address(operand)
+            } else {
+                None
+            };
         }
         let binding = self.expression_info(operand).binding?;
         let data = self.bindings[binding];
@@ -1589,6 +1955,72 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             return None;
         }
         Some(Value::Address(self.entity_of(binding).0, 0))
+    }
+
+    /// The address of the element or member `place` designates in a named
+    /// object, its indices constant (one past an array's end included), for
+    /// a constant context's fold (`&a[3]`, `&s.m[1]`).
+    /// C99: §6.5.3.2 paragraph 3, p. 79; PDF p. 91; §6.6 paragraph 9, p. 96;
+    /// PDF p. 108.
+    fn designated_address(&mut self, place: &'tu Expression<'tu>) -> Option<Value> {
+        let mut place = place;
+        let mut offset = 0_i128;
+        loop {
+            match place.kind {
+                | ExpressionType::Parenthesized { expression } => place = expression,
+                | ExpressionType::Binary {
+                    operator: BinaryOperator::Subscript,
+                    left_expression,
+                    right_expression,
+                } => {
+                    let (array, index) = self.subscript_base(left_expression, right_expression);
+                    let ty = self.types.non_atomic(self.expression_info(array).ty);
+                    let TypeKind::Array(element, ArrayBound::Constant(count)) =
+                        self.types.nodes[ty.index]
+                    else {
+                        return None;
+                    };
+                    let Value::Integer(index) = self.evaluate_value(index, 0)? else {
+                        return None;
+                    };
+                    let index = index.to_i128()?;
+                    if !(0..=i128::from(count)).contains(&index) {
+                        return None;
+                    }
+                    let size = i128::from(self.types.layout(element)?.size);
+                    offset = offset.checked_add(index.checked_mul(size)?)?;
+                    place = array;
+                },
+                | ExpressionType::DirectMember {
+                    base_expression,
+                    member,
+                } => {
+                    let ty = self
+                        .types
+                        .non_atomic(self.expression_info(base_expression).ty);
+                    let TypeKind::Tag(tag) = self.types.nodes[ty.index] else {
+                        return None;
+                    };
+                    let field = self.types.tags[tag]
+                        .fields
+                        .get()
+                        .iter()
+                        .find(|field| field.name.name == member.name)?;
+                    if field.width.is_some() {
+                        return None;
+                    }
+                    offset = offset.checked_add(i128::from(field.offset))?;
+                    place = base_expression;
+                },
+                | ExpressionType::Identifier(_) => {
+                    let Some(Value::Address(base, 0)) = self.address_of_value(place) else {
+                        return None;
+                    };
+                    return Some(Value::Address(base, offset));
+                },
+                | _ => return None,
+            }
+        }
     }
 
     /// Whether the entity of `binding` is weak for Clang's evaluator when
@@ -1608,7 +2040,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
 
     /// A defined `weak_import` object has a readable initializer even when
     /// an earlier declaration still makes its address weak.
-    fn value_may_be_weak(&mut self, binding: usize) -> bool {
+    pub(in crate::translation_phases::semantic_analysis) fn value_may_be_weak(
+        &mut self,
+        binding: usize,
+    ) -> bool {
         self.weak_at_horizon(binding, true)
     }
 
@@ -1937,12 +2372,62 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             || (clang && self.integer_constant_as_pointer(operand))
             || self.constant_query_string_address(operand)
             || (context == QueryContext::Runtime && self.discarded_comma_constant(operand, depth))
+            || (context == QueryContext::Runtime && self.code_sized_query(operand, depth))
             || (match self.evaluate_value(operand, depth) {
                 | Some(Value::Address(..)) | None => false,
                 | Some(Value::String(_, offset) | Value::CastString(_, offset)) => offset == 0,
                 | Some(_) =>
                     context != QueryContext::Constant || !self.reads_array_literal(operand),
             })
+    }
+
+    /// Whether function code has `operand` as a constant where it is one
+    /// only through the size of a variable length array whose bounds
+    /// Clang's code has as constants (`sizeof a` for `int a[n]` with
+    /// `const int n = 3`): Clang emits the operand for `llvm.is.constant`,
+    /// which sees the folded size, as measured on Clang 23. GNU extension:
+    /// `__builtin_constant_p`; C99: §6.5.3.4 paragraph 2, p. 80; PDF p. 92.
+    fn code_sized_query(&mut self, operand: &'tu Expression<'tu>, depth: u32) -> bool {
+        if self.code_bounds.is_empty() || !self.clang_declarator_rules() || self.main_declarator {
+            return false;
+        }
+        let outer = std::mem::replace(&mut self.functions.emission.sizes_in_code, true);
+        let value = self.evaluate_value(operand, depth);
+        self.functions.emission.sizes_in_code = outer;
+        matches!(value, Some(Value::Integer(_) | Value::Floating(_)))
+    }
+
+    /// The value Clang's code has for the array bound `bound`, which its
+    /// evaluator does not fold ([`Self::code_sized_query`]): an ignored
+    /// operand's value is not needed, and a variable length array's size
+    /// is a constant where its own bounds are.
+    /// C99: §6.7.5.2 paragraph 4, pp. 116-117; PDF pp. 128-129.
+    pub(in crate::translation_phases::semantic_analysis) fn code_bound_value(
+        &mut self,
+        bound: &'tu Expression<'tu>,
+    ) -> Option<u64> {
+        let outer = std::mem::replace(&mut self.functions.emission.sizes_in_code, true);
+        let ignoring = std::mem::replace(&mut self.functions.emission.ignore_side_effects, true);
+        let value = self.evaluate_value(bound, 0);
+        self.functions.emission.ignore_side_effects = ignoring;
+        self.functions.emission.sizes_in_code = outer;
+        match value? {
+            | Value::Integer(integer) => integer.to_u64(),
+            | _ => None,
+        }
+    }
+
+    /// The initializer of the `const` object `binding`, as the evaluator
+    /// reads it, if it has one.
+    pub(in crate::translation_phases::semantic_analysis) fn constant_initializer(
+        &self,
+        binding: usize,
+    ) -> Option<&'tu Expression<'tu>> {
+        self.functions
+            .emission
+            .constant_initializers
+            .get(&binding)
+            .copied()
     }
 
     /// Whether `operand` is an integer constant converted to a pointer type,

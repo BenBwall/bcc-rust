@@ -137,7 +137,6 @@ mod diagnostics;
 mod errors;
 mod inspection;
 
-#[cfg(test)]
 use std::cell::Cell;
 
 pub(crate) use attributes::{
@@ -479,6 +478,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             | Work::RestoreTaint(old) => self.tainted = old,
             | Work::RestoreParameterMode(old) => self.old_parameter_mode = old,
             | Work::RuntimeBound(runtime) => self.runtime_bound = runtime,
+            | Work::MainDeclarator(main) => self.main_declarator = main,
             | Work::PopScope => self.leave(),
             | Work::FunctionWork(work) => self.function_work(work),
             | Work::StatementWork(work) => self.statement_work(work),
@@ -631,6 +631,15 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
             },
             | Work::DeclarationDeclarator(d, spec, base, initialized) => {
+                // Thread storage is no context Clang's fold is measured in:
+                // the declaration keeps `main`'s rules, through its binding.
+                if !self.main_declarator
+                    && self.clang_declarator_rules()
+                    && self.thread_storage(spec.extensions)
+                {
+                    self.work.push(Work::MainDeclarator(false));
+                    self.main_declarator = true;
+                }
                 self.work.push(Work::Bind(
                     d,
                     spec,
@@ -654,6 +663,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     // Clang recovers bounds only where the type could not
                     // be variably modified: a block-scope static pointer to
                     // an array keeps its bounds, an extern one does not.
+                    // Clang also folds the bound of an array an initializer
+                    // initializes (`int a[n] = { 0 };`), which a variable
+                    // length array may not have (C99 §6.7.8p3, p. 125; PDF
+                    // p. 137).
                     functions::function_derivation(d, self.scratch).is_none()
                         && (self.scope == 0
                             || spec.storage_class == Some(StorageClass::Extern)
@@ -668,10 +681,20 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.prepare_function_attributes(d, s.extensions);
             },
             | Work::BindReady(d, s, initialized, bound_start, ty) => {
+                let ty = self.declared_fold(d, s, initialized, ty);
                 let s = self.dll_import_storage(s, d, ty);
                 let prior = self.bindings.len();
                 let errors_before = self.semantic_errors;
                 self.bind_declaration(d, s, ty, initialized);
+                // Clang folds nothing that reads an object of a declaration it
+                // refused ([`Self::reads_erred_binding`]).
+                if self.semantic_errors != errors_before
+                    && let Some(entry) = d
+                        .identifier()
+                        .and_then(|name| self.lookup(Namespace::Ordinary, name.name))
+                {
+                    _ = self.erred_bindings.insert(entry.binding);
+                }
                 let bounds = self.bound_actions(ty, bound_start);
                 let binding = (self.bindings.len() > prior).then(|| self.bindings.len() - 1);
                 if let Some(binding) = binding {
@@ -1256,6 +1279,20 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
             },
             | Work::TypeNameDone(name, bound_start, member_start) => {
+                // Clang folds a compound literal's variable length array type
+                // whole (`BuildCompoundLiteralExpr`).
+                if let Some(&site) = self
+                    .compound_literal_names
+                    .get(&std::ptr::from_ref(name).addr())
+                    && let Some(&ty) = self.values.last()
+                {
+                    let attempt = self.clang_variable_array(ty)
+                        && self.declarator_writes_bounds(name.declarator, ty);
+                    let fixed = self.clang_fix_type(ty, attempt, site);
+                    if let Some(top) = self.values.last_mut() {
+                        *top = fixed;
+                    }
+                }
                 if self.attributes.availability.marked {
                     self.report_specifier_availability(
                         name.declaration_specifiers.type_specifiers,
@@ -1312,6 +1349,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
             },
             | Work::Declarator(d, base, parameter, fold_bounds) => {
+                if !self.main_declarator && self.unmeasured_declarator(d, base) {
+                    self.work.push(Work::MainDeclarator(false));
+                    self.main_declarator = true;
+                }
                 self.check_declarator_attributes(d, base);
                 self.work
                     .push(Work::DeclaratorDone(d, base, parameter, fold_bounds));
@@ -1402,24 +1443,89 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 if !info.ice && info.assoc_barrier {
                     value = None;
                 }
-                if value.is_some()
+                let clang = self.clang_declarator_rules() && !self.main_declarator;
+                // An integer constant expression to Clang (a builtin call it
+                // evaluates) is no variable length array, but a read its
+                // evaluation notes still draws the warning.
+                let clang_ice = clang && !info.ice && self.clang_ice_value(expression);
+                let noted = clang_ice && self.clang_fold_note(expression).is_some();
+                // A value Clang's fold reads from a `const` object (C99
+                // §6.6p10, p. 96; PDF p. 108).
+                let read = clang
+                    && !self.reads_erred_binding(expression)
+                    && !clang_ice
+                    && (self
+                        .clang_folded_bounds
+                        .contains(&std::ptr::from_ref(expression).addr())
+                        || (info.integer.is_some() && !info.folding.exceptional()))
+                    && !info.ice;
+                // Whether a warning says the bound was folded.
+                let mut folded = false;
+                if self.main_declarator {
+                    value = self.main_array_bound(value, info, expression, source, fold_bounds);
+                } else if value.is_some() && (noted || (clang_ice && info.folding.exceptional())) {
+                    folded = true;
+                    // Reported where the evaluation notes the read, else
+                    // at the bound (an overflow's note is another).
+                    let site = self.clang_fold_site(expression);
+                    self.error(SemanticErrorKind::FoldedArrayBound, site, None, None);
+                } else if value.is_some()
+                    && !read
+                    && !clang_ice
                     && (info.folding.exceptional()
                         || (info.integer.is_none()
                             && self.context.configuration.folds_exceptional_constants()))
                     && self.context.configuration.compiler_identity().rules()
                         == crate::configuration::RuleSet::Clang
                 {
-                    // Clang folds these in every scope, as a warning says.
-                    self.error(SemanticErrorKind::FoldedArrayBound, source, None, None);
+                    // Clang folds these in every scope, as a warning at the
+                    // bound says.
+                    folded = true;
+                    let site = self.clang_fold_site(expression);
+                    self.error(SemanticErrorKind::FoldedArrayBound, site, None, None);
                 } else if value.is_some()
                     && !info.ice
-                    && (info.folded_address() || self.clang_folds_comma(expression))
+                    && (info.folded_address() || self.clang_folds_comma(expression) || read)
                 {
-                    if fold_bounds {
+                    if clang {
+                        // Clang folds a variably modified type whole, where its
+                        // declaration asks (`Self::clang_fix_type`): the bound
+                        // stays variable length until then.
+                        if let Some(size) = value.and_then(Integer::to_u64) {
+                            _ = self.deferred_bounds.insert(
+                                std::ptr::from_ref(expression).addr(),
+                                DeferredBound { size },
+                            );
+                            // Clang's code computes the array's size as a
+                            // constant where it emits the bound as one.
+                            if self.clang_code_constant(expression, true) {
+                                _ = self
+                                    .code_bounds
+                                    .insert(std::ptr::from_ref(expression).addr(), size);
+                            }
+                        }
+                        value = None;
+                    } else if fold_bounds {
+                        folded = true;
                         self.error(SemanticErrorKind::FoldedArrayBound, source, None, None);
                     } else {
                         value = None;
                     }
+                }
+                // A bound Clang's evaluator does not fold may still be a
+                // constant in its code (`sizeof(int[n])`, `(g, 4)`).
+                if clang
+                    && value.is_none()
+                    && !info.ice
+                    && !self
+                        .deferred_bounds
+                        .contains_key(&std::ptr::from_ref(expression).addr())
+                    && self.clang_code_constant(expression, false)
+                    && let Some(size) = self.code_bound_value(expression)
+                {
+                    _ = self
+                        .code_bounds
+                        .insert(std::ptr::from_ref(expression).addr(), size);
                 }
                 if self.non_integer_bound(expression) {
                     self.error(SemanticErrorKind::InvalidArrayBound, source, None, None);
@@ -1453,8 +1559,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                         while let ExpressionType::Parenthesized { expression, .. } = literal.kind {
                             literal = expression;
                         }
+                        // Clang says nothing of a zero it folded.
                         if !matches!(literal.kind, ExpressionType::Constant(Constant::Integer(_)))
                             && !self.tainted
+                            && (!clang || !folded)
                         {
                             self.report_extension(
                                 crate::configuration::Feature::ZeroLengthArrays,
@@ -1874,6 +1982,22 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 } else {
                     ty
                 };
+                // Clang folds a member's variably modified type whole
+                // (`ActOnField`). C99: §6.7.2.1 paragraph 8, p. 102; PDF
+                // p. 114.
+                let ty = match d.declarator {
+                    | Some(declarator) => {
+                        let attempt = self.declarator_writes_bounds(Some(declarator), ty);
+                        self.clang_fix_type(
+                            ty,
+                            attempt,
+                            declarator
+                                .identifier()
+                                .map_or(declarator.source_vectors, |name| name.source_vectors),
+                        )
+                    },
+                    | None => ty,
+                };
                 if let Some(name) = d.declarator.and_then(Declarator::identifier) {
                     if self.unused.cl {
                         _ = self.cl_written_fields.insert(
@@ -2268,6 +2392,14 @@ struct DeclaredAlignment<'tu> {
     microsoft_object: bool,
 }
 
+/// A bound Clang's fold gives a value, where no integer constant
+/// expression does ([`Analyzer::deferred_bounds`]).
+#[derive(Clone, Copy)]
+struct DeferredBound {
+    /// The folded number of elements.
+    size: u64,
+}
+
 // Continuations compose type construction, ICE evaluation and structural
 // walking. No task invokes the driver recursively, including nested
 // record/function types.
@@ -2388,6 +2520,8 @@ enum Work<'tu, 's> {
     /// Sets whether exceptional evaluation makes an array bound variable
     /// rather than reporting an overflow.
     RuntimeBound(bool),
+    /// Restores [`Analyzer::main_declarator`].
+    MainDeclarator(bool),
     OldSignature(&'tu FunctionDefinition<'tu>),
     DiscardType,
     /// Takes the type on top of the stack as the fixed underlying type of
@@ -2579,6 +2713,39 @@ struct Analyzer<'a, 'tu, 's> {
     /// which Clang compares with a redeclaration's
     /// ([`Self::merge_redeclared_convention`]).
     written_conventions:      ArenaSet<'s, usize>,
+    /// The array bounds Clang's fold of a `const` object's value, not an
+    /// integer constant expression, gave a value
+    /// ([`Self::clang_constant_fold`]): a file-scope or static array's is
+    /// a constant, with a warning, and any other's is variable length.
+    clang_folded_bounds:      ArenaSet<'s, usize>,
+    /// The expressions constant contexts evaluate whole
+    /// ([`Self::constant_expression`]): Clang folds such a root or none of
+    /// it.
+    constant_roots:           ArenaSet<'s, usize>,
+    /// The operands whose constant an assignment's conversion check found
+    /// only by Clang's fold ([`Self::assignment_constant`]), by address:
+    /// the implicit conversion walk leaves them to it.
+    assignment_folds:         ArenaSet<'s, usize>,
+    /// The bindings whose declaration reported an error.
+    erred_bindings:           ArenaSet<'s, usize>,
+    /// Where each compound literal begins, by its type name: Clang reports a
+    /// type it folds there.
+    compound_literal_names:   ArenaMap<'s, usize, SourceVectors>,
+    /// The bounds Clang's fold gives a value without an integer constant
+    /// expression, by expression: they stay variable length until their
+    /// declaration folds its type whole ([`Self::clang_fix_type`]).
+    deferred_bounds:          ArenaMap<'s, usize, DeferredBound>,
+    /// The variable length bounds whose value Clang's generated code has
+    /// as a constant ([`Self::clang_code_constant`]), by expression: what
+    /// `__builtin_constant_p` and the object size queries see in function
+    /// code ([`Self::code_type_size`]).
+    code_bounds:              ArenaMap<'s, usize, u64>,
+    /// [`Self::code_object_size`] is sizing: [`Self::code_bounds`] size
+    /// variable length arrays.
+    code_sizes:               Cell<bool>,
+    /// A size [`Self::code_object_size`] asked for came from
+    /// [`Self::code_bounds`].
+    code_sized:               Cell<bool>,
     /// The direct declarators (by address) whose convention applied to a
     /// pointee before the pointer was built
     /// ([`Self::pointee_conventions`]).
@@ -2641,6 +2808,10 @@ struct Analyzer<'a, 'tu, 's> {
     old_parameter_mode:       bool,
     /// Exceptional evaluation yields a variable array bound, not an error.
     runtime_bound:            bool,
+    /// A declarator outside the shapes Clang's fold is measured on
+    /// ([`Self::unmeasured_declarator`]) is being analyzed: its bounds take
+    /// `main`'s rules unchanged ([`Self::main_array_bound`]).
+    main_declarator:          bool,
     /// How many enclosing unevaluated or skipped operands silence warnings
     /// about evaluation, as GCC's `c_inhibit_evaluation_warnings` does.
     /// C99: §6.5.3.4 paragraph 2, p. 80; PDF p. 92; §6.5.13-§6.5.15,

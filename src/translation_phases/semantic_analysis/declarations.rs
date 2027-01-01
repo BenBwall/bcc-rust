@@ -3217,7 +3217,7 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         index
     }
 
-    /// Enforces the implementation's PTRDIFF_MAX-byte object-size limit for
+    /// Enforces the object-size limit of the compiler stood in for, for
     /// declared bounds and initializer-completed arrays.
     /// C99: §5.2.4.1p1, pp. 20-21; PDF pp. 32-33 (implementation limit);
     /// §6.5.6p9, pp. 83-84; PDF pp. 95-96 (representable pointer differences).
@@ -3227,12 +3227,28 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         count: i128,
         source: SourceVectors,
     ) -> bool {
+        // Clang refuses an object whose size in bytes needs more bits than
+        // `size_t` has, at most 61 (`ConstantArrayType::getMaxSizeBits`);
+        // GCC one past `ptrdiff_t`'s maximum.
+        let bits = u32::try_from(self.types.target.pointer.size * 8).unwrap_or(64);
+        let clang = self.context.configuration.compiler_identity().rules() == RuleSet::Clang
+            && !self.main_declarator;
+        let limit = if clang {
+            (1_i128 << bits.min(61)) - 1
+        } else {
+            (1_i128 << (bits - 1)) - 1
+        };
         if self.types.layout(element).is_some_and(|layout| {
             i128::from(layout.size)
                 .checked_mul(count)
-                .is_none_or(|size| size > i128::from(i64::MAX))
+                .is_none_or(|size| size > limit)
         }) {
-            self.error(SemanticErrorKind::ObjectTooLarge, source, None, None);
+            let kind = if clang {
+                SemanticErrorKind::ObjectTooLargeForClang
+            } else {
+                SemanticErrorKind::ObjectTooLarge
+            };
+            self.error(kind, source, None, None);
             false
         } else {
             true

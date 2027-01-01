@@ -1330,7 +1330,8 @@ snapshot at `tests/fixtures/semantic/types.stderr`.
 | `InvalidDerivedType` | [derived](sema-derived.c) | Invalid array elements/function results. |
 | `InvalidArrayBound` | [bound](sema-array-bound.c) | Negative constant and non-integer bounds. Zero bounds use shared extension policy. |
 | `InvalidStarBound` | [star bound](sema-star-bound.c) | `[*]` outside function prototype scope; a definition's parameters use `DefinitionStarArray`. |
-| `ObjectTooLarge` | [object size](sema-object-size.c) | Arrays and records beyond the PTRDIFF_MAX implementation limit. |
+| `ObjectTooLarge` | [object size, GCC](sema-object-size-gcc.c) | Arrays and records beyond the PTRDIFF_MAX implementation limit (GCC's rules; records under both). |
+| `ObjectTooLargeForClang` | [object size](sema-object-size.c) | Arrays whose size needs more than 61 bits (or `size_t`'s width), Clang's limit. |
 | `FileScopeVariableType` | [VLA](sema-file-vla.c) | Runtime file bound, linked/static VLA constraints and variably modified members. |
 | `IncompatibleDeclaration` | [incompatible](sema-incompatible.c) | Incompatible redeclaration and previous source. |
 | `DuplicateDeclaration` | [duplicate](sema-duplicate.c) | Repeated no-linkage declarations, including local then extern. |

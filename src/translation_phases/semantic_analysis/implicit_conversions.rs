@@ -1292,8 +1292,10 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
 
     /// Whether the assignment's own check (`check_constant_conversion`)
     /// sees `e`'s value: it folds the operand, or a comma's right operand,
-    /// as an integer constant. A value only Clang's evaluator finds (an
-    /// operator over a comma, `__builtin_expect`) is the walk's to report.
+    /// as an integer constant, or it recorded the value Clang's fold finds
+    /// in a `const` object ([`Analyzer::assignment_folds`]). Any other value
+    /// only Clang's evaluator finds (an operator over a comma, an operand
+    /// of a builtin) is the walk's to report.
     fn assignment_check_folds(&self, e: &'tu Expression<'tu>) -> bool {
         let mut e = self.selected_operand(e);
         if let E::Binary {
@@ -1307,6 +1309,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         self.expression_info(e)
             .integer
             .is_some_and(|value| value.wide.is_none())
+            || self
+                .assignment_folds
+                .contains(&std::ptr::from_ref(e).addr())
     }
 
     /// The truth value of a condition as Clang's control-flow graph folds
@@ -2463,8 +2468,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             return None;
         }
         let original = self.stripped(value);
-        let Some(Value::Integer(constant)) = self.evaluate_ignoring_side_effects(original) else {
-            return None;
+        // Clang's evaluator (`EvaluateAsInt`) also reads `const` objects
+        // through `const` pointers and goes past an undefined shift.
+        let constant = match self.evaluate_ignoring_side_effects(original) {
+            | Some(Value::Integer(constant)) => constant,
+            // A `__builtin_constant_p` Clang leaves unanswered here gives
+            // it no value.
+            | _ if self.unfolded_query(original) => return None,
+            | _ => self.clang_constant_fold(original)?,
         };
         let number = constant.to_i128()?;
         // `true` from a system header stored in a one-bit field means the

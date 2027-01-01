@@ -164,6 +164,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                     } else if binding.kind == BindingKind::Object
                         && binding.value.is_some()
                         && self.context.configuration.gnu_extensions()
+                        // Clang's evaluator reads no weak object, whose value
+                        // may be another definition's; GCC folds it.
+                        && !(self.context.configuration.compiler_identity().rules()
+                            == RuleSet::Clang
+                            && !self.main_declarator
+                            && self.value_may_be_weak(index))
                     {
                         // Not a C99 constant expression (§6.6p6-8); GCC folds
                         // it, as §6.6p10 allows.
@@ -832,10 +838,18 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             self.literal_storage(e, type_name)
         };
         // §6.5.2.5p1 excludes variable length array types; a pointer to one
-        // is a valid compound literal type.
+        // is a valid compound literal type, and under Clang's rules, which
+        // leave a pointed-to bound variable length, an array of such
+        // pointers too.
+        let clang =
+            self.clang_declarator_rules() && !self.main_declarator && !self.unmeasured_type(ty);
         if !self.types.unanalyzed(ty)
             && ((matches!(self.types.nodes[ty.index], TypeKind::Array(..))
-                && self.variably_modified(ty))
+                && if clang {
+                    self.clang_variable_array(ty)
+                } else {
+                    self.variably_modified(ty)
+                })
                 || (!self.complete_object(ty)
                     && !matches!(
                         self.types.nodes[ty.index],

@@ -870,6 +870,9 @@ pub(crate) enum SemanticErrorKind {
     /// Implementation limit, C99: §5.2.4.1p1, pp. 20-21; PDF pp. 32-33;
     /// §6.5.6p9, pp. 83-84; PDF pp. 95-96.
     ObjectTooLarge,
+    /// [`Self::ObjectTooLarge`] at Clang's limit, a size of at most 61 bits
+    /// (`ConstantArrayType::getMaxSizeBits`), under its rules.
+    ObjectTooLargeForClang,
     /// A variably modified member, which Clang never accepts.
     /// C99: §6.7.2.1 paragraph 8, p. 102; PDF p. 114; §6.7.5.2 paragraph 2,
     /// p. 116; PDF p. 128.
@@ -1810,7 +1813,7 @@ impl SemanticErrorKind {
             | Self::InvalidDerivedType => "invalid element or return type",
             | Self::InvalidArrayBound => "invalid array size",
             | Self::InvalidStarBound => "`[*]` is not allowed here",
-            | Self::ObjectTooLarge => "too large",
+            | Self::ObjectTooLarge | Self::ObjectTooLargeForClang => "too large",
             | Self::VariableMember => "variably modified member",
             | Self::FileScopeVariableType => "variably modified type",
             | Self::IncompatibleDeclaration | Self::IncompatibleIntrinsicDeclaration =>
@@ -2170,6 +2173,7 @@ impl SemanticErrorKind {
                     | crate::configuration::DiagnosticGroup::CxxCompat
                     | crate::configuration::DiagnosticGroup::InitializerOverrides
                     | crate::configuration::DiagnosticGroup::GnuFoldingConstant
+                    | crate::configuration::DiagnosticGroup::GnuDesignator
                     | crate::configuration::DiagnosticGroup::GnuNullPointerArithmetic
                     | crate::configuration::DiagnosticGroup::ConstantPromotion
                     | crate::configuration::DiagnosticGroup::ConstantConversion
@@ -3602,6 +3606,11 @@ impl SemanticErrorKind {
                 "object type is too large",
                 "C99 §5.2.4.1: this implementation limits an object to PTRDIFF_MAX bytes so that \
                  pointer differences within it are representable (§6.5.6p9)",
+            ),
+            | Self::ObjectTooLargeForClang => (
+                "object type is too large",
+                "C99 §5.2.4.1: under Clang's rules this implementation limits an object to a \
+                 size of at most 61 bits, or `size_t`'s width if narrower",
             ),
             | Self::VariableMember => (
                 "fields must have a constant size",

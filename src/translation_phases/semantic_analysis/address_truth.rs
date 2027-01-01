@@ -110,8 +110,16 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 left_expression,
                 right_expression,
             } => {
-                if let Some(result) =
-                    self.address_comparison(operator, left_expression, right_expression)
+                // Clang's evaluator compares addresses only as pointers: an
+                // address converted to an integer is no value it compares
+                // (`(long)&g != 0`).
+                let pointers = self.address_rules() == RuleSet::Gcc
+                    || self.main_declarator
+                    || self.pointer_like(self.expression_info(left_expression))
+                    || self.pointer_like(self.expression_info(right_expression));
+                if pointers
+                    && let Some(result) =
+                        self.address_comparison(operator, left_expression, right_expression)
                 {
                     Integer::int(i128::from(result))
                 } else {

@@ -1,7 +1,7 @@
 sema-conversion-review5-conv-clang.c:13:7: warning: implicit conversion from 'unsigned long' to 'char' changes value from 300 to 44 [-Wconstant-conversion]
    13 |   c = __builtin_object_size(&oarr[cl], 0);
-      |       ^~~~~~~~~~~~~~~~~~~~~
+      |       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 sema-conversion-review5-conv-clang.c:14:7: warning: implicit conversion from 'unsigned long' to 'char' changes value from 300 to 44 [-Wconstant-conversion]
    14 |   c = __builtin_object_size(&oarr[k0], 2);
-      |       ^~~~~~~~~~~~~~~~~~~~~
+      |       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 2 warnings generated.

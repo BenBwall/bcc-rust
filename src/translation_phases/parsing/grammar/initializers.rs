@@ -250,7 +250,13 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                     matches!(x.kind, TokenType::Operator(OperatorTokenType::Colon))
                 })
             {
-                self.extension(Feature::GnuDesignators, "old-style field designator", token);
+                // GCC reports it under `-Wpedantic`; Clang's own warning
+                // comes from semantic analysis (`-Wgnu-designator`).
+                if self.context.configuration.compiler_identity().rules()
+                    != crate::configuration::RuleSet::Clang
+                {
+                    self.extension(Feature::GnuDesignators, "old-style field designator", token);
+                }
                 list.merge_designation_source(self, token.source_vectors);
                 list.designation.current_designators.push(Designator {
                     kind: DesignatorType::GnuField(Identifier::from_token(token)),

@@ -1,0 +1,1359 @@
+file	fp:P.F.P.An.P	gnu17	-
+file	fp:Ae.Ac.P.Ad	gnu17	4:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+file	fp:P.Ak.P	gnu17	4:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 12:warning:left operand of comma operator has no effect [-Wunused-value]
+file	ip:Av.Ae.Ae.P.Av.P.Af	gnu17	4:error:variably modified type is not permitted here: `x7`
+file	fp:Ac.An.As.P.F.P	gnu17	-
+file	int:An.P.F.P.P.P.Av.An	gnu17	5:error:variably modified type is not permitted here: `x11`
+file	int:P.Ae.P.Am.P.F.P.P	gnu17	-
+file	int:P.As.P.Ak.P.F	gnu17	6:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 33:warning:left operand of comma operator has no effect [-Wunused-value]
+file	int:P.Am.An.P.An	gnu17	-
+file	int:P.Ak.P.P.Af.Ad	gnu17	5:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 6:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 16:warning:left operand of comma operator has no effect [-Wunused-value]
+file	ip:P.P.Af.P.An	gnu17	-
+file	int:P.Av.P.P.F.P.As	gnu17	5:error:variably modified type is not permitted here: `x18`
+file	ip:An.Ak.P.F.P	gnu17	6:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 16:warning:left operand of comma operator has no effect [-Wunused-value]
+file	fp:P.F.P.An.P	pedantic	20:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file	fp:Ae.Ac.P.Ad	pedantic	4:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+file	fp:P.Ak.P	pedantic	4:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 12:warning:left operand of comma operator has no effect [-Wunused-value]
+file	ip:Av.Ae.Ae.P.Av.P.Af	pedantic	29:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 4:error:variably modified type is not permitted here: `x7`
+file	fp:Ac.An.As.P.F.P	pedantic	13:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file	int:An.P.F.P.P.P.Av.An	pedantic	15:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 31:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 5:error:variably modified type is not permitted here: `x11`
+file	int:P.Ae.P.Am.P.F.P.P	pedantic	-
+file	int:P.As.P.Ak.P.F	pedantic	6:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 33:warning:left operand of comma operator has no effect [-Wunused-value]
+file	int:P.Am.An.P.An	pedantic	18:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 23:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file	int:P.Ak.P.P.Af.Ad	pedantic	5:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 6:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 16:warning:left operand of comma operator has no effect [-Wunused-value] | 25:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file	ip:P.P.Af.P.An	pedantic	14:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 31:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file	int:P.Av.P.P.F.P.As	pedantic	5:error:variably modified type is not permitted here: `x18`
+file	ip:An.Ak.P.F.P	pedantic	6:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 11:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 16:warning:left operand of comma operator has no effect [-Wunused-value]
+file	fp:P.F.P.An.P	c99	4:error:variably modified type is not permitted here: `x0`
+file	fp:Ae.Ac.P.Ad	c99	4:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+file	fp:P.Ak.P	c99	12:warning:left operand of comma operator has no effect [-Wunused-value] | 4:error:variably modified type is not permitted here: `x4`
+file	ip:Av.Ae.Ae.P.Av.P.Af	c99	4:error:variably modified type is not permitted here: `x7`
+file	fp:Ac.An.As.P.F.P	c99	4:error:variably modified type is not permitted here: `x8`
+file	int:An.P.F.P.P.P.Av.An	c99	5:error:variably modified type is not permitted here: `x11`
+file	int:P.Ae.P.Am.P.F.P.P	c99	-
+file	int:P.As.P.Ak.P.F	c99	33:warning:left operand of comma operator has no effect [-Wunused-value] | 5:error:variably modified type is not permitted here: `x13`
+file	int:P.Am.An.P.An	c99	5:error:variably modified type is not permitted here: `x14`
+file	int:P.Ak.P.P.Af.Ad	c99	5:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 16:warning:left operand of comma operator has no effect [-Wunused-value] | 5:error:variably modified type is not permitted here: `x15`
+file	ip:P.P.Af.P.An	c99	4:error:variably modified type is not permitted here: `x16`
+file	int:P.Av.P.P.F.P.As	c99	5:error:variably modified type is not permitted here: `x18`
+file	ip:An.Ak.P.F.P	c99	16:warning:left operand of comma operator has no effect [-Wunused-value] | 4:error:variably modified type is not permitted here: `x22`
+file_static	fp:P.F.P.An.P	gnu17	-
+file_static	fp:Ae.Ac.P.Ad	gnu17	11:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+file_static	fp:P.Ak.P	gnu17	11:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 19:warning:left operand of comma operator has no effect [-Wunused-value]
+file_static	ip:Av.Ae.Ae.P.Av.P.Af	gnu17	11:error:variably modified type is not permitted here: `x7`
+file_static	fp:Ac.An.As.P.F.P	gnu17	-
+file_static	int:An.P.F.P.P.P.Av.An	gnu17	12:error:variably modified type is not permitted here: `x11`
+file_static	int:P.Ae.P.Am.P.F.P.P	gnu17	-
+file_static	int:P.As.P.Ak.P.F	gnu17	13:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 40:warning:left operand of comma operator has no effect [-Wunused-value]
+file_static	int:P.Am.An.P.An	gnu17	-
+file_static	int:P.Ak.P.P.Af.Ad	gnu17	12:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 13:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 23:warning:left operand of comma operator has no effect [-Wunused-value]
+file_static	ip:P.P.Af.P.An	gnu17	-
+file_static	int:P.Av.P.P.F.P.As	gnu17	12:error:variably modified type is not permitted here: `x18`
+file_static	ip:An.Ak.P.F.P	gnu17	13:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 23:warning:left operand of comma operator has no effect [-Wunused-value]
+file_static	fp:P.F.P.An.P	pedantic	27:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_static	fp:Ae.Ac.P.Ad	pedantic	11:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+file_static	fp:P.Ak.P	pedantic	11:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 19:warning:left operand of comma operator has no effect [-Wunused-value]
+file_static	ip:Av.Ae.Ae.P.Av.P.Af	pedantic	36:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 11:error:variably modified type is not permitted here: `x7`
+file_static	fp:Ac.An.As.P.F.P	pedantic	20:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_static	int:An.P.F.P.P.P.Av.An	pedantic	22:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 38:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 12:error:variably modified type is not permitted here: `x11`
+file_static	int:P.Ae.P.Am.P.F.P.P	pedantic	-
+file_static	int:P.As.P.Ak.P.F	pedantic	13:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 40:warning:left operand of comma operator has no effect [-Wunused-value]
+file_static	int:P.Am.An.P.An	pedantic	25:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 30:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_static	int:P.Ak.P.P.Af.Ad	pedantic	12:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 13:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 23:warning:left operand of comma operator has no effect [-Wunused-value] | 32:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_static	ip:P.P.Af.P.An	pedantic	21:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 38:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_static	int:P.Av.P.P.F.P.As	pedantic	12:error:variably modified type is not permitted here: `x18`
+file_static	ip:An.Ak.P.F.P	pedantic	13:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 18:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 23:warning:left operand of comma operator has no effect [-Wunused-value]
+file_static	fp:P.F.P.An.P	c99	11:error:variably modified type is not permitted here: `x0`
+file_static	fp:Ae.Ac.P.Ad	c99	11:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+file_static	fp:P.Ak.P	c99	19:warning:left operand of comma operator has no effect [-Wunused-value] | 11:error:variably modified type is not permitted here: `x4`
+file_static	ip:Av.Ae.Ae.P.Av.P.Af	c99	11:error:variably modified type is not permitted here: `x7`
+file_static	fp:Ac.An.As.P.F.P	c99	11:error:variably modified type is not permitted here: `x8`
+file_static	int:An.P.F.P.P.P.Av.An	c99	12:error:variably modified type is not permitted here: `x11`
+file_static	int:P.Ae.P.Am.P.F.P.P	c99	-
+file_static	int:P.As.P.Ak.P.F	c99	40:warning:left operand of comma operator has no effect [-Wunused-value] | 12:error:variably modified type is not permitted here: `x13`
+file_static	int:P.Am.An.P.An	c99	12:error:variably modified type is not permitted here: `x14`
+file_static	int:P.Ak.P.P.Af.Ad	c99	12:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 23:warning:left operand of comma operator has no effect [-Wunused-value] | 12:error:variably modified type is not permitted here: `x15`
+file_static	ip:P.P.Af.P.An	c99	11:error:variably modified type is not permitted here: `x16`
+file_static	int:P.Av.P.P.F.P.As	c99	12:error:variably modified type is not permitted here: `x18`
+file_static	ip:An.Ak.P.F.P	c99	23:warning:left operand of comma operator has no effect [-Wunused-value] | 11:error:variably modified type is not permitted here: `x22`
+file_extern	fp:P.F.P.An.P	gnu17	-
+file_extern	fp:Ae.Ac.P.Ad	gnu17	11:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+file_extern	fp:P.Ak.P	gnu17	11:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 19:warning:left operand of comma operator has no effect [-Wunused-value]
+file_extern	ip:Av.Ae.Ae.P.Av.P.Af	gnu17	11:error:variably modified type is not permitted here: `x7`
+file_extern	fp:Ac.An.As.P.F.P	gnu17	-
+file_extern	int:An.P.F.P.P.P.Av.An	gnu17	12:error:variably modified type is not permitted here: `x11`
+file_extern	int:P.Ae.P.Am.P.F.P.P	gnu17	-
+file_extern	int:P.As.P.Ak.P.F	gnu17	13:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 40:warning:left operand of comma operator has no effect [-Wunused-value]
+file_extern	int:P.Am.An.P.An	gnu17	-
+file_extern	int:P.Ak.P.P.Af.Ad	gnu17	12:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 13:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 23:warning:left operand of comma operator has no effect [-Wunused-value]
+file_extern	ip:P.P.Af.P.An	gnu17	-
+file_extern	int:P.Av.P.P.F.P.As	gnu17	12:error:variably modified type is not permitted here: `x18`
+file_extern	ip:An.Ak.P.F.P	gnu17	13:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 23:warning:left operand of comma operator has no effect [-Wunused-value]
+file_extern	fp:P.F.P.An.P	pedantic	27:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_extern	fp:Ae.Ac.P.Ad	pedantic	11:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+file_extern	fp:P.Ak.P	pedantic	11:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 19:warning:left operand of comma operator has no effect [-Wunused-value]
+file_extern	ip:Av.Ae.Ae.P.Av.P.Af	pedantic	36:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 11:error:variably modified type is not permitted here: `x7`
+file_extern	fp:Ac.An.As.P.F.P	pedantic	20:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_extern	int:An.P.F.P.P.P.Av.An	pedantic	22:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 38:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 12:error:variably modified type is not permitted here: `x11`
+file_extern	int:P.Ae.P.Am.P.F.P.P	pedantic	-
+file_extern	int:P.As.P.Ak.P.F	pedantic	13:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 40:warning:left operand of comma operator has no effect [-Wunused-value]
+file_extern	int:P.Am.An.P.An	pedantic	25:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 30:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_extern	int:P.Ak.P.P.Af.Ad	pedantic	12:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 13:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 23:warning:left operand of comma operator has no effect [-Wunused-value] | 32:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_extern	ip:P.P.Af.P.An	pedantic	21:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 38:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_extern	int:P.Av.P.P.F.P.As	pedantic	12:error:variably modified type is not permitted here: `x18`
+file_extern	ip:An.Ak.P.F.P	pedantic	13:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 18:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 23:warning:left operand of comma operator has no effect [-Wunused-value]
+file_extern	fp:P.F.P.An.P	c99	11:error:variably modified type is not permitted here: `x0`
+file_extern	fp:Ae.Ac.P.Ad	c99	11:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+file_extern	fp:P.Ak.P	c99	19:warning:left operand of comma operator has no effect [-Wunused-value] | 11:error:variably modified type is not permitted here: `x4`
+file_extern	ip:Av.Ae.Ae.P.Av.P.Af	c99	11:error:variably modified type is not permitted here: `x7`
+file_extern	fp:Ac.An.As.P.F.P	c99	11:error:variably modified type is not permitted here: `x8`
+file_extern	int:An.P.F.P.P.P.Av.An	c99	12:error:variably modified type is not permitted here: `x11`
+file_extern	int:P.Ae.P.Am.P.F.P.P	c99	-
+file_extern	int:P.As.P.Ak.P.F	c99	40:warning:left operand of comma operator has no effect [-Wunused-value] | 12:error:variably modified type is not permitted here: `x13`
+file_extern	int:P.Am.An.P.An	c99	12:error:variably modified type is not permitted here: `x14`
+file_extern	int:P.Ak.P.P.Af.Ad	c99	12:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 23:warning:left operand of comma operator has no effect [-Wunused-value] | 12:error:variably modified type is not permitted here: `x15`
+file_extern	ip:P.P.Af.P.An	c99	11:error:variably modified type is not permitted here: `x16`
+file_extern	int:P.Av.P.P.F.P.As	c99	12:error:variably modified type is not permitted here: `x18`
+file_extern	ip:An.Ak.P.F.P	c99	23:warning:left operand of comma operator has no effect [-Wunused-value] | 11:error:variably modified type is not permitted here: `x22`
+file_typedef	fp:P.F.P.An.P	gnu17	-
+file_typedef	fp:Ae.Ac.P.Ad	gnu17	12:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+file_typedef	fp:P.Ak.P	gnu17	12:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 20:warning:left operand of comma operator has no effect [-Wunused-value]
+file_typedef	ip:Av.Ae.Ae.P.Av.P.Af	gnu17	12:error:variably modified type is not permitted here: `x7`
+file_typedef	fp:Ac.An.As.P.F.P	gnu17	-
+file_typedef	int:An.P.F.P.P.P.Av.An	gnu17	13:error:variably modified type is not permitted here: `x11`
+file_typedef	int:P.Ae.P.Am.P.F.P.P	gnu17	-
+file_typedef	int:P.As.P.Ak.P.F	gnu17	14:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 41:warning:left operand of comma operator has no effect [-Wunused-value]
+file_typedef	int:P.Am.An.P.An	gnu17	-
+file_typedef	int:P.Ak.P.P.Af.Ad	gnu17	13:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 14:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 24:warning:left operand of comma operator has no effect [-Wunused-value]
+file_typedef	ip:P.P.Af.P.An	gnu17	-
+file_typedef	int:P.Av.P.P.F.P.As	gnu17	13:error:variably modified type is not permitted here: `x18`
+file_typedef	ip:An.Ak.P.F.P	gnu17	14:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 24:warning:left operand of comma operator has no effect [-Wunused-value]
+file_typedef	fp:P.F.P.An.P	pedantic	28:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_typedef	fp:Ae.Ac.P.Ad	pedantic	12:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+file_typedef	fp:P.Ak.P	pedantic	12:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 20:warning:left operand of comma operator has no effect [-Wunused-value]
+file_typedef	ip:Av.Ae.Ae.P.Av.P.Af	pedantic	37:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 12:error:variably modified type is not permitted here: `x7`
+file_typedef	fp:Ac.An.As.P.F.P	pedantic	21:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_typedef	int:An.P.F.P.P.P.Av.An	pedantic	23:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 39:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 13:error:variably modified type is not permitted here: `x11`
+file_typedef	int:P.Ae.P.Am.P.F.P.P	pedantic	-
+file_typedef	int:P.As.P.Ak.P.F	pedantic	14:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 41:warning:left operand of comma operator has no effect [-Wunused-value]
+file_typedef	int:P.Am.An.P.An	pedantic	26:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 31:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_typedef	int:P.Ak.P.P.Af.Ad	pedantic	13:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 14:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 24:warning:left operand of comma operator has no effect [-Wunused-value] | 33:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_typedef	ip:P.P.Af.P.An	pedantic	22:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 39:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_typedef	int:P.Av.P.P.F.P.As	pedantic	13:error:variably modified type is not permitted here: `x18`
+file_typedef	ip:An.Ak.P.F.P	pedantic	14:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 19:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 24:warning:left operand of comma operator has no effect [-Wunused-value]
+file_typedef	fp:P.F.P.An.P	c99	12:error:variably modified type is not permitted here: `x0`
+file_typedef	fp:Ae.Ac.P.Ad	c99	12:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+file_typedef	fp:P.Ak.P	c99	20:warning:left operand of comma operator has no effect [-Wunused-value] | 12:error:variably modified type is not permitted here: `x4`
+file_typedef	ip:Av.Ae.Ae.P.Av.P.Af	c99	12:error:variably modified type is not permitted here: `x7`
+file_typedef	fp:Ac.An.As.P.F.P	c99	12:error:variably modified type is not permitted here: `x8`
+file_typedef	int:An.P.F.P.P.P.Av.An	c99	13:error:variably modified type is not permitted here: `x11`
+file_typedef	int:P.Ae.P.Am.P.F.P.P	c99	-
+file_typedef	int:P.As.P.Ak.P.F	c99	41:warning:left operand of comma operator has no effect [-Wunused-value] | 13:error:variably modified type is not permitted here: `x13`
+file_typedef	int:P.Am.An.P.An	c99	13:error:variably modified type is not permitted here: `x14`
+file_typedef	int:P.Ak.P.P.Af.Ad	c99	13:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 24:warning:left operand of comma operator has no effect [-Wunused-value] | 13:error:variably modified type is not permitted here: `x15`
+file_typedef	ip:P.P.Af.P.An	c99	12:error:variably modified type is not permitted here: `x16`
+file_typedef	int:P.Av.P.P.F.P.As	c99	13:error:variably modified type is not permitted here: `x18`
+file_typedef	ip:An.Ak.P.F.P	c99	24:warning:left operand of comma operator has no effect [-Wunused-value] | 12:error:variably modified type is not permitted here: `x22`
+file_thread	fp:P.F.P.An.P	gnu17	-
+file_thread	fp:Ae.Ac.P.Ad	gnu17	18:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+file_thread	fp:P.Ak.P	gnu17	18:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 26:warning:left operand of comma operator has no effect [-Wunused-value]
+file_thread	ip:Av.Ae.Ae.P.Av.P.Af	gnu17	18:error:variably modified type is not permitted here: `x7`
+file_thread	fp:Ac.An.As.P.F.P	gnu17	-
+file_thread	int:An.P.F.P.P.P.Av.An	gnu17	19:error:variably modified type is not permitted here: `x11`
+file_thread	int:P.Ae.P.Am.P.F.P.P	gnu17	-
+file_thread	int:P.As.P.Ak.P.F	gnu17	20:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 47:warning:left operand of comma operator has no effect [-Wunused-value]
+file_thread	int:P.Am.An.P.An	gnu17	-
+file_thread	int:P.Ak.P.P.Af.Ad	gnu17	19:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 20:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 30:warning:left operand of comma operator has no effect [-Wunused-value]
+file_thread	ip:P.P.Af.P.An	gnu17	-
+file_thread	int:P.Av.P.P.F.P.As	gnu17	19:error:variably modified type is not permitted here: `x18`
+file_thread	ip:An.Ak.P.F.P	gnu17	20:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 30:warning:left operand of comma operator has no effect [-Wunused-value]
+file_thread	fp:P.F.P.An.P	pedantic	34:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_thread	fp:Ae.Ac.P.Ad	pedantic	18:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+file_thread	fp:P.Ak.P	pedantic	18:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 26:warning:left operand of comma operator has no effect [-Wunused-value]
+file_thread	ip:Av.Ae.Ae.P.Av.P.Af	pedantic	43:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 18:error:variably modified type is not permitted here: `x7`
+file_thread	fp:Ac.An.As.P.F.P	pedantic	27:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_thread	int:An.P.F.P.P.P.Av.An	pedantic	29:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 45:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 19:error:variably modified type is not permitted here: `x11`
+file_thread	int:P.Ae.P.Am.P.F.P.P	pedantic	-
+file_thread	int:P.As.P.Ak.P.F	pedantic	20:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 47:warning:left operand of comma operator has no effect [-Wunused-value]
+file_thread	int:P.Am.An.P.An	pedantic	32:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 37:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_thread	int:P.Ak.P.P.Af.Ad	pedantic	19:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 20:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 30:warning:left operand of comma operator has no effect [-Wunused-value] | 39:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_thread	ip:P.P.Af.P.An	pedantic	28:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 45:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_thread	int:P.Av.P.P.F.P.As	pedantic	19:error:variably modified type is not permitted here: `x18`
+file_thread	ip:An.Ak.P.F.P	pedantic	20:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 25:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 30:warning:left operand of comma operator has no effect [-Wunused-value]
+file_thread	fp:P.F.P.An.P	c99	18:error:variably modified type is not permitted here: `x0`
+file_thread	fp:Ae.Ac.P.Ad	c99	18:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+file_thread	fp:P.Ak.P	c99	26:warning:left operand of comma operator has no effect [-Wunused-value] | 18:error:variably modified type is not permitted here: `x4`
+file_thread	ip:Av.Ae.Ae.P.Av.P.Af	c99	18:error:variably modified type is not permitted here: `x7`
+file_thread	fp:Ac.An.As.P.F.P	c99	18:error:variably modified type is not permitted here: `x8`
+file_thread	int:An.P.F.P.P.P.Av.An	c99	19:error:variably modified type is not permitted here: `x11`
+file_thread	int:P.Ae.P.Am.P.F.P.P	c99	-
+file_thread	int:P.As.P.Ak.P.F	c99	47:warning:left operand of comma operator has no effect [-Wunused-value] | 19:error:variably modified type is not permitted here: `x13`
+file_thread	int:P.Am.An.P.An	c99	19:error:variably modified type is not permitted here: `x14`
+file_thread	int:P.Ak.P.P.Af.Ad	c99	19:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 30:warning:left operand of comma operator has no effect [-Wunused-value] | 19:error:variably modified type is not permitted here: `x15`
+file_thread	ip:P.P.Af.P.An	c99	18:error:variably modified type is not permitted here: `x16`
+file_thread	int:P.Av.P.P.F.P.As	c99	19:error:variably modified type is not permitted here: `x18`
+file_thread	ip:An.Ak.P.F.P	c99	30:warning:left operand of comma operator has no effect [-Wunused-value] | 18:error:variably modified type is not permitted here: `x22`
+file_static_thread	fp:P.F.P.An.P	gnu17	-
+file_static_thread	fp:Ae.Ac.P.Ad	gnu17	25:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+file_static_thread	fp:P.Ak.P	gnu17	25:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 33:warning:left operand of comma operator has no effect [-Wunused-value]
+file_static_thread	ip:Av.Ae.Ae.P.Av.P.Af	gnu17	25:error:variably modified type is not permitted here: `x7`
+file_static_thread	fp:Ac.An.As.P.F.P	gnu17	-
+file_static_thread	int:An.P.F.P.P.P.Av.An	gnu17	26:error:variably modified type is not permitted here: `x11`
+file_static_thread	int:P.Ae.P.Am.P.F.P.P	gnu17	-
+file_static_thread	int:P.As.P.Ak.P.F	gnu17	27:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 54:warning:left operand of comma operator has no effect [-Wunused-value]
+file_static_thread	int:P.Am.An.P.An	gnu17	-
+file_static_thread	int:P.Ak.P.P.Af.Ad	gnu17	26:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 27:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 37:warning:left operand of comma operator has no effect [-Wunused-value]
+file_static_thread	ip:P.P.Af.P.An	gnu17	-
+file_static_thread	int:P.Av.P.P.F.P.As	gnu17	26:error:variably modified type is not permitted here: `x18`
+file_static_thread	ip:An.Ak.P.F.P	gnu17	27:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 37:warning:left operand of comma operator has no effect [-Wunused-value]
+file_static_thread	fp:P.F.P.An.P	pedantic	41:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_static_thread	fp:Ae.Ac.P.Ad	pedantic	25:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+file_static_thread	fp:P.Ak.P	pedantic	25:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 33:warning:left operand of comma operator has no effect [-Wunused-value]
+file_static_thread	ip:Av.Ae.Ae.P.Av.P.Af	pedantic	50:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 25:error:variably modified type is not permitted here: `x7`
+file_static_thread	fp:Ac.An.As.P.F.P	pedantic	34:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_static_thread	int:An.P.F.P.P.P.Av.An	pedantic	36:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 52:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 26:error:variably modified type is not permitted here: `x11`
+file_static_thread	int:P.Ae.P.Am.P.F.P.P	pedantic	-
+file_static_thread	int:P.As.P.Ak.P.F	pedantic	27:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 54:warning:left operand of comma operator has no effect [-Wunused-value]
+file_static_thread	int:P.Am.An.P.An	pedantic	39:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 44:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_static_thread	int:P.Ak.P.P.Af.Ad	pedantic	26:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 27:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 37:warning:left operand of comma operator has no effect [-Wunused-value] | 46:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_static_thread	ip:P.P.Af.P.An	pedantic	35:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 52:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_static_thread	int:P.Av.P.P.F.P.As	pedantic	26:error:variably modified type is not permitted here: `x18`
+file_static_thread	ip:An.Ak.P.F.P	pedantic	27:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 32:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 37:warning:left operand of comma operator has no effect [-Wunused-value]
+file_static_thread	fp:P.F.P.An.P	c99	25:error:variably modified type is not permitted here: `x0`
+file_static_thread	fp:Ae.Ac.P.Ad	c99	25:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+file_static_thread	fp:P.Ak.P	c99	33:warning:left operand of comma operator has no effect [-Wunused-value] | 25:error:variably modified type is not permitted here: `x4`
+file_static_thread	ip:Av.Ae.Ae.P.Av.P.Af	c99	25:error:variably modified type is not permitted here: `x7`
+file_static_thread	fp:Ac.An.As.P.F.P	c99	25:error:variably modified type is not permitted here: `x8`
+file_static_thread	int:An.P.F.P.P.P.Av.An	c99	26:error:variably modified type is not permitted here: `x11`
+file_static_thread	int:P.Ae.P.Am.P.F.P.P	c99	-
+file_static_thread	int:P.As.P.Ak.P.F	c99	54:warning:left operand of comma operator has no effect [-Wunused-value] | 26:error:variably modified type is not permitted here: `x13`
+file_static_thread	int:P.Am.An.P.An	c99	26:error:variably modified type is not permitted here: `x14`
+file_static_thread	int:P.Ak.P.P.Af.Ad	c99	26:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 37:warning:left operand of comma operator has no effect [-Wunused-value] | 26:error:variably modified type is not permitted here: `x15`
+file_static_thread	ip:P.P.Af.P.An	c99	25:error:variably modified type is not permitted here: `x16`
+file_static_thread	int:P.Av.P.P.F.P.As	c99	26:error:variably modified type is not permitted here: `x18`
+file_static_thread	ip:An.Ak.P.F.P	c99	37:warning:left operand of comma operator has no effect [-Wunused-value] | 25:error:variably modified type is not permitted here: `x22`
+file_init	fp:P.F.P.An.P	gnu17	-
+file_init	fp:Ae.Ac.P.Ad	gnu17	4:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+file_init	fp:P.Ak.P	gnu17	4:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 12:warning:left operand of comma operator has no effect [-Wunused-value]
+file_init	ip:Av.Ae.Ae.P.Av.P.Af	gnu17	4:error:variably modified type is not permitted here: `x7` | 47:error:initializer cannot initialize this object
+file_init	fp:Ac.An.As.P.F.P	gnu17	-
+file_init	int:An.P.F.P.P.P.Av.An	gnu17	5:error:variably modified type is not permitted here: `x11`
+file_init	int:P.Ae.P.Am.P.F.P.P	gnu17	-
+file_init	int:P.As.P.Ak.P.F	gnu17	6:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 33:warning:left operand of comma operator has no effect [-Wunused-value]
+file_init	int:P.Am.An.P.An	gnu17	-
+file_init	int:P.Ak.P.P.Af.Ad	gnu17	5:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 6:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 16:warning:left operand of comma operator has no effect [-Wunused-value]
+file_init	ip:P.P.Af.P.An	gnu17	-
+file_init	int:P.Av.P.P.F.P.As	gnu17	5:error:variably modified type is not permitted here: `x18`
+file_init	ip:An.Ak.P.F.P	gnu17	6:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 16:warning:left operand of comma operator has no effect [-Wunused-value]
+file_init	fp:P.F.P.An.P	pedantic	20:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_init	fp:Ae.Ac.P.Ad	pedantic	4:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+file_init	fp:P.Ak.P	pedantic	4:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 12:warning:left operand of comma operator has no effect [-Wunused-value]
+file_init	ip:Av.Ae.Ae.P.Av.P.Af	pedantic	29:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 4:error:variably modified type is not permitted here: `x7` | 47:error:initializer cannot initialize this object
+file_init	fp:Ac.An.As.P.F.P	pedantic	13:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_init	int:An.P.F.P.P.P.Av.An	pedantic	15:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 31:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 5:error:variably modified type is not permitted here: `x11`
+file_init	int:P.Ae.P.Am.P.F.P.P	pedantic	-
+file_init	int:P.As.P.Ak.P.F	pedantic	6:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 33:warning:left operand of comma operator has no effect [-Wunused-value]
+file_init	int:P.Am.An.P.An	pedantic	18:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 23:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_init	int:P.Ak.P.P.Af.Ad	pedantic	5:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 6:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 16:warning:left operand of comma operator has no effect [-Wunused-value] | 25:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_init	ip:P.P.Af.P.An	pedantic	14:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 31:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+file_init	int:P.Av.P.P.F.P.As	pedantic	5:error:variably modified type is not permitted here: `x18`
+file_init	ip:An.Ak.P.F.P	pedantic	6:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 11:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 16:warning:left operand of comma operator has no effect [-Wunused-value]
+file_init	fp:P.F.P.An.P	c99	4:error:variably modified type is not permitted here: `x0`
+file_init	fp:Ae.Ac.P.Ad	c99	4:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+file_init	fp:P.Ak.P	c99	12:warning:left operand of comma operator has no effect [-Wunused-value] | 4:error:variably modified type is not permitted here: `x4`
+file_init	ip:Av.Ae.Ae.P.Av.P.Af	c99	4:error:variably modified type is not permitted here: `x7` | 47:error:initializer cannot initialize this object
+file_init	fp:Ac.An.As.P.F.P	c99	4:error:variably modified type is not permitted here: `x8` | 41:error:initializer cannot initialize this object
+file_init	int:An.P.F.P.P.P.Av.An	c99	5:error:variably modified type is not permitted here: `x11` | 37:error:initializer cannot initialize this object
+file_init	int:P.Ae.P.Am.P.F.P.P	c99	-
+file_init	int:P.As.P.Ak.P.F	c99	33:warning:left operand of comma operator has no effect [-Wunused-value] | 5:error:variably modified type is not permitted here: `x13`
+file_init	int:P.Am.An.P.An	c99	5:error:variably modified type is not permitted here: `x14`
+file_init	int:P.Ak.P.P.Af.Ad	c99	5:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 16:warning:left operand of comma operator has no effect [-Wunused-value] | 5:error:variably modified type is not permitted here: `x15`
+file_init	ip:P.P.Af.P.An	c99	4:error:variably modified type is not permitted here: `x16`
+file_init	int:P.Av.P.P.F.P.As	c99	5:error:variably modified type is not permitted here: `x18`
+file_init	ip:An.Ak.P.F.P	c99	16:warning:left operand of comma operator has no effect [-Wunused-value] | 4:error:variably modified type is not permitted here: `x22` | 33:error:initializer cannot initialize this object
+member	fp:P.F.P.An.P	gnu17	-
+member	fp:Ae.Ac.P.Ad	gnu17	23:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+member	fp:P.Ak.P	gnu17	23:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 31:warning:left operand of comma operator has no effect [-Wunused-value]
+member	ip:Av.Ae.Ae.P.Av.P.Af	gnu17	27:error:fields must have a constant size: `x7`
+member	fp:Ac.An.As.P.F.P	gnu17	-
+member	int:An.P.F.P.P.P.Av.An	gnu17	31:error:fields must have a constant size: `x11`
+member	int:P.Ae.P.Am.P.F.P.P	gnu17	-
+member	int:P.As.P.Ak.P.F	gnu17	26:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 53:warning:left operand of comma operator has no effect [-Wunused-value]
+member	int:P.Am.An.P.An	gnu17	-
+member	int:P.Ak.P.P.Af.Ad	gnu17	25:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 26:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 36:warning:left operand of comma operator has no effect [-Wunused-value]
+member	ip:P.P.Af.P.An	gnu17	-
+member	int:P.Av.P.P.F.P.As	gnu17	32:error:fields must have a constant size: `x18`
+member	ip:An.Ak.P.F.P	gnu17	26:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 36:warning:left operand of comma operator has no effect [-Wunused-value]
+member	fp:P.F.P.An.P	pedantic	39:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+member	fp:Ae.Ac.P.Ad	pedantic	23:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+member	fp:P.Ak.P	pedantic	23:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 31:warning:left operand of comma operator has no effect [-Wunused-value]
+member	ip:Av.Ae.Ae.P.Av.P.Af	pedantic	48:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 27:error:fields must have a constant size: `x7`
+member	fp:Ac.An.As.P.F.P	pedantic	32:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+member	int:An.P.F.P.P.P.Av.An	pedantic	35:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 51:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 31:error:fields must have a constant size: `x11`
+member	int:P.Ae.P.Am.P.F.P.P	pedantic	-
+member	int:P.As.P.Ak.P.F	pedantic	26:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 53:warning:left operand of comma operator has no effect [-Wunused-value]
+member	int:P.Am.An.P.An	pedantic	38:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 43:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+member	int:P.Ak.P.P.Af.Ad	pedantic	25:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 26:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 36:warning:left operand of comma operator has no effect [-Wunused-value] | 45:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+member	ip:P.P.Af.P.An	pedantic	34:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 51:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+member	int:P.Av.P.P.F.P.As	pedantic	32:error:fields must have a constant size: `x18`
+member	ip:An.Ak.P.F.P	pedantic	26:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 31:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 36:warning:left operand of comma operator has no effect [-Wunused-value]
+member	fp:P.F.P.An.P	c99	28:error:fields must have a constant size: `x0`
+member	fp:Ae.Ac.P.Ad	c99	23:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+member	fp:P.Ak.P	c99	31:warning:left operand of comma operator has no effect [-Wunused-value] | 26:error:fields must have a constant size: `x4`
+member	ip:Av.Ae.Ae.P.Av.P.Af	c99	27:error:fields must have a constant size: `x7`
+member	fp:Ac.An.As.P.F.P	c99	26:error:fields must have a constant size: `x8`
+member	int:An.P.F.P.P.P.Av.An	c99	31:error:fields must have a constant size: `x11`
+member	int:P.Ae.P.Am.P.F.P.P	c99	-
+member	int:P.As.P.Ak.P.F	c99	53:warning:left operand of comma operator has no effect [-Wunused-value] | 31:error:fields must have a constant size: `x13`
+member	int:P.Am.An.P.An	c99	29:error:fields must have a constant size: `x14`
+member	int:P.Ak.P.P.Af.Ad	c99	25:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 36:warning:left operand of comma operator has no effect [-Wunused-value] | 30:error:fields must have a constant size: `x15`
+member	ip:P.P.Af.P.An	c99	29:error:fields must have a constant size: `x16`
+member	int:P.Av.P.P.F.P.As	c99	32:error:fields must have a constant size: `x18`
+member	ip:An.Ak.P.F.P	c99	36:warning:left operand of comma operator has no effect [-Wunused-value] | 27:error:fields must have a constant size: `x22`
+parameter	fp:P.F.P.An.P	gnu17	-
+parameter	fp:Ae.Ac.P.Ad	gnu17	-
+parameter	fp:P.Ak.P	gnu17	20:warning:left operand of comma operator has no effect [-Wunused-value]
+parameter	ip:Av.Ae.Ae.P.Av.P.Af	gnu17	-
+parameter	fp:Ac.An.As.P.F.P	gnu17	-
+parameter	int:An.P.F.P.P.P.Av.An	gnu17	-
+parameter	int:P.Ae.P.Am.P.F.P.P	gnu17	-
+parameter	int:P.As.P.Ak.P.F	gnu17	42:warning:left operand of comma operator has no effect [-Wunused-value]
+parameter	int:P.Am.An.P.An	gnu17	-
+parameter	int:P.Ak.P.P.Af.Ad	gnu17	25:warning:left operand of comma operator has no effect [-Wunused-value]
+parameter	ip:P.P.Af.P.An	gnu17	-
+parameter	int:P.Av.P.P.F.P.As	gnu17	-
+parameter	ip:An.Ak.P.F.P	gnu17	25:warning:left operand of comma operator has no effect [-Wunused-value]
+parameter	fp:P.F.P.An.P	pedantic	28:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+parameter	fp:Ae.Ac.P.Ad	pedantic	-
+parameter	fp:P.Ak.P	pedantic	20:warning:left operand of comma operator has no effect [-Wunused-value]
+parameter	ip:Av.Ae.Ae.P.Av.P.Af	pedantic	37:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+parameter	fp:Ac.An.As.P.F.P	pedantic	21:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+parameter	int:An.P.F.P.P.P.Av.An	pedantic	24:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 40:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+parameter	int:P.Ae.P.Am.P.F.P.P	pedantic	-
+parameter	int:P.As.P.Ak.P.F	pedantic	42:warning:left operand of comma operator has no effect [-Wunused-value]
+parameter	int:P.Am.An.P.An	pedantic	27:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 32:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+parameter	int:P.Ak.P.P.Af.Ad	pedantic	25:warning:left operand of comma operator has no effect [-Wunused-value] | 34:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+parameter	ip:P.P.Af.P.An	pedantic	23:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 40:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+parameter	int:P.Av.P.P.F.P.As	pedantic	-
+parameter	ip:An.Ak.P.F.P	pedantic	20:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 25:warning:left operand of comma operator has no effect [-Wunused-value]
+parameter	fp:P.F.P.An.P	c99	-
+parameter	fp:Ae.Ac.P.Ad	c99	-
+parameter	fp:P.Ak.P	c99	20:warning:left operand of comma operator has no effect [-Wunused-value]
+parameter	ip:Av.Ae.Ae.P.Av.P.Af	c99	-
+parameter	fp:Ac.An.As.P.F.P	c99	-
+parameter	int:An.P.F.P.P.P.Av.An	c99	-
+parameter	int:P.Ae.P.Am.P.F.P.P	c99	-
+parameter	int:P.As.P.Ak.P.F	c99	42:warning:left operand of comma operator has no effect [-Wunused-value]
+parameter	int:P.Am.An.P.An	c99	-
+parameter	int:P.Ak.P.P.Af.Ad	c99	25:warning:left operand of comma operator has no effect [-Wunused-value]
+parameter	ip:P.P.Af.P.An	c99	-
+parameter	int:P.Av.P.P.F.P.As	c99	-
+parameter	ip:An.Ak.P.F.P	c99	25:warning:left operand of comma operator has no effect [-Wunused-value]
+block	fp:P.F.P.An.P	gnu17	-
+block	fp:Ae.Ac.P.Ad	gnu17	-
+block	fp:As.Ae.Aw.Ae.P	gnu17	-
+block	ip:Am.P.Af.Aw.P.F	gnu17	-
+block	fp:P.Ak.P	gnu17	49:warning:left operand of comma operator has no effect [-Wunused-value]
+block	ip:P.P.Af.Aw.Aw	gnu17	-
+block	ip:Ad.Ak.P.Av.P.Ax	gnu17	73:warning:left operand of comma operator has no effect [-Wunused-value]
+block	ip:Av.Ae.Ae.P.Av.P.Af	gnu17	-
+block	fp:Ac.An.As.P.F.P	gnu17	-
+block	ip:P.P.Aw.P.Am.Ad	gnu17	-
+block	fp:Ax.Ak.Ae	gnu17	57:warning:left operand of comma operator has no effect [-Wunused-value]
+block	int:An.P.F.P.P.P.Av.An	gnu17	-
+block	int:P.Ae.P.Am.P.F.P.P	gnu17	-
+block	int:P.As.P.Ak.P.F	gnu17	71:warning:left operand of comma operator has no effect [-Wunused-value]
+block	int:P.Am.An.P.An	gnu17	-
+block	int:P.Ak.P.P.Af.Ad	gnu17	54:warning:left operand of comma operator has no effect [-Wunused-value]
+block	ip:P.P.Af.P.An	gnu17	-
+block	int:P.Ad.Ax.P.Av.Ae.P	gnu17	-
+block	int:P.Av.P.P.F.P.As	gnu17	-
+block	ip:P.F.P.Ac.P.Ax.P	gnu17	-
+block	int:Aw.Af.Ae.Av.Ac.Ad.Av	gnu17	-
+block	ip:Ax.P.P.F.P.P.P	gnu17	-
+block	ip:An.Ak.P.F.P	gnu17	54:warning:left operand of comma operator has no effect [-Wunused-value]
+block	int:Ae.P.P.P.P.Aw	gnu17	-
+block	fp:P.F.P.An.P	pedantic	57:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block	fp:Ae.Ac.P.Ad	pedantic	-
+block	fp:As.Ae.Aw.Ae.P	pedantic	-
+block	ip:Am.P.Af.Aw.P.F	pedantic	53:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block	fp:P.Ak.P	pedantic	49:warning:left operand of comma operator has no effect [-Wunused-value]
+block	ip:P.P.Af.Aw.Aw	pedantic	48:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block	ip:Ad.Ak.P.Av.P.Ax	pedantic	87:warning:'statement expression' is a GNU extension [-Wpedantic] | 73:warning:left operand of comma operator has no effect [-Wunused-value]
+block	ip:Av.Ae.Ae.P.Av.P.Af	pedantic	66:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block	fp:Ac.An.As.P.F.P	pedantic	50:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block	ip:P.P.Aw.P.Am.Ad	pedantic	-
+block	fp:Ax.Ak.Ae	pedantic	46:warning:'statement expression' is a GNU extension [-Wpedantic] | 57:warning:left operand of comma operator has no effect [-Wunused-value]
+block	int:An.P.F.P.P.P.Av.An	pedantic	53:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 69:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block	int:P.Ae.P.Am.P.F.P.P	pedantic	-
+block	int:P.As.P.Ak.P.F	pedantic	71:warning:left operand of comma operator has no effect [-Wunused-value]
+block	int:P.Am.An.P.An	pedantic	56:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 61:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block	int:P.Ak.P.P.Af.Ad	pedantic	63:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 54:warning:left operand of comma operator has no effect [-Wunused-value]
+block	ip:P.P.Af.P.An	pedantic	52:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 69:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block	int:P.Ad.Ax.P.Av.Ae.P	pedantic	77:warning:'statement expression' is a GNU extension [-Wpedantic]
+block	int:P.Av.P.P.F.P.As	pedantic	-
+block	ip:P.F.P.Ac.P.Ax.P	pedantic	65:warning:'statement expression' is a GNU extension [-Wpedantic]
+block	int:Aw.Af.Ae.Av.Ac.Ad.Av	pedantic	51:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block	ip:Ax.P.P.F.P.P.P	pedantic	52:warning:'statement expression' is a GNU extension [-Wpedantic]
+block	ip:An.Ak.P.F.P	pedantic	49:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 54:warning:left operand of comma operator has no effect [-Wunused-value]
+block	int:Ae.P.P.P.P.Aw	pedantic	-
+block	fp:P.F.P.An.P	c99	-
+block	fp:Ae.Ac.P.Ad	c99	-
+block	fp:As.Ae.Aw.Ae.P	c99	-
+block	ip:Am.P.Af.Aw.P.F	c99	-
+block	fp:P.Ak.P	c99	49:warning:left operand of comma operator has no effect [-Wunused-value]
+block	ip:P.P.Af.Aw.Aw	c99	-
+block	ip:Ad.Ak.P.Av.P.Ax	c99	73:warning:left operand of comma operator has no effect [-Wunused-value]
+block	ip:Av.Ae.Ae.P.Av.P.Af	c99	-
+block	fp:Ac.An.As.P.F.P	c99	-
+block	ip:P.P.Aw.P.Am.Ad	c99	-
+block	fp:Ax.Ak.Ae	c99	57:warning:left operand of comma operator has no effect [-Wunused-value]
+block	int:An.P.F.P.P.P.Av.An	c99	-
+block	int:P.Ae.P.Am.P.F.P.P	c99	-
+block	int:P.As.P.Ak.P.F	c99	71:warning:left operand of comma operator has no effect [-Wunused-value]
+block	int:P.Am.An.P.An	c99	-
+block	int:P.Ak.P.P.Af.Ad	c99	54:warning:left operand of comma operator has no effect [-Wunused-value]
+block	ip:P.P.Af.P.An	c99	-
+block	int:P.Ad.Ax.P.Av.Ae.P	c99	-
+block	int:P.Av.P.P.F.P.As	c99	-
+block	ip:P.F.P.Ac.P.Ax.P	c99	-
+block	int:Aw.Af.Ae.Av.Ac.Ad.Av	c99	-
+block	ip:Ax.P.P.F.P.P.P	c99	-
+block	ip:An.Ak.P.F.P	c99	54:warning:left operand of comma operator has no effect [-Wunused-value]
+block	int:Ae.P.P.P.P.Aw	c99	-
+block_static	fp:P.F.P.An.P	gnu17	-
+block_static	fp:Ae.Ac.P.Ad	gnu17	48:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+block_static	fp:As.Ae.Aw.Ae.P	gnu17	48:error:variably modified type is not permitted here: `x2`
+block_static	ip:Am.P.Af.Aw.P.F	gnu17	-
+block_static	fp:P.Ak.P	gnu17	56:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static	ip:P.P.Af.Aw.Aw	gnu17	-
+block_static	ip:Ad.Ak.P.Av.P.Ax	gnu17	51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 80:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static	ip:Av.Ae.Ae.P.Av.P.Af	gnu17	48:error:variably modified type is not permitted here: `x7`
+block_static	fp:Ac.An.As.P.F.P	gnu17	-
+block_static	ip:P.P.Aw.P.Am.Ad	gnu17	-
+block_static	fp:Ax.Ak.Ae	gnu17	49:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 49:error:variably modified type is not permitted here: `x10` | 64:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static	int:An.P.F.P.P.P.Av.An	gnu17	-
+block_static	int:P.Ae.P.Am.P.F.P.P	gnu17	-
+block_static	int:P.As.P.Ak.P.F	gnu17	78:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static	int:P.Am.An.P.An	gnu17	-
+block_static	int:P.Ak.P.P.Af.Ad	gnu17	61:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static	ip:P.P.Af.P.An	gnu17	-
+block_static	int:P.Ad.Ax.P.Av.Ae.P	gnu17	-
+block_static	int:P.Av.P.P.F.P.As	gnu17	-
+block_static	ip:P.F.P.Ac.P.Ax.P	gnu17	-
+block_static	int:Aw.Af.Ae.Av.Ac.Ad.Av	gnu17	50:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 50:error:variably modified type is not permitted here: `x20`
+block_static	ip:Ax.P.P.F.P.P.P	gnu17	49:error:variably modified type is not permitted here: `x21`
+block_static	ip:An.Ak.P.F.P	gnu17	51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 61:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static	int:Ae.P.P.P.P.Aw	gnu17	-
+block_static	fp:P.F.P.An.P	pedantic	64:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_static	fp:Ae.Ac.P.Ad	pedantic	48:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+block_static	fp:As.Ae.Aw.Ae.P	pedantic	48:error:variably modified type is not permitted here: `x2`
+block_static	ip:Am.P.Af.Aw.P.F	pedantic	60:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_static	fp:P.Ak.P	pedantic	56:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static	ip:P.P.Af.Aw.Aw	pedantic	55:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_static	ip:Ad.Ak.P.Av.P.Ax	pedantic	51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 94:warning:'statement expression' is a GNU extension [-Wpedantic] | 80:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static	ip:Av.Ae.Ae.P.Av.P.Af	pedantic	73:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 48:error:variably modified type is not permitted here: `x7`
+block_static	fp:Ac.An.As.P.F.P	pedantic	57:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_static	ip:P.P.Aw.P.Am.Ad	pedantic	-
+block_static	fp:Ax.Ak.Ae	pedantic	53:warning:'statement expression' is a GNU extension [-Wpedantic] | 49:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 49:error:variably modified type is not permitted here: `x10` | 64:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static	int:An.P.F.P.P.P.Av.An	pedantic	60:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 76:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_static	int:P.Ae.P.Am.P.F.P.P	pedantic	-
+block_static	int:P.As.P.Ak.P.F	pedantic	78:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static	int:P.Am.An.P.An	pedantic	63:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 68:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_static	int:P.Ak.P.P.Af.Ad	pedantic	70:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 61:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static	ip:P.P.Af.P.An	pedantic	59:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 76:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_static	int:P.Ad.Ax.P.Av.Ae.P	pedantic	84:warning:'statement expression' is a GNU extension [-Wpedantic]
+block_static	int:P.Av.P.P.F.P.As	pedantic	-
+block_static	ip:P.F.P.Ac.P.Ax.P	pedantic	72:warning:'statement expression' is a GNU extension [-Wpedantic]
+block_static	int:Aw.Af.Ae.Av.Ac.Ad.Av	pedantic	50:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 58:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 50:error:variably modified type is not permitted here: `x20`
+block_static	ip:Ax.P.P.F.P.P.P	pedantic	59:warning:'statement expression' is a GNU extension [-Wpedantic] | 49:error:variably modified type is not permitted here: `x21`
+block_static	ip:An.Ak.P.F.P	pedantic	51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 56:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 61:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static	int:Ae.P.P.P.P.Aw	pedantic	-
+block_static	fp:P.F.P.An.P	c99	-
+block_static	fp:Ae.Ac.P.Ad	c99	48:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+block_static	fp:As.Ae.Aw.Ae.P	c99	48:error:variably modified type is not permitted here: `x2`
+block_static	ip:Am.P.Af.Aw.P.F	c99	-
+block_static	fp:P.Ak.P	c99	56:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static	ip:P.P.Af.Aw.Aw	c99	-
+block_static	ip:Ad.Ak.P.Av.P.Ax	c99	51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 48:error:variably modified type is not permitted here: `x6` | 80:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static	ip:Av.Ae.Ae.P.Av.P.Af	c99	48:error:variably modified type is not permitted here: `x7`
+block_static	fp:Ac.An.As.P.F.P	c99	48:error:variably modified type is not permitted here: `x8`
+block_static	ip:P.P.Aw.P.Am.Ad	c99	-
+block_static	fp:Ax.Ak.Ae	c99	49:error:variably modified type is not permitted here: `x10` | 64:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static	int:An.P.F.P.P.P.Av.An	c99	50:error:variably modified type is not permitted here: `x11`
+block_static	int:P.Ae.P.Am.P.F.P.P	c99	-
+block_static	int:P.As.P.Ak.P.F	c99	78:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static	int:P.Am.An.P.An	c99	-
+block_static	int:P.Ak.P.P.Af.Ad	c99	61:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static	ip:P.P.Af.P.An	c99	-
+block_static	int:P.Ad.Ax.P.Av.Ae.P	c99	-
+block_static	int:P.Av.P.P.F.P.As	c99	-
+block_static	ip:P.F.P.Ac.P.Ax.P	c99	-
+block_static	int:Aw.Af.Ae.Av.Ac.Ad.Av	c99	50:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 50:error:variably modified type is not permitted here: `x20`
+block_static	ip:Ax.P.P.F.P.P.P	c99	49:error:variably modified type is not permitted here: `x21`
+block_static	ip:An.Ak.P.F.P	c99	49:error:variably modified type is not permitted here: `x22` | 61:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static	int:Ae.P.P.P.P.Aw	c99	-
+block_extern	fp:P.F.P.An.P	gnu17	-
+block_extern	fp:Ae.Ac.P.Ad	gnu17	48:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+block_extern	fp:As.Ae.Aw.Ae.P	gnu17	48:error:variably modified type is not permitted here: `x2`
+block_extern	ip:Am.P.Af.Aw.P.F	gnu17	48:error:variably modified type is not permitted here: `x3`
+block_extern	fp:P.Ak.P	gnu17	48:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 56:warning:left operand of comma operator has no effect [-Wunused-value]
+block_extern	ip:P.P.Af.Aw.Aw	gnu17	48:error:variably modified type is not permitted here: `x5`
+block_extern	ip:Ad.Ak.P.Av.P.Ax	gnu17	51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 48:error:variably modified type is not permitted here: `x6` | 80:warning:left operand of comma operator has no effect [-Wunused-value]
+block_extern	ip:Av.Ae.Ae.P.Av.P.Af	gnu17	48:error:variably modified type is not permitted here: `x7`
+block_extern	fp:Ac.An.As.P.F.P	gnu17	-
+block_extern	ip:P.P.Aw.P.Am.Ad	gnu17	48:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 48:error:variably modified type is not permitted here: `x9`
+block_extern	fp:Ax.Ak.Ae	gnu17	49:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 49:error:variably modified type is not permitted here: `x10` | 64:warning:left operand of comma operator has no effect [-Wunused-value]
+block_extern	int:An.P.F.P.P.P.Av.An	gnu17	50:error:variably modified type is not permitted here: `x11`
+block_extern	int:P.Ae.P.Am.P.F.P.P	gnu17	-
+block_extern	int:P.As.P.Ak.P.F	gnu17	51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 78:warning:left operand of comma operator has no effect [-Wunused-value]
+block_extern	int:P.Am.An.P.An	gnu17	-
+block_extern	int:P.Ak.P.P.Af.Ad	gnu17	50:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 61:warning:left operand of comma operator has no effect [-Wunused-value]
+block_extern	ip:P.P.Af.P.An	gnu17	-
+block_extern	int:P.Ad.Ax.P.Av.Ae.P	gnu17	52:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 50:error:variably modified type is not permitted here: `x17`
+block_extern	int:P.Av.P.P.F.P.As	gnu17	50:error:variably modified type is not permitted here: `x18`
+block_extern	ip:P.F.P.Ac.P.Ax.P	gnu17	49:error:variably modified type is not permitted here: `x19`
+block_extern	int:Aw.Af.Ae.Av.Ac.Ad.Av	gnu17	50:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 50:error:variably modified type is not permitted here: `x20`
+block_extern	ip:Ax.P.P.F.P.P.P	gnu17	49:error:variably modified type is not permitted here: `x21`
+block_extern	ip:An.Ak.P.F.P	gnu17	51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 61:warning:left operand of comma operator has no effect [-Wunused-value]
+block_extern	int:Ae.P.P.P.P.Aw	gnu17	50:error:variably modified type is not permitted here: `x23`
+block_extern	fp:P.F.P.An.P	pedantic	64:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_extern	fp:Ae.Ac.P.Ad	pedantic	48:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+block_extern	fp:As.Ae.Aw.Ae.P	pedantic	48:error:variably modified type is not permitted here: `x2`
+block_extern	ip:Am.P.Af.Aw.P.F	pedantic	60:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 48:error:variably modified type is not permitted here: `x3`
+block_extern	fp:P.Ak.P	pedantic	48:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 56:warning:left operand of comma operator has no effect [-Wunused-value]
+block_extern	ip:P.P.Af.Aw.Aw	pedantic	55:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 48:error:variably modified type is not permitted here: `x5`
+block_extern	ip:Ad.Ak.P.Av.P.Ax	pedantic	51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 94:warning:'statement expression' is a GNU extension [-Wpedantic] | 48:error:variably modified type is not permitted here: `x6` | 80:warning:left operand of comma operator has no effect [-Wunused-value]
+block_extern	ip:Av.Ae.Ae.P.Av.P.Af	pedantic	73:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 48:error:variably modified type is not permitted here: `x7`
+block_extern	fp:Ac.An.As.P.F.P	pedantic	57:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_extern	ip:P.P.Aw.P.Am.Ad	pedantic	48:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 48:error:variably modified type is not permitted here: `x9`
+block_extern	fp:Ax.Ak.Ae	pedantic	53:warning:'statement expression' is a GNU extension [-Wpedantic] | 49:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 49:error:variably modified type is not permitted here: `x10` | 64:warning:left operand of comma operator has no effect [-Wunused-value]
+block_extern	int:An.P.F.P.P.P.Av.An	pedantic	60:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 76:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 50:error:variably modified type is not permitted here: `x11`
+block_extern	int:P.Ae.P.Am.P.F.P.P	pedantic	-
+block_extern	int:P.As.P.Ak.P.F	pedantic	51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 78:warning:left operand of comma operator has no effect [-Wunused-value]
+block_extern	int:P.Am.An.P.An	pedantic	63:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 68:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_extern	int:P.Ak.P.P.Af.Ad	pedantic	50:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 70:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 61:warning:left operand of comma operator has no effect [-Wunused-value]
+block_extern	ip:P.P.Af.P.An	pedantic	59:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 76:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_extern	int:P.Ad.Ax.P.Av.Ae.P	pedantic	84:warning:'statement expression' is a GNU extension [-Wpedantic] | 52:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 50:error:variably modified type is not permitted here: `x17`
+block_extern	int:P.Av.P.P.F.P.As	pedantic	50:error:variably modified type is not permitted here: `x18`
+block_extern	ip:P.F.P.Ac.P.Ax.P	pedantic	72:warning:'statement expression' is a GNU extension [-Wpedantic] | 49:error:variably modified type is not permitted here: `x19`
+block_extern	int:Aw.Af.Ae.Av.Ac.Ad.Av	pedantic	50:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 58:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 50:error:variably modified type is not permitted here: `x20`
+block_extern	ip:Ax.P.P.F.P.P.P	pedantic	59:warning:'statement expression' is a GNU extension [-Wpedantic] | 49:error:variably modified type is not permitted here: `x21`
+block_extern	ip:An.Ak.P.F.P	pedantic	51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 56:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 61:warning:left operand of comma operator has no effect [-Wunused-value]
+block_extern	int:Ae.P.P.P.P.Aw	pedantic	50:error:variably modified type is not permitted here: `x23`
+block_extern	fp:P.F.P.An.P	c99	48:error:variably modified type is not permitted here: `x0`
+block_extern	fp:Ae.Ac.P.Ad	c99	48:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+block_extern	fp:As.Ae.Aw.Ae.P	c99	48:error:variably modified type is not permitted here: `x2`
+block_extern	ip:Am.P.Af.Aw.P.F	c99	48:error:variably modified type is not permitted here: `x3`
+block_extern	fp:P.Ak.P	c99	48:error:variably modified type is not permitted here: `x4` | 56:warning:left operand of comma operator has no effect [-Wunused-value]
+block_extern	ip:P.P.Af.Aw.Aw	c99	48:error:variably modified type is not permitted here: `x5`
+block_extern	ip:Ad.Ak.P.Av.P.Ax	c99	51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 48:error:variably modified type is not permitted here: `x6` | 80:warning:left operand of comma operator has no effect [-Wunused-value]
+block_extern	ip:Av.Ae.Ae.P.Av.P.Af	c99	48:error:variably modified type is not permitted here: `x7`
+block_extern	fp:Ac.An.As.P.F.P	c99	48:error:variably modified type is not permitted here: `x8`
+block_extern	ip:P.P.Aw.P.Am.Ad	c99	48:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 48:error:variably modified type is not permitted here: `x9`
+block_extern	fp:Ax.Ak.Ae	c99	49:error:variably modified type is not permitted here: `x10` | 64:warning:left operand of comma operator has no effect [-Wunused-value]
+block_extern	int:An.P.F.P.P.P.Av.An	c99	50:error:variably modified type is not permitted here: `x11`
+block_extern	int:P.Ae.P.Am.P.F.P.P	c99	-
+block_extern	int:P.As.P.Ak.P.F	c99	50:error:variably modified type is not permitted here: `x13` | 78:warning:left operand of comma operator has no effect [-Wunused-value]
+block_extern	int:P.Am.An.P.An	c99	50:error:variably modified type is not permitted here: `x14`
+block_extern	int:P.Ak.P.P.Af.Ad	c99	50:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 50:error:variably modified type is not permitted here: `x15` | 61:warning:left operand of comma operator has no effect [-Wunused-value]
+block_extern	ip:P.P.Af.P.An	c99	49:error:variably modified type is not permitted here: `x16`
+block_extern	int:P.Ad.Ax.P.Av.Ae.P	c99	52:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 50:error:variably modified type is not permitted here: `x17`
+block_extern	int:P.Av.P.P.F.P.As	c99	50:error:variably modified type is not permitted here: `x18`
+block_extern	ip:P.F.P.Ac.P.Ax.P	c99	49:error:variably modified type is not permitted here: `x19`
+block_extern	int:Aw.Af.Ae.Av.Ac.Ad.Av	c99	50:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 50:error:variably modified type is not permitted here: `x20`
+block_extern	ip:Ax.P.P.F.P.P.P	c99	-
+block_extern	ip:An.Ak.P.F.P	c99	-
+block_extern	int:Ae.P.P.P.P.Aw	c99	-
+block_register	fp:P.F.P.An.P	gnu17	-
+block_register	fp:Ae.Ac.P.Ad	gnu17	-
+block_register	fp:As.Ae.Aw.Ae.P	gnu17	-
+block_register	ip:Am.P.Af.Aw.P.F	gnu17	-
+block_register	fp:P.Ak.P	gnu17	58:warning:left operand of comma operator has no effect [-Wunused-value]
+block_register	ip:P.P.Af.Aw.Aw	gnu17	-
+block_register	ip:Ad.Ak.P.Av.P.Ax	gnu17	82:warning:left operand of comma operator has no effect [-Wunused-value]
+block_register	ip:Av.Ae.Ae.P.Av.P.Af	gnu17	-
+block_register	fp:Ac.An.As.P.F.P	gnu17	-
+block_register	ip:P.P.Aw.P.Am.Ad	gnu17	-
+block_register	fp:Ax.Ak.Ae	gnu17	66:warning:left operand of comma operator has no effect [-Wunused-value]
+block_register	int:An.P.F.P.P.P.Av.An	gnu17	-
+block_register	int:P.Ae.P.Am.P.F.P.P	gnu17	-
+block_register	int:P.As.P.Ak.P.F	gnu17	80:warning:left operand of comma operator has no effect [-Wunused-value]
+block_register	int:P.Am.An.P.An	gnu17	-
+block_register	int:P.Ak.P.P.Af.Ad	gnu17	63:warning:left operand of comma operator has no effect [-Wunused-value]
+block_register	ip:P.P.Af.P.An	gnu17	-
+block_register	int:P.Ad.Ax.P.Av.Ae.P	gnu17	-
+block_register	int:P.Av.P.P.F.P.As	gnu17	-
+block_register	ip:P.F.P.Ac.P.Ax.P	gnu17	-
+block_register	int:Aw.Af.Ae.Av.Ac.Ad.Av	gnu17	-
+block_register	ip:Ax.P.P.F.P.P.P	gnu17	-
+block_register	ip:An.Ak.P.F.P	gnu17	63:warning:left operand of comma operator has no effect [-Wunused-value]
+block_register	int:Ae.P.P.P.P.Aw	gnu17	-
+block_register	fp:P.F.P.An.P	pedantic	66:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_register	fp:Ae.Ac.P.Ad	pedantic	-
+block_register	fp:As.Ae.Aw.Ae.P	pedantic	-
+block_register	ip:Am.P.Af.Aw.P.F	pedantic	62:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_register	fp:P.Ak.P	pedantic	58:warning:left operand of comma operator has no effect [-Wunused-value]
+block_register	ip:P.P.Af.Aw.Aw	pedantic	57:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_register	ip:Ad.Ak.P.Av.P.Ax	pedantic	96:warning:'statement expression' is a GNU extension [-Wpedantic] | 82:warning:left operand of comma operator has no effect [-Wunused-value]
+block_register	ip:Av.Ae.Ae.P.Av.P.Af	pedantic	75:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_register	fp:Ac.An.As.P.F.P	pedantic	59:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_register	ip:P.P.Aw.P.Am.Ad	pedantic	-
+block_register	fp:Ax.Ak.Ae	pedantic	55:warning:'statement expression' is a GNU extension [-Wpedantic] | 66:warning:left operand of comma operator has no effect [-Wunused-value]
+block_register	int:An.P.F.P.P.P.Av.An	pedantic	62:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 78:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_register	int:P.Ae.P.Am.P.F.P.P	pedantic	-
+block_register	int:P.As.P.Ak.P.F	pedantic	80:warning:left operand of comma operator has no effect [-Wunused-value]
+block_register	int:P.Am.An.P.An	pedantic	65:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 70:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_register	int:P.Ak.P.P.Af.Ad	pedantic	72:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 63:warning:left operand of comma operator has no effect [-Wunused-value]
+block_register	ip:P.P.Af.P.An	pedantic	61:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 78:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_register	int:P.Ad.Ax.P.Av.Ae.P	pedantic	86:warning:'statement expression' is a GNU extension [-Wpedantic]
+block_register	int:P.Av.P.P.F.P.As	pedantic	-
+block_register	ip:P.F.P.Ac.P.Ax.P	pedantic	74:warning:'statement expression' is a GNU extension [-Wpedantic]
+block_register	int:Aw.Af.Ae.Av.Ac.Ad.Av	pedantic	60:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_register	ip:Ax.P.P.F.P.P.P	pedantic	61:warning:'statement expression' is a GNU extension [-Wpedantic]
+block_register	ip:An.Ak.P.F.P	pedantic	58:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 63:warning:left operand of comma operator has no effect [-Wunused-value]
+block_register	int:Ae.P.P.P.P.Aw	pedantic	-
+block_register	fp:P.F.P.An.P	c99	-
+block_register	fp:Ae.Ac.P.Ad	c99	-
+block_register	fp:As.Ae.Aw.Ae.P	c99	-
+block_register	ip:Am.P.Af.Aw.P.F	c99	-
+block_register	fp:P.Ak.P	c99	58:warning:left operand of comma operator has no effect [-Wunused-value]
+block_register	ip:P.P.Af.Aw.Aw	c99	-
+block_register	ip:Ad.Ak.P.Av.P.Ax	c99	82:warning:left operand of comma operator has no effect [-Wunused-value]
+block_register	ip:Av.Ae.Ae.P.Av.P.Af	c99	-
+block_register	fp:Ac.An.As.P.F.P	c99	-
+block_register	ip:P.P.Aw.P.Am.Ad	c99	-
+block_register	fp:Ax.Ak.Ae	c99	66:warning:left operand of comma operator has no effect [-Wunused-value]
+block_register	int:An.P.F.P.P.P.Av.An	c99	-
+block_register	int:P.Ae.P.Am.P.F.P.P	c99	-
+block_register	int:P.As.P.Ak.P.F	c99	80:warning:left operand of comma operator has no effect [-Wunused-value]
+block_register	int:P.Am.An.P.An	c99	-
+block_register	int:P.Ak.P.P.Af.Ad	c99	63:warning:left operand of comma operator has no effect [-Wunused-value]
+block_register	ip:P.P.Af.P.An	c99	-
+block_register	int:P.Ad.Ax.P.Av.Ae.P	c99	-
+block_register	int:P.Av.P.P.F.P.As	c99	-
+block_register	ip:P.F.P.Ac.P.Ax.P	c99	-
+block_register	int:Aw.Af.Ae.Av.Ac.Ad.Av	c99	-
+block_register	ip:Ax.P.P.F.P.P.P	c99	-
+block_register	ip:An.Ak.P.F.P	c99	63:warning:left operand of comma operator has no effect [-Wunused-value]
+block_register	int:Ae.P.P.P.P.Aw	c99	-
+block_typedef	fp:P.F.P.An.P	gnu17	-
+block_typedef	fp:Ae.Ac.P.Ad	gnu17	-
+block_typedef	fp:As.Ae.Aw.Ae.P	gnu17	-
+block_typedef	ip:Am.P.Af.Aw.P.F	gnu17	-
+block_typedef	fp:P.Ak.P	gnu17	57:warning:left operand of comma operator has no effect [-Wunused-value]
+block_typedef	ip:P.P.Af.Aw.Aw	gnu17	-
+block_typedef	ip:Ad.Ak.P.Av.P.Ax	gnu17	81:warning:left operand of comma operator has no effect [-Wunused-value]
+block_typedef	ip:Av.Ae.Ae.P.Av.P.Af	gnu17	-
+block_typedef	fp:Ac.An.As.P.F.P	gnu17	-
+block_typedef	ip:P.P.Aw.P.Am.Ad	gnu17	-
+block_typedef	fp:Ax.Ak.Ae	gnu17	65:warning:left operand of comma operator has no effect [-Wunused-value]
+block_typedef	int:An.P.F.P.P.P.Av.An	gnu17	-
+block_typedef	int:P.Ae.P.Am.P.F.P.P	gnu17	-
+block_typedef	int:P.As.P.Ak.P.F	gnu17	79:warning:left operand of comma operator has no effect [-Wunused-value]
+block_typedef	int:P.Am.An.P.An	gnu17	-
+block_typedef	int:P.Ak.P.P.Af.Ad	gnu17	62:warning:left operand of comma operator has no effect [-Wunused-value]
+block_typedef	ip:P.P.Af.P.An	gnu17	-
+block_typedef	int:P.Ad.Ax.P.Av.Ae.P	gnu17	-
+block_typedef	int:P.Av.P.P.F.P.As	gnu17	-
+block_typedef	ip:P.F.P.Ac.P.Ax.P	gnu17	-
+block_typedef	int:Aw.Af.Ae.Av.Ac.Ad.Av	gnu17	-
+block_typedef	ip:Ax.P.P.F.P.P.P	gnu17	-
+block_typedef	ip:An.Ak.P.F.P	gnu17	62:warning:left operand of comma operator has no effect [-Wunused-value]
+block_typedef	int:Ae.P.P.P.P.Aw	gnu17	-
+block_typedef	fp:P.F.P.An.P	pedantic	65:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_typedef	fp:Ae.Ac.P.Ad	pedantic	-
+block_typedef	fp:As.Ae.Aw.Ae.P	pedantic	-
+block_typedef	ip:Am.P.Af.Aw.P.F	pedantic	61:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_typedef	fp:P.Ak.P	pedantic	57:warning:left operand of comma operator has no effect [-Wunused-value]
+block_typedef	ip:P.P.Af.Aw.Aw	pedantic	56:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_typedef	ip:Ad.Ak.P.Av.P.Ax	pedantic	95:warning:'statement expression' is a GNU extension [-Wpedantic] | 81:warning:left operand of comma operator has no effect [-Wunused-value]
+block_typedef	ip:Av.Ae.Ae.P.Av.P.Af	pedantic	74:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_typedef	fp:Ac.An.As.P.F.P	pedantic	58:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_typedef	ip:P.P.Aw.P.Am.Ad	pedantic	-
+block_typedef	fp:Ax.Ak.Ae	pedantic	54:warning:'statement expression' is a GNU extension [-Wpedantic] | 65:warning:left operand of comma operator has no effect [-Wunused-value]
+block_typedef	int:An.P.F.P.P.P.Av.An	pedantic	61:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 77:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_typedef	int:P.Ae.P.Am.P.F.P.P	pedantic	-
+block_typedef	int:P.As.P.Ak.P.F	pedantic	79:warning:left operand of comma operator has no effect [-Wunused-value]
+block_typedef	int:P.Am.An.P.An	pedantic	64:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 69:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_typedef	int:P.Ak.P.P.Af.Ad	pedantic	71:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 62:warning:left operand of comma operator has no effect [-Wunused-value]
+block_typedef	ip:P.P.Af.P.An	pedantic	60:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 77:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_typedef	int:P.Ad.Ax.P.Av.Ae.P	pedantic	85:warning:'statement expression' is a GNU extension [-Wpedantic]
+block_typedef	int:P.Av.P.P.F.P.As	pedantic	-
+block_typedef	ip:P.F.P.Ac.P.Ax.P	pedantic	73:warning:'statement expression' is a GNU extension [-Wpedantic]
+block_typedef	int:Aw.Af.Ae.Av.Ac.Ad.Av	pedantic	59:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_typedef	ip:Ax.P.P.F.P.P.P	pedantic	60:warning:'statement expression' is a GNU extension [-Wpedantic]
+block_typedef	ip:An.Ak.P.F.P	pedantic	57:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 62:warning:left operand of comma operator has no effect [-Wunused-value]
+block_typedef	int:Ae.P.P.P.P.Aw	pedantic	-
+block_typedef	fp:P.F.P.An.P	c99	-
+block_typedef	fp:Ae.Ac.P.Ad	c99	-
+block_typedef	fp:As.Ae.Aw.Ae.P	c99	-
+block_typedef	ip:Am.P.Af.Aw.P.F	c99	-
+block_typedef	fp:P.Ak.P	c99	57:warning:left operand of comma operator has no effect [-Wunused-value]
+block_typedef	ip:P.P.Af.Aw.Aw	c99	-
+block_typedef	ip:Ad.Ak.P.Av.P.Ax	c99	81:warning:left operand of comma operator has no effect [-Wunused-value]
+block_typedef	ip:Av.Ae.Ae.P.Av.P.Af	c99	-
+block_typedef	fp:Ac.An.As.P.F.P	c99	-
+block_typedef	ip:P.P.Aw.P.Am.Ad	c99	-
+block_typedef	fp:Ax.Ak.Ae	c99	65:warning:left operand of comma operator has no effect [-Wunused-value]
+block_typedef	int:An.P.F.P.P.P.Av.An	c99	-
+block_typedef	int:P.Ae.P.Am.P.F.P.P	c99	-
+block_typedef	int:P.As.P.Ak.P.F	c99	79:warning:left operand of comma operator has no effect [-Wunused-value]
+block_typedef	int:P.Am.An.P.An	c99	-
+block_typedef	int:P.Ak.P.P.Af.Ad	c99	62:warning:left operand of comma operator has no effect [-Wunused-value]
+block_typedef	ip:P.P.Af.P.An	c99	-
+block_typedef	int:P.Ad.Ax.P.Av.Ae.P	c99	-
+block_typedef	int:P.Av.P.P.F.P.As	c99	-
+block_typedef	ip:P.F.P.Ac.P.Ax.P	c99	-
+block_typedef	int:Aw.Af.Ae.Av.Ac.Ad.Av	c99	-
+block_typedef	ip:Ax.P.P.F.P.P.P	c99	-
+block_typedef	ip:An.Ak.P.F.P	c99	62:warning:left operand of comma operator has no effect [-Wunused-value]
+block_typedef	int:Ae.P.P.P.P.Aw	c99	-
+block_thread	fp:P.F.P.An.P	gnu17	-
+block_thread	fp:Ae.Ac.P.Ad	gnu17	62:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+block_thread	fp:As.Ae.Aw.Ae.P	gnu17	-
+block_thread	ip:Am.P.Af.Aw.P.F	gnu17	-
+block_thread	fp:P.Ak.P	gnu17	70:warning:left operand of comma operator has no effect [-Wunused-value]
+block_thread	ip:P.P.Af.Aw.Aw	gnu17	-
+block_thread	ip:Ad.Ak.P.Av.P.Ax	gnu17	65:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 65:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 94:warning:left operand of comma operator has no effect [-Wunused-value]
+block_thread	ip:Av.Ae.Ae.P.Av.P.Af	gnu17	-
+block_thread	fp:Ac.An.As.P.F.P	gnu17	-
+block_thread	ip:P.P.Aw.P.Am.Ad	gnu17	-
+block_thread	fp:Ax.Ak.Ae	gnu17	63:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 78:warning:left operand of comma operator has no effect [-Wunused-value]
+block_thread	int:An.P.F.P.P.P.Av.An	gnu17	-
+block_thread	int:P.Ae.P.Am.P.F.P.P	gnu17	-
+block_thread	int:P.As.P.Ak.P.F	gnu17	92:warning:left operand of comma operator has no effect [-Wunused-value]
+block_thread	int:P.Am.An.P.An	gnu17	-
+block_thread	int:P.Ak.P.P.Af.Ad	gnu17	75:warning:left operand of comma operator has no effect [-Wunused-value]
+block_thread	ip:P.P.Af.P.An	gnu17	-
+block_thread	int:P.Ad.Ax.P.Av.Ae.P	gnu17	-
+block_thread	int:P.Av.P.P.F.P.As	gnu17	-
+block_thread	ip:P.F.P.Ac.P.Ax.P	gnu17	-
+block_thread	int:Aw.Af.Ae.Av.Ac.Ad.Av	gnu17	64:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+block_thread	ip:Ax.P.P.F.P.P.P	gnu17	-
+block_thread	ip:An.Ak.P.F.P	gnu17	65:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 75:warning:left operand of comma operator has no effect [-Wunused-value]
+block_thread	int:Ae.P.P.P.P.Aw	gnu17	-
+block_thread	fp:P.F.P.An.P	pedantic	78:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_thread	fp:Ae.Ac.P.Ad	pedantic	62:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+block_thread	fp:As.Ae.Aw.Ae.P	pedantic	-
+block_thread	ip:Am.P.Af.Aw.P.F	pedantic	74:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_thread	fp:P.Ak.P	pedantic	70:warning:left operand of comma operator has no effect [-Wunused-value]
+block_thread	ip:P.P.Af.Aw.Aw	pedantic	69:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_thread	ip:Ad.Ak.P.Av.P.Ax	pedantic	65:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 65:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 108:warning:'statement expression' is a GNU extension [-Wpedantic] | 94:warning:left operand of comma operator has no effect [-Wunused-value]
+block_thread	ip:Av.Ae.Ae.P.Av.P.Af	pedantic	87:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_thread	fp:Ac.An.As.P.F.P	pedantic	71:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_thread	ip:P.P.Aw.P.Am.Ad	pedantic	-
+block_thread	fp:Ax.Ak.Ae	pedantic	67:warning:'statement expression' is a GNU extension [-Wpedantic] | 63:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 78:warning:left operand of comma operator has no effect [-Wunused-value]
+block_thread	int:An.P.F.P.P.P.Av.An	pedantic	74:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 90:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_thread	int:P.Ae.P.Am.P.F.P.P	pedantic	-
+block_thread	int:P.As.P.Ak.P.F	pedantic	92:warning:left operand of comma operator has no effect [-Wunused-value]
+block_thread	int:P.Am.An.P.An	pedantic	77:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 82:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_thread	int:P.Ak.P.P.Af.Ad	pedantic	84:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 75:warning:left operand of comma operator has no effect [-Wunused-value]
+block_thread	ip:P.P.Af.P.An	pedantic	73:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 90:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_thread	int:P.Ad.Ax.P.Av.Ae.P	pedantic	98:warning:'statement expression' is a GNU extension [-Wpedantic]
+block_thread	int:P.Av.P.P.F.P.As	pedantic	-
+block_thread	ip:P.F.P.Ac.P.Ax.P	pedantic	86:warning:'statement expression' is a GNU extension [-Wpedantic]
+block_thread	int:Aw.Af.Ae.Av.Ac.Ad.Av	pedantic	64:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 72:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_thread	ip:Ax.P.P.F.P.P.P	pedantic	73:warning:'statement expression' is a GNU extension [-Wpedantic]
+block_thread	ip:An.Ak.P.F.P	pedantic	65:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 70:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 75:warning:left operand of comma operator has no effect [-Wunused-value]
+block_thread	int:Ae.P.P.P.P.Aw	pedantic	-
+block_thread	fp:P.F.P.An.P	c99	-
+block_thread	fp:Ae.Ac.P.Ad	c99	62:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+block_thread	fp:As.Ae.Aw.Ae.P	c99	-
+block_thread	ip:Am.P.Af.Aw.P.F	c99	-
+block_thread	fp:P.Ak.P	c99	70:warning:left operand of comma operator has no effect [-Wunused-value]
+block_thread	ip:P.P.Af.Aw.Aw	c99	-
+block_thread	ip:Ad.Ak.P.Av.P.Ax	c99	65:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 94:warning:left operand of comma operator has no effect [-Wunused-value]
+block_thread	ip:Av.Ae.Ae.P.Av.P.Af	c99	-
+block_thread	fp:Ac.An.As.P.F.P	c99	-
+block_thread	ip:P.P.Aw.P.Am.Ad	c99	-
+block_thread	fp:Ax.Ak.Ae	c99	78:warning:left operand of comma operator has no effect [-Wunused-value]
+block_thread	int:An.P.F.P.P.P.Av.An	c99	-
+block_thread	int:P.Ae.P.Am.P.F.P.P	c99	-
+block_thread	int:P.As.P.Ak.P.F	c99	92:warning:left operand of comma operator has no effect [-Wunused-value]
+block_thread	int:P.Am.An.P.An	c99	-
+block_thread	int:P.Ak.P.P.Af.Ad	c99	75:warning:left operand of comma operator has no effect [-Wunused-value]
+block_thread	ip:P.P.Af.P.An	c99	-
+block_thread	int:P.Ad.Ax.P.Av.Ae.P	c99	-
+block_thread	int:P.Av.P.P.F.P.As	c99	-
+block_thread	ip:P.F.P.Ac.P.Ax.P	c99	-
+block_thread	int:Aw.Af.Ae.Av.Ac.Ad.Av	c99	64:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+block_thread	ip:Ax.P.P.F.P.P.P	c99	-
+block_thread	ip:An.Ak.P.F.P	c99	75:warning:left operand of comma operator has no effect [-Wunused-value]
+block_thread	int:Ae.P.P.P.P.Aw	c99	-
+block_init	fp:P.F.P.An.P	gnu17	-
+block_init	fp:Ae.Ac.P.Ad	gnu17	-
+block_init	fp:As.Ae.Aw.Ae.P	gnu17	74:error:initializer cannot initialize this object
+block_init	ip:Am.P.Af.Aw.P.F	gnu17	-
+block_init	fp:P.Ak.P	gnu17	49:warning:left operand of comma operator has no effect [-Wunused-value]
+block_init	ip:P.P.Af.Aw.Aw	gnu17	-
+block_init	ip:Ad.Ak.P.Av.P.Ax	gnu17	99:error:initializer cannot initialize this object | 73:warning:left operand of comma operator has no effect [-Wunused-value]
+block_init	ip:Av.Ae.Ae.P.Av.P.Af	gnu17	84:error:initializer cannot initialize this object
+block_init	fp:Ac.An.As.P.F.P	gnu17	-
+block_init	ip:P.P.Aw.P.Am.Ad	gnu17	-
+block_init	fp:Ax.Ak.Ae	gnu17	71:error:initializer cannot initialize this object | 57:warning:left operand of comma operator has no effect [-Wunused-value]
+block_init	int:An.P.F.P.P.P.Av.An	gnu17	-
+block_init	int:P.Ae.P.Am.P.F.P.P	gnu17	-
+block_init	int:P.As.P.Ak.P.F	gnu17	71:warning:left operand of comma operator has no effect [-Wunused-value]
+block_init	int:P.Am.An.P.An	gnu17	-
+block_init	int:P.Ak.P.P.Af.Ad	gnu17	54:warning:left operand of comma operator has no effect [-Wunused-value]
+block_init	ip:P.P.Af.P.An	gnu17	-
+block_init	int:P.Ad.Ax.P.Av.Ae.P	gnu17	-
+block_init	int:P.Av.P.P.F.P.As	gnu17	-
+block_init	ip:P.F.P.Ac.P.Ax.P	gnu17	-
+block_init	int:Aw.Af.Ae.Av.Ac.Ad.Av	gnu17	108:error:initializer cannot initialize this object
+block_init	ip:Ax.P.P.F.P.P.P	gnu17	71:error:initializer cannot initialize this object
+block_init	ip:An.Ak.P.F.P	gnu17	71:error:initializer cannot initialize this object | 54:warning:left operand of comma operator has no effect [-Wunused-value]
+block_init	int:Ae.P.P.P.P.Aw	gnu17	-
+block_init	fp:P.F.P.An.P	pedantic	57:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_init	fp:Ae.Ac.P.Ad	pedantic	-
+block_init	fp:As.Ae.Aw.Ae.P	pedantic	74:error:initializer cannot initialize this object
+block_init	ip:Am.P.Af.Aw.P.F	pedantic	53:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_init	fp:P.Ak.P	pedantic	49:warning:left operand of comma operator has no effect [-Wunused-value]
+block_init	ip:P.P.Af.Aw.Aw	pedantic	48:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_init	ip:Ad.Ak.P.Av.P.Ax	pedantic	87:warning:'statement expression' is a GNU extension [-Wpedantic] | 99:error:initializer cannot initialize this object | 73:warning:left operand of comma operator has no effect [-Wunused-value]
+block_init	ip:Av.Ae.Ae.P.Av.P.Af	pedantic	66:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 84:error:initializer cannot initialize this object
+block_init	fp:Ac.An.As.P.F.P	pedantic	50:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_init	ip:P.P.Aw.P.Am.Ad	pedantic	-
+block_init	fp:Ax.Ak.Ae	pedantic	46:warning:'statement expression' is a GNU extension [-Wpedantic] | 71:error:initializer cannot initialize this object | 57:warning:left operand of comma operator has no effect [-Wunused-value]
+block_init	int:An.P.F.P.P.P.Av.An	pedantic	53:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 69:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_init	int:P.Ae.P.Am.P.F.P.P	pedantic	-
+block_init	int:P.As.P.Ak.P.F	pedantic	71:warning:left operand of comma operator has no effect [-Wunused-value]
+block_init	int:P.Am.An.P.An	pedantic	56:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 61:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_init	int:P.Ak.P.P.Af.Ad	pedantic	63:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 54:warning:left operand of comma operator has no effect [-Wunused-value]
+block_init	ip:P.P.Af.P.An	pedantic	52:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 69:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_init	int:P.Ad.Ax.P.Av.Ae.P	pedantic	77:warning:'statement expression' is a GNU extension [-Wpedantic]
+block_init	int:P.Av.P.P.F.P.As	pedantic	-
+block_init	ip:P.F.P.Ac.P.Ax.P	pedantic	65:warning:'statement expression' is a GNU extension [-Wpedantic]
+block_init	int:Aw.Af.Ae.Av.Ac.Ad.Av	pedantic	51:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 108:error:initializer cannot initialize this object
+block_init	ip:Ax.P.P.F.P.P.P	pedantic	52:warning:'statement expression' is a GNU extension [-Wpedantic] | 71:error:initializer cannot initialize this object
+block_init	ip:An.Ak.P.F.P	pedantic	49:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 71:error:initializer cannot initialize this object | 54:warning:left operand of comma operator has no effect [-Wunused-value]
+block_init	int:Ae.P.P.P.P.Aw	pedantic	-
+block_init	fp:P.F.P.An.P	c99	-
+block_init	fp:Ae.Ac.P.Ad	c99	-
+block_init	fp:As.Ae.Aw.Ae.P	c99	74:error:initializer cannot initialize this object
+block_init	ip:Am.P.Af.Aw.P.F	c99	-
+block_init	fp:P.Ak.P	c99	49:warning:left operand of comma operator has no effect [-Wunused-value]
+block_init	ip:P.P.Af.Aw.Aw	c99	-
+block_init	ip:Ad.Ak.P.Av.P.Ax	c99	99:error:initializer cannot initialize this object | 73:warning:left operand of comma operator has no effect [-Wunused-value]
+block_init	ip:Av.Ae.Ae.P.Av.P.Af	c99	84:error:initializer cannot initialize this object
+block_init	fp:Ac.An.As.P.F.P	c99	78:error:initializer cannot initialize this object
+block_init	ip:P.P.Aw.P.Am.Ad	c99	-
+block_init	fp:Ax.Ak.Ae	c99	71:error:initializer cannot initialize this object | 57:warning:left operand of comma operator has no effect [-Wunused-value]
+block_init	int:An.P.F.P.P.P.Av.An	c99	75:error:initializer cannot initialize this object
+block_init	int:P.Ae.P.Am.P.F.P.P	c99	-
+block_init	int:P.As.P.Ak.P.F	c99	71:warning:left operand of comma operator has no effect [-Wunused-value]
+block_init	int:P.Am.An.P.An	c99	-
+block_init	int:P.Ak.P.P.Af.Ad	c99	54:warning:left operand of comma operator has no effect [-Wunused-value]
+block_init	ip:P.P.Af.P.An	c99	-
+block_init	int:P.Ad.Ax.P.Av.Ae.P	c99	-
+block_init	int:P.Av.P.P.F.P.As	c99	-
+block_init	ip:P.F.P.Ac.P.Ax.P	c99	-
+block_init	int:Aw.Af.Ae.Av.Ac.Ad.Av	c99	108:error:initializer cannot initialize this object
+block_init	ip:Ax.P.P.F.P.P.P	c99	71:error:initializer cannot initialize this object
+block_init	ip:An.Ak.P.F.P	c99	71:error:initializer cannot initialize this object | 54:warning:left operand of comma operator has no effect [-Wunused-value]
+block_init	int:Ae.P.P.P.P.Aw	c99	-
+block_static_init	fp:P.F.P.An.P	gnu17	-
+block_static_init	fp:Ae.Ac.P.Ad	gnu17	48:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+block_static_init	fp:As.Ae.Aw.Ae.P	gnu17	48:error:variably modified type is not permitted here: `x2` | 81:error:initializer cannot initialize this object
+block_static_init	ip:Am.P.Af.Aw.P.F	gnu17	-
+block_static_init	fp:P.Ak.P	gnu17	56:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static_init	ip:P.P.Af.Aw.Aw	gnu17	-
+block_static_init	ip:Ad.Ak.P.Av.P.Ax	gnu17	51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 80:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static_init	ip:Av.Ae.Ae.P.Av.P.Af	gnu17	48:error:variably modified type is not permitted here: `x7` | 91:error:initializer cannot initialize this object
+block_static_init	fp:Ac.An.As.P.F.P	gnu17	-
+block_static_init	ip:P.P.Aw.P.Am.Ad	gnu17	-
+block_static_init	fp:Ax.Ak.Ae	gnu17	49:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 49:error:variably modified type is not permitted here: `x10` | 78:error:initializer cannot initialize this object | 64:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static_init	int:An.P.F.P.P.P.Av.An	gnu17	-
+block_static_init	int:P.Ae.P.Am.P.F.P.P	gnu17	-
+block_static_init	int:P.As.P.Ak.P.F	gnu17	78:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static_init	int:P.Am.An.P.An	gnu17	-
+block_static_init	int:P.Ak.P.P.Af.Ad	gnu17	61:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static_init	ip:P.P.Af.P.An	gnu17	-
+block_static_init	int:P.Ad.Ax.P.Av.Ae.P	gnu17	-
+block_static_init	int:P.Av.P.P.F.P.As	gnu17	-
+block_static_init	ip:P.F.P.Ac.P.Ax.P	gnu17	-
+block_static_init	int:Aw.Af.Ae.Av.Ac.Ad.Av	gnu17	50:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 50:error:variably modified type is not permitted here: `x20` | 115:error:initializer cannot initialize this object
+block_static_init	ip:Ax.P.P.F.P.P.P	gnu17	49:error:variably modified type is not permitted here: `x21` | 78:error:initializer cannot initialize this object
+block_static_init	ip:An.Ak.P.F.P	gnu17	51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 61:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static_init	int:Ae.P.P.P.P.Aw	gnu17	-
+block_static_init	fp:P.F.P.An.P	pedantic	64:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_static_init	fp:Ae.Ac.P.Ad	pedantic	48:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+block_static_init	fp:As.Ae.Aw.Ae.P	pedantic	48:error:variably modified type is not permitted here: `x2` | 81:error:initializer cannot initialize this object
+block_static_init	ip:Am.P.Af.Aw.P.F	pedantic	60:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_static_init	fp:P.Ak.P	pedantic	56:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static_init	ip:P.P.Af.Aw.Aw	pedantic	55:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_static_init	ip:Ad.Ak.P.Av.P.Ax	pedantic	51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 94:warning:'statement expression' is a GNU extension [-Wpedantic] | 80:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static_init	ip:Av.Ae.Ae.P.Av.P.Af	pedantic	73:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 48:error:variably modified type is not permitted here: `x7` | 91:error:initializer cannot initialize this object
+block_static_init	fp:Ac.An.As.P.F.P	pedantic	57:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_static_init	ip:P.P.Aw.P.Am.Ad	pedantic	-
+block_static_init	fp:Ax.Ak.Ae	pedantic	53:warning:'statement expression' is a GNU extension [-Wpedantic] | 49:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 49:error:variably modified type is not permitted here: `x10` | 78:error:initializer cannot initialize this object | 64:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static_init	int:An.P.F.P.P.P.Av.An	pedantic	60:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 76:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_static_init	int:P.Ae.P.Am.P.F.P.P	pedantic	-
+block_static_init	int:P.As.P.Ak.P.F	pedantic	78:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static_init	int:P.Am.An.P.An	pedantic	63:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 68:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_static_init	int:P.Ak.P.P.Af.Ad	pedantic	70:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 61:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static_init	ip:P.P.Af.P.An	pedantic	59:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 76:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_static_init	int:P.Ad.Ax.P.Av.Ae.P	pedantic	84:warning:'statement expression' is a GNU extension [-Wpedantic]
+block_static_init	int:P.Av.P.P.F.P.As	pedantic	-
+block_static_init	ip:P.F.P.Ac.P.Ax.P	pedantic	72:warning:'statement expression' is a GNU extension [-Wpedantic]
+block_static_init	int:Aw.Af.Ae.Av.Ac.Ad.Av	pedantic	50:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 58:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 50:error:variably modified type is not permitted here: `x20` | 115:error:initializer cannot initialize this object
+block_static_init	ip:Ax.P.P.F.P.P.P	pedantic	59:warning:'statement expression' is a GNU extension [-Wpedantic] | 49:error:variably modified type is not permitted here: `x21` | 78:error:initializer cannot initialize this object
+block_static_init	ip:An.Ak.P.F.P	pedantic	51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 56:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 61:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static_init	int:Ae.P.P.P.P.Aw	pedantic	-
+block_static_init	fp:P.F.P.An.P	c99	-
+block_static_init	fp:Ae.Ac.P.Ad	c99	48:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+block_static_init	fp:As.Ae.Aw.Ae.P	c99	48:error:variably modified type is not permitted here: `x2` | 81:error:initializer cannot initialize this object
+block_static_init	ip:Am.P.Af.Aw.P.F	c99	-
+block_static_init	fp:P.Ak.P	c99	56:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static_init	ip:P.P.Af.Aw.Aw	c99	-
+block_static_init	ip:Ad.Ak.P.Av.P.Ax	c99	51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 48:error:variably modified type is not permitted here: `x6` | 106:error:initializer cannot initialize this object | 80:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static_init	ip:Av.Ae.Ae.P.Av.P.Af	c99	48:error:variably modified type is not permitted here: `x7` | 91:error:initializer cannot initialize this object
+block_static_init	fp:Ac.An.As.P.F.P	c99	48:error:variably modified type is not permitted here: `x8` | 85:error:initializer cannot initialize this object
+block_static_init	ip:P.P.Aw.P.Am.Ad	c99	-
+block_static_init	fp:Ax.Ak.Ae	c99	49:error:variably modified type is not permitted here: `x10` | 78:error:initializer cannot initialize this object | 64:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static_init	int:An.P.F.P.P.P.Av.An	c99	50:error:variably modified type is not permitted here: `x11` | 82:error:initializer cannot initialize this object
+block_static_init	int:P.Ae.P.Am.P.F.P.P	c99	-
+block_static_init	int:P.As.P.Ak.P.F	c99	78:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static_init	int:P.Am.An.P.An	c99	-
+block_static_init	int:P.Ak.P.P.Af.Ad	c99	61:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static_init	ip:P.P.Af.P.An	c99	-
+block_static_init	int:P.Ad.Ax.P.Av.Ae.P	c99	-
+block_static_init	int:P.Av.P.P.F.P.As	c99	-
+block_static_init	ip:P.F.P.Ac.P.Ax.P	c99	-
+block_static_init	int:Aw.Af.Ae.Av.Ac.Ad.Av	c99	50:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 50:error:variably modified type is not permitted here: `x20` | 115:error:initializer cannot initialize this object
+block_static_init	ip:Ax.P.P.F.P.P.P	c99	49:error:variably modified type is not permitted here: `x21` | 78:error:initializer cannot initialize this object
+block_static_init	ip:An.Ak.P.F.P	c99	49:error:variably modified type is not permitted here: `x22` | 78:error:initializer cannot initialize this object | 61:warning:left operand of comma operator has no effect [-Wunused-value]
+block_static_init	int:Ae.P.P.P.P.Aw	c99	-
+block_member	fp:P.F.P.An.P	gnu17	-
+block_member	fp:Ae.Ac.P.Ad	gnu17	59:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+block_member	fp:As.Ae.Aw.Ae.P	gnu17	60:error:fields must have a constant size: `x2`
+block_member	ip:Am.P.Af.Aw.P.F	gnu17	63:error:fields must have a constant size: `x3`
+block_member	fp:P.Ak.P	gnu17	59:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+block_member	ip:P.P.Af.Aw.Aw	gnu17	62:error:fields must have a constant size: `x5`
+block_member	ip:Ad.Ak.P.Av.P.Ax	gnu17	62:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 62:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 63:error:fields must have a constant size: `x6`
+block_member	ip:Av.Ae.Ae.P.Av.P.Af	gnu17	63:error:fields must have a constant size: `x7`
+block_member	fp:Ac.An.As.P.F.P	gnu17	-
+block_member	ip:P.P.Aw.P.Am.Ad	gnu17	59:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 64:error:fields must have a constant size: `x9`
+block_member	fp:Ax.Ak.Ae	gnu17	60:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 60:error:fields must have a constant size: `x10`
+block_member	int:An.P.F.P.P.P.Av.An	gnu17	67:error:fields must have a constant size: `x11`
+block_member	int:P.Ae.P.Am.P.F.P.P	gnu17	-
+block_member	int:P.As.P.Ak.P.F	gnu17	62:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+block_member	int:P.Am.An.P.An	gnu17	-
+block_member	int:P.Ak.P.P.Af.Ad	gnu17	61:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 62:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+block_member	ip:P.P.Af.P.An	gnu17	-
+block_member	int:P.Ad.Ax.P.Av.Ae.P	gnu17	63:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 66:error:fields must have a constant size: `x17`
+block_member	int:P.Av.P.P.F.P.As	gnu17	68:error:fields must have a constant size: `x18`
+block_member	ip:P.F.P.Ac.P.Ax.P	gnu17	67:error:fields must have a constant size: `x19`
+block_member	int:Aw.Af.Ae.Av.Ac.Ad.Av	gnu17	61:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 61:error:fields must have a constant size: `x20`
+block_member	ip:Ax.P.P.F.P.P.P	gnu17	66:error:fields must have a constant size: `x21`
+block_member	ip:An.Ak.P.F.P	gnu17	62:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+block_member	int:Ae.P.P.P.P.Aw	gnu17	66:error:fields must have a constant size: `x23`
+block_member	fp:P.F.P.An.P	pedantic	75:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_member	fp:Ae.Ac.P.Ad	pedantic	59:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+block_member	fp:As.Ae.Aw.Ae.P	pedantic	60:error:fields must have a constant size: `x2`
+block_member	ip:Am.P.Af.Aw.P.F	pedantic	71:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 63:error:fields must have a constant size: `x3`
+block_member	fp:P.Ak.P	pedantic	59:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+block_member	ip:P.P.Af.Aw.Aw	pedantic	66:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 62:error:fields must have a constant size: `x5`
+block_member	ip:Ad.Ak.P.Av.P.Ax	pedantic	62:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 62:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 63:error:fields must have a constant size: `x6` | 105:warning:'statement expression' is a GNU extension [-Wpedantic]
+block_member	ip:Av.Ae.Ae.P.Av.P.Af	pedantic	84:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 63:error:fields must have a constant size: `x7`
+block_member	fp:Ac.An.As.P.F.P	pedantic	68:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_member	ip:P.P.Aw.P.Am.Ad	pedantic	59:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 64:error:fields must have a constant size: `x9`
+block_member	fp:Ax.Ak.Ae	pedantic	64:warning:'statement expression' is a GNU extension [-Wpedantic] | 60:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 60:error:fields must have a constant size: `x10`
+block_member	int:An.P.F.P.P.P.Av.An	pedantic	71:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 87:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 67:error:fields must have a constant size: `x11`
+block_member	int:P.Ae.P.Am.P.F.P.P	pedantic	-
+block_member	int:P.As.P.Ak.P.F	pedantic	62:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+block_member	int:P.Am.An.P.An	pedantic	74:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 79:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_member	int:P.Ak.P.P.Af.Ad	pedantic	61:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 62:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 81:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_member	ip:P.P.Af.P.An	pedantic	70:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 87:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_member	int:P.Ad.Ax.P.Av.Ae.P	pedantic	95:warning:'statement expression' is a GNU extension [-Wpedantic] | 63:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 66:error:fields must have a constant size: `x17`
+block_member	int:P.Av.P.P.F.P.As	pedantic	68:error:fields must have a constant size: `x18`
+block_member	ip:P.F.P.Ac.P.Ax.P	pedantic	67:error:fields must have a constant size: `x19` | 83:warning:'statement expression' is a GNU extension [-Wpedantic]
+block_member	int:Aw.Af.Ae.Av.Ac.Ad.Av	pedantic	61:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 69:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 61:error:fields must have a constant size: `x20`
+block_member	ip:Ax.P.P.F.P.P.P	pedantic	66:error:fields must have a constant size: `x21` | 70:warning:'statement expression' is a GNU extension [-Wpedantic]
+block_member	ip:An.Ak.P.F.P	pedantic	62:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 67:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+block_member	int:Ae.P.P.P.P.Aw	pedantic	66:error:fields must have a constant size: `x23`
+block_member	fp:P.F.P.An.P	c99	64:error:fields must have a constant size: `x0`
+block_member	fp:Ae.Ac.P.Ad	c99	59:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+block_member	fp:As.Ae.Aw.Ae.P	c99	60:error:fields must have a constant size: `x2`
+block_member	ip:Am.P.Af.Aw.P.F	c99	63:error:fields must have a constant size: `x3`
+block_member	fp:P.Ak.P	c99	62:error:fields must have a constant size: `x4`
+block_member	ip:P.P.Af.Aw.Aw	c99	62:error:fields must have a constant size: `x5`
+block_member	ip:Ad.Ak.P.Av.P.Ax	c99	62:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 63:error:fields must have a constant size: `x6`
+block_member	ip:Av.Ae.Ae.P.Av.P.Af	c99	63:error:fields must have a constant size: `x7`
+block_member	fp:Ac.An.As.P.F.P	c99	62:error:fields must have a constant size: `x8`
+block_member	ip:P.P.Aw.P.Am.Ad	c99	59:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 64:error:fields must have a constant size: `x9`
+block_member	fp:Ax.Ak.Ae	c99	60:error:fields must have a constant size: `x10`
+block_member	int:An.P.F.P.P.P.Av.An	c99	67:error:fields must have a constant size: `x11`
+block_member	int:P.Ae.P.Am.P.F.P.P	c99	-
+block_member	int:P.As.P.Ak.P.F	c99	67:error:fields must have a constant size: `x13`
+block_member	int:P.Am.An.P.An	c99	65:error:fields must have a constant size: `x14`
+block_member	int:P.Ak.P.P.Af.Ad	c99	61:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 66:error:fields must have a constant size: `x15`
+block_member	ip:P.P.Af.P.An	c99	65:error:fields must have a constant size: `x16`
+block_member	int:P.Ad.Ax.P.Av.Ae.P	c99	63:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 66:error:fields must have a constant size: `x17`
+block_member	int:P.Av.P.P.F.P.As	c99	68:error:fields must have a constant size: `x18`
+block_member	ip:P.F.P.Ac.P.Ax.P	c99	67:error:fields must have a constant size: `x19`
+block_member	int:Aw.Af.Ae.Av.Ac.Ad.Av	c99	61:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 61:error:fields must have a constant size: `x20`
+block_member	ip:Ax.P.P.F.P.P.P	c99	-
+block_member	ip:An.Ak.P.F.P	c99	-
+block_member	int:Ae.P.P.P.P.Aw	c99	-
+sizeof	fp:P.F.P.An.P	gnu17	-
+sizeof	fp:Ae.Ac.P.Ad	gnu17	-
+sizeof	fp:As.Ae.Aw.Ae.P	gnu17	-
+sizeof	ip:Am.P.Af.Aw.P.F	gnu17	-
+sizeof	fp:P.Ak.P	gnu17	-
+sizeof	ip:P.P.Af.Aw.Aw	gnu17	-
+sizeof	ip:Ad.Ak.P.Av.P.Ax	gnu17	-
+sizeof	ip:Av.Ae.Ae.P.Av.P.Af	gnu17	-
+sizeof	fp:Ac.An.As.P.F.P	gnu17	-
+sizeof	ip:P.P.Aw.P.Am.Ad	gnu17	-
+sizeof	fp:Ax.Ak.Ae	gnu17	-
+sizeof	int:An.P.F.P.P.P.Av.An	gnu17	-
+sizeof	int:P.Ae.P.Am.P.F.P.P	gnu17	-
+sizeof	int:P.As.P.Ak.P.F	gnu17	-
+sizeof	int:P.Am.An.P.An	gnu17	-
+sizeof	int:P.Ak.P.P.Af.Ad	gnu17	-
+sizeof	ip:P.P.Af.P.An	gnu17	-
+sizeof	int:P.Ad.Ax.P.Av.Ae.P	gnu17	-
+sizeof	int:P.Av.P.P.F.P.As	gnu17	-
+sizeof	ip:P.F.P.Ac.P.Ax.P	gnu17	-
+sizeof	int:Aw.Af.Ae.Av.Ac.Ad.Av	gnu17	-
+sizeof	ip:Ax.P.P.F.P.P.P	gnu17	-
+sizeof	ip:An.Ak.P.F.P	gnu17	-
+sizeof	int:Ae.P.P.P.P.Aw	gnu17	-
+sizeof	fp:P.F.P.An.P	pedantic	74:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+sizeof	fp:Ae.Ac.P.Ad	pedantic	-
+sizeof	fp:As.Ae.Aw.Ae.P	pedantic	-
+sizeof	ip:Am.P.Af.Aw.P.F	pedantic	70:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+sizeof	fp:P.Ak.P	pedantic	-
+sizeof	ip:P.P.Af.Aw.Aw	pedantic	65:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+sizeof	ip:Ad.Ak.P.Av.P.Ax	pedantic	104:warning:'statement expression' is a GNU extension [-Wpedantic]
+sizeof	ip:Av.Ae.Ae.P.Av.P.Af	pedantic	83:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+sizeof	fp:Ac.An.As.P.F.P	pedantic	67:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+sizeof	ip:P.P.Aw.P.Am.Ad	pedantic	-
+sizeof	fp:Ax.Ak.Ae	pedantic	62:warning:'statement expression' is a GNU extension [-Wpedantic]
+sizeof	int:An.P.F.P.P.P.Av.An	pedantic	69:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 85:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+sizeof	int:P.Ae.P.Am.P.F.P.P	pedantic	-
+sizeof	int:P.As.P.Ak.P.F	pedantic	-
+sizeof	int:P.Am.An.P.An	pedantic	72:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 77:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+sizeof	int:P.Ak.P.P.Af.Ad	pedantic	79:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+sizeof	ip:P.P.Af.P.An	pedantic	68:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 85:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+sizeof	int:P.Ad.Ax.P.Av.Ae.P	pedantic	93:warning:'statement expression' is a GNU extension [-Wpedantic]
+sizeof	int:P.Av.P.P.F.P.As	pedantic	-
+sizeof	ip:P.F.P.Ac.P.Ax.P	pedantic	81:warning:'statement expression' is a GNU extension [-Wpedantic]
+sizeof	int:Aw.Af.Ae.Av.Ac.Ad.Av	pedantic	67:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+sizeof	ip:Ax.P.P.F.P.P.P	pedantic	68:warning:'statement expression' is a GNU extension [-Wpedantic]
+sizeof	ip:An.Ak.P.F.P	pedantic	65:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+sizeof	int:Ae.P.P.P.P.Aw	pedantic	-
+sizeof	fp:P.F.P.An.P	c99	-
+sizeof	fp:Ae.Ac.P.Ad	c99	-
+sizeof	fp:As.Ae.Aw.Ae.P	c99	-
+sizeof	ip:Am.P.Af.Aw.P.F	c99	-
+sizeof	fp:P.Ak.P	c99	-
+sizeof	ip:P.P.Af.Aw.Aw	c99	-
+sizeof	ip:Ad.Ak.P.Av.P.Ax	c99	-
+sizeof	ip:Av.Ae.Ae.P.Av.P.Af	c99	-
+sizeof	fp:Ac.An.As.P.F.P	c99	-
+sizeof	ip:P.P.Aw.P.Am.Ad	c99	-
+sizeof	fp:Ax.Ak.Ae	c99	-
+sizeof	int:An.P.F.P.P.P.Av.An	c99	-
+sizeof	int:P.Ae.P.Am.P.F.P.P	c99	-
+sizeof	int:P.As.P.Ak.P.F	c99	-
+sizeof	int:P.Am.An.P.An	c99	-
+sizeof	int:P.Ak.P.P.Af.Ad	c99	-
+sizeof	ip:P.P.Af.P.An	c99	-
+sizeof	int:P.Ad.Ax.P.Av.Ae.P	c99	-
+sizeof	int:P.Av.P.P.F.P.As	c99	-
+sizeof	ip:P.F.P.Ac.P.Ax.P	c99	-
+sizeof	int:Aw.Af.Ae.Av.Ac.Ad.Av	c99	-
+sizeof	ip:Ax.P.P.F.P.P.P	c99	-
+sizeof	ip:An.Ak.P.F.P	c99	-
+sizeof	int:Ae.P.P.P.P.Aw	c99	-
+cast	fp:P.F.P.An.P	gnu17	-
+cast	fp:Ae.Ac.P.Ad	gnu17	44:error:invalid operand or target type for cast
+cast	fp:As.Ae.Aw.Ae.P	gnu17	44:error:invalid operand or target type for cast
+cast	ip:Am.P.Af.Aw.P.F	gnu17	44:error:invalid operand or target type for cast
+cast	fp:P.Ak.P	gnu17	-
+cast	ip:P.P.Af.Aw.Aw	gnu17	-
+cast	ip:Ad.Ak.P.Av.P.Ax	gnu17	44:error:invalid operand or target type for cast
+cast	ip:Av.Ae.Ae.P.Av.P.Af	gnu17	44:error:invalid operand or target type for cast
+cast	fp:Ac.An.As.P.F.P	gnu17	44:error:invalid operand or target type for cast
+cast	ip:P.P.Aw.P.Am.Ad	gnu17	-
+cast	fp:Ax.Ak.Ae	gnu17	45:error:invalid operand or target type for cast
+cast	int:An.P.F.P.P.P.Av.An	gnu17	45:error:invalid operand or target type for cast
+cast	int:P.Ae.P.Am.P.F.P.P	gnu17	-
+cast	int:P.As.P.Ak.P.F	gnu17	-
+cast	int:P.Am.An.P.An	gnu17	-
+cast	int:P.Ak.P.P.Af.Ad	gnu17	-
+cast	ip:P.P.Af.P.An	gnu17	-
+cast	int:P.Ad.Ax.P.Av.Ae.P	gnu17	-
+cast	int:P.Av.P.P.F.P.As	gnu17	-
+cast	ip:P.F.P.Ac.P.Ax.P	gnu17	-
+cast	int:Aw.Af.Ae.Av.Ac.Ad.Av	gnu17	45:error:invalid operand or target type for cast
+cast	ip:Ax.P.P.F.P.P.P	gnu17	45:error:invalid operand or target type for cast
+cast	ip:An.Ak.P.F.P	gnu17	45:error:invalid operand or target type for cast
+cast	int:Ae.P.P.P.P.Aw	gnu17	45:error:invalid operand or target type for cast
+cast	fp:P.F.P.An.P	pedantic	62:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+cast	fp:Ae.Ac.P.Ad	pedantic	44:error:invalid operand or target type for cast
+cast	fp:As.Ae.Aw.Ae.P	pedantic	44:error:invalid operand or target type for cast
+cast	ip:Am.P.Af.Aw.P.F	pedantic	58:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 44:error:invalid operand or target type for cast
+cast	fp:P.Ak.P	pedantic	-
+cast	ip:P.P.Af.Aw.Aw	pedantic	53:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+cast	ip:Ad.Ak.P.Av.P.Ax	pedantic	92:warning:'statement expression' is a GNU extension [-Wpedantic] | 44:error:invalid operand or target type for cast
+cast	ip:Av.Ae.Ae.P.Av.P.Af	pedantic	71:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 44:error:invalid operand or target type for cast
+cast	fp:Ac.An.As.P.F.P	pedantic	55:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 44:error:invalid operand or target type for cast
+cast	ip:P.P.Aw.P.Am.Ad	pedantic	-
+cast	fp:Ax.Ak.Ae	pedantic	50:warning:'statement expression' is a GNU extension [-Wpedantic] | 45:error:invalid operand or target type for cast
+cast	int:An.P.F.P.P.P.Av.An	pedantic	57:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 73:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 45:error:invalid operand or target type for cast
+cast	int:P.Ae.P.Am.P.F.P.P	pedantic	-
+cast	int:P.As.P.Ak.P.F	pedantic	-
+cast	int:P.Am.An.P.An	pedantic	60:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 65:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+cast	int:P.Ak.P.P.Af.Ad	pedantic	67:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+cast	ip:P.P.Af.P.An	pedantic	56:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 73:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+cast	int:P.Ad.Ax.P.Av.Ae.P	pedantic	81:warning:'statement expression' is a GNU extension [-Wpedantic]
+cast	int:P.Av.P.P.F.P.As	pedantic	-
+cast	ip:P.F.P.Ac.P.Ax.P	pedantic	69:warning:'statement expression' is a GNU extension [-Wpedantic]
+cast	int:Aw.Af.Ae.Av.Ac.Ad.Av	pedantic	55:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 45:error:invalid operand or target type for cast
+cast	ip:Ax.P.P.F.P.P.P	pedantic	56:warning:'statement expression' is a GNU extension [-Wpedantic] | 45:error:invalid operand or target type for cast
+cast	ip:An.Ak.P.F.P	pedantic	53:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 45:error:invalid operand or target type for cast
+cast	int:Ae.P.P.P.P.Aw	pedantic	45:error:invalid operand or target type for cast
+cast	fp:P.F.P.An.P	c99	-
+cast	fp:Ae.Ac.P.Ad	c99	44:error:invalid operand or target type for cast
+cast	fp:As.Ae.Aw.Ae.P	c99	44:error:invalid operand or target type for cast
+cast	ip:Am.P.Af.Aw.P.F	c99	44:error:invalid operand or target type for cast
+cast	fp:P.Ak.P	c99	-
+cast	ip:P.P.Af.Aw.Aw	c99	-
+cast	ip:Ad.Ak.P.Av.P.Ax	c99	44:error:invalid operand or target type for cast
+cast	ip:Av.Ae.Ae.P.Av.P.Af	c99	44:error:invalid operand or target type for cast
+cast	fp:Ac.An.As.P.F.P	c99	44:error:invalid operand or target type for cast
+cast	ip:P.P.Aw.P.Am.Ad	c99	-
+cast	fp:Ax.Ak.Ae	c99	45:error:invalid operand or target type for cast
+cast	int:An.P.F.P.P.P.Av.An	c99	45:error:invalid operand or target type for cast
+cast	int:P.Ae.P.Am.P.F.P.P	c99	-
+cast	int:P.As.P.Ak.P.F	c99	-
+cast	int:P.Am.An.P.An	c99	-
+cast	int:P.Ak.P.P.Af.Ad	c99	-
+cast	ip:P.P.Af.P.An	c99	-
+cast	int:P.Ad.Ax.P.Av.Ae.P	c99	-
+cast	int:P.Av.P.P.F.P.As	c99	-
+cast	ip:P.F.P.Ac.P.Ax.P	c99	-
+cast	int:Aw.Af.Ae.Av.Ac.Ad.Av	c99	45:error:invalid operand or target type for cast
+cast	ip:Ax.P.P.F.P.P.P	c99	45:error:invalid operand or target type for cast
+cast	ip:An.Ak.P.F.P	c99	45:error:invalid operand or target type for cast
+cast	int:Ae.P.P.P.P.Aw	c99	45:error:invalid operand or target type for cast
+compound_literal	fp:P.F.P.An.P	gnu17	-
+compound_literal	fp:Ae.Ac.P.Ad	gnu17	48:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+compound_literal	fp:As.Ae.Aw.Ae.P	gnu17	44:error:compound literal requires a non-variable object type
+compound_literal	ip:Am.P.Af.Aw.P.F	gnu17	44:error:compound literal requires a non-variable object type
+compound_literal	fp:P.Ak.P	gnu17	-
+compound_literal	ip:P.P.Af.Aw.Aw	gnu17	-
+compound_literal	ip:Ad.Ak.P.Av.P.Ax	gnu17	51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 44:error:compound literal requires a non-variable object type
+compound_literal	ip:Av.Ae.Ae.P.Av.P.Af	gnu17	44:error:compound literal requires a non-variable object type
+compound_literal	fp:Ac.An.As.P.F.P	gnu17	-
+compound_literal	ip:P.P.Aw.P.Am.Ad	gnu17	-
+compound_literal	fp:Ax.Ak.Ae	gnu17	49:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 45:error:compound literal requires a non-variable object type
+compound_literal	int:An.P.F.P.P.P.Av.An	gnu17	45:error:compound literal requires a non-variable object type
+compound_literal	int:P.Ae.P.Am.P.F.P.P	gnu17	-
+compound_literal	int:P.As.P.Ak.P.F	gnu17	-
+compound_literal	int:P.Am.An.P.An	gnu17	-
+compound_literal	int:P.Ak.P.P.Af.Ad	gnu17	-
+compound_literal	ip:P.P.Af.P.An	gnu17	-
+compound_literal	int:P.Ad.Ax.P.Av.Ae.P	gnu17	-
+compound_literal	int:P.Av.P.P.F.P.As	gnu17	-
+compound_literal	ip:P.F.P.Ac.P.Ax.P	gnu17	-
+compound_literal	int:Aw.Af.Ae.Av.Ac.Ad.Av	gnu17	50:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 45:error:compound literal requires a non-variable object type
+compound_literal	ip:Ax.P.P.F.P.P.P	gnu17	45:error:compound literal requires a non-variable object type
+compound_literal	ip:An.Ak.P.F.P	gnu17	51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+compound_literal	int:Ae.P.P.P.P.Aw	gnu17	45:error:compound literal requires a non-variable object type
+compound_literal	fp:P.F.P.An.P	pedantic	62:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+compound_literal	fp:Ae.Ac.P.Ad	pedantic	48:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+compound_literal	fp:As.Ae.Aw.Ae.P	pedantic	44:error:compound literal requires a non-variable object type
+compound_literal	ip:Am.P.Af.Aw.P.F	pedantic	58:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 44:error:compound literal requires a non-variable object type
+compound_literal	fp:P.Ak.P	pedantic	-
+compound_literal	ip:P.P.Af.Aw.Aw	pedantic	53:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+compound_literal	ip:Ad.Ak.P.Av.P.Ax	pedantic	51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 92:warning:'statement expression' is a GNU extension [-Wpedantic] | 44:error:compound literal requires a non-variable object type
+compound_literal	ip:Av.Ae.Ae.P.Av.P.Af	pedantic	71:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 44:error:compound literal requires a non-variable object type
+compound_literal	fp:Ac.An.As.P.F.P	pedantic	55:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+compound_literal	ip:P.P.Aw.P.Am.Ad	pedantic	-
+compound_literal	fp:Ax.Ak.Ae	pedantic	50:warning:'statement expression' is a GNU extension [-Wpedantic] | 49:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 45:error:compound literal requires a non-variable object type
+compound_literal	int:An.P.F.P.P.P.Av.An	pedantic	57:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 73:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 45:error:compound literal requires a non-variable object type
+compound_literal	int:P.Ae.P.Am.P.F.P.P	pedantic	-
+compound_literal	int:P.As.P.Ak.P.F	pedantic	-
+compound_literal	int:P.Am.An.P.An	pedantic	60:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 65:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+compound_literal	int:P.Ak.P.P.Af.Ad	pedantic	67:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+compound_literal	ip:P.P.Af.P.An	pedantic	56:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 73:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+compound_literal	int:P.Ad.Ax.P.Av.Ae.P	pedantic	81:warning:'statement expression' is a GNU extension [-Wpedantic]
+compound_literal	int:P.Av.P.P.F.P.As	pedantic	-
+compound_literal	ip:P.F.P.Ac.P.Ax.P	pedantic	69:warning:'statement expression' is a GNU extension [-Wpedantic]
+compound_literal	int:Aw.Af.Ae.Av.Ac.Ad.Av	pedantic	50:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 55:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 45:error:compound literal requires a non-variable object type
+compound_literal	ip:Ax.P.P.F.P.P.P	pedantic	56:warning:'statement expression' is a GNU extension [-Wpedantic] | 45:error:compound literal requires a non-variable object type
+compound_literal	ip:An.Ak.P.F.P	pedantic	51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 53:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+compound_literal	int:Ae.P.P.P.P.Aw	pedantic	45:error:compound literal requires a non-variable object type
+compound_literal	fp:P.F.P.An.P	c99	-
+compound_literal	fp:Ae.Ac.P.Ad	c99	48:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant]
+compound_literal	fp:As.Ae.Aw.Ae.P	c99	44:error:compound literal requires a non-variable object type
+compound_literal	ip:Am.P.Af.Aw.P.F	c99	44:error:compound literal requires a non-variable object type
+compound_literal	fp:P.Ak.P	c99	-
+compound_literal	ip:P.P.Af.Aw.Aw	c99	-
+compound_literal	ip:Ad.Ak.P.Av.P.Ax	c99	51:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 44:error:compound literal requires a non-variable object type
+compound_literal	ip:Av.Ae.Ae.P.Av.P.Af	c99	44:error:compound literal requires a non-variable object type
+compound_literal	fp:Ac.An.As.P.F.P	c99	44:error:compound literal requires a non-variable object type
+compound_literal	ip:P.P.Aw.P.Am.Ad	c99	-
+compound_literal	fp:Ax.Ak.Ae	c99	45:error:compound literal requires a non-variable object type
+compound_literal	int:An.P.F.P.P.P.Av.An	c99	45:error:compound literal requires a non-variable object type
+compound_literal	int:P.Ae.P.Am.P.F.P.P	c99	-
+compound_literal	int:P.As.P.Ak.P.F	c99	-
+compound_literal	int:P.Am.An.P.An	c99	-
+compound_literal	int:P.Ak.P.P.Af.Ad	c99	-
+compound_literal	ip:P.P.Af.P.An	c99	-
+compound_literal	int:P.Ad.Ax.P.Av.Ae.P	c99	-
+compound_literal	int:P.Av.P.P.F.P.As	c99	-
+compound_literal	ip:P.F.P.Ac.P.Ax.P	c99	-
+compound_literal	int:Aw.Af.Ae.Av.Ac.Ad.Av	c99	50:warning:variable length array folded to constant array as an extension [-Wgnu-folding-constant] | 45:error:compound literal requires a non-variable object type
+compound_literal	ip:Ax.P.P.F.P.P.P	c99	45:error:compound literal requires a non-variable object type
+compound_literal	ip:An.Ak.P.F.P	c99	45:error:compound literal requires a non-variable object type
+compound_literal	int:Ae.P.P.P.P.Aw	c99	45:error:compound literal requires a non-variable object type
+generic	fp:P.F.P.An.P	gnu17	-
+generic	fp:Ae.Ac.P.Ad	gnu17	45:error:generic selection requires unique eligible associations and a matching type or default
+generic	fp:As.Ae.Aw.Ae.P	gnu17	45:error:generic selection requires unique eligible associations and a matching type or default
+generic	ip:Am.P.Af.Aw.P.F	gnu17	45:error:generic selection requires unique eligible associations and a matching type or default
+generic	fp:P.Ak.P	gnu17	45:error:generic selection requires unique eligible associations and a matching type or default
+generic	ip:P.P.Af.Aw.Aw	gnu17	45:error:generic selection requires unique eligible associations and a matching type or default
+generic	ip:Ad.Ak.P.Av.P.Ax	gnu17	45:error:generic selection requires unique eligible associations and a matching type or default
+generic	ip:Av.Ae.Ae.P.Av.P.Af	gnu17	45:error:generic selection requires unique eligible associations and a matching type or default
+generic	fp:Ac.An.As.P.F.P	gnu17	-
+generic	ip:P.P.Aw.P.Am.Ad	gnu17	45:error:generic selection requires unique eligible associations and a matching type or default
+generic	fp:Ax.Ak.Ae	gnu17	46:error:generic selection requires unique eligible associations and a matching type or default
+generic	int:An.P.F.P.P.P.Av.An	gnu17	46:error:generic selection requires unique eligible associations and a matching type or default
+generic	int:P.Ae.P.Am.P.F.P.P	gnu17	-
+generic	int:P.As.P.Ak.P.F	gnu17	46:error:generic selection requires unique eligible associations and a matching type or default
+generic	int:P.Am.An.P.An	gnu17	-
+generic	int:P.Ak.P.P.Af.Ad	gnu17	46:error:generic selection requires unique eligible associations and a matching type or default
+generic	ip:P.P.Af.P.An	gnu17	-
+generic	int:P.Ad.Ax.P.Av.Ae.P	gnu17	46:error:generic selection requires unique eligible associations and a matching type or default
+generic	int:P.Av.P.P.F.P.As	gnu17	46:error:generic selection requires unique eligible associations and a matching type or default
+generic	ip:P.F.P.Ac.P.Ax.P	gnu17	46:error:generic selection requires unique eligible associations and a matching type or default
+generic	int:Aw.Af.Ae.Av.Ac.Ad.Av	gnu17	46:error:generic selection requires unique eligible associations and a matching type or default
+generic	ip:Ax.P.P.F.P.P.P	gnu17	46:error:generic selection requires unique eligible associations and a matching type or default
+generic	ip:An.Ak.P.F.P	gnu17	46:error:generic selection requires unique eligible associations and a matching type or default
+generic	int:Ae.P.P.P.P.Aw	gnu17	46:error:generic selection requires unique eligible associations and a matching type or default
+generic	fp:P.F.P.An.P	pedantic	74:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+generic	fp:Ae.Ac.P.Ad	pedantic	45:error:generic selection requires unique eligible associations and a matching type or default
+generic	fp:As.Ae.Aw.Ae.P	pedantic	45:error:generic selection requires unique eligible associations and a matching type or default
+generic	ip:Am.P.Af.Aw.P.F	pedantic	70:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 45:error:generic selection requires unique eligible associations and a matching type or default
+generic	fp:P.Ak.P	pedantic	45:error:generic selection requires unique eligible associations and a matching type or default
+generic	ip:P.P.Af.Aw.Aw	pedantic	65:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 45:error:generic selection requires unique eligible associations and a matching type or default
+generic	ip:Ad.Ak.P.Av.P.Ax	pedantic	104:warning:'statement expression' is a GNU extension [-Wpedantic] | 45:error:generic selection requires unique eligible associations and a matching type or default
+generic	ip:Av.Ae.Ae.P.Av.P.Af	pedantic	83:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 45:error:generic selection requires unique eligible associations and a matching type or default
+generic	fp:Ac.An.As.P.F.P	pedantic	67:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+generic	ip:P.P.Aw.P.Am.Ad	pedantic	45:error:generic selection requires unique eligible associations and a matching type or default
+generic	fp:Ax.Ak.Ae	pedantic	62:warning:'statement expression' is a GNU extension [-Wpedantic] | 46:error:generic selection requires unique eligible associations and a matching type or default
+generic	int:An.P.F.P.P.P.Av.An	pedantic	69:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 85:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 46:error:generic selection requires unique eligible associations and a matching type or default
+generic	int:P.Ae.P.Am.P.F.P.P	pedantic	-
+generic	int:P.As.P.Ak.P.F	pedantic	46:error:generic selection requires unique eligible associations and a matching type or default
+generic	int:P.Am.An.P.An	pedantic	72:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 77:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+generic	int:P.Ak.P.P.Af.Ad	pedantic	79:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 46:error:generic selection requires unique eligible associations and a matching type or default
+generic	ip:P.P.Af.P.An	pedantic	68:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 85:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+generic	int:P.Ad.Ax.P.Av.Ae.P	pedantic	93:warning:'statement expression' is a GNU extension [-Wpedantic] | 46:error:generic selection requires unique eligible associations and a matching type or default
+generic	int:P.Av.P.P.F.P.As	pedantic	46:error:generic selection requires unique eligible associations and a matching type or default
+generic	ip:P.F.P.Ac.P.Ax.P	pedantic	81:warning:'statement expression' is a GNU extension [-Wpedantic] | 46:error:generic selection requires unique eligible associations and a matching type or default
+generic	int:Aw.Af.Ae.Av.Ac.Ad.Av	pedantic	67:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 46:error:generic selection requires unique eligible associations and a matching type or default
+generic	ip:Ax.P.P.F.P.P.P	pedantic	68:warning:'statement expression' is a GNU extension [-Wpedantic] | 46:error:generic selection requires unique eligible associations and a matching type or default
+generic	ip:An.Ak.P.F.P	pedantic	65:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 46:error:generic selection requires unique eligible associations and a matching type or default
+generic	int:Ae.P.P.P.P.Aw	pedantic	46:error:generic selection requires unique eligible associations and a matching type or default
+generic	fp:P.F.P.An.P	c99	45:error:generic selection requires unique eligible associations and a matching type or default
+generic	fp:Ae.Ac.P.Ad	c99	45:error:generic selection requires unique eligible associations and a matching type or default
+generic	fp:As.Ae.Aw.Ae.P	c99	45:error:generic selection requires unique eligible associations and a matching type or default
+generic	ip:Am.P.Af.Aw.P.F	c99	45:error:generic selection requires unique eligible associations and a matching type or default
+generic	fp:P.Ak.P	c99	45:error:generic selection requires unique eligible associations and a matching type or default
+generic	ip:P.P.Af.Aw.Aw	c99	45:error:generic selection requires unique eligible associations and a matching type or default
+generic	ip:Ad.Ak.P.Av.P.Ax	c99	45:error:generic selection requires unique eligible associations and a matching type or default
+generic	ip:Av.Ae.Ae.P.Av.P.Af	c99	45:error:generic selection requires unique eligible associations and a matching type or default
+generic	fp:Ac.An.As.P.F.P	c99	45:error:generic selection requires unique eligible associations and a matching type or default
+generic	ip:P.P.Aw.P.Am.Ad	c99	45:error:generic selection requires unique eligible associations and a matching type or default
+generic	fp:Ax.Ak.Ae	c99	46:error:generic selection requires unique eligible associations and a matching type or default
+generic	int:An.P.F.P.P.P.Av.An	c99	46:error:generic selection requires unique eligible associations and a matching type or default
+generic	int:P.Ae.P.Am.P.F.P.P	c99	-
+generic	int:P.As.P.Ak.P.F	c99	46:error:generic selection requires unique eligible associations and a matching type or default
+generic	int:P.Am.An.P.An	c99	46:error:generic selection requires unique eligible associations and a matching type or default
+generic	int:P.Ak.P.P.Af.Ad	c99	46:error:generic selection requires unique eligible associations and a matching type or default
+generic	ip:P.P.Af.P.An	c99	46:error:generic selection requires unique eligible associations and a matching type or default
+generic	int:P.Ad.Ax.P.Av.Ae.P	c99	46:error:generic selection requires unique eligible associations and a matching type or default
+generic	int:P.Av.P.P.F.P.As	c99	46:error:generic selection requires unique eligible associations and a matching type or default
+generic	ip:P.F.P.Ac.P.Ax.P	c99	46:error:generic selection requires unique eligible associations and a matching type or default
+generic	int:Aw.Af.Ae.Av.Ac.Ad.Av	c99	-
+generic	ip:Ax.P.P.F.P.P.P	c99	-
+generic	ip:An.Ak.P.F.P	c99	-
+generic	int:Ae.P.P.P.P.Aw	c99	-
+alignof	fp:P.F.P.An.P	gnu17	-
+alignof	fp:Ae.Ac.P.Ad	gnu17	-
+alignof	fp:As.Ae.Aw.Ae.P	gnu17	-
+alignof	ip:Am.P.Af.Aw.P.F	gnu17	-
+alignof	fp:P.Ak.P	gnu17	-
+alignof	ip:P.P.Af.Aw.Aw	gnu17	-
+alignof	ip:Ad.Ak.P.Av.P.Ax	gnu17	-
+alignof	ip:Av.Ae.Ae.P.Av.P.Af	gnu17	-
+alignof	fp:Ac.An.As.P.F.P	gnu17	-
+alignof	ip:P.P.Aw.P.Am.Ad	gnu17	-
+alignof	fp:Ax.Ak.Ae	gnu17	-
+alignof	int:An.P.F.P.P.P.Av.An	gnu17	-
+alignof	int:P.Ae.P.Am.P.F.P.P	gnu17	-
+alignof	int:P.As.P.Ak.P.F	gnu17	-
+alignof	int:P.Am.An.P.An	gnu17	-
+alignof	int:P.Ak.P.P.Af.Ad	gnu17	-
+alignof	ip:P.P.Af.P.An	gnu17	-
+alignof	int:P.Ad.Ax.P.Av.Ae.P	gnu17	-
+alignof	int:P.Av.P.P.F.P.As	gnu17	-
+alignof	ip:P.F.P.Ac.P.Ax.P	gnu17	-
+alignof	int:Aw.Af.Ae.Av.Ac.Ad.Av	gnu17	-
+alignof	ip:Ax.P.P.F.P.P.P	gnu17	-
+alignof	ip:An.Ak.P.F.P	gnu17	-
+alignof	int:Ae.P.P.P.P.Aw	gnu17	-
+alignof	fp:P.F.P.An.P	pedantic	76:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+alignof	fp:Ae.Ac.P.Ad	pedantic	-
+alignof	fp:As.Ae.Aw.Ae.P	pedantic	-
+alignof	ip:Am.P.Af.Aw.P.F	pedantic	72:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+alignof	fp:P.Ak.P	pedantic	-
+alignof	ip:P.P.Af.Aw.Aw	pedantic	67:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+alignof	ip:Ad.Ak.P.Av.P.Ax	pedantic	106:warning:'statement expression' is a GNU extension [-Wpedantic]
+alignof	ip:Av.Ae.Ae.P.Av.P.Af	pedantic	85:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+alignof	fp:Ac.An.As.P.F.P	pedantic	69:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+alignof	ip:P.P.Aw.P.Am.Ad	pedantic	-
+alignof	fp:Ax.Ak.Ae	pedantic	64:warning:'statement expression' is a GNU extension [-Wpedantic]
+alignof	int:An.P.F.P.P.P.Av.An	pedantic	71:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 87:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+alignof	int:P.Ae.P.Am.P.F.P.P	pedantic	-
+alignof	int:P.As.P.Ak.P.F	pedantic	-
+alignof	int:P.Am.An.P.An	pedantic	74:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 79:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+alignof	int:P.Ak.P.P.Af.Ad	pedantic	81:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+alignof	ip:P.P.Af.P.An	pedantic	70:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant] | 87:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+alignof	int:P.Ad.Ax.P.Av.Ae.P	pedantic	95:warning:'statement expression' is a GNU extension [-Wpedantic]
+alignof	int:P.Av.P.P.F.P.As	pedantic	-
+alignof	ip:P.F.P.Ac.P.Ax.P	pedantic	83:warning:'statement expression' is a GNU extension [-Wpedantic]
+alignof	int:Aw.Af.Ae.Av.Ac.Ad.Av	pedantic	69:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+alignof	ip:Ax.P.P.F.P.P.P	pedantic	70:warning:'statement expression' is a GNU extension [-Wpedantic]
+alignof	ip:An.Ak.P.F.P	pedantic	67:warning:expression is not an integer constant expression; folding it to a constant is a GNU extension [-Wgnu-folding-constant]
+alignof	int:Ae.P.P.P.P.Aw	pedantic	-
+alignof	fp:P.F.P.An.P	c99	-
+alignof	fp:Ae.Ac.P.Ad	c99	-
+alignof	fp:As.Ae.Aw.Ae.P	c99	-
+alignof	ip:Am.P.Af.Aw.P.F	c99	-
+alignof	fp:P.Ak.P	c99	-
+alignof	ip:P.P.Af.Aw.Aw	c99	-
+alignof	ip:Ad.Ak.P.Av.P.Ax	c99	-
+alignof	ip:Av.Ae.Ae.P.Av.P.Af	c99	-
+alignof	fp:Ac.An.As.P.F.P	c99	-
+alignof	ip:P.P.Aw.P.Am.Ad	c99	-
+alignof	fp:Ax.Ak.Ae	c99	-
+alignof	int:An.P.F.P.P.P.Av.An	c99	-
+alignof	int:P.Ae.P.Am.P.F.P.P	c99	-
+alignof	int:P.As.P.Ak.P.F	c99	-
+alignof	int:P.Am.An.P.An	c99	-
+alignof	int:P.Ak.P.P.Af.Ad	c99	-
+alignof	ip:P.P.Af.P.An	c99	-
+alignof	int:P.Ad.Ax.P.Av.Ae.P	c99	-
+alignof	int:P.Av.P.P.F.P.As	c99	-
+alignof	ip:P.F.P.Ac.P.Ax.P	c99	-
+alignof	int:Aw.Af.Ae.Av.Ac.Ad.Av	c99	-
+alignof	ip:Ax.P.P.F.P.P.P	c99	-
+alignof	ip:An.Ak.P.F.P	c99	-
+alignof	int:Ae.P.P.P.P.Aw	c99	-
