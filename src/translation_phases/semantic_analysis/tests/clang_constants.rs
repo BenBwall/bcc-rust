@@ -86,3 +86,75 @@ fn clang_integer_constants_match_the_recorded_table() {
     }
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
+
+/// A deep declarator's name, its size at the measured depth, and its
+/// source at a given depth.
+type Shape = (&'static str, usize, fn(usize) -> String);
+
+/// Whether a declarator lies outside the shapes Clang's fold is measured on
+/// is asked at each of its nesting levels, and each answer must not walk
+/// the levels inside again: deep declarators cost time linear in their
+/// depth under main's rules, Clang's with compiler extensions, and GCC's.
+/// C99: §6.7.5 paragraphs 4-6, p. 115; PDF p. 127.
+#[test]
+fn deep_declarators_cost_linear_time() {
+    use crate::test_support::processor_time::{
+        assert_linear_cost,
+        processor_time,
+    };
+    let configurations = [
+        ("main's rules", CompilerConfiguration::default()),
+        (
+            "Clang's rules",
+            CompilerConfiguration::new(CStandard::C17, ExtensionPolicy::Allow)
+                .with_gnu_extensions(true)
+                .with_compiler_identity(CompilerIdentity::Clang)
+                .with_compiler_extensions(true),
+        ),
+        (
+            "GCC's rules",
+            CompilerConfiguration::new(CStandard::C17, ExtensionPolicy::Allow)
+                .with_gnu_extensions(true)
+                .with_compiler_identity(CompilerIdentity::Gcc)
+                .with_compiler_extensions(true),
+        ),
+    ];
+    let shapes: [Shape; 3] = [
+        ("nested parentheses", 16_000, |depth| {
+            let nested = format!("{}f{}", "(".repeat(depth), ")".repeat(depth));
+            format!("extern int {nested}(int);\nextern int {nested}(int);\n")
+        }),
+        ("functions returning function pointers", 4_000, |depth| {
+            let mut declarator = String::from("f(void)");
+            for _ in 0..depth {
+                declarator = format!("(*{declarator})(void)");
+            }
+            format!("int {declarator};\n")
+        }),
+        ("pointers to arrays", 4_000, |depth| {
+            let mut declarator = String::from("a");
+            for _ in 0..depth {
+                declarator = format!("(*{declarator})[1]");
+            }
+            format!("int {declarator};\n")
+        }),
+    ];
+    crate::test_support::on_compilation_stack(|| {
+        for (rules, configuration) in &configurations {
+            for (shape, size, source) in shapes {
+                assert_linear_cost(format_args!("{shape} under {rules}"), size, |depth| {
+                    let source = source(depth);
+                    let (errors, time) = processor_time(shape, || {
+                        let mut errors = 0;
+                        with_configuration(&source, *configuration, |context, _| {
+                            errors = context.take_pending_errors().len();
+                        });
+                        errors
+                    });
+                    assert_eq!(errors, 0, "{shape} under {rules}");
+                    time
+                });
+            }
+        }
+    });
+}
