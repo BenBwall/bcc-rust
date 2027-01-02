@@ -84,6 +84,7 @@ impl<'c, 'tu, 's> Analyzer<'c, 'tu, 's> {
             scope_entries: ArenaVec::new_in(scratch),
             parameters: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             member_declarators: ArenaSet::with_hasher_in(FxBuildHasher, scratch),
+            declarator_suffixes: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             convention_written: false,
             no_caller_saved_spelling: None,
             written_conventions: ArenaSet::with_hasher_in(FxBuildHasher, scratch),

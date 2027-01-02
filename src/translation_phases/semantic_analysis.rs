@@ -2707,6 +2707,9 @@ struct Analyzer<'a, 'tu, 's> {
     /// The direct declarators (by address) of structure and union members,
     /// whose alignment-only attributes align the member's storage.
     member_declarators:       ArenaSet<'s, usize>,
+    /// What lies inside each `( declarator )` analyzed (by address), as
+    /// [`Self::unmeasured_declarator`] counts it at each nesting level.
+    declarator_suffixes:      ArenaMap<'s, usize, clang_constants::DeclaratorSuffix>,
     /// Whether the declaration typed last wrote a calling convention for
     /// the function it declares ([`Self::declared_convention`]), which its
     /// binding reads.
