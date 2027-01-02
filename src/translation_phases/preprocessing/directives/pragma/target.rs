@@ -250,7 +250,15 @@ impl<'tu, 'pp> Expander<'_, 'tu, 'pp, '_> {
                 self.target_pragma_problem(TargetPragmaProblem::OptimizeIgnored(option), source);
             }
         }
-        let joined = format_in!(self.context.tu_arena(), "{}", texts.join(","));
+        // Built in the arena: compiler code makes no global allocation.
+        let mut joined = ArenaString::new_in(self.context.tu_arena());
+        for (index, text) in texts.iter().enumerate() {
+            if index != 0 {
+                joined.push_str(",");
+            }
+            joined.push_str(text);
+        }
+        let joined = joined.into_str();
         let literal = first.unwrap_or_default();
         let operation = TargetOperation::Optimize(TargetText {
             text: joined,
