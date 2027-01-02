@@ -1295,7 +1295,10 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         self.attributes
             .declaration_declarator
             .filter(|declarator| declarator.length() != 0)
-            .map_or(fallback, crate::translation_phases::Context::first_token_vector)
+            .map_or(
+                fallback,
+                crate::translation_phases::Context::first_token_vector,
+            )
     }
 
     /// GCC `used` on functions and static-storage objects.
