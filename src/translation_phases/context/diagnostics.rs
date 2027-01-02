@@ -671,19 +671,27 @@ impl<'tu> Context<'tu> {
     /// Removes and yields the pending errors after the first `keep`, in
     /// order.
     ///
-    /// `keep` is a raw queue position, and callers take it from
-    /// [`Self::pending_error_count`], which excludes suppressed entries.
-    /// The two agree because only phase 7 suppresses diagnostics, and it
-    /// starts after phases 4-6 have preprocessed the whole translation unit
-    /// into a fresh context. A split with suppressed entries pending would
-    /// land too early and could drop one without updating the count.
+    /// `keep` is a raw queue position, suppressed entries included, which
+    /// callers take from [`Self::pending_queue_length`]: phase 6 withdraws
+    /// diagnostics too (an invalid imaginary constant's extension report),
+    /// so [`Self::pending_error_count`], which leaves suppressed entries
+    /// out, would land too early. The suppressed entries split off take
+    /// their count with them, and [`Self::append_pending_errors`] counts
+    /// any it queues again, so the count is always that of the suppressed
+    /// entries in the queue.
     pub(crate) fn split_off_pending_errors(
         &mut self,
         keep: usize,
     ) -> impl Iterator<Item = TranslationError<'tu>> + '_ {
-        debug_assert_eq!(
-            self.suppressed_errors, 0,
-            "pending-error splits happen only before parsing suppresses diagnostics"
+        let moved = self
+            .pending_errors
+            .iter_from(keep)
+            .filter(|error| error.is_suppressed())
+            .count();
+        self.suppressed_errors -= moved;
+        debug_assert!(
+            self.suppressed_errors <= keep.min(self.pending_errors.len()),
+            "the suppressed entries kept lie within the kept queue"
         );
         // The diagnostics split off keep the reading they were queued in.
         self.record_readings();
@@ -693,11 +701,17 @@ impl<'tu> Context<'tu> {
         self.pending_errors.split_off(keep)
     }
 
+    /// Queues `errors`: ones [`Self::split_off_pending_errors`] took out, or
+    /// new ones (semantic analysis queues its own), counting the suppressed
+    /// among them.
     pub(crate) fn append_pending_errors(
         &mut self,
         errors: impl IntoIterator<Item = TranslationError<'tu>>,
     ) {
-        self.pending_errors.extend(errors);
+        for error in errors {
+            self.suppressed_errors += usize::from(error.is_suppressed());
+            self.pending_errors.push_back(error);
+        }
     }
 }
 

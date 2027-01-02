@@ -1157,3 +1157,38 @@ fn whitespace_is_never_a_paste_operand() {
         assert_expansion(source, expected);
     }
 }
+
+/// An invalid imaginary constant withdraws its `-pedantic` extension report
+/// into a suppressed placeholder, and then reports its error. A string
+/// literal after it reads on for adjacent literals and splits off what that
+/// reading queued at the queue's raw length, so the constant's error stays
+/// queued before the string is handed on; a split at the count of visible
+/// diagnostics, which leaves the placeholder out, took it with the reading's
+/// own.
+#[test]
+fn string_after_withdrawn_report_keeps_earlier_errors_queued() {
+    let tu = crate::util::bump::Bump::new();
+    let configuration =
+        CompilerConfiguration::new(CStandard::C11, ExtensionPolicy::Warn).with_gnu_extensions(true);
+    let mut context = Context::with_configuration(&tu, configuration);
+    let preprocess_arena = crate::util::bump::Bump::new();
+    let mut preprocessor = Preprocessor::new(
+        &preprocess_arena,
+        &mut context,
+        PathBuf::from("<test>").into_boxed_path(),
+        "1if \"a\";\n",
+        SharedVec::default(),
+        SharedVec::default(),
+    );
+    let mut strings = 0;
+    preprocessor.for_each_item(&mut context, |context, token| {
+        if matches!(token.kind, TokenType::String(_)) {
+            strings += 1;
+            // The placeholder and the constant's error.
+            assert_eq!(context.pending_queue_length(), 2);
+            assert_eq!(context.pending_error_count(), 1);
+        }
+    });
+    assert_eq!(strings, 1);
+    assert_eq!(context.pending_error_count(), 1);
+}
