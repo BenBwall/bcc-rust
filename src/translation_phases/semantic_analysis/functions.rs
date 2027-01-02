@@ -228,7 +228,11 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                 binding,
                 definition: true,
             };
-            self.attributes.declaration_start = Some(f.declaration_specifiers.source_vectors);
+            self.enter_declaration(
+                f.declaration_specifiers.source_vectors,
+                f.source_vectors,
+                f.declarator.source_vectors,
+            );
             self.attributes.declaration_static =
                 f.declaration_specifiers.storage_class == Some(StorageClass::Static);
             self.attributes.availability.specifiers_start = f.declaration_specifiers.source_vectors;

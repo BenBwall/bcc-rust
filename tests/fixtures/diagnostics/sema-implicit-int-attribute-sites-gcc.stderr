@@ -1,0 +1,18 @@
+sema-implicit-int-attribute-sites-gcc.c:3:1: error: wrong number of arguments specified for 'alloc_size' attribute
+    3 | a(int) __attribute__((alloc_size()));
+      | ^
+sema-implicit-int-attribute-sites-gcc.c:4:1: error: 'ms_abi' and 'sysv_abi' attributes are not compatible
+    4 | b(void) __attribute__((ms_abi, sysv_abi));
+      | ^
+sema-implicit-int-attribute-sites-gcc.c:5:1: warning: 'strub' attribute ignored because of argument '"bogus"' [-Wattributes]
+    5 | c(void) __attribute__((strub("bogus")));
+      | ^
+sema-implicit-int-attribute-sites-gcc.c:6:9: warning: bad option '-fbogus' to pragma 'optimize' [-Wpragmas]
+    6 | #pragma GCC optimize("-fbogus")
+      |         ^~~
+sema-implicit-int-attribute-sites-gcc.c:7:1: warning: bad option '-fbogus' to attribute 'optimize' [-Wattributes]
+    7 | d(void);
+      | ^
+sema-implicit-int-attribute-sites-gcc.c:8:1: warning: bad option '-fbogus' to attribute 'optimize' [-Wattributes]
+    8 | e(void) { return 0; }
+      | ^

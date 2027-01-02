@@ -169,9 +169,8 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         &self,
         attribute: WrittenAttribute<'_>,
     ) -> crate::translation_phases::SourceVectors {
-        self.attributes.declaration_start.map_or(
-            attribute.source,
-            crate::translation_phases::Context::first_token_vector,
+        crate::translation_phases::Context::first_token_vector(
+            self.declaration_site(attribute.source),
         )
     }
 

@@ -1275,6 +1275,62 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             .unwrap_or(fallback)
     }
 
+    /// Where GCC reports a fault of an attribute at the declaration it is
+    /// written on (and Clang `nonstring`'s): its specifiers, or where an
+    /// implicit `int` leaves it none, the site [`Self::enter_declaration`]
+    /// chose; `fallback` (the attribute) outside a declaration. A
+    /// diagnostic's range holds a token.
+    /// C99: §6.7.2 paragraph 2, pp. 99-100; PDF pp. 111-112; GNU extension:
+    /// GCC manual, "Attribute Syntax".
+    pub(in crate::translation_phases::semantic_analysis) fn declaration_site(
+        &self,
+        fallback: SourceVectors,
+    ) -> SourceVectors {
+        match self.attributes.declaration_start {
+            | Some(start) if start.length() != 0 => start,
+            | Some(_) => self.attributes.implicit_int_site.unwrap_or(fallback),
+            | None => fallback,
+        }
+    }
+
+    /// Records the declaration whose attributes apply next: its specifiers
+    /// and, where they are empty (an implicit `int`), where each compiler
+    /// reports the declaration's attribute faults instead. Clang points at
+    /// the declaration's first token, `first`. GCC does too when the
+    /// declarator begins on that token's line, and otherwise at the first
+    /// token of the declarator's line (`f(),\n    g() ...` at `g`).
+    pub(in crate::translation_phases::semantic_analysis) fn enter_declaration(
+        &mut self,
+        specifiers: SourceVectors,
+        first: SourceVectors,
+        declarator: SourceVectors,
+    ) {
+        self.attributes.declaration_start = Some(specifiers);
+        self.attributes.implicit_int_site = (specifiers.length() == 0)
+            .then(|| self.implicit_int_site(first, declarator))
+            .filter(|site| site.length() != 0);
+    }
+
+    fn implicit_int_site(
+        &mut self,
+        first: SourceVectors,
+        declarator: SourceVectors,
+    ) -> SourceVectors {
+        let first = crate::translation_phases::Context::first_token_vector(first);
+        if !self.gcc_identity() || first.length() == 0 || declarator.length() == 0 {
+            return first;
+        }
+        let declarator = crate::translation_phases::Context::first_token_vector(declarator);
+        let line = |vector: &crate::translation_phases::SourceVector| {
+            (vector.source_file_index, vector.line)
+        };
+        if line(self.context.file_vector(first)) == line(self.context.file_vector(declarator)) {
+            first
+        } else {
+            self.context.first_token_on_line(declarator)
+        }
+    }
+
     /// GCC `used` on functions and static-storage objects.
     fn used_attribute(&mut self, subject: Subject, attribute: WrittenAttribute<'_>) {
         if !self.no_arguments(attribute) {
@@ -1837,10 +1893,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     "'{spelled}' attribute only applies to fields or variables of character array \
                      type; type is '{spelling}'"
                 );
-                let at = self
-                    .attributes
-                    .declaration_start
-                    .unwrap_or(attribute.source);
+                let at = self.declaration_site(attribute.source);
                 self.nonstring_placement(message, Some(DiagnosticGroup::IgnoredAttributes), at);
             }
             return false;
@@ -2781,6 +2834,10 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// Where the declaration whose attributes apply begins, which GCC
     /// reports a `format` attribute's faults at.
     pub(in crate::translation_phases::semantic_analysis) declaration_start: Option<SourceVectors>,
+    /// Where that declaration's attribute faults are reported when an
+    /// implicit `int` leaves it no specifiers
+    /// ([`Analyzer::enter_declaration`]).
+    pub(in crate::translation_phases::semantic_analysis) implicit_int_site: Option<SourceVectors>,
     /// Where the declaration or definition being analyzed begins, at whose
     /// first token GCC reports an attribute it ignores or does not know.
     pub(in crate::translation_phases::semantic_analysis) gcc_site: Option<SourceVectors>,
@@ -2908,6 +2965,7 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             versions: super::target_versions::VersionState::new(scratch),
             dll: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             declaration_start: None,
+            implicit_int_site: None,
             gcc_site: None,
             type_position: None,
             type_lists_reported: ArenaMap::with_hasher_in(FxBuildHasher, scratch),

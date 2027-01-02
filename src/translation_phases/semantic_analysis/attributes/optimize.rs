@@ -91,7 +91,7 @@ impl Analyzer<'_, '_, '_> {
             return;
         };
         let text = self.scratch.alloc_str(pragma.text);
-        let at = self.attributes.declaration_start.unwrap_or(pragma.literal);
+        let at = self.declaration_site(pragma.literal);
         self.gcc_ignored_options(text, at);
         self.attributes.optimize_texts.push(OptimizeText {
             text,
