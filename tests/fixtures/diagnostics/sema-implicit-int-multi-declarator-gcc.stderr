@@ -1,0 +1,34 @@
+sema-implicit-int-multi-declarator-gcc.c:4:1: error: wrong number of arguments specified for 'format' attribute
+    4 | f(), g() __attribute__((format()));
+      | ^
+sema-implicit-int-multi-declarator-gcc.c:4:1: note: expected 3, found 0
+sema-implicit-int-multi-declarator-gcc.c:5:1: error: wrong number of arguments specified for 'alloc_size' attribute
+    5 | a(int), b(int) __attribute__((alloc_size()));
+      | ^
+sema-implicit-int-multi-declarator-gcc.c:6:1: error: 'ms_abi' and 'sysv_abi' attributes are not compatible
+    6 | c(void), d(void) __attribute__((ms_abi, sysv_abi));
+      | ^
+sema-implicit-int-multi-declarator-gcc.c:7:1: warning: 'strub' attribute ignored because of argument '"bogus"' [-Wattributes]
+    7 | e(void), h(void) __attribute__((strub("bogus")));
+      | ^
+sema-implicit-int-multi-declarator-gcc.c:9:5: error: wrong number of arguments specified for 'format' attribute
+    9 |     j() __attribute__((format()));
+      |     ^
+sema-implicit-int-multi-declarator-gcc.c:9:5: note: expected 3, found 0
+sema-implicit-int-multi-declarator-gcc.c:11:3: error: wrong number of arguments specified for 'format' attribute
+   11 |   l(), m() __attribute__((format()));
+      |   ^
+sema-implicit-int-multi-declarator-gcc.c:11:3: note: expected 3, found 0
+sema-implicit-int-multi-declarator-gcc.c:12:9: warning: bad option '-fbogus' to pragma 'optimize' [-Wpragmas]
+   12 | #pragma GCC optimize("-fbogus")
+      |         ^~~
+sema-implicit-int-multi-declarator-gcc.c:13:1: warning: bad option '-fbogus' to attribute 'optimize' [-Wattributes]
+   13 | n(void), o(void);
+      | ^
+sema-implicit-int-multi-declarator-gcc.c:13:1: warning: bad option '-fbogus' to attribute 'optimize' [-Wattributes]
+sema-implicit-int-multi-declarator-gcc.c:14:1: warning: bad option '-fbogus' to attribute 'optimize' [-Wattributes]
+   14 | r(void),
+      | ^
+sema-implicit-int-multi-declarator-gcc.c:15:4: warning: bad option '-fbogus' to attribute 'optimize' [-Wattributes]
+   15 |    s(void);
+      |    ^

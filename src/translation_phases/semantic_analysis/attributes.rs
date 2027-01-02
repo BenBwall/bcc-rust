@@ -1196,15 +1196,11 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
         }
         if microsoft && system_v {
-            let list = lists.first().map(|list| list.source_vectors);
-            let at = match self.attributes.declaration_start {
-                | Some(_) => Some(self.declaration_site(list.unwrap_or_default()))
-                    .filter(|at| at.length() != 0),
-                | None => list,
-            };
             // GCC ranges its error over the declaration's first token.
-            if let Some(at) = at {
-                let at = crate::translation_phases::Context::first_token_vector(at);
+            if let Some(list) = lists.first() {
+                let at = crate::translation_phases::Context::first_token_vector(
+                    self.declaration_site(list.source_vectors),
+                );
                 self.attribute_refusal("'ms_abi' and 'sysv_abi' attributes are not compatible", at);
             }
         }

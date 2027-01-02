@@ -735,8 +735,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 self.global_register_warnings();
                 if let Some(binding) = binding {
                     let subject = self.declaration_subject(binding, d, s, initialized);
-                    self.attributes.declaration_start = Some(s.source_vectors);
-                    self.attributes.declaration_declarator = Some(d.source_vectors);
+                    let first = self.attributes.gcc_site.unwrap_or(d.source_vectors);
+                    self.enter_declaration(s.source_vectors, first, d.source_vectors);
                     self.attributes.declaration_static =
                         s.storage_class == Some(StorageClass::Static);
                     self.attributes.availability.specifiers_start = s.source_vectors;
@@ -2033,9 +2033,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     self.check_counted_by(tag, members, &lists, member.source_vectors);
                 }
                 // GCC reports a member's attribute faults at the member.
-                self.attributes.declaration_start = Some(member.source_vectors);
-                self.attributes.declaration_declarator =
-                    d.declarator.map(|declarator| declarator.source_vectors);
+                let declarator = d
+                    .declarator
+                    .map_or_else(SourceVectors::default, |declarator| {
+                        declarator.source_vectors
+                    });
+                self.enter_declaration(member.source_vectors, declarator, declarator);
                 self.declaration_attributes(
                     attributes::Subject::Member(named),
                     d.attributes,

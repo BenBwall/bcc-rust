@@ -1,0 +1,7 @@
+sema-implicit-int-nonstring-multi-clang.c:3:1: warning: 'nonstring' attribute only applies to fields or variables of character array type; type is 'int *' [-Wignored-attributes]
+    3 | *p, *q __attribute__((nonstring));
+      | ^
+sema-implicit-int-nonstring-multi-clang.c:4:1: warning: 'nonstring' attribute only applies to fields or variables of character array type; type is 'int *' [-Wignored-attributes]
+    4 | *r,
+      | ^
+2 warnings generated.
