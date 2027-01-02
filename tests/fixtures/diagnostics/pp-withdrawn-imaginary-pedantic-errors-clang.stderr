@@ -1,0 +1,10 @@
+pp-withdrawn-imaginary-pedantic-errors-clang.c:1:1: error: invalid integer constant `1if`
+    1 | 1if"
+      | ^~~
+pp-withdrawn-imaginary-pedantic-errors-clang.c:1:4: note: skipped to recover
+    1 | 1if"
+      |    ^
+pp-withdrawn-imaginary-pedantic-errors-clang.c:1:4: error: unterminated string literal
+    1 | 1if"
+      |    ^
+2 errors generated.

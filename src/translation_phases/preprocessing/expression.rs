@@ -91,7 +91,7 @@ impl<'tu> Expander<'_, 'tu, '_, '_> {
             PreprocessorExpressionParser::new(self.state.arena),
         );
         let newlines = (self.last_was_newline, self.current_is_newline);
-        let before = self.context.pending_error_count();
+        let before = self.context.pending_queue_length();
         let result = self.eval_preprocessor_value(
             PreprocessorErrorType::LanguageConstraint("expected embed limit expression"),
             false,

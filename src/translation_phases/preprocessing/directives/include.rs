@@ -726,10 +726,10 @@ impl<'tu, 'x> Expander<'_, 'tu, '_, 'x> {
         let mut closing = None;
         let mut extra_after_closing = None;
         loop {
-            let reported = self.context.pending_error_count();
+            let reported = self.context.pending_queue_length();
             let token = self.tokenizer.next_item(self.context);
             // A comment before the new-line ends the operand's text.
-            if self.context.pending_error_count() != reported
+            if self.context.pending_queue_length() != reported
                 && token.is_some_and(|token| token.kind != PreprocessorTokenType::Newline)
             {
                 self.withdraw_header_name_extensions(reported);

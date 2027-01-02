@@ -377,7 +377,7 @@ impl<'pp> Expander<'_, '_, 'pp, '_> {
         loop {
             // Diagnostics reported while reading the next token stay after
             // the ones already pending.
-            let existing_errors = self.context.pending_error_count();
+            let existing_errors = self.context.pending_queue_length();
             let next = self.next_parser_token();
 
             if self.context.source_segment_count() > self.source_segment_limit {

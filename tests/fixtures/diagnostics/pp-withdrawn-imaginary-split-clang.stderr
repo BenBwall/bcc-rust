@@ -1,0 +1,10 @@
+pp-withdrawn-imaginary-split-clang.c:4:9: error: invalid integer constant `1if`
+    4 | int x = 1if; char *s = "a";
+      |         ^~~
+pp-withdrawn-imaginary-split-clang.c:5:6: warning: '$' is a GNU extension [-Wpedantic]
+    5 | int a$b;
+      |      ^
+pp-withdrawn-imaginary-split-clang.c:10:10: fatal error: 'x$y.h' file not found
+   10 | #include <x$y.h>
+      |          ^~~~~~~
+1 warning and 2 errors generated.
