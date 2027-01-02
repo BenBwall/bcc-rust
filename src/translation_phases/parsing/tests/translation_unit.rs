@@ -413,3 +413,68 @@ fn pending_preprocessing_diagnostics_survive_arena_compaction() {
         },
     );
 }
+
+/// Under GCC's identity the parser records each name a declaration binds
+/// outside file scope, wherever the declaration stands, and whether an
+/// attribute named `copy` was parsed (`DeclarationFacts`), which GCC's
+/// attribute order reads; under Clang's it records nothing.
+#[test]
+fn declaration_facts_record_nested_names_and_parsed_copy_attributes() {
+    let gcc = CompilerConfiguration::default()
+        .with_compiler_identity(crate::configuration::CompilerIdentity::Gcc);
+    let facts = |configuration: CompilerConfiguration, source: &str| {
+        super::with_parsed_in(source, configuration, |unit, context| {
+            let facts = unit.declaration_facts();
+            let nested = context
+                .string_cache
+                .get_id_from_string("f")
+                .is_some_and(|f| facts.declared_outside_file_scope(f));
+            (
+                nested,
+                facts.has_copy_attribute(),
+                facts.has_unparsed_braces(),
+            )
+        })
+    };
+    // Statement expressions in a constant expression, a parameter list's
+    // array bound and an asm operand; a prototype's parameter; an enumerator
+    // and a nested definition.
+    for source in [
+        "void f(int); int g(void) { enum { A = sizeof(({ extern void f(int); 0; })) }; return A; }",
+        "void f(int); int g(void) { int k(int p[sizeof(({ extern void f(int); 0; }))]); return 0; \
+         }",
+        "void f(int); void g(int a) { __asm__(\"\" : : \"r\"(({ extern void f(int); a; }))); }",
+        "void f(int); void k(int f);",
+        "void f(int); void g(void) { enum { f }; }",
+        "void f(int); void g(void) { void f(int x) { (void)x; } }",
+    ] {
+        assert_eq!(facts(gcc, source), (true, false, false), "{source}");
+        assert_eq!(
+            facts(CompilerConfiguration::default(), source),
+            (false, false, false),
+            "{source}"
+        );
+    }
+    assert_eq!(facts(gcc, "void f(int); int x;"), (false, false, false));
+    // `copy` counts as a parsed attribute name, in any syntax or spelling;
+    // not in an unused macro, a comment or a string.
+    for source in [
+        "void f(int); void g(int) __attribute__((copy(f)));",
+        "void f(int); void g(int) __attribute__((__copy__(f)));",
+        "void f(int); [[gnu::copy(f)]] void g(int);",
+        "void f(int); [[__gnu__::__copy__(f)]] void g(int);",
+    ] {
+        assert_eq!(facts(gcc, source), (false, true, false), "{source}");
+    }
+    for source in [
+        "#define C __attribute__((copy(f)))\nvoid f(int);",
+        "void f(int); /* copy(f) */ const char *s = \"__copy__(f)\";",
+    ] {
+        assert_eq!(facts(gcc, source), (false, false, false), "{source}");
+    }
+    // Braces the parser keeps unparsed in a standard attribute's arguments.
+    assert_eq!(
+        facts(gcc, "void f(int); [[vendor::x({ 0; })]] int y;"),
+        (false, false, true)
+    );
+}

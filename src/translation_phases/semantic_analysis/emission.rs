@@ -182,6 +182,13 @@ pub(super) struct State<'tu, 's> {
     weak_values: ArenaMap<'s, StringCacheId, usize>,
     /// Direct calls annotated pure or const, inherited by redeclarations.
     pure_functions: ArenaMap<'s, usize, ()>,
+    /// Under GCC's rules, the attributes `noreturn` and those it excludes
+    /// that GCC applied to each function's declarations so far
+    /// (`noreturn/gcc_order.rs`).
+    gcc_applied: ArenaMap<'s, usize, noreturn::GccEntity>,
+    /// Under GCC's rules in a unit that spells `noreturn`, where each name
+    /// is last declared and which names the unit defines.
+    gcc_index: Option<noreturn::GccIndex<'s>>,
     /// Functions declared `analyzer_noreturn`, which Clang's control-flow
     /// graph ends a block at a direct call of (`isAnalyzerNoReturn`).
     pub(in crate::translation_phases::semantic_analysis) analyzer_noreturn: ArenaMap<'s, usize, ()>,
@@ -310,6 +317,8 @@ impl<'s> State<'_, 's> {
             declared_before_weak_pragma: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             weak_values: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             pure_functions: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            gcc_applied: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
+            gcc_index: None,
             analyzer_noreturn: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             root_end: usize::MAX,
             root_start: usize::MAX,

@@ -450,7 +450,7 @@ impl Analyzer<'_, '_, '_> {
 
     /// One operand of [`Self::attribute_index`] with its binary operators
     /// that bind at least as tightly as `precedence`, from `*at`.
-    pub(super) fn index_expression(
+    pub(in crate::translation_phases::semantic_analysis) fn index_expression(
         &self,
         tokens: &[Token],
         at: &mut usize,

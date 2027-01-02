@@ -138,6 +138,7 @@ use syntax_log::SyntaxLog;
 use token_cursor::TokenCursor;
 pub(crate) use token_diagnostics::BIT_INT_SUFFIX;
 pub(crate) use translation_unit::{
+    DeclarationFacts,
     ParsedTranslationUnit,
     PreprocessedTranslationUnit,
 };
@@ -170,10 +171,13 @@ impl<'tu> Parser<'_, 'tu, '_> {
             self.root_ends.push(self.cursor.consumed);
             self.root_starts.push(self.root_start);
         }
+        let mut facts = self.facts;
+        facts.nested_names = self.scopes.take_nested_names();
         ParsedTranslationUnit {
-            roots:  self.emitted_roots,
-            ends:   self.root_ends.leak(),
+            roots: self.emitted_roots,
+            ends: self.root_ends.leak(),
             starts: self.root_starts.leak(),
+            facts,
         }
     }
 
@@ -396,6 +400,11 @@ pub(crate) struct Parser<'c, 'tu, 'p> {
     /// How the compound statement parsed last ended, which a function
     /// definition records.
     compound_end: CompoundEnd,
+    /// The string-cache IDs of `copy` and `__copy__` under GCC's identity,
+    /// to find a parsed `copy` attribute ([`DeclarationFacts`]).
+    copy_names: [Option<StringCacheId>; 2],
+    /// What the parser records for [`DeclarationFacts`] while it parses.
+    facts: DeclarationFacts,
 }
 
 /// How a compound statement ended: at its `}`, or at the end of the input,

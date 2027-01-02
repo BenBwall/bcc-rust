@@ -440,3 +440,53 @@ fn copy_of_noreturn_beside_an_excluding_attribute_is_refused() {
         "__attribute__((noreturn)) int f(int);\n__attribute__((copy(f))) int g(int);\n"
     ));
 }
+
+/// GCC's order costs time linear in a declaration under GCC's identity, in
+/// a unit that spells `noreturn`: a declarator nested in many parentheses
+/// lies outside the measured world at once, a long attribute list is read
+/// once, and many conflicts on one line find the line's start once.
+#[test]
+fn gcc_order_costs_linear_time() {
+    use crate::test_support::processor_time::{
+        assert_linear_cost,
+        processor_time,
+    };
+    crate::test_support::on_compilation_stack(|| {
+        assert_linear_cost("nested parentheses", 16_000, |depth| {
+            let nested = format!("{}f{}", "(".repeat(depth), ")".repeat(depth));
+            let source = format!(
+                "void g(void) __attribute__((noreturn));\nextern int {nested}(int);\nextern int \
+                 {nested}(int);\n"
+            );
+            let (kinds, time) = processor_time("nested", || kinds(&source, CompilerIdentity::Gcc));
+            assert_eq!(kinds, []);
+            time
+        });
+        assert_linear_cost("long attribute lists", 40_000, |count| {
+            let source = format!(
+                "extern int f(int) __attribute__(({}noreturn));\nextern int f(int) \
+                 __attribute__(({}noreturn));\n",
+                "cold, ".repeat(count),
+                "nothrow, ".repeat(count)
+            );
+            let (kinds, time) = processor_time("list", || kinds(&source, CompilerIdentity::Gcc));
+            assert_eq!(kinds, []);
+            time
+        });
+        // Each conflict is reported at its line's first token, which the
+        // order finds once per line, not once per report.
+        assert_linear_cost("conflicts on one line", 4_000, |count| {
+            let mut source = String::new();
+            for i in 0..count {
+                std::fmt::Write::write_fmt(
+                    &mut source,
+                    format_args!("int f{i}(int) __attribute__((warn_unused_result, noreturn)); "),
+                )
+                .unwrap();
+            }
+            let (kinds, time) = processor_time("line", || kinds(&source, CompilerIdentity::Gcc));
+            assert_eq!(kinds.len(), count);
+            time
+        });
+    });
+}

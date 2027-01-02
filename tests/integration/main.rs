@@ -56,6 +56,7 @@ mod fortify_glibc;
 mod freestanding_cli;
 mod gcc_copy;
 mod gcc_dg_regressions;
+mod gcc_noreturn_order;
 mod global_register_variables;
 mod half_precision;
 mod hardbool;

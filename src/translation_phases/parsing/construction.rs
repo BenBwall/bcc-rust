@@ -134,6 +134,17 @@ impl<'c, 'tu, 'p> Parser<'c, 'tu, 'p> {
                 super::scope::NameClass::Typedef,
             );
         }
+        // GCC's attribute order reads where names are declared and whether
+        // a `copy` attribute is written (`DeclarationFacts`); under another
+        // identity nothing reads them.
+        let gcc = context.configuration.compiler_identity()
+            == crate::configuration::CompilerIdentity::Gcc;
+        scopes.records_nested_names = gcc;
+        let copy_names = if gcc {
+            ["copy", "__copy__"].map(|name| context.string_cache.get_id_from_string(name))
+        } else {
+            [None; 2]
+        };
         let tree = context.tu_arena();
         let limits = ParserLimits::for_configuration(context.configuration);
         Self {
@@ -169,6 +180,8 @@ impl<'c, 'tu, 'p> Parser<'c, 'tu, 'p> {
             limits,
             resource_limit_reported: false,
             compound_end: CompoundEnd::Brace,
+            copy_names,
+            facts: super::DeclarationFacts::default(),
         }
     }
 

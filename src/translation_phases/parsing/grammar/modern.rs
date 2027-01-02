@@ -520,6 +520,11 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                     )
                 },
                 | Name | PrefixedName if identifier => {
+                    // A `copy` attribute, with any syntax or prefix
+                    // (`DeclarationFacts::has_copy_attribute`).
+                    if self.copy_names.contains(&Some(token.contents)) {
+                        self.facts.copy_attribute = true;
+                    }
                     state.position = if matches!(position, Name) {
                         AfterName
                     } else {
@@ -592,8 +597,13 @@ impl<'tu, 'p> Parser<'_, 'tu, 'p> {
                     Some(OperatorTokenType::ClosingParenthesis),
                 | OperatorTokenType::OpeningSquareBracket =>
                     Some(OperatorTokenType::ClosingSquareBracket),
-                | OperatorTokenType::OpeningCurlyBrace =>
-                    Some(OperatorTokenType::ClosingCurlyBrace),
+                | OperatorTokenType::OpeningCurlyBrace => {
+                    // Balanced tokens the parser keeps unparsed, where a
+                    // statement expression's declarations would pass no
+                    // scope (`DeclarationFacts::has_unparsed_braces`).
+                    self.facts.unparsed_braces = true;
+                    Some(OperatorTokenType::ClosingCurlyBrace)
+                },
                 | _ => None,
             };
             if let Some(closing) = closing {

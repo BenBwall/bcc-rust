@@ -53,6 +53,8 @@ impl<'tu> Context<'tu> {
             preprocessed_input: false,
             phase_four_text: false,
             raw_source_bytes: false,
+            line_marker_includers: ArenaVec::new_in(tu),
+            misnested_markers: ArenaVec::new_in(tu),
             include_entries: None,
             preinclude: None,
             missing_headers_generated: false,

@@ -110,6 +110,7 @@ pub(crate) use written::AttributeGroups;
 pub(super) use written::{
     FallthroughForm,
     MustTailForm,
+    WrittenAttribute,
     fallthrough_form,
     known_names,
     musttail_form,
@@ -385,7 +386,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     fn attribute_extent(
         &mut self,
         specifier: &AttributeSpecifier<'tu>,
-        attribute: written::WrittenAttribute<'_>,
+        attribute: WrittenAttribute<'_>,
     ) -> SourceVectors {
         let mut extent = Some(attribute.scope_source);
         // Clang ranges a GNU attribute through its arguments, a standard one
@@ -411,7 +412,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     fn written_attributes(
         &self,
         specifier: &AttributeSpecifier<'tu>,
-    ) -> ArenaVec<'s, written::WrittenAttribute<'s>> {
+    ) -> ArenaVec<'s, WrittenAttribute<'s>> {
         self.copy_written_attributes(specifier, |_| true, false)
     }
 
@@ -424,7 +425,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         &self,
         specifier: &AttributeSpecifier<'tu>,
         names: &[&str],
-    ) -> ArenaVec<'s, written::WrittenAttribute<'s>> {
+    ) -> ArenaVec<'s, WrittenAttribute<'s>> {
         self.copy_written_attributes(specifier, |name| names.contains(&name), false)
     }
 
@@ -441,17 +442,17 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
         specifier: &AttributeSpecifier<'tu>,
         wanted: impl Fn(&str) -> bool,
         every: bool,
-    ) -> ArenaVec<'s, written::WrittenAttribute<'s>> {
+    ) -> ArenaVec<'s, WrittenAttribute<'s>> {
         let scratch = self.scratch;
         let tokens: &'tu [Token] = specifier.tokens;
         let mut list = ArenaVec::new_in(scratch);
-        let attributes: &mut dyn Iterator<Item = written::WrittenAttribute<'_>> = if every {
+        let attributes: &mut dyn Iterator<Item = WrittenAttribute<'_>> = if every {
             &mut written::every_written(specifier, self.context)
         } else {
             &mut written::written(specifier, self.context)
         };
         for attribute in attributes.filter(|attribute| wanted(attribute.name)) {
-            list.push(written::WrittenAttribute {
+            list.push(WrittenAttribute {
                 namespace:    attribute.namespace.map(|n| &*scratch.alloc_str(n)),
                 name:         scratch.alloc_str(attribute.name),
                 index:        attribute.index,
@@ -519,7 +520,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     fn device_kernel_in_type_name(
         &mut self,
         specifier: &AttributeSpecifier<'tu>,
-        attribute: written::WrittenAttribute<'_>,
+        attribute: WrittenAttribute<'_>,
     ) -> bool {
         if self.gcc_identity()
             || attribute.name != "device_kernel"
@@ -629,7 +630,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     fn clang_unsupported_convention(
         &mut self,
         specifier: &AttributeSpecifier<'tu>,
-        attribute: written::WrittenAttribute<'_>,
+        attribute: WrittenAttribute<'_>,
     ) -> bool {
         // `device_kernel` applies to functions alone, which its entity
         // check knows (`Analyzer::entity_attribute_list`).
@@ -755,7 +756,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     fn unknown_to_clang(
         &mut self,
         specifier: &AttributeSpecifier<'tu>,
-        attribute: written::WrittenAttribute<'_>,
+        attribute: WrittenAttribute<'_>,
     ) -> bool {
         if self.gcc_identity() {
             return false;
@@ -796,7 +797,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// or an identifier nothing declares, is GCC's error.
     /// GNU extension: GCC manual, "Common Function Attributes",
     /// `target_version`.
-    fn gcc_target_version(&mut self, attribute: written::WrittenAttribute<'_>) {
+    fn gcc_target_version(&mut self, attribute: WrittenAttribute<'_>) {
         if attribute.argument_count(self.context) != 1 {
             self.target_refusal(
                 "wrong number of arguments specified for 'target_version' attribute",
@@ -957,7 +958,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
     /// Clang: `Sema::CheckRegparmAttr` in `clang/lib/Sema/SemaDeclAttr.cpp`;
     /// GCC: `ix86_handle_cconv_attribute` in
     /// `gcc/config/i386/i386-options.cc`.
-    fn check_regparm(&mut self, attribute: written::WrittenAttribute<'_>) {
+    fn check_regparm(&mut self, attribute: WrittenAttribute<'_>) {
         use super::conventions::RegparmArgument as A;
         let argument = self.regparm_argument(attribute.arguments);
         let maximum = i64::from(super::types::FunctionAbi::MAX_REGPARM);

@@ -15,7 +15,11 @@ use super::{
     syntax::ExternalDeclaration,
     token_cursor,
 };
-use crate::util::region_vec::RegionVec;
+use crate::util::{
+    region_bit_set::RegionBitSet,
+    region_vec::RegionVec,
+    string_cache::StringCacheId,
+};
 
 /// One completely parsed translation unit: its source-ordered roots, which
 /// borrow the syntax tree from the translation-unit arena.
@@ -36,6 +40,25 @@ pub(crate) struct ParsedTranslationUnit<'tu> {
     pub(super) ends:   &'tu [usize],
     /// For each root, the tokens consumed before its first one.
     pub(super) starts: &'tu [usize],
+    pub(super) facts:  DeclarationFacts,
+}
+
+/// What the parser saw of the unit's declarations and attributes that the
+/// syntax tree keeps in no one place, for GCC's attribute order
+/// (`semantic_analysis/emission/noreturn/gcc_order.rs`). The parser records
+/// it under GCC's identity only; under another it is empty.
+#[derive(Debug, Default)]
+pub(crate) struct DeclarationFacts {
+    /// The names some declaration binds outside file scope, in a block or a
+    /// parameter list, by string-cache ID (`ScopeStack::publish_nested`).
+    pub(super) nested_names:    RegionBitSet,
+    /// Whether an attribute named `copy` or `__copy__` was parsed, with any
+    /// syntax or prefix.
+    pub(super) copy_attribute:  bool,
+    /// Whether a standard attribute's arguments hold a brace the parser
+    /// keeps as balanced tokens without parsing it: a declaration there
+    /// passes no scope.
+    pub(super) unparsed_braces: bool,
 }
 
 /// [`ParsedTranslationUnit::raw_debug`]'s view.
@@ -60,6 +83,11 @@ impl<'tu> ParsedTranslationUnit<'tu> {
     /// The output-token ordinal of each root's first token, by root.
     pub(crate) fn root_starts(&self) -> &'tu [usize] {
         self.starts
+    }
+
+    /// What the parser recorded of the unit's declarations and attributes.
+    pub(crate) const fn declaration_facts(&self) -> &DeclarationFacts {
+        &self.facts
     }
 
     /// The whole tree as Rust debug output, for storage debugging. Each root
@@ -101,4 +129,24 @@ impl Debug for CompactRoot<'_, '_> {
 /// PDF pp. 21-22).
 pub(crate) struct PreprocessedTranslationUnit {
     pub(super) upstream: token_cursor::Upstream,
+}
+
+impl DeclarationFacts {
+    /// Whether some declaration binds `name` outside file scope: in a block
+    /// (a statement expression's included), a nested function definition, or
+    /// a parameter list.
+    pub(crate) fn declared_outside_file_scope(&self, name: StringCacheId) -> bool {
+        self.nested_names.contains(name.to_u32() as usize)
+    }
+
+    /// Whether an attribute named `copy` was parsed anywhere in the unit.
+    pub(crate) const fn has_copy_attribute(&self) -> bool {
+        self.copy_attribute
+    }
+
+    /// Whether some attribute arguments hold braces the parser did not
+    /// parse, where a declaration would pass no scope.
+    pub(crate) const fn has_unparsed_braces(&self) -> bool {
+        self.unparsed_braces
+    }
 }

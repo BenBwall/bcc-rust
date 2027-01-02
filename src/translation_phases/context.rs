@@ -223,6 +223,17 @@ pub(crate) struct Context<'tu> {
     /// A source file held malformed UTF-8, whose bytes its text carries as
     /// [`crate::util::raw_bytes`] stand-ins; only then are they bytes.
     pub(crate) raw_source_bytes: bool,
+    /// The presumed names line markers with flag 1 entered from, innermost
+    /// last: a flag-2 marker returns to the last of them.
+    pub(crate) line_marker_includers: ArenaVec<'tu, StringCacheId>,
+    /// Where GCC ignores a line marker for its nesting: a flag-2 marker that
+    /// names a file other than the one the matching flag-1 marker entered
+    /// from, or returns from none, until the next line marker of that
+    /// physical file, as (physical file, start, end) byte offsets. Between
+    /// them GCC stays where it was (in a system header, say) while bcc
+    /// follows the marker; GCC's attribute order leaves declarations there
+    /// alone (`emission/noreturn/gcc_order.rs`).
+    pub(crate) misnested_markers: ArenaVec<'tu, (u32, usize, usize)>,
     /// Each `#include` that entered a header, in order, with its nesting
     /// depth (1 for a header the main file includes), when recorded for
     /// GCC's `-H` or `cl /showIncludes`. An inclusion whose include guard

@@ -1359,6 +1359,11 @@ pub(crate) enum SemanticErrorKind {
     /// diagnostic's name), under that compiler's group: what an argument or
     /// a combination of attributes means to GCC or Clang.
     AttributeWarning(crate::configuration::DiagnosticGroup),
+    /// GCC's "ignoring attribute 'X' because it conflicts with attribute
+    /// 'Y'" (`-Wattributes`), for the attributes `noreturn` excludes
+    /// (`emission/noreturn/gcc_order.rs`): its group's severity holds
+    /// against global `-Werror`, as in GCC.
+    GccAttributeConflict,
     /// An attribute's argument or combination its compiler refuses, in its
     /// words (the diagnostic's name).
     AttributeError,
@@ -1559,6 +1564,7 @@ impl SemanticErrorKind {
             | Self::DllImportDropped | Self::DllExportAdded =>
                 Some(DiagnosticGroup::InconsistentDllimport),
             | Self::CallAttributeWarning => Some(DiagnosticGroup::AttributeWarning),
+            | Self::GccAttributeConflict => Some(DiagnosticGroup::GccAttributes),
             | Self::CastCallingConvention => Some(DiagnosticGroup::CastCallingConvention),
             | Self::PsAbi => Some(DiagnosticGroup::Psabi),
             | Self::Deprecated => Some(DiagnosticGroup::DeprecatedDeclarations),
@@ -1659,6 +1665,7 @@ impl SemanticErrorKind {
             | Self::IgnoredAttribute
             | Self::TargetAttribute(_)
             | Self::AttributeWarning(_)
+            | Self::GccAttributeConflict
             | Self::AllocSizeAttribute(_)
             | Self::NonstringPlacement(_)
             | Self::TypePositionAttribute(..)
@@ -2009,6 +2016,7 @@ impl SemanticErrorKind {
             | Self::AttributeSubject
             | Self::TargetAttribute(_)
             | Self::AttributeWarning(_)
+            | Self::GccAttributeConflict
             | Self::AttributeError
             | Self::InvalidTargetAttribute
             | Self::UnsupportedCopy
@@ -3834,7 +3842,7 @@ impl SemanticErrorKind {
                 "attribute only applies to functions and global variables",
                 "Clang: alias and section name a symbol, which automatic variables do not have",
             ),
-            | Self::AttributeWarning(_) => (
+            | Self::AttributeWarning(_) | Self::GccAttributeConflict => (
                 "attribute ignored",
                 "GCC Attribute Syntax and Clang Attributes Reference: the compiler takes the \
                  attribute's argument, or its place beside the others, as the message says",
@@ -4173,6 +4181,7 @@ impl SemanticErrorKind {
             | Self::UndefinedInternal(group)
             | Self::NonstringPlacement(group)
             | Self::TypePositionAttribute(group, _) => group,
+            | Self::GccAttributeConflict => Some(G::GccAttributes),
             | Self::WeakUndeclared => Some(G::WeakUndeclared),
             | Self::UnterminatedString => Some(G::UnterminatedStringInitialization),
             | Self::CxxUnterminatedString => Some(G::CxxUnterminatedStringInitialization),
@@ -4930,6 +4939,7 @@ impl ToDiagnostic for SemanticError {
                 | SemanticErrorKind::GccStatementAttributes
                 | SemanticErrorKind::TargetAttribute(_)
                 | SemanticErrorKind::AttributeWarning(_)
+                | SemanticErrorKind::GccAttributeConflict
                 | SemanticErrorKind::AttributeError
                 | SemanticErrorKind::InvalidTargetAttribute
                 | SemanticErrorKind::UnsupportedCopy
@@ -5139,6 +5149,10 @@ impl ToDiagnostic for SemanticError {
                 | SemanticErrorKind::FlexibleArrayDesignator =>
                     "initialized flexible array member is here",
                 | SemanticErrorKind::AttributeAfterDefinition => "previous definition is here",
+                // GCC's note after a conflict with an earlier declaration's
+                // attributes (`diag_attr_exclusions` in `attribs.cc`).
+                | SemanticErrorKind::AttributeWarning(_)
+                | SemanticErrorKind::GccAttributeConflict => "previous declaration here",
                 | SemanticErrorKind::Multiversion(VersionNote::Caused) =>
                     "function multiversioning caused by this declaration",
                 | SemanticErrorKind::DeprecatedNonPrototype => "conflicting prototype is here",

@@ -29,6 +29,18 @@
 //! §7.20.4.4 paragraph 2, p. 316; PDF p. 328; §7.13.2.1 paragraph 4, p. 244;
 //! PDF p. 256.
 //! GNU extension: GCC manual, "Common Function Attributes", `noreturn`.
+//!
+//! Under GCC's rules, where GCC's order of applying a function's attributes
+//! was measured, the attributes GCC applies decide instead (`gcc_order.rs`).
+
+mod gcc_builtins;
+mod gcc_order;
+
+use gcc_order::Tracked;
+pub(super) use gcc_order::{
+    GccEntity,
+    GccIndex,
+};
 
 use super::super::{
     Analyzer,
@@ -362,6 +374,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
         previous: Option<usize>,
     ) {
         let data = self.bindings[binding];
+        // GCC's order decides a function's last declaration where the
+        // measurements cover all of its declarations.
+        let ordered = (data.kind == BindingKind::Function && self.gcc_identity())
+            .then(|| self.gcc_function_attributes(binding, spec, declarator, previous))
+            .flatten()
+            .and_then(|(applied, last)| last.then_some(applied));
         if data.kind == BindingKind::Function {
             let pure = previous
                 .is_some_and(|b| self.functions.emission.pure_functions.contains_key(&b))
@@ -372,6 +390,9 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
                         super::super::attributes::known_names(list, self.context)
                             .any(|(_, name)| matches!(name, "pure" | "const"))
                     });
+            let pure = ordered.map_or(pure, |applied| {
+                applied.has(Tracked::Const) || applied.has(Tracked::Pure)
+            });
             if pure {
                 _ = self.functions.emission.pure_functions.insert(binding, ());
             }
@@ -430,7 +451,14 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
             || (data.kind == BindingKind::Function
                 && (spec.function_specifiers.is_noreturn
                     || self.noreturn_declared(spec.extensions, Some(declarator))));
-        if typed || declared {
+        if let Some(applied) = ordered {
+            // The function type carries a `noreturn` where bcc's own rule
+            // gives it one, and GCC applies one.
+            let noreturn = applied.noreturn() || builtin;
+            if noreturn {
+                _ = self.functions.emission.noreturn.insert(binding, typed);
+            }
+        } else if typed || declared {
             _ = self.functions.emission.noreturn.insert(binding, typed);
         }
         if result_inherited || result {
