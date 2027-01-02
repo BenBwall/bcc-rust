@@ -1196,10 +1196,12 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             }
         }
         if microsoft && system_v {
-            let at = self
-                .attributes
-                .declaration_start
-                .or_else(|| lists.first().map(|list| list.source_vectors));
+            let list = lists.first().map(|list| list.source_vectors);
+            let at = match self.attributes.declaration_start {
+                | Some(_) => Some(self.declaration_site(list.unwrap_or_default()))
+                    .filter(|at| at.length() != 0),
+                | None => list,
+            };
             // GCC ranges its error over the declaration's first token.
             if let Some(at) = at {
                 let at = crate::translation_phases::Context::first_token_vector(at);

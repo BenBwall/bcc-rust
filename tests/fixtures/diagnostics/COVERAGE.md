@@ -1,5 +1,17 @@
 # Diagnostic golden corpus
 
+Implicit `int` and attribute sites (2027-01-02): a declaration with no
+specifiers (`g(void) __attribute__((...));`) left the site GCC reports a
+declaration's attribute faults at empty, and a debug build failed its check
+that a diagnostic's primary range is not. `sema-implicit-int-format-gcc` is
+the reduced reproducer (`format()`); `sema-implicit-int-attribute-sites-gcc`
+pins the other GCC sites (`alloc_size`, `ms_abi` with `sysv_abi`, `strub`,
+and `#pragma GCC optimize` on a declaration and a definition) and
+`sema-implicit-int-nonstring-clang` Clang's `nonstring`. Each reports at the
+declaration's first token, as GCC 14.2 and Clang 23.1.5 do; a release build
+printed them with no position. GCC's "data definition has no type or
+storage class" warning and `alloc_size`'s note are not given, as before.
+
 Withdrawn diagnostics in phase 6 (2027-01-01):
 `pp-withdrawn-imaginary-pedantic-errors-clang` is the reduced form of a
 debug-build panic under `-pedantic` and `-pedantic-errors`: `1if` queues the

@@ -1275,6 +1275,29 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
             .unwrap_or(fallback)
     }
 
+    /// Where GCC reports a fault of an attribute at the declaration it is
+    /// written on (and Clang `nonstring`'s): its specifiers or, where an
+    /// implicit `int` leaves it none, its first token, the declarator's;
+    /// `fallback` (the attribute) outside a declaration. A diagnostic's
+    /// range holds a token.
+    /// C99: §6.7 paragraph 1, p. 97; PDF p. 109; GNU extension: GCC manual,
+    /// "Attribute Syntax".
+    pub(in crate::translation_phases::semantic_analysis) fn declaration_site(
+        &self,
+        fallback: SourceVectors,
+    ) -> SourceVectors {
+        let Some(start) = self.attributes.declaration_start else {
+            return fallback;
+        };
+        if start.length() != 0 {
+            return start;
+        }
+        self.attributes
+            .declaration_declarator
+            .filter(|declarator| declarator.length() != 0)
+            .map_or(fallback, crate::translation_phases::Context::first_token_vector)
+    }
+
     /// GCC `used` on functions and static-storage objects.
     fn used_attribute(&mut self, subject: Subject, attribute: WrittenAttribute<'_>) {
         if !self.no_arguments(attribute) {
@@ -1837,10 +1860,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                     "'{spelled}' attribute only applies to fields or variables of character array \
                      type; type is '{spelling}'"
                 );
-                let at = self
-                    .attributes
-                    .declaration_start
-                    .unwrap_or(attribute.source);
+                let at = self.declaration_site(attribute.source);
                 self.nonstring_placement(message, Some(DiagnosticGroup::IgnoredAttributes), at);
             }
             return false;
@@ -2781,6 +2801,11 @@ pub(in crate::translation_phases::semantic_analysis) struct AttributeState<'tu, 
     /// Where the declaration whose attributes apply begins, which GCC
     /// reports a `format` attribute's faults at.
     pub(in crate::translation_phases::semantic_analysis) declaration_start: Option<SourceVectors>,
+    /// That declaration's declarator, whose first token begins the
+    /// declaration where an implicit `int` leaves it no specifiers
+    /// ([`Analyzer::declaration_site`]).
+    pub(in crate::translation_phases::semantic_analysis) declaration_declarator:
+        Option<SourceVectors>,
     /// Where the declaration or definition being analyzed begins, at whose
     /// first token GCC reports an attribute it ignores or does not know.
     pub(in crate::translation_phases::semantic_analysis) gcc_site: Option<SourceVectors>,
@@ -2908,6 +2933,7 @@ impl<'tu, 's> AttributeState<'tu, 's> {
             versions: super::target_versions::VersionState::new(scratch),
             dll: ArenaMap::with_hasher_in(FxBuildHasher, scratch),
             declaration_start: None,
+            declaration_declarator: None,
             gcc_site: None,
             type_position: None,
             type_lists_reported: ArenaMap::with_hasher_in(FxBuildHasher, scratch),

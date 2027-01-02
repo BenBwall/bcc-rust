@@ -60,9 +60,7 @@ impl Analyzer<'_, '_, '_> {
         let gcc = self.context.configuration.compiler_identity()
             == crate::configuration::CompilerIdentity::Gcc;
         let site = if gcc {
-            self.attributes
-                .declaration_start
-                .unwrap_or(attribute.source)
+            self.declaration_site(attribute.source)
         } else {
             attribute.source
         };

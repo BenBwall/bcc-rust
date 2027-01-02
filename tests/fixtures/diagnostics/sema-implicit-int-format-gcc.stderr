@@ -1,0 +1,4 @@
+sema-implicit-int-format-gcc.c:1:1: error: wrong number of arguments specified for 'format' attribute
+    1 | g(...)__attribute__((format()));
+      | ^
+sema-implicit-int-format-gcc.c:1:1: note: expected 3, found 0

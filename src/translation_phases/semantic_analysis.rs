@@ -736,6 +736,7 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 if let Some(binding) = binding {
                     let subject = self.declaration_subject(binding, d, s, initialized);
                     self.attributes.declaration_start = Some(s.source_vectors);
+                    self.attributes.declaration_declarator = Some(d.source_vectors);
                     self.attributes.declaration_static =
                         s.storage_class == Some(StorageClass::Static);
                     self.attributes.availability.specifiers_start = s.source_vectors;
@@ -2033,6 +2034,8 @@ impl<'tu, 's> Analyzer<'_, 'tu, 's> {
                 }
                 // GCC reports a member's attribute faults at the member.
                 self.attributes.declaration_start = Some(member.source_vectors);
+                self.attributes.declaration_declarator =
+                    d.declarator.map(|declarator| declarator.source_vectors);
                 self.declaration_attributes(
                     attributes::Subject::Member(named),
                     d.attributes,
