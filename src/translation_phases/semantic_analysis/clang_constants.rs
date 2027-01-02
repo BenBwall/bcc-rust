@@ -527,30 +527,69 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// counts two). Such a declarator keeps `main`'s rules unchanged
     /// ([`Self::main_array_bound`]).
     /// C99: §6.7.5 paragraphs 4-6, p. 115; PDF p. 127.
-    pub(super) fn unmeasured_declarator(&self, d: Declarator<'tu>, base: TypeId) -> bool {
+    pub(super) fn unmeasured_declarator(&mut self, d: Declarator<'tu>, base: TypeId) -> bool {
+        if !self.clang_declarator_rules() {
+            return false;
+        }
         // A declarator with no array has no bound to analyze.
-        let mut depth = 0;
-        let mut array = false;
+        let DeclaratorSuffix { array, depth } = self.declarator_suffix(d);
+        array
+            && (depth > FOLDED_DEPTH
+                || depth + self.derivation_depth_up_to(base, FOLDED_DEPTH + 1) > FOLDED_DEPTH)
+    }
+
+    /// The derivations of `d` and of the declarators nested in its
+    /// parentheses. Each nesting level asks again as the analyzer reaches
+    /// it, so what lies inside each `( declarator )` is kept
+    /// ([`Analyzer::declarator_suffixes`]) and the levels of one
+    /// declarator are walked once in all.
+    fn declarator_suffix(&mut self, d: Declarator<'tu>) -> DeclaratorSuffix {
+        let mut levels = ArenaVec::new_in(self.scratch);
+        let mut inside = DeclaratorSuffix::default();
         let mut declarator = Some(d);
         while let Some(d) = declarator {
             declarator = None;
-            depth += d.pointer.levels.as_slice().len();
+            let mut own = DeclaratorSuffix {
+                array: false,
+                depth: d.pointer.levels.as_slice().len(),
+            };
+            let mut nested = None;
             for direct in d.kind {
                 match direct {
                     | DirectDeclarator::Array { .. } => {
-                        array = true;
-                        depth += 1;
+                        own.array = true;
+                        own.depth += 1;
                     },
                     | DirectDeclarator::Function { .. }
-                    | DirectDeclarator::KAndRStyleFunction { .. } => depth += 1,
-                    | DirectDeclarator::Parenthesized(inner) => declarator = Some(inner.declarator),
+                    | DirectDeclarator::KAndRStyleFunction { .. } => own.depth += 1,
+                    | DirectDeclarator::Parenthesized(inner) => nested = Some(*inner),
                     | _ => {},
                 }
             }
+            levels.push((own, nested));
+            if let Some(inner) = nested {
+                match self
+                    .declarator_suffixes
+                    .get(&std::ptr::from_ref(inner).addr())
+                {
+                    | Some(&known) => inside = known,
+                    | None => declarator = Some(inner.declarator),
+                }
+            }
         }
-        array
-            && self.clang_declarator_rules()
-            && (depth > FOLDED_DEPTH || depth + self.derivation_depth(base) > FOLDED_DEPTH)
+        for (own, nested) in levels.into_iter().rev() {
+            if let Some(inner) = nested {
+                _ = self
+                    .declarator_suffixes
+                    .entry(std::ptr::from_ref(inner).addr())
+                    .or_insert(inside);
+            }
+            inside = DeclaratorSuffix {
+                array: own.array || inside.array,
+                depth: own.depth + inside.depth,
+            };
+        }
+        inside
     }
 
     /// `main`'s decision for the bound `expression` of value `value`
@@ -868,21 +907,24 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     /// ([`Self::unmeasured_declarator`]).
     /// C99: §6.7.5 paragraphs 4-6, p. 115; PDF p. 127.
     pub(super) fn unmeasured_type(&self, ty: TypeId) -> bool {
-        self.derivation_depth(ty) > FOLDED_DEPTH
+        self.derivation_depth_up_to(ty, FOLDED_DEPTH + 1) > FOLDED_DEPTH
     }
 
     /// How many pointer, array and function derivations `ty` has, the
     /// derived types of C99: §6.2.5 paragraph 20, pp. 35-36; PDF pp. 47-48.
-    fn derivation_depth(&self, mut ty: TypeId) -> usize {
+    /// Counted up to `limit`, which is all a comparison with
+    /// [`FOLDED_DEPTH`] reads, so a deep type is not walked whole.
+    fn derivation_depth_up_to(&self, mut ty: TypeId, limit: usize) -> usize {
         let mut depth = 0;
-        loop {
+        while depth < limit {
             ty = match self.types.nodes[ty.index] {
                 | TypeKind::Pointer(next) | TypeKind::Array(next, _) => next,
                 | TypeKind::Function { result, .. } => result,
-                | _ => return depth,
+                | _ => break,
             };
             depth += 1;
         }
+        depth
     }
 
     /// Pushes on `work` what designating the place `e` reads: its indices,
@@ -1905,4 +1947,12 @@ impl<'tu> Analyzer<'_, 'tu, '_> {
     pub(super) fn clang_ice_operand(&mut self, info: ExpressionInfo<'tu>) -> bool {
         self.clang_integer_constant(info.expression).is_constant()
     }
+}
+
+/// The pointer, array and function derivations of a declarator, nested
+/// ones included: their number, and whether one is an array.
+#[derive(Clone, Copy, Default)]
+pub(super) struct DeclaratorSuffix {
+    array: bool,
+    depth: usize,
 }
