@@ -677,7 +677,8 @@ impl<'tu> Context<'tu> {
     /// so [`Self::pending_error_count`], which leaves suppressed entries
     /// out, would land too early. The suppressed entries split off take
     /// their count with them, and [`Self::append_pending_errors`] counts
-    /// them back in, so the count stays that of the queue's own.
+    /// any it queues again, so the count is always that of the suppressed
+    /// entries in the queue.
     pub(crate) fn split_off_pending_errors(
         &mut self,
         keep: usize,
@@ -700,8 +701,9 @@ impl<'tu> Context<'tu> {
         self.pending_errors.split_off(keep)
     }
 
-    /// Queues `errors`, split off earlier by
-    /// [`Self::split_off_pending_errors`], counting the suppressed ones.
+    /// Queues `errors`: ones [`Self::split_off_pending_errors`] took out, or
+    /// new ones (semantic analysis queues its own), counting the suppressed
+    /// among them.
     pub(crate) fn append_pending_errors(
         &mut self,
         errors: impl IntoIterator<Item = TranslationError<'tu>>,
