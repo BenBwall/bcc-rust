@@ -1,0 +1,4 @@
+pp-withdrawn-imaginary-embed-clang.c:4:9: error: invalid integer constant `1if`
+    4 | int x = 1if;
+      |         ^~~
+1 error generated.

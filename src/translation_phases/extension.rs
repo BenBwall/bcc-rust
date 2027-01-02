@@ -1209,4 +1209,56 @@ mod tests {
             }
         }
     }
+    /// A withdrawn report stays in the queue as a suppressed placeholder,
+    /// which [`Context::pending_error_count`] leaves out and raw queue
+    /// positions count: a split at a raw position takes the placeholder's
+    /// count with it, and appending counts it back in, so the count of
+    /// pending diagnostics is right at each step (an imaginary constant
+    /// whose real part is no constant withdraws its report in phase 6).
+    #[test]
+    fn withdrawn_reports_split_and_append_at_raw_positions() {
+        use crate::{
+            translation_phases::preprocessing::{
+                PreprocessorError,
+                PreprocessorErrorType,
+            },
+            util::bump::ArenaVec,
+        };
+        let tu = Bump::new();
+        let configuration = CompilerConfiguration::new(CStandard::C11, ExtensionPolicy::Warn)
+            .with_gnu_extensions(true);
+        let mut context = Context::with_configuration(&tu, configuration);
+        let file = context.add_synthetic_source_file(std::path::Path::new("<queue>"), "1if");
+        let source = context.create_source_vectors(SourcePosition::default(), file, 3);
+        context.report_extension(Feature::GnuAttribute, "__attribute__", source);
+        assert_eq!(context.pending_error_count(), 1);
+        let report = context.pending_queue_length() - 1;
+        context.preprocessor_error(PreprocessorError {
+            error_type:     PreprocessorErrorType::LanguageConstraint("no constant"),
+            source_vectors: source,
+        });
+        context.withdraw_pending_error(report);
+        assert_eq!(context.pending_error_count(), 1);
+        assert_eq!(context.pending_queue_length(), 2);
+        // A split at the raw position before the placeholder takes both.
+        let mut moved = ArenaVec::new_in(&tu);
+        moved.extend(context.split_off_pending_errors(report));
+        assert_eq!(moved.len(), 2);
+        assert_eq!(context.pending_error_count(), 0);
+        assert_eq!(context.pending_queue_length(), 0);
+        context.append_pending_errors(moved.drain(..));
+        assert_eq!(context.pending_error_count(), 1);
+        assert_eq!(context.pending_queue_length(), 2);
+        // One after it keeps the placeholder and takes the error.
+        moved.extend(context.split_off_pending_errors(report + 1));
+        assert_eq!(moved.len(), 1);
+        assert_eq!(context.pending_error_count(), 0);
+        assert_eq!(context.pending_queue_length(), 1);
+        context.append_pending_errors(moved.drain(..));
+        assert_eq!(context.pending_error_count(), 1);
+        let error = context.pop_pending_error().expect("the error is pending");
+        assert_eq!(error.severity(), ErrorSeverity::Error);
+        assert!(context.pop_pending_error().is_none());
+        assert_eq!(context.pending_error_count(), 0);
+    }
 }
